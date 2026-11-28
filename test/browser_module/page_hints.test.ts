@@ -1050,3 +1050,35 @@ test("the inputs filter labels every input but a hidden one, and a focus pick ta
   assert.equal(check.focused, 1);
   assert.equal(check.clicks, 0, "a focus clicked");
 });
+
+test("a slotted box inside a grant control and a box in the shadow root of a host inside a label whose control grants both wait for Enter", async () => {
+  // A light child of a host sits in a slot of a grant control in the host's shadow root.
+  const slotted = el("span", 20, 20, { text: "Remove" });
+  const host = new Node("div");
+  const control = Object.assign(new Node("button"), { className: "dismiss-button" });
+  const slot = new Node("slot");
+  control.append(slot);
+  host.openOrClosedShadowRoot = Object.assign(new Node("#shadow"), { host });
+  host.openOrClosedShadowRoot.append(control);
+  host.append(slotted);
+  Object.assign(slotted, { assignedSlot: slot });
+  const first = start_on("about:firefoxview", (root) => root.append(host));
+  const slotted_pick = await labelled_session(first, 5, "follow", { filter: "prose" });
+  assert.equal((await slotted_pick.pick(slotted))?.ok, true);
+  assert.equal(slotted.clicks, 0, "a slotted box clicked with no Enter");
+  assert.ok(first.marked());
+
+  // A light label around a host: the click on a box in the host's shadow root activates the label's control.
+  const radio = el("input", 300, 20, { type: "radio", name: "private-browsing" });
+  const words = el("span", 20, 100, { text: "Allow" });
+  const wrap = el("div", 20, 100);
+  wrap.openOrClosedShadowRoot = Object.assign(new Node("#shadow"), { host: wrap });
+  wrap.openOrClosedShadowRoot.append(words);
+  const label = el("label", 20, 100, { control: radio });
+  label.append(wrap);
+  const second = start_on("about:addons", (root) => root.append(radio, label));
+  const label_pick = await labelled_session(second, 6, "follow", { filter: "prose" });
+  assert.equal((await label_pick.pick(words))?.ok, true);
+  assert.equal(words.clicks, 0, "a box under a label clicked with no Enter");
+  assert.ok(second.marked());
+});

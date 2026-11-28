@@ -1522,11 +1522,13 @@
 
     // `every` and `prose` label wrappers, not only controls. A click on a wrapper reaches its own handlers, which may act on a control inside, so a wrapper that holds a grant, or sits in one, waits for Enter as that control does.
     const WRAPPER_FILTERS = ["every", "prose"];
-    // The same from outside: a click on a box inside a control that grants reaches the control, and so does a click on the text of a label whose control grants. The walk goes up through shadow hosts and tests element nodes only.
+    // The same from outside: a click on a box inside a control that grants reaches the control, and so does a click on the text of a label whose control grants. The walk goes up through slots and shadow hosts, tests element nodes only, and tests each label it passes, since a label outside a shadow root still activates its control.
     function in_grant(win, element) {
-      for (let at = element; at; at = at.parentNode ?? at.host) if (at.nodeType === 1 && grants(win, at)) return true;
-      const control = element.closest?.("label")?.control;
-      return control ? grants(win, control) : false;
+      for (let at = element; at; at = at.assignedSlot ?? at.parentNode ?? at.host) {
+        if (at.nodeType !== 1) continue;
+        if (grants(win, at) || (at.localName === "label" && at.control && grants(win, at.control))) return true;
+      }
+      return false;
     }
     const holds_grant = (win, element) => [...every_under(element), ...(shadow_of(element) ? every_under(shadow_of(element)) : [])].some((inner) => grants(win, inner));
 
