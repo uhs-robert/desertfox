@@ -7,7 +7,7 @@ import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
-import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
+import { locked_page_command_ids, native_allowed_by, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
@@ -115,7 +115,7 @@ test("a table over a limit is left out with one warning", (t) => {
 });
 
 // The state the background writes, with the default keymap and the locked-page commands.
-function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms, on = true, disabled = false, with_lookup = true, hello = { v: 1, module_version: "1", which_key_root: true, visual_mode: true } as Record<string, unknown> | null } = {}) {
+function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms, on = true, disabled = false, with_lookup = true, hello = { v: 1, module_version: "1", which_key_root: true, f: "v" } as Record<string, unknown> | null } = {}) {
   const data = new Map<string, unknown>();
   const timers: (() => void)[] = [];
   if (hello) data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
@@ -149,7 +149,8 @@ function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms
 test("the state carries the table beside the tree, and a keymap change rewrites it", async () => {
   const { module, config, state } = setup();
   await module.sync();
-  assert.deepEqual(state()?.which_key, table_of());
+  // No hello yet, so the mode keys are not in the tree and not in the table.
+  assert.deepEqual(state()?.which_key, table_of(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined))));
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();
   assert.equal((state()?.which_key as WhichKeyTable).border, "round");
@@ -208,4 +209,42 @@ test("a hello that gains the flag rewrites the state with the leaf, and one that
     for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
     assert.deepEqual(root_leaf_keys(state()), leaf_keys);
   }
+});
+
+// The mode leaves for caret and visual mode, `v`, `V` and `gV`, in the tree the state carries.
+const MODE_LEAF_KEYS = [["v"], ["V"], ["g", "V"]];
+const leaf_at = (tree: ScopeTree | undefined, keys: string[]) => {
+  let node: unknown = tree;
+  for (const key of keys) node = (node as ScopeTree | undefined)?.children?.[key];
+  return node;
+};
+async function mode_leaves_for(hello: Record<string, unknown> | null) {
+  const world = setup({ hello });
+  await world.module.sync();
+  return MODE_LEAF_KEYS.map((keys) => leaf_at(world.state()?.tree, keys));
+}
+
+test("the f code v turns the caret and visual leaves on", async () => {
+  const leaves = await mode_leaves_for({ v: 1, module_version: "1", f: "v" });
+  assert.deepEqual(leaves.map((node) => (node as { native: string }).native), ["mode.caret", "mode.visual", "mode.caret"]);
+  const beside = await mode_leaves_for({ v: 1, module_version: "1", f: "hk v" });
+  assert.ok(beside.every((node) => node !== undefined), "v beside another code");
+});
+
+test("a hello without the v code keeps the mode leaves off, and hv or vx does not count as v", async () => {
+  for (const hello of [{ v: 1, module_version: "1", f: "hk" }, { v: 1, module_version: "1", f: "hv" }, { v: 1, module_version: "1", f: "vx" }, { v: 1, module_version: "1", f: "hv vx" }, { v: 1, module_version: "1" }]) {
+    assert.ok((await mode_leaves_for(hello)).every((node) => node === undefined), JSON.stringify(hello));
+  }
+});
+
+test("an older module with no f, and a state with no hello yet, get no mode leaves", async () => {
+  assert.ok((await mode_leaves_for({ v: 1, module_version: "0.9", bar: true, which_key_root: true })).every((node) => node === undefined));
+  assert.ok((await mode_leaves_for(null)).every((node) => node === undefined));
+});
+
+test("a module with mode_keys but no v code gets the insert leaves and no caret or visual leaves", async () => {
+  const world = setup({ hello: { v: 1, module_version: "1", mode_keys: true } });
+  await world.module.sync();
+  assert.ok(MODE_LEAF_KEYS.every((keys) => leaf_at(world.state()?.tree, keys) === undefined));
+  assert.deepEqual(leaf_at(world.state()?.tree, ["i"]), { native: "mode.insert", args: {} });
 });

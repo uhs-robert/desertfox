@@ -73,9 +73,9 @@ const page_escape = (shown: { element: unknown }, patch: Record<string, unknown>
 
 const settled = (w: ReturnType<typeof world>) => assert.equal(w.firefox.read_pref(SAVED), undefined, "the saved copy is gone");
 
-test("the module says visual_mode in its hello", () => {
+test("the module says the v feature in its hello", () => {
   const { firefox } = world();
-  assert.equal((firefox.hello() as { visual_mode?: boolean } | undefined)?.visual_mode, true);
+  assert.equal((firefox.hello() as { f?: string } | undefined)?.f?.split(" ").includes("v"), true);
 });
 
 test("caret mode turns caret browsing on, reports CARET and Escape gives the pref back", () => {

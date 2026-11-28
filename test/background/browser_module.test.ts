@@ -6,7 +6,7 @@ import type { CheckCommandArgs } from "../../src/background/browser_module.ts";
 import { create_module_call } from "../../src/background/browser_module_call.ts";
 import { apply_mode_report, create_tab_modes } from "../../src/background/tab_modes.ts";
 import type { TabModeRecord } from "../../src/background/tab_modes.ts";
-import { DEVTOOLS_HINT_KEY, DEVTOOLS_TREE_KEYS, DEVTOOLS_VISUAL_KEY, DEVTOOLS_VISUAL_KEYS, EXTENSION_TO_MODULE_KINDS, MESSAGE_MIN_GAP_MS, MODULE_TO_EXTENSION_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
+import { DEVTOOLS_HINT_KEY, DEVTOOLS_SEARCH_KEYS, DEVTOOLS_TOOL_KEYS, DEVTOOLS_TREE_KEYS, DEVTOOLS_VISUAL_KEY, DEVTOOLS_VISUAL_KEYS, EXTENSION_TO_MODULE_KINDS, MESSAGE_MIN_GAP_MS, MODULE_TO_EXTENSION_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS } from "../../src/shared/browser_module_protocol.ts";
 import type { KindTable } from "../../src/shared/browser_module_protocol.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
@@ -121,7 +121,7 @@ test("sync writes the state while the setting is on and removes it when off", as
   const { data, config, module, flush } = setup({ records: { [`${TAB_MODE_STORAGE_PREFIX}3`]: { top_mode: "normal", live: true }, [`${TAB_MODE_STORAGE_PREFIX}insert_3`]: true as never } });
   await module.sync();
   await flush();
-  assert.deepEqual(data.get(BROWSER_MODULE_STATE_STORAGE_KEY), { v: 1, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }], tabs: { "3": { mode: "normal", live: true } }, bar: BAR_CONFIG, page_hints: true });
+  assert.deepEqual(data.get(BROWSER_MODULE_STATE_STORAGE_KEY), { v: 1, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }], insert_keys: [], tabs: { "3": { mode: "normal", live: true } }, bar: BAR_CONFIG, page_hints: true, hint_mode_keys: [] });
   assert.deepEqual(data.get(BROWSER_MODULE_STATUS_STORAGE_KEY), { result: "waiting" });
   config.on = false;
   await module.sync();
@@ -168,7 +168,7 @@ test("the state carries blur_on_load only while the setting is on, read from the
 test("the toolbar switch off writes enabled false and no keys", async () => {
   const { data, module } = setup({ disabled: true });
   await module.sync();
-  assert.deepEqual(data.get(BROWSER_MODULE_STATE_STORAGE_KEY), { v: 1, enabled: false, keys: [], tabs: {}, bar: BAR_CONFIG, page_hints: true });
+  assert.deepEqual(data.get(BROWSER_MODULE_STATE_STORAGE_KEY), { v: 1, enabled: false, keys: [], tabs: {}, bar: BAR_CONFIG, page_hints: true, hint_mode_keys: [] });
 });
 
 test("a tab change patches one tab, and a removed record drops it", async () => {
@@ -853,6 +853,46 @@ test("the v row and the mode's keys go only to a module whose hello says devtool
   for (const message of [visual, keys]) assert.ok(validate_message(message, EXTENSION_TO_MODULE_KINDS).ok);
 });
 
+test("the search rows go only to a module whose hello says devtools_search, so a module before them keeps its table", async () => {
+  const { data, config, module, flush, timers } = setup({ kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS } });
+  const pushes = () => outbox_of(data).filter((message) => message.kind === "devtools.keys");
+  const hello = async (value: unknown) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, value);
+    config.now += HELLO_MIN_INTERVAL_MS + 1;
+    module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: { newValue: value } }, "session");
+    await flush();
+    timers.splice(0).forEach((run) => run());
+    await flush();
+  };
+  await module.sync();
+  await hello({ v: 1, module_version: "1", devtools_hints: true, devtools_visual: true });
+  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_VISUAL_KEY] }, "an older module gets the 6 rows it knows");
+  await hello({ v: 1, module_version: "1", devtools_search: "yes" });
+  assert.deepEqual(pushes().at(-1)!.args, { keys: DEVTOOLS_TREE_KEYS }, "a flag that is not true is no flag");
+  await hello({ v: 1, module_version: "1", devtools_hints: true, devtools_visual: true, devtools_search: true });
+  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_VISUAL_KEY, ...DEVTOOLS_SEARCH_KEYS] });
+  assert.ok(validate_message(pushes().at(-1), EXTENSION_TO_MODULE_KINDS).ok);
+});
+
+test("the tool and tab rows go only to a module whose hello says devtools_tools", async () => {
+  const { data, config, module, flush, timers } = setup({ kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS } });
+  const pushes = () => outbox_of(data).filter((message) => message.kind === "devtools.keys");
+  const hello = async (value: unknown) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, value);
+    config.now += HELLO_MIN_INTERVAL_MS + 1;
+    module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: { newValue: value } }, "session");
+    await flush();
+    timers.splice(0).forEach((run) => run());
+    await flush();
+  };
+  await module.sync();
+  await hello({ v: 1, module_version: "1", devtools_search: true });
+  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_SEARCH_KEYS] });
+  await hello({ v: 1, module_version: "1", devtools_search: true, devtools_tools: true });
+  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_SEARCH_KEYS, ...DEVTOOLS_TOOL_KEYS] });
+  assert.ok(validate_message(pushes().at(-1), EXTENSION_TO_MODULE_KINDS).ok);
+});
+
 test("a hello that changes while the DevTools table is on its way still gets its own table", async () => {
   const { data, config, module, flush, timers } = setup({ kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS } });
   const visual_pushes = () => outbox_of(data).filter((message) => message.kind === "devtools.visual_keys");
@@ -979,7 +1019,7 @@ async function deliver(world: ReturnType<typeof setup>, list: unknown[]) {
 // The module says it runs the modes, and the extension has read the hello.
 const settle = async (world: ReturnType<typeof setup>) => { for (let turn = 0; turn < 4; turn++) await world.flush(); };
 async function raise_visual(world: ReturnType<typeof setup>, hello: Record<string, unknown> = {}) {
-  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", bar: true, visual_mode: true, ...hello });
+  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", bar: true, f: "v", ...hello });
   world.config.now += HELLO_MIN_INTERVAL_MS + 1;
   world.module.read_hello();
   world.timers.splice(0).forEach((run) => run());
@@ -1004,7 +1044,7 @@ test("a visual report shows the mode in the tab's entry, and normal takes it out
 test("a visual report is ignored without the hello flag, for a bad mode, and for a tab with DesertFox's own page code", async () => {
   const none = setup({ kinds: VISUAL_KINDS });
   await none.module.sync();
-  await raise_visual(none, { visual_mode: undefined });
+  await raise_visual(none, { f: undefined });
   await deliver(none, [visual_report("v1", 7, "caret")]);
   assert.equal("7" in state_of(none.data).tabs, false, "an older module that sends none, or a stray one, shows nothing");
   const bad = setup({ kinds: VISUAL_KINDS });
@@ -1028,7 +1068,7 @@ test("a tab's visual mode goes when the tab closes, and when the module's hello 
   assert.equal("7" in state_of(world.data).tabs, false);
   await deliver(world, [visual_report("v2", 8, "visual")]);
   assert.equal(state_of(world.data).tabs["8"]!.mode, "visual");
-  await raise_visual(world, { visual_mode: undefined });
+  await raise_visual(world, { f: undefined });
   await world.module.sync();
   assert.equal("8" in state_of(world.data).tabs, false, "a module that restarted without the feature shows no stale mode");
 });
