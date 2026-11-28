@@ -1147,13 +1147,14 @@ const INSERT_ROWS = [
   { key: "<C-[>", id: "mode.escape" },
 ];
 
-function field_setup(options: { written?: unknown } = {}) {
+function field_setup(options: { written?: unknown; draws?: boolean } = {}) {
+  const draws = options.draws ?? true;
   const env = setup({ written: state({ insert_keys: INSERT_ROWS }), ...options });
   const make_field = () => make_node(env.panel_doc, "input", { type: "search" });
   const sent = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as unknown[]).length;
   const core = env.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): () => void };
   const shown: boolean[] = [];
-  core.watch_root_list((_win, is_shown) => shown.push(is_shown));
+  core.watch_root_list((_win, is_shown) => (shown.push(is_shown), draws));
   return { ...env, make_field, sent, shown };
 }
 
@@ -1177,11 +1178,14 @@ test("<A-?> and the remapped Escape are left alone with no insert table, outside
   assert.deepEqual([none.shown, outside.shown], [[], []]);
 });
 
-test("<A-?> in a panel's search box shows the root list", () => {
+test("<A-?> in a panel's search box shows the root list, and stays Firefox's when nothing draws it", () => {
   const world = field_setup();
   world.focus(world.make_field());
   assert.ok(world.press("?", { altKey: true }).prevented);
   assert.deepEqual(world.shown, [true]);
+  const bare = field_setup({ draws: false });
+  bare.focus(bare.make_field());
+  assert.equal(bare.press("?", { altKey: true }).prevented, false);
 });
 
 test("the Escape the user remapped leaves the search box for the list, and <A-Escape> stays unbound there", () => {

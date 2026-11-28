@@ -543,8 +543,7 @@
       if (field_keys_missing) return false;
       const row = core.insert_row(win, token);
       if (row === "help.whichkey") {
-        core.show_root_list(win);
-        return true;
+        return core.show_root_list(win) === true;
       }
       // A plain Escape is the sidebar table's row, so it still does nothing when that table is missing.
       return row === "mode.escape" && token !== ESCAPE && leave(win, place) !== false;

@@ -299,9 +299,9 @@ function define(core) {
     return row === "page.send_key" && core.send_escape(context);
   }
 
-  // The key has a modifier, so no text is lost by taking it in a field.
+  // The key goes to Firefox when nothing draws the list. A user who binds a plain character here loses that character in a field, as on a web page.
   function show_which_key(context) {
-    return core.run_command("help.whichkey", {}, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat });
+    return core.show_root_list(context.window) === true;
   }
 
   function take_key(context) {

@@ -571,7 +571,7 @@
       return row === "page.send_key" && core2.send_escape(context);
     }
     function show_which_key(context) {
-      return core2.run_command("help.whichkey", {}, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat });
+      return core2.show_root_list(context.window) === true;
     }
     function take_key(context) {
       const { window: win, browser: browser2, event, tree } = context;

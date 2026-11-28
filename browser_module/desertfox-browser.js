@@ -34,7 +34,7 @@
 //   module_pending(win)        Anywhere: the keys the taker holds half typed in that window's selected tab, as { keys, count? }, or undefined. The which-key feature reads it.
 //   watch_pending(fn)          Anywhere: fn(win) after each key the taker saw and each reset, with `win` undefined for a reset of every window, so a feature can follow module_pending. Returns the call that stops it.
 //                              A listener that throws is logged and the key goes on.
-//   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
+//   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
 //   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
@@ -42,7 +42,7 @@
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
 //   on_shut_down(fn)           In the sandbox: run `fn` when the module turns off for the session, so a feature takes its own listeners down.
 //   sidebar_row(win, keys)     In the sandbox: the sidebar table's row for `keys` (one or two key tokens) as { id }, { prefix: true } when they begin a longer row, else undefined. Undefined too whenever may_act(win) is false.
-//   insert_row(win, token)     In the sandbox: the command id the state's insert table binds to the key `token` (as the taker's field_key reads it), else undefined. With no insert table only a plain Escape is bound, to mode.escape. Undefined whenever may_act(win) is false.
+//   insert_row(win, token)     In the sandbox: the command id the state's insert table binds to the key `token` (as the taker's field_key reads it), else undefined. Undefined with no insert table, and whenever may_act(win) is false.
 //   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }.
 //   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
 //   scope_tree(win)            In the sandbox: the state's raw tree of the keys a locked page runs, or undefined, and undefined whenever may_act(win) is false. A feature reads it as data, never trusting its shape.
@@ -953,16 +953,19 @@
       command.run(context);
     }
     const root_list_watchers = new Set();
+    // Whether a watcher drew the list, so a key that asks for it can stay Firefox's when nothing draws.
     const tell_root_list = (win, shown, which) => {
+      let drawn = false;
       for (const watcher of [...root_list_watchers]) {
         try {
-          watcher(win, shown, which);
+          if (watcher(win, shown, which) === true) drawn = true;
         } catch (error) {
           log_once(`a watcher of the root list failed: ${error}`);
         }
       }
+      return drawn;
     };
-    commands.set("help.whichkey", { args: {}, run: ({ window }) => tell_root_list(window, true) });
+    commands.set("help.whichkey", { args: {}, run: ({ window }) => void tell_root_list(window, true) });
     const after_pending = (win, result) => {
       for (const watcher of [...pending_watchers]) {
         try {
@@ -1364,11 +1367,7 @@
       },
       may_act: (win) => state_for(win) !== undefined,
       sidebar_row: (win, keys) => state_for(win)?.sidebar_keys.get(keys.join(" ")),
-      insert_row(win, token) {
-        const state = state_for(win);
-        if (state === undefined) return undefined;
-        return state.insert_keys === undefined ? (token === "<Escape>" ? "mode.escape" : undefined) : state.insert_keys.get(token);
-      },
+      insert_row: (win, token) => state_for(win)?.insert_keys?.get(token),
       tab_range_row: (win, keys) => state_for(win)?.tab_range_keys.get(keys.join(" ")),
       tab_range_end(win) {
         for (const [keys, row] of state_for(win)?.tab_range_keys ?? []) if (row.kind === "end") return keys.split(" ");

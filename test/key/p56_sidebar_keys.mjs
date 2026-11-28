@@ -184,7 +184,11 @@ export async function run_cases(context) {
     await press_keys("-M", "alt", "?", "-m", "alt");
     await explain(poll_until("the which-key panel to show", () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`), { timeout_ms: 5000 }));
     expect((await focus()).value === "", "<A-?> typed into the search box");
-    await press_keys("-k", "Escape");
+    const host_up = () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`);
+    expect(await host_up(), "the which-key panel was gone before the next key");
+    await press_keys("x");
+    await explain(poll_until("the next key to close the which-key panel", async () => !(await host_up()), { timeout_ms: 5000 }));
+    await clear_search();
     await hide_panel();
   });
 

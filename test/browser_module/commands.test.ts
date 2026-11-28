@@ -979,7 +979,7 @@ test("<A-?> in a page field shows the root list, and a row for a command this ve
   const page = page_with_field(world.first.browser);
   const core = world.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): () => void };
   const shown: boolean[] = [];
-  core.watch_root_list((_win, is_shown) => shown.push(is_shown));
+  core.watch_root_list((_win, is_shown) => (shown.push(is_shown), true));
   assert.equal(world.press("q", { ...page.target, ctrlKey: true }).prevented, false);
   assert.deepEqual(shown, []);
   assert.equal(world.press("?", { ...page.target, altKey: true }).prevented, true);
@@ -993,12 +993,18 @@ test("<A-?> acts in insert mode too, and with no help.whichkey row it is the pag
   world.press("i");
   const core = world.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): () => void };
   const shown: boolean[] = [];
-  core.watch_root_list((_win, is_shown) => shown.push(is_shown));
+  core.watch_root_list((_win, is_shown) => (shown.push(is_shown), true));
   assert.equal(world.press("?", { ...page.target, altKey: true }).prevented, true);
   assert.deepEqual(shown, [true]);
   const bare = started({ written: state({ insert_keys: [{ key: "<Escape>", id: "mode.escape" }] }) });
   const bare_page = page_with_field(bare.first.browser);
   assert.equal(bare.press("?", { ...bare_page.target, altKey: true }).prevented, false);
+});
+
+test("<A-?> in a page field stays the page's when nothing draws the list", () => {
+  const world = started({ written: state({ insert_keys: [{ key: "<A-?>", id: "help.whichkey" }] }) });
+  const page = page_with_field(world.first.browser);
+  assert.equal(world.press("?", { ...page.target, altKey: true }).prevented, false);
 });
 
 test("a bad insert table is left out whole, so the plain Escape stays", () => {
