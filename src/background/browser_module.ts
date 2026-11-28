@@ -8,7 +8,7 @@ import type { CommandMeta } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
+import type { BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -70,7 +70,7 @@ import {
 } from "../shared/browser_module_protocol.ts";
 import { DEFAULT_SETTINGS, DEFAULT_TOAST_ERROR_MS, DEFAULT_TOAST_MS } from "../shared/default_settings.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
-import { native_allowed_by, native_leaf, scope_tree_of } from "../shared/browser_module_scope.ts";
+import { native_allowed_by, native_leaf, page_hint_action_of, scope_tree_of } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { is_reply } from "../shared/browser_module_protocol.ts";
@@ -210,6 +210,29 @@ function branch_in_scope(branch: TreeBranch, scope: ScopeTree): TreeBranch {
   return { ...branch, children };
 }
 
+// The scope tree with the hint keys the module starts (`hint_keys`) added as leaves, so the which-key panels list them: the tree itself leaves a hint leaf out, because the module turns it into a start. A key the page hint mapping refuses stays out, so a panel lists only hints that run.
+export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | undefined): ScopeTree {
+  const grown = structuredClone(tree);
+  const set = (at: Record<string, ScopeNode>, token: string, node: ScopeNode): void => void Object.defineProperty(at, token, { value: node, enumerable: true, writable: true, configurable: true });
+  for (const typed of tree.hint_keys ?? []) {
+    if (!page_hint_action_of(keymap, typed, true).ok) continue;
+    const tokens = typed.split(" ");
+    const last = tokens.pop()!;
+    let at: Record<string, ScopeNode> | undefined = grown.children;
+    for (const token of tokens) {
+      const next: ScopeNode | undefined = Object.hasOwn(at, token) ? at[token] : undefined;
+      if (next === undefined) set(at, token, { children: {} });
+      else if (typeof next === "string" || !("children" in next)) {
+        at = undefined;
+        break;
+      }
+      at = (at[token] as { children: Record<string, ScopeNode> }).children;
+    }
+    if (at && !Object.hasOwn(at, last)) set(at, last, "forward");
+  }
+  return grown;
+}
+
 const shown_text = (text: string, max_chars: number): string => text.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, max_chars);
 
 // The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows. Undefined when which-key is off or the table is over a limit.
@@ -218,7 +241,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
   if (!normal || !(delay_ms >= 0)) return undefined;
   const border = keymap?.which_key_border ?? "square";
-  const shown = branch_in_scope(normal, tree);
+  const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap));
   const panels: Record<string, WhichKeyTablePanel> = {};
   const table_panel_of = (panel: WhichKeyPanel): WhichKeyTablePanel | undefined => {
     const rows = panel.rows.slice(0, MAX_WHICH_KEY_ROWS).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));

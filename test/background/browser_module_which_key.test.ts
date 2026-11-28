@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
-import { create_browser_module, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
+import { create_browser_module, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
-import { locked_page_command_ids, native_allowed_by, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
+import { locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
@@ -24,6 +24,8 @@ const LOCKED = locked_page_command_ids(registry.list());
 const compiled = (config = empty_config()): CompiledKeymap => compile_config({ config, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
 const DEFAULT_KEYMAP_COMPILED = compiled();
 const DEFAULT_TREE = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check);
+// The tree the panels show: the keys the module runs, and the hint keys it starts.
+const SHOWN_TREE = tree_with_hint_keys(DEFAULT_TREE, DEFAULT_KEYMAP_COMPILED);
 const table_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = DEFAULT_TREE) => which_key_table_of_keymap(keymap, tree, find_command);
 
 // Every branch path of the scope tree, the root left out.
@@ -34,7 +36,7 @@ function branch_paths(tree: ScopeTree, path: string[] = []): string[] {
 test("the default table has a panel for every branch of the locked-page tree and passes its own validator", () => {
   const table = table_of()!;
   assert.ok(table);
-  assert.deepEqual(Object.keys(table.panels).sort(), branch_paths(DEFAULT_TREE).filter((path) => !path.split(" ").includes("")).sort());
+  assert.deepEqual(Object.keys(table.panels).sort(), branch_paths(SHOWN_TREE).filter((path) => !path.split(" ").includes("")).sort());
   assert.deepEqual(which_key_table_of(table), table);
   assert.equal(table.delay_ms, DEFAULT_KEYMAP_COMPILED.which_key_delay_ms);
   assert.equal(table.border, "square");
@@ -44,23 +46,38 @@ test("the table's root panel lists the first keys of the scope tree, as the page
   const table = table_of()!;
   const page = panel_after_prefix(DEFAULT_KEYMAP_COMPILED.modes.normal, [], find_command);
   assert.deepEqual(table.root!.title, ["keys"]);
-  assert.deepEqual(table.root!.rows.map((row) => row.keys).sort(), Object.keys(DEFAULT_TREE.children).filter((token) => token !== "").sort());
+  assert.deepEqual(table.root!.rows.map((row) => row.keys).sort(), Object.keys(SHOWN_TREE.children).filter((token) => token !== "").sort());
   const page_labels = new Map(page.rows.map((row) => [row.keys, row.command]));
   for (const row of table.root!.rows) assert.equal(row.command, page_labels.get(row.keys), row.keys);
   assert.deepEqual(which_key_table_of(table), table);
 });
 
-test("each row is a key of the scope tree under its path, so no hint, caret or other key a locked page cannot run is listed", () => {
+test("each row is a key the module runs or a hint key it starts under its path, so no caret or other key a locked page cannot run is listed", () => {
   const table = table_of()!;
   for (const [path, panel] of Object.entries(table.panels)) {
-    let node: ScopeTree = DEFAULT_TREE;
+    let node: ScopeTree = SHOWN_TREE;
     for (const token of path.split(" ")) node = node.children[token] as ScopeTree;
     const tokens = Object.keys(node.children).map((token) => (token === "" ? "<key>" : token));
     for (const row of panel.rows) assert.ok(tokens.includes(row.keys), `${path} ${row.keys}`);
     assert.equal(panel.rows.length, Object.keys(node.children).length, path);
   }
-  const hint_commands = new Set(registry.list().filter((command) => command.id.startsWith("hint.run") || command.id.startsWith("caret.")).map((command) => command.label));
-  for (const panel of Object.values(table.panels)) for (const row of panel.rows) assert.ok(!hint_commands.has(row.command), row.command);
+  const caret_commands = new Set(registry.list().filter((command) => command.id.startsWith("caret.")).map((command) => command.label));
+  for (const panel of Object.values(table.panels)) for (const row of panel.rows) assert.ok(!caret_commands.has(row.command), row.command);
+});
+
+test("the hint groups are in the table, and only hint keys a page session runs are listed", () => {
+  const table = table_of()!;
+  const rows = (path: string) => table.panels[path]!.rows.map((row) => row.keys);
+  assert.ok(Object.keys(table.panels).includes(";"), "the ; group has a panel");
+  for (const key of ["l", "I", "y", "B", "n", "r"]) assert.ok(rows(";").includes(key), key);
+  assert.ok(rows("; y").includes("I") && rows("; y").includes("l"));
+  assert.ok(!rows(";").includes("x"), "the delete group is no hint a page session runs");
+  assert.ok(table.root!.rows.some((row) => row.keys === ";") && table.root!.rows.some((row) => row.keys === "w"));
+  for (const typed of DEFAULT_TREE.hint_keys!) {
+    const tokens = typed.split(" ");
+    const panel = tokens.length === 1 ? table.root! : table.panels[tokens.slice(0, -1).join(" ")];
+    assert.equal(panel?.rows.some((row) => row.keys === tokens.at(-1)) ?? false, page_hint_action_of(DEFAULT_KEYMAP_COMPILED, typed, true).ok, typed);
+  }
 });
 
 test("a panel shows the page panel's rows for the same keys: the label, the group names and the order, with no description", () => {
