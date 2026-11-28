@@ -470,6 +470,22 @@ test("a run that never settles frees its slot after five waits, so the strip key
   assert.deepEqual(runs, ["copy", "down"]);
 });
 
+// A late move or action already counts itself as a late run, so the end key is the one only the expired check stops.
+test("an end key whose wait runs out during the keymap read runs nothing once the read answers", async () => {
+  const runs: RouteRequest[] = [];
+  const handlers = create_tab_range_run(
+    {
+      read_keymap: () => new Promise((resolve) => setTimeout(() => resolve(DEFAULT), 40)),
+      run: async (request) => (runs.push(request), { ok: true }),
+      range_anchor: async () => RANGE_ANCHOR,
+    },
+    20,
+  );
+  await assert.rejects(handlers["tab_range.key"]({ keys: "<Escape>" }), /took too long/);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(runs, []);
+});
+
 const with_rules = (site_rules: unknown[]): CompiledKeymap => compile_config({ config: { ...empty_config(), settings: { site_rules } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
 
 test("a run request on an about: page follows its site rules, and a private tab and a web page do not", async () => {
