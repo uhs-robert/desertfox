@@ -1416,7 +1416,7 @@ test("a download on a restricted host waits for Enter, then saves the address th
   await run.flush();
   assert.equal(saves.length, 1);
   assert.deepEqual([saves[0]![0], saves[0]![5], saves[0]![9]], ["https://addons.mozilla.org/firefox/downloads/file/1/x.xpi", true, false]);
-  assert.deepEqual(plain(saves[0]![10]), { null_principal: { userContextId: 0 } });
+  assert.deepEqual(plain(saves[0]![10]), { null_principal: { userContextId: 0, privateBrowsingId: 0 } });
   assert.equal(parts.install.clicks, 0, "a download clicked the link");
 
   for (const href of ["javascript:alert(1)", "data:text/html,x", "about:config", "file:///etc/passwd", "https://a.test/ x"]) {
@@ -1442,4 +1442,17 @@ test("a download of an image takes its web address, and a download saves nothing
   run.chrome.press("Enter");
   await run.flush();
   assert.deepEqual(saves.map(([address]) => address), ["https://addons.mozilla.org/p.png"]);
+});
+
+test("a download of an image saves nothing when the image swapped its source between the mark and the Enter", async () => {
+  const pic = el("img", 20, 20, { currentSrc: "https://addons.mozilla.org/p.png", src: "https://addons.mozilla.org/p.png" });
+  const run = start_on({}, (root) => root.append(pic));
+  const saves = saves_of(run);
+  const { pick } = await labelled(run, 5, "download", { filter: "images" });
+  assert.equal((await pick(pic))?.ok, true);
+  Object.assign(pic, { currentSrc: "https://addons.mozilla.org/other.png", src: "https://addons.mozilla.org/other.png" });
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  await run.flush();
+  assert.equal(saves.length, 0);
 });

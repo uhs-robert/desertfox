@@ -1544,13 +1544,15 @@
         focus_target(element);
         return { ok: true };
       }
-      // A hover is a pointer move and changes nothing, so it runs at once on any target.
+      // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
       if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
       // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
       if (ALWAYS_ENTER_ACTIONS.includes(page?.action)) {
-        if (page.action === "download" && target_address(element, page.filter) === undefined) return { ok: false, error: "The link has no web address" };
+        const marked_address = page.action === "download" ? target_address(element, page.filter) : undefined;
+        if (page.action === "download" && marked_address === undefined) return { ok: false, error: "The link has no web address" };
         if (!keyed) return { ok: false, error: "Type the hint key to pick this" };
-        const then = page.action === "download" ? () => save_link(win, target_address(element, page.filter)) : () => pointer_events(element, DOUBLE_CLICK_STEPS);
+        // The address is the one marked, so a page that swaps it before the Enter saves nothing.
+        const then = page.action === "download" ? () => (target_address(element, page.filter) === marked_address ? save_link(win, marked_address) : core.log_once("a download was left alone: the link changed")) : () => pointer_events(element, DOUBLE_CLICK_STEPS);
         if (!begin_confirm(win, target, look, then)) return { ok: false, error: "Another feature holds the window's keys" };
         return { ok: true };
       }
@@ -1656,7 +1658,7 @@
       else list.ensureElementIsVisible?.(row);
     }
 
-    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. They are synthetic, so a CSS :hover rule does not set. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
+    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. On a parent-process about: page they are trusted, since the window has the system principal. A CSS :hover rule does not set either way. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
     const ENTER_STEPS = [["pointerover", 0], ["mouseover", 0], ["pointerenter", 0], ["mouseenter", 0]];
     const HOVER_STEPS = [...ENTER_STEPS, ["pointermove", 0], ["mousemove", 0]];
     const DOUBLE_CLICK_STEPS = [...ENTER_STEPS, ...[1, 2].flatMap((count) => [["pointerdown", 0], ["mousedown", count], ["pointerup", 0], ["mouseup", count], ["click", count]]), ["dblclick", 2]];
@@ -1681,8 +1683,9 @@
       if (typeof address !== "string" || !/^https?:\/\/[^\s\p{Cc}\p{Cf}]+$/iu.test(address)) return { ok: false, error: "The link has no web address" };
       const save = win.saveURL ?? win.wrappedJSObject?.saveURL;
       if (typeof save !== "function") return { ok: false, error: "This window cannot save a link" };
-      const principal = Services.scriptSecurityManager.createNullPrincipal({ userContextId: tabs_of(win)?.selectedTab?.userContextId ?? 0 });
-      save.call(win, address, null, null, null, true, true, null, null, null, PrivateBrowsingUtils.isWindowPrivate(win), principal);
+      const is_private = PrivateBrowsingUtils.isWindowPrivate(win);
+      const principal = Services.scriptSecurityManager.createNullPrincipal({ userContextId: tabs_of(win)?.selectedTab?.userContextId ?? 0, privateBrowsingId: is_private ? 1 : 0 });
+      save.call(win, address, null, null, null, true, true, null, null, null, is_private, principal);
       return { ok: true };
     }
 

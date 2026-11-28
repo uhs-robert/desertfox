@@ -521,7 +521,8 @@
         const top = Math.max(0, box.top);
         const shown = { left, top, width: Math.min(box.left + box.width, view_width) - left, height: Math.min(box.top + box.height, view_height) - top };
         if (shown.width < MIN_SIDE_PX || shown.height < MIN_SIDE_PX) continue;
-        found.push({ element, box, shown, flags, identity: identity_of(element, page) });
+        // A download keeps the address it labelled, because an image can swap its source for one of the same size and keep the same identity.
+        found.push({ element, box, shown, flags, identity: identity_of(element, page), ...(action === "download" && { address: images ? image_href(element) : web_href(element) }) });
       }
       return found;
     }
@@ -599,7 +600,7 @@
       }
     });
 
-    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. They are synthetic, so a CSS :hover rule does not set. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
+    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. They are synthetic here, as on a web page, so a CSS :hover rule does not set. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
     const ENTER_STEPS = [["pointerover", 0], ["mouseover", 0], ["pointerenter", 0], ["mouseenter", 0]];
     const HOVER_STEPS = [...ENTER_STEPS, ["pointermove", 0], ["mousemove", 0]];
     const DOUBLE_CLICK_STEPS = [...ENTER_STEPS, ...[1, 2].flatMap((count) => [["pointerdown", 0], ["mousedown", count], ["pointerup", 0], ["mouseup", count], ["click", count]]), ["dblclick", 2]];
@@ -654,6 +655,7 @@
         if (owner.action === "double_click") return reply(pointer_events(element, DOUBLE_CLICK_STEPS) ? { ok: true } : { ok: false, error: "gone" });
         if (owner.action === "download") {
           const href = owner.filter === "images" ? image_href(element) : web_href(element);
+          if (href !== target.address) return reply({ ok: false, error: "changed" });
           return reply(href ? { ok: true, href } : { ok: false, error: "no_link" });
         }
         if (owner.action !== "follow") {

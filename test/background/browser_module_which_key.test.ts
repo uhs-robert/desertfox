@@ -320,3 +320,15 @@ test("the help.whichkey leaf follows the hello flag on an about: page's tree too
     assert.deepEqual(root_leaf_keys(state()), expected);
   }
 });
+
+test("the module's own hello decides whether the hover, double click and download keys are listed", async () => {
+  const keys_in = async (f: string, path: string) => {
+    const { module, state } = setup({ hello: { v: 1, module_version: "1", f } });
+    await module.sync();
+    return state()?.which_key?.panels[path]?.rows.map((row) => row.keys) ?? [];
+  };
+  for (const [path, key] of [["; h", "b"], ["; 2", "b"], ["; d", "l"]] as const) {
+    assert.ok((await keys_in("hb hf hx", path)).includes(key), `${path} ${key} missing with hx`);
+    assert.ok(!(await keys_in("hb hf", path)).includes(key), `${path} ${key} listed without hx`);
+  }
+});

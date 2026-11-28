@@ -1289,7 +1289,7 @@ test("a download waits for the user's Enter on a plain link, then saves the link
   assert.equal(saves.length, 1);
   const [address, original, file_name, picker_key, bypass_cache, skip_prompt, referrer, , source_document, is_private, principal] = saves[0]!;
   assert.deepEqual([address, original, file_name, picker_key, bypass_cache, skip_prompt, referrer, source_document, is_private], ["https://example.test/file.zip", null, null, null, true, true, null, null, false]);
-  assert.deepEqual(plain(principal), { null_principal: { userContextId: 0 } });
+  assert.deepEqual(plain(principal), { null_principal: { userContextId: 0, privateBrowsingId: 0 } });
   assert.equal(web.clicks, 0, "a download clicked the link");
   assert.equal(JSON.stringify(run.from_module()).includes("example.test"), false, "the address crossed to the extension");
 });
@@ -1348,4 +1348,31 @@ test("the new actions are in the protocol's list and the hello code hx is a know
   assert.equal(protocol.HELLO_FEATURES.hint_states, "hx");
   assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hx" } as never, "hx"));
   assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hb" } as never, "hx"), false);
+});
+
+test("a download saves nothing when the link's address changed between the mark and the Enter, even to another web address", async () => {
+  const web = link("https://example.test/file.zip", 20, 20);
+  const run = start_on("about:preferences", (root) => root.append(web));
+  const saves = saves_of(run);
+  const { pick } = await labelled_session(run, 5, "download", { filter: "links" });
+  await pick(web);
+  web.href = "https://example.test/other.zip";
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(saves.length, 0);
+});
+
+test("a download from a private window gives its null principal the private browsing id", async () => {
+  const web = link("https://example.test/file.zip", 20, 20);
+  const run = start_on("about:preferences", (root) => root.append(web));
+  Object.assign(run.chrome.win, { private_window: true });
+  Object.assign(run.firefox.extension!, { privateBrowsingAllowed: true });
+  const saves = saves_of(run);
+  const { pick } = await labelled_session(run, 5, "download", { filter: "links" });
+  await pick(web);
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0]![9], true);
+  assert.deepEqual(plain(saves[0]![10]), { null_principal: { userContextId: 0, privateBrowsingId: 1 } });
 });

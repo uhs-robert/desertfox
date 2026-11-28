@@ -296,7 +296,7 @@ const element_choice = (action: unknown, filter: unknown): Mapped | undefined =>
 };
 
 // What each action of `hx` takes. A double click leaves links out, as on the web, and a download takes a link's or an image's own address. A hover names its filter too, so a request never leaves it to the module.
-const STATE_FILTERS: Readonly<Record<string, readonly unknown[]>> = { hover: ["links", "buttons", "every", "prose", "inputs"], double_click: ["buttons", "every", "prose", "inputs"], download: ["links", "images"] };
+export const STATE_FILTERS: Readonly<Record<string, readonly unknown[]>> = { hover: ["links", "buttons", "every", "prose", "inputs"], double_click: ["buttons", "every", "prose", "inputs"], download: ["links", "images"] };
 const state_choice = (action: unknown, filter: unknown): Mapped | undefined =>
   typeof action === "string" && Object.hasOwn(STATE_FILTERS, action) && STATE_FILTERS[action]!.includes(filter) ? { action: action as PageHintAction, filter: filter as PageHintFilter } : undefined;
 
