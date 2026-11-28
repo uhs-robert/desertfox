@@ -247,7 +247,7 @@
       return text === "" ? undefined : text;
     }
 
-    // The fixed action of each target: a tab is selected, a menu, a drop-down or a bookmarks folder opens, a download row is chosen as a click on it would, a radio is chosen, a text field of a page takes the focus, a button runs its command or is clicked.
+    // The fixed action of each target: a tab is selected, a sidebar row clicks its own link (never its delete or close button), a menu, a drop-down or a bookmarks folder opens, a download row is chosen as a click on it would, a radio is chosen, a text field of a page takes the focus, a button runs its command or is clicked.
     function kind_of(element) {
       if (element.localName === "tab") return "tab";
       if (element.localName === "sidebar-tab-row") return "row";
@@ -710,7 +710,7 @@
       if (held.length > 0 && token === ESCAPE) return { take: true, held: [] };
       const step = (keys) => {
         const going = bindings.filter((binding) => keys.length <= binding.length && keys.every((key, index) => binding[index] === key));
-        if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true };
+        if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true, keys };
         return going.length > 0 ? { take: true, held: keys } : undefined;
       };
       return step([...held, token]) ?? (held.length > 0 ? step([token]) : undefined) ?? { take: false, held: [] };
@@ -749,7 +749,6 @@
     // The start the key taker calls for a hint key on a page this file labels. True when it asked the extension.
     function start_page({ window: win, browser, event, keys, count }) {
       if (event?.isTrusted !== true || typeof keys !== "string" || !Number.isInteger(count) || !core.may_act(win)) return false;
-      if (browser !== undefined && browser === win.SidebarController?.browser) return start_sidebar(win, event, keys);
       const doc = page_document(browser);
       const kind = doc ? undefined : content_kind(browser);
       if ((!doc && !kind) || tabs_of(win)?.selectedBrowser !== browser) return false;
@@ -757,9 +756,10 @@
       return starting?.win === win;
     }
 
-    // The sidebar's start for a `hint.browser` binding it matched itself, since its own `g` of `gg` would take the binding's first key before `on_free_key` hears it. The sidebar names its own browser for the panels and the vertical strip alike.
+    // The sidebar's start for a `hint.browser` binding it matched itself with `match_binding`. In the sidebar panels and the vertical strip the sidebar's listener alone owns the binding: `on_free_key` leaves those places alone, so no listener order splits a binding or takes the `g` of the sidebar's `gg`.
     // Only the places `chrome_place` labels, so a panel or a strip the user left has no start, and only a binding the state lists.
-    function start_sidebar(win, event, keys) {
+    function start_sidebar({ window: win, event, keys }) {
+      if (event?.isTrusted !== true || typeof keys !== "string" || !core.may_act(win)) return false;
       if (!core.chrome_hint_keys(win).some((binding) => binding.join(" ") === keys)) return false;
       const place = chrome_place(win);
       if (!(place?.sidebar || place?.strip) || field_focused(win)) return false;
@@ -782,7 +782,8 @@
       const bindings = core.chrome_hint_keys(win);
       // The menu test reads every menu of the window, so it goes last: most keys are typed in a page, which `chrome_place` turns away cheaply.
       const place = (holder === undefined || holder === PREFIX_OWNER) && bindings.length > 0 ? chrome_place(win) : undefined;
-      const free = place && !field_focused(win) && !menu_open(win.document);
+      // The sidebar's listener owns the binding in its panels and the strip, see `start_sidebar`.
+      const free = place && !place.sidebar && !place.strip && !field_focused(win) && !menu_open(win.document);
       const step = free ? match_binding(bindings, record.held, event) : { take: false, held: [] };
       record.held = step.held;
       if (step.held.length > 0) core.hold_keys(win, PREFIX_OWNER);
@@ -1708,7 +1709,7 @@
     core.register_kind("chrome_hints.pick", pick);
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
-    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page });
+    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, match_binding });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
     core.set_hello_flag("hint_links", true);
