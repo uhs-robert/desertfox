@@ -68,6 +68,8 @@
     const PAGE_HOST_CLASS = "desertfox-page-hints";
     // Holds the window's keys while the first keys of a binding wait for the rest, so the popup walk leaves the next key alone.
     const PREFIX_OWNER = "chrome_hints.prefix";
+    // Holds the window for the one Enter a tree pick types, apart from KEY_OWNER so its release never drops the hold of a session or start that began meanwhile.
+    const TYPED_OWNER = "chrome_hints.typed";
     // A start token lives this long. Its key holds the window's keys meanwhile, as a session does.
     const START_TOKEN_MS = 3000;
     // How long after a `hint.browser` binding typed in a page a plain collect may label a control that grants. The key goes to the content script, and its start comes back in well under this.
@@ -325,9 +327,9 @@
     }
 
     // An element's box in its window's own pixels. A dialog's or a page's document sits in frames of the window, so each frame's place adds up. A page's own pixels are scaled by its zoom, so each hop scales the box before it adds the frame's place.
-    function window_box(win, element) {
-      const box = box_of(element);
-      let doc = element.ownerDocument;
+    const window_box = (win, element) => mapped_box(win, element.ownerDocument, box_of(element));
+    function mapped_box(win, from_doc, box) {
+      let doc = from_doc;
       while (doc && doc !== win.document) {
         const context = doc.defaultView?.browsingContext;
         const frame = context?.embedderElement;
@@ -442,6 +444,10 @@
     const DOUBLE_CLICK_FILTERS = ["buttons", "every", "prose", "inputs"];
     const DOWNLOAD_FILTERS = ["links", "images"];
     const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
+    // The actions of `ht`: the module copies the target's text, markup or selector itself and fills no register. Every copy, links included, needs the user's own typed label (see `pick`).
+    const TEXT_ACTIONS = ["copy_text", "copy_html", "copy_selector"];
+    const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS];
+    const MAX_COPY_BYTES = 65536;
     const PAGE_BUTTONS = "button, [role=button], moz-button, moz-box-button, input[type=button], input[type=submit], input[type=reset], input[type=image]";
     const PAGE_HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
     const NO_OWN_TEXT = new Set(["script", "style", "noscript", "template", "textarea", "option", "title", "meta", "link", "head", "svg", "math", "text", "tspan", "desc", "defs", "datalist", "optgroup", "select"]);
@@ -506,13 +512,16 @@
     // Firefox's own sidebar panels whose rows get labels, by exact address, so an add-on's sidebar (webext-panels.xhtml) and the XUL trees never do.
     // Their rows are `sidebar-tab-row`, with the page's own button for the row's main link in the row's shadow root.
     const SIDEBAR_HINT_PAGES = new Set(["chrome://browser/content/sidebar/sidebar-history.html", "chrome://browser/content/sidebar/sidebar-syncedtabs.html", "chrome://browser/content/sidebar/sidebar-opentabs.html"]);
+    // The default bookmarks panel is a XUL tree, whose rows are no elements. By exact address, the id of the tree that gets labels.
+    const SIDEBAR_TREE_PAGES = new Map([["chrome://browser/content/places/bookmarksSidebar.xhtml", "bookmarks-view"]]);
     const SIDEBAR_ROWS = "sidebar-tab-row, summary";
     const SIDEBAR_ROW_MAIN = "a#fxview-tab-row-main";
 
     // The open sidebar panel's document, when this file labels it.
     function sidebar_panel_document(win) {
       const doc = win.SidebarController?.browser?.contentDocument;
-      return doc?.nodePrincipal?.isSystemPrincipal === true && SIDEBAR_HINT_PAGES.has(String(doc.documentURI ?? "").replace(/[?#].*$/, "")) ? doc : undefined;
+      const address = String(doc?.documentURI ?? "").replace(/[?#].*$/, "");
+      return doc?.nodePrincipal?.isSystemPrincipal === true && (SIDEBAR_HINT_PAGES.has(address) || SIDEBAR_TREE_PAGES.has(address)) ? doc : undefined;
     }
 
     // A row's link is its pick. The row's delete and close buttons are never taken, so no pick removes anything. A group header folds, which changes nothing stored.
@@ -520,10 +529,91 @@
 
     // The rows of the panel that show at their place in the panel. Rows outside its view are rendered too, and a header folds.
     function sidebar_targets(win, doc) {
+      const tree_id = SIDEBAR_TREE_PAGES.get(String(doc.documentURI ?? "").replace(/[?#].*$/, ""));
+      if (tree_id !== undefined) return tree_targets(win, doc.getElementById(tree_id));
       const view = doc.defaultView;
       const area = { left: 0, top: 0, width: view.innerWidth, height: view.innerHeight };
       const rows = deep_all(doc, SIDEBAR_ROWS).filter((element) => within(box_of(element), area) && (element.localName !== "sidebar-tab-row" || row_main(element) !== null));
       return visible_targets(win, rows).map((target) => ({ ...target, silent: true }));
+    }
+
+    // ---- XUL tree rows: a row is no element, so a target holds the tree, the row index and the row's identity at the collect.
+
+    // nsINavHistoryResultNode.RESULT_TYPE_SEPARATOR. A separator has nothing to pick.
+    const TREE_SEPARATOR = 12;
+
+    // What names the row's node: its bookmark guid, else its address. The row index alone moves when a folder above it opens or closes.
+    function tree_row_identity(view, row) {
+      if (!Number.isInteger(row) || row < 0 || row >= view.rowCount) return undefined;
+      let node;
+      try {
+        node = view.nodeForTreeIndex(row);
+      } catch (_) {
+        return undefined;
+      }
+      if (!node || node.type === TREE_SEPARATOR) return undefined;
+      const identity = node.bookmarkGuid || node.uri;
+      return typeof identity === "string" && identity !== "" ? identity : undefined;
+    }
+
+    // The row's text cell in the tree's own pixels, clipped to the rows' body, or undefined when no part of it shows.
+    // The last row can be cut by the body, so it keeps the part that shows, and a part too small to label drops.
+    function tree_row_box(tree, row, body_box) {
+      const cell = tree.getCoordsForCellItem(row, tree.columns.getFirstColumn(), "text");
+      const left = body_box.left + cell.x;
+      const top = Math.max(body_box.top + cell.y, body_box.top);
+      const bottom = Math.min(body_box.top + cell.y + cell.height, body_box.top + body_box.height);
+      const box = { left, top, width: cell.width, height: bottom - top };
+      return big_enough(box) ? box : undefined;
+    }
+
+    // The visible rows of `tree`, as targets with no element. `getLastVisibleRow` can name a row past the last one.
+    function tree_targets(win, tree) {
+      const view = tree?.view;
+      if (!view || !tree.treeBody || !tree.columns || view.rowCount === 0) return [];
+      const body_box = box_of(tree.treeBody);
+      const window_view = { left: 0, top: 0, width: win.innerWidth, height: win.innerHeight };
+      const found = [];
+      const last = Math.min(tree.getLastVisibleRow(), view.rowCount - 1);
+      for (let row = Math.max(tree.getFirstVisibleRow(), 0); row <= last; row++) {
+        const identity = tree_row_identity(view, row);
+        const inner = identity === undefined ? undefined : tree_row_box(tree, row, body_box);
+        const box = inner && mapped_box(win, tree.ownerDocument, inner);
+        if (box && within(box, window_view)) found.push({ tree_row: { tree, row, identity }, box, place: "window", silent: true });
+      }
+      return found;
+    }
+
+    // The target's row names the same node as at the collect, in a tree still in the document. A folder that opened or closed above it moves the index.
+    // The view is read fresh each time: from the module's sandbox two reads of `tree.view` are not the same object, so the node alone says whether the row is the one that was labelled.
+    const tree_row_same = ({ tree, row, identity }) => tree.isConnected && tree.view != null && tree_row_identity(tree.view, row) === identity;
+
+    // Where the row shows now, so a label follows a tree that scrolled. Undefined once the row names another node.
+    function tree_row_now(win, tree_row) {
+      if (!tree_row_same(tree_row)) return undefined;
+      const { tree, row } = tree_row;
+      const inner = tree_row_box(tree, row, box_of(tree.treeBody));
+      return inner && mapped_box(win, tree.ownerDocument, inner);
+    }
+
+    // Selects the row and types Enter into the focused tree, which opens a bookmark and toggles a folder as the user's own Enter does. The key goes out after this event, so the row is checked again then.
+    // The window's keys are held while it goes out, so the sidebar's listener does not read the typed Enter as its own open key.
+    function pick_tree_row(win, { tree_row }) {
+      const { tree, row } = tree_row;
+      // A wheel scroll moves rows out of the body without changing which node sits at an index, so the row must also be in view.
+      if (win.closed || !tree_row_same(tree_row) || row < tree.getFirstVisibleRow() || row > tree.getLastVisibleRow()) return { ok: false, error: "The hint's target moved" };
+      tree.view.selection.select(row);
+      tree.focus();
+      const sent = core.type_key(win, "Enter", () => {
+        const refusal = !tree_row_same(tree_row) ? "the row moved" : core.focused_element(win)?.ownerDocument !== tree.ownerDocument ? "the focus left the panel" : !core.hold_keys(win, TYPED_OWNER) ? `${core.keys_held_by(win)} holds the keys` : undefined;
+        if (refusal) {
+          core.log_once(`a picked tree row was not opened: ${refusal}`);
+          return false;
+        }
+        win.setTimeout(() => core.release_keys(win, TYPED_OWNER), 0);
+        return true;
+      });
+      return sent ? { ok: true } : { ok: false, error: "The row could not be opened here" };
     }
 
     // The vertical tab strip, with the focus in it: gB there labels the window's own controls, its tabs among them.
@@ -537,6 +627,7 @@
     }
 
     // Where the focus sits in chrome, when it is a place this file labels: a tab's prompt or a settings sub-dialog (both a `dialogFrame`), an open panel this file labels, or the Library or Page Info.
+    const in_dialog_frame = (win, doc) => doc !== win.document && !!doc.defaultView?.browsingContext?.embedderElement?.classList?.contains("dialogFrame");
     // Undefined with the focus in a page, whose content script takes the keys, or anywhere else.
     function chrome_place(win) {
       const type = window_type(win);
@@ -547,7 +638,7 @@
       if (!doc) return undefined;
       if (doc !== win.document && doc === sidebar_panel_document(win)) return { doc, frame_win: doc.defaultView, sidebar: true };
       if (doc === win.document && in_vertical_strip(win, focused)) return { strip: true };
-      if (doc !== win.document && doc.defaultView?.browsingContext?.embedderElement?.classList?.contains("dialogFrame")) return labelled_dialog(doc) ? { doc, frame_win: doc.defaultView } : undefined;
+      if (in_dialog_frame(win, doc)) return labelled_dialog(doc) ? { doc, frame_win: doc.defaultView } : undefined;
       // A panel view that slid in, such as the blocked-download view, can leave no element focused. The keys then go to the window's own document, under the open panel.
       const nothing_focused = focused === win.document.documentElement || focused === win.document.body;
       const opened = open_panels(win.document).find(({ panel }) => holds(panel, focused) || nothing_focused);
@@ -562,7 +653,12 @@
 
     // A field where a session would read what the user types: the address bar, the find bar, a tab-modal prompt, or a page no content script reaches.
     // `focused_element` stops at a page in another process, so the window's input state covers a field there.
-    const field_focused = (win) => core.is_field(core.focused_element(win)) || core.ime_in_field(win);
+    // A select in a labelled dialog is no field: Firefox opens the print dialog with its printer select focused, and gB must start there. A text field there still is one.
+    function field_focused(win) {
+      const focused = core.focused_element(win);
+      const select_in_dialog = focused?.localName === "select" && in_dialog_frame(win, focused.ownerDocument) && labelled_dialog(focused.ownerDocument);
+      return (core.is_field(focused) && !select_in_dialog) || core.ime_in_field(win);
+    }
 
     // The window the request names, only when it is a browser window in front. A window that lost the focus between the key and the request gets no session.
     function window_for(window_id) {
@@ -904,7 +1000,7 @@
       end_session(true);
       if (!core.hold_keys(win, KEY_OWNER)) throw new Error("another feature holds the window's keys");
       // `picker_keys`: the extension runs hint mode keys, so `/` opens text mode. `query` is the typed text of the last draw, undefined in label mode.
-      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || needs_typed_label(win, panel, frame_win), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page } };
+      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || needs_typed_label(win, panel, frame_win) || found.some((target) => target.tree_row), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page } };
       session.undo.push(() => core.release_keys(win, KEY_OWNER));
       try {
         add_session_parts(win, found, theme, panel, frame_win, page);
@@ -915,13 +1011,13 @@
       }
     }
 
-    // Where a pick can grant, the label the user typed must name the target, so an extension cannot pick another control: a page of Firefox's own, a doorhanger, a grant panel and a grant dialog.
+    // Where a pick can grant, the label the user typed must name the target, so an extension cannot pick another control: a page of Firefox's own, a doorhanger, a grant panel, a grant dialog and a bookmarks tree row, whose Enter opens any bookmark, about: and javascript: ones too.
     const needs_typed_label = (win, panel, frame_win) => panel?.panel.id === DOORHANGER_ID || panel?.row.at_once !== undefined || (frame_win !== undefined && grant_dialog(frame_win.document)) || window_type(win) === FILE_HANDLER;
 
     function add_session_parts(win, found, theme, panel, frame_win, page) {
       const doc = win.document;
       for (const target of found) {
-        const kind = target.element ? kind_of(target.element) : "remote";
+        const kind = target.element ? kind_of(target.element) : target.tree_row ? "tree_row" : "remote";
         // A target in a content process brings the text its frame script read, which is foreign input here too.
         const text = session.picker_keys && !target.silent ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
         session.targets.set(next_target_id++, { ...target, kind, text });
@@ -1069,6 +1165,7 @@
       if (action === "hover") return HOVER_FILTERS.includes(filter);
       if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
+      if (TEXT_ACTIONS.includes(action)) return filter === "every";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     function page_collect({ session: tag, start, action, colors, filter, rapid }) {
@@ -1191,7 +1288,9 @@
       for (const [id, text] of rows) {
         const target = session.targets.get(id);
         // A target in a content process has the box the route mapped, at its collect.
-        target.drawn = target.element ? window_box(session.win, target.element) : target.box;
+        // A tree row that scrolled out of view or now names another node has no place to draw, so it gets no label and no pick.
+        target.drawn = target.element ? window_box(session.win, target.element) : target.tree_row ? tree_row_now(session.win, target.tree_row) : target.box;
+        if (!target.drawn) continue;
         const node = label_node(doc, text, typed_length);
         node.style.cssText = (page ? PAGE_LABEL_STYLE : LABEL_STYLE) + (id === active ? (page ? PAGE_ACTIVE_STYLE : ACTIVE_STYLE) : "");
         node.children[0].style.cssText = LABEL_TYPED_STYLE;
@@ -1566,7 +1665,8 @@
       const { win, look, keyed, page } = session;
       // The extension holds the Space toggle, so it says at each pick whether the session stays. An extension without `rt` sends none, and the session keeps what its start chose.
       if (page && (stays === 0 || stays === 1) && RAPID_ACTIONS.includes(page.action)) page.rapid = stays === 1;
-      const named_by_keys = !session.spelled_keys || spelled(session, id);
+      // A copy always needs the spelled label, whatever kind of session it runs in: a copy puts a page's text on the clipboard, so a request alone never makes one.
+      const named_by_keys = !(session.spelled_keys || COPY_ACTIONS.includes(page?.action)) || spelled(session, id);
       // A rapid session stays open after a pick, with what the user typed forgotten until the extension draws every label again.
       const rapid = page?.rapid === true;
       const remote = element ? undefined : rapid ? page.remote : take_remote(page);
@@ -1581,6 +1681,7 @@
       }
       // A copy after Space turned rapid off still joins the list the earlier picks made, as in content hint mode.
       const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid || owner.picked ? owner : undefined, tag, address, win) : undefined;
+      if (target.tree_row) return pick_tree_row(win, target);
       if (!element) return content_pick(win, target, look, page, remote, keep);
       if (win.closed || !element.isConnected) return { ok: false, error: "The hint's target is gone" };
       if (bar_waits(element)) return { ok: false, error: "The prompt is not ready yet" };
@@ -1590,6 +1691,7 @@
         focus_target(element);
         return { ok: true };
       }
+      if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(element, page.action) : { ok: false, error: "Type the hint key to pick this" };
       // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
       if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
       // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
@@ -1651,6 +1753,7 @@
       const picked = await reply;
       if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
+      if (TEXT_ACTIONS.includes(page.action)) return copy_string(picked.text);
       return run_link(win, picked.href, page.action, keep);
     }
 
@@ -1734,6 +1837,79 @@
       const principal = Services.scriptSecurityManager.createNullPrincipal({ userContextId: tabs_of(win)?.selectedTab?.userContextId ?? 0, privateBrowsingId: is_private ? 1 : 0 });
       save.call(win, address, null, null, null, true, true, null, null, null, is_private, principal);
       return { ok: true };
+    }
+
+    // ---- The copies of `ht`. The text goes from the page to the clipboard inside this process and never to the extension, so a failure names a fixed reason and no text.
+    const COPY_ERRORS = { nothing: "There is nothing to copy", password: "This target holds a password field", failed: "Could not copy" };
+
+    // At most `MAX_COPY_BYTES` of UTF-8, cut at a whole character.
+    function cut_to_copy_cap(text) {
+      const bytes = new TextEncoder().encode(text.slice(0, MAX_COPY_BYTES));
+      if (bytes.length <= MAX_COPY_BYTES) return text.slice(0, MAX_COPY_BYTES);
+      let end = MAX_COPY_BYTES;
+      while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+      return new TextDecoder().decode(bytes.subarray(0, end));
+    }
+
+    function copy_string(text) {
+      if (typeof text !== "string" || text.trim() === "") return { ok: false, error: COPY_ERRORS.nothing };
+      try {
+        Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(cut_to_copy_cap(text));
+        return { ok: true };
+      } catch (_) {
+        return { ok: false, error: COPY_ERRORS.failed };
+      }
+    }
+
+    // The shortest CSS selector that matches only this element in its own root. A port of src/content/lib/selector_of.ts: test/browser_module/selector_of_parity.test.ts runs both on one fixture.
+    // An id or class a build tool made up would change on the next deploy, and a name that needs CSS escaping is unusable.
+    // selector_of port: begin
+    const GENERATED_NAME = /\d{4,}|[0-9a-f]{8,}|^(css|sc|jsx)-/i;
+    const PLAIN_NAME = /^[A-Za-z_][\w-]*$/;
+    const usable_name = (name) => PLAIN_NAME.test(name) && !GENERATED_NAME.test(name);
+    function selector_step(node, siblings) {
+      const same_tag = Array.from(siblings).filter((sibling) => sibling.localName === node.localName);
+      if (same_tag.length <= 1) return node.localName;
+      const classes = Array.from(node.classList).filter(usable_name);
+      if (classes.length > 0) {
+        const shared = same_tag.filter((sibling) => {
+          const own = new Set(Array.from(sibling.classList));
+          return classes.every((name) => own.has(name));
+        });
+        if (shared.length === 1) return node.localName + classes.map((name) => `.${name}`).join("");
+      }
+      return `${node.localName}:nth-of-type(${same_tag.indexOf(node) + 1})`;
+    }
+    function selector_of(element) {
+      const root = element.getRootNode();
+      const count_matches = (selector) => root.querySelectorAll(selector).length;
+      const steps = [];
+      for (let node = element; node; node = node.parentElement) {
+        if (usable_name(node.id) && count_matches(`#${node.id}`) === 1) {
+          steps.push(`#${node.id}`);
+          break;
+        }
+        steps.push(selector_step(node, node.parentNode?.children ?? [node]));
+      }
+      for (let length = 1; length < steps.length; length++) {
+        const selector = steps.slice(0, length).reverse().join(" > ");
+        if (count_matches(selector) === 1) return selector;
+      }
+      return steps.reverse().join(" > ");
+    }
+    // selector_of port: end
+
+    // A password field's value is no text of the page, but its markup can carry one, so a copy of a box that holds one is refused. A template's content is no child of the template, yet the markup holds it, so the walk goes into it.
+    const holds_password = (root) => root.matches?.("input[type=password]") === true || [...root.querySelectorAll("input[type=password], template")].some((inner) => inner.localName === "input" || holds_password(inner.content));
+
+    function copy_text_of(element, action) {
+      try {
+        if (action === "copy_selector") return copy_string(selector_of(element));
+        if (holds_password(element)) return { ok: false, error: COPY_ERRORS.password };
+        return copy_string(action === "copy_html" ? element.outerHTML : String(element.textContent ?? "").trim());
+      } catch (_) {
+        return { ok: false, error: COPY_ERRORS.failed };
+      }
     }
 
     // A new tab loads the address as a link the user opened would, with no principal of the page or of chrome behind it.
@@ -1883,6 +2059,7 @@
     core.set_hello_flag("hint_links", true);
     core.set_hello_flag("hint_filters", true);
     core.set_hello_flag("hint_states", true);
+    core.set_hello_flag("hint_texts", true);
     core.set_hello_flag("rapid_toggle", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });

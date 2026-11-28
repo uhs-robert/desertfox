@@ -25,14 +25,14 @@ export const chrome_hints = create_chrome_hints({
   call: (kind, args) => browser_module_call.call(kind, args),
   letters: async () => clean_letters((await get_config()).settings.hint_letters),
   colors: async () => label_colors((await browser.storage.local.get(THEME_STORAGE_KEY))[THEME_STORAGE_KEY] as StoredTheme | undefined),
-  notify: async (window_id, message) => {
+  notify: async (window_id, message, kind = "error") => {
     const [tab] = await browser.tabs.query(window_id === undefined ? { active: true, lastFocusedWindow: true } : { active: true, windowId: window_id });
-    await show_toast_on_tab({ tab_id: tab?.id }, "hint.browser", message, "error");
+    await show_toast_on_tab({ tab_id: tab?.id }, "hint.browser", message, kind);
   },
   new_session: () => 1 + Math.floor(Math.random() * 0x7ffffffe),
   page_action: async (keys) => {
     const hello = await read_module_hello();
-    const chosen = page_hint_action_of(await stored_keymap(browser.storage.local), keys, has_hello_feature(hello, HELLO_FEATURES.hint_links), has_hello_feature(hello, HELLO_FEATURES.hint_filters), has_hello_feature(hello, HELLO_FEATURES.hint_states));
+    const chosen = page_hint_action_of(await stored_keymap(browser.storage.local), keys, has_hello_feature(hello, HELLO_FEATURES.hint_links), has_hello_feature(hello, HELLO_FEATURES.hint_filters), has_hello_feature(hello, HELLO_FEATURES.hint_states), has_hello_feature(hello, HELLO_FEATURES.hint_texts));
     return module_toggles_rapid(hello) ? { ...chosen, rapid_toggle: true } : chosen;
   },
   // The picks stay in the module until this read, and then the page's own copy path runs on them. The tab is the one the session started on, and the module hands the picks only to that tab.

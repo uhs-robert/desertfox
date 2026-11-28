@@ -420,6 +420,24 @@ test("a module with the hx feature also maps hover, double click and download, a
   }
 });
 
+test("a module with the ht feature maps the three text copies to the every filter, and a module without it, a rapid copy or another filter is refused", () => {
+  const keymap = compiled({ normal: { gT: { id: "hint.run", args: { action: "copy_text", filter: "all", rapid: true } }, gB: { id: "hint.run", args: { action: "copy_html", filter: "links" } }, gX: { id: "hint.run", args: { action: "copy_image", filter: "images" } } } });
+  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true);
+  assert.deepEqual(action("; y t"), { ok: true, action: "copy_text", filter: "every" }, "the web's all filter maps to every");
+  assert.deepEqual(action("; y h"), { ok: true, action: "copy_html", filter: "every" });
+  assert.deepEqual(action("; y c"), { ok: true, action: "copy_selector", filter: "every" });
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  // Repeat and another filter refuse, and the picture copy waits for its own change.
+  for (const keys of ["g T", "g B", "g X", "; y i"]) assert.deepEqual(action(keys), refused, keys);
+  // An older module has no ht, whichever other features it has.
+  for (const keys of ["; y t", "; y h", "; y c"]) {
+    for (const [extended, filters, states] of [[false, false, false], [true, false, false], [true, true, false], [true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, false), refused, `${keys} ${extended} ${filters} ${states}`);
+  }
+  // The link copies and the hx keys keep their own mapping.
+  assert.deepEqual(action("; y l"), { ok: true, action: "yank", filter: "links" });
+  assert.deepEqual(action("; h b"), { ok: true, action: "hover", filter: "buttons" });
+});
+
 const with_rules = (site_rules: unknown[]): CompiledKeymap => compile_config({ config: { ...empty_config(), settings: { site_rules } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
 const published = (keymap: CompiledKeymap) => address_trees_of_keymap(keymap, allowed, real_check);
 const address_trees = (site_rules: unknown[]) => address_trees_of_keymap(with_rules(site_rules), allowed, real_check);

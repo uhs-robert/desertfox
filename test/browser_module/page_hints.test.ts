@@ -707,7 +707,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.get(run.id_of(5, long)!), "x".repeat(protocol.CHROME_HINT_TEXT_CHARS));
   assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
-  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf hx rt");
+  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf hx ht rt");
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);
@@ -1415,4 +1415,132 @@ test("a download from a private window gives its null principal the private brow
   assert.equal(saves.length, 1);
   assert.equal(saves[0]![9], true);
   assert.deepEqual(plain(saves[0]![10]), { null_principal: { userContextId: 0, privateBrowsingId: 1 } });
+});
+
+// Text copies (`ht`): the module puts the text, markup or selector of one box on the clipboard and tells the extension nothing.
+
+// A paragraph with a tail past the 64 characters the target texts of the draw carry, so a leak of the copy shows in what the module sent.
+const TAIL = "TAIL-OF-THE-PAGE-TEXT";
+const LONG_TEXT = `${"a line of the page that is long enough ".repeat(3)}${TAIL}`;
+const prose = (left: number, top: number, text = LONG_TEXT, props: Record<string, unknown> = {}) => el("p", left, top, { text, outerHTML: `<p>${text}</p>`, ...props });
+
+test("a text copy puts the box's text, its markup or its selector on the clipboard, fills no register, and sends nothing of it to the extension", async () => {
+  for (const [action, expected] of [["copy_text", LONG_TEXT], ["copy_html", `<p>${LONG_TEXT}</p>`], ["copy_selector", "#note"]] as const) {
+    const note = prose(20, 20, LONG_TEXT, { id: "note" });
+    const run = start_on("about:preferences", (root) => root.append(note, prose(20, 80, "another box of text")));
+    const { pick } = await labelled_session(run, 5, action, { filter: "every" });
+    assert.equal((await pick(note))?.ok, true, action);
+    assert.deepEqual(run.copied, [expected], action);
+    assert.equal(run.chrome.opened.length, 0);
+    assert.equal(JSON.stringify(run.from_module()).includes(TAIL), false, `${action} sent the text to the extension`);
+    assert.equal(run.held(), undefined, "the session stayed open");
+  }
+});
+
+test("a copy is refused unless the user's own typed label named the box, and then nothing reaches the clipboard", async () => {
+  for (const action of ["copy_text", "copy_html", "copy_selector", "yank"]) {
+    const note = prose(20, 20);
+    const web = link("https://example.test/x", 20, 80);
+    const run = start_on("about:preferences", (root) => root.append(note, web));
+    const { pick } = await labelled_session(run, 5, action, action === "yank" ? { filter: "links" } : { filter: "every" });
+    const picked = await pick(action === "yank" ? web : note, false);
+    assert.equal(picked?.ok, false, action);
+    assert.equal(picked?.error, "The keys typed do not name this hint");
+    assert.deepEqual(run.copied, [], `${action} copied with no typed label`);
+  }
+  // The label of another box does not count either.
+  const note = prose(20, 20);
+  const other = prose(20, 80, "another box of text");
+  const run = start_on("about:preferences", (root) => root.append(note, other));
+  const { labels } = await labelled_session(run, 6, "copy_text", { filter: "every" });
+  run.chrome.press(labels.get(run.id_of(6, other)!)!);
+  assert.equal((await run.pick(6, run.id_of(6, note)!))?.ok, false);
+  assert.deepEqual(run.copied, []);
+});
+
+test("a copy is cut to 64 KB of UTF-8 at a whole character, and an empty box or a box with a password field copies nothing and names a fixed reason", async () => {
+  for (const [text, bytes] of [["x".repeat(100_000), 65536], ["€".repeat(30_000), 65535], ["\u{1F600}".repeat(20_000), 65536]] as const) {
+    const big = prose(20, 20, text);
+    const run = start_on("about:preferences", (root) => root.append(big));
+    const { pick } = await labelled_session(run, 5, "copy_text", { filter: "every" });
+    assert.equal((await pick(big))?.ok, true);
+    assert.equal(new TextEncoder().encode(run.copied[0]!).length, bytes);
+    assert.ok(!run.copied[0]!.includes("�"), "the cut split a character");
+  }
+  const secret = el("div", 20, 80, { text: "label", outerHTML: '<div><input type="password" value="hunter2"></div>' });
+  const password = el("input", 20, 100, { type: "password" });
+  password.setAttribute("type", "password");
+  secret.append(password);
+  const run = start_on("about:preferences", (root) => root.append(secret));
+  const first = await labelled_session(run, 5, "copy_html", { filter: "every" });
+  assert.equal((await first.pick(secret))?.error, "This target holds a password field");
+  assert.deepEqual(run.copied, []);
+  const blank = el("div", 20, 20, { text: "   ", outerHTML: "<div>   </div>" });
+  const again = start_on("about:preferences", (root) => root.append(blank, el("button", 200, 20)));
+  const second = await labelled_session(again, 6, "copy_text", { filter: "every" });
+  assert.equal((await second.pick(blank))?.error, "There is nothing to copy");
+  assert.deepEqual(again.copied, []);
+});
+
+test("a clipboard that fails gives a fixed error that echoes none of the page's text", async () => {
+  const note = prose(20, 20);
+  const run = start_on("about:preferences", (root) => root.append(note));
+  run.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = {
+    getService: () => ({
+      copyString: () => {
+        throw new Error(`no clipboard for ${LONG_TEXT}`);
+      },
+    }),
+  };
+  const { pick } = await labelled_session(run, 5, "copy_text", { filter: "every" });
+  const result = await pick(note);
+  assert.equal(result?.ok, false);
+  assert.equal(result?.error, "Could not copy");
+  assert.equal(JSON.stringify(run.from_module()).includes(TAIL), false);
+});
+
+test("a text copy goes only with the every filter and never repeats", async () => {
+  for (const action of ["copy_text", "copy_html", "copy_selector"]) {
+    for (const filter of [undefined, "links", "images", "buttons", "prose", "inputs", "scrollable"]) {
+      const run = start_on("about:preferences", (root) => root.append(prose(20, 20), el("button", 200, 20)));
+      assert.equal(run.hint_key(), true);
+      assert.equal((await run.collect(5, action, undefined, filter === undefined ? {} : { filter }))?.ok, false, `${action} ${filter}`);
+      assert.equal(run.rows(5).length, 0);
+      assert.equal(run.held(), undefined);
+    }
+    // A rapid flag from a compromised extension does not keep the session open after the copy.
+    const note = prose(20, 20);
+    const run = start_on("about:preferences", (root) => root.append(note, prose(20, 80, "more text")));
+    const { pick } = await labelled_session(run, 6, action, { filter: "every", rapid: 1 });
+    assert.equal((await pick(note))?.ok, true);
+    assert.equal(run.held(), undefined, `${action} stayed open as a rapid session`);
+  }
+});
+
+test("the text copy actions are in the protocol's list and the hello code ht is a known feature", () => {
+  for (const action of ["copy_text", "copy_html", "copy_selector"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
+  assert.equal(protocol.PAGE_HINT_ACTIONS.includes("copy_image" as never), false, "copy_image is B2d-2");
+  assert.equal(protocol.HELLO_FEATURES.hint_texts, "ht");
+  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk ht" } as never, "ht"));
+  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hx" } as never, "ht"), false);
+});
+
+test("a text or markup copy of a box with a password field in a template is refused, as the markup carries the template, and the copied text is trimmed", async () => {
+  for (const action of ["copy_text", "copy_html"]) {
+    const field_in_template = el("input", 0, 0, { type: "password" });
+    field_in_template.setAttribute("type", "password");
+    const content = new Node("#fragment");
+    content.append(field_in_template);
+    const holder = el("div", 20, 20, { text: "label", outerHTML: "<div><template><input type=password value=hunter2></template></div>" });
+    holder.append(el("template", 0, 0, { content }));
+    const run = start_on("about:preferences", (root) => root.append(holder));
+    const { pick } = await labelled_session(run, 5, action, { filter: "every" });
+    assert.equal((await pick(holder))?.error, "This target holds a password field", action);
+    assert.deepEqual(run.copied, []);
+  }
+  const padded = prose(20, 20, "  \n a padded box \n ");
+  const run = start_on("about:preferences", (root) => root.append(padded));
+  const { pick } = await labelled_session(run, 6, "copy_text", { filter: "every" });
+  assert.equal((await pick(padded))?.ok, true);
+  assert.deepEqual(run.copied, ["a padded box"]);
 });

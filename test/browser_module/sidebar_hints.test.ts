@@ -113,7 +113,7 @@ test("the synced tabs panel gets labels too", async () => {
 });
 
 test("a panel off the list, one without the system principal and an add-on's sidebar get no start", () => {
-  for (const options of [{ url: "chrome://browser/content/webext-panels.xhtml" }, { url: "chrome://browser/content/places/bookmarksSidebar.xhtml" }, { system: false }]) {
+  for (const options of [{ url: "chrome://browser/content/webext-panels.xhtml" }, { url: "chrome://browser/content/places/historySidebar.xhtml" }, { system: false }]) {
     const run = with_sidebar((firefox) => sidebar_window(firefox, options));
     assert.ok(!type_gb(run)[1]!.prevented, JSON.stringify(options));
     assert.deepEqual(run.tokens(), []);

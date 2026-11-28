@@ -32,6 +32,9 @@
     const MIN_SIDE_PX = 4;
     const REPLY_MS = 1500;
     const MAX_REPLY_BYTES = 65536;
+    // The copy of `ht` comes back in a pick's reply, up to MAX_COPY_BYTES of text. JSON writes a control character in six bytes, so this bounds the reply of a pick only.
+    const MAX_COPY_BYTES = 65536;
+    const MAX_PICKED_REPLY_BYTES = 6 * MAX_COPY_BYTES + 1024;
     const MAX_ADDRESS_CHARS = 4096;
     const MAX_PIXEL_RATIO = 16;
     // The flag mask of a target row. The frame script sets the same bits.
@@ -39,7 +42,7 @@
     const ALL_BITS = 7;
     // A frame script error names one of these. The text the user reads is chrome's own.
     const COLLECT_ERRORS = { not_here: "Hints do not run on this page", login_form: "Hints do not run on this page", changed: "The page changed", nothing: "Nothing to hint here" };
-    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address" };
+    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field" };
     const PAGE_CHANGED = "The page changed";
     const LINKS_NOT_HERE = "Links cannot be read on this page";
 
@@ -179,7 +182,7 @@
       on(expects, (browser, data) => {
         const asked = awaiting.get(data.req);
         if (!asked || asked.expects !== expects || asked.browser !== browser || data.inner !== asked.inner || browser.innerWindowID !== asked.inner) return;
-        asked.settle(json_bytes(data) > MAX_REPLY_BYTES ? undefined : data);
+        asked.settle(json_bytes(data) > (expects === "picked" ? MAX_PICKED_REPLY_BYTES : MAX_REPLY_BYTES) ? undefined : data);
       });
     }
 
@@ -234,6 +237,7 @@
     function checked_pick(data) {
       if (!data) return { ok: false, error: PAGE_CHANGED };
       if (data.ok !== true) return { ok: false, error: own(PICK_ERRORS, data.error) ?? "The pick failed" };
+      if (data.text !== undefined) return typeof data.text === "string" && data.text !== "" && new TextEncoder().encode(data.text).length <= MAX_COPY_BYTES ? { ok: true, text: data.text } : { ok: false, error: PICK_ERRORS.nothing_to_copy };
       if (data.href === undefined) return { ok: true };
       const href = web_address(data.href);
       return href ? { ok: true, href } : { ok: false, error: PICK_ERRORS.no_link };
@@ -462,6 +466,9 @@
     const DOUBLE_CLICK_FILTERS = ["buttons", "every", "prose", "inputs"];
     const DOWNLOAD_FILTERS = ["links", "images"];
     const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
+    // The actions of `ht`. The frame script reads the text, markup or selector and chrome copies it, the typed label having been checked there.
+    const TEXT_ACTIONS = ["copy_text", "copy_html", "copy_selector"];
+    const MAX_COPY_BYTES = 65536;
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     function allowed_pair(action, filter) {
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
@@ -469,6 +476,7 @@
       if (action === "hover") return HOVER_FILTERS.includes(filter);
       if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
+      if (TEXT_ACTIONS.includes(action)) return filter === "every";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     const BUTTONS = "button, [role=button], input[type=button], input[type=submit], input[type=reset], input[type=image]";
@@ -620,6 +628,57 @@
       return true;
     }
 
+    // The text a copy of `ht` takes from a target: its text, its markup or a selector for it, cut to MAX_COPY_BYTES of UTF-8 at a whole character. The selector is a port of src/content/lib/selector_of.ts, as in chrome hints.
+    // selector_of port: begin
+    const GENERATED_NAME = /\d{4,}|[0-9a-f]{8,}|^(css|sc|jsx)-/i;
+    const PLAIN_NAME = /^[A-Za-z_][\w-]*$/;
+    const usable_name = (name) => PLAIN_NAME.test(name) && !GENERATED_NAME.test(name);
+    function selector_step(node, siblings) {
+      const same_tag = Array.from(siblings).filter((sibling) => sibling.localName === node.localName);
+      if (same_tag.length <= 1) return node.localName;
+      const classes = Array.from(node.classList).filter(usable_name);
+      if (classes.length > 0) {
+        const shared = same_tag.filter((sibling) => {
+          const own = new Set(Array.from(sibling.classList));
+          return classes.every((name) => own.has(name));
+        });
+        if (shared.length === 1) return node.localName + classes.map((name) => `.${name}`).join("");
+      }
+      return `${node.localName}:nth-of-type(${same_tag.indexOf(node) + 1})`;
+    }
+    function selector_of(element) {
+      const root = element.getRootNode();
+      const count_matches = (selector) => root.querySelectorAll(selector).length;
+      const steps = [];
+      for (let node = element; node; node = node.parentElement) {
+        if (usable_name(node.id) && count_matches(`#${node.id}`) === 1) {
+          steps.push(`#${node.id}`);
+          break;
+        }
+        steps.push(selector_step(node, node.parentNode?.children ?? [node]));
+      }
+      for (let length = 1; length < steps.length; length++) {
+        const selector = steps.slice(0, length).reverse().join(" > ");
+        if (count_matches(selector) === 1) return selector;
+      }
+      return steps.reverse().join(" > ");
+    }
+    // selector_of port: end
+    function cut_to_copy_cap(text) {
+      const bytes = new TextEncoder().encode(text.slice(0, MAX_COPY_BYTES));
+      if (bytes.length <= MAX_COPY_BYTES) return text.slice(0, MAX_COPY_BYTES);
+      let end = MAX_COPY_BYTES;
+      while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+      return new TextDecoder().decode(bytes.subarray(0, end));
+    }
+    // A template's content is no child of the template, yet the markup holds it, so the walk goes into it.
+    const holds_password = (root) => root.matches?.("input[type=password]") === true || [...root.querySelectorAll("input[type=password], template")].some((inner) => inner.localName === "input" || holds_password(inner.content));
+    function copy_reply(element, action) {
+      if (action !== "copy_selector" && holds_password(element)) return { ok: false, error: "password" };
+      const text = action === "copy_selector" ? selector_of(element) : action === "copy_html" ? element.outerHTML : String(element.textContent ?? "").trim();
+      return typeof text === "string" && text.trim() !== "" ? { ok: true, text: cut_to_copy_cap(text) } : { ok: false, error: "nothing_to_copy" };
+    }
+
     // One pick per session. A target that waits for Enter runs only with `confirmed: true`.
     addMessageListener(MESSAGE_PREFIX + "pick", ({ data }) => {
       const { req, inner, session: tag, id, confirmed } = data ?? {};
@@ -651,6 +710,7 @@
         }
         // The same rule as in chrome hints: a double click and a download wait for the user's Enter, whatever the target is. This end holds it too, so a pick sent without the Enter does nothing.
         if (ALWAYS_ENTER_ACTIONS.includes(owner.action) && confirmed !== true) return reply({ ok: false, error: "needs_enter" });
+        if (TEXT_ACTIONS.includes(owner.action)) return reply(copy_reply(element, owner.action));
         if (owner.action === "hover") return reply(pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "gone" });
         if (owner.action === "double_click") return reply(pointer_events(element, DOUBLE_CLICK_STEPS) ? { ok: true } : { ok: false, error: "gone" });
         if (owner.action === "download") {
