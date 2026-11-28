@@ -434,7 +434,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11 };
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_inspect: 12 };
     // The extension drops a longer `b` whole.
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
