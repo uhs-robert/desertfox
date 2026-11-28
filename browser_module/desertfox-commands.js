@@ -453,6 +453,7 @@
       win.addEventListener("deactivate", end);
       holds.set(win, {
         browser: browser2,
+        inner: browser2.innerWindowID,
         typed: "",
         collecting: true,
         stop: () => {
@@ -577,6 +578,10 @@
     function line_hold_key(win, browser2, event) {
       const hold = holds.get(win);
       if (!hold) return void 0;
+      if (hold.browser === browser2 && hold.inner !== browser2.innerWindowID) {
+        end_hold(win);
+        return void 0;
+      }
       if (hold.browser === browser2 && event.key !== "Escape") {
         hold_key(hold, event);
         return true;
@@ -654,14 +659,13 @@
       walk.once = true;
       const binding_tokens = [];
       let line_hold;
-      let refocus_on_reply = false;
       let finished = false;
       let cancelled = false;
       const may_return_focus = () => return_focus_to !== void 0 && latest_once_walks.get(win) === handle && !cancelled;
       const return_focus_soon = () => win.setTimeout(() => may_return_focus() && return_focus(win, return_focus_to, browser2, walk.inner), 0);
-      const on_forward_reply = (reply) => {
+      const reply_for = (refocus) => (reply) => {
         on_reply?.(reply);
-        if (refocus_on_reply && may_return_focus()) return_focus_soon();
+        if (refocus && may_return_focus()) return_focus_soon();
       };
       const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser2 && browser2.innerWindowID === walk.inner;
       function feed(event) {
@@ -680,19 +684,18 @@
         if (result.kind_ === "pending") return { kind: "pending" };
         if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
         const context = { window: win, browser: browser2, tab: win.gBrowser.getTabForBrowser(browser2), event };
-        if (!run_leaf(result, path, walk, context, token, on_forward_reply)) return { kind: "ended" };
         const keys = path.join(" ");
         const forward2 = result.leaf.scope === "forward";
+        const refocus = forward2 && !walk.line_keys.has(keys) && !core2.focus_keys(win).includes(keys);
+        if (!run_leaf(result, path, walk, context, token, reply_for(refocus))) return { kind: "ended" };
         if (forward2 && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
           line_hold = holds.get(win);
           line_hold.on_taken = on_line_taken;
           finished = true;
-          refocus_on_reply = false;
           return { kind: "line", keys };
         }
         finished = !walk.held;
-        if (forward2) refocus_on_reply = !core2.focus_keys(win).includes(keys);
-        else if (return_focus_to !== void 0) return_focus_soon();
+        if (!forward2 && return_focus_to !== void 0) return_focus_soon();
         return { kind: "ran", keys, held: walk.held, forward: forward2 };
       }
       const end = () => {

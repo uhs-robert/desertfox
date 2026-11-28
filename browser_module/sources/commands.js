@@ -152,6 +152,7 @@ function define(core) {
     win.addEventListener("deactivate", end);
     holds.set(win, {
       browser,
+      inner: browser.innerWindowID,
       typed: "",
       collecting: true,
       stop: () => {
@@ -310,6 +311,11 @@ function define(core) {
   function line_hold_key(win, browser, event) {
     const hold = holds.get(win);
     if (!hold) return undefined;
+    // A load in the tab made a new document: its keys are its own, not the old line's.
+    if (hold.browser === browser && hold.inner !== browser.innerWindowID) {
+      end_hold(win);
+      return undefined;
+    }
     if (hold.browser === browser && event.key !== "Escape") {
       hold_key(hold, event);
       return true;
@@ -417,14 +423,14 @@ function define(core) {
     const binding_tokens = [];
     let line_hold;
     // `finished`: the leaf ran and no hold keeps the group open. An end before that cancels the sequence.
-    let refocus_on_reply = false;
     let finished = false;
     let cancelled = false;
     const may_return_focus = () => return_focus_to !== undefined && latest_once_walks.get(win) === handle && !cancelled;
     const return_focus_soon = () => win.setTimeout(() => may_return_focus() && return_focus(win, return_focus_to, browser, walk.inner), 0);
-    const on_forward_reply = (reply) => {
+    // Each send decides for itself, so in a Space hold the late answer to a `focus_keys` leaf moves no focus after a later leaf.
+    const reply_for = (refocus) => (reply) => {
       on_reply?.(reply);
-      if (refocus_on_reply && may_return_focus()) return_focus_soon();
+      if (refocus && may_return_focus()) return_focus_soon();
     };
     const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser && browser.innerWindowID === walk.inner;
     function feed(event) {
@@ -444,19 +450,18 @@ function define(core) {
       if (result.kind_ === "pending") return { kind: "pending" };
       if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
       const context = { window: win, browser, tab: win.gBrowser.getTabForBrowser(browser), event };
-      if (!run_leaf(result, path, walk, context, token, on_forward_reply)) return { kind: "ended" };
       const keys = path.join(" ");
       const forward = result.leaf.scope === "forward";
+      const refocus = forward && !walk.line_keys.has(keys) && !core.focus_keys(win).includes(keys);
+      if (!run_leaf(result, path, walk, context, token, reply_for(refocus))) return { kind: "ended" };
       if (forward && walk.line_keys.has(keys) && holds.get(win)?.browser === browser) {
         line_hold = holds.get(win);
         line_hold.on_taken = on_line_taken;
         finished = true;
-        refocus_on_reply = false;
         return { kind: "line", keys };
       }
       finished = !walk.held;
-      if (forward) refocus_on_reply = !core.focus_keys(win).includes(keys);
-      else if (return_focus_to !== undefined) return_focus_soon();
+      if (!forward && return_focus_to !== undefined) return_focus_soon();
       return { kind: "ran", keys, held: walk.held, forward };
     }
     // The line's hold outlives the walk: the line takes its text when it opens.

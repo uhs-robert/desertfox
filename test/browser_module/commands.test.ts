@@ -1554,3 +1554,30 @@ test("the focus stays where the leaf put it in a field, and a late answer after 
   world.window.run_timers();
   assert.equal(focus.focuses(), 0, "the answer came after a newer one-shot started and was cancelled");
 });
+
+test("in a Space hold the late answer to a focus_keys leaf asks for no focus return, though a later leaf's answer does", () => {
+  const tree: ScopeTree = { children: { E: { children: { x: "forward", y: "forward" } } } };
+  const world = armed_world({ tree, focus_keys: ["E x"] });
+  with_focus(world);
+  world.chord();
+  for (const key of ["E", " ", "x", "y"]) world.in_field(key, key === "E" ? { shiftKey: true } : {});
+  assert.deepEqual(world.runs(), [{ keys: "E x", count: 0 }, { keys: "E y", count: 0 }]);
+  const sent = ((world.firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string }[]).filter((message) => message.kind === "run");
+  const answer = (index: number) => world.firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: sent[index]!.id, ok: true }]);
+  // The hold's idle timer would cancel the walk, so the test counts the focus returns the answers set up rather than running the timers.
+  const timers = world.window.timer_count();
+  answer(0);
+  assert.equal(world.window.timer_count(), timers, "the answer to E x, a focus key, set up a focus return");
+  answer(1);
+  assert.equal(world.window.timer_count(), timers + 1, "the answer to E y sets up a focus return");
+});
+
+test("a line key's hold ends when the tab loads another document, so the new page's field keys are its own", () => {
+  const { chord, in_field, core, window, first } = armed_world();
+  chord();
+  in_field(":");
+  assert.equal(in_field("a").prevented, true, "the old document's key goes to the line");
+  (first.browser as { innerWindowID: number }).innerWindowID = 11;
+  assert.equal(in_field("b").prevented, false, "the new document's field types its key");
+  assert.equal(core.take_held_keys(vm.runInContext("globalThis", window.win.context!), true), "", "the hold is over");
+});
