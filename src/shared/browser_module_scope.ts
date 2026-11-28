@@ -3,7 +3,7 @@
 
 import type { CommandDef } from "./command.ts";
 import type { BoundInvocation } from "./invocation.ts";
-import type { AddressTree, NativeLeaf, PageHintAction, ScopeNode, ScopeTree } from "./browser_module_protocol.ts";
+import type { AddressTree, NativeLeaf, PageHintAction, PageHintFilter, ScopeNode, ScopeTree, TabRangeKeyKind } from "./browser_module_protocol.ts";
 import { check_module_args, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
@@ -216,15 +216,19 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
 }
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.
-// Only a lone `hint.run` step maps: a plain click, a tab or a background tab, or a copy of a link's address. Any other action, filter or arg value needs DesertFox's page code, so it is refused.
-export type PageHintChoice = { ok: true; action: PageHintAction } | { ok: false; problem: string };
+// Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`extended`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
+export type PageHintChoice = { ok: true; action: PageHintAction; filter?: PageHintFilter; rapid?: true } | { ok: false; problem: string };
 const PAGE_HINT_REFUSAL = "This hint does not run on this page";
 const ANY_ELEMENT_FILTERS: readonly unknown[] = [undefined, "all", "clickable"];
 const LINK_FILTERS: readonly unknown[] = [...ANY_ELEMENT_FILTERS, "links"];
-// The registry fills every hint arg, so these are the values that change nothing on such a page. `frames` stays free: the page's own frames get no labels.
-const PLAIN_HINT_ARGS: Record<string, readonly unknown[]> = { text: [undefined, ""], rapid: [undefined, false], register: [undefined, ""] };
+// The registry fills every hint arg, so these are the values that change nothing on such a page. `frames` stays free: the page's own frames get no labels. `rapid` is read apart.
+const PLAIN_HINT_ARGS: Record<string, readonly unknown[]> = { text: [undefined, ""], register: [undefined, ""] };
+// What each action does with an image's address. `here` on images is the click of `;I`, which opens the image in a tab.
+const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", tab: "tab", background: "background", window: "window", copy: "yank" };
+// Only these actions repeat: each pick goes on with no page of its own to change.
+const RAPID_ACTIONS: readonly PageHintAction[] = ["tab", "background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string): PageHintChoice {
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -240,10 +244,62 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   }
   const step = leaf && !has_guard(leaf) && leaf.steps.length === 1 ? leaf.steps[0] : undefined;
   if (!step || step.invocation.id !== "hint.run" || step.capture !== undefined || step.invocation.prompt !== undefined) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const { action = "here", filter, frames: _frames, ...rest } = step.invocation.args ?? {};
+  const { action = "here", filter, frames: _frames, rapid, ...rest } = step.invocation.args ?? {};
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  if (action === "here" && ANY_ELEMENT_FILTERS.includes(filter)) return { ok: true, action: "follow" };
-  if ((action === "tab" || action === "background") && LINK_FILTERS.includes(filter)) return { ok: true, action };
-  if (action === "copy" && LINK_FILTERS.includes(filter)) return { ok: true, action: "yank" };
-  return { ok: false, problem: PAGE_HINT_REFUSAL };
+  if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
+  const choice = extended ? extended_choice(action, filter) : plain_choice(action, filter);
+  if (!choice || (rapid === true && !(extended && RAPID_ACTIONS.includes(choice.action)))) return { ok: false, problem: PAGE_HINT_REFUSAL };
+  return { ok: true, ...choice, ...(rapid === true && { rapid: true as const }) };
+}
+
+type Mapped = { action: PageHintAction; filter?: PageHintFilter };
+
+const plain_choice = (action: unknown, filter: unknown): Mapped | undefined => {
+  if (action === "here" && ANY_ELEMENT_FILTERS.includes(filter)) return { action: "follow" };
+  if ((action === "tab" || action === "background") && LINK_FILTERS.includes(filter)) return { action };
+  if (action === "copy" && LINK_FILTERS.includes(filter)) return { action: "yank" };
+  return undefined;
+};
+
+const extended_choice = (action: unknown, filter: unknown): Mapped | undefined => {
+  if (filter === "images") return typeof action === "string" && Object.hasOwn(IMAGE_ACTIONS, action) ? { action: IMAGE_ACTIONS[action]!, filter: "images" } : undefined;
+  if (action === "here" && filter === "links") return { action: "follow", filter: "links" };
+  if (action === "window" && LINK_FILTERS.includes(filter)) return { action: "window" };
+  // The filter on a copy tells the module that the extension reads the picks (`page_links.read`), so it does not copy by itself as it did for an extension from before.
+  if (action === "copy" && LINK_FILTERS.includes(filter)) return { action: "yank", filter: "links" };
+  return plain_choice(action, filter);
+};
+
+// ---- The tab range in the vertical strip (see docs/design/browser_module.md, "Tab range in the strip").
+
+const RANGE_MOVES: readonly unknown[] = ["down", "up", "first", "last"];
+const START_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "start" } };
+const END_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "end" } };
+const ends_mode = ({ id, args }: BoundInvocation): boolean => id === "mode.escape" || (id === "mode.set" && args?.["mode"] === "normal");
+export const plain_leaf = (node: TreeNode | undefined): node is TreeLeaf =>
+  node?.kind === "leaf" && !has_guard(node) && node.steps.every((step) => step.capture === undefined && step.register === undefined && step.invocation.prompt === undefined);
+
+function leaf_at(node: TreeNode | undefined, keys: readonly string[]): TreeLeaf | undefined {
+  let at = node;
+  for (const key of keys) at = at?.kind === "branch" && Object.hasOwn(at.children, key) ? at.children[key] : undefined;
+  return plain_leaf(at) ? at : undefined;
+}
+
+// The trees a key of the strip's tab range comes from: `sidebar` for the key that starts it, `tab_visual` for a key of the range.
+export type RangeTree = "sidebar" | "tab_visual";
+
+// What a key of the strip's range runs, or undefined for a key it does not run. In the `sidebar` tree only `sidebar.visual` counts: the module has made the focused tab the active one, so the range starts there.
+// In the `tab_visual` tree every step must move the range, act on it (at most once) or leave the mode. The strip has no page mode to leave, so a leave step, and the end of an action, become the range's own end. A refused action stops before the end, so the range stays.
+export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree, keys: readonly string[]): { kind: TabRangeKeyKind; invocations: BoundInvocation[] } | undefined {
+  const leaf = leaf_at((current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.[mode], keys);
+  if (!leaf || keys.length === 0) return undefined;
+  const invocations = leaf.steps.map((step) => step.invocation);
+  if (mode === "sidebar") return invocations.length === 1 && invocations[0]!.id === "sidebar.visual" ? { kind: "move", invocations: [START_RANGE] } : undefined;
+  const moves = invocations.filter(({ id, args }) => id === "tab.visual" && RANGE_MOVES.includes(args?.["action"]));
+  const acts = invocations.filter(({ id }) => id === "tab.act");
+  const mode_leaves = invocations.filter(ends_mode);
+  // The range is checked once, before the first step. A close moves the focus out of the range, so a second action would act on that tab.
+  if (acts.length > 1 || moves.length + acts.length + mode_leaves.length !== invocations.length) return undefined;
+  const kind = acts.length > 0 ? "act" : mode_leaves.length > 0 ? "end" : "move";
+  return { kind, invocations: [...invocations.filter((invocation) => !ends_mode(invocation)), ...(kind === "move" ? [] : [END_RANGE])] };
 }

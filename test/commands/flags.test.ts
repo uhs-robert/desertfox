@@ -58,6 +58,7 @@ test("typed names are the dotted id except the family words and one-word command
     "sidebar.leave=sidebar_leave",
     "sidebar.open=sidebar_open",
     "sidebar.up=sidebar_up",
+    "sidebar.visual=sidebar_visual",
     "tab.switch=tab",
     "zoom.set=zoom",
   ]);
