@@ -79,6 +79,9 @@ export const RANGE_OFF = "off";
 
 // The handlers of `tab_range.start` and `tab_range.key`, the keys of a tab range in the vertical strip. Each throws for a refusal, which keeps the module's range (a refused action, a close over the limit), except a refused start.
 // The keys run one at a time in the order they came, so a move typed fast behind `v` never lands before the start. Each waits at most `wait_ms` from its arrival, its time in the queue included, as an action on a page does, so one stuck run cannot hold every later key.
+// How many waits, counted from the arrival, a late run holds later keys back at most.
+const LATE_RUN_CEILING_WAITS = 5;
+
 export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAIT_MS) {
   let queue: Promise<unknown> = Promise.resolve();
   // The runs past their wait that have not finished. The queue has moved on from them, so a later move or action would overlap one.
@@ -92,7 +95,16 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
       timer = setTimeout(() => {
         expired = true;
         late_runs += 1;
-        void keep_chain(running).then(() => (late_runs -= 1));
+        // A run that never settles (a page that hangs during `yy`) gives its slot back at the ceiling, or no strip key would run again until the background restarts.
+        let freed = false;
+        const free = () => {
+          if (freed) return;
+          freed = true;
+          late_runs -= 1;
+          clearTimeout(ceiling);
+        };
+        const ceiling = setTimeout(free, (LATE_RUN_CEILING_WAITS - 1) * wait_ms);
+        void keep_chain(running).then(free);
         reject(new Error("The tab range key took too long"));
       }, wait_ms);
     });

@@ -453,6 +453,23 @@ test("each key's wait counts from its arrival, so a key behind a stuck one waits
   assert.deepEqual(await Promise.all(settled.map((reply) => Promise.race([reply, at_limit]))), ["refused", "refused"]);
 });
 
+test("a run that never settles frees its slot after five waits, so the strip keys run again", async () => {
+  const runs: string[] = [];
+  const handlers = create_tab_range_run(
+    {
+      read_keymap: async () => DEFAULT,
+      run: (request) => (runs.push(String(request.invocations[0]!.args?.["action"])), runs.length === 1 ? new Promise<RunResponse>(() => undefined) : Promise.resolve({ ok: true })),
+      range_anchor: async () => RANGE_ANCHOR,
+    },
+    20,
+  );
+  await assert.rejects(handlers["tab_range.key"]({ keys: "y y" }), /took too long/);
+  assert.equal(await handlers["tab_range.key"]({ keys: "j" }), "off");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(await handlers["tab_range.key"]({ keys: "j" }), "on");
+  assert.deepEqual(runs, ["copy", "down"]);
+});
+
 const with_rules = (site_rules: unknown[]): CompiledKeymap => compile_config({ config: { ...empty_config(), settings: { site_rules } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
 
 test("a run request on an about: page follows its site rules, and a private tab and a web page do not", async () => {
