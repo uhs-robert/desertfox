@@ -139,12 +139,12 @@ test("nothing is taken with the toolbar switch off, another protocol version, no
   }
 });
 
-test("pane_group(win) gives the state's one key token and falls back to E for none or a bad one", () => {
-  const cases: [unknown, string][] = [["H", "H"], [undefined, "E"], ["two words", "E"], [7, "E"], ["", "E"]];
-  for (const [pane_group, expected] of cases) {
-    const { firefox, window } = started({ written: state({ pane_group }) });
-    const core = firefox.Services.desertfox_browser_module as { pane_group(win: unknown): string };
-    assert.equal(core.pane_group(window.win), expected, String(pane_group));
+test("pane_groups(win) gives the state's one-key list and falls back to E for none or a bad one", () => {
+  const cases: [unknown, string[]][] = [[["H", "Q"], ["H", "Q"]], [undefined, ["E"]], [[], ["E"]], ["H", ["E"]], [["two words"], ["E"]], [[7], ["E"]], [["a", "b", "c", "d", "e"], ["E"]]];
+  for (const [pane_groups, expected] of cases) {
+    const { firefox, window } = started({ written: state({ pane_groups }) });
+    const core = firefox.Services.desertfox_browser_module as { pane_groups(win: unknown): string[] };
+    assert.deepEqual([...core.pane_groups(window.win)], expected, JSON.stringify(pane_groups));
   }
 });
 

@@ -209,7 +209,7 @@ export async function run_cases(context) {
     writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"En" = ""\n"EN" = ""\n"Eu" = ""\n"Ex" = ""\n"E<" = ""\n"E>" = ""\n"E=" = ""\n"Eh" = ""\n"El" = ""\n"Ek" = ""\n"ES" = ""\n"ED" = ""\n"EH" = ""\n"EL" = ""\n"EJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\nQJ = "pane.move down"\n');
     await load_config_dir(dir);
     try {
-      await poll_until("the state to name Q as the pane group", async () => (await session_value(STATE_KEY))?.pane_group === "Q" && (await session_value(STATE_KEY))?.tree?.children?.Q !== undefined);
+      await poll_until("the state to name Q as the pane group", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["Q"]) && (await session_value(STATE_KEY))?.tree?.children?.Q !== undefined);
       await open_tab(TREE_PAGE);
       await show_tool("inspector");
       const host = () => chrome(`(async () => { ${TOOLBOX} return tb.hostType; })()`);
@@ -231,13 +231,13 @@ export async function run_cases(context) {
       await sleep(NO_EFFECT_MS);
       expect((await host()) === "left", "E then L moved the toolbox after E was unbound");
       await dock(["Q", "J"], "bottom");
-  
+
     } finally {
       // The restore types ,r, so the toolbox goes first and the page takes the focus.
       await chrome(`(async () => { ${TOOLBOX} await tb?.destroy(); })()`);
       await home("bm_dt_pane_remap_end");
       await load_config_dir(config_dir);
-      await poll_until("the state to name E as the pane group again", async () => (await session_value(STATE_KEY))?.pane_group === "E");
+      await poll_until("the state to name E as the pane group again", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["E"]));
     }
   });
 

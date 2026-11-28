@@ -156,8 +156,8 @@
       if (search.answer_escape(event, target, [...actions.values()].some((action) => search.ACTIONS.has(action)))) return true;
       if (event.ctrlKey || event.altKey || event.metaKey) return false;
       const action = actions.get(token);
-      // E has no row: a pushed table is the sign of a DesertFox that answers the forwarded keys.
-      if (!action) return token === (core.pane_group?.(win) ?? "E") && actions.size > 0 && !in_editable(target) && !is_frame(target) && pane_keys.start(win, target);
+      // A group key has no row unless the keymap moved the group onto a table key, and then the row wins. A pushed table is the sign of a DesertFox that answers the forwarded keys.
+      if (!action) return pane_keys.groups(win).includes(token) && actions.size > 0 && !in_editable(target) && !is_frame(target) && pane_keys.start(win, target, token);
       // Before the field check: a code area of the mode's own table is an editor that DevTools keeps read-only. The mode refuses every other field.
       if (action === VISUAL_START) return visual.start(win, target);
       if (in_editable(target) || is_frame(target)) return false;
@@ -287,36 +287,38 @@
     return { ACTIONS, start };
   }
 
-  // ---- The E pane group.
-  // `E` holds for a second key, then sends "E <key>" for the extension to read against its stored keymap, so the keymap's own pane moves (EH, EL, EJ) and the rest of the group run from here. This file names no pane command. Only a leaf the tree marks "forward" goes out, so a key the extension runs itself, a deeper prefix or a key the tree lacks goes on to DevTools.
-  // Docked DevTools, a toolbox tab and a DevTools window: the module's own pane.move moves a DevTools window's toolbox, so no tab is needed there. The group's key is the extension's `pane_group` (`E` by default). A row of the table on that key still wins, and a group of more than one key stays `E`.
+  // ---- The pane group.
+  // A group key holds for a second key, then sends "<group key> <key>" for the extension to read against its stored keymap, so the keymap's own pane moves (EH, EL, EJ) and the rest of the group run from here. This file names no pane command. Only a leaf the tree marks "forward" goes out, so a key the extension runs itself, a deeper prefix or a key the tree lacks goes on to DevTools.
+  // Docked DevTools, a toolbox tab and a DevTools window: the module's own pane.move moves a DevTools window's toolbox, so no tab is needed there. The group keys are the extension's `pane_groups` (`E` by default). A row of the table on one of them still wins, and a modifier chord never opens the group.
   function define_pane_keys(core, prefix_hold) {
-    const group_key = (win) => core.pane_group?.(win) ?? "E";
-    const group_of = (win) => {
-      const GROUP = group_key(win);
+    const groups = (win) => {
+      const list = core.pane_groups?.(win);
+      return Array.isArray(list) && list.length > 0 ? list : ["E"];
+    };
+    const group_of = (win, group_key) => {
       const tree = typeof core.scope_tree === "function" ? core.scope_tree(win) : undefined;
-      const group = tree?.children !== null && typeof tree?.children === "object" && Object.hasOwn(tree.children, GROUP) ? tree.children[GROUP]?.children : undefined;
+      const group = tree?.children !== null && typeof tree?.children === "object" && Object.hasOwn(tree.children, group_key) ? tree.children[group_key]?.children : undefined;
       return typeof group === "object" && group !== null ? group : undefined;
     };
-    const forwards = (win, token) => {
-      const group = group_of(win);
+    const forwards = (win, key, token) => {
+      const group = group_of(win, key);
       return typeof token === "string" && group !== undefined && Object.hasOwn(group, token) && group[token] === "forward";
     };
 
     // The target is no field or frame here: the claim checked that before it called this.
-    function start(win, target) {
-      if (!core.may_act?.(win) || typeof core.send !== "function" || group_of(win) === undefined) return false;
+    function start(win, target, key) {
+      if (!core.may_act?.(win) || typeof core.send !== "function" || group_of(win, key) === undefined) return false;
       return prefix_hold.start(win, target, (token) => {
         // Escape cancels the group and stays out of DevTools, which would open its split console.
         if (token === "<Escape>") return true;
-        if (!forwards(win, token)) return undefined;
-        const sent = core.send("run", { keys: `${group_key(win)} ${token}`, count: 0 });
+        if (!forwards(win, key, token)) return undefined;
+        const sent = core.send("run", { keys: `${key} ${token}`, count: 0 });
         if (!sent.ok) core.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
         return true;
       });
     }
 
-    return { start };
+    return { start, groups };
   }
 
   // ---- The Inspector search keys.

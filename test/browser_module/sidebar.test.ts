@@ -682,8 +682,8 @@ test("E in a sidebar place holds the window's keys inside the E group, and a lea
 });
 
 test("a remapped pane group key holds the group in the sidebar, and E no longer does", async () => {
-  const tree = { children: { Q: { children: { H: "forward", J: "forward" } }, g: { children: { t: "forward" } } } };
-  const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree, pane_group: "Q" }) });
+  const tree = { children: { Q: { children: { H: "forward", J: "forward" } }, E: { children: { H: "forward" } }, g: { children: { t: "forward" } } } };
+  const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree, pane_groups: ["Q"] }) });
   focus(panel_row(panel_doc));
   assert.equal(press("E", { shiftKey: true }).prevented, false);
   assert.ok(press("Q", { shiftKey: true }).prevented);
