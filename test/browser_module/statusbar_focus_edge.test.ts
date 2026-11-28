@@ -172,6 +172,7 @@ test("the edge sheet is a user sheet with a specificity above TextFox's importan
   const [uri] = [...edge.fixture.sheet_origins].find(([, origin]) => origin === 1)!;
   const css = decodeURIComponent(uri.replace("data:text/css;charset=utf-8,", ""));
   assert.match(css, /box#vertical-tabs\[desertfox-focus\]:not\(#_\) \{\s*border-color: var\(--tf-accent, Highlight\) !important/);
+  assert.match(css, /--tf-bevel-line: var\(--tf-accent, Highlight\) !important/, "the chamfer corners take the accent too");
   assert.match(css, /outline: var\(--tf-border-width, 2px\) solid var\(--tf-accent, Highlight\) !important/);
 });
 

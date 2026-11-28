@@ -31,7 +31,11 @@ export async function run_cases(context) {
   const badge_present = () => in_selected_page(`(win) => !!win.document.querySelector("[data-desertfox-mode]")`);
 
   await setup("turn the module on", () => steps.turn_on_module());
-  on_teardown(() => run_line(":unset browser_bar"));
+  // The private window the last case closes leaves the main window without the focus, and the command line needs it.
+  on_teardown(async () => {
+    await chrome(`(async () => { ${W}.focus(); ${W}.gBrowser.selectedBrowser.focus(); })()`);
+    await run_line(":unset browser_bar");
+  });
   await run_line(":set browser_bar true");
 
   await run_case("the bar says in the hello that it is built, and shows NORMAL on a DesertFox page", async () => {
@@ -186,7 +190,7 @@ export async function run_cases(context) {
       const d = ${W}.document;
       const region = d.querySelector("[desertfox-focus]:not(:root)");
       const look = region ? ${W}.getComputedStyle(region) : null;
-      return { place: d.documentElement.getAttribute("desertfox-focus"), frame: d.documentElement.hasAttribute("desertfox-focus-frame"), count: d.querySelectorAll("[desertfox-focus]").length, docked: !!${W}.gBrowser.getBrowserContainer(${W}.gBrowser.selectedBrowser)?.querySelector(".devtools-toolbox-iframe"), focused: String(d.commandDispatcher.focusedElement?.localName), region: region ? region.localName + "#" + region.id : null, outline: look && [look.outlineStyle, look.outlineWidth, look.outlineColor].join(" "), border_color: look && look.borderTopColor };
+      return { place: d.documentElement.getAttribute("desertfox-focus"), frame: d.documentElement.hasAttribute("desertfox-focus-frame"), count: d.querySelectorAll("[desertfox-focus]").length, docked: !!${W}.gBrowser.getBrowserContainer(${W}.gBrowser.selectedBrowser)?.querySelector(".devtools-toolbox-iframe"), focused: String(d.commandDispatcher.focusedElement?.localName), region: region ? region.localName + "#" + region.id : null, outline: look && [look.outlineStyle, look.outlineWidth, look.outlineColor].join(" "), border_color: look && look.borderTopColor, bevel: look && look.getPropertyValue("--tf-bevel-line").trim() };
     })()`);
   const edge_is = (place) => async () => (await edge_now()).place === place;
   const open_sidebar_focused = () => chrome(`(async () => { const w = ${W}; await w.SidebarController.show("viewBookmarksSidebar"); w.SidebarController.browser.focus(); })()`);
@@ -265,7 +269,7 @@ export async function run_cases(context) {
 
   await run_case("with a TextFox style the sidebar edge beats TextFox's important border, and the outline stays off", async () => {
     // A user sheet is the origin of userChrome.css, so this is what TextFox's rule competes as.
-    const TEXTFOX = encodeURIComponent(":root { --tf-bg: #101010; --tf-accent: rgb(255, 0, 0); --tf-border: rgb(1, 2, 3); --tf-border-width: 2px; } #sidebar-box { border: var(--tf-border-width) solid var(--tf-border) !important; } #sidebar-box:hover { border-color: var(--tf-accent) !important; }");
+    const TEXTFOX = encodeURIComponent(":root { --tf-bg: #101010; --tf-accent: rgb(255, 0, 0); --tf-border: rgb(1, 2, 3); --tf-border-width: 2px; } #sidebar-box { border: var(--tf-border-width) solid var(--tf-border) !important; --tf-bevel-line: var(--tf-border) !important; } #sidebar-box:hover { border-color: var(--tf-accent) !important; --tf-bevel-line: var(--tf-accent) !important; }");
     const sheet = `data:text/css;charset=utf-8,${TEXTFOX}`;
     on_teardown(() => chrome(`(async () => { const w = ${W}; w.windowUtils.removeSheetUsingURIString(${JSON.stringify(sheet)}, w.windowUtils.USER_SHEET); })()`));
     on_teardown(hide_sidebar);
@@ -276,7 +280,7 @@ export async function run_cases(context) {
       return edge.place === "sidebar" && edge.frame;
     }, { timeout_ms: 8000 });
     const framed = await edge_now();
-    expect(framed.border_color === "rgb(255, 0, 0)" && /^none /.test(framed.outline), `the framed edge is ${JSON.stringify(framed)}`);
+    expect(framed.border_color === "rgb(255, 0, 0)" && framed.bevel === "rgb(255, 0, 0)" && /^none /.test(framed.outline), `the framed edge is ${JSON.stringify(framed)}`);
     await shot("edge-sidebar-textfox");
     await focus_selected_page();
     await poll_until("the sidebar back to TextFox's own border", () => chrome(`(async () => ${W}.getComputedStyle(${W}.document.getElementById("sidebar-box")).borderTopColor === "rgb(1, 2, 3)")()`), { timeout_ms: 8000 });

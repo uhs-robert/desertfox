@@ -538,6 +538,7 @@
 :root[${FOCUS_ATTRIBUTE}][${FRAME_ATTRIBUTE}] #sidebar-box[${FOCUS_ATTRIBUTE}]:not(#_),
 :root[${FOCUS_ATTRIBUTE}][${FRAME_ATTRIBUTE}] box#vertical-tabs[${FOCUS_ATTRIBUTE}]:not(#_) {
   border-color: var(--tf-accent, Highlight) !important;
+  --tf-bevel-line: var(--tf-accent, Highlight) !important;
   outline: none !important;
 }
 `;
@@ -645,6 +646,7 @@
     function apply_look(border) {
       const root_style = win.getComputedStyle(root);
       const textfox = root_style.getPropertyValue("--tf-bg").trim() !== "";
+      has_textfox = textfox;
       let corner = border;
       let cut = "12px";
       let radius = "6px";
@@ -709,9 +711,11 @@
     // ---- The focus edge. It reads the chrome focus only: the focused element, its embedder chain and Firefox's own tab and sidebar state. It never reads a page.
 
     // The element of this window's document that holds `element`, found through the frames of this process (the sidebar panel, a docked toolbox).
+    // MAX_FRAME_DEPTH only bounds the loop: a toolbox panel sits a few frames down, and a cycle must not spin.
+    const MAX_FRAME_DEPTH = 8;
     function outer_of(element) {
       let outer = element;
-      for (let depth = 0; outer && outer.ownerDocument !== doc && depth < 8; depth++) {
+      for (let depth = 0; outer && outer.ownerDocument !== doc && depth < MAX_FRAME_DEPTH; depth++) {
         const view = outer.ownerDocument?.defaultView;
         outer = view?.frameElement ?? view?.browsingContext?.embedderElement;
       }
@@ -739,6 +743,8 @@
     }
 
     // The elements that carry the attribute now, so a change takes it off exactly them.
+    // Whether the root has a TextFox style, as the last read of apply_look saw it. The edge reuses it so a draw reads no style of its own.
+    let has_textfox = false;
     let edge_marks = [];
     let edge_key = "";
     function clear_edge() {
@@ -750,7 +756,7 @@
     function update_edge(enabled) {
       const target = enabled ? focus_target() : undefined;
       if (!target) return clear_edge();
-      const framed = doc.documentElement && win.getComputedStyle(root).getPropertyValue("--tf-bg").trim() !== "";
+      const framed = has_textfox;
       const key = [target.place, framed].join("|");
       if (key === edge_key && edge_marks.includes(target.region) && edge_marks.length === 2) return;
       clear_edge();
@@ -765,8 +771,8 @@
       if (closed) return;
       try {
         state = current_state();
-        update_edge(state?.focus_edge === true);
         if (!state) {
+          clear_edge();
           bar.removeAttribute("data-on");
           root.style.setProperty(HEIGHT_TOKEN, "0px");
           last_model = "";
@@ -774,6 +780,7 @@
         }
         apply_theme(state.theme);
         apply_look(state.border);
+        update_edge(state.focus_edge);
         bar.setAttribute("data-mode-style", state.mode_style);
         apply_ink(state.mode_style);
         const facts = facts_of(state);
