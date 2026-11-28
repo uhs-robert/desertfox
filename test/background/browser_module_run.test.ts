@@ -433,6 +433,13 @@ test("a start whose keymap read outlived the wait never runs, so an Escape answe
   assert.deepEqual(runs, []);
 });
 
+test("each key's wait counts from its arrival, so a key behind a stuck one waits no longer than the limit", async () => {
+  const handlers = create_tab_range_run({ read_keymap: () => new Promise(() => undefined), run: async () => ({ ok: true }), has_range: async () => true }, 40);
+  const settled = [handlers["tab_range.start"]({ keys: "v" }), handlers["tab_range.key"]({ keys: "j" })].map((reply) => reply.then(() => "answered", () => "refused"));
+  const at_limit = new Promise((resolve) => setTimeout(() => resolve("waiting"), 60));
+  assert.deepEqual(await Promise.all(settled.map((reply) => Promise.race([reply, at_limit]))), ["refused", "refused"]);
+});
+
 const with_rules = (site_rules: unknown[]): CompiledKeymap => compile_config({ config: { ...empty_config(), settings: { site_rules } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
 
 test("a run request on an about: page follows its site rules, and a private tab and a web page do not", async () => {
