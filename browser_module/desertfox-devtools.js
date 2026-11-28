@@ -447,27 +447,28 @@
     const DEVTOOLS_URL = "chrome://devtools/";
     // What gets a label in each DevTools document, by its address, and the fixed action of each row: `click`, `focus` (a field or an area), or `press` (a mouse press, for the markup view, which selects on mousedown).
     // An `area` row labels a whole pane at its middle, to move the focus there. A `before` row's label sits left of the target, in the markup view's indent, so it hides no tag name.
-    // A `no_text` row sends no text for text mode: the markup view's lines hold the inspected page's own text, which must not reach the extension. An `area` row has no text of its own either.
+    // A `text` row sends its targets' text to the extension for text mode, so only rows of DevTools' own words opt in. A row that shows the inspected page's data (markup lines, request rows, storage cells, source paths, the accessibility tree) sends none, and neither does a panel with no row table.
+    // A `focus` row sends only its name (a field's or an editor's own text is what the user typed).
     // Class names change between Firefox releases, and a row that finds nothing is skipped.
-    const FIELDS = { take: "input:not([type=checkbox]):not([type=radio]), select, textarea", pick: "focus" };
+    const FIELDS = { take: "input:not([type=checkbox]):not([type=radio]), select, textarea", pick: "focus", text: true };
     const DOCUMENT_TARGETS = [
       // A tool tab selects on mousedown.
-      { url: TOOLBOX_URL, rows: [{ take: ".devtools-tab", pick: "press" }, { take: "#toolbox-buttons-start button, #toolbox-buttons-end button, #tools-chevron-menu-button", pick: "click" }] },
+      { url: TOOLBOX_URL, rows: [{ take: ".devtools-tab", pick: "press", text: true }, { take: "#toolbox-buttons-start button, #toolbox-buttons-end button, #tools-chevron-menu-button", pick: "click", text: true }] },
       {
         url: "chrome://devtools/content/inspector/index.xhtml",
-        rows: [{ take: "[role=tab]", pick: "click" }, { take: ".devtools-button", pick: "click" }, { take: "#inspector-searchbox", pick: "focus" }, { take: "#ruleview-container", pick: "focus", area: true }],
+        rows: [{ take: "[role=tab]", pick: "click", text: true }, { take: ".devtools-button", pick: "click", text: true }, { take: "#inspector-searchbox", pick: "focus", text: true }, { take: "#ruleview-container", pick: "focus", area: true }],
       },
-      { url: "chrome://devtools/content/inspector/markup/markup.html", rows: [{ take: ".tag-line", pick: "press", before: true, no_text: true }, { take: "#root", pick: "focus", area: true }] },
+      { url: "chrome://devtools/content/inspector/markup/markup.html", rows: [{ take: ".tag-line", pick: "press", before: true }, { take: "#root", pick: "focus", area: true }] },
       {
         url: "chrome://devtools/content/webconsole/index.html",
-        rows: [{ take: ".devtools-togglebutton, .devtools-button", pick: "click" }, { take: ".jsterm-input-container", pick: "focus" }, { take: ".webconsole-output", pick: "focus", area: true }],
+        rows: [{ take: ".devtools-togglebutton, .devtools-button", pick: "click", text: true }, { take: ".jsterm-input-container", pick: "focus", text: true }, { take: ".webconsole-output", pick: "focus", area: true }],
       },
       {
         url: "chrome://devtools/content/debugger/index.html",
-        rows: [{ take: ".tree-node, .source-tab, .command-bar button, .accordion ._header", pick: "click" }, { take: ".editor-mount", pick: "focus", area: true }],
+        rows: [{ take: ".tree-node, .source-tab", pick: "click" }, { take: ".command-bar button, .accordion ._header", pick: "click", text: true }, { take: ".editor-mount", pick: "focus", area: true }],
       },
-      { url: "chrome://devtools/content/netmonitor/index.html", rows: [{ take: ".request-list-item, .devtools-button, [role=tab]", pick: "click" }, FIELDS] },
-      { url: "chrome://devtools/content/storage/index.xhtml", rows: [{ take: ".tree-widget-item, .table-widget-column:first-child .table-widget-cell, .devtools-button", pick: "click" }, FIELDS] },
+      { url: "chrome://devtools/content/netmonitor/index.html", rows: [{ take: ".request-list-item", pick: "click" }, { take: ".devtools-button, [role=tab]", pick: "click", text: true }, FIELDS] },
+      { url: "chrome://devtools/content/storage/index.xhtml", rows: [{ take: ".tree-widget-item, .table-widget-column:first-child .table-widget-cell", pick: "click" }, { take: ".devtools-button", pick: "click", text: true }, FIELDS] },
     ];
     const OTHER_PANEL_ROWS = [{ take: "button, [role=button], [role=tab], [role=treeitem]", pick: "click" }, FIELDS];
 
@@ -528,7 +529,7 @@
       }
       if (holder === session && session.drawn_gen > 0) {
         session.seq++;
-        session.last_token = token;
+        if (token === "<Enter>") session.enter_since_draw = true;
         send("chrome_hints.key", { session: session.tag, seq: session.seq, key: event.key, token });
         if ((token === "<Tab>" || token === "<S-Tab>") && session.query === undefined) session.drawing.rotate_labels([...session.layers.values()], token === "<S-Tab>");
       }
@@ -577,7 +578,7 @@
           if (taken.some((other) => other === element || other.contains(element)) || !usable(element)) continue;
           const box = box_of(element);
           if (!big_enough(box) || !shows_at(doc, element, point_of(box, row.area))) continue;
-          found.push({ element, box: top_box(element, box), pick: row.pick, area: row.area === true, before: row.before === true, no_text: row.no_text === true });
+          found.push({ element, box: top_box(element, box), pick: row.pick, area: row.area === true, before: row.before === true, text: row.text === true });
           if (!row.area) taken.push(element);
         }
       }
@@ -633,13 +634,13 @@
     // `toolbox` is the toolbox document, whose layer holds the key line and the typed text. Text mode runs only with an extension that runs hint mode keys, so only then do targets have texts.
     function start_session(tag, win, toolbox, found, colors, drawing) {
       end_session(true);
-      session = { tag, win, toolbox, drawing, targets: new Map(), layers: new Map(), theme: drawing.theme_text(colors) + drawing.label_rules + COMPACT_LABELS + ACTIVE_LABEL, undo: [], seq: 0, drawn_gen: 0, pending: undefined, query: undefined, last_token: undefined };
+      session = { tag, win, toolbox, drawing, targets: new Map(), layers: new Map(), theme: drawing.theme_text(colors) + drawing.label_rules + COMPACT_LABELS + ACTIVE_LABEL, undo: [], seq: 0, drawn_gen: 0, pending: undefined, query: undefined, enter_since_draw: false };
       if (!hold(session, win, KEY_OWNER)) {
         session = null;
         return false;
       }
       const text_mode = core.hint_mode_keys(win) !== undefined;
-      for (const target of found) session.targets.set(next_target_id++, { ...target, text: text_mode && !target.no_text && !target.area ? drawing.text_of(target.element) : undefined });
+      for (const target of found) session.targets.set(next_target_id++, { ...target, text: text_mode && target.text ? drawing.text_of(target.element, target.pick === "focus") : undefined });
       const end_told = () => end_session(true);
       for (const type of ["mousedown", "deactivate", "resize", "unload"]) listen(session, win, type, end_told);
       // A panel that reloads or closes takes its targets with it.
@@ -663,6 +664,7 @@
       }
       session.drawn_gen = args.gen;
       session.query = args.query;
+      session.enter_since_draw = false;
       show_labels(rows_drawn, [...args.typed].length, args);
       return { ok: true };
     }
@@ -722,7 +724,7 @@
       if (error) return { ok: false, error };
       const { element, pick: action, drawn } = target;
       const { drawing, win } = session;
-      const picked_by_text = session.query !== undefined && session.last_token !== "<Enter>";
+      const picked_by_text = session.query !== undefined && !session.enter_since_draw;
       end_session(false);
       if (picked_by_text) drawing.start_grace(win);
       if (!element.isConnected || !usable(element)) return { ok: false, error: "The hint's target is gone" };
