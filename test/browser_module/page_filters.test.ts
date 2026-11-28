@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { PAGE_HINT_ACTIONS, PAGE_HINT_FILTERS } from "../../src/shared/browser_module_protocol.ts";
+import { STATE_FILTERS } from "../../src/shared/browser_module_scope.ts";
 
 const source = (file: string) => readFileSync(new URL(`../../browser_module/${file}`, import.meta.url), "utf8");
 const list_named = (text: string, name: string): string[] => {
@@ -23,4 +24,14 @@ test("the filter and action lists of the protocol, the core, the command table a
     assert.ok(chrome.length > 0 && chrome.every((filter) => (PAGE_HINT_FILTERS as readonly string[]).includes(filter)), name);
     assert.deepEqual(list_named(source("desertfox-content-hints.js"), name), chrome, name);
   }
+  // The actions of `hx` and the lists they go with, in both collectors, and the links-only actions the collectors still take.
+  for (const name of ["HOVER_FILTERS", "DOUBLE_CLICK_FILTERS", "DOWNLOAD_FILTERS", "ALWAYS_ENTER_ACTIONS", "LINK_ACTIONS"]) {
+    const chrome = list_named(source("desertfox-chrome-hints.js"), name);
+    assert.ok(chrome.length > 0, name);
+    assert.deepEqual(list_named(source("desertfox-content-hints.js"), name), chrome, name);
+  }
+  assert.deepEqual(list_named(source("desertfox-chrome-hints.js"), "ALWAYS_ENTER_ACTIONS"), ["double_click", "download"]);
+  for (const name of ["HOVER_FILTERS", "DOUBLE_CLICK_FILTERS", "DOWNLOAD_FILTERS"]) assert.ok(list_named(source("desertfox-chrome-hints.js"), name).every((filter) => (PAGE_HINT_FILTERS as readonly string[]).includes(filter)), name);
+  // The extension's own table, which decides what it lists and sends.
+  for (const [action, name] of [["hover", "HOVER_FILTERS"], ["double_click", "DOUBLE_CLICK_FILTERS"], ["download", "DOWNLOAD_FILTERS"]] as const) assert.deepEqual([...STATE_FILTERS[action]!], list_named(source("desertfox-chrome-hints.js"), name), action);
 });
