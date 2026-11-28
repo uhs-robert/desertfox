@@ -892,13 +892,15 @@ const PRINT_SPECS: Spec[] = [
   ["copies", "input", { type: "number" }],
   ["custom-range", "input", { type: "text" }],
   ["more-settings-summary", "summary"],
-  ["landscape", "input", { type: "radio" }],
+  ["landscape", "moz-segmented-control-item"],
   ["headers-footers", "input", { type: "checkbox" }],
+  ["a-future-moz-button", "moz-button"],
 ];
 const SANITIZE_SPECS: Spec[] = [
   ["cookiesAndStorage", "checkbox"],
   ["sanitizeDurationChoice", "menulist"],
   ["a-future-button", "button"],
+  ["a-future-moz-button", "moz-button"],
 ];
 const BOOKMARK_SPECS: Spec[] = [
   ["editBMPanel_foldersExpander", "button"],
@@ -910,6 +912,7 @@ const BOOKMARK_SPECS: Spec[] = [
 const DIALOG_CASES: [string, Spec[], string, boolean][] = [
   [PRINT_URL, PRINT_SPECS, "print-button", true],
   [PRINT_URL, PRINT_SPECS, "a-future-button", true],
+  [PRINT_URL, PRINT_SPECS, "a-future-moz-button", true],
   [PRINT_URL, PRINT_SPECS, "cancel-button", false],
   [PRINT_URL, PRINT_SPECS, "printer-picker", false],
   [PRINT_URL, PRINT_SPECS, "copies", false],
@@ -919,6 +922,7 @@ const DIALOG_CASES: [string, Spec[], string, boolean][] = [
   [PRINT_URL, PRINT_SPECS, "headers-footers", false],
   [`${SANITIZE_URL}?mode=clear`, SANITIZE_SPECS, "accept", true],
   [SANITIZE_URL, SANITIZE_SPECS, "a-future-button", true],
+  [SANITIZE_URL, SANITIZE_SPECS, "a-future-moz-button", true],
   [SANITIZE_URL, SANITIZE_SPECS, "cancel", false],
   [SANITIZE_URL, SANITIZE_SPECS, "cookiesAndStorage", false],
   [SANITIZE_URL, SANITIZE_SPECS, "sanitizeDurationChoice", false],
@@ -999,7 +1003,7 @@ async function file_window_pick(target: string, { typed_for = target } = {}) {
     dialog.openOrClosedShadowRoot = shadow;
     shadow.host = dialog;
     const radios = ["open", "save"].map((id, index) => new Node("radio", { id, box: box(20, 100 + index * 40, 80, 24) }));
-    const window = chrome_window(firefox, "", (root) => root.append(dialog, ...radios, new Node("menulist", { id: "openHandler", box: box(120, 100, 150, 24) }), button("chooseButton", 280, 100, "button"), new Node("checkbox", { id: "rememberChoice", box: box(20, 200, 150, 24) }), button("a-future-button", 280, 200, "button")));
+    const window = chrome_window(firefox, "", (root) => root.append(dialog, ...radios, new Node("menulist", { id: "openHandler", box: box(120, 100, 150, 24) }), button("chooseButton", 280, 100, "button"), new Node("checkbox", { id: "rememberChoice", box: box(20, 200, 150, 24) }), button("a-future-button", 280, 200, "button"), new Node("moz-button", { id: "a-future-moz-button", box: box(280, 250, 80, 24) })));
     (window.win as unknown as { document: { documentURI: string } }).document.documentURI = FILE_HANDLER_URL;
     window.own();
     window.focus(radios[0]);
@@ -1018,7 +1022,7 @@ async function file_window_pick(target: string, { typed_for = target } = {}) {
   return { run, chrome, element: find(target), reply };
 }
 
-for (const [id, waits] of [["accept", true], ["rememberChoice", true], ["a-future-button", true], ["cancel", false], ["open", false], ["save", false], ["openHandler", false], ["chooseButton", false]] as const) {
+for (const [id, waits] of [["accept", true], ["rememberChoice", true], ["a-future-button", true], ["a-future-moz-button", true], ["cancel", false], ["open", false], ["save", false], ["openHandler", false], ["chooseButton", false]] as const) {
   test(`the file window: ${id} ${waits ? "waits for Enter" : "acts at once"}`, async () => {
     const { chrome, element, reply } = await file_window_pick(id);
     assert.equal(reply?.ok, true);

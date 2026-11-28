@@ -97,15 +97,15 @@
     const BOOKMARK_PROPERTIES_URL = "chrome://browser/content/places/bookmarkProperties.xhtml";
     // What a pick of a control in these dialogs waits on (`grants`). Anything else in them clicks at once.
     // Print: Print sends the page to a printer or opens a save picker. Clear recent history: its accept button deletes data for good. The file window: its accept button runs the file with an app or saves it, and Remember stores the choice for good.
-    // Only a button waits, so a button a later Firefox adds waits too. Bookmark properties changes nothing that is lost, so nothing there waits.
+    // Each row lists what clicks at once, as the PANELS rows do. Any other control waits, so a control a later Firefox adds waits too. Bookmark properties changes nothing that is lost, so nothing there waits.
     const DIALOG_WAITS = new Map([
-      [PRINT_URL, (element) => element.localName === "button" && element.id !== "cancel-button"],
-      [SANITIZE_URL, (element) => element.localName === "button" && element.getAttribute("dlgtype") !== "cancel"],
-      [FILE_HANDLER_URL, (element) => element.id === "rememberChoice" || (element.localName === "button" && element.getAttribute("dlgtype") !== "cancel" && element.id !== "chooseButton")],
+      [PRINT_URL, (element) => !(["select", "summary", "input", "moz-segmented-control-item"].includes(element.localName) || element.id === "cancel-button")],
+      [SANITIZE_URL, (element) => !(["checkbox", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "sanitizeDialogClose")],
+      [FILE_HANDLER_URL, (element) => !(["radio", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "chooseButton")],
       [BOOKMARK_PROPERTIES_URL, () => false],
     ]);
     // Controls beyond CONTROLS that a dialog's labels take. A text field there still never types: its pick only focuses it, as on a page.
-    const DIALOG_CONTROLS = new Map([[PRINT_URL, "select, summary, input[type=number], input[type=text]"]]);
+    const DIALOG_CONTROLS = new Map([[PRINT_URL, "select, summary, input[type=number], input[type=text], moz-segmented-control-item"]]);
     // A subdialog's address without its query, which Firefox adds to some.
     const dialog_url = (doc) => String(doc?.documentURI ?? "").split(/[?#]/)[0];
     // The dialogs in a `dialogFrame` that get labels. Any other stays unlabelled, so a new grant dialog in a later Firefox gets no one-key pick.
