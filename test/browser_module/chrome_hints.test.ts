@@ -8,7 +8,7 @@ import { label_parts } from "../../src/background/chrome_hints.ts";
 import { make_labels } from "../../src/shared/hints/labels.ts";
 import { Node } from "./chrome_dom.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
-import { box, button as chrome_button, chrome_window as plain_chrome_window, settle as settle_run, started as started_run } from "./chrome_windows.ts";
+import { box, button as chrome_button, chrome_window as plain_chrome_window, settle as settle_run, started as started_run, browser_with_results } from "./chrome_windows.ts";
 
 const FILE = "desertfox-chrome-hints.js";
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
@@ -898,4 +898,168 @@ test("a panel that opens with its name field focused gets no session until the u
     assert.equal((await run.collect_here(2))?.ok, true, `${panel_id} gave no labels once the focus left the field`);
     assert.ok(labelled_boxes(run).includes(at(chrome.nodes[0]!)));
   }
+});
+
+// ---- The results of the address bar and the search bar: the popup walk calls the starts chrome hints lend.
+
+type UrlbarStarts = { start_urlbar(args: object): boolean; start_urlbar_page(args: object): boolean };
+const URLBAR_PAGE_STATE = { v: 1, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [["g", "B"]], page_hints: true, tree: { children: {}, hint_keys: ["f", "F"] } };
+
+function results_run(options: Parameters<typeof browser_with_results>[1] = {}, state: unknown = URLBAR_PAGE_STATE) {
+  const run = started_run((firefox) => browser_with_results(firefox, options), { state });
+  const chrome = run.chrome as unknown as ReturnType<typeof browser_with_results>;
+  const lent = () => (run.firefox.Services.desertfox_browser_module as { page_hints(): UrlbarStarts }).page_hints();
+  const start = (patch: Partial<FakeEvent> = {}, keys = "g B") => lent().start_urlbar({ window: chrome.win, event: key_event("B", patch), keys });
+  const rows = (session: number) => run.pushes("chrome_hints.targets").filter((args) => args.session === session).flatMap((args) => JSON.parse(args.targets as string) as number[][]);
+  const row_of = (session: number, element: Node) => rows(session).find(([, left, top]) => left === element.box.left && top === element.box.top);
+  // Labels the targets a, b, c in order and types the label of `element` once the labels have shown a while.
+  const pick = async (session: number, element: Node) => {
+    const labelled = rows(session).map(([id], at) => [id!, String.fromCharCode(97 + at)] as [number, string]);
+    await run.draw(session, labelled);
+    const index = labelled.findIndex(([id]) => id === row_of(session, element)?.[0]);
+    assert.ok(index >= 0, `no label on ${element.className}`);
+    chrome.clock.now += 301;
+    chrome.press(labelled[index]![1]);
+    return run.pick(session, labelled[index]![0]);
+  };
+  return { ...run, chrome, lent, start, rows, row_of, pick };
+}
+
+test("gB from the results the user moved into labels each row part and one-off inside the view, and a row pick is Firefox's own left mouse pick", async () => {
+  const run = results_run();
+  const { chrome } = run;
+  assert.equal(run.start(), true);
+  assert.equal(run.held(), "chrome_hints");
+  assert.equal(run.tokens().length, 1);
+  assert.equal((await run.collect_here(5))?.ok, true);
+  const labelled = run.rows(5).map(([, left, top]) => [left, top]);
+  const expected = [chrome.bookmark_main, chrome.script_main, chrome.tip_button, chrome.restart, chrome.settings_action, chrome.unknown_action, chrome.search_mode, chrome.one_off, chrome.one_off_settings, chrome.add_engine];
+  assert.deepEqual(labelled, expected.map((element) => [element.box.left, element.box.top]), "the result menu button or a disabled button got a label, or a part lost its");
+  assert.equal(chrome.view.children[0]?.className, "desertfox-chrome-hints", "the labels are not inside the view, which a layer of the window does not cover");
+  assert.equal(chrome.listeners.size, 1, "the session does not hear the results change");
+  assert.equal((await run.pick(5, chrome.bookmark_main))?.ok, true);
+  assert.deepEqual(chrome.picks.map(({ element, button }) => [element, button]), [[chrome.bookmark_main, 0]]);
+  assert.equal(run.held(), undefined);
+  assert.equal(chrome.view.children[0]?.className === "desertfox-chrome-hints", false, "the layer stayed in the view");
+  assert.equal(chrome.listeners.size, 0);
+  assert.deepEqual(chrome.field.editor.inserted, [], "the session typed into the field");
+});
+
+test("the results' starts refuse before the user moved into them, with them closed, under a menu, from another field, for another key or an untrusted one, and a bare collect still refuses in the field", async () => {
+  const cases: [string, (run: ReturnType<typeof results_run>) => boolean][] = [
+    ["typed only", (run) => (run.chrome.bar.controller.userSelectionBehavior = "none", run.start())],
+    ["closed", (run) => (run.chrome.bar.view.isOpen = false, run.start())],
+    ["menu", (run) => (run.chrome.root.append(new Node("menupopup", { state: "open" })), run.chrome.own(), run.start())],
+    ["another field", (run) => (run.chrome.focus(new Node("input")), run.start())],
+    ["untrusted", (run) => run.start({ isTrusted: false })],
+    ["no binding", (run) => run.start({}, "g x")],
+    ["a page key as a binding", (run) => run.start({}, "f")],
+  ];
+  for (const [what, start] of cases) {
+    const run = results_run();
+    assert.equal(start(run), false, what);
+    assert.deepEqual(run.tokens(), [], what);
+    assert.equal(run.held(), undefined, what);
+  }
+  const bare = results_run();
+  const id = bare.send("chrome_hints.collect", { session: 5, window_id: bare.chrome.id, colors: "" });
+  await settle_run();
+  assert.equal(bare.reply(id)?.error, "Leave the field first");
+});
+
+test("a collect after the user left the results refuses, a pick of a row that shows another result is refused, and any change of the results ends the session", async () => {
+  const left = results_run();
+  left.start();
+  left.chrome.bar.controller.userSelectionBehavior = "none";
+  assert.equal((await left.collect_here(5))?.error, "The results changed");
+  assert.equal(left.held(), undefined);
+
+  const moved = results_run();
+  moved.start();
+  await moved.collect_here(5);
+  (moved.chrome.bookmark as unknown as { result: unknown }).result = { payload: { url: "https://example.com/other" } };
+  assert.equal((await moved.pick(5, moved.chrome.bookmark_main))?.error, "The hint's target moved");
+  assert.deepEqual(moved.chrome.picks, []);
+
+  for (const change of ["onQueryStarted", "onQueryResults", "onQueryResultRemoved", "onViewClose"]) {
+    const run = results_run();
+    run.start();
+    await run.collect_here(5);
+    run.chrome.notify(change);
+    assert.equal(run.held(), undefined, change);
+    assert.equal(run.chrome.view.children[0]?.className === "desertfox-chrome-hints", false, change);
+    assert.equal(run.pushes("chrome_hints.end").length, 1, change);
+    assert.equal(run.chrome.listeners.size, 0, change);
+  }
+});
+
+test("a page hint key in the results: follow labels what gB does, a link action labels only the rows with a web address and opens it, and other actions refuse", async () => {
+  const follow = results_run();
+  assert.equal(follow.lent().start_urlbar_page({ window: follow.chrome.win, event: key_event("f"), keys: "f", count: 0 }), true);
+  const want = follow.pushes("page_hints.want")[0]!;
+  assert.deepEqual([want.keys, want.count], ["f", 0]);
+  let id = follow.send("page_hints.collect", { session: 5, start: want.start, action: "follow", colors: "", filter: "every" });
+  await settle_run();
+  assert.equal(follow.reply(id)?.ok, true);
+  assert.equal(follow.rows(5).length, 10);
+  assert.equal((await follow.pick(5, follow.chrome.bookmark_main))?.ok, true);
+  assert.equal(follow.chrome.picks.length, 1);
+
+  const background = results_run();
+  const opened: string[] = [];
+  Object.assign((background.chrome.win as unknown as { gBrowser: object }).gBrowser, { selectedTab: { userContextId: 0 }, addTab: (address: string) => (opened.push(address), {}) });
+  Object.assign(background.firefox.Services.scriptSecurityManager as object, { createNullPrincipal: () => ({}) });
+  background.lent().start_urlbar_page({ window: background.chrome.win, event: key_event("F"), keys: "F", count: 0 });
+  id = background.send("page_hints.collect", { session: 6, start: background.pushes("page_hints.want")[0]!.start, action: "background", colors: "" });
+  await settle_run();
+  assert.equal(background.reply(id)?.ok, true);
+  assert.deepEqual(background.rows(6).map(([, left, top]) => [left, top]), [[background.chrome.bookmark_main.box.left, background.chrome.bookmark_main.box.top]], "a row with no web address got a label");
+  assert.equal((await background.pick(6, background.chrome.bookmark_main))?.ok, true);
+  assert.deepEqual(opened, ["https://example.com/mark"]);
+  assert.deepEqual(background.chrome.picks, [], "a link action picked the row in the current tab");
+
+  for (const [action, filter] of [["hover", "every"], ["focus", "inputs"], ["follow", "images"], ["copy_text", "every"], ["yank", "frames"], ["focus", "frames"], ["hover", "frames"], ["follow", "frames"]] as const) {
+    const run = results_run();
+    run.lent().start_urlbar_page({ window: run.chrome.win, event: key_event("f"), keys: "f", count: 0 });
+    const reply = run.send("page_hints.collect", { session: 7, start: run.pushes("page_hints.want")[0]!.start, action, colors: "", filter });
+    await settle_run();
+    assert.equal(run.reply(reply)?.error, "This hint does not run in the address bar", action);
+    assert.equal(run.held(), undefined, action);
+  }
+  const unlisted = results_run();
+  assert.equal(unlisted.lent().start_urlbar_page({ window: unlisted.chrome.win, event: key_event("z"), keys: "z", count: 0 }), false);
+});
+
+test("a results pick presses before it releases, so the view selects the picked action and not the keyboard's row, and a row button keeps the selection", async () => {
+  for (const [name, selected] of [["settings_action", "settings_action"], ["search_mode", "search_mode"], ["bookmark_main", "bookmark_main"]] as const) {
+    const run = results_run();
+    run.chrome.bar.view.selectedElement = run.chrome.script_main;
+    run.start();
+    await run.collect_here(5);
+    assert.equal((await run.pick(5, run.chrome[name]))?.ok, true, name);
+    assert.deepEqual(run.chrome.picks.map(({ element, button, selected }) => [element, button, selected]), [[run.chrome[name], 0, run.chrome[selected]]], name);
+  }
+});
+
+test("a row whose result reads as nothing never matches: its pick is refused, it gets no link action and it waits", async () => {
+  const run = results_run();
+  (run.chrome.bookmark as unknown as { result: unknown }).result = undefined;
+  run.start();
+  await run.collect_here(5);
+  assert.equal((await run.pick(5, run.chrome.bookmark_main))?.error, "The hint's target moved");
+  assert.deepEqual(run.chrome.picks, []);
+
+  const link = results_run();
+  (link.chrome.bookmark as unknown as { result: unknown }).result = undefined;
+  link.lent().start_urlbar_page({ window: link.chrome.win, event: key_event("F"), keys: "F", count: 0 });
+  const id = link.send("page_hints.collect", { session: 6, start: link.pushes("page_hints.want")[0]!.start, action: "background", colors: "" });
+  await settle_run();
+  assert.equal(link.reply(id)?.error, "Nothing to hint here", "a row with no result got a link label");
+});
+
+test("the new search bar's results take the same starts", async () => {
+  const run = results_run({ search_bar: true });
+  assert.equal(run.start(), true);
+  assert.equal((await run.collect_here(5))?.ok, true);
+  assert.equal(run.rows(5).length, 10);
 });

@@ -107,6 +107,7 @@ function setup({ pref = true, state = { v: BROWSER_MODULE_PROTOCOL_VERSION, enab
         getElementById: (id: string) => elements.get(id) ?? null,
       },
       setTimeout: (run: () => void) => timers.push(run),
+      clearTimeout: (handle: number) => void (timers[handle - 1] &&= () => undefined),
       KeyboardEvent: class {
         key: string;
         constructor(_type: string, init: { key: string }) {
@@ -529,7 +530,7 @@ test("the walk leaves a window's keys alone while another feature holds them in 
 
 // A bar (the address bar or the new search bar) with the focus in its input and its results open, after `behavior` (Firefox's `userSelectionBehavior`). It records each selection call.
 function results_bar(walk: ReturnType<typeof setup>, behavior: string | undefined = "none") {
-  const input_field = { localName: "input", type: "text" };
+  const input_field = { localName: "input", type: "text", editor: { inserted: [] as string[], insertText(text: string) { this.inserted.push(text); } } };
   const selections: string[] = [];
   const bar = {
     inputField: input_field,
@@ -649,4 +650,118 @@ test("a select popup walks whatever its ignorekeys says, except true, in the wal
   walk.browser.show(popup("menupopup", "", { ignorekeys: "true" }));
   walk.browser.focus({ localName: "input", type: "text" });
   assert.equal(walk.browser.press("j").prevented, false);
+});
+
+// ---- Hint keys in the results: the walk matches the `hint.browser` binding and the page hint keys, and calls the starts chrome hints lend.
+
+const HINT_STATE = { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [["g", "B"]] };
+
+// Lends starts as chrome hints do, with a matcher of the same rules for one-letter keys, and records each start. `refuse` makes each start answer false. `results` false lends an older entry with no results starts.
+function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results = true } = {}) {
+  const starts: string[] = [];
+  const match_binding = (bindings: string[][], held: string[], event: FakeEvent) => {
+    const step = (keys: string[]) => {
+      const going = bindings.filter((binding) => keys.length <= binding.length && keys.every((key, index) => binding[index] === key));
+      if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true, keys };
+      return going.length > 0 ? { take: true, held: keys } : undefined;
+    };
+    return step([...held, event.key]) ?? (held.length > 0 ? step([event.key]) : undefined) ?? { take: false, held: [] };
+  };
+  const start = (kind: string) => ({ keys }: { keys: string }) => (starts.push(`${kind} ${keys}`), !refuse);
+  const entry = { handles: () => false, start: () => false, match_binding, sidebar_page_keys: () => [["f"]], ...(results && { start_urlbar: start("browser"), start_urlbar_page: start("page") }) };
+  (walk.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints(entry);
+  return starts;
+}
+const inserted = (bar: { inputField: { editor: { inserted: string[] } } }) => bar.inputField.editor.inserted;
+
+test("after Tab or Down, gB and a page hint key in the results start chrome hints over them, and none of their letters reach the field", () => {
+  for (const key of ["Tab", "ArrowDown"]) {
+    const walk = setup({ state: HINT_STATE });
+    const starts = lend_starts(walk);
+    const { bar } = address_bar(walk);
+    tab_into(walk, bar, key);
+    const g = walk.browser.press("g");
+    assert.ok(g.prevented && g.stopped, `g reached the field after ${key}`);
+    const b = walk.browser.press("B");
+    assert.ok(b.prevented && b.stopped, `B reached the field after ${key}`);
+    tab_into(walk, bar, key);
+    assert.ok(walk.browser.press("f").prevented, `f reached the field after ${key}`);
+    assert.deepEqual(starts, ["browser g B", "page f"]);
+    assert.deepEqual(inserted(bar), []);
+  }
+});
+
+test("before the user moved into the results the hint keys are text, and so they are while composing, with chrome hints holding the window or with an older chrome hints", () => {
+  const typing = setup({ state: HINT_STATE });
+  const starts = lend_starts(typing);
+  const { bar } = address_bar(typing);
+  for (const key of ["g", "B", "f"]) assert.equal(typing.browser.press(key).prevented, false, `${key} was taken while the user typed`);
+  tab_into(typing, bar);
+  typing.browser.press("x");
+  assert.equal(typing.browser.press("f").prevented, false, "f was taken after an edit");
+  assert.deepEqual(starts, []);
+
+  const holding = setup({ state: HINT_STATE });
+  lend_starts(holding);
+  const held_bar = address_bar(holding).bar;
+  (holding.firefox.Services.desertfox_browser_module as { hold_keys(win: unknown, owner: string): boolean }).hold_keys(holding.browser.win, "chrome_hints");
+  tab_into(holding, held_bar);
+  assert.equal(holding.browser.press("g").prevented, false, "g was taken while chrome hints held the window");
+
+  const older = setup({ state: HINT_STATE });
+  lend_starts(older, { results: false });
+  const older_bar = address_bar(older).bar;
+  tab_into(older, older_bar);
+  assert.equal(older.browser.press("g").prevented, false, "g was taken with no results start to call");
+
+  const composing = setup({ state: HINT_STATE });
+  lend_starts(composing);
+  const composing_bar = address_bar(composing).bar;
+  tab_into(composing, composing_bar);
+  assert.equal(composing.browser.press("g", { isComposing: true }).prevented, false, "a composing g was taken");
+});
+
+test("a held g goes back into the field ahead of a key off the binding, Escape, j, a pause or a click in the field, a click elsewhere drops it, and a refused start types its keys back", () => {
+  const leaves: [string, (walk: ReturnType<typeof setup>) => void, boolean][] = [
+    ["x", (walk) => walk.browser.press("x"), false],
+    ["Escape", (walk) => walk.browser.press("Escape"), false],
+    ["Ctrl+B", (walk) => walk.browser.press("B", { ctrlKey: true }), false],
+    ["j", (walk) => walk.browser.press("j"), false],
+    ["a pause", (walk) => walk.run_timers(), true],
+    ["a click in the field", (walk) => walk.browser.own.fire("mousedown", key_event("mousedown", { target: (walk.browser.win as unknown as { gURLBar: { inputField: unknown } }).gURLBar.inputField })), true],
+  ];
+  for (const [what, leave] of leaves) {
+    const walk = setup({ state: HINT_STATE });
+    const starts = lend_starts(walk);
+    const { bar, selections } = address_bar(walk);
+    tab_into(walk, bar);
+    walk.browser.press("g");
+    walk.browser.press("Shift");
+    assert.deepEqual(inserted(bar), [], `${what}: a Shift gave the g back`);
+    leave(walk);
+    assert.deepEqual(inserted(bar), ["g"], `${what}: the g was lost`);
+    walk.run_timers();
+    assert.deepEqual(inserted(bar), ["g"], `${what}: the g went back twice`);
+    assert.deepEqual(starts, [], what);
+    assert.deepEqual(selections, [], `${what}: a key after the given back g walked the results`);
+  }
+  for (const target of [{ localName: "div", className: "urlbarView-row-inner" }, undefined]) {
+    const walk = setup({ state: HINT_STATE });
+    const starts = lend_starts(walk);
+    const { bar } = address_bar(walk);
+    tab_into(walk, bar);
+    walk.browser.press("g");
+    walk.browser.own.fire("mousedown", key_event("mousedown", { target, originalTarget: target }));
+    walk.run_timers();
+    walk.browser.press("x");
+    assert.deepEqual(inserted(bar), [], "a click in the view or the page gave the g back");
+    assert.deepEqual(starts, []);
+  }
+  const refused = setup({ state: HINT_STATE });
+  lend_starts(refused, { refuse: true });
+  const { bar } = address_bar(refused);
+  tab_into(refused, bar);
+  refused.browser.press("g");
+  assert.ok(refused.browser.press("B").prevented);
+  assert.deepEqual(inserted(bar), ["gB"]);
 });
