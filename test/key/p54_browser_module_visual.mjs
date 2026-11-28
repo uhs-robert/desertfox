@@ -192,16 +192,6 @@ export async function run_cases(context) {
     await open_tab("about:config");
     await focus_page();
     await show_config_rows();
-    // The caret is where a click on the first preference name would put it, since the search box leaves it in the toolbar.
-    await in_selected_page(`(win) => {
-      const walker = win.document.createTreeWalker(win.document.body, 4);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.data.startsWith("browser.")) continue;
-        win.getSelection().collapse(node, 0);
-        return true;
-      }
-      return false;
-    }`);
     await press_keys("v");
     await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
     const start = await selection();

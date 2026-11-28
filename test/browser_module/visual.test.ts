@@ -78,7 +78,7 @@ function page({ throws = false, stuck = [] as string[] } = {}) {
   const document: Record<string, unknown> = {
     activeElement: null,
     defaultView: view,
-    caretPositionFromPoint: () => ({ offsetNode: {}, offset: 0 }),
+    caretPositionFromPoint: () => ({ offsetNode: { nodeType: 3 }, offset: 0 }),
     // The text of the page in order, for gg and G: blank text and text that does not show are skipped.
     createTreeWalker: () => {
       // -1 is the root, which is no text.
@@ -208,6 +208,17 @@ test("visual mode with a caret that extends over nothing starts on the text at a
   w.run("mode.visual");
   assert.deepEqual(w.shown.selection.calls, ["stuck", "collapse", "extend forward character"]);
   assert.deepEqual(w.reported(), ["visual"]);
+});
+
+test("caret mode with a caret on an element, not on text, starts on the text at a point of the view", () => {
+  const w = world();
+  Object.assign(w.shown.selection, { rangeCount: 1, focusNode: { nodeType: 1 } });
+  w.run("mode.caret");
+  assert.deepEqual(moves_of(w, ["j"]), ["collapse", "move forward line"]);
+  const on_text = world();
+  Object.assign(on_text.shown.selection, { rangeCount: 1, focusNode: { nodeType: 3 } });
+  on_text.run("mode.caret");
+  assert.deepEqual(moves_of(on_text, ["j"]), ["move forward line"]);
 });
 
 test("a second press of the same mode changes nothing, and another mode replaces the first", () => {
@@ -711,7 +722,7 @@ test("y in visual and line visual mode copies the selection's plain text and goe
     const w = world();
     const copied = with_clipboard(w);
     w.run("mode.visual", { line });
-    Object.assign(w.shown.selection, { text: "some words", focusNode: "f", focusOffset: 7 });
+    Object.assign(w.shown.selection, { text: "some words", focusNode: { nodeType: 3 }, focusOffset: 7 });
     w.calls();
     assert.equal(w.type("y"), true);
     assert.deepEqual(copied, [["some words"]], "the text alone");

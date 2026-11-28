@@ -194,9 +194,9 @@
       else selection.extend(place.node, place.offset);
     }
 
-    // A mode with no caret yet starts on the text at a point of the view.
+    // A mode with no caret, or a caret that sits on no text, starts on the text at a point of the view. A caret on an element, as about:config leaves it in its toolbar after a search, does not move by line.
     function place_caret(record, selection) {
-      if (selection.rangeCount > 0) return true;
+      if (selection.rangeCount > 0 && (record.mode !== "caret" || selection.focusNode?.nodeType === TEXT_NODE)) return true;
       const view = record.doc.defaultView;
       for (const [x, y] of START_POINTS) {
         const place = record.doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
