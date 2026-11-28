@@ -160,6 +160,7 @@
     const MAX_COUNT = 99;
     const SCROLLS = /^(auto|scroll)$/;
     const SHOW_TEXT = 4;
+    const TEXT_NODE = 3;
 
     const same_place = (selection, node, offset) => selection.focusNode === node && selection.focusOffset === offset;
 
@@ -173,17 +174,16 @@
       selection.modify(alter, "backward", "word");
     }
 
-    // Firefox's Selection.modify takes no "documentboundary" (measured: the caret stays), so gg and G go to the first and last text that shows.
+    // Firefox's Selection.modify takes no "documentboundary" (measured: the caret stays), so gg and G go to the first and last text that shows. G walks back from the end, so it stops at the first text it finds.
     function document_end(doc, forward) {
       const walker = doc.createTreeWalker(doc.body ?? doc.documentElement, SHOW_TEXT);
-      let found;
-      while (walker.nextNode()) {
-        const node = walker.currentNode;
-        if (!/\S/.test(node.data) || !node.parentElement?.checkVisibility()) continue;
-        found = node;
-        if (!forward) break;
+      const step = forward ? () => walker.previousNode() : () => walker.nextNode();
+      if (forward) while (walker.lastChild());
+      for (let node = forward ? walker.currentNode : step(); node; node = step()) {
+        if (node.nodeType !== TEXT_NODE || !/\S/.test(node.data) || !node.parentElement?.checkVisibility()) continue;
+        return { node, offset: forward ? node.data.length : node.data.search(/\S/) };
       }
-      return found && { node: found, offset: forward ? found.data.length : found.data.search(/\S/) };
+      return undefined;
     }
 
     function go_to_document_end(record, selection, forward) {
@@ -260,7 +260,10 @@
       const typed = record.typed;
       const after_g = typed.g;
       typed.g = false;
-      if (after_g && token === "g") return take(() => move(record, "gg", 1));
+      if (after_g && token === "g") {
+        typed.count = 0;
+        return take(() => move(record, "gg", 1));
+      }
       if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
         return true;
@@ -287,9 +290,12 @@
       }
     }
 
+    // A frame of another process (an extension's options in about:addons) may hold a field this process cannot see, so it counts as one.
+    const takes_typing = (element) => core.is_field(element) || element?.isRemoteBrowser === true;
+
     // A text field that takes the focus ends the mode, so the field gets its keys and the bar stops saying CARET.
     function end_on_field_focus(record) {
-      if (core.is_field(focus_of(record.top_doc).element) || (record.doc !== record.top_doc && core.is_field(core.deep_active(record.doc)))) leave(record.win);
+      if (takes_typing(focus_of(record.top_doc).element) || (record.doc !== record.top_doc && takes_typing(core.deep_active(record.doc)))) leave(record.win);
     }
 
     // ---- Entering and leaving.

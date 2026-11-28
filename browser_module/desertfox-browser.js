@@ -581,9 +581,16 @@
       event.stopPropagation();
     }
 
+    // A frame of another process inside the page, such as an extension's options in about:addons, may hold a field this process cannot see, so a key typed there counts as typed in a field.
+    const is_remote_frame = (node) => node?.isRemoteBrowser === true;
+
     // A web page runs in another process and so has no `page.document` here: the claim never sees its keys.
-    function claims_mode_key(win, page, event) {
+    function claims_mode_key(win, page, state, event) {
       if (!mode_claim || !page.document || key_holders.has(win) || in_field(win, page, event)) return false;
+      if (is_remote_frame(event.originalTarget) || is_remote_frame(deep_active(page.document))) return false;
+      // The row path's guards, short of the tab's mode: a mode the module runs shows in the state as the tab's mode, so `left_to_module` would refuse every key of it.
+      const tab_state = state.tabs.get(String(tab_id_of(win.gBrowser.getTabForBrowser(page.browser))));
+      if (desertfox_live(page.browser, tab_state) || key_taker?.ignores?.(page.browser) === true || key_taker?.pending?.(win) !== undefined) return false;
       if (mode_claim({ window: win, browser: page.browser, document: page.document, event, token: token_of(event) }) !== true) return false;
       key_taker?.reset(win);
       event.preventDefault();
@@ -610,7 +617,7 @@
       // Site rules turned DesertFox off on this about: page: no key of the module runs there, Escape included.
       if (address?.off) return void key_taker?.reset(win);
       if (escape_blurs_field(win, page, state, event)) return;
-      if (claims_mode_key(win, page, event)) return;
+      if (claims_mode_key(win, page, state, event)) return;
       const row = state.keys.get(token_of(event));
       const command = row && commands.get(row.id);
       const args = command && checked_args(command, row.args);

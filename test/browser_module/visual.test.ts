@@ -18,7 +18,8 @@ const TEXT = [
   { data: "  First line", parentElement: shows(true) },
   { data: "Last words", parentElement: shows(true) },
   { data: "a tooltip", parentElement: shows(false) },
-];
+  { data: "\n", parentElement: shows(true) },
+].map((text) => ({ nodeType: 3, ...text }));
 
 // A page document with a selection that records what the module asks of it. Each modify moves the focus one step, unless its direction and granularity are `stuck`.
 function page({ throws = false, stuck = [] as string[] } = {}) {
@@ -76,14 +77,15 @@ function page({ throws = false, stuck = [] as string[] } = {}) {
     caretPositionFromPoint: () => ({ offsetNode: {}, offset: 0 }),
     // The text of the page in order, for gg and G: blank text and text that does not show are skipped.
     createTreeWalker: () => {
+      // -1 is the root, which is no text.
       let at = -1;
+      const node = () => (at < 0 ? { nodeType: 1 } : TEXT[at]);
       return {
-        nextNode() {
-          at++;
-          return TEXT[at] ?? null;
-        },
+        nextNode: () => (at < TEXT.length - 1 ? TEXT[++at] : null),
+        previousNode: () => (at > 0 ? TEXT[--at] : null),
+        lastChild: () => (at < 0 && TEXT.length > 0 ? TEXT[(at = TEXT.length - 1)] : null),
         get currentNode() {
-          return TEXT[at];
+          return node();
         },
       };
     },
@@ -455,6 +457,8 @@ test("a count repeats the move, a 0 inside a count is a digit, and a count stops
   assert.equal(moves_of(w, ["1", "2", "3", "j"]).length, 99);
   assert.equal(moves_of(w, ["5", "G"]).length, 1, "G and gg move once whatever the count");
   assert.equal(moves_of(w, ["2", "w"]).length, 6);
+  moves_of(w, ["5", "g", "g"]);
+  assert.deepEqual(moves_of(w, ["j"]), ["extend forward line"], "a count before gg does not carry over to the next move");
 });
 
 test("a g and then another key drops the g: the key counts on its own, and gg still works after", () => {
@@ -519,6 +523,14 @@ test("a field with the focus gets its keys: a field taking the focus ends the mo
   assert.equal(quiet.type("l", { originalTarget: { localName: "input", type: "text" } }), false);
 });
 
+test("a frame of another process taking the focus ends the mode, as an extension's options in about:addons do", () => {
+  const w = world({ caret: false });
+  w.run("mode.caret");
+  w.shown.focus({ localName: "browser", isRemoteBrowser: true });
+  assert.equal(w.firefox.read_pref(CARET), false);
+  assert.equal(w.type("l"), false);
+});
+
 test("a focus move to something other than a field leaves the mode on", () => {
   const w = world();
   w.run("mode.caret");
@@ -577,6 +589,9 @@ const GREEDY_FEATURE = `(function (scope) {
   if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) return void core.adopt(Components.stack.filename.split(" -> ").pop());
   Services.desertfox_test_claims = [];
   core.claim_mode_keys(({ token }) => (Services.desertfox_test_claims.push(token), true));
+  // A stand-in for the commands feature: a test sets what it holds half typed and whether it ignores the tab.
+  Services.desertfox_test_taker = { pending: undefined, ignores: false };
+  core.take_keys({ key: () => undefined, reset() {}, pending: () => Services.desertfox_test_taker.pending, ignores: () => Services.desertfox_test_taker.ignores });
 })(this);`;
 
 test("the core offers the claim only keys typed in a page of this process with no field focused, so a page of a content process never reaches it", () => {
@@ -597,6 +612,12 @@ test("the core offers the claim only keys typed in a page of this process with n
   shown.document.activeElement = { localName: "input", type: "text" };
   assert.equal(window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never)).prevented, false, "a field has the focus");
   assert.deepEqual(claims(), []);
+  // An extension's options frame in about:addons runs in another process: a key typed into it reaches the parent with the frame as its target, and the frame has the page's focus.
+  const options_frame = { localName: "browser", isRemoteBrowser: true, ownerDocument: shown.document };
+  shown.document.activeElement = options_frame;
+  assert.equal(window.press(key_event("l", { target: options_frame, originalTarget: options_frame } as never)).prevented, false, "a key typed into a frame of another process");
+  assert.equal(window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never)).prevented, false, "a frame of another process has the focus");
+  assert.deepEqual(claims(), []);
   shown.document.activeElement = null;
   const taken = window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never));
   assert.ok(taken.prevented && taken.stopped);
@@ -604,4 +625,30 @@ test("the core offers the claim only keys typed in a page of this process with n
   firefox.set_pref(false);
   assert.equal(window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never)).prevented, false, "the module is off");
   assert.deepEqual(claims(), ["l"]);
+});
+
+test("the claim keeps the row path's guards: a walk the taker holds half typed, an ignored tab and DesertFox's own page code keep their keys", () => {
+  const firefox = create_firefox({ extra_files: { "desertfox-greedy.js": GREEDY_FEATURE } });
+  firefox.start_extension();
+  const window = firefox.make_window();
+  const a = window.add_tab();
+  window.load();
+  window.select(a.tab);
+  const shown = page();
+  shown.shown_in(a.browser);
+  // The fake numbers tabs from 1 as the core first asks for their id.
+  const tab_id = 1;
+  const write = (live: boolean) => firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: { [tab_id]: { mode: "caret", live } } });
+  const taker = (firefox.Services as unknown as { desertfox_test_taker: { pending: unknown; ignores: boolean } }).desertfox_test_taker;
+  const typed = () => window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never)).prevented;
+  write(false);
+  assert.equal(typed(), true, "a tab in a mode the module runs");
+  taker.pending = { keys: [";"] };
+  assert.equal(typed(), false, "the taker holds ; of a hint walk");
+  taker.pending = undefined;
+  taker.ignores = true;
+  assert.equal(typed(), false, "the tab is in ignore mode");
+  taker.ignores = false;
+  write(true);
+  assert.equal(typed(), false, "DesertFox's own page code is live in the tab");
 });
