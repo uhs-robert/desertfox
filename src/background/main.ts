@@ -411,6 +411,9 @@ const browser_module = create_browser_module({
     browser_module_call.status_changed(status);
     void browser_module_rpc.module_status_changed(status)?.catch(warn_and_go("browser_module_rpc.module_status_changed"));
   },
+  // A web page's yank never raises a desktop notification, so a module notice that no page or bar can show is dropped.
+  show_notice: (tab_id, id, text, kind) => show_toast_on_tab({ tab_id }, id, text, kind, { desktop_fallback: false }),
+  tab_exists: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id))) !== undefined,
   read_disabled,
   read_blur_on_load: () => stored_setting_on(browser.storage.local, "blur_on_load"),
   read_keymap: () => stored_keymap(browser.storage.local),

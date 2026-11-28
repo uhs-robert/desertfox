@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Node } from "./chrome_dom.ts";
 import { IME_ENABLED } from "./fake_firefox.ts";
-import { box, browser_with_dialog, button, chrome_window, settle, started } from "./chrome_windows.ts";
+import { box, browser_with_dialog, button, chrome_window, settle, started, browser_with_results } from "./chrome_windows.ts";
 import type { Firefox } from "./chrome_windows.ts";
 
 type Window = ReturnType<typeof chrome_window>;
@@ -1065,4 +1065,73 @@ test("a pick in the file window must name the label the user typed", async () =>
   assert.equal(reply?.error, "The keys typed do not name this hint");
   assert.equal(marked(chrome), false);
   assert.equal(acted(element), 0);
+});
+
+// ---- The address bar's results: a row opens at once unless its address runs code, and only the listed quick actions, search mode buttons and one-offs act at once.
+
+async function results_pick(element_of: (chrome: ReturnType<typeof browser_with_results>) => Node) {
+  const run = started((firefox) => browser_with_results(firefox));
+  const chrome = run.chrome as unknown as ReturnType<typeof browser_with_results>;
+  const lent = (run.firefox.Services.desertfox_browser_module as { page_hints(): { start_urlbar(args: object): boolean } }).page_hints();
+  assert.equal(lent.start_urlbar({ window: chrome.win, event: { isTrusted: true, key: "B" }, keys: "g B" }), true);
+  assert.equal((await run.collect_here(5))?.ok, true);
+  const reply = await (await labelled(run, 5))(element_of(chrome));
+  return { run, chrome, reply };
+}
+const picked = (chrome: ReturnType<typeof browser_with_results>, element: Node) => chrome.picks.filter((pick) => pick.element === element).length + element.clicks;
+
+test("in the address bar's results a bookmark row, a listed quick action, a search mode button and a one-off act at once", async () => {
+  for (const name of ["bookmark_main", "settings_action", "search_mode", "one_off", "one_off_settings"] as const) {
+    const { run, chrome, reply } = await results_pick((chrome) => chrome[name]);
+    assert.equal(reply?.ok, true, name);
+    assert.equal(picked(chrome, chrome[name]), 1, `${name} did not act at once`);
+    assert.equal(marked(chrome), false, name);
+    assert.equal(held(run), undefined, name);
+  }
+});
+
+test("in the address bar's results a javascript: row, restart, an unknown quick action, a tip button and adding an engine wait for the user's Enter", async () => {
+  for (const name of ["script_main", "restart", "unknown_action", "tip_button", "add_engine"] as const) {
+    const { run, chrome, reply } = await results_pick((chrome) => chrome[name]);
+    assert.equal(reply?.ok, true, name);
+    assert.equal(picked(chrome, chrome[name]), 0, `${name} acted on a pick alone`);
+    assert.ok(marked(chrome), `${name} shows no mark`);
+    assert.equal(held(run), "chrome_hints", name);
+    assert.ok(chrome.press("Enter").prevented, `${name}: the confirming Enter reached the field`);
+    assert.equal(picked(chrome, chrome[name]), 1, `${name} did not act on the user's Enter`);
+    assert.deepEqual(chrome.field.editor.inserted, [], name);
+  }
+});
+
+test("in the address bar's results a data: row and a row with no payload wait, and a row whose result reads as nothing is refused", async () => {
+  for (const result of [{ payload: { url: "data:text/html,x" } }, undefined, { payload: undefined }]) {
+    const run = started((firefox) => browser_with_results(firefox));
+    const chrome = run.chrome as unknown as ReturnType<typeof browser_with_results>;
+    (chrome.script_main.parentNode as unknown as { result: unknown }).result = result;
+    const lent = (run.firefox.Services.desertfox_browser_module as { page_hints(): { start_urlbar(args: object): boolean } }).page_hints();
+    lent.start_urlbar({ window: chrome.win, event: { isTrusted: true, key: "B" }, keys: "g B" });
+    await run.collect_here(5);
+    const reply = await (await labelled(run, 5))(chrome.script_main);
+    const what = JSON.stringify(result);
+    if (result !== undefined) {
+      assert.equal(reply?.ok, true, what);
+      assert.ok(marked(chrome), `${what} shows no mark`);
+    } else assert.equal(reply?.error, "The hint's target moved", what);
+    assert.equal(picked(chrome, chrome.script_main), 0, `${what} acted on a pick alone`);
+  }
+});
+
+test("a waiting pick in the results ends with no action when the results change or the row shows another result", async () => {
+  const changed = await results_pick((chrome) => chrome.restart);
+  changed.chrome.notify("onQueryResults");
+  assert.equal(marked(changed.chrome), false, "a change of the results left the mark");
+  assert.equal(held(changed.run), undefined);
+  changed.chrome.press("Enter");
+  assert.equal(picked(changed.chrome, changed.chrome.restart), 0);
+
+  const reused = await results_pick((chrome) => chrome.script_main);
+  (reused.chrome.script_main.parentNode as unknown as { result: unknown }).result = { payload: { url: "javascript:other()" } };
+  reused.chrome.press("Enter");
+  assert.equal(picked(reused.chrome, reused.chrome.script_main), 0, "the Enter ran a row that shows another result now");
+  assert.equal(held(reused.run), undefined);
 });

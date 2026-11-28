@@ -62,6 +62,8 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.deepEqual(plain(vm.runInNewContext(/const POSITION_OPS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.POSITION_OPS);
   assert.deepEqual(plain(vm.runInNewContext(/const FIREFOX_PAGE_WHERE = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.FIREFOX_PAGE_WHERE);
   assert.deepEqual(plain(vm.runInNewContext(/const VISUAL_REPORT_MODES = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.VISUAL_REPORT_MODES);
+  assert.deepEqual(plain(vm.runInNewContext(/const MODULE_NOTICE_IDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.MODULE_NOTICE_IDS);
+  assert.equal(Number(/const MAX_NOTICE_COUNT = (\d+);/.exec(source)![1]), protocol.MAX_NOTICE_COUNT);
   assert.deepEqual(plain(vm.runInNewContext(/const TAB_RANGE_KEY_KINDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.TAB_RANGE_KEY_KINDS);
   assert.deepEqual(table_in(source, "EXTENSION_TO_MODULE_KINDS"), protocol.EXTENSION_TO_MODULE_KINDS);
   assert.deepEqual(table_in(source, "MODULE_TO_EXTENSION_KINDS"), protocol.MODULE_TO_EXTENSION_KINDS);
@@ -79,7 +81,7 @@ test("every feature at once reads back through validate_module_hello, each from 
   const { f: _codes, ...bits_only } = plain(firefox.hello()) as Record<string, unknown>;
   const checked = protocol.validate_module_hello(bits_only);
   assert.ok(checked.ok);
-  assert.equal(checked.value.b, (2 ** features.length - 1).toString(16));
+  assert.equal(checked.value.b, features.reduce((sum, name) => sum | (1 << protocol.HELLO_FEATURE_BITS[name]), 0).toString(16));
   for (const name of features) assert.ok(protocol.has_hello_feature(checked.value, name), name);
 });
 
@@ -719,6 +721,25 @@ test("the real page_push kind with no feature to answer it gets an error reply",
   await settle();
   assert.deepEqual(plain(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY)), [{ v: 1, reply_to: "p1", ok: false, error: "no handler for this kind" }]);
   assert.ok(protocol.validate_message_list(plain(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY)), protocol.MODULE_TO_EXTENSION_KINDS, Date.now()).ok);
+});
+
+test("a notice push takes only a listed id and a capped count, and the error reply an older extension writes for it is ignored", async () => {
+  const firefox = create_firefox();
+  firefox.start_extension();
+  firefox.make_window().load();
+  const core = firefox.Services.desertfox_browser_module as { send(kind: string, args?: unknown, on_reply?: (reply: unknown) => void): { ok: boolean; id?: string }; status(): { errors: string[] } };
+  assert.equal(core.send("notice.show", { tab_id: 3, notice: "copied_text", n: 1 }).ok, false, "an id off the list");
+  assert.equal(core.send("notice.show", { tab_id: 3, notice: "copied_chars", n: protocol.MAX_NOTICE_COUNT + 1 }).ok, false, "a count over the cap");
+  assert.equal(core.send("notice.show", { tab_id: 3, notice: "copied_chars", n: -1 }).ok, false);
+  const sent = core.send("notice.show", { tab_id: 3, notice: "copied_chars", n: 12 });
+  assert.equal(sent.ok, true);
+  assert.ok(protocol.validate_message_list(plain(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY)), protocol.MODULE_TO_EXTENSION_KINDS, Date.now()).ok);
+  const answers: unknown[] = [];
+  const asked = core.send("devtools_hints.ask", { ask: 1 }, (reply) => void answers.push(plain(reply)));
+  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, reply_to: sent.id, ok: false, error: "the kind is not on the allow list" }, { v: 1, reply_to: asked.id, ok: true }]);
+  await settle();
+  assert.deepEqual(answers, [{ reply_to: asked.id, ok: true }], "only the call that waits hears its reply");
+  assert.deepEqual(plain(core.status().errors), []);
 });
 
 test("a DesertFox reload while the pref is off gets no hello, and the pref turned on again says it", () => {

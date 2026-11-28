@@ -501,7 +501,7 @@ export async function run_cases(context) {
     await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
     await clear_notices();
     on_teardown(clear_notices);
-    await press_keys(";", "v");
+    await press_keys(";", "x", "f");
     await poll_until("the refusal", async () => ((await bar_message()) ?? "").includes("This hint does not run on this page"), { timeout_ms: 5000 });
     expect((await notices()).length === 0, "the refusal also went out as a desktop notice");
     await poll_until("the start to give the keys back", async () => (await chrome(held_by)) === null, { timeout_ms: 3000 });

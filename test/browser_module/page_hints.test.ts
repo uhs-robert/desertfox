@@ -720,6 +720,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
   assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf hx ht rt");
+  assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_frames"));
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);
@@ -1672,6 +1673,130 @@ test("a picture copy refuses an image that stopped being loaded, one over 16 mil
   assert.equal(result?.error, "Could not copy");
   assert.deepEqual(world.written, []);
   assert.equal(JSON.stringify(run.from_module()).includes("x.png"), false);
+});
+
+// The frames filter of `hint_frames`: the page's `iframe` and `<browser>` elements. A pick focuses the frame element, sends the pointer events to that element only, or keeps the frame's own web address for a copy.
+const frame_element = (local_name: string, left: number, top: number, props: Record<string, unknown> = {}) => {
+  const node = Object.assign(el(local_name, left, top, { focused: 0, ...props }), { focused: 0 });
+  return Object.assign(node, { focus: () => void node.focused++ });
+};
+
+test("the frames filter labels the iframe and browser elements, a focus puts the focus on the frame element with no tabindex and no click, and a hover sends pointer events to the element and clicks nothing", async () => {
+  const remote = frame_element("browser", 20, 100, { currentURI: { spec: "https://example.test/options" } });
+  const inline = frame_element("iframe", 20, 300, { src: "about:blank" });
+  const button = el("button", 300, 40);
+  const build = (root: Node) => root.append(remote, inline, button);
+  const focus_run = start_on("about:addons", build);
+  const focusing = await labelled_session(focus_run, 5, "focus", { filter: "frames" });
+  assert.deepEqual(focus_run.rows(5).map(([id]) => id), [focus_run.id_of(5, remote)!], "only a <browser> gets a focus label: the module sees no key typed in an iframe of its own process");
+  assert.equal((await focusing.pick(remote))?.ok, true);
+  assert.deepEqual([remote.focused, remote.getAttribute("tabindex"), remote.clicks], [1, null, 0]);
+
+  const hover_run = start_on("about:addons", build);
+  const hovering = await labelled_session(hover_run, 6, "hover", { filter: "frames" });
+  assert.equal((await hovering.pick(inline))?.ok, true);
+  assert.deepEqual(inline.dispatched, ["pointerover:0", "mouseover:0", "pointerenter:0", "mouseenter:0", "pointermove:0", "mousemove:0"]);
+  assert.deepEqual([inline.clicks, hover_run.marked()], [0, false], "a hover clicked the frame or waited for Enter");
+});
+
+test("a copy of a frame labels only the frames with a web address and keeps that address for the extension, never through the clipboard helper", async () => {
+  const remote = frame_element("browser", 20, 100, { currentURI: { spec: "https://example.test/options" } });
+  const inline = frame_element("iframe", 20, 300, { src: "https://frame.test/page" });
+  const blank = frame_element("iframe", 20, 500, { src: "about:blank" });
+  const own = frame_element("browser", 300, 100, { currentURI: { spec: "chrome://browser/content/x.xhtml" } });
+  const run = start_on("about:addons", (root) => root.append(remote, inline, blank, own));
+  const copying = await labelled_session(run, 7, "yank", { filter: "frames" });
+  assert.deepEqual(run.rows(7).map(([id]) => id).sort(), [run.id_of(7, remote)!, run.id_of(7, inline)!].sort(), "a frame with no web address got a label");
+  assert.equal((await copying.pick(inline))?.ok, true);
+  assert.deepEqual(run.copied, []);
+  const core = run.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  assert.deepEqual(plain(core.take_picked_links(7, run.chrome.tabs.selectedTab)), [["https://frame.test/page", ""]]);
+});
+
+test("the frames filter goes with a focus, a hover and a copy only, and every other action on frames is refused whole", async () => {
+  const remote = frame_element("browser", 20, 100, { currentURI: { spec: "https://example.test/options" } });
+  for (const action of ["follow", "tab", "background", "window", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"]) {
+    const run = start_on("about:addons", (root) => root.append(remote));
+    assert.equal(run.hint_key(), true);
+    assert.equal((await run.collect(8, action, undefined, { filter: "frames" }))?.ok, false, action);
+    assert.equal(run.rows(8).length, 0, action);
+  }
+  assert.equal(remote.focused, 0);
+});
+
+// The module's own caret and visual commands, as the pick calls them. `started` records each call's args and context.
+function visual_commands(run: ReturnType<typeof start_on>) {
+  const calls: { id: string; args: Record<string, unknown>; target: unknown; tab: unknown; window: unknown }[] = [];
+  const core = run.firefox.Services.desertfox_browser_module as { define_command(id: string, command: unknown): void };
+  for (const id of ["mode.caret", "mode.visual"]) core.define_command(id, { args: id === "mode.visual" ? { line: { type: "optional_int" } } : {}, run: (context: { args: Record<string, unknown>; target: unknown; tab: unknown; window: unknown }) => calls.push({ id, args: context.args, target: context.target, tab: context.tab, window: context.window }) });
+  return { calls };
+}
+
+test("a prose pick of visual runs mode.visual with the picked element as the target and line 0, a caret pick runs mode.caret with the element as the target, and neither waits for Enter or sends text", async () => {
+  const words = el("p", 40, 40, { text: "  Some words" });
+  const plain_box = el("div", 300, 40);
+  const run = start_on("about:preferences", (root) => root.append(words, plain_box));
+  const { calls } = visual_commands(run);
+  const visual = await labelled_session(run, 5, "visual", { filter: "prose" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, words)], "a box with no text of its own got a label");
+  assert.equal((await visual.pick(words))?.ok, true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(plain([calls[0]!.id, calls[0]!.args]), ["mode.visual", { line: 0 }]);
+  assert.ok(calls[0]!.target === words && calls[0]!.tab === run.chrome.tabs.selectedTab, "the mode got another element or tab");
+  assert.equal(run.marked(), false, "a pick waited for Enter");
+  assert.equal(run.held(), undefined);
+
+  const second = start_on("about:preferences", (root) => root.append(words));
+  const seen = visual_commands(second);
+  const caret = await labelled_session(second, 6, "caret", { filter: "prose" });
+  assert.equal((await caret.pick(words))?.ok, true);
+  assert.deepEqual(plain(seen.calls.map(({ id, args }) => [id, args])), [["mode.caret", {}]]);
+  assert.ok(seen.calls[0]!.target === words);
+});
+
+test("a pick of visual does nothing when the keys typed do not name the hint, or when the page changed since the labels", async () => {
+  const words = el("p", 40, 40, { text: "Some words" });
+  const run = start_on("about:preferences", (root) => root.append(words));
+  const { calls } = visual_commands(run);
+  const untyped = await labelled_session(run, 5, "visual", { filter: "prose" });
+  assert.equal((await untyped.pick(words, false))?.error, "The keys typed do not name this hint");
+  assert.deepEqual(calls, []);
+
+  const again = start_on("about:preferences", (root) => root.append(words));
+  const seen = visual_commands(again);
+  const typed = await labelled_session(again, 6, "caret", { filter: "prose" });
+  Object.assign(again.chrome.browser, { contentDocument: {} });
+  assert.equal((await typed.pick(words))?.error, "The page changed");
+  assert.deepEqual(seen.calls, []);
+
+  // The element sits in another document than the labelled page.
+  const third = start_on("about:preferences", (root) => root.append(words));
+  const unmoved = visual_commands(third);
+  const stray = await labelled_session(third, 7, "visual", { filter: "prose" });
+  Object.assign(words, { ownerDocument: Object.create(third.chrome.page) });
+  assert.equal((await stray.pick(words))?.error, "The page changed");
+  assert.deepEqual(unmoved.calls, []);
+});
+
+test("caret and visual take the prose filter only, and any other filter or none is refused whole", async () => {
+  for (const [action, filter] of [["caret", undefined], ["caret", "every"], ["caret", "links"], ["visual", undefined], ["visual", "buttons"], ["visual", "inputs"], ["visual", "images"]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(el("p", 20, 20, { text: "words" })));
+    const { calls } = visual_commands(run);
+    assert.equal(run.hint_key(), true);
+    assert.equal((await run.collect(5, action, undefined, filter === undefined ? {} : { filter }))?.ok, false, `${action} ${filter}`);
+    assert.equal(run.rows(5).length, 0);
+    assert.deepEqual(calls, []);
+    assert.equal(run.held(), undefined, `${action} ${filter}`);
+  }
+});
+
+test("caret and visual are in the protocol's action list and have no frozen hello code", () => {
+  for (const action of ["caret", "visual"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
+  assert.ok(!Object.hasOwn(protocol.HELLO_FEATURES, "visual_hints"));
+  const bits = (...names: protocol.HelloFeature[]) => ({ b: names.reduce((sum, name) => sum | (1 << protocol.HELLO_FEATURE_BITS[name]), 0).toString(16) });
+  assert.equal(protocol.module_runs_visual_hints(bits("visual_hints", "visual_mode")), true);
+  assert.equal(protocol.module_runs_visual_hints(bits("visual_hints")), false);
+  assert.equal(protocol.module_runs_visual_hints(bits("visual_mode")), false);
 });
 
 // ---- The start of a typed `hint` line (`page_hints.start_line`).

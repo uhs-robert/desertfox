@@ -47,10 +47,15 @@
   var MAX_RESIZE_STEPS = 20;
   var PANE_DIRECTIONS = ["left", "right"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
-  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"];
-  var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
+  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual"];
+  var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
+  var MODULE_NOTICES = {
+    copied_chars: { kind: "success", text: (n) => n === void 0 || n < 1 ? void 0 : `Copied ${n} character${n === 1 ? "" : "s"}` }
+  };
+  var MODULE_NOTICE_IDS = Object.keys(MODULE_NOTICES);
+  var MAX_NOTICE_COUNT = 1e6;
   var DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
   var MAX_DEVTOOLS_KEY_ROWS = 16;
   var DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
@@ -93,6 +98,8 @@
     "scroll.align": { position: "align_position" },
     "page.focus_input": {},
     "page.blur": {},
+    // Returns the keys from a frame to the page: the module blurs the frame element that holds the focus. A module that does not say `hint_frames` skips the leaf.
+    "frame.exit": {},
     // The marks and the jump list. The module reads the page's scroll offset and the extension's stores keep the marks and places (`page_position`), so they persist and are shared with every page DesertFox runs on. `mark.add` and `mark.jump` take the key typed after the prefix (see `CAPTURE_NATIVES`).
     "mark.add": { key: "mark_add_key" },
     "mark.jump": { key: "mark_jump_key" },
@@ -141,6 +148,8 @@
     if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
     if (kind === "optional_open_where") return value === void 0 || FIREFOX_PAGE_WHERE.some((where) => where === value) ? void 0 : `must be one of ${FIREFOX_PAGE_WHERE.join(", ")}`;
     if (kind === "optional_text") return value === void 0 || typeof value === "string" ? void 0 : "must be text";
+    if (kind === "module_notice") return typeof value === "string" && Object.hasOwn(MODULE_NOTICES, value) ? void 0 : "must be a notice from the list";
+    if (kind === "notice_count") return value === void 0 || Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT ? void 0 : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
     if (kind === "optional_int" && value === void 0) return void 0;
     if (typeof value !== "number" || !Number.isFinite(value)) return "must be a number";
     if (kind === "step") return Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_RESIZE_STEPS ? void 0 : `must be a whole number of 1 to ${MAX_RESIZE_STEPS} steps, either way`;

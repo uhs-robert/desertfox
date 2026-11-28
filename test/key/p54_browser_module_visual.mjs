@@ -17,7 +17,7 @@ const STATE_KEY = "desertfox_browser_module_state";
 export async function run_cases(context) {
   const { run_case, setup, poll_until, press_keys, on_teardown, run_line, expect, sleep, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value } = steps;
+  const { chrome, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value, bar_message } = steps;
 
   const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`);
   const mode_is = (label) => async () => (await bar_mode()) === label;
@@ -68,10 +68,61 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
   };
 
+  // The label over about:support's intro paragraph, matched by the paragraph's top left corner in the window's pixels as p55_page_hints does, or null.
+  const intro_label = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      const el = [...w.gBrowser.selectedBrowser.contentDocument.querySelectorAll("p, div")].find((element) => element.firstChild?.nodeType === 3 && /^\\s*This page contains/.test(element.firstChild.data));
+      if (!el) return null;
+      const quad = el.getBoxQuads({ relativeTo: w.document })[0].getBounds();
+      const x = Math.max(0, Math.round(quad.left)), y = Math.max(0, Math.round(quad.top));
+      let best = null, best_distance = Infinity;
+      for (const host of w.document.querySelectorAll(".desertfox-page-hints")) for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) {
+        const box = node.getBoundingClientRect();
+        const distance = Math.abs(box.left - x) + Math.abs(box.top - y);
+        if (distance < best_distance) [best, best_distance] = [node.textContent, distance];
+      }
+      return best_distance <= 3 ? best : null;
+    })()`);
+  // Starts hints with `keys` on about:support and types the label of the intro paragraph.
+  const pick_intro = async (keys) => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys(...keys);
+    await poll_until("the intro paragraph's label", async () => (await intro_label()) !== null, { timeout_ms: 8000 });
+    // Keys typed in the labels' first moments spell no label.
+    await sleep(500);
+    await press_keys(...(await intro_label()).split(""));
+  };
+
   await setup("turn the module on and the bar", async () => {
     await steps.turn_on_module();
     await run_line(":set browser_bar true");
-    on_teardown(() => run_line(":unset browser_bar"));
+    // The private window of the last case closes asynchronously and the main window may not hold the focus yet, and the command line needs both the window and its page focused.
+    on_teardown(async () => {
+      const focus_snapshot = () =>
+        chrome(`(async () => {
+          const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+          const windows = [...Services.wm.getEnumerator("navigator:browser")].map((w) => ({ title: w.document.title, private: PrivateBrowsingUtils.isWindowPrivate(w), closed: w.closed, active: w === Services.focus.activeWindow }));
+          const element = Services.focus.focusedElement;
+          return JSON.stringify({ active_window: Services.focus.activeWindow?.document.title ?? null, focused_element: element ? element.localName + "#" + element.id : null, windows });
+        })()`);
+      try {
+        await poll_until("the private window gone and the main window and its page focused", () =>
+          chrome(`(async () => {
+            const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+            if ([...Services.wm.getEnumerator("navigator:browser")].some((w) => PrivateBrowsingUtils.isWindowPrivate(w))) return false;
+            const w = ${W};
+            w.focus();
+            const page = w.gBrowser.selectedBrowser;
+            page.focus();
+            return Services.focus.activeWindow === w && (Services.focus.focusedElement === page || Services.focus.focusedWindow === page.contentWindow);
+          })()`), { timeout_ms: 8000 });
+      } catch (error) {
+        throw new Error(`${error.message}, focus state ${await focus_snapshot()}`);
+      }
+      await run_line(":unset browser_bar");
+    });
   });
 
   await run_case("v on about:preferences shows CARET with caret browsing on, and Escape gives the pref back", async () => {
@@ -99,6 +150,28 @@ export async function run_cases(context) {
     await poll_until("the pref back", async () => !(await caret_pref()));
     await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs.find((tab) => tab.linkedBrowser.currentURI.spec === "about:support"); })()`);
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 8000 });
+    await close_selected_tab();
+  });
+
+  await run_case(";V on about:support labels prose, and a pick starts VISUAL with the picked paragraph selected and no Enter", async () => {
+    await pick_intro([";", "V"]);
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await selection_settles("the paragraph selected", (now) => !now.collapsed && now.text.includes("This page contains"));
+    expect(await caret_pref(), "caret browsing is off in visual mode");
+    await press_keys("-k", "Escape");
+    await poll_until("the pref back", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await poll_until("the selection dropped", async () => (await selection()).collapsed, { timeout_ms: 3000 });
+    await close_selected_tab();
+  });
+
+  await run_case(";v on about:support: a pick starts CARET with the caret at the start of the picked paragraph, and l then moves it", async () => {
+    await pick_intro([";", "v"]);
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    const start = await selection_settles("the caret in the paragraph's text", (now) => now.collapsed && now.focus === 0 && now.after.startsWith("This pag"));
+    await press_keys("l");
+    await selection_settles("l moves the caret one character", (now) => now.collapsed && now.focus === start.focus + 1);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
 
@@ -209,7 +282,7 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("y in visual mode on about:config copies the selection to the clipboard and goes on in caret mode, and y in caret mode copies nothing", async () => {
+  await run_case("y in visual mode on about:config copies the selection to the clipboard, shows Copied N characters in the bar and goes on in caret mode, and y in caret mode copies nothing", async () => {
     await open_tab("about:config");
     await focus_page();
     await show_config_rows();
@@ -221,6 +294,8 @@ export async function run_cases(context) {
     const picked = await selection_settles("$ grows the selection to the line end", (now) => now.text.length > 1);
     await press_keys("y");
     await poll_until("the selection on the clipboard", async () => (await clipboard()) === picked.text, { timeout_ms: 3000 });
+    const notice = `Copied ${picked.text.length} characters`;
+    await poll_until(`"${notice}" in the bar`, async () => (await bar_message()) === notice, { timeout_ms: 3000 });
     await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 5000 });
     expect((await selection()).collapsed, "the selection collapsed to a caret");
     await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(SENTINEL)}); })()`);
@@ -341,6 +416,8 @@ export async function run_cases(context) {
       await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished"));
     })()`);
     await poll_until("the private window to be the newest", () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); return PrivateBrowsingUtils.isWindowPrivate(${W}); })()`), { timeout_ms: 10000 });
+    // A key typed before the new window holds the keyboard focus goes to the old one.
+    await poll_until("the private window to hold the focus", () => chrome(`(async () => Services.focus.activeWindow === ${W})()`), { timeout_ms: 10000 });
     await open_tab("about:config");
     await focus_page();
     await show_config_rows();

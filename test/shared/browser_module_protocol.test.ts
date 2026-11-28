@@ -4,6 +4,9 @@ import { MAX_PAGE_LINKS, MAX_PAGE_LINKS_BYTES } from "../../src/shared/browser_m
 import { MODULE_FIREFOX_PAGES } from "../../src/shared/firefox_pages.ts";
 import {
   BROWSER_MODULE_PROTOCOL_VERSION as V,
+  MAX_NOTICE_COUNT,
+  MODULE_NOTICES,
+  MODULE_NOTICE_IDS,
   SIDEBAR_ONCE_KIND,
   POSITION_OPS,
   ABSENT_TAB,
@@ -181,7 +184,7 @@ const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args
 const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", args: { axis: "x" }, ...patch });
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
-  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "page_hints.want", "visual.report", "tab_range.start", "tab_range.key", "register.read", "page_position"]);
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position"]);
   assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
@@ -525,6 +528,28 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
   assert.equal(ask({ tab_id: 3.5 }), false);
 });
 
+test("a notice is a small push of a listed id and a capped count, so no page text fits", () => {
+  assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count" }, reply: false, max_bytes: 256 });
+  const show = (args: unknown) => validate_message({ v: V, id: "n1", kind: "notice.show", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS);
+  assert.deepEqual(MODULE_NOTICE_IDS, ["copied_chars"]);
+  for (const notice of MODULE_NOTICE_IDS) assert.ok(show({ tab_id: 3, notice, n: 1 }).ok, notice);
+  assert.ok(show({ tab_id: 3, notice: "copied_chars" }).ok, "the count is optional");
+  for (const n of [0, 1, MAX_NOTICE_COUNT]) assert.ok(show({ tab_id: 3, notice: "copied_chars", n }).ok, String(n));
+  for (const n of [-1, 1.5, MAX_NOTICE_COUNT + 1, "12", Number.NaN, Number.POSITIVE_INFINITY, null]) assert.equal(show({ tab_id: 3, notice: "copied_chars", n }).ok, false, String(n));
+  for (const notice of ["Copied some words", "toString", "__proto__", "", undefined, 1]) assert.equal(show({ tab_id: 3, notice, n: 1 }).ok, false, String(notice));
+  for (const tab_id of ["3", 3.5, undefined, null]) assert.equal(show({ tab_id, notice: "copied_chars", n: 1 }).ok, false, String(tab_id));
+  const extra = show({ tab_id: 3, notice: "copied_chars", n: 1, text: "page words" });
+  assert.ok(extra.ok && "args" in extra.value && !("text" in extra.value.args), "a field the kind does not take is dropped");
+});
+
+test("each notice has a toast kind and a template that builds the text from the count alone", () => {
+  assert.equal(MODULE_NOTICES.copied_chars.kind, "success");
+  assert.equal(MODULE_NOTICES.copied_chars.text(12), "Copied 12 characters");
+  assert.equal(MODULE_NOTICES.copied_chars.text(1), "Copied 1 character");
+  assert.equal(MODULE_NOTICES.copied_chars.text(0), undefined);
+  assert.equal(MODULE_NOTICES.copied_chars.text(undefined), undefined);
+});
+
 test("the DevTools hint rows match the chrome hint rows they stand beside, and the ask is a small call with a reply, as chrome_hints.want is", () => {
   for (const verb of ["draw", "pick", "clear"]) assert.deepEqual(EXTENSION_TO_MODULE_KINDS[`devtools_hints.${verb}`], EXTENSION_TO_MODULE_KINDS[`chrome_hints.${verb}`], verb);
   assert.deepEqual(EXTENSION_TO_MODULE_KINDS["devtools_hints.collect"], { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 });
@@ -538,8 +563,8 @@ test("hints on Firefox's own pages: the want carries the token and the matched k
   for (const action of PAGE_HINT_ACTIONS) assert.ok(collect(action).ok, action);
   for (const action of ["here", "copy", "inspect", "", undefined, 1]) assert.equal(collect(action).ok, false, String(action));
   // The filter is a name of a list and the rapid flag a number, so a selector or an address still never fits: the only text is the colors.
-  for (const filter of [undefined, "links", "images"]) assert.ok(collect("tab", { filter, rapid: 1 }).ok, String(filter));
-  for (const filter of ["a[href]", "frames", "", 1]) assert.equal(collect("tab", { filter }).ok, false, String(filter));
+  for (const filter of [undefined, "links", "images", "frames"]) assert.ok(collect("tab", { filter, rapid: 1 }).ok, String(filter));
+  for (const filter of ["a[href]", "inspect", "", 1]) assert.equal(collect("tab", { filter }).ok, false, String(filter));
   assert.equal(collect("tab", { rapid: "yes" }).ok, false);
   assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS["page_hints.collect"]!.args), ["session", "start", "action", "colors", "filter", "rapid"]);
   const kept = validate_module_state(state({ page_hints: true }));

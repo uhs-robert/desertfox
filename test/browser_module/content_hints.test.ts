@@ -1706,3 +1706,63 @@ test("the frame script refuses a picture over 16 million pixels or a PNG over 8 
     assert.deepEqual(forged.written, []);
   }
 });
+
+// The frames filter of `hint_frames` on a restricted host: the `iframe` elements of the top document. The frame script focuses the frame element, sends the pointer events to it, or hands chrome its `src` once.
+const frame_of = (left: number, top: number, src: string) => el("iframe", left, top, { src });
+
+test("on a restricted host the frames filter labels the iframes, a focus lands on the iframe element with no tabindex, and a hover sends the pointer events to the iframe and clicks nothing", async () => {
+  const embed = frame_of(20, 20, "https://embed.test/player");
+  const blank = frame_of(20, 200, "about:blank");
+  const { parts } = listing();
+  const build = (root: Node) => root.append(embed, blank, parts.rating);
+  const focus_run = start_on({}, build);
+  const focusing = await labelled(focus_run, 5, "focus", { filter: "frames" });
+  assert.deepEqual(focus_run.rows(5).map(([id]) => id).sort(), [focus_run.id_of(5, embed)!, focus_run.id_of(5, blank)!].sort(), "only the frames got a label");
+  assert.equal((await focusing.pick(embed))?.ok, true);
+  assert.deepEqual([embed.focused, embed.getAttribute("tabindex"), embed.clicks], [1, null, 0]);
+
+  const hover_run = start_on({}, build);
+  const hovering = await labelled(hover_run, 6, "hover", { filter: "frames" });
+  assert.equal((await hovering.pick(blank))?.ok, true);
+  assert.deepEqual(blank.dispatched, ["pointerover:0", "mouseover:0", "pointerenter:0", "mouseenter:0", "pointermove:0", "mousemove:0"]);
+  assert.deepEqual([blank.clicks, hover_run.marked()], [0, false]);
+});
+
+test("on a restricted host a copy of a frame labels only the iframes with a web address, hands chrome that address once, and refuses a frame whose address changed after the label", async () => {
+  const embed = frame_of(20, 20, "https://embed.test/player");
+  const blank = frame_of(20, 200, "about:blank");
+  const run = start_on({}, (root) => root.append(embed, blank));
+  const { pick } = await labelled(run, 5, "yank", { filter: "frames" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, embed)!], "a frame with no web address got a label");
+  assert.equal((await pick(embed))?.ok, true);
+  assert.deepEqual(run.copied, []);
+  const kept = (from: typeof run, tag: number) => (from.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown }).take_picked_links(tag, from.chrome.tabs.selectedTab);
+  assert.deepEqual(plain(kept(run, 5)), [["https://embed.test/player", ""]]);
+
+  const swapped = frame_of(20, 20, "https://embed.test/player");
+  const other = start_on({}, (root) => root.append(swapped));
+  const again = await labelled(other, 6, "yank", { filter: "frames" });
+  swapped.src = "https://elsewhere.test/";
+  assert.equal((await again.pick(swapped))?.ok, false, "the copy took an address that was not the one labelled");
+  assert.equal(kept(other, 6), undefined);
+});
+
+test("the frame script takes the frames filter with a focus, a hover and a copy only", async () => {
+  const run = start_on({}, (root) => root.append(frame_of(20, 20, "https://embed.test/player")));
+  for (const action of ["follow", "tab", "background", "window", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"]) {
+    run.child.ask("collect", { req: 99, inner: 10, kind: "restricted", action, filter: "frames" });
+    await run.flush();
+    assert.equal(run.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)?.data.error, "not_here", action);
+  }
+});
+
+test("caret and visual start no session on a page in a content process: the mode runs only in the parent's own pages, so the pair is refused whole", async () => {
+  for (const action of ["caret", "visual"]) {
+    const run = picture_run((root) => root.append(el("p", 20, 20, { text: "words" })));
+    assert.equal(run.run.hint_key(), true);
+    assert.equal((await run.run.collect(5, action, undefined, { filter: "prose" }))?.ok, false, action);
+    assert.equal(run.run.rows(5).length, 0, `${action} labelled a content page`);
+    assert.equal(run.run.child_picks().length, 0);
+    assert.equal(run.run.held(), undefined, `${action} kept the window's keys`);
+  }
+});
