@@ -31,13 +31,14 @@ const DEFAULT = compiled();
 function run_setup(answer: RunResponse = { ok: true }) {
   const runs: RouteRequest[] = [];
   const shown: Refusal[] = [];
-  const state = { keymap: DEFAULT as CompiledKeymap | undefined, url: undefined as string | undefined, pages_on: false, incognito: false, tab_id: 7 };
+  const state = { recording: new Set<boolean>(), keymap: DEFAULT as CompiledKeymap | undefined, url: undefined as string | undefined, pages_on: false, incognito: false, tab_id: 7 };
   const lines: string[] = [];
   // The number of runs before each take of the module's held keys.
   const takes: number[] = [];
   const run = create_module_run({
     read_keymap: async () => state.keymap,
     locked_commands,
+    recording_in: async (incognito) => state.recording.has(incognito),
     run: async (request) => (runs.push(request), answer),
     show_refusal: async (_tab, refusal) => void shown.push(refusal),
     open_line: async (text) => void lines.push(text),
@@ -524,4 +525,28 @@ test("the state carries the address trees beside the tree, and a keymap with no 
   assert.deepEqual(state()!.address_trees?.map(({ sites, off }) => [sites, off]), [[["about:config"], undefined], [["about:support"], true]]);
   assert.equal(state()!.address_trees![0]!.tree.children["H"], undefined);
   assert.ok(state()!.tree!.children["H"], "the global tree keeps H");
+});
+
+test("while a macro records for the tab's privacy, q stops it and q a is no key, and the other privacy keeps q a", async () => {
+  const { run, runs, state } = run_setup();
+  state.recording.add(false);
+  await run({ keys: "q", count: 0 });
+  assert.equal(runs.at(-1)!.invocations[0]!.id, "macro.stop");
+  await assert.rejects(run({ keys: "q a", count: 0 }));
+  state.incognito = true;
+  await run({ keys: "q a", count: 0 });
+  assert.equal(runs.at(-1)!.invocations[0]!.id, "macro.record");
+  await assert.rejects(run({ keys: "q", count: 0 }));
+});
+
+test("a site bind under the record key on an about: page keeps q as the stop key while recording", async () => {
+  const { run, runs, state } = run_setup();
+  state.keymap = with_rules([{ site: "about:support", bind: { qx: { id: "tab.pin" } } }]);
+  state.url = "about:support";
+  state.recording.add(false);
+  await run({ keys: "q", count: 0 });
+  assert.equal(runs.at(-1)!.invocations[0]!.id, "macro.stop");
+  state.recording.clear();
+  await run({ keys: "q x", count: 0 });
+  assert.equal(runs.at(-1)!.invocations[0]!.id, "tab.pin");
 });
