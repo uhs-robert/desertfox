@@ -1145,6 +1145,30 @@ test("a sidebar row on the first key of a page hint key wins, a later key of a h
   assert.equal(refused_calls.length, 1);
 });
 
+test("a held hint key takes the pane group key as its next key, and E alone still holds the group", () => {
+  const run = once_setup({ written: state({ tree: E_TREE }) });
+  const page_calls: Record<string, unknown>[] = [];
+  with_lent_start(run, true, [[";", "E"]], page_calls);
+  run.focus(panel_row(run.panel_doc));
+  assert.ok(run.press(";").prevented);
+  assert.ok(run.press("E", { shiftKey: true }).prevented);
+  assert.equal(run.held(), undefined, "the E of ;E started the pane group");
+  assert.deepEqual(page_calls.map(({ keys }) => keys), ["; E"]);
+  assert.ok(run.press("E", { shiftKey: true }).prevented);
+  assert.equal(run.held(), "sidebar_once");
+  run.press("Escape");
+});
+
+test("a refused start on the last key of a held hint key takes the key and runs no sidebar row", () => {
+  const run = setup({ written: state() });
+  const page_calls: Record<string, unknown>[] = [];
+  with_lent_start(run, false, [[";", "y", "l"]], page_calls);
+  run.focus(panel_row(run.panel_doc));
+  assert.ok([";", "y", "l"].every((key) => run.press(key).prevented));
+  run.run_timers();
+  assert.deepEqual([run.typed, page_calls.length], [[], 1], "the l of a refused ;yl expanded the row");
+});
+
 test("the keys work in the synced tabs panel, old and new", () => {
   for (const panel_url of [SYNCED_URL, "chrome://browser/content/syncedtabs/sidebar.html"]) {
     const { panel_doc, focus, press, typed, run_timers } = setup({ panel_url });

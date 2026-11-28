@@ -2,7 +2,7 @@
 // The keys come from the sidebar table in the extension's state (the core's sidebar_row). They act only with the focus in one of those places, never in an add-on's sidebar and never in a text field, except the key that leaves.
 // In a panel the moves type arrow keys, so Firefox keeps its own selection and scrolling. In the strip they move the strip's own keyboard focus.
 // A `hint.browser` binding (`gB`) typed in the history, synced tabs and open tabs lists, the bookmarks tree or the strip starts chrome hints through the start they lend. This feature alone matches it there, since it takes the `g` of `gg`.
-// A hint key of the page tree (`f`, `F`, `;y` and the rest) starts the page hint session of chrome hints there, whose action the extension names: a new tab, a background tab, a new window or a copy of a row's address.
+// A hint key of the page tree (`f`, `F`, `;yl` and the rest) starts the page hint session of chrome hints there, whose action the extension names: a new tab, a background tab, a new window or a copy of a row's address.
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`E` by default) there starts the same hold inside the group, so EH, EL and EJ run from the sidebar.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // The first keys of a longer row, of the sidebar table, a `hint.browser` binding or the range, go to the core (`set_pending_keys`), so the which-key panel lists what can follow.
@@ -623,7 +623,8 @@
         event.stopPropagation();
         return;
       }
-      if (record.pending === undefined && pane_group_key(win, place, token, event)) return;
+      // A held hint key goes on first, so the `E` of a hint key `;E` starts no pane group.
+      if (record.pending === undefined && record.hint_held.length === 0 && pane_group_key(win, place, token, event)) return;
       const choice = decide(place, token, record.pending, (keys) => core.sidebar_row(win, keys));
       record.pending = choice.pending;
       const lent = place.field ? undefined : hint_lent();
@@ -635,7 +636,8 @@
       const hint_wins = hint_goes_on || choice.id === undefined;
       // Held keys stay only while no sidebar action ran on the key, so gg then B starts nothing. A key that ends the held keys is tried alone, so gg still works after a failed binding.
       record.hint_held = hint_wins ? hint.held : [];
-      if (hint.done && hint_wins && start_hint(win, lent, browser_keys, hint.keys.join(" "), event)) {
+      // A refused start on a key that goes on with held hint keys still takes a key the sidebar binds, so the `l` of `;yl` never expands a row. An unbound key goes on to Firefox.
+      if (hint.done && hint_wins && (start_hint(win, lent, browser_keys, hint.keys.join(" "), event) || (hint_goes_on && choice.take))) {
         record.pending = undefined;
         record.hint_held = [];
         event.preventDefault();

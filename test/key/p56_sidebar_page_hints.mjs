@@ -12,7 +12,7 @@ const HELPERS = `
   const w = ${W};
   const name = (n) => n ? n.localName + (n.id ? "#" + n.id : "") : null;
   const deep = (doc) => { let a = doc?.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
-  const page_labels = () => [...w.document.querySelectorAll(".desertfox-page-hints")].flatMap((host) => [...host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")]);
+  const page_labels = () => [...w.document.querySelectorAll(".desertfox-chrome-hints")].flatMap((host) => [...host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")]);
 `;
 // Chrome code: the clipboard's text.
 const clipboard_text = `(async () => {
@@ -41,7 +41,9 @@ export async function run_cases(context) {
       const panel_focus = deep(doc);
       return { url: doc?.documentURI ?? null, panel: name(panel_focus), value: panel_focus?.localName === "input" ? panel_focus.value : null, in_panel: w.document.activeElement === w.SidebarController.browser };
     })()`);
-  const tabs = () => chrome(`(async () => { const w = ${W}; return { count: w.gBrowser.tabs.length, selected: w.gBrowser.selectedBrowser.currentURI.spec, last: w.gBrowser.tabs.at(-1).linkedBrowser.currentURI.spec }; })()`);
+  // The tabs a case opened are told apart by identity from those marked before its pick: a background tab opens next to its opener, not at the end.
+  const mark_tabs = () => chrome(`(async () => { Services.desertfox_key_test_marked_tabs = new WeakSet(${W}.gBrowser.tabs); })()`);
+  const tabs = () => chrome(`(async () => { const w = ${W}; const marked = Services.desertfox_key_test_marked_tabs; const opened = marked ? w.gBrowser.tabs.filter((tab) => !marked.has(tab)) : []; return { count: w.gBrowser.tabs.length, selected: w.gBrowser.selectedBrowser.currentURI.spec, opened: opened.map((tab) => tab.linkedBrowser.currentURI.spec) }; })()`);
   const debug = async () => JSON.stringify({ focus: await focus(), tabs: await tabs(), status: await module_status() });
   const explain = async (wait) => {
     try {
@@ -98,24 +100,23 @@ export async function run_cases(context) {
   const end_labels = async (labels) => {
     if ((await labels()).length > 0) await press_keys("-k", "Escape");
   };
-  const close_extra_tabs = (keep) => chrome(`(async () => { const w = ${W}; while (w.gBrowser.tabs.length > ${keep}) w.gBrowser.removeTab(w.gBrowser.tabs.at(-1)); w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+  const close_opened_tabs = () => chrome(`(async () => { const w = ${W}; const marked = Services.desertfox_key_test_marked_tabs; if (marked) for (const tab of w.gBrowser.tabs.filter((one) => !marked.has(one))) w.gBrowser.removeTab(tab); delete Services.desertfox_key_test_marked_tabs; })()`);
 
-  let base_tabs = 0;
   await setup("turn the module on and visit two pages for the history panel", async () => {
     await steps.turn_on_module();
     expect((await module_status()).features.includes("desertfox-sidebar.js"), `the sidebar feature is not loaded: ${JSON.stringify(await module_status())}`);
     await open_page("page", "p56h_a", { new_tab: false });
     await open_page("page", "p56h_b", { new_tab: true });
-    base_tabs = (await tabs()).count;
     on_teardown(hide_panel);
   });
 
   await run_case("in the history list F labels only rows and a label opens the row's page in a background tab", async () => {
     await sidebar_table_ready();
-    on_teardown(() => close_extra_tabs(base_tabs));
+    on_teardown(close_opened_tabs);
     await show_panel("viewHistorySidebar");
     await into_list();
     on_teardown(() => end_labels(history_labels));
+    await mark_tabs();
     const before = await tabs();
     await press_keys("F");
     await explain(poll_until("F to label the history rows", async () => (await history_labels()).length > 0, { timeout_ms: 4000 }));
@@ -124,8 +125,7 @@ export async function run_cases(context) {
     await sleep(LABELS_SEEN_MS);
     const pick = labels[0];
     await press_keys(...pick.text.split(""));
-    await explain(poll_until("the pick to open a background tab", async () => (await tabs()).count === before.count + 1, { timeout_ms: 5000 }));
-    await explain(poll_until("the new tab to hold the row's page", async () => (await tabs()).last === pick.url, { timeout_ms: 5000 }));
+    await explain(poll_until("the pick to open one background tab with the row's page", async () => JSON.stringify((await tabs()).opened) === JSON.stringify([pick.url]), { timeout_ms: 5000 }));
     expect((await tabs()).selected === before.selected, `the background pick changed the selected tab: ${await debug()}`);
     await hide_panel();
   });
@@ -167,7 +167,7 @@ export async function run_cases(context) {
         Services.prefs.clearUserPref("sidebar.updatedBookmarks.enabled");
       })()`),
     );
-    on_teardown(() => close_extra_tabs(base_tabs));
+    on_teardown(close_opened_tabs);
     await show_panel("viewBookmarksSidebar");
     await into_list();
     expect((await focus()).url?.endsWith("bookmarksSidebar.xhtml"), `the bookmarks panel is not the tree: ${await debug()}`);
@@ -176,6 +176,7 @@ export async function run_cases(context) {
       for (let row = tree.view.rowCount - 1; row >= 0; row--) if (tree.view.getLevel(row) === 0 && tree.view.isContainer(row) && !tree.view.isContainerOpen(row)) tree.view.toggleOpenState(row);
     })()`);
     on_teardown(() => end_labels(tree_labels));
+    await mark_tabs();
     const before = await tabs();
     await press_keys("F");
     await explain(poll_until("F to label the web bookmark", async () => (await tree_labels()).some((label) => label.title === "p56h web mark"), { timeout_ms: 4000 }));
@@ -183,8 +184,7 @@ export async function run_cases(context) {
     expect(!labels.some((label) => ["p56h about mark", "p56h folder"].includes(label.title)), `the about: bookmark or the folder got a label: ${JSON.stringify(labels)}`);
     await sleep(LABELS_SEEN_MS);
     await press_keys(...labels.find((label) => label.title === "p56h web mark").text.split(""));
-    await explain(poll_until("the pick to open a background tab", async () => (await tabs()).count === before.count + 1, { timeout_ms: 5000 }));
-    await explain(poll_until("the new tab to hold the bookmark's page", async () => (await tabs()).last === address, { timeout_ms: 5000 }));
+    await explain(poll_until("the pick to open one background tab with the bookmark's page", async () => JSON.stringify((await tabs()).opened) === JSON.stringify([address]), { timeout_ms: 5000 }));
     expect((await tabs()).selected === before.selected, `the background pick changed the selected tab: ${await debug()}`);
     await hide_panel();
   });

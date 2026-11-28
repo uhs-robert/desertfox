@@ -1053,7 +1053,7 @@
         const text = session.picker_keys && !target.silent ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
         session.targets.set(next_target_id++, { ...target, kind, text });
       }
-      const window_layer = make_layer(doc, theme, true, page ? PAGE_HOST_CLASS : HOST_CLASS);
+      const window_layer = make_layer(doc, theme, true, page_look(page) ? PAGE_HOST_CLASS : HOST_CLASS);
       doc.documentElement.append(window_layer.host);
       session.layers.window = window_layer;
       session.undo.push(() => window_layer.host.remove());
@@ -1119,10 +1119,13 @@
       return undefined;
     }
 
+    // A page's labels take no theme, so no color the extension sent sits over a page. A sidebar session has no page under its labels, so `f` there draws as `gB` does.
+    const page_look = (page) => page !== undefined && page.sidebar !== true;
+
     function open_session(tag, win, found, colors, places) {
       if (found.length === 0) return { ok: false, error: "Nothing to hint here" };
       // The labels sit over controls that change settings, so no sheet of the extension's may move or hide them. A page's labels take no colors from it either.
-      start_session(tag, win, found.slice(0, MAX_TARGETS), places.page ? "" : theme_text(colors), places);
+      start_session(tag, win, found.slice(0, MAX_TARGETS), page_look(places.page) ? "" : theme_text(colors), places);
       const parts = target_parts(session.targets);
       parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows) }));
       const texts = text_parts(session.targets);
@@ -1334,7 +1337,7 @@
     // `query` and `active` are the typed text and the active match of text mode, and `key_line` whether the key line shows.
     function apply_draw(rows, typed_length, { query, active, key_line, rapid }) {
       const doc = session.win.document;
-      const page = Boolean(session.page);
+      const page = page_look(session.page);
       const by_place = { window: status_nodes(doc, page, { query, key_line, rapid }), panel: [] };
       const origin = session.layers.panel?.host.getBoundingClientRect();
       for (const [id, text] of rows) {
@@ -1614,7 +1617,7 @@
     function add_confirm_parts(win, target, { panel, frame_win, page }) {
       const doc = win.document;
       const in_panel = target.place === "panel" && panel !== undefined;
-      const layer = make_layer(doc, "", !in_panel, page ? PAGE_HOST_CLASS : HOST_CLASS);
+      const layer = make_layer(doc, "", !in_panel, page_look(page) ? PAGE_HOST_CLASS : HOST_CLASS);
       if (in_panel) panel.view.prepend(layer.host);
       else doc.documentElement.append(layer.host);
       confirming.undo.push(() => layer.host.remove());
@@ -1733,7 +1736,11 @@
       }
       // A copy after Space turned rapid off still joins the list the earlier picks made, as in content hint mode.
       const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid || owner.picked ? owner : undefined, tag, address, win) : undefined;
-      if (target.tree_row && page && page.action !== "follow") return tree_row_shown(win, target.tree_row) ? run_link(win, row_address(target), page.action, keep) : { ok: false, error: "The hint's target moved" };
+      if (target.tree_row && page && page.action !== "follow") {
+        // A row still in view can sit a row away from its label after a scroll.
+        const now = tree_row_shown(win, target.tree_row) ? tree_row_now(win, target.tree_row) : undefined;
+        return now && !box_moved(drawn, now) ? run_link(win, row_address(target), page.action, keep) : { ok: false, error: "The hint's target moved" };
+      }
       if (target.tree_row) return pick_tree_row(win, target);
       if (!element) return content_pick(win, target, look, page, remote, keep);
       if (win.closed || !element.isConnected) return { ok: false, error: "The hint's target is gone" };

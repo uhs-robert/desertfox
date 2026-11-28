@@ -312,7 +312,7 @@ test("a yank of a bookmark row leaves its address for page_links.read, and a fol
   assert.deepEqual(JSON.parse(JSON.stringify(core.take_picked_links(5, (run.chrome.win as unknown as { gBrowser: { selectedTab: unknown } }).gBrowser.selectedTab))), [["https://a.example/", ""]]);
 });
 
-test("a tree row that moved or scrolled out between the collect and the pick opens nothing", async () => {
+test("a tree row that moved, scrolled out or scrolled one row between the collect and the pick opens nothing", async () => {
   const moved = page_tree();
   moved.press(["F"]);
   await moved.collect("tab");
@@ -325,5 +325,12 @@ test("a tree row that moved or scrolled out between the collect and the pick ope
   const scrolled_rows = await scrolled.labelled();
   tree_of(scrolled).state.first_visible = 3;
   assert.equal((await pick_row(scrolled, scrolled_rows, 0))?.error, "The hint's target moved");
-  assert.deepEqual([...moved.opened, ...scrolled.opened], []);
+  const one_row = page_tree();
+  one_row.press(["F"]);
+  await one_row.collect("tab");
+  const one_row_rows = await one_row.labelled();
+  // Row 1 stays in view, one row higher than its label.
+  tree_of(one_row).state.first_visible = 1;
+  assert.equal((await pick_row(one_row, one_row_rows, 0))?.error, "The hint's target moved");
+  assert.deepEqual([...moved.opened, ...scrolled.opened, ...one_row.opened], []);
 });
