@@ -34,8 +34,8 @@
 //   module_pending(win)        Anywhere: the keys the taker holds half typed in that window's selected tab, as { keys, count? }, or undefined. The which-key feature reads it.
 //   watch_pending(fn)          Anywhere: fn(win) after each key the taker saw and each reset, with `win` undefined for a reset of every window, so a feature can follow module_pending. Returns the call that stops it.
 //                              A listener that throws is logged and the key goes on.
-//   watch_root_list(fn)        Anywhere: fn(win, shown) when `win` should show the which-key root list (`shown` true) or hide it (false). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
-//   show_root_list(win)        In the sandbox: show the root list in `win`, as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
+//   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
+//   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
 //   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
@@ -948,10 +948,10 @@
       command.run(context);
     }
     const root_list_watchers = new Set();
-    const tell_root_list = (win, shown) => {
+    const tell_root_list = (win, shown, which) => {
       for (const watcher of [...root_list_watchers]) {
         try {
-          watcher(win, shown);
+          watcher(win, shown, which);
         } catch (error) {
           log_once(`a watcher of the root list failed: ${error}`);
         }
@@ -1330,7 +1330,7 @@
         pending_watchers.add(fn);
         return () => void pending_watchers.delete(fn);
       },
-      show_root_list: (win) => tell_root_list(win, true),
+      show_root_list: (win, which) => tell_root_list(win, true, which),
       hide_root_list: (win) => tell_root_list(win, false),
       watch_root_list(fn) {
         root_list_watchers.add(fn);
