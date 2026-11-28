@@ -67,7 +67,7 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.deepEqual(node_at(DEFAULT_TREE, ["i"]), { native: "mode.insert", args: {} });
   for (const keys of [["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "mode.set", args: { mode: "ignore" } }, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-v>"]), { native: "mode.pass_next", args: {} });
-  assert.equal(node_at(DEFAULT_TREE, ["v"]), undefined, "caret mode needs the page code");
+  assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: {} });
   // Hints, find, marks and the page's own Escape need DesertFox's page code.
   for (const keys of [["f"], ["/"], ["m"], [";", "l"], ["<Esc>"], ["<Escape>"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   // The bare command line key stays, so the background opens the line as a panel. A line with typed text stays only when its command runs with no page (`tM`) or through the module (`sh`), not for `A` or `;;`.
@@ -283,6 +283,27 @@ test("a hint key on one of Firefox's own pages maps to the page action of its bi
   assert.equal(page_hint_action_of(undefined, "f").ok, false);
 });
 
+test("the mode keys of the keymap become the module's own commands: v and gV caret, V visual, never item mode or gv", () => {
+  const caret = { native: "mode.caret", args: {} };
+  assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), caret);
+  assert.deepEqual(node_at(DEFAULT_TREE, ["g", "V"]), caret);
+  assert.deepEqual(node_at(DEFAULT_TREE, ["V"]), { native: "mode.visual", args: { line: 0 } });
+  assert.equal(node_at(DEFAULT_TREE, ["I"]), undefined, "I is item mode");
+  assert.equal(node_at(DEFAULT_TREE, ["g", "v"]), undefined, "gv belongs to the tab range mode");
+  const line = compiled({ normal: { W: { id: "mode.set", args: { mode: "visual_line" } }, E: { id: "mode.set", args: { mode: "item" } }, Q: { id: "mode.set", args: { mode: "insert" } } } } as KeymapConfig);
+  const tree = scope_tree_of(line, allowed, real_check);
+  assert.deepEqual(node_at(tree, ["W"]), { native: "mode.visual", args: { line: 1 } });
+  assert.equal(node_at(tree, ["E"]), undefined);
+  assert.deepEqual(node_at(tree, ["Q"]), { native: "mode.set", args: { mode: "insert" } }, "insert mode is the module's older leaf");
+  assert.equal(validate_scope_tree(DEFAULT_TREE).ok, true);
+});
+
+test("a check that refuses mode.set leaves the mode keys out, so a module without the feature sees none", () => {
+  const without = scope_tree_of(compiled(), allowed, (id, args) => (id === "mode.set" ? undefined : real_check(id, args)));
+  for (const keys of [["v"], ["V"], ["g", "V"]]) assert.equal(node_at(without, keys), undefined);
+  assert.notEqual(node_at(without, ["J"]), undefined);
+});
+
 test("a module with the hb feature also maps links alone, images, a new window and a repeating session, and the rest stay refused", () => {
   const keymap = compiled({ normal: { gR: { id: "hint.run", args: { action: "here", filter: "links", rapid: true } }, gT: { id: "hint.run", args: { action: "tab", filter: "links", rapid: true } }, gM: { id: "hint.run", args: { filter: "media" } } } });
   const action = (keys: string) => page_hint_action_of(keymap, keys, true);
@@ -485,7 +506,8 @@ test("the list guard fallback and the copy.url variant reach an about: page's tr
 
 test("a mode key leaf reaches an about: page's tree only where the hello allows mode keys", () => {
   const keymap = with_rules([{ site: "about:config", pass: "H" }]);
-  const has_mode_leaf = (tree: ScopeTree) => JSON.stringify(tree.children).includes('"native":"mode.');
+  // The caret and visual leaves wait for the `v` hello code through the check, not through this gate, so they do not count here.
+  const has_mode_leaf = (tree: ScopeTree) => /"native":"mode\.(?!caret"|visual")/.test(JSON.stringify(tree.children));
   for (const [hello, expected] of [[undefined, false], [{}, false], [{ mode_keys: true as const }, true]] as const) {
     const gate = native_allowed_by(hello);
     assert.equal(has_mode_leaf(scope_tree_of(keymap, allowed, real_check, gate)), expected, "global");
