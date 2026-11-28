@@ -63,8 +63,8 @@ function start_on(url: string, build: (root: Node) => void, options: Parameters<
   // The key taker's call on the user's hint key, with the key's own event.
   const hint_key = (keys = "f", count = 0, event = key_event("f")) => core.page_hints()!.start({ window: chrome.win, browser: chrome.browser, event, keys, count });
   const wants = () => run.pushes("page_hints.want");
-  const collect = async (session: number, action = "follow", start = wants().at(-1)?.start as number) => {
-    const id = run.send("page_hints.collect", { session, start, action, colors: "" });
+  const collect = async (session: number, action = "follow", start = wants().at(-1)?.start as number, more: Record<string, unknown> = {}) => {
+    const id = run.send("page_hints.collect", { session, start, action, colors: "", ...more });
     await settle();
     return run.reply(id);
   };
@@ -84,9 +84,9 @@ function start_on(url: string, build: (root: Node) => void, options: Parameters<
 }
 
 // A session of `action` on the page, its targets labelled, and the user's keys for `element` typed so its pick may run.
-async function labelled_session(run: ReturnType<typeof start_on>, session: number, action = "follow") {
+async function labelled_session(run: ReturnType<typeof start_on>, session: number, action = "follow", more: Record<string, unknown> = {}) {
   assert.equal(run.hint_key(), true);
-  assert.equal((await run.collect(session, action))?.ok, true);
+  assert.equal((await run.collect(session, action, undefined, more))?.ok, true);
   const labels = await run.label_all(session);
   const pick = async (element: Node, typed = true) => {
     const id = run.id_of(session, element);
@@ -452,6 +452,80 @@ test("a tab, a background tab and a copy label only links to the web, take the a
   const none = start_on("about:preferences", (root) => root.append(link("about:preferences#privacy", 20, 20), link("javascript:alert(1)", 20, 60)));
   none.hint_key();
   assert.equal((await none.collect(5, "yank"))?.error, "Nothing to hint here");
+});
+
+const image = (src: string, left: number, top: number) => el("img", left, top, { currentSrc: src, src });
+
+test("the links filter labels links only and a pick clicks one, and the images filter labels images only and opens or copies their web address", async () => {
+  const { parts, build } = preferences();
+  const run = start_on("about:preferences", build);
+  const { pick } = await labelled_session(run, 5, "follow", { filter: "links" });
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, parts.learn_more)!, run.id_of(5, parts.anchor)!].sort(), "the links filter labelled a control");
+  assert.equal((await pick(parts.learn_more))?.ok, true);
+  assert.equal(parts.learn_more.clicks, 1);
+
+  const pic = image("https://example.test/a.png", 20, 200);
+  const data = image("data:image/png;base64,AAAA", 200, 200);
+  for (const [action, where] of [["tab", "tab"], ["background", "background"]] as const) {
+    const images = start_on("about:preferences", (root) => root.append(...Object.values(preferences().parts), pic, data));
+    const picked = await labelled_session(images, 6, action, { filter: "images" });
+    assert.deepEqual(images.rows(6).map(([id]) => id), [images.id_of(6, pic)], "a control, a link or a data: image was labelled");
+    assert.equal((await picked.pick(pic))?.ok, true);
+    assert.deepEqual(images.chrome.opened.map(({ address, options }) => [address, options.inBackground]), [["https://example.test/a.png", where === "background"]]);
+  }
+  const copy = start_on("about:preferences", (root) => root.append(pic));
+  const copied = await labelled_session(copy, 7, "yank", { filter: "images" });
+  assert.equal((await copied.pick(pic))?.ok, true);
+  assert.deepEqual(copy.copied, [], "a copy with a filter went through the clipboard helper");
+  const core = copy.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  assert.equal(core.take_picked_links(7, {}), undefined, "another tab read the picks");
+  assert.deepEqual(plain(core.take_picked_links(7, copy.chrome.tabs.selectedTab)), [["https://example.test/a.png", ""]]);
+  assert.equal(core.take_picked_links(7, copy.chrome.tabs.selectedTab), undefined, "the picks stayed after a read");
+});
+
+test("follow with the images filter is refused, since a click on an image lands on the control around it", async () => {
+  const { parts } = preferences();
+  const pic = image("https://example.test/a.png", 20, 200);
+  const run = start_on("about:preferences", (root) => root.append(parts.toggle, pic));
+  assert.equal(run.hint_key(), true);
+  const refused = await run.collect(5, "follow", undefined, { filter: "images" });
+  assert.equal(refused?.ok, false);
+  assert.equal(run.rows(5).length, 0);
+  assert.equal(parts.toggle.clicks, 0);
+  assert.equal(run.held(), undefined, "the refusal kept the window's keys");
+});
+
+test("the window action opens the link in a new window with a null principal and the window's privacy, and a rapid copy keeps its session and its list", async () => {
+  const { parts, build } = preferences();
+  const run = start_on("about:preferences", build);
+  const opened_in: unknown[][] = [];
+  Object.assign(run.chrome.win, { openLinkIn: (...args: unknown[]) => void opened_in.push(args) });
+  const { pick } = await labelled_session(run, 5, "window");
+  assert.equal((await pick(parts.learn_more))?.ok, true);
+  assert.deepEqual(plain(opened_in), [["https://support.mozilla.org/kb/x", "window", { triggeringPrincipal: { null_principal: { userContextId: 0 } }, userContextId: 0, private: false }]]);
+  assert.deepEqual(run.chrome.opened, []);
+
+  const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)));
+  const [one, second] = two.chrome.page_root.children as [Node, Node];
+  const rapid = await labelled_session(two, 6, "yank", { filter: "links", rapid: 1 });
+  const core = two.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  const take = () => plain(core.take_picked_links(6, two.chrome.tabs.selectedTab));
+  assert.equal((await rapid.pick(one))?.ok, true);
+  assert.equal(two.page_layers().length, 1, "a rapid pick ended the session");
+  assert.notEqual(two.held(), undefined, "a rapid pick gave the keys back");
+  assert.deepEqual(take(), [["https://one.test/", ""]]);
+  // A key that spells no label does not end it either, and the labels shown stay.
+  two.chrome.clock.now += SEEN_MS;
+  assert.equal((await rapid.pick(second, false))?.error, "The keys typed do not name this hint");
+  assert.equal(two.page_layers().length, 1);
+  two.chrome.clock.now += SEEN_MS;
+  assert.equal((await rapid.pick(second))?.ok, true);
+  assert.deepEqual(take(), [["https://one.test/", ""], ["https://two.test/", ""]]);
+  // The same link picked twice is listed once.
+  two.chrome.clock.now += SEEN_MS;
+  assert.equal((await rapid.pick(second))?.ok, true);
+  assert.deepEqual(take(), [["https://one.test/", ""], ["https://two.test/", ""]]);
+  assert.deepEqual(two.copied, []);
 });
 
 test("about:downloads rows only get chosen, as in the Library, and the page's other actions follow the downloads list's own rules", async () => {
