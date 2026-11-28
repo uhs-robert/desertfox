@@ -232,6 +232,16 @@ test("e sets no pending keys, so the devtools set lists only the g group", async
   assert.equal(pending_of(env), undefined);
 });
 
+test("Escape after g ends the hold, clears the panel keys and stays out of DevTools, and sends no chord", async () => {
+  const env = started();
+  await settle();
+  assert.equal(env.press("g"), true);
+  assert.equal(env.press("Escape"), true);
+  assert.equal(pending_of(env), undefined);
+  assert.equal(env.press("t"), false, "the hold ended");
+  assert.deepEqual(env.chords(), []);
+});
+
 test("the hold keeps no timer once it ended", async () => {
   const { press, window } = started();
   await settle();

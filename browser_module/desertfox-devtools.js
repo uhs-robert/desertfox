@@ -356,9 +356,10 @@
       return true;
     }
 
+    // Escape closes the which-key panel of the held g and goes no further, as it does for the e group, so DevTools opens no split console.
     // The target is no field or frame here: the claim checked that before it called this.
     function start(action, win, target) {
-      if (action === "tool.prefix") return prefix_hold.start(win, target, (token) => (AFTER_G.has(token) ? send_chord(AFTER_G.get(token), target) : undefined), ["g"]);
+      if (action === "tool.prefix") return prefix_hold.start(win, target, (token) => (AFTER_G.has(token) ? send_chord(AFTER_G.get(token), target) : token === "<Escape>" || undefined), ["g"]);
       const browser_window = win.gBrowser ? win : Services.wm.getMostRecentWindow("navigator:browser");
       return !!browser_window?.gBrowser && core.may_act(browser_window) && core.run_command(action, {}, { window: browser_window });
     }
