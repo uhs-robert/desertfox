@@ -119,7 +119,7 @@ function toolbox_in(win: { document: unknown }, docked: boolean) {
   return { toolbox, tabs, inspector, rules, search, markup, lines };
 }
 
-function started({ table = TABLE as unknown, docked = true } = {}) {
+function started({ table = TABLE as unknown, docked = true, state = {} as Record<string, unknown> } = {}) {
   const firefox = create_firefox({ extra_files: { [CHROME_HINTS_FILE]: source_of(CHROME_HINTS_FILE) } });
   // Chrome hints watch new windows. None here is one they label.
   Object.assign(firefox.Services, { ww: { registerNotification: () => undefined, unregisterNotification: () => undefined } });
@@ -130,11 +130,12 @@ function started({ table = TABLE as unknown, docked = true } = {}) {
   browser_window.add_tab();
   const window = docked ? browser_window : firefox.make_window({ devtools_window: true });
   if (!docked) window.open();
-  firefox.write_state(STATE);
+  firefox.write_state({ ...STATE, ...state });
   const dom = toolbox_in(window.win, docked);
   let focused: unknown = dom.lines[0];
   Object.assign(window.win.document, { commandDispatcher: { get focusedElement() { return focused; } } });
-  Object.assign(window.win, { innerWidth: 1200, innerHeight: 800 });
+  const clock = { now: 1000 };
+  Object.assign(window.win, { innerWidth: 1200, innerHeight: 800, performance: { timeOrigin: 0, now: () => clock.now } });
   // The window as the module's files see it: a browser window is the global of its context, not the object the context was made from. The core takes a DevTools window as it opens.
   (firefox.Services.focus as { activeWindow: unknown }).activeWindow = docked ? vm.runInContext("globalThis", window.win.context!) : window.win;
   let sent = 0;
@@ -156,8 +157,8 @@ function started({ table = TABLE as unknown, docked = true } = {}) {
   };
   const collect = (session = 1, ask = asked(), colors = "") => call("devtools_hints.collect", { session, ask, colors });
   const target_rows = () => pushes("chrome_hints.targets").flatMap((args) => JSON.parse(args.targets as string) as number[][]);
-  const draw = async (session: number, gen: number, rows: [number, string][], typed = "") => {
-    send("devtools_hints.draw", { session, gen, part: 0, parts: 1, typed, labels: JSON.stringify(rows) });
+  const draw = async (session: number, gen: number, rows: [number, string][], typed = "", extra: Record<string, unknown> = {}) => {
+    send("devtools_hints.draw", { session, gen, part: 0, parts: 1, typed, labels: JSON.stringify(rows), ...extra });
     await settle();
   };
   const layers = () => [dom.toolbox, dom.inspector, dom.markup].flatMap(({ html }) => html.children.filter((child) => child.className === "desertfox-devtools-hints"));
@@ -176,7 +177,7 @@ function started({ table = TABLE as unknown, docked = true } = {}) {
   if (table !== null) {
     send("devtools.keys", { keys: table });
   }
-  return { firefox, window, dom, send, from_module, reply, pushes, press, asked, call, collect, target_rows, draw, layers, labels, drawn, set_focus };
+  return { clock, firefox, window, dom, send, from_module, reply, pushes, press, asked, call, collect, target_rows, draw, layers, labels, drawn, set_focus };
 }
 
 test("the hello says devtools_hints, so the extension may push the hint key", async () => {
@@ -475,4 +476,106 @@ test("hints work the same in a DevTools window of its own", async () => {
   const id = fixture.target_rows()[1]![0]!;
   assert.equal((await fixture.call("devtools_hints.pick", { session: 1, id }))?.ok, true);
   assert.deepEqual((fixture.dom.tabs[1] as Element).dispatched, ["mousedown", "mouseup", "click"]);
+});
+
+// ---- Hint mode keys.
+
+const HINT_KEYS = { hint_mode_keys: [{ key: "<C-c>", op: "escape" }, { key: "<F1>", op: "whichkey" }] };
+
+test("with hint mode keys a session sends texts for buttons and tabs, none for markup lines or areas, and Shift-Tab goes with its token", async () => {
+  const { press, collect, dom, pushes, target_rows, draw } = started({ state: HINT_KEYS });
+  await settle();
+  dom.tabs[0]!.attrs.set("title", "Inspector");
+  dom.tabs[1]!.text = "Console";
+  dom.lines[0]!.text = "secret page text";
+  dom.rules.text = "rule view text";
+  press("f");
+  await settle();
+  await collect();
+  const texts = pushes("chrome_hints.texts").flatMap((args) => JSON.parse(args.texts as string) as [number, string][]);
+  const ids = target_rows().map(([id]) => id!);
+  assert.deepEqual(texts, [[ids[0], "Inspector"], [ids[1], "Console"]]);
+  await draw(1, 1, ids.map((id, index) => [id, String.fromCharCode(97 + index)] as [number, string]));
+  press("Tab", { shiftKey: true });
+  assert.deepEqual(pushes("chrome_hints.key").map(({ key, token }) => [key, token]), [["Tab", "<S-Tab>"]]);
+});
+
+test("without hint mode keys a session sends no texts", async () => {
+  const { press, collect, pushes } = started();
+  await settle();
+  press("f");
+  await settle();
+  await collect();
+  assert.deepEqual(pushes("chrome_hints.texts"), []);
+});
+
+test("a text mode draw shows the typed text and the key line in the toolbox layer and marks the active label", async () => {
+  const { press, collect, target_rows, draw, layers } = started({ state: HINT_KEYS });
+  await settle();
+  press("f");
+  await settle();
+  await collect();
+  const rows = target_rows().map(([id], index) => [id!, String.fromCharCode(97 + index)] as [number, string]);
+  await draw(1, 1, rows, "", { query: "con", active: rows[1]![0], key_line: 1 });
+  const nodes = layers()[0]!.shadow!.children.find((child) => child.className === "desertfox-hints")!.children;
+  assert.equal(nodes.find((node) => node.className === "desertfox-hint-text")?.textContent, "text: con");
+  assert.match(String(nodes.find((node) => node.className === "desertfox-hint-keys")?.textContent), /Enter: pick/);
+  assert.equal(layers().flatMap((host) => host.shadow!.descendants()).filter((node) => node.className === "desertfox-hint desertfox-hint-active").length, 1);
+  press("c");
+  assert.equal(layers().length, 3);
+});
+
+test("Tab in label mode turns overlapping labels and goes to the extension, and in text mode it only goes to the extension", async () => {
+  const { press, collect, target_rows, draw, layers, pushes } = started({ state: HINT_KEYS });
+  await settle();
+  press("f");
+  await settle();
+  await collect();
+  const rows = target_rows().map(([id], index) => [id!, String.fromCharCode(97 + index)] as [number, string]);
+  await draw(1, 1, rows);
+  const order = () => layers().flatMap((host) => host.shadow!.children[0]!.children.map((node) => node.textContent)).join("");
+  const before = order();
+  assert.ok(press("Tab").prevented);
+  assert.equal(pushes("chrome_hints.key").length, 1);
+  assert.equal(order().length, before.length);
+  await draw(1, 2, rows, "", { query: "x" });
+  const text_order = order();
+  press("Tab");
+  assert.equal(order(), text_order);
+});
+
+test("a key bound to mode.escape ends the session and is taken, one bound to help.whichkey ends it and goes on", async () => {
+  for (const [key, patch, taken] of [["c", { ctrlKey: true }, true], ["F1", {}, false]] as const) {
+    const { press, collect, pushes, layers, drawn } = started({ state: HINT_KEYS });
+    await settle();
+    await drawn();
+    assert.equal(layers().length, 3);
+    assert.equal(press(key, patch).prevented, taken, key);
+    await settle();
+    assert.equal(layers().length, 0, key);
+    assert.deepEqual(pushes("chrome_hints.end"), [{ session: 1 }], key);
+    void collect;
+  }
+});
+
+test("letters right after a text pick are dropped for 300 ms, and none after an Enter pick", async () => {
+  const picked = async (last_key: string) => {
+    const fixture = started({ state: HINT_KEYS });
+    await settle();
+    fixture.press("f");
+    await settle();
+    await fixture.collect();
+    const rows = fixture.target_rows().map(([id], index) => [id!, String.fromCharCode(97 + index)] as [number, string]);
+    await fixture.draw(1, 1, rows, "", { query: "ins", active: rows[0]![0] });
+    fixture.press(last_key);
+    await fixture.call("devtools_hints.pick", { session: 1, id: rows[0]![0] });
+    return fixture;
+  };
+  const by_text = await picked("s");
+  assert.ok(by_text.press("p").prevented, "the rest of the word reached a DevTools key");
+  assert.equal(by_text.press("p", { ctrlKey: true }).prevented, false, "a chord was dropped");
+  by_text.clock.now += 301;
+  assert.equal(by_text.press("p").prevented, false, "the grace outlived its time");
+  const by_enter = await picked("Enter");
+  assert.equal(by_enter.press("p").prevented, false);
 });
