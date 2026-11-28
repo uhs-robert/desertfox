@@ -403,6 +403,26 @@ test("a refusal for a tab that closed mid-command still shows on an active tab o
   }
 });
 
+test("a refusal at a later step still shows when an earlier step switched the active tab's privacy and the sender is open", async () => {
+  const log: string[] = [];
+  let active_private = false;
+  const { deps } = make_fake(
+    {
+      "window.new": { label: "New", intent: "x", runs_in: "background" as const, run: () => { active_private = true; } },
+      "scroll.lines": { label: "Scroll", intent: "x", runs_in: "content" },
+    },
+    {
+      active_tab: async () => ({ tab_id: 2, window_id: 1, url: undefined, incognito: active_private }),
+      get_tab: async (tab_id) => ({ tab_id, window_id: 1, url: undefined, incognito: false }),
+      send_to_tab: async () => { throw new Error("tab closed"); },
+      show_refusal: async (tab_id, refusal) => void log.push(`refuse ${tab_id} ${refusal.message}`),
+    },
+  );
+  const response = await create_router(deps).run({ invocations: [{ id: "window.new" }, { id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 });
+  assert.equal(response.ok, false);
+  assert.deepEqual(log, ["refuse 2 Scroll needs a page DesertFox runs on"]);
+});
+
 test("two overlapping runs each keep their own sender tab", async () => {
   const sent: number[] = [];
   const releases: (() => void)[] = [];
