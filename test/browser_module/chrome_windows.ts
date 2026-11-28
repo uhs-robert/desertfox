@@ -17,7 +17,7 @@ export type Firefox = ReturnType<typeof create_firefox>;
 
 // A document of chrome: its elements hang under `root`, and the hit test finds the last element whose box holds the point.
 export function chrome_document(root: Node, view: unknown, url = "chrome://test/content/window.xhtml") {
-  const holder = new Node("#root");
+  const holder = Object.assign(new Node("#root"), { nodeType: 9 });
   holder.append(root);
   let focused: Node | undefined;
   const document = {
@@ -59,10 +59,10 @@ export function chrome_window(firefox: Firefox, type: string, build: (root: Node
   const window_root = new Node("#windowroot");
   const clock = { now: 1000 };
   // Each observer the feature makes, with what it watches. `mutate` tells those that watch the attribute.
-  const observers: { callback: () => void; watched: { target: Node; filter: string[] }[]; live: boolean }[] = [];
+  const observers: { callback: (records?: { target: Node; attributeName: string; oldValue: string | null }[]) => void; watched: { target: Node; filter: string[] }[]; live: boolean }[] = [];
   class MutationObserver {
     record: (typeof observers)[number];
-    constructor(callback: () => void) {
+    constructor(callback: (typeof observers)[number]["callback"]) {
       this.record = { callback, watched: [], live: true };
       observers.push(this.record);
     }
@@ -74,9 +74,10 @@ export function chrome_window(firefox: Firefox, type: string, build: (root: Node
     }
   }
   const mutate = (target: Node, name: string, value: string | null) => {
+    const old_value = target.attrs.get(name) ?? null;
     if (value === null) target.attrs.delete(name);
     else target.setAttribute(name, value);
-    for (const record of observers) if (record.live && record.watched.some((one) => one.target === target && one.filter.includes(name))) record.callback();
+    for (const record of observers) if (record.live && record.watched.some((one) => one.target === target && one.filter.includes(name))) record.callback([{ target, attributeName: name, oldValue: old_value }]);
   };
   const win = Object.assign(new Node("#window"), {
     innerWidth: 1200,

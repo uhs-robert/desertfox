@@ -51,6 +51,8 @@ import { create_macro_replay, wire_macro_replay } from "./macro_replay.ts";
 import { check_play_step } from "../commands/macro.ts";
 import { wire_repeat } from "../commands/command.ts";
 import { wire_tab_insert } from "../commands/mode.ts";
+import { wire_find_line } from "../commands/find.ts";
+import { find_mode_of } from "../shared/find_line.ts";
 import { tab_visual } from "../commands/tab_visual.ts";
 import { wire_before_own_load } from "../commands/open_target.ts";
 import { create_media_quality } from "./media_quality.ts";
@@ -74,7 +76,7 @@ import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab } from "./browser_deps.ts";
 import { create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
-import { create_cmdline_panel } from "./cmdline_panel.ts";
+import { create_cmdline_panel, create_devtools_cmdline_handlers } from "./cmdline_panel.ts";
 import { locked_page_command_ids } from "../shared/browser_module_scope.ts";
 import { list_keys } from "./list_keys.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
@@ -157,6 +159,7 @@ const cmdline_panel = create_cmdline_panel({
     return cmdline.open(await cmdline.issue_ticket(tab.tab_id), tab.tab_id, frame_id, tab.window_id, tab, tab.incognito, mode);
   },
 });
+wire_find_line((tab_id, direction) => cmdline_panel.open(tab_id, "", find_mode_of(direction)));
 const router_deps = { ...make_router_deps(get_config, repeat_memory, cmdline_panel.open), record_step, run_without_page: create_run_without_page((kind, args) => browser_module_call.call(kind, args)) };
 const router = create_router(router_deps);
 const watch_tab = (tab_id: number) =>
@@ -392,7 +395,7 @@ const browser_module = create_browser_module({
       const window_id = (await router_deps.active_tab())?.window_id;
       return window_id === undefined ? undefined : tab_visual.range_anchor(window_id);
     },
-  }), ...chrome_hints.handlers },
+  }), ...chrome_hints.handlers, ...create_devtools_cmdline_handlers({ open: (tab_id) => cmdline_panel.open(tab_id, ""), refuse: (tab_id, message) => router_deps.show_refusal(tab_id, { id: "devtools.cmdline", message }) }) },
   on_reply: (reply) => {
     browser_module_rpc.push_answered(reply);
     browser_module_call.hear(reply);

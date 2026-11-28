@@ -142,7 +142,7 @@ test("no start comes from a key a script made, from a page the module does not l
   const { build } = preferences();
   const synthetic = start_on("about:preferences", build);
   assert.equal(synthetic.hint_key("f", 0, key_event("f", { isTrusted: false })), false);
-  for (const [url, options] of [["about:support", {}], ["about:logins", {}], ["about:memory", {}], ["about:crashes", {}], ["about:profiling", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
+  for (const [url, options] of [["about:logins", {}], ["about:memory", {}], ["about:crashes", {}], ["about:profiling", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
     const run = start_on(url, preferences().build, options);
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), false, `${url} ${JSON.stringify(options)}`);
     assert.equal(run.hint_key(), false, `${url} ${JSON.stringify(options)}`);
@@ -663,7 +663,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.get(run.id_of(5, long)!), "x".repeat(protocol.CHROME_HINT_TEXT_CHARS));
   assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
-  assert.equal((run.firefox.hello() as { f?: string }).f, "hk hb");
+  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf");
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);
@@ -866,7 +866,7 @@ function view_row(top: number, href: string) {
 }
 
 test("the pages of the allowlist's later rows are labelled in the parent process and only there", () => {
-  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry"]) {
+  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:debugging#/runtime/this-firefox"]) {
     const run = start_on(url, () => {});
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), true, url);
     for (const options of [{ remote: true }, { principal: { isSystemPrincipal: false } }]) {
@@ -922,6 +922,45 @@ test("on about:unloads the Unload button waits for Enter and the rest of the all
   }
 });
 
+test("on about:support, about:profiles, about:processes and about:debugging every pick waits for Enter, whatever the element, and another key cancels it", async () => {
+  for (const url of ["about:support", "about:profiles", "about:processes", "about:debugging#/runtime/this-firefox"]) {
+    const make = () => ({ button: el("button", 20, 20), plain_link: link("https://a.test/", 100, 20), box: el("div", 200, 20, { className: "plain" }), input: el("input", 300, 20, { type: "checkbox" }) });
+    for (const name of ["button", "plain_link", "box", "input"] as const) {
+      const parts = make();
+      const target = parts[name];
+      const run = start_on(url, (root) => root.append(...Object.values(parts)));
+      const { pick } = await labelled_session(run, 5, "follow", { filter: "every" });
+      assert.equal((await pick(target))?.ok, true, `${url} ${name}`);
+      assert.equal(target.clicks, 0, `${url}: a pick of the ${name} ran with no Enter`);
+      assert.ok(run.marked(), `${url}: no mark on the ${name}`);
+      run.chrome.clock.now += DWELL_MS;
+      assert.ok(run.chrome.press("Enter").prevented);
+      assert.equal(target.clicks, 1, `${url}: the user's Enter did not run the ${name}`);
+    }
+    const cancelled = make();
+    const run = start_on(url, (root) => root.append(...Object.values(cancelled)));
+    const { pick } = await labelled_session(run, 6, "follow", { filter: "every" });
+    assert.equal((await pick(cancelled.button))?.ok, true);
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("j");
+    assert.equal(cancelled.button.clicks, 0, `${url}: a key other than Enter ran the pick`);
+    assert.equal(run.marked(), false, `${url}: the mark stayed after another key`);
+  }
+});
+
+test("on about:processes a rewrite of the kill button's class to the same value keeps the Enter mark, and a different value ends it", async () => {
+  for (const [value, kept] of [["action-icon", true], ["action-icon close-icon", false]] as const) {
+    const kill = el("button", 20, 20, { className: "action-icon" });
+    kill.setAttribute("class", "action-icon");
+    const run = start_on("about:processes", (root) => root.append(kill));
+    const { pick } = await labelled_session(run, 5);
+    assert.equal((await pick(kill))?.ok, true);
+    assert.ok(run.marked());
+    run.chrome.mutate(kill, "class", value);
+    assert.equal(run.marked(), kept, `class written as "${value}"`);
+  }
+});
+
 test("on about:firefoxview the sync button, a history or chat delete item and a send to device item wait for Enter, and another menu item clicks at once", async () => {
   // A menu item holds its button in its own shadow root.
   const item = (top: number, attributes: Record<string, string>) => {
@@ -957,4 +996,170 @@ test("on about:firefoxview the sync button, a history or chat delete item and a 
     assert.equal((await pick(target))?.ok, true);
     assert.equal(target.clicks, 1, `a pick of ${target.localName} waited`);
   }
+});
+
+// The filters and the focus action of a module with `hf`. The request names a filter and the module holds its selectors.
+const heading = (text: string, left: number, top: number) => el("h2", left, top, { text });
+const scroll_box = (left: number, top: number, overflow = "auto") => el("div", left, top, { scrollHeight: 500, clientHeight: 100, attrs: new Map([["overflow", overflow]]) });
+const with_styles = (run: ReturnType<typeof start_on>) =>
+  Object.assign(run.chrome.page_view, { getComputedStyle: (node: Node) => ({ overflowX: "visible", overflowY: node.getAttribute("overflow") ?? "visible", scrollSnapType: node.getAttribute("snap") ?? "none", touchAction: "auto" }) });
+
+test("the buttons filter labels buttons only, and the inputs filter labels text fields only, each picked as a click or a focus", async () => {
+  const { parts, build } = preferences();
+  const button_part = el("button", 200, 200);
+  const run = start_on("about:preferences", (root) => (build(root), root.append(button_part)));
+  const { pick } = await labelled_session(run, 5, "follow", { filter: "buttons" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, button_part)], "a toggle, a link or a field was labelled");
+  assert.equal((await pick(button_part))?.ok, true);
+  assert.equal(button_part.clicks, 1);
+
+  const inputs = start_on("about:preferences", (root) => (build(root), root.append(button_part)));
+  const picked = await labelled_session(inputs, 6, "follow", { filter: "inputs" });
+  assert.deepEqual(inputs.rows(6).map(([id]) => id), [inputs.id_of(6, parts.search)]);
+  assert.equal((await picked.pick(parts.search))?.ok, true);
+  assert.equal((parts.search as unknown as { focused: number }).focused, 1);
+});
+
+test("the every and prose filters label boxes that are no control, and a box that holds a grant waits for Enter like the grant", async () => {
+  const text = el("p", 20, 20, { text: "hello" });
+  const wrapper = el("div", 20, 60, { text: "row" });
+  const remove = el("button", 20, 60);
+  remove.setAttribute("action", "remove");
+  wrapper.append(remove);
+  const empty = el("div", 300, 300);
+  const run = start_on("about:addons", (root) => root.append(text, wrapper, empty));
+  const { pick } = await labelled_session(run, 5, "follow", { filter: "prose" });
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, text)!, run.id_of(5, wrapper)!].sort(), "a box with no own text was labelled");
+  assert.equal((await pick(text))?.ok, true);
+  assert.equal(text.clicks, 1);
+
+  const every = start_on("about:addons", (root) => root.append(text, wrapper, empty));
+  const picked = await labelled_session(every, 6, "follow", { filter: "every" });
+  assert.equal((await picked.pick(wrapper))?.ok, true);
+  assert.equal(wrapper.clicks, 0, "a box holding Remove clicked with no Enter");
+  assert.ok(every.marked());
+  every.chrome.clock.now += DWELL_MS;
+  every.chrome.press("Enter");
+  assert.equal(wrapper.clicks, 1);
+});
+
+test("the focus action focuses a heading or a scroll box through a tabindex that goes on blur, and only a focus filter goes with it", async () => {
+  const title = heading("Privacy", 20, 20);
+  const box_part = scroll_box(20, 100);
+  const plain_box = el("div", 20, 300);
+  const slider = el("div", 300, 100);
+  slider.setAttribute("snap", "x mandatory");
+  // A carousel that moves by transform has no scroll for j and k, so the swipeable filter leaves it out.
+  const carousel = el("div", 300, 300, { className: "swiper" });
+  const run = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider, carousel));
+  with_styles(run);
+  const headings = await labelled_session(run, 5, "focus", { filter: "headings" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, title)]);
+  title.focus = () => void (title.focused = ((title.focused as number | undefined) ?? 0) + 1);
+  assert.equal((await headings.pick(title))?.ok, true);
+  assert.equal(title.getAttribute("tabindex"), "-1");
+  assert.equal(title.clicks, 0, "a focus clicked");
+  title.fire("blur");
+  assert.equal(title.getAttribute("tabindex"), null);
+
+  const scroll = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider, carousel));
+  with_styles(scroll);
+  assert.equal(scroll.hint_key(), true);
+  assert.equal((await scroll.collect(6, "focus", undefined, { filter: "scrollable" }))?.ok, true);
+  assert.deepEqual(scroll.rows(6).map(([id]) => id), [scroll.id_of(6, box_part)]);
+  const swipe = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider, carousel));
+  with_styles(swipe);
+  assert.equal(swipe.hint_key(), true);
+  assert.equal((await swipe.collect(7, "focus", undefined, { filter: "swipeable" }))?.ok, true);
+  assert.deepEqual(swipe.rows(7).map(([id]) => id).sort(), [swipe.id_of(7, box_part)!, swipe.id_of(7, slider)!].sort());
+
+  // A focus with no focus filter, a click filter or the images filter is refused whole, and so is a click filter on a link action.
+  for (const [action, filter] of [["focus", undefined], ["focus", "buttons"], ["focus", "links"], ["follow", "scrollable"], ["follow", "headings"], ["tab", "buttons"], ["yank", "every"]] as const) {
+    const refused = start_on("about:preferences", (root) => root.append(title, box_part));
+    assert.equal(refused.hint_key(), true);
+    assert.equal((await refused.collect(8, action, undefined, filter === undefined ? {} : { filter }))?.ok, false, `${action} ${filter}`);
+    assert.equal(refused.rows(8).length, 0);
+  }
+});
+
+test("the every and prose filters wait for Enter when the target sits inside a grant control or in a label whose control grants", async () => {
+  // about:addons: the private windows choice is a label around a radio and a span of text.
+  const radio = el("input", 20, 20, { type: "radio", name: "private-browsing" });
+  const words = el("span", 60, 20, { text: "Allow" });
+  const choice = el("label", 20, 20, { control: radio });
+  choice.append(radio, words);
+  for (const filter of ["prose", "every"]) {
+    const run = start_on("about:addons", (root) => root.append(choice));
+    const { pick } = await labelled_session(run, 5, "follow", { filter });
+    assert.equal((await pick(words))?.ok, true);
+    assert.equal(words.clicks, 0, `${filter}: the label's text clicked with no Enter`);
+    assert.ok(run.marked(), `${filter}: no mark`);
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("Enter");
+    assert.equal(words.clicks, 1, `${filter}: the user's Enter did not click`);
+    words.clicks = 0;
+  }
+  // about:firefoxview: the dismiss button is a host with the class and a button in its shadow root.
+  const inner = el("button", 20, 20);
+  const dismiss = el("moz-button", 20, 20, { className: "dismiss-button" });
+  dismiss.openOrClosedShadowRoot = Object.assign(new Node("#shadow"), { host: dismiss });
+  dismiss.openOrClosedShadowRoot.append(inner);
+  const run = start_on("about:firefoxview", (root) => root.append(dismiss));
+  const { pick } = await labelled_session(run, 6, "follow", { filter: "every" });
+  assert.equal((await pick(inner))?.ok, true);
+  assert.equal(inner.clicks, 0, "the dismiss button's inner button clicked with no Enter");
+  assert.ok(run.marked());
+});
+
+test("the inputs filter labels every input but a hidden one, and a focus pick takes a checkbox, a field or a select", async () => {
+  const text = el("input", 20, 20, { type: "text" });
+  text.setAttribute("type", "text");
+  const hidden = el("input", 200, 20, { type: "hidden" });
+  hidden.setAttribute("type", "hidden");
+  const check = el("input", 20, 60, { type: "checkbox", focused: 0 });
+  check.setAttribute("type", "checkbox");
+  // A file picker opens at once and a range has no focus to take, and `f` leaves both out, so `;i` does too.
+  const file = el("input", 200, 60, { type: "file" });
+  file.setAttribute("type", "file");
+  const range = el("input", 200, 100, { type: "range" });
+  range.setAttribute("type", "range");
+  const run = start_on("about:preferences", (root) => root.append(text, hidden, check, file, range));
+  Object.assign(check, { focus: () => void (check.focused = ((check.focused as number | undefined) ?? 0) + 1) });
+  const { pick } = await labelled_session(run, 5, "focus", { filter: "inputs" });
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, text)!, run.id_of(5, check)!].sort());
+  assert.equal((await pick(check))?.ok, true);
+  assert.equal(check.focused, 1);
+  assert.equal(check.clicks, 0, "a focus clicked");
+});
+
+test("a slotted box inside a grant control and a box in the shadow root of a host inside a label whose control grants both wait for Enter", async () => {
+  // A light child of a host sits in a slot of a grant control in the host's shadow root.
+  const slotted = el("span", 20, 20, { text: "Remove" });
+  const host = new Node("div");
+  const control = Object.assign(new Node("button"), { className: "dismiss-button" });
+  const slot = new Node("slot");
+  control.append(slot);
+  host.openOrClosedShadowRoot = Object.assign(new Node("#shadow"), { host });
+  host.openOrClosedShadowRoot.append(control);
+  host.append(slotted);
+  Object.assign(slotted, { assignedSlot: slot });
+  const first = start_on("about:firefoxview", (root) => root.append(host));
+  const slotted_pick = await labelled_session(first, 5, "follow", { filter: "prose" });
+  assert.equal((await slotted_pick.pick(slotted))?.ok, true);
+  assert.equal(slotted.clicks, 0, "a slotted box clicked with no Enter");
+  assert.ok(first.marked());
+
+  // A light label around a host: the click on a box in the host's shadow root activates the label's control.
+  const radio = el("input", 300, 20, { type: "radio", name: "private-browsing" });
+  const words = el("span", 20, 100, { text: "Allow" });
+  const wrap = el("div", 20, 100);
+  wrap.openOrClosedShadowRoot = Object.assign(new Node("#shadow"), { host: wrap });
+  wrap.openOrClosedShadowRoot.append(words);
+  const label = el("label", 20, 100, { control: radio });
+  label.append(wrap);
+  const second = start_on("about:addons", (root) => root.append(radio, label));
+  const label_pick = await labelled_session(second, 6, "follow", { filter: "prose" });
+  assert.equal((await label_pick.pick(words))?.ok, true);
+  assert.equal(words.clicks, 0, "a box under a label clicked with no Enter");
+  assert.ok(second.marked());
 });

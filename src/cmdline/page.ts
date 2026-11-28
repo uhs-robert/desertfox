@@ -9,6 +9,7 @@ import type { CompiledKeymap, TreeLeaf } from "../shared/prefix_tree.ts";
 import { check_args_shape } from "../shared/registry/check_shape.ts";
 import { parse_command_line } from "../shared/registry/command_line.ts";
 import type { CmdlineOpened, PanelCmdlineOpened, CompleteItemsAnswer, ContentToBackground, HeadingItem, TabRowsActionAnswer, TabModelMessage, TabModelRequest } from "../shared/messages/index.ts";
+import { cleaned_find_text, find_direction_of } from "../shared/find_line.ts";
 import { TAB_MODEL_PORT_NAME } from "../shared/tab_model_port.ts";
 import { RANK_PORT_NAME } from "../shared/rank_port.ts";
 import type { RankPush } from "../shared/rank_port.ts";
@@ -97,7 +98,7 @@ async function open_line(start: Start, port: MessagePort): Promise<void> {
 }
 
 // The panel over a locked page: no host and no page under the line, so this page plays the host's part. It ends the line by closing its window, which closes the panel.
-// The background answers only the panel it asked the browser module for, once. A command line only: a locked page has no text to search.
+// The background answers only the panel it asked the browser module for, once. A find line (`find_forward`, `find_backward`) takes plain text, and Enter sends it as a `find.page_text` run for the tab the line opened over.
 async function panel_line(): Promise<void> {
   // Keys typed before the line has its data land in the field, and the line starts with them.
   const input = document.querySelector<HTMLInputElement>("#line")!;
@@ -107,6 +108,7 @@ async function panel_line(): Promise<void> {
     ask_background<PanelCmdlineOpened | undefined>({ type: "open_panel_cmdline" }),
   ]);
   if (!opened) return window.close();
+  const search = find_direction_of(opened.mode);
   // Firefox sizes the panel to the page's height, so the page takes only the height of its line and list.
   for (const element of [document.documentElement, document.body]) element.style.height = "auto";
   let to_line: ((message: HostToPage) => void) | undefined;
@@ -119,12 +121,16 @@ async function panel_line(): Promise<void> {
     else if (message.kind === "submit") {
       void ask_background({ type: "run", invocations: [message.invocation], mode: "normal", from_line: true });
       window.close();
+    } else if (message.kind === "find_commit") {
+      const text = cleaned_find_text(input.value);
+      if (text !== "") void ask_background({ type: "run", invocations: [{ id: "find.page_text", args: { text, direction: search } }], mode: "normal", from_line: true });
+      window.close();
     } else if (message.kind === "list_headings") {
       // The page has no code of its own here, so the background asks the browser module for the headings.
       void ask_background<CompleteItemsAnswer | undefined>({ type: "complete_items", kind: "headings" }).then((answer) => to_line?.({ kind: "headings", items: (answer?.items ?? []) as HeadingItem[] }));
     }
   };
-  start_line({ kind: "start", ticket: "", text: opened.text + input.value, tokens: [], mode: opened.mode }, opened, stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined, (on_message) => {
+  start_line({ kind: "start", ticket: "", text: opened.text + input.value, tokens: [], mode: opened.mode, ...(search && { search }) }, opened, stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined, (on_message) => {
     to_line = on_message;
   });
 }

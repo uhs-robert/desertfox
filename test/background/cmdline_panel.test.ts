@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_cmdline_panel, PANEL_FRAME_ID } from "../../src/background/cmdline_panel.ts";
+import { create_cmdline_panel, create_devtools_cmdline_handlers, PANEL_FRAME_ID } from "../../src/background/cmdline_panel.ts";
 import type { CmdlinePanelDeps, PanelTab } from "../../src/background/cmdline_panel.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { CmdlineOpened } from "../../src/shared/messages/content.ts";
@@ -44,6 +44,15 @@ test("open asks the module with the tab id only, then records the panel at its p
   const long = make({ answers: [opened_with(KEY, "y".repeat(500))] });
   await long.panel.open(7, "");
   assert.equal((long.store.get(CMDLINE_PANEL_STORAGE_KEY) as { text: string }).text.length, 64);
+});
+
+test("a find line records its mode, and the page that claims it gets the mode and the keys typed meanwhile", async () => {
+  const { panel, store, lines } = make({ answers: [opened_with(KEY, "wor")] });
+  assert.equal(await panel.open(7, "", "find_backward"), true);
+  assert.equal((store.get(CMDLINE_PANEL_STORAGE_KEY) as { mode: string }).mode, "find_backward");
+  const opened = await panel.opened({ id: ID, url: PANEL.url });
+  assert.deepEqual({ mode: opened?.mode, text: opened?.text }, { mode: "find_backward", text: "wor" });
+  assert.deepEqual(lines, [[7, PANEL_FRAME_ID, "find_backward"]]);
 });
 
 test("a refusal, a module with no handler or a bad answer records nothing and keeps the record before it, so the caller falls back to the address bar", async () => {
@@ -146,4 +155,26 @@ test("the record goes when the line ends, its tab closes or loads, another tab o
     await end(panel);
     assert.ok(await panel.asker_of(PANEL), what);
   }
+});
+
+test("the DevTools ask opens the line over the tab it names, refuses with a notice when the line does not open, and refuses when the module could not name a tab", async () => {
+  const opened: number[] = [];
+  const refusals: [number | undefined, string][] = [];
+  let line_opens = true;
+  const handlers = create_devtools_cmdline_handlers({
+    open: async (tab_id) => (opened.push(tab_id), line_opens),
+    refuse: async (tab_id, message) => void refusals.push([tab_id, message]),
+  });
+  const ask = handlers["devtools_cmdline.ask"];
+  await ask({ tab_id: 4 });
+  assert.deepEqual(opened, [4]);
+  assert.deepEqual(refusals, []);
+  line_opens = false;
+  await ask({ tab_id: 5 });
+  assert.deepEqual(refusals, [[5, "The command line did not open over DevTools"]]);
+  await ask({});
+  assert.deepEqual(opened, [4, 5], "no tab, no panel");
+  assert.deepEqual(refusals.at(-1), [undefined, "The command line cannot tell which tab this DevTools inspects, so it does not open here"]);
+  await ask({ tab_id: 1.5 });
+  assert.deepEqual(opened, [4, 5]);
 });

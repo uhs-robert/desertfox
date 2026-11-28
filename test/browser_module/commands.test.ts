@@ -91,9 +91,9 @@ test("a count past the cap repeats a native command 100 times", () => {
   assert.equal(window.tab_moves.length, 100);
 });
 
-test("keys the tree leaves out reach the page: f, / and v", () => {
+test("keys the tree leaves out reach the page: f, q and v", () => {
   const { press, runs } = started();
-  for (const key of ["f", "/", "v"]) assert.equal(press(key).prevented, false, key);
+  for (const key of ["f", "q", "v"]) assert.equal(press(key).prevented, false, key);
   assert.deepEqual(runs(), []);
 });
 
@@ -536,6 +536,17 @@ test("a tree from before the line keys holds nothing", () => {
   assert.deepEqual(runs(), [{ keys: ":", count: 0 }, { keys: "u", count: 0 }]);
 });
 
+test("in a private window / and ? stay with Firefox and start no hold, while n still goes to the extension", () => {
+  const priv = started({ private_window: true, private_access: true });
+  const prevented = [priv.press("/").prevented, priv.press("?", { shiftKey: true }).prevented];
+  assert.deepEqual(prevented, [false, false]);
+  priv.type("n");
+  assert.deepEqual(priv.runs(), [{ keys: "n", count: 0 }]);
+  const normal = started();
+  assert.equal(normal.press("/").prevented, true);
+  assert.deepEqual(normal.runs(), [{ keys: "/", count: 0 }]);
+});
+
 const bar_request = (text: unknown, tab_id?: number) => [{ v: BROWSER_MODULE_PROTOCOL_VERSION, id: "bar1", kind: "address_bar.open", args: { text, ...(tab_id !== undefined && { tab_id }) }, sent_at: Date.now() }];
 const replies = (firefox: ReturnType<typeof create_firefox>) => plain(((firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { reply_to?: string }[]).filter((message) => message.reply_to === "bar1"));
 
@@ -596,13 +607,13 @@ test("address_bar.open refuses with no focused window, a private window DesertFo
 test("set_hello_flag puts bar in the hello, takes it out again, and refuses other names and values", () => {
   const { firefox, core } = started();
   assert.equal(core.set_hello_flag("bar", true), true);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c" });
   const checked = validate_module_hello(firefox.hello());
   assert.ok(checked.ok && checked.value.bar === true);
   for (const [name, on] of [["keys", true], ["bar", "yes"], ["bar", 1]] as const) assert.equal(core.set_hello_flag(name, on), false, `${name} ${on}`);
   assert.equal(firefox.errors.filter((line) => line.includes("refused the hello flag")).length, 2);
   core.set_hello_flag("bar", false);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, f: "c" });
 });
 
 test("a flag set while the pref is off goes in the hello when it comes on", () => {
@@ -611,7 +622,7 @@ test("a flag set while the pref is off goes in the hello when it comes on", () =
   core.set_hello_flag("bar", true);
   assert.equal(firefox.hello(), undefined);
   firefox.set_pref(true);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c" });
 });
 
 // A page in this process (about:preferences) whose search box holds the focus, and the key target that reaches it.

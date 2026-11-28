@@ -32,6 +32,7 @@ if (typeof core === "object" && core !== null) {
 }
 
 function define(core) {
+  const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
   // The module's own keys. The tree has no mode or command line leaves, because those need DesertFox's page code, so these two are fixed: DesertFox's default for ignore mode both ways, and the command line key.
   const IGNORE_TOGGLE_KEY = "<S-Escape>";
   const ADDRESS_BAR_KEY = ":";
@@ -192,7 +193,8 @@ function define(core) {
     const parsed = JSON.parse(text);
     const tree = notice === undefined ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
     const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
-    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, sends_register: tree.register_keys === true, pending: undefined, typed: [], held: false, once: false };
+    const find_keys = new Set(Array.isArray(tree.find_keys) ? tree.find_keys : []);
+    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, find_keys, sends_register: tree.register_keys === true, pending: undefined, typed: [], held: false, once: false };
     walks.set(win, fresh);
     return fresh;
   }
@@ -367,6 +369,8 @@ function define(core) {
   function run_leaf(result, path, walk, context, token, on_reply) {
     const leaf = result.leaf.scope;
     if (leaf === "forward") {
+      // Find is refused in private tabs, so Firefox keeps the key and its quick find works there.
+      if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
       // Without the tree's flag the extension takes no register, so the keys do nothing as before.
       if (result.register_keys_ !== undefined && !walk.sends_register) return true;
       return forward(result, path, walk, context.window, on_reply);
