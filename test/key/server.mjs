@@ -641,7 +641,7 @@ document.addEventListener("fullscreenchange", () => send("media_fullscreen", { e
       const script = `<script>
         for (const video of document.querySelectorAll("video")) report_media(video, (type, data) => send(type, { ...data, video: video.id }));
         document.addEventListener("fullscreenchange", () => send("media_fullscreen", { element: document.fullscreenElement?.id ?? "" }));
-        addEventListener("keydown", (event) => { if (event.key === "e") document.fullscreenElement ? document.exitFullscreen() : document.getElementById("player").requestFullscreen(); });
+        addEventListener("keydown", (event) => { if (event.key === "X") document.fullscreenElement ? document.exitFullscreen() : document.getElementById("player").requestFullscreen(); });
         // A message { busy: ms } blocks this frame's thread, so a message from the background waits until the block ends.
         addEventListener("message", (event) => {
           if (!event.data?.busy) return;

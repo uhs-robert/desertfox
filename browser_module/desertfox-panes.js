@@ -279,7 +279,7 @@
       const sidebar_side = sidebar_side_of(win);
       if (sidebar_side === undefined) return refuse(NOT_SUPPORTED);
       if (sidebar_side !== direction) return refuse(`Nothing to focus on the ${direction}`);
-      // A move never opens the sidebar, ES does.
+      // A move never opens the sidebar, ee does.
       return focus_sidebar({ may_open: false });
     }
 

@@ -3,10 +3,10 @@
 // The `hints.start` action asks the extension for hints (`devtools_hints.ask`). The hints work as chrome hints do: this file collects targets from a fixed table and sends only ids and boxes, the extension makes the labels and names the pick, and this file draws them and runs one fixed action per target.
 // The `visual.start` action starts visual mode in the focused text area. Its keys come in a second table (`devtools.visual_keys`), each a fixed op that moves the end of the selection or copies it. The copy stays in this process.
 // The `tool.prefix` action holds a `g` for a second key of this file's own: `t` and `T` send the toolbox's Ctrl+] and Ctrl+[ chords, so DevTools selects its next and previous tool. The `tab.` actions run the module's own tab switch, so J and K switch browser tabs from DevTools.
-// The `cmdline.open` action (`:`) asks the extension for the command line panel (`devtools_cmdline.ask`) over the tab that the toolbox inspects, docked or in a toolbox tab. A DevTools window of its own maps to no tab, so it gets a notice. The panel file draws it.
+// The `cmdline.open` action (`:`) asks the extension for the command line panel (`devtools_cmdline.ask`) over the tab that the toolbox inspects. The panel file draws it.
 // `<A-o>` and the pane group key, docked or in a toolbox tab, run one sequence of the page's tree on the commands feature's walk (`core.key_walk`), in a field too for `<A-o>`.
 // The `search.` actions focus the Inspector's search box and press its match buttons. Escape in that box and a double Escape in the console input are fixed keys of this file, as Escape in the hints and the mode is.
-// No DesertFox page code runs in DevTools: every DevTools document has the system principal, so code there runs as the browser. This file reads no DevTools internals either, only the focused element and the elements of its fixed table.
+// No DesertFox page code runs in DevTools: every DevTools document has the system principal, so code there runs as the browser. This file reads no DevTools internals either, only the focused element, the elements of its fixed table and DevToolsShim's public toolbox lookups.
 // The core decides that the focus is in DevTools and that the module may act. This file passes a key it has no row for, a key with a modifier, a key typed in an editable field (the console input, the markup view's inline editors) and a key for a frame of another process, so DevTools keeps those.
 
 (function desertfox_browser_module_devtools(scope) {
@@ -369,11 +369,13 @@
   // ---- The command line key.
   // `:` in DevTools outside a field. The extension gets the tab the toolbox inspects, which this file finds without reading DevTools internals:
   // a docked toolbox sits in the browser container of the tab it inspects, and a toolbox opened as a tab names the tab in its address (`about:devtools-toolbox?type=tab&id=<browser id>`).
-  // A DevTools window of its own has neither (measured: its address has no query and its frame is in a window with no tab list), so it maps to no tab. The ask then goes without one, and the extension refuses with a notice.
+  // A DevTools window of its own has neither (measured: its address has no query and its frame is in a window with no tab list), so DevToolsShim's public calls map it: the window's toolbox, then the tab whose toolbox that is.
+  // A toolbox that maps to no tab asks without one, and the extension refuses with a notice.
   function define_cmdline(core) {
     const ACTIONS = new Set(["cmdline.open"]);
     // The tab and its window for a toolbox document, or undefined. A toolbox tab maps only to a tab of its own window.
     function inspected_tab(toolbox, win) {
+      if (win.document?.documentElement?.getAttribute("windowtype") === "devtools:toolbox") return tab_of_devtools_window(win);
       const named = core.tab_of_toolbox_address(toolbox?.documentURI, win);
       if (named) return { win, tab: named };
       if (String(toolbox?.documentURI).includes("?")) return undefined;
@@ -385,11 +387,31 @@
       return undefined;
     }
 
+    // The shim's list gives the window's toolbox by the window that holds it, as the pane move reads it. Only a tab of a browser window can match, and the shim loads nothing that DevTools has not.
+    function tab_of_devtools_window(win) {
+      let shim;
+      try {
+        shim = ChromeUtils.importESModule("chrome://devtools-startup/content/DevToolsShim.sys.mjs").DevToolsShim;
+      } catch (_) {
+        return undefined;
+      }
+      if (typeof shim?.isInitialized !== "function" || typeof shim.getToolboxes !== "function" || typeof shim.getToolboxForTab !== "function" || !shim.isInitialized()) return undefined;
+      const toolbox = shim.getToolboxes().find((each) => each.topWindow === win);
+      if (!toolbox) return undefined;
+      for (const browser_window of Services.wm.getEnumerator("navigator:browser")) {
+        for (const tab of browser_window.gBrowser?.tabs ?? []) if (shim.getToolboxForTab(tab) === toolbox) return { win: browser_window, tab, from_devtools_window: true };
+      }
+      return undefined;
+    }
+
     // The target is no field or frame here: the claim checked that before it called this.
     function start(win, target) {
       const found = inspected_tab(toolbox_of(target), win);
       const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
       const tab_id = found && core.may_act(found.win) ? ExtensionParent.apiManager.global.tabTracker.getId(found.tab) : -1;
+      // The line opens over the page, so the tab comes to the front of its window now, before the ask: the extension drops its line record on a tab switch in the line's window,
+      // and a switch made while it waits for the panel would drop this line's record as it is written.
+      if (tab_id >= 0 && found.from_devtools_window) found.win.gBrowser.selectedTab = found.tab;
       const sent = core.send("devtools_cmdline.ask", tab_id >= 0 ? { tab_id } : {});
       if (!sent.ok) core.log_once(`devtools_cmdline.ask was not sent: ${sent.problem}`);
       return sent.ok;
@@ -401,12 +423,12 @@
   }
 
   // ---- The pane group.
-  // A group key holds for a second key, then sends "<group key> <key>" for the extension to read against its stored keymap, so the keymap's own pane moves (EH, EL, EJ) and the rest of the group run from here. This file names no pane command. Only a leaf the tree marks "forward" goes out, so a key the extension runs itself, a deeper prefix or a key the tree lacks goes on to DevTools.
-  // Docked DevTools, a toolbox tab and a DevTools window: the module's own pane.move moves a DevTools window's toolbox, so no tab is needed there. The group keys are the extension's `pane_groups` (`E` by default). A row of the table on one of them still wins, and a modifier chord never opens the group.
+  // A group key holds for a second key, then sends "<group key> <key>" for the extension to read against its stored keymap, so the keymap's own pane moves (eH, eL, eJ) and the rest of the group run from here. This file names no pane command. Only a leaf the tree marks "forward" goes out, so a key the extension runs itself, a deeper prefix or a key the tree lacks goes on to DevTools.
+  // Docked DevTools, a toolbox tab and a DevTools window: the module's own pane.move moves a DevTools window's toolbox, so no tab is needed there. The group keys are the extension's `pane_groups` (`e` by default). A row of the table on one of them still wins, and a modifier chord never opens the group.
   function define_pane_keys(core, prefix_hold) {
     const groups = (win) => {
       const list = core.pane_groups?.(win);
-      return Array.isArray(list) && list.length > 0 ? list : ["E"];
+      return Array.isArray(list) && list.length > 0 ? list : ["e"];
     };
     const group_of = (win, group_key) => {
       const tree = typeof core.scope_tree === "function" ? core.scope_tree(win) : undefined;
