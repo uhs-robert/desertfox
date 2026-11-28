@@ -1,5 +1,6 @@
 // Hints over Firefox's own UI (browser_module/desertfox-chrome-hints.js, src/background/chrome_hints.ts): gB labels the toolbar buttons, the tabs, the bookmarks toolbar and the menu bar, a label picks, and an open app menu gets labels inside it.
 // Also the lifecycle: Escape, a window switch, the pref off and a newer session each take the layer and the key listener away, a target that moved is not picked, and an id of an older session picks nothing. It reports the round trip of one typed key.
+// And text mode: / types text against the buttons' names, Tab and Shift-Tab move the active match and Enter picks it.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "toolbar"];
@@ -27,11 +28,14 @@ const LABELS = `(async () => {
         const distance = Math.abs(r.left - box.left) + Math.abs(r.top - box.top);
         if (distance < best_distance) [best, best_distance] = [el, distance];
       }
-      out.push({ text: node.textContent, typed: node.querySelector("b")?.textContent ?? "", left: box.left, top: box.top, target: best ? describe(best) : "", off: best_distance, panel: !!host.closest("panel"), styled: w.getComputedStyle(node).borderRadius === "3px" });
+      // Text mode's active label swaps its colors, so its background leaves its border's color.
+      const style = w.getComputedStyle(node);
+      out.push({ text: node.textContent, typed: node.querySelector("b")?.textContent ?? "", left: box.left, top: box.top, target: best ? describe(best) : "", off: best_distance, panel: !!host.closest("panel"), styled: style.borderRadius === "3px", active: style.backgroundColor !== style.borderTopColor });
     }
   }
   return out;
 })()`;
+const QUERY_BOX = `(async () => { for (const host of ${W}.document.querySelectorAll(".desertfox-chrome-hints")) { const box = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-text"); if (box) return box.textContent; } return null; })()`;
 const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length)()`;
 
 export async function run_cases(context) {
@@ -56,6 +60,8 @@ export async function run_cases(context) {
         delete blocker.isRedirectBlocked;
       }
     })()`);
+  // A grant surface counts a typed key only once its labels have shown a while, as a user's first key comes after reading them.
+  const labels_seen = () => sleep(450);
   const label_of = (labels, target) => labels.find((label) => label.target === target)?.text;
 
   // A group around the last tab, which a test folds through its label. Any earlier group is dissolved first, and the teardown dissolves this one.
@@ -78,6 +84,7 @@ export async function run_cases(context) {
     await focus_page();
     await press_keys("g", "B");
     await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
+    await labels_seen();
     return labels_now();
   }
   async function expect_no_layer(what) {
@@ -135,6 +142,32 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await expect_no_layer("Escape");
     await keys_reach_page("after Escape");
+  });
+
+  await run_case("gB with / types text against the buttons' names, Tab and Shift-Tab move the active match, and Enter picks it", async () => {
+    await home("ch_text");
+    const reloads = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.innerWindowID)()`);
+    const before = await reloads();
+    await start_hints("text mode");
+    await press_keys("/", "r", "e");
+    await poll_until("the typed text", async () => (await chrome(QUERY_BOX)) === "text: re", { timeout_ms: 3000 });
+    const active = async () => (await labels_now()).find((label) => label.active)?.target;
+    expect((await active()) !== undefined, "text mode shows no active match");
+    let previous = await active();
+    for (let tabs = 0; tabs < 12 && previous !== "reload-button"; tabs++) {
+      await press_keys("-k", "Tab");
+      await poll_until("Tab to move the active match", async () => (await active()) !== previous, { timeout_ms: 3000 });
+      previous = await active();
+    }
+    expect(previous === "reload-button", `Tab never reached Reload, the match of "re": ${previous}`);
+    await press_keys("-k", "Tab");
+    await poll_until("Tab to leave Reload", async () => { const now = await active(); return typeof now === "string" && now !== "reload-button"; }, { timeout_ms: 3000 });
+    await take_shot("/tmp/desertfox-chrome-hints-text-mode.png");
+    await press_keys("-M", "shift", "-k", "Tab", "-m", "shift");
+    await poll_until("Shift-Tab to come back to Reload", async () => (await active()) === "reload-button", { timeout_ms: 3000 });
+    await press_keys("-k", "Return");
+    await poll_until("Enter to reload the page", async () => (await reloads()) !== before, { timeout_ms: 5000 });
+    await expect_no_layer("Enter in text mode");
   });
 
   await run_case("a label picks: reload, a tab, a bookmarks folder and a menu bar menu", async () => {
@@ -432,6 +465,7 @@ export async function run_cases(context) {
     });
     await press_keys("g", "B");
     await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
+    await labels_seen();
     return labels_now();
   }
   const permission_state = (permission) => chrome(`(async () => Services.perms.testPermissionFromPrincipal(${W}.gBrowser.contentPrincipal, ${JSON.stringify(permission)}))()`);
@@ -563,5 +597,129 @@ export async function run_cases(context) {
     const red = await label_of_element(again, SWATCH);
     await press_keys(...red.split(""));
     await poll_until("the swatch pick to color the group red", () => chrome(`(async () => ${W}.gBrowser.tabGroups[0]?.color === "red")()`), { timeout_ms: 5000 });
+  });
+
+  // ---- Subdialogs: print, Clear recent history and bookmark properties.
+
+  // Chrome code run on the document of the open subdialog whose address starts with `url`, with `deep(selector)` to find an element through shadow roots, and `rect(element)` for its place in the window. Null while no such dialog shows.
+  const in_dialog = (url, code) =>
+    chrome(`(async () => {
+      const w = ${W};
+      const frame = [...w.document.querySelectorAll(".dialogFrame")].find((f) => f.contentDocument?.documentURI.startsWith(${JSON.stringify(url)}) && f.contentDocument.readyState === "complete");
+      if (!frame) return null;
+      const doc = frame.contentDocument;
+      const find = (root, selector) => root.querySelector(selector) ?? [...root.querySelectorAll("*")].map((e) => e.openOrClosedShadowRoot && find(e.openOrClosedShadowRoot, selector)).find(Boolean) ?? null;
+      const deep = (selector) => find(doc, selector);
+      const rect = (el) => { const r = el.getBoundingClientRect(); const f = frame.getBoundingClientRect(); return { left: r.left + f.left + frame.clientLeft, top: r.top + f.top + frame.clientTop }; };
+      return (${code})({ w, doc, deep, rect });
+    })()`);
+  const dialog_shows = (url) => poll_until(`the ${url} dialog to load`, async () => (await in_dialog(url, `({ deep }) => !!deep("button, checkbox")`)) === true, { timeout_ms: 10000 });
+  const spot_in = (url, selector) => in_dialog(url, `({ deep, rect }) => { const el = deep(${JSON.stringify(selector)}); return el ? rect(el) : null; }`);
+  // The labels after the user types gB with the focus in the dialog, and the label text on each of `selectors`.
+  async function dialog_labels(what, url, selectors) {
+    on_teardown(async () => {
+      if ((await layers()) > 0) await press_keys("-k", "Escape");
+    });
+    await press_keys("g", "B");
+    await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
+    await labels_seen();
+    const labels = await labels_now();
+    const found = {};
+    for (const selector of selectors) found[selector] = label_on(labels, await spot_in(url, selector));
+    return found;
+  }
+  const history_has = (url) => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); return !!(await PlacesUtils.history.fetch(${JSON.stringify(url)})); })()`);
+  const close_dialogs = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      try { w.gDialogBox?._dialog?.close?.(); } catch (_) {}
+      const box = w.gBrowser.getTabDialogBox(w.gBrowser.selectedBrowser);
+      for (const manager of [box.getTabDialogManager?.(), box.getContentDialogManager?.()]) for (const dialog of [...(manager?._dialogs ?? [])]) try { dialog.close(); } catch (_) {}
+    })()`);
+
+  const SANITIZE = "chrome://browser/content/sanitize_v2.xhtml";
+  await run_case("with Clear recent history open, gB labels its checkboxes at once and its Clear button waits for Enter, which a key other than Enter cancels", async () => {
+    await panels_home("ch_sanitize");
+    const visited = "https://desertfox-clear-mark.test/";
+    on_teardown(async () => {
+      await close_dialogs();
+      await chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); await PlacesUtils.history.remove(${JSON.stringify(visited)}); })()`);
+    });
+    await chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); await PlacesUtils.history.insert({ url: ${JSON.stringify(visited)}, visits: [{ date: new Date() }] }); })()`);
+    expect(await history_has(visited), "the test visit was not stored");
+    await chrome(`(async () => { const w = ${W}; w.Sanitizer.showUI(w); })()`);
+    await dialog_shows(SANITIZE);
+    await sleep(500);
+    const focus_clear = () => in_dialog(SANITIZE, `({ doc }) => { doc.querySelector("dialog").getButton("accept").focus(); return true; }`);
+    const checked = () => in_dialog(SANITIZE, `({ deep }) => deep("#browsingHistoryAndDownloads").checked`);
+    await focus_clear();
+    let found = await dialog_labels("Clear recent history", SANITIZE, ["#browsingHistoryAndDownloads", "#sanitizeDurationChoice", "dialog button[dlgtype=cancel], button[dlgtype=cancel]"]);
+    expect(found["#browsingHistoryAndDownloads"] !== undefined && found["#sanitizeDurationChoice"] !== undefined, `no label on a checkbox or the time range: ${JSON.stringify(found)}`);
+    const before = await checked();
+    await press_keys(...found["#browsingHistoryAndDownloads"].split(""));
+    await poll_until("the checkbox pick to flip it", async () => (await checked()) !== before, { timeout_ms: 5000 });
+    await expect_no_layer("the checkbox pick");
+    await focus_clear();
+    found = await dialog_labels("Clear recent history, second start", SANITIZE, ["button[dlgtype=accept]"]);
+    expect(found["button[dlgtype=accept]"] !== undefined, `no label on Clear: ${JSON.stringify(found)}`);
+    await press_keys(...found["button[dlgtype=accept]"].split(""));
+    await confirm_mark_shows("Clear");
+    await sleep(300);
+    expect(await history_has(visited), "the pick of Clear deleted history with no Enter");
+    await press_keys("x");
+    await expect_no_layer("the cancelled Clear wait");
+    expect(await history_has(visited), "a key other than Enter cleared history");
+    await close_dialogs();
+  });
+
+  const PRINT = "chrome://global/content/print.html";
+  await run_case("with the print dialog open, gB labels its settings and buttons, More settings opens at once and Print waits for Enter", async () => {
+    await panels_home("ch_print");
+    on_teardown(close_dialogs);
+    await chrome(`(async () => { const w = ${W}; w.PrintUtils.startPrintWindow(w.gBrowser.selectedBrowser.browsingContext); })()`);
+    await dialog_shows(PRINT);
+    await poll_until("the print preview to settle", () => in_dialog(PRINT, `({ deep }) => !!deep("#printer-picker")`), { timeout_ms: 10000 });
+    await sleep(800);
+    const field_focus = await in_dialog(PRINT, `({ doc }) => doc.activeElement?.id ?? doc.activeElement?.localName ?? null`);
+    console.log(`print dialog focus on open: ${field_focus}`);
+    // The settings column scrolls under the footer in the test window, and a control scrolled out of view gets no label.
+    await in_dialog(PRINT, `({ deep }) => { deep("#more-settings > summary").scrollIntoView({ block: "center" }); deep("#cancel-button").focus(); return true; }`);
+    await sleep(300);
+    const found = await dialog_labels("the print dialog", PRINT, ["#more-settings > summary", "#print-button", "#cancel-button"]);
+    expect(Object.values(found).every((text) => text !== undefined), `a print control got no label: ${JSON.stringify(found)}`);
+    const open = () => in_dialog(PRINT, `({ deep }) => deep("#more-settings").open`);
+    expect((await open()) === false, "More settings was open at the start");
+    await press_keys(...found["#more-settings > summary"].split(""));
+    await poll_until("the More settings pick to open it", open, { timeout_ms: 5000 });
+    await expect_no_layer("the More settings pick");
+    await in_dialog(PRINT, `({ deep }) => { deep("#cancel-button").focus(); return true; }`);
+    const again = await dialog_labels("the print dialog, second start", PRINT, ["#print-button", "#cancel-button"]);
+    await press_keys(...again["#print-button"].split(""));
+    await confirm_mark_shows("Print");
+    expect(await in_dialog(PRINT, `() => true`), "the pick of Print closed the dialog with no Enter");
+    await press_keys("x");
+    await expect_no_layer("the cancelled Print wait");
+    await in_dialog(PRINT, `({ deep }) => { deep("#cancel-button").focus(); return true; }`);
+    const last = await dialog_labels("the print dialog, third start", PRINT, ["#cancel-button"]);
+    await press_keys(...last["#cancel-button"].split(""));
+    await poll_until("the Cancel pick to close the dialog", async () => (await in_dialog(PRINT, `() => true`)) === null, { timeout_ms: 5000 });
+  });
+
+  const BOOKMARK_PROPERTIES = "chrome://browser/content/places/bookmarkProperties.xhtml";
+  await run_case("with bookmark properties open, gB labels its buttons once the focus leaves the name field, and a pick of Cancel closes it", async () => {
+    await panels_home("ch_bm_props");
+    on_teardown(close_dialogs);
+    await chrome(`(async () => { const w = ${W}; w.PlacesUIUtils.showBookmarkDialog({ action: "add", type: "bookmark", uri: Services.io.newURI("https://desertfox-props-mark.test/"), title: "props mark", hiddenRows: [] }, w); })()`);
+    await dialog_shows(BOOKMARK_PROPERTIES);
+    await sleep(600);
+    // The dialog opens with its name field focused, where gB is text.
+    await press_keys("g", "B");
+    await sleep(500);
+    expect((await layers()) === 0, "gB typed in the name field showed labels");
+    await in_dialog(BOOKMARK_PROPERTIES, `({ doc }) => { doc.querySelector("dialog").getButton("cancel").focus(); return true; }`);
+    const found = await dialog_labels("bookmark properties", BOOKMARK_PROPERTIES, ["button[dlgtype=cancel]", "button[dlgtype=accept]", "#editBMPanel_foldersExpander"]);
+    expect(Object.values(found).every((text) => text !== undefined), `a control got no label: ${JSON.stringify(found)}`);
+    await press_keys(...found["button[dlgtype=cancel]"].split(""));
+    await poll_until("the Cancel pick to close the dialog", async () => (await in_dialog(BOOKMARK_PROPERTIES, `() => true`)) === null, { timeout_ms: 5000 });
   });
 }

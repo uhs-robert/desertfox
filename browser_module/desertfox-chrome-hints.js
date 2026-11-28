@@ -2,7 +2,8 @@
 // a permission prompt (doorhanger) and the downloads panel, and the controls of a tab's prompt, a settings sub-dialog, the Library and Page Info.
 // The module collects the targets and sends only ids and boxes. The extension makes the labels, narrows them as the user types and names the target to pick. The module draws what it is told and runs one fixed action per target kind.
 // Requests: chrome_hints.collect starts a session, chrome_hints.collect_here starts one where the user typed the binding, chrome_hints.draw shows labels, chrome_hints.pick runs a target, chrome_hints.clear ends it.
-// Pushes and calls back: chrome_hints.targets, chrome_hints.key, chrome_hints.end and chrome_hints.want.
+// Pushes and calls back: chrome_hints.targets, chrome_hints.texts, chrome_hints.key, chrome_hints.end and chrome_hints.want.
+// With an extension that runs hint mode keys (the state's `hint_mode_keys`), a session also has text mode: the module sends each target's text and every key as a token, and draws the typed text, the active label and the key line it is told.
 // It lends its label drawing (the layer, the label checks, a whole draw) to the DevTools hints through the core's `share_hint_drawing`.
 //
 // With the focus in chrome no content script hears a key, so this file takes the `hint.browser` bindings the extension lists in the state itself, and asks the extension to start.
@@ -14,7 +15,8 @@
 //
 // It also labels a few of Firefox's own pages that run in this process (PAGE_HINT_PAGES), which no content script reaches. The key taker (desertfox-commands.js) calls the start it lends through the core's `share_page_hints` on the user's own hint key there.
 // That start makes a token as a chrome-focus start does and pushes page_hints.want. The extension names the action and answers with page_hints.collect. Draw, key, pick and clear then go on the chrome_hints kinds.
-// A pick there and on a doorhanger runs only when the picked label is the one the user's own keys spelled, as forwarded from here: the extension names the target, the module checks it. Those keys count only after the labels showed 300 ms.
+// A pick there, on a doorhanger, on a grant panel and in a grant dialog runs only when the picked label is the one the user's own keys spelled, as forwarded from here: the extension names the target, the module checks it. Those keys count only after the labels showed 300 ms.
+// In text mode the check is of the typed text: the target's own text must match it, and the last key must be Enter or a character that left that one match.
 // A page in a content process that the content hints route labels (desertfox-content-hints.js, through the core's `share_content_pages`) runs the same session. Its targets carry no element: the route's frame script holds them, and a pick goes to it.
 
 (function desertfox_browser_module_chrome_hints(scope) {
@@ -32,6 +34,7 @@
   define(core);
 
   function define(core) {
+    const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const HTML = "http://www.w3.org/1999/xhtml";
     const HOST_CLASS = "desertfox-chrome-hints";
@@ -44,6 +47,11 @@
     // Two letters, the smallest alphabet hint_letters allows, give make_labels its longest labels: one letter per halving of the targets.
     const MAX_LABEL_CHARS = Math.ceil(Math.log2(MAX_TARGETS));
     const MAX_EARLY_KEYS = 16;
+    // CHROME_HINT_TEXT_CHARS and MAX_CHROME_HINT_TEXT_PARTS of the protocol. A text past the parts is left out, and text mode skips its target.
+    const MAX_TEXT_CHARS = 64;
+    const MAX_TEXT_PARTS = 6;
+    // After a character that left one match picked it, the rest of the typed word still arrives: its letters are dropped this long, as on a page.
+    const TEXT_PICK_GRACE_MS = 300;
     // The extension answers a collect with its first labels within this, or the session ends: a dead extension must not keep the keys.
     const FIRST_DRAW_MS = 2000;
     // A target that moved further than this since its label was drawn is not picked: the label no longer marks it.
@@ -70,7 +78,10 @@
     const BROWSER = "navigator:browser";
     const LIBRARY = "Places:Organizer";
     const PAGE_INFO = "Browser:page-info";
-    const WATCHED_TYPES = new Set([BROWSER, LIBRARY, PAGE_INFO]);
+    // The "what should Firefox do with this file" window has no `windowtype`, so `window_type` names it by its address.
+    const FILE_HANDLER = "file-handler";
+    const FILE_HANDLER_URL = "chrome://mozapps/content/downloads/unknownContentType.xhtml";
+    const WATCHED_TYPES = new Set([BROWSER, LIBRARY, PAGE_INFO, FILE_HANDLER]);
     // The controls of a dialog, the Library and Page Info. No text field is one: a label never types into a field.
     const CONTROLS = "button, toolbarbutton, checkbox, radio, menulist:not([editable]), menu, label.text-link, moz-button, moz-checkbox, moz-toggle, moz-radio, input[type=checkbox], input[type=radio], input[type=button], input[type=submit]";
     // The rows of the Library's downloads list and of the downloads panel.
@@ -82,13 +93,32 @@
     const CLIENT_CERT_URL = "chrome://pippki/content/clientauthask.xhtml";
     // The Exceptions dialog and the site permissions dialog (Settings for location, camera and the rest) change what sites may do.
     const PERMISSION_LIST_URLS = new Set([`${PREFERENCES_DIALOGS}permissions.xhtml`, `${PREFERENCES_DIALOGS}sitePermissions.xhtml`]);
+    const PRINT_URL = "chrome://global/content/print.html";
+    const SANITIZE_URL = "chrome://browser/content/sanitize_v2.xhtml";
+    const BOOKMARK_PROPERTIES_URL = "chrome://browser/content/places/bookmarkProperties.xhtml";
+    // What a pick of a control in these dialogs waits on (`grants`).
+    // Print: Print sends the page to a printer or opens a save picker. Clear recent history: its accept button deletes data for good. The file window: its accept button runs the file with an app or saves it, and Remember stores the choice for good.
+    // Each row lists what clicks at once, as the PANELS rows do. Any other control waits, so a control a later Firefox adds waits too. Bookmark properties changes nothing that is lost, so nothing there waits.
+    const PRINT_AT_ONCE_INPUTS = new Set(["text", "number", "radio", "checkbox"]);
+    const DIALOG_WAITS = new Map([
+      [PRINT_URL, (element) => !(["select", "summary", "moz-segmented-control-item"].includes(element.localName) || (element.localName === "input" && PRINT_AT_ONCE_INPUTS.has(element.getAttribute("type") ?? "text")) || element.id === "cancel-button")],
+      [SANITIZE_URL, (element) => !(["checkbox", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "sanitizeDialogClose")],
+      [FILE_HANDLER_URL, (element) => !(["radio", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "chooseButton")],
+      [BOOKMARK_PROPERTIES_URL, () => false],
+    ]);
+    // Controls beyond CONTROLS that a dialog's labels take. A text field there still never types: its pick only focuses it, as on a page.
+    const DIALOG_CONTROLS = new Map([[PRINT_URL, "select, summary, input[type=number], input[type=text], moz-segmented-control-item"]]);
+    // A subdialog's address without its query, which Firefox adds to some.
+    const dialog_url = (doc) => String(doc?.documentURI ?? "").split(/[?#]/)[0];
     // The dialogs in a `dialogFrame` that get labels. Any other stays unlabelled, so a new grant dialog in a later Firefox gets no one-key pick.
     // A tab prompt names its kind on its dialog element once loaded (CommonDialog.sys.mjs). One with no kind yet gets no labels, since `grants` reads that kind.
     function labelled_dialog(doc) {
-      const url = String(doc.documentURI);
-      if (url.startsWith(PREFERENCES_DIALOGS) || url === EXTERNAL_PROTOCOL_URL || url === CLIENT_CERT_URL) return true;
+      const url = dialog_url(doc);
+      if (url.startsWith(PREFERENCES_DIALOGS) || url === EXTERNAL_PROTOCOL_URL || url === CLIENT_CERT_URL || DIALOG_WAITS.has(url)) return true;
       return url === PROMPT_URL && prompt_kind(doc).startsWith("prompt:");
     }
+    // A dialog where a pick can grant, so the user's typed label must name it. The settings sub-dialogs hold prefs only, bar the two permission lists.
+    const grant_dialog = (doc) => labelled_dialog(doc) && (!dialog_url(doc).startsWith(PREFERENCES_DIALOGS) || PERMISSION_LIST_URLS.has(dialog_url(doc)));
     const prompt_kind = (doc) => doc.getElementById("commonDialog")?.getAttribute("windowtype") ?? "";
 
     // Where the targets of the window sit. Each row is a root and what to take under it. A root missing in this Firefox is skipped.
@@ -200,6 +230,23 @@
       return false;
     }
 
+    // The text that typed hint text matches, as a page's hints read it: the shown text, else the accessible name. A field's own text is what the user typed, so a field has only its name.
+    // Cut and stripped of control and format characters before it leaves, since a bidi mark would reorder what the user sees.
+    function text_of(element, field = core.is_field(element)) {
+      const named = [element.getAttribute?.("aria-label"), element.getAttribute?.("label"), element.getAttribute?.("tooltiptext"), element.getAttribute?.("title"), element.getAttribute?.("placeholder")];
+      const own = field ? [] : [element.innerText ?? element.textContent, ["button", "submit", "reset"].includes(element.type) ? element.value : undefined];
+      for (const raw of [...own, ...named]) {
+        const text = clean_text(raw);
+        if (text !== undefined) return text;
+      }
+      return undefined;
+    }
+    function clean_text(raw) {
+      if (typeof raw !== "string") return undefined;
+      const text = [...raw.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim()].slice(0, MAX_TEXT_CHARS).join("").trim();
+      return text === "" ? undefined : text;
+    }
+
     // The fixed action of each target: a tab is selected, a menu, a drop-down or a bookmarks folder opens, a download row is chosen as a click on it would, a radio is chosen, a text field of a page takes the focus, a button runs its command or is clicked.
     function kind_of(element) {
       if (element.localName === "tab") return "tab";
@@ -294,7 +341,7 @@
     }
 
     // The controls of a dialog's document or of the Library or Page Info, labelled in the window's own layer.
-    const control_targets = (win, doc) => visible_targets(win, [...deep_all(doc, CONTROLS), ...doc.querySelectorAll(DOWNLOAD_ROWS)]);
+    const control_targets = (win, doc) => visible_targets(win, [...deep_all(doc, `${CONTROLS}${DIALOG_CONTROLS.has(dialog_url(doc)) ? `, ${DIALOG_CONTROLS.get(dialog_url(doc))}` : ""}`), ...doc.querySelectorAll(DOWNLOAD_ROWS)]);
 
     // Those of `elements` the user sees at their box in the window, each once.
     function visible_targets(win, elements) {
@@ -374,6 +421,9 @@
     const PAGE_CONTROLS = `${CONTROLS}, a[href], moz-box-button, moz-box-link`;
     const PAGE_FIELDS = "input, textarea, select";
     const LINKS = "a[href]";
+    // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
+    const PAGE_FILTERS = ["links", "images"];
+    const RAPID_ACTIONS = ["tab", "background", "yank"];
 
     // The address a link goes to, only when it is on the web. A new tab or a copy takes no other, so no about:, chrome: or javascript: address leaves the page.
     function web_address(element) {
@@ -381,17 +431,25 @@
       return typeof href === "string" && /^https?:\/\/\S+$/i.test(href) ? href : undefined;
     }
 
-    // `follow` labels the controls, the links and the text fields. The other actions label only links to the web.
-    function page_targets(win, doc, action) {
+    // An image's own web address, for the image filter of a hint session.
+    function image_address(element) {
+      const src = element.localName === "img" ? element.currentSrc || element.src : undefined;
+      return typeof src === "string" && /^https?:\/\/\S+$/i.test(src) ? src : undefined;
+    }
+    const target_address = (element, filter) => (filter === "images" ? image_address(element) : web_address(element));
+
+    // `follow` labels the controls, the links and the text fields, or with the `links` filter every link. The images filter labels the images. The other actions label only links to the web.
+    function page_targets(win, doc, action, filter) {
       const row = page_row(doc);
-      const elements =
-        action === "follow"
-          ? [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)]
-          : deep_all(doc, LINKS).filter((element) => web_address(element) !== undefined);
+      let elements;
+      if (filter === "images") elements = deep_all(doc, "img").filter((element) => image_address(element) !== undefined);
+      else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
+      else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
+      else elements = deep_all(doc, LINKS).filter((element) => web_address(element) !== undefined);
       return visible_targets(win, elements.filter((element) => !row?.never?.(element)));
     }
 
-    const window_type = (win) => win.document?.documentElement?.getAttribute("windowtype") ?? "";
+    const window_type = (win) => win.document?.documentElement?.getAttribute("windowtype") || (win.document?.documentURI === FILE_HANDLER_URL ? FILE_HANDLER : "");
     // Whether `node` sits under `root`, through the shadow roots between them: a doorhanger's focused button is inside its moz-button.
     function holds(root, node) {
       for (let at = node; at; at = at.parentNode ?? at.host) if (at === root) return true;
@@ -402,7 +460,7 @@
     // Undefined with the focus in a page, whose content script takes the keys, or anywhere else.
     function chrome_place(win) {
       const type = window_type(win);
-      if (type === LIBRARY || type === PAGE_INFO) return { doc: win.document };
+      if (type === LIBRARY || type === PAGE_INFO || type === FILE_HANDLER) return { doc: win.document };
       if (type !== BROWSER) return undefined;
       const focused = core.focused_element(win);
       const doc = focused?.ownerDocument;
@@ -494,59 +552,123 @@
       if (tell) send("chrome_hints.end", { session: ended.tag });
     }
 
-    function push_key(key, repeat = false) {
+    // `typed` is the key's event key and its token, as the start or the session took it.
+    function push_key(typed, repeat = false) {
       session.seq++;
-      if (session.spelled_keys) note_typed(session, key, repeat);
-      send("chrome_hints.key", { session: session.tag, seq: session.seq, key });
+      session.last_token = typed.token;
+      if (session.spelled_keys) note_typed(session, typed.token, repeat);
+      send("chrome_hints.key", { session: session.tag, seq: session.seq, key: typed.key, token: typed.token });
     }
 
-    // A page session and a doorhanger session keep the label the user's own keys spell, by the extension's rule (`key_step` in src/background/chrome_hints.ts): a letter that continues a drawn label is kept, Backspace takes one back, anything else changes nothing.
-    // A pick there must name the target of that label (`spelled`), so an extension that names another one clicks nothing. On a doorhanger this also stops keys typed for a toolbar label from picking Block or Not now once a prompt takes over the hint key.
+    const is_char_token = (token) => [...token].length === 1 && !/[\s\p{Cc}\p{Cf}]/u.test(token);
+    // Whether `text` matches the typed `query` as text mode ranks it (`score_text` in src/shared/hints/rank.ts): every word of the query is in the text.
+    const words_of = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const matches_query = (query, text) => text !== undefined && words_of(query).every((word) => text.toLowerCase().includes(word));
+    const has_texts = (owner) => [...owner.targets.values()].some((target) => target.text !== undefined);
+    const matching = (owner, query) => [...owner.targets.values()].filter((target) => matches_query(query, target.text)).length;
+
+    // A page session and a doorhanger session keep what the user's own keys typed, by the extension's picker (src/shared/hints/pick.ts): in label mode a letter that continues a drawn label is kept and Backspace takes one back,
+    // and once `/` opened text mode (`text` is set) a character that still matches a target's text is kept, Backspace takes one back and on empty text goes back to labels. Anything else changes nothing.
+    // A pick there must name the target of that label or text (`spelled`), so an extension that names another one clicks nothing. On a doorhanger this also stops keys typed for a toolbar label from picking Block or Not now once a prompt takes over the hint key.
     // A key the user holds, or one typed before the labels showed a while, pushes that while on, so a key counts only after a pause with labels shown.
-    function note_typed(owner, key, repeat) {
+    function note_typed(owner, token, repeat) {
       if (repeat || time_now(owner.win) < owner.counts_at) {
         owner.counts_at = time_now(owner.win) + LABELS_SEEN_MS;
+        owner.counted_token = undefined;
         return;
       }
       owner.typed_at = time_now(owner.win);
-      if (key === "Backspace") {
+      owner.counted_token = token;
+      if (owner.text !== undefined) return note_text(owner, token);
+      if (token === "<Backspace>") {
         owner.typed = owner.typed.slice(0, -1);
         return;
       }
-      if ([...key].length !== 1 || /\s/u.test(key)) return;
-      const next = owner.typed + key.toLowerCase();
+      // The picker opens text mode only with texts to type against, and only an extension that runs hint mode keys has the picker.
+      if (token === "/" && owner.picker_keys && has_texts(owner)) {
+        owner.typed = "";
+        owner.text = "";
+        return;
+      }
+      if (!is_char_token(token)) return;
+      const next = owner.typed + token.toLowerCase();
       if ([...owner.labels.values()].some((label) => label.startsWith(next))) owner.typed = next;
+    }
+
+    function note_text(owner, token) {
+      // Taken at the key, so a draw that comes between Enter and the pick cannot move it.
+      if (token === "<Enter>") owner.enter_active = owner.active;
+      if (token === "<Backspace>") {
+        owner.text = owner.text === "" ? undefined : owner.text.slice(0, -1);
+        return;
+      }
+      const char = token === "<Space>" ? " " : token;
+      if (char !== " " && !is_char_token(char)) return;
+      if (matching(owner, owner.text + char) > 0) owner.text += char;
     }
 
     // The extension picks within a moment of the key that spelled the label.
     const SPELLED_MS = 2000;
     // A key counts toward a label only this long after the first labels show. A key typed before (one the extension asked to start with, or a tap meant for the page) never saw them.
     const LABELS_SEEN_MS = 300;
-    const spelled = (owner, id) => owner.typed !== "" && owner.labels?.get(id) === owner.typed && time_now(owner.win) - owner.typed_at <= SPELLED_MS;
+    const spelled = (owner, id) => (owner.text === undefined ? owner.typed !== "" && owner.labels?.get(id) === owner.typed : text_spelled(owner, id)) && time_now(owner.win) - owner.typed_at <= SPELLED_MS;
+    // In text mode: the target's text matches what was typed, and the last key was Enter while it was drawn active or a character that left it the one match. Tab moves the active match in the extension alone, so Enter is the user's say on which.
+    function text_spelled(owner, id) {
+      if (!matches_query(owner.text, owner.targets.get(id)?.text)) return false;
+      if (owner.counted_token === "<Enter>") return id === owner.enter_active;
+      return (owner.counted_token === "<Space>" || is_char_token(owner.counted_token ?? "")) && owner.text.trim() !== "" && matching(owner, owner.text) === 1;
+    }
 
     const ENDS = Symbol("ends");
+    const TAKEN = Symbol("taken");
 
-    // A key while labels hold the window: ENDS for Escape or a key with Ctrl, Alt or Meta, the key to hand on, or undefined to leave it alone.
-    // A key that is no letter and no hint key (an arrow, F5) goes on as if no labels showed.
-    function held_key(event) {
-      if (event.ctrlKey || event.altKey || event.metaKey) return ENDS;
+    // A key while labels hold the window: ENDS for Escape, a key the hint keymap binds to `mode.escape` or a key with Ctrl, Alt or Meta, TAKEN for a key it binds to `help.whichkey`, { key, token } to hand on, or undefined to leave it alone.
+    // A key that is no letter and no hint key (an arrow, F5) goes on as if no labels showed. Plain Escape ends whatever the keymap says, so a session never keeps the window's keys while the extension is gone.
+    // The which-key panel of hint mode is not drawn here yet, so its key is only taken, and the labels stay as on a page.
+    function held_key(event, win) {
+      const token = core.token_of(event);
+      const op = token === null ? undefined : core.hint_mode_keys(win)?.get(token);
       const key = [...event.key].length === 1 || NAMED_KEYS.has(event.key) ? event.key : undefined;
-      if (key === undefined && event.key !== "Escape") return undefined;
+      const ends = op === "escape" || event.key === "Escape";
+      if (op === undefined && !ends && (event.ctrlKey || event.altKey || event.metaKey)) return ENDS;
+      if (op === undefined && !ends && key === undefined) return undefined;
       event.preventDefault();
       event.stopImmediatePropagation();
-      return event.key === "Escape" ? ENDS : key;
+      if (ends) return ENDS;
+      return op === "whichkey" ? TAKEN : { key, token };
     }
 
     // While a session runs, each letter and hint key in its window is the session's. Escape ends it here, so it works with no answer from the extension.
+    // Tab and Shift-Tab in label mode turn the overlapping labels here, as on a page. In text mode they move the active match, which the extension alone knows.
     function on_key(event) {
       if (!session || !event.isTrusted || event.isComposing || MODIFIER_KEYS.has(event.key)) return;
       if (!core.may_act(session.win)) return end_session(false);
-      const key = held_key(event);
-      if (key === ENDS) return end_session(true);
-      if (key === undefined) return;
+      const typed = held_key(event, session.win);
+      if (typed === ENDS) return end_session(true);
+      if (typed === undefined || typed === TAKEN) return;
       if (session.drawn_gen === 0) {
-        if (session.early_keys.length < MAX_EARLY_KEYS) session.early_keys.push(key);
-      } else push_key(key, event.repeat);
+        if (session.early_keys.length < MAX_EARLY_KEYS) session.early_keys.push(typed);
+        return;
+      }
+      push_key(typed, event.repeat);
+      if ((typed.token === "<Tab>" || typed.token === "<S-Tab>") && session.query === undefined) rotate_labels([session.layers.window, session.layers.panel], typed.token === "<S-Tab>");
+    }
+
+    // A character that left one match picked it while the rest of the word was still being typed: those letters are the grace's to drop.
+    let grace = null;
+    const start_grace = (win) => {
+      grace = { win, until: time_now(win) + TEXT_PICK_GRACE_MS };
+    };
+    function grace_takes(win, event) {
+      if (grace?.win !== win) return false;
+      if (time_now(win) > grace.until) {
+        grace = null;
+        return false;
+      }
+      if (!event.isTrusted || event.ctrlKey || event.altKey || event.metaKey || [...event.key].length !== 1) return false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return true;
     }
 
     // ---- A start from chrome focus.
@@ -608,9 +730,9 @@
     function on_start_key(event) {
       if (!event.isTrusted || event.isComposing || MODIFIER_KEYS.has(event.key)) return;
       if (!core.may_act(starting.win)) return end_start();
-      const key = held_key(event);
-      if (key === ENDS) return end_start();
-      if (key !== undefined && starting.early_keys.length < MAX_EARLY_KEYS) starting.early_keys.push(key);
+      const typed = held_key(event, starting.win);
+      if (typed === ENDS) return end_start();
+      if (typed !== undefined && typed !== TAKEN && starting.early_keys.length < MAX_EARLY_KEYS) starting.early_keys.push(typed);
     }
 
     // A key in a window with no session or start of its own: one of a `hint.browser` binding, with the focus in a place this file labels and not in a field.
@@ -671,7 +793,8 @@
       end_confirm();
       end_session(true);
       if (!core.hold_keys(win, KEY_OWNER)) throw new Error("another feature holds the window's keys");
-      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || panel?.panel.id === DOORHANGER_ID, typed: "", typed_at: 0, counts_at: Infinity, labels: undefined, look: { theme, panel, frame_win, page } };
+      // `picker_keys`: the extension runs hint mode keys, so `/` opens text mode. `query` is the typed text of the last draw, undefined in label mode.
+      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || needs_typed_label(win, panel, frame_win), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page } };
       session.undo.push(() => core.release_keys(win, KEY_OWNER));
       try {
         add_session_parts(win, found, theme, panel, frame_win, page);
@@ -682,9 +805,17 @@
       }
     }
 
+    // Where a pick can grant, the label the user typed must name the target, so an extension cannot pick another control: a page of Firefox's own, a doorhanger, a grant panel and a grant dialog.
+    const needs_typed_label = (win, panel, frame_win) => panel?.panel.id === DOORHANGER_ID || panel?.row.at_once !== undefined || (frame_win !== undefined && grant_dialog(frame_win.document)) || window_type(win) === FILE_HANDLER;
+
     function add_session_parts(win, found, theme, panel, frame_win, page) {
       const doc = win.document;
-      for (const target of found) session.targets.set(next_target_id++, { ...target, kind: target.element ? kind_of(target.element) : "remote" });
+      for (const target of found) {
+        const kind = target.element ? kind_of(target.element) : "remote";
+        // A target in a content process brings the text its frame script read, which is foreign input here too.
+        const text = session.picker_keys ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
+        session.targets.set(next_target_id++, { ...target, kind, text });
+      }
       const window_layer = make_layer(doc, theme, true, page ? PAGE_HOST_CLASS : HOST_CLASS);
       doc.documentElement.append(window_layer.host);
       session.layers.window = window_layer;
@@ -730,6 +861,20 @@
       return parts;
     }
 
+    // Parts of [id, text] within PART_BYTES, at most MAX_TEXT_PARTS of them. A text past them is dropped from its target too, so the pick check reads only the texts the extension ranks.
+    function text_parts(targets) {
+      const parts = [[]];
+      for (const [id, target] of targets) {
+        if (target.text === undefined) continue;
+        const row = [id, target.text];
+        const last = parts.at(-1);
+        if (last.length === 0 || json_bytes([...last, row]) <= PART_BYTES) last.push(row);
+        else if (parts.length < MAX_TEXT_PARTS) parts.push([row]);
+        else target.text = undefined;
+      }
+      return parts[0].length === 0 ? [] : parts;
+    }
+
     // The checks every start makes of its window, after the window itself.
     function start_problem(win) {
       if (menu_open(win.document)) return "Close the menu first";
@@ -743,12 +888,14 @@
       start_session(tag, win, found.slice(0, MAX_TARGETS), places.page ? "" : theme_text(colors), places);
       const parts = target_parts(session.targets);
       parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows) }));
+      const texts = text_parts(session.targets);
+      texts.forEach((rows, part) => send("chrome_hints.texts", { session: tag, part, parts: texts.length, texts: JSON.stringify(rows) }));
       return { ok: true };
     }
 
     const panel_place = (opened) => {
       const { view, found } = panel_targets(opened.panel, opened.row);
-      return { found, places: { panel: { panel: opened.panel, view } } };
+      return { found, places: { panel: { panel: opened.panel, view, row: opened.row } } };
     };
 
     function collect({ session: tag, window_id, colors }) {
@@ -802,10 +949,17 @@
     }
 
     // A start the user's hint key asked for on a page of Firefox's own. As with collect_here, the token is spent whatever the answer, and it opens only on the page it was typed on, still shown in its tab.
-    function page_collect({ session: tag, start, action, colors }) {
+    // `filter` and `rapid` come from an extension that runs the `hb` feature. An older one sends neither, and its yank is copied here (see `run_link`).
+    function page_collect({ session: tag, start, action, colors, filter, rapid }) {
       const asked = starting;
       if (!asked || asked.token !== start || asked.collecting) return { ok: false, error: "The hint key is stale" };
-      if (asked.page?.kind) return content_page_collect(asked, tag, action, colors);
+      const options = { filter: PAGE_FILTERS.includes(filter) ? filter : undefined, rapid: rapid === 1 && RAPID_ACTIONS.includes(action) };
+      // A click on an image lands on the control around it, with no grant check on that control, so images never go with `follow`.
+      if (action === "follow" && options.filter === "images") {
+        end_start();
+        return { ok: false, error: "This hint does not run on this page" };
+      }
+      if (asked.page?.kind) return content_page_collect(asked, tag, action, colors, options);
       end_start();
       if (!asked.page) return { ok: false, error: "The hint key is stale" };
       const refused = asked_problem(asked);
@@ -813,11 +967,12 @@
       const { win } = asked;
       const { browser, inner, doc } = asked.page;
       if (tabs_of(win)?.selectedBrowser !== browser || browser.innerWindowID !== inner || page_document(browser) !== doc) return { ok: false, error: "The page changed" };
-      return open_session(tag, win, page_targets(win, doc, action), colors, { page: { doc, action }, early_keys: asked.early_keys, keyed: true });
+      core.keep_picked_links(tag, []);
+      return open_session(tag, win, page_targets(win, doc, action, options.filter), colors, { page: { doc, action, ...options }, early_keys: asked.early_keys, keyed: true });
     }
 
     // The same start on a page in a content process. The start keeps the window's keys while the page answers, so a key typed meanwhile reaches neither the page nor another feature. Its token is spent at once.
-    async function content_page_collect(asked, tag, action, colors) {
+    async function content_page_collect(asked, tag, action, colors, options) {
       asked.collecting = true;
       const { win } = asked;
       const { browser, inner, kind } = asked.page;
@@ -827,7 +982,7 @@
         end_start();
         return { ok: false, error: refused };
       }
-      const collected = await core.content_pages().collect(win, browser, action);
+      const collected = await core.content_pages().collect(win, browser, action, options);
       // A click, a tab switch or the token's time ended the start meanwhile.
       const still_asked = starting === asked;
       if (still_asked) end_start();
@@ -837,7 +992,8 @@
         return { ok: false, error: problem };
       }
       try {
-        return open_session(tag, win, collected.targets, colors, { page: { action, browser, inner, remote: collected.remote }, early_keys: asked.early_keys, keyed: true });
+        core.keep_picked_links(tag, []);
+        return open_session(tag, win, collected.targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, early_keys: asked.early_keys, keyed: true });
       } catch (error) {
         collected.remote.clear();
         throw error;
@@ -872,20 +1028,51 @@
     // A page's labels take no theme at all, so their colors are fixed values.
     const PAGE_LABEL_STYLE = "position: fixed; padding: 2px 4px; border-radius: 3px; text-transform: uppercase; background: #7fa3c9; color: #0c0e13; border: 1px solid #7fa3c9; box-shadow: 0 1px 3px #0008; font: bold 12px/1 monospace; white-space: nowrap;";
     const LABEL_TYPED_STYLE = "opacity: .6; font-weight: inherit;";
+    // The active match of text mode swaps the label's two colors, as on a page.
+    const ACTIVE_STYLE = "background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-primary, #7fa3c9);";
+    const PAGE_ACTIVE_STYLE = "background: #0c0e13; color: #7fa3c9;";
+    // The typed text of text mode and the hint key line, after the hint view's `.desertfox-hint-text` and `.desertfox-hint-keys`. Both go first in the layer, so labels paint over them.
+    const QUERY_STYLE = "position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); padding: 4px 10px; border-radius: 3px; white-space: pre; background: var(--desertfox-primary, #7fa3c9); color: var(--desertfox-bg-core, #0c0e13); font: bold 12px/1 monospace;";
+    const PAGE_QUERY_STYLE = "position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); padding: 4px 10px; border-radius: 3px; white-space: pre; background: #7fa3c9; color: #0c0e13; font: bold 12px/1 monospace;";
+    // The key line sits at the right end of the window, so it clears the module's status bar by the height the bar publishes on the window.
+    const KEY_LINE_STYLE = "position: fixed; right: 16px; bottom: calc(8px + var(--desertfox-statusbar-height, 0px)); padding: 4px 8px; white-space: pre; background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc); font: 14px system-ui, sans-serif; border-radius: 6px;";
+    const PAGE_KEY_LINE_STYLE = "position: fixed; right: 16px; bottom: calc(8px + var(--desertfox-statusbar-height, 0px)); padding: 4px 8px; white-space: pre; background: #0c0e13; color: #f5f5dc; font: 14px system-ui, sans-serif; border-radius: 6px;";
+    // The hint view's fixed words (`label_key_line` and KEY_LINE_TEXT in src/content/hints/view.ts), less the Space words: a session here has no rapid yet.
+    const KEY_LINE_LABELS = "/: type text \u00b7 Tab: turn labels";
+    const KEY_LINE_TEXT = "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels";
     // The same look as class rules, for the DevTools layers, whose labels the draw makes in many documents. DevTools adopts them in a constructed sheet, since the toolbox ignores an inline <style>. A fixed string of this file.
     const label_rules = `.desertfox-hint { ${LABEL_STYLE} } .desertfox-hint b { ${LABEL_TYPED_STYLE} }`;
 
+    // A box of fixed text with its look inline, all as text: the extension's words never become markup.
+    function text_node(doc, class_name, style, text) {
+      const node = doc.createElementNS(HTML, "div");
+      node.className = class_name;
+      node.style.cssText = style;
+      node.textContent = text;
+      return node;
+    }
+
+    // The key line and the typed text of text mode, as nodes for the window layer. Both go first in a layer, so labels paint over them.
+    function status_nodes(doc, page, { query, key_line }) {
+      const nodes = [];
+      if (key_line) nodes.push(text_node(doc, "desertfox-hint-keys", page ? PAGE_KEY_LINE_STYLE : KEY_LINE_STYLE, query === undefined ? KEY_LINE_LABELS : KEY_LINE_TEXT));
+      if (query !== undefined) nodes.push(text_node(doc, "desertfox-hint-text", page ? PAGE_QUERY_STYLE : QUERY_STYLE, `text: ${query}`));
+      return nodes;
+    }
+
     // Replaces every label with the rows of one complete draw. Each box is read now, so a label sits where its target is at this draw, and a pick checks against that.
-    function apply_draw(rows, typed_length) {
+    // `query` and `active` are the typed text and the active match of text mode, and `key_line` whether the key line shows.
+    function apply_draw(rows, typed_length, { query, active, key_line }) {
       const doc = session.win.document;
-      const by_place = { window: [], panel: [] };
+      const page = Boolean(session.page);
+      const by_place = { window: status_nodes(doc, page, { query, key_line }), panel: [] };
       const origin = session.layers.panel?.host.getBoundingClientRect();
       for (const [id, text] of rows) {
         const target = session.targets.get(id);
         // A target in a content process has the box the route mapped, at its collect.
         target.drawn = target.element ? window_box(session.win, target.element) : target.box;
         const node = label_node(doc, text, typed_length);
-        node.style.cssText = session.page ? PAGE_LABEL_STYLE : LABEL_STYLE;
+        node.style.cssText = (page ? PAGE_LABEL_STYLE : LABEL_STYLE) + (id === active ? (page ? PAGE_ACTIVE_STYLE : ACTIVE_STYLE) : "");
         node.children[0].style.cssText = LABEL_TYPED_STYLE;
         if (target.place === "panel") {
           node.style.position = "absolute";
@@ -901,19 +1088,52 @@
       session.layers.panel?.box.replaceChildren(...by_place.panel);
     }
 
+    // Turns the stacking order of each set of overlapping labels by one, as the hint view's `rotate_overlaps_`: the top label goes to the bottom, or with `back` the bottom one comes to the top. The boxes are read now, so a label that moved counts where it is.
+    function rotate_labels(layers, back) {
+      for (const layer of layers) {
+        if (!layer) continue;
+        const order = [...layer.box.children];
+        const labels = order.filter((node) => node.className === "desertfox-hint");
+        const boxes = labels.map((node) => node.getBoundingClientRect());
+        for (const group of overlap_groups(boxes)) {
+          const stack = group.map((index) => labels[index]);
+          const moved = back ? stack[0] : stack.at(-1);
+          order.splice(order.indexOf(moved), 1);
+          order.splice(back ? order.indexOf(stack.at(-1)) + 1 : order.indexOf(stack[0]), 0, moved);
+        }
+        layer.box.replaceChildren(...order);
+      }
+    }
+
+    // The sets of two or more boxes that overlap, each in drawing order. Overlap is transitive: a box that overlaps any box of a set joins it.
+    function overlap_groups(boxes) {
+      const overlaps = (a, b) => a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
+      const groups = [];
+      boxes.forEach((box, index) => {
+        const joined = groups.filter((group) => group.some((other) => overlaps(boxes[other], box)));
+        const merged = [...joined.flat(), index].sort((a, b) => a - b);
+        for (const group of joined) groups.splice(groups.indexOf(group), 1);
+        groups.push(merged);
+      });
+      return groups.filter((group) => group.length > 1);
+    }
+
     // A draw comes in parts, and only a whole draw shows: a part that never comes leaves the labels before it, and the next draw replaces them. A part of an older draw is dropped.
     // `owner` is a session with `targets`, `drawn_gen` and `pending`. Returns the rows of a whole draw once its last part is in, else undefined.
-    function whole_draw(owner, { gen, part, parts, typed, labels }) {
+    // Text mode's `query` is short text with no control or format character and `active` an id of the session, and every part of a draw carries the same.
+    function whole_draw(owner, { gen, part, parts, typed, labels, query, active, key_line }) {
       if (!Number.isInteger(gen) || gen <= owner.drawn_gen || !Number.isInteger(parts) || parts < 1 || parts > MAX_PARTS || !Number.isInteger(part) || part < 0 || part >= parts) return undefined;
       if (typeof typed !== "string" || [...typed].length > MAX_LABEL_CHARS) return undefined;
+      if (query !== undefined && (typeof query !== "string" || [...query].length > MAX_TEXT_CHARS || /[\p{Cc}\p{Cf}]/u.test(query))) return undefined;
+      if ((active !== undefined && !owner.targets.has(active)) || (key_line !== undefined && key_line !== 1)) return undefined;
       const rows = label_rows(labels, owner.targets);
       if (!rows) return undefined;
       if (owner.pending?.gen !== gen) {
         if (owner.pending && owner.pending.gen > gen) return undefined;
-        owner.pending = { gen, parts, typed, got: new Map() };
+        owner.pending = { gen, parts, typed, query, active, key_line, got: new Map() };
       }
       const pending = owner.pending;
-      if (pending.parts !== parts || pending.typed !== typed) return undefined;
+      if (pending.parts !== parts || pending.typed !== typed || pending.query !== query || pending.active !== active || pending.key_line !== key_line) return undefined;
       pending.got.set(part, rows);
       if (pending.got.size < parts) return undefined;
       owner.pending = undefined;
@@ -936,7 +1156,9 @@
         session.counts_at = time_now(session.win) + LABELS_SEEN_MS;
       }
       session.drawn_gen = args.gen;
-      apply_draw(rows_drawn, [...args.typed].length);
+      session.query = args.query;
+      session.active = args.active;
+      apply_draw(rows_drawn, [...args.typed].length, args);
       if (first) for (const key of session.early_keys.splice(0)) push_key(key);
       return { ok: true };
     }
@@ -981,12 +1203,13 @@
       if (bar) return bar_grants(bar, element);
       if (closest_of(element, (at) => at.id === "downloadsListBox" || at.id === "downloadsPanel")) return download_grants(win, element);
       if (closest_of(element, (at) => at.id === "permList")) return !(element.localName === "radio" && DENYING_STATE.test(element.id));
-      const url = String(element.ownerDocument?.documentURI ?? "");
+      const url = dialog_url(element.ownerDocument);
       const button_type = element.getAttribute("dlgtype");
       // A drop-down only opens: the user then chooses in it with the keys.
       if (url === EXTERNAL_PROTOCOL_URL || url === CLIENT_CERT_URL) return !(button_type === "cancel" || element.localName === "menulist");
       // Removing a Block entry there lets the site do more, and Save Changes applies it. So only adding a block, Cancel and a drop-down click at once.
       if (PERMISSION_LIST_URLS.has(url)) return !(element.id === "btnBlock" || button_type === "cancel" || element.localName === "menulist");
+      if (DIALOG_WAITS.has(url)) return DIALOG_WAITS.get(url)(element);
       // A tab prompt's checkbox either stops the site's prompts or, on a prompt from a background tab, lets the site take the focus to its tab. Both read alike in the DOM, so each waits.
       if (url === PROMPT_URL) return (button_type === "accept" && LOGIN_PROMPTS.has(prompt_kind(element.ownerDocument))) || element.id === "checkbox";
       return false;
@@ -1157,7 +1380,7 @@
       const row = closest_of(element, (at) => at.localName === "richlistitem");
       if (row === element) observer.observe(element, { attributes: true, attributeFilter: ["state", "verdict", "hidden"] });
       else {
-        observer.observe(element, { attributes: true, attributeFilter: ["class", "command", "hidden", "id"] });
+        observer.observe(element, { attributes: true, attributeFilter: ["class", "command", "hidden", "id", "pressed"] });
         if (row) observer.observe(row, { attributes: true, attributeFilter: ["state", "verdict"] });
       }
       const prompt = prompt_of(element);
@@ -1206,18 +1429,25 @@
       const { element, drawn } = target;
       const { win, look, keyed, page } = session;
       const named_by_keys = !session.spelled_keys || spelled(session, id);
-      const remote = element ? undefined : take_remote(page);
-      end_session(false);
+      // A rapid session stays open after a pick, with what the user typed forgotten until the extension draws every label again.
+      const rapid = page?.rapid === true;
+      const remote = element ? undefined : rapid ? page.remote : take_remote(page);
+      const picked_by_text = session.query !== undefined && session.last_token !== "<Enter>";
+      const owner = session;
+      if (rapid) forget_typed(session);
+      else end_session(false);
+      if (picked_by_text && !rapid) start_grace(win);
       if (!named_by_keys) {
-        remote?.clear();
+        if (!rapid) remote?.clear();
         return { ok: false, error: "The keys typed do not name this hint" };
       }
-      if (!element) return content_pick(win, target, look, page, remote);
+      const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid ? owner : undefined, tag, address, win) : undefined;
+      if (!element) return content_pick(win, target, look, page, remote, keep);
       if (win.closed || !element.isConnected) return { ok: false, error: "The hint's target is gone" };
       if (bar_waits(element)) return { ok: false, error: "The prompt is not ready yet" };
       if (!usable(element)) return { ok: false, error: "The hint's target is gone" };
       if (moved(win, element, drawn)) return { ok: false, error: "The hint's target moved" };
-      if (page && page.action !== "follow") return run_link(win, web_address(element), page.action);
+      if (page && page.action !== "follow") return run_link(win, target_address(element, page.filter), page.action, keep);
       if (grants(win, element)) {
         // A control can come to grant after the collect, as when a prompt's Remember is ticked.
         if (!keyed) return { ok: false, error: "Type the hint key to pick this" };
@@ -1230,7 +1460,7 @@
     }
 
     // A pick of a target in a content process: the route's frame script checks and runs it, and a link action brings back the link's address. A grant only marks it here.
-    async function content_pick(win, target, look, page, remote) {
+    async function content_pick(win, target, look, page, remote, keep) {
       if (!remote) return { ok: false, error: "The hints have ended" };
       if (target.grants && page.action === "follow") {
         if (begin_confirm(win, target, { ...look, page: { ...page, remote } })) return { ok: true };
@@ -1238,11 +1468,30 @@
         return { ok: false, error: "Another feature holds the window's keys" };
       }
       const reply = remote.pick(target.remote_id, false);
-      remote.clear();
+      if (page.rapid !== true) remote.clear();
       const picked = await reply;
       if (!picked.ok || page.action === "follow") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
-      return run_link(win, picked.href, page.action);
+      return run_link(win, picked.href, page.action, keep);
+    }
+
+    // After a rapid pick the keys typed name nothing, and the next keys count only once the labels have been drawn again.
+    function forget_typed(owner) {
+      owner.typed = "";
+      owner.text = undefined;
+      owner.query = undefined;
+      owner.active = undefined;
+      owner.counted_token = undefined;
+      owner.typed_at = 0;
+      owner.counts_at = time_now(owner.win) + LABELS_SEEN_MS;
+    }
+
+    // The addresses a copy session picked, in order, each once. The extension asks for them with `page_links.read` right after the pick, and they leave the module with that read.
+    function keep_yank(owner, tag, address, win) {
+      const picked = owner?.picked ?? [];
+      if (!picked.some(([kept]) => kept === address)) picked.push([address, ""]);
+      if (owner) owner.picked = picked;
+      core.keep_picked_links(tag, picked, tabs_of(win)?.selectedTab);
     }
 
     const box_moved = (drawn, now) => Math.abs(now.left - drawn.left) > MOVED_PX || Math.abs(now.top - drawn.top) > MOVED_PX;
@@ -1277,14 +1526,25 @@
     }
 
     // A new tab loads the address as a link the user opened would, with no principal of the page or of chrome behind it.
-    function run_link(win, address, action) {
+    // A copy with `keep` leaves the address to the extension, which copies it as a page's links are copied, into the clipboard and the register. Without `keep` the extension is an older one, and the module copies.
+    function run_link(win, address, action, keep) {
       if (address === undefined) return { ok: false, error: "The link has no web address" };
+      if (action === "yank" && keep) {
+        keep(address);
+        return { ok: true };
+      }
       if (action === "yank") {
         Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(address);
         return { ok: true };
       }
       const tabs = tabs_of(win);
       const user_context_id = tabs.selectedTab?.userContextId ?? 0;
+      if (action === "window") {
+        const open_in = win.openLinkIn ?? win.wrappedJSObject?.openLinkIn;
+        if (typeof open_in !== "function") return { ok: false, error: "This window cannot open a link in a new window" };
+        open_in.call(win, address, "window", { triggeringPrincipal: Services.scriptSecurityManager.createNullPrincipal({ userContextId: user_context_id }), userContextId: user_context_id, private: PrivateBrowsingUtils.isWindowPrivate(win) });
+        return { ok: true };
+      }
       const tab = tabs.addTab(address, { triggeringPrincipal: Services.scriptSecurityManager.createNullPrincipal({ userContextId: user_context_id }), userContextId: user_context_id, relatedToCurrent: true, inBackground: action === "background" });
       if (action === "tab") tabs.selectedTab = tab;
       return { ok: true };
@@ -1307,6 +1567,7 @@
       const record = { held: [], typed: [] };
       const keydown = (event) => {
         try {
+          if (grace_takes(win, event)) return;
           if (confirming?.win === win) on_confirm_key(event);
           else if (session?.win === win) on_key(event);
           else if (starting?.win === win) on_start_key(event);
@@ -1367,6 +1628,7 @@
     // The pref off ends a session at once, so no layer or listener outlives the module.
     const on_pref = () => {
       if (enabled_by_pref()) return;
+      grace = null;
       end_start();
       end_confirm();
       end_session(false);
@@ -1405,7 +1667,9 @@
     core.register_kind("page_hints.collect", page_collect);
     core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page });
     core.set_hello_flag("page_hints", true);
-    // The DevTools hints draw with these, so their label checks and layer stay one code.
-    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved });
+    core.set_hello_flag("hint_mode_keys", true);
+    core.set_hello_flag("hint_links", true);
+    // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
+    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });
   }
 })(this);

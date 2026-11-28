@@ -52,8 +52,8 @@ const field = (left: number, top: number) => {
 
 type Page = ReturnType<typeof about_page>;
 
-function start_on(url: string, build: (root: Node) => void, options: Parameters<typeof about_page>[3] = {}) {
-  const run = started((firefox) => about_page(firefox, url, build, options), { state: { v: 1, enabled: true, keys: [], tabs: {}, page_hints: true } });
+function start_on(url: string, build: (root: Node) => void, options: Parameters<typeof about_page>[3] = {}, more_state: Record<string, unknown> = {}) {
+  const run = started((firefox) => about_page(firefox, url, build, options), { state: { v: 1, enabled: true, keys: [], tabs: {}, page_hints: true, ...more_state } });
   const chrome = run.chrome as unknown as Page;
   const copied: string[] = [];
   run.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string) => copied.push(text) }) };
@@ -63,8 +63,8 @@ function start_on(url: string, build: (root: Node) => void, options: Parameters<
   // The key taker's call on the user's hint key, with the key's own event.
   const hint_key = (keys = "f", count = 0, event = key_event("f")) => core.page_hints()!.start({ window: chrome.win, browser: chrome.browser, event, keys, count });
   const wants = () => run.pushes("page_hints.want");
-  const collect = async (session: number, action = "follow", start = wants().at(-1)?.start as number) => {
-    const id = run.send("page_hints.collect", { session, start, action, colors: "" });
+  const collect = async (session: number, action = "follow", start = wants().at(-1)?.start as number, more: Record<string, unknown> = {}) => {
+    const id = run.send("page_hints.collect", { session, start, action, colors: "", ...more });
     await settle();
     return run.reply(id);
   };
@@ -84,9 +84,9 @@ function start_on(url: string, build: (root: Node) => void, options: Parameters<
 }
 
 // A session of `action` on the page, its targets labelled, and the user's keys for `element` typed so its pick may run.
-async function labelled_session(run: ReturnType<typeof start_on>, session: number, action = "follow") {
+async function labelled_session(run: ReturnType<typeof start_on>, session: number, action = "follow", more: Record<string, unknown> = {}) {
   assert.equal(run.hint_key(), true);
-  assert.equal((await run.collect(session, action))?.ok, true);
+  assert.equal((await run.collect(session, action, undefined, more))?.ok, true);
   const labels = await run.label_all(session);
   const pick = async (element: Node, typed = true) => {
     const id = run.id_of(session, element);
@@ -454,6 +454,80 @@ test("a tab, a background tab and a copy label only links to the web, take the a
   assert.equal((await none.collect(5, "yank"))?.error, "Nothing to hint here");
 });
 
+const image = (src: string, left: number, top: number) => el("img", left, top, { currentSrc: src, src });
+
+test("the links filter labels links only and a pick clicks one, and the images filter labels images only and opens or copies their web address", async () => {
+  const { parts, build } = preferences();
+  const run = start_on("about:preferences", build);
+  const { pick } = await labelled_session(run, 5, "follow", { filter: "links" });
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, parts.learn_more)!, run.id_of(5, parts.anchor)!].sort(), "the links filter labelled a control");
+  assert.equal((await pick(parts.learn_more))?.ok, true);
+  assert.equal(parts.learn_more.clicks, 1);
+
+  const pic = image("https://example.test/a.png", 20, 200);
+  const data = image("data:image/png;base64,AAAA", 200, 200);
+  for (const [action, where] of [["tab", "tab"], ["background", "background"]] as const) {
+    const images = start_on("about:preferences", (root) => root.append(...Object.values(preferences().parts), pic, data));
+    const picked = await labelled_session(images, 6, action, { filter: "images" });
+    assert.deepEqual(images.rows(6).map(([id]) => id), [images.id_of(6, pic)], "a control, a link or a data: image was labelled");
+    assert.equal((await picked.pick(pic))?.ok, true);
+    assert.deepEqual(images.chrome.opened.map(({ address, options }) => [address, options.inBackground]), [["https://example.test/a.png", where === "background"]]);
+  }
+  const copy = start_on("about:preferences", (root) => root.append(pic));
+  const copied = await labelled_session(copy, 7, "yank", { filter: "images" });
+  assert.equal((await copied.pick(pic))?.ok, true);
+  assert.deepEqual(copy.copied, [], "a copy with a filter went through the clipboard helper");
+  const core = copy.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  assert.equal(core.take_picked_links(7, {}), undefined, "another tab read the picks");
+  assert.deepEqual(plain(core.take_picked_links(7, copy.chrome.tabs.selectedTab)), [["https://example.test/a.png", ""]]);
+  assert.equal(core.take_picked_links(7, copy.chrome.tabs.selectedTab), undefined, "the picks stayed after a read");
+});
+
+test("follow with the images filter is refused, since a click on an image lands on the control around it", async () => {
+  const { parts } = preferences();
+  const pic = image("https://example.test/a.png", 20, 200);
+  const run = start_on("about:preferences", (root) => root.append(parts.toggle, pic));
+  assert.equal(run.hint_key(), true);
+  const refused = await run.collect(5, "follow", undefined, { filter: "images" });
+  assert.equal(refused?.ok, false);
+  assert.equal(run.rows(5).length, 0);
+  assert.equal(parts.toggle.clicks, 0);
+  assert.equal(run.held(), undefined, "the refusal kept the window's keys");
+});
+
+test("the window action opens the link in a new window with a null principal and the window's privacy, and a rapid copy keeps its session and its list", async () => {
+  const { parts, build } = preferences();
+  const run = start_on("about:preferences", build);
+  const opened_in: unknown[][] = [];
+  Object.assign(run.chrome.win, { openLinkIn: (...args: unknown[]) => void opened_in.push(args) });
+  const { pick } = await labelled_session(run, 5, "window");
+  assert.equal((await pick(parts.learn_more))?.ok, true);
+  assert.deepEqual(plain(opened_in), [["https://support.mozilla.org/kb/x", "window", { triggeringPrincipal: { null_principal: { userContextId: 0 } }, userContextId: 0, private: false }]]);
+  assert.deepEqual(run.chrome.opened, []);
+
+  const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)));
+  const [one, second] = two.chrome.page_root.children as [Node, Node];
+  const rapid = await labelled_session(two, 6, "yank", { filter: "links", rapid: 1 });
+  const core = two.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  const take = () => plain(core.take_picked_links(6, two.chrome.tabs.selectedTab));
+  assert.equal((await rapid.pick(one))?.ok, true);
+  assert.equal(two.page_layers().length, 1, "a rapid pick ended the session");
+  assert.notEqual(two.held(), undefined, "a rapid pick gave the keys back");
+  assert.deepEqual(take(), [["https://one.test/", ""]]);
+  // A key that spells no label does not end it either, and the labels shown stay.
+  two.chrome.clock.now += SEEN_MS;
+  assert.equal((await rapid.pick(second, false))?.error, "The keys typed do not name this hint");
+  assert.equal(two.page_layers().length, 1);
+  two.chrome.clock.now += SEEN_MS;
+  assert.equal((await rapid.pick(second))?.ok, true);
+  assert.deepEqual(take(), [["https://one.test/", ""], ["https://two.test/", ""]]);
+  // The same link picked twice is listed once.
+  two.chrome.clock.now += SEEN_MS;
+  assert.equal((await rapid.pick(second))?.ok, true);
+  assert.deepEqual(take(), [["https://one.test/", ""], ["https://two.test/", ""]]);
+  assert.deepEqual(two.copied, []);
+});
+
 test("about:downloads rows only get chosen, as in the Library, and the page's other actions follow the downloads list's own rules", async () => {
   const list = el("richlistbox", 0, 100, { id: "downloadsListBox" });
   const row = el("richlistitem", 10, 110);
@@ -523,6 +597,223 @@ test("a link whose text sits in a slot of its host's shadow root is labelled, as
   assert.equal(run.hint_key(), true);
   assert.equal((await run.collect(5))?.ok, true);
   assert.equal(run.rows(5).length, 1, "the nav link got no label");
+});
+
+// ---- Hint mode keys: text mode (`/`), Tab, Enter, the key line and the remapped keys, with an extension whose state says it runs them.
+
+const PICKER_STATE = { hint_mode_keys: [] as unknown[] };
+const GRACE_MS = 300;
+
+// Four controls with texts: "Dark mode", "Privacy", "Print" and "Learn more".
+function texted() {
+  const parts = { dark: el("moz-toggle", 20, 20, { text: "Dark mode" }), privacy: link("about:preferences#privacy", 200, 20), print: el("button", 400, 20, { text: "Print" }), learn: link("https://support.mozilla.org/kb/x", 20, 100) };
+  parts.privacy.text = "Privacy";
+  parts.learn.text = "Learn more";
+  return { parts, build: (root: Node) => root.append(...Object.values(parts)) };
+}
+
+async function text_mode_run(more_state: Record<string, unknown> = PICKER_STATE) {
+  const { parts, build } = texted();
+  const run = start_on("about:preferences", build, {}, more_state);
+  const { labels, pick } = await labelled_session(run, 5);
+  const type = (...keys: string[]) => keys.forEach((key) => run.chrome.press(key));
+  const pick_id = (element: Node) => run.pick(5, run.id_of(5, element)!);
+  const layer_box = () => run.page_layers()[0]!.shadow!.children[0]!;
+  // A draw of `shown`, each with its label of the first draw.
+  const draw_text = async (gen: number, shown: Node[], fields: Record<string, unknown>) => {
+    const rows = shown.map((element) => [run.id_of(5, element)!, labels.get(run.id_of(5, element)!)!]);
+    run.send("chrome_hints.draw", { session: 5, gen, part: 0, parts: 1, typed: "", labels: JSON.stringify(rows), ...fields });
+    await settle();
+  };
+  return { ...run, parts, labels, pick, type, pick_id, layer_box, draw_text };
+}
+
+test("with hint mode keys each target's text goes out cut and stripped, a field gives its name only, and an extension without them gets no texts", async () => {
+  const save = el("button", 20, 20, { text: "  Save\u202e   changes\n" });
+  const long = el("button", 200, 20, { text: "x".repeat(100) });
+  const search = Object.assign(field(400, 20), { value: "my secret" });
+  search.setAttribute("placeholder", "Search settings");
+  const blank = el("moz-toggle", 20, 100);
+  const build = (root: Node) => root.append(save, long, search, blank);
+  const run = start_on("about:preferences", build, {}, PICKER_STATE);
+  run.hint_key();
+  await run.collect(5);
+  const texts = run.pushes("chrome_hints.texts");
+  for (const message of run.from_module()) assert.ok(protocol.validate_message(message, protocol.MODULE_TO_EXTENSION_KINDS).ok, `a ${(message as { kind?: string }).kind} message failed the extension's check`);
+  assert.deepEqual(texts.map(({ part, parts }) => [part, parts]), [[0, 1]]);
+  const by_id = new Map(JSON.parse(texts[0]!.texts as string) as [number, string][]);
+  assert.equal(by_id.get(run.id_of(5, save)!), "Save changes");
+  assert.equal(by_id.get(run.id_of(5, long)!), "x".repeat(protocol.CHROME_HINT_TEXT_CHARS));
+  assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
+  assert.equal(by_id.has(run.id_of(5, blank)!), false);
+  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb");
+  assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
+
+  const older = start_on("about:preferences", build);
+  older.hint_key();
+  await older.collect(5);
+  assert.deepEqual(older.pushes("chrome_hints.texts"), [], "texts went to an extension that does not run text mode");
+});
+
+test("Shift-Tab goes out as its own token beside the event's key, and Space as <Space>", async () => {
+  const run = await text_mode_run();
+  run.chrome.press("Tab", { shiftKey: true });
+  run.chrome.press(" ");
+  assert.deepEqual(run.pushes("chrome_hints.key").map(({ key, token }) => [key, token]), [["Tab", "<S-Tab>"], [" ", "<Space>"]]);
+});
+
+test("a text mode pick runs only on a target whose own text matches the typed text, after Enter or a character that left it the one match", async () => {
+  const enter = await text_mode_run();
+  enter.type("/", "p", "r");
+  await enter.draw_text(2, [enter.parts.print, enter.parts.privacy], { query: "pr", active: enter.id_of(5, enter.parts.print)! });
+  enter.type("Enter");
+  assert.equal((await enter.pick_id(enter.parts.print))?.ok, true);
+  assert.equal(enter.parts.print.clicks, 1, "Enter on a match did not pick it");
+
+  const no_enter = await text_mode_run();
+  no_enter.type("/", "p", "r");
+  assert.equal((await no_enter.pick_id(no_enter.parts.print))?.error, "The keys typed do not name this hint", "a pick of one of two matches ran with no Enter");
+  assert.equal(no_enter.parts.print.clicks, 0);
+
+  const unique = await text_mode_run();
+  unique.type("/", "p", "r", "i", "n");
+  assert.equal((await unique.pick_id(unique.parts.print))?.ok, true);
+
+  const other = await text_mode_run();
+  other.type("/", "p", "r", "i", "n");
+  assert.equal((await other.pick_id(other.parts.dark))?.error, "The keys typed do not name this hint", "a target the typed text does not match was clicked");
+  assert.equal(other.parts.dark.clicks, 0);
+
+  const wrong_enter = await text_mode_run();
+  wrong_enter.type("/", "p", "r", "Enter");
+  assert.equal((await wrong_enter.pick_id(wrong_enter.parts.learn))?.error, "The keys typed do not name this hint");
+
+  const back = await text_mode_run();
+  back.type("/", "Backspace");
+  const label = back.labels.get(back.id_of(5, back.parts.print)!)!;
+  back.type(label);
+  assert.equal((await back.pick_id(back.parts.print))?.ok, true, "Backspace on empty text did not go back to labels");
+
+  const no_table = await text_mode_run({});
+  no_table.type("/", "p", "r", "i", "n");
+  assert.equal((await no_table.pick_id(no_table.parts.print))?.error, "The keys typed do not name this hint", "an older extension's label pick after / was taken as text");
+});
+
+test("an Enter pick in text mode runs only on the match drawn active when Enter came, even after a later draw moves it", async () => {
+  // `/` and Enter on empty text, with Print drawn active at Enter and Privacy after it. A pick ends the session, so each pick gets its own.
+  const after_enter = async () => {
+    const run = await text_mode_run();
+    run.type("/");
+    await run.draw_text(2, [run.parts.print, run.parts.privacy], { query: "", active: run.id_of(5, run.parts.print)! });
+    run.type("Enter");
+    await run.draw_text(3, [run.parts.print, run.parts.privacy], { query: "", active: run.id_of(5, run.parts.privacy)! });
+    return run;
+  };
+  for (const name of ["privacy", "dark"] as const) {
+    const run = await after_enter();
+    assert.equal((await run.pick_id(run.parts[name]))?.error, "The keys typed do not name this hint", `${name}, a match the user did not see active, was picked`);
+    assert.equal(run.parts[name].clicks, 0);
+  }
+  const run = await after_enter();
+  assert.equal((await run.pick_id(run.parts.print))?.ok, true);
+  assert.equal(run.parts.print.clicks, 1, "the match drawn active was refused");
+});
+
+test("a text mode pick of a control that grants still waits for the user's Enter", async () => {
+  const permission = el("moz-toggle", 20, 20, { text: "History" });
+  permission.setAttribute("permission-key", "history");
+  const other = el("moz-toggle", 200, 20, { text: "Other" });
+  const run = start_on("about:addons", (root) => root.append(permission, other), {}, PICKER_STATE);
+  await labelled_session(run, 5);
+  for (const key of ["/", "h", "i"]) run.chrome.press(key);
+  assert.equal((await run.pick(5, run.id_of(5, permission)!))?.ok, true);
+  assert.equal(permission.clicks, 0, "a unique text match granted with no Enter");
+  assert.ok(run.marked());
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(permission.clicks, 1);
+});
+
+test("letters right after a character's pick are dropped for a moment, and none after an Enter pick", async () => {
+  const run = await text_mode_run();
+  run.type("/");
+  await run.draw_text(2, [run.parts.print], { query: "" });
+  run.type("p", "r", "i", "n");
+  await run.pick_id(run.parts.print);
+  assert.ok(run.chrome.press("t").prevented, "the rest of the word went to the page");
+  assert.equal(run.chrome.press("t", { ctrlKey: true }).prevented, false, "a chord was dropped");
+  run.chrome.clock.now += GRACE_MS + 1;
+  assert.equal(run.chrome.press("j").prevented, false, "the grace outlived its time");
+
+  const enter = await text_mode_run();
+  enter.type("/");
+  await enter.draw_text(2, [enter.parts.print], { query: "", active: enter.id_of(5, enter.parts.print)! });
+  enter.type("p", "r", "Enter");
+  await enter.pick_id(enter.parts.print);
+  assert.equal(enter.chrome.press("j").prevented, false, "an Enter pick dropped the next key");
+});
+
+test("a text mode draw shows the typed text, swaps the active label's colors and shows the key line, all inline and as text", async () => {
+  const run = await text_mode_run();
+  const print = run.id_of(5, run.parts.print)!;
+  await run.draw_text(2, [run.parts.print, run.parts.privacy], { query: "<b>pr", active: print, key_line: 1 });
+  const nodes = run.layer_box().children;
+  const query = nodes.find((node) => node.className === "desertfox-hint-text")!;
+  assert.equal(query.textContent, "text: <b>pr");
+  assert.equal(query.children.length, 0, "the typed text became markup");
+  assert.equal(nodes.find((node) => node.className === "desertfox-hint-keys")!.textContent, "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels");
+  const labels = nodes.filter((node) => node.className === "desertfox-hint");
+  assert.match(String(labels[0]!.style.cssText), /background: #0c0e13; color: #7fa3c9;$/);
+  assert.doesNotMatch(String(labels[1]!.style.cssText), /background: #0c0e13/);
+  for (const node of nodes) assert.equal(String(node.style.cssText).replaceAll("var(--desertfox-statusbar-height", "").includes("var("), false, "a page's text mode reads a theme variable");
+  await run.draw_text(3, [run.parts.print, run.parts.privacy], { key_line: 1 });
+  assert.equal(run.layer_box().children.find((node) => node.className === "desertfox-hint-keys")!.textContent, "/: type text \u00b7 Tab: turn labels");
+  assert.equal(run.layer_box().children.some((node) => node.className === "desertfox-hint-text"), false);
+  for (const [fields, why] of [[{ query: "a\u202eb" }, "a format character"], [{ query: "q".repeat(65) }, "a long query"], [{ active: 999999 }, "an active id of no target"], [{ key_line: 2 }, "a key line value"]] as const) {
+    await run.draw_text(4, [run.parts.print], fields);
+    assert.equal(run.layer_box().children.filter((node) => node.className === "desertfox-hint").length, 2, `a draw with ${why} showed`);
+  }
+});
+
+test("Tab in label mode turns overlapping labels here, Shift-Tab back, and in text mode Tab only goes to the extension", async () => {
+  const run = await text_mode_run();
+  const labels = () => run.layer_box().children.filter((node) => node.className === "desertfox-hint");
+  const [first, second, third] = labels();
+  for (const node of [first!, second!]) node.box = box(10, 10, 20, 14);
+  third!.box = box(300, 10, 20, 14);
+  run.chrome.press("Tab");
+  assert.deepEqual(labels().slice(0, 3), [second, first, third]);
+  run.chrome.press("Tab", { shiftKey: true });
+  assert.deepEqual(labels().slice(0, 3), [first, second, third]);
+  assert.equal(run.pushes("chrome_hints.key").length, 2, "Tab did not also go to the extension");
+  run.type("/");
+  await run.draw_text(2, [run.parts.dark, run.parts.privacy], { query: "" });
+  const order = labels();
+  for (const node of order) node.box = box(10, 10, 20, 14);
+  run.chrome.press("Tab");
+  assert.deepEqual(labels(), order, "Tab in text mode turned labels");
+});
+
+test("a key the hint keymap binds to mode.escape ends the session, one bound to help.whichkey is taken, an unbound chord ends it and goes on, and plain Escape always ends", async () => {
+  const state = { hint_mode_keys: [{ key: "<C-c>", op: "escape" }, { key: "<F1>", op: "whichkey" }] };
+  const remapped = await text_mode_run(state);
+  const f1 = remapped.chrome.press("F1");
+  assert.ok(f1.prevented && f1.stopped, "the which-key key went on");
+  assert.equal(remapped.page_layers().length, 1, "the which-key key ended the session");
+  assert.deepEqual(remapped.pushes("chrome_hints.key"), [], "the which-key key went to the extension as a hint key");
+  const escape = remapped.chrome.press("c", { ctrlKey: true });
+  assert.ok(escape.prevented, "the remapped Escape went on");
+  assert.equal(remapped.page_layers().length, 0);
+  assert.deepEqual(remapped.pushes("chrome_hints.end"), [{ session: 5 }]);
+  assert.equal(remapped.held(), undefined);
+
+  const chord = await text_mode_run(state);
+  assert.equal(chord.chrome.press("x", { ctrlKey: true }).prevented, false, "an unbound chord was taken");
+  assert.equal(chord.page_layers().length, 0);
+
+  const plain_escape = await text_mode_run({ hint_mode_keys: [] });
+  assert.ok(plain_escape.chrome.press("Escape").prevented);
+  assert.equal(plain_escape.page_layers().length, 0, "plain Escape left the session with no Escape row");
 });
 
 // A row of Firefox View: its link and its buttons sit in the open shadow root of the row, and a moz-button carries its class on the host.

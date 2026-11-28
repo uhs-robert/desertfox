@@ -112,11 +112,11 @@ function chrome_window(firefox: ReturnType<typeof create_firefox>, { buttons = 3
   return { session_listeners, id, win, nav, tab_list, vertical_tabs, tabs_bar, rows, panel, downloads_panel, view, press, layers, labels, fire_timers, timers, window_root, document_element, focus, finish_load };
 }
 
-function started({ pref = true as boolean | null, private_access = false, buttons = 3, private_window = false } = {}) {
+function started({ pref = true as boolean | null, private_access = false, buttons = 3, private_window = false, more_state = {} as Record<string, unknown> } = {}) {
   const firefox = create_firefox({ pref, extra_files: { [FILE]: source_of(FILE) } });
   const extension = firefox.start_extension({ private_access });
   Object.assign(extension, { baseURI: { resolve: (path: string) => `moz-extension://uuid/${path}` } });
-  firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {} });
+  firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, ...more_state });
   const chrome = chrome_window(firefox, { buttons, private_window });
   const watchers = new Set<{ observe(subject: unknown, topic: string): void }>();
   Object.assign(firefox.Services, {
@@ -250,11 +250,11 @@ test("keys before the first draw wait, then go out in order; Escape ends the ses
   assert.ok(early.prevented && early.stopped, "a key of the session reached the page");
   assert.deepEqual(pushes("chrome_hints.key"), []);
   await draw(1, 1, target_ids().map((id, index) => [id, "asdfg"[index]!]));
-  assert.deepEqual(pushes("chrome_hints.key"), [{ session: 1, seq: 1, key: "s" }]);
+  assert.deepEqual(pushes("chrome_hints.key"), [{ session: 1, seq: 1, key: "s", token: "s" }]);
   chrome.press("Backspace");
   assert.ok(!chrome.press("ArrowDown").prevented, "an arrow was taken from the page");
   chrome.press("Shift");
-  assert.deepEqual(pushes("chrome_hints.key").map((args) => args.key), ["s", "Backspace"]);
+  assert.deepEqual(pushes("chrome_hints.key").map((args) => [args.key, args.token]), [["s", "s"], ["Backspace", "<Backspace>"]]);
   const escape = chrome.press("Escape");
   assert.ok(escape.prevented, "Escape reached the page");
   assert.deepEqual(pushes("chrome_hints.end"), [{ session: 1 }]);
@@ -574,6 +574,28 @@ test("in a window opened after startup the popup walk, whose watcher Firefox cal
   assert.deepEqual(keys.map((message) => message.args!.key), ["j"]);
 });
 
+test("with hint mode keys a toolbar session sends its buttons' names as texts, in parts that stay within the cap, and draws the active label in the theme's swapped colors", async () => {
+  const { chrome, collect, pushes, target_ids, send, from_module } = started({ buttons: 400, more_state: { hint_mode_keys: [] } });
+  chrome.nav.query.toolbarbutton!.forEach((node, index) => node.setAttribute("label", `Button ${index} with a name long enough to fill the parts`));
+  chrome.nav.query.toolbarbutton![0]!.setAttribute("label", "");
+  chrome.nav.query.toolbarbutton![0]!.setAttribute("tooltiptext", "Back");
+  await collect(1);
+  const parts = pushes("chrome_hints.texts");
+  assert.equal(parts.length, protocol.MAX_CHROME_HINT_TEXT_PARTS, "texts past the cap went out, or the cap was not reached");
+  for (const message of from_module()) assert.ok(protocol.validate_message(message, protocol.MODULE_TO_EXTENSION_KINDS).ok, `a ${(message as { kind?: string }).kind} message failed the extension's check`);
+  const rows = parts.flatMap((args) => JSON.parse(args.texts as string) as [number, string][]);
+  assert.deepEqual(rows[0], [target_ids()[0], "Back"]);
+  assert.ok(rows.length < 400);
+  const [first, second] = target_ids();
+  send("chrome_hints.draw", { session: 1, gen: 1, part: 0, parts: 1, typed: "", labels: JSON.stringify([[first, "a"], [second, "s"]]), query: "ba", active: first });
+  await settle();
+  const box = chrome.layers()[0]!.shadow!.children.find((child) => child.className === "desertfox-hints")!;
+  const [active, other] = box.children.filter((node) => node.className === "desertfox-hint");
+  assert.match(String(active!.style.cssText), /background: var\(--desertfox-bg-core, #0c0e13\); color: var\(--desertfox-primary, #7fa3c9\);$/);
+  assert.doesNotMatch(String(other!.style.cssText), /background: var\(--desertfox-bg-core/);
+  assert.equal(box.children.find((node) => node.className === "desertfox-hint-text")?.textContent, "text: ba");
+});
+
 // ---- Notification bars.
 
 // A browser window with the page focused and one notification bar under the toolbar: its buttons and a link in the light DOM, its close button in the shadow root, as Firefox builds one.
@@ -613,8 +635,15 @@ const at = (node: Node) => `${Math.round(node.box.left)},${Math.round(node.box.t
 
 async function label_all(run: ReturnType<typeof window_with_bar>["run"]) {
   const rows = run.target_rows();
-  await run.draw(1, rows.map(([id], index) => [id!, `a${String.fromCharCode(97 + index)}`]));
-  return (node: Node) => run.pick(1, rows.find(([, left, top]) => `${left},${top}` === at(node))![0]!);
+  const label_of = (index: number) => `a${String.fromCharCode(97 + index)}`;
+  await run.draw(1, rows.map(([id], index) => [id!, label_of(index)]));
+  // A pick on a grant surface must name the label the user's own keys spelled, typed after the labels showed a while.
+  return (node: Node) => {
+    const index = rows.findIndex(([, left, top]) => `${left},${top}` === at(node));
+    run.chrome.clock.now += 300;
+    for (const key of label_of(index)) run.chrome.press(key);
+    return run.pick(1, rows[index]![0]!);
+  };
 }
 
 test("the popup-blocked bar's Options button waits for Enter like any bar button, and its close button and link click at once", async () => {
@@ -821,6 +850,30 @@ test("a toggle that flips between its mark and Enter ends the wait", async () =>
   chrome.clock.now += 500;
   chrome.press("Enter");
   assert.equal(chrome.nodes[0]!.clicks, 0, "an Enter ran a toggle that had changed state");
+});
+
+test("a toggle that flips under its mark drops the mark at once, with no Enter", async () => {
+  const { run, chrome } = window_with_panel("trustpanel-popup", [{ name: "moz-toggle", id: "trustpanel-toggle" }]);
+  await bar_collect(run);
+  const pick = await label_all(run);
+  await pick(chrome.nodes[0]!);
+  assert.equal(run.held(), "chrome_hints", "the pick did not mark the toggle");
+  chrome.mutate(chrome.nodes[0]!, "pressed", "");
+  assert.equal(run.held(), undefined, "a flipped toggle kept its mark and the window's keys");
+});
+
+test("a pick in a grant panel must name the label the user typed, so an extension cannot pick another control", async () => {
+  const { run, chrome } = window_with_panel("trustpanel-popup", [{ name: "moz-toggle", id: "trustpanel-toggle" }, { name: "toolbarbutton", id: "trustpanel-popup-connection" }]);
+  await bar_collect(run);
+  const rows = run.target_rows();
+  await run.draw(1, rows.map(([id], index) => [id!, `a${String.fromCharCode(97 + index)}`]));
+  const index_of = (node: Node) => rows.findIndex(([, left, top]) => `${left},${top}` === at(node));
+  chrome.clock.now += 300;
+  for (const key of `a${String.fromCharCode(97 + index_of(chrome.nodes[1]!))}`) chrome.press(key);
+  const reply = await run.pick(1, rows[index_of(chrome.nodes[0]!)]![0]!);
+  assert.equal(reply?.error, "The keys typed do not name this hint");
+  assert.equal(run.held(), undefined, "a refused pick marked the toggle");
+  assert.equal(chrome.nodes[0]!.clicks, 0);
 });
 
 test("the shared widget panel is labelled only while the all-tabs view shows", async () => {

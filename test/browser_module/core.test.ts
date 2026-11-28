@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { ABOUT_PATTERN } from "../../src/shared/match_pattern.ts";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, MODULE_COMMAND_ARGS } from "../../src/shared/browser_module_protocol.ts";
 import {
@@ -11,7 +12,7 @@ import {
 } from "../../src/shared/config/storage_keys.ts";
 import { event_to_token } from "../../src/shared/keys/token.ts";
 import { MODULE_FIREFOX_PAGES } from "../../src/shared/firefox_pages.ts";
-import { COMMANDS_FILE, CORE_FILE, create_firefox, DEVTOOLS_FILE, FEATURE_FILE, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
+import { COMMANDS_FILE, CORE_FILE, create_firefox, DEVTOOLS_FILE, FEATURE_FILE, IME_ENABLED, key_event, PAGE_KEYS_FILE, source_of } from "./fake_firefox.ts";
 
 const DEFAULT_KEYS = [
   { key: "J", id: "tab.next", args: {} },
@@ -50,7 +51,7 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.equal(constant_in(source, "FROM_EXTENSION_STORAGE_KEY"), JSON.stringify(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY));
   assert.equal(constant_in(source, "FROM_MODULE_STORAGE_KEY"), JSON.stringify(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY));
   assert.equal(constant_in(source, "PROTOCOL_VERSION"), String(BROWSER_MODULE_PROTOCOL_VERSION));
-  for (const name of ["MAX_KEY_ROWS", "MAX_STATE_TABS", "MAX_MESSAGES", "MAX_MESSAGE_LIST_BYTES", "MAX_ERROR_CHARS", "DEFAULT_MAX_AGE_MS", "MAX_KIND_BYTES", "MESSAGE_ENVELOPE_BYTES", "MAX_RESIZE_STEPS", "MAX_SIDEBAR_KEY_TOKENS", "MAX_DEVTOOLS_KEY_ROWS", "MAX_DEVTOOLS_VISUAL_ROWS", "MAX_INSERT_KEY_ROWS"] as const) assert.equal(constant_in(source, name), String(protocol[name]), name);
+  for (const name of ["MAX_KEY_ROWS", "MAX_STATE_TABS", "MAX_ADDRESS_TREES", "MAX_ADDRESS_TREE_SITES", "MAX_MESSAGES", "MAX_MESSAGE_LIST_BYTES", "MAX_ERROR_CHARS", "DEFAULT_MAX_AGE_MS", "MAX_KIND_BYTES", "MESSAGE_ENVELOPE_BYTES", "MAX_RESIZE_STEPS", "MAX_SIDEBAR_KEY_TOKENS", "MAX_DEVTOOLS_KEY_ROWS", "MAX_DEVTOOLS_VISUAL_ROWS", "MAX_NORMAL_ONCE_KEYS", "MAX_FOCUS_KEYS", "MAX_SEQUENCE_KEYS", "MAX_INSERT_KEY_ROWS"] as const) assert.equal(constant_in(source, name), String(protocol[name]), name);
   assert.match(source, new RegExp(`\\{1,${protocol.MAX_MESSAGE_ID_CHARS}\\}`), "the message id pattern takes MAX_MESSAGE_ID_CHARS");
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_REGIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_REGIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_ACTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_ACTIONS);
@@ -59,16 +60,18 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.deepEqual(plain(vm.runInNewContext(/const PAGE_HINT_ACTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PAGE_HINT_ACTIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const MODULE_FIREFOX_PAGES = (\[[^\]]*\]);/.exec(source)![1]!)), MODULE_FIREFOX_PAGES);
   assert.deepEqual(plain(vm.runInNewContext(/const FIREFOX_PAGE_WHERE = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.FIREFOX_PAGE_WHERE);
+  assert.deepEqual(plain(vm.runInNewContext(/const VISUAL_REPORT_MODES = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.VISUAL_REPORT_MODES);
+  assert.deepEqual(plain(vm.runInNewContext(/const TAB_RANGE_KEY_KINDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.TAB_RANGE_KEY_KINDS);
   assert.deepEqual(table_in(source, "EXTENSION_TO_MODULE_KINDS"), protocol.EXTENSION_TO_MODULE_KINDS);
   assert.deepEqual(table_in(source, "MODULE_TO_EXTENSION_KINDS"), protocol.MODULE_TO_EXTENSION_KINDS);
 });
 
 test("the feature files define every command of the protocol with the protocol's arg shapes", () => {
-  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE) } });
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [PAGE_KEYS_FILE]: source_of(PAGE_KEYS_FILE), "desertfox-visual.js": source_of("desertfox-visual.js") } });
   firefox.make_window().load();
   const core = firefox.Services.desertfox_browser_module as { status(): { commands: string[] } };
   assert.deepEqual(plain(core.status().commands).sort(), Object.keys(MODULE_COMMAND_ARGS).sort());
-  const source = source_of(FEATURE_FILE) + source_of(COMMANDS_FILE);
+  const source = source_of(FEATURE_FILE) + source_of(COMMANDS_FILE) + source_of("desertfox-visual.js") + source_of(PAGE_KEYS_FILE);
   for (const [id, args] of Object.entries(MODULE_COMMAND_ARGS)) {
     for (const name of Object.keys(args)) assert.match(source, new RegExp(`"${id.replace(".", "\\.")}", \\{[^}]*\\b${name}:`), `${id} ${name}`);
   }
@@ -280,11 +283,11 @@ test("with the pref off the module loads no frame script and says no hello, and 
   assert.equal(firefox.hello(), undefined);
   firefox.set_pref(true);
   assert.equal(firefox.frame_scripts.length, 2);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c" });
   firefox.set_pref(false);
   assert.equal(firefox.hello(), undefined, "the pref turned off takes the hello back");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true }, "the pref turned on again says the hello again");
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c" }, "the pref turned on again says the hello again");
   assert.equal(firefox.frame_scripts.length, 2);
 });
 
@@ -669,7 +672,7 @@ test("a DesertFox reload while the pref is off gets no hello, and the pref turne
   firefox.start_extension();
   assert.equal(firefox.hello(), undefined, "the module said its hello with the pref off");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c" });
 });
 
 test("a handler's error text loses control and bidi characters", async () => {
@@ -740,6 +743,12 @@ test("hold_keys refuses a window another owner holds, and the owner's own second
   core.release_keys(window.win, "first");
   assert.equal(core.hold_keys(window.win, "second"), true);
   assert.equal(core.keys_held_by(window.win), "second");
+});
+
+test("the module's about: site check is the pattern of src/shared/match_pattern.ts", () => {
+  const source = source_of(CORE_FILE);
+  const copy = /const ABOUT_SITE = \/(.*)\/;/.exec(source)?.[1];
+  assert.equal(copy, ABOUT_PATTERN.source);
 });
 
 // ---- The field guard: in_field is the one predicate, and a taker's field_key decides what a field takes.
@@ -847,9 +856,9 @@ test("the insert table reaches the taker as a Map of key to command: unknown com
     const seen = (firefox.Services as { zz_insert: unknown }).zz_insert;
     return seen === undefined ? undefined : plain(seen);
   };
-  const good = with_taker(true, state({ insert_keys: [{ key: "<Escape>", id: "mode.escape" }, { key: "<C-r>", id: "register.paste" }, { key: "<A-?>", id: "help.whichkey" }] }));
+  const good = with_taker(true, state({ insert_keys: [{ key: "<Escape>", id: "mode.escape" }, { key: "<C-r>", id: "register.paste" }, { key: "<A-?>", id: "help.whichkey" }, { key: "<C-q>", id: "future.command" }] }));
   good.press("x");
-  assert.deepEqual(insert(good.firefox), [["<Escape>", "mode.escape"], ["<A-?>", "help.whichkey"]]);
+  assert.deepEqual(insert(good.firefox), [["<Escape>", "mode.escape"], ["<C-r>", "register.paste"], ["<A-?>", "help.whichkey"]]);
   for (const bad of [[{ key: "a", id: "mode.escape" }, { key: "a", id: "page.send_key" }], [{ key: "a b", id: "mode.escape" }], [{ id: "mode.escape" }], "junk", Array.from({ length: 9 }, (_, index) => ({ key: `<F${index + 1}>`, id: "mode.escape" }))]) {
     const world = with_taker(true, state({ insert_keys: bad }));
     world.press("x");

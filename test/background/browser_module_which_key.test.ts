@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
-import { create_browser_module, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
+import { create_browser_module, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
-import { locked_page_command_ids, native_allowed_by, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
+import { locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
@@ -24,7 +24,9 @@ const LOCKED = locked_page_command_ids(registry.list());
 const compiled = (config = empty_config()): CompiledKeymap => compile_config({ config, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
 const DEFAULT_KEYMAP_COMPILED = compiled();
 const DEFAULT_TREE = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check);
-const table_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = DEFAULT_TREE) => which_key_table_of_keymap(keymap, tree, find_command);
+// The tree the panels show: the keys the module runs, and the hint keys it starts.
+const SHOWN_TREE = tree_with_hint_keys(DEFAULT_TREE, DEFAULT_KEYMAP_COMPILED, true);
+const table_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = DEFAULT_TREE) => which_key_table_of_keymap(keymap, tree, find_command, true);
 
 // Every branch path of the scope tree, the root left out.
 function branch_paths(tree: ScopeTree, path: string[] = []): string[] {
@@ -34,7 +36,7 @@ function branch_paths(tree: ScopeTree, path: string[] = []): string[] {
 test("the default table has a panel for every branch of the locked-page tree and passes its own validator", () => {
   const table = table_of()!;
   assert.ok(table);
-  assert.deepEqual(Object.keys(table.panels).sort(), branch_paths(DEFAULT_TREE).filter((path) => !path.split(" ").includes("")).sort());
+  assert.deepEqual(Object.keys(table.panels).sort(), branch_paths(SHOWN_TREE).filter((path) => !path.split(" ").includes("")).sort());
   assert.deepEqual(which_key_table_of(table), table);
   assert.equal(table.delay_ms, DEFAULT_KEYMAP_COMPILED.which_key_delay_ms);
   assert.equal(table.border, "square");
@@ -44,23 +46,38 @@ test("the table's root panel lists the first keys of the scope tree, as the page
   const table = table_of()!;
   const page = panel_after_prefix(DEFAULT_KEYMAP_COMPILED.modes.normal, [], find_command);
   assert.deepEqual(table.root!.title, ["keys"]);
-  assert.deepEqual(table.root!.rows.map((row) => row.keys).sort(), Object.keys(DEFAULT_TREE.children).filter((token) => token !== "").sort());
+  assert.deepEqual(table.root!.rows.map((row) => row.keys).sort(), Object.keys(SHOWN_TREE.children).filter((token) => token !== "").sort());
   const page_labels = new Map(page.rows.map((row) => [row.keys, row.command]));
   for (const row of table.root!.rows) assert.equal(row.command, page_labels.get(row.keys), row.keys);
   assert.deepEqual(which_key_table_of(table), table);
 });
 
-test("each row is a key of the scope tree under its path, so no hint, caret or other key a locked page cannot run is listed", () => {
+test("each row is a key the module runs or a hint key it starts under its path, so no caret or other key a locked page cannot run is listed", () => {
   const table = table_of()!;
   for (const [path, panel] of Object.entries(table.panels)) {
-    let node: ScopeTree = DEFAULT_TREE;
+    let node: ScopeTree = SHOWN_TREE;
     for (const token of path.split(" ")) node = node.children[token] as ScopeTree;
     const tokens = Object.keys(node.children).map((token) => (token === "" ? "<key>" : token));
     for (const row of panel.rows) assert.ok(tokens.includes(row.keys), `${path} ${row.keys}`);
     assert.equal(panel.rows.length, Object.keys(node.children).length, path);
   }
-  const hint_commands = new Set(registry.list().filter((command) => command.id.startsWith("hint.run") || command.id.startsWith("caret.")).map((command) => command.label));
-  for (const panel of Object.values(table.panels)) for (const row of panel.rows) assert.ok(!hint_commands.has(row.command), row.command);
+  const caret_commands = new Set(registry.list().filter((command) => command.id.startsWith("caret.")).map((command) => command.label));
+  for (const panel of Object.values(table.panels)) for (const row of panel.rows) assert.ok(!caret_commands.has(row.command), row.command);
+});
+
+test("the hint groups are in the table, and only hint keys a page session runs are listed", () => {
+  const table = table_of()!;
+  const rows = (path: string) => table.panels[path]!.rows.map((row) => row.keys);
+  assert.ok(Object.keys(table.panels).includes(";"), "the ; group has a panel");
+  for (const key of ["l", "I", "y", "B", "n", "r"]) assert.ok(rows(";").includes(key), key);
+  assert.ok(rows("; y").includes("I") && rows("; y").includes("l"));
+  assert.ok(!rows(";").includes("x"), "the delete group is no hint a page session runs");
+  assert.ok(table.root!.rows.some((row) => row.keys === ";") && table.root!.rows.some((row) => row.keys === "w"));
+  for (const typed of DEFAULT_TREE.hint_keys!) {
+    const tokens = typed.split(" ");
+    const panel = tokens.length === 1 ? table.root! : table.panels[tokens.slice(0, -1).join(" ")];
+    assert.equal(panel?.rows.some((row) => row.keys === tokens.at(-1)) ?? false, page_hint_action_of(DEFAULT_KEYMAP_COMPILED, typed, true).ok, typed);
+  }
 });
 
 test("a panel shows the page panel's rows for the same keys: the label, the group names and the order, with no description", () => {
@@ -79,8 +96,8 @@ test("a panel shows the page panel's rows for the same keys: the label, the grou
 
 test("the default table stays small beside its cap", () => {
   const bytes = new TextEncoder().encode(JSON.stringify(table_of())).length;
-  assert.ok(bytes < 12 * 1024, `${bytes} bytes`);
-  assert.ok(bytes < MAX_WHICH_KEY_BYTES / 4);
+  assert.ok(bytes < 16 * 1024, `${bytes} bytes`);
+  assert.ok(bytes < MAX_WHICH_KEY_BYTES / 3);
 });
 
 test("which-key off sends only the root list, and the skip list and the border follow the settings", () => {
@@ -115,7 +132,7 @@ test("a table over a limit is left out with one warning", (t) => {
 });
 
 // The state the background writes, with the default keymap and the locked-page commands.
-function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms, on = true, disabled = false, with_lookup = true, hello = { v: 1, module_version: "1", which_key_root: true } as Record<string, unknown> | null } = {}) {
+function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms, on = true, disabled = false, with_lookup = true, hello = { v: 1, module_version: "1", which_key_root: true, f: "v" } as Record<string, unknown> | null } = {}) {
   const data = new Map<string, unknown>();
   const timers: (() => void)[] = [];
   if (hello) data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
@@ -150,7 +167,7 @@ test("the state carries the table beside the tree, and a keymap change rewrites 
   const { module, config, state } = setup();
   await module.sync();
   // No hello yet, so the mode keys are not in the tree and not in the table.
-  assert.deepEqual(state()?.which_key, table_of(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined))));
+  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined)), find_command));
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();
   assert.equal((state()?.which_key as WhichKeyTable).border, "round");
@@ -208,5 +225,77 @@ test("a hello that gains the flag rewrites the state with the leaf, and one that
     module.read_hello();
     for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
     assert.deepEqual(root_leaf_keys(state()), leaf_keys);
+  }
+});
+
+// The mode leaves for caret and visual mode, `v`, `V` and `gV`, in the tree the state carries.
+const MODE_LEAF_KEYS = [["v"], ["V"], ["g", "V"]];
+const leaf_at = (tree: ScopeTree | undefined, keys: string[]) => {
+  let node: unknown = tree;
+  for (const key of keys) node = (node as ScopeTree | undefined)?.children?.[key];
+  return node;
+};
+async function mode_leaves_for(hello: Record<string, unknown> | null) {
+  const world = setup({ hello });
+  await world.module.sync();
+  return MODE_LEAF_KEYS.map((keys) => leaf_at(world.state()?.tree, keys));
+}
+
+test("the f code v turns the caret and visual leaves on", async () => {
+  const leaves = await mode_leaves_for({ v: 1, module_version: "1", f: "v" });
+  assert.deepEqual(leaves.map((node) => (node as { native: string }).native), ["mode.caret", "mode.visual", "mode.caret"]);
+  const beside = await mode_leaves_for({ v: 1, module_version: "1", f: "hk v" });
+  assert.ok(beside.every((node) => node !== undefined), "v beside another code");
+});
+
+test("a hello without the v code keeps the mode leaves off, and hv or vx does not count as v", async () => {
+  for (const hello of [{ v: 1, module_version: "1", f: "hk" }, { v: 1, module_version: "1", f: "hv" }, { v: 1, module_version: "1", f: "vx" }, { v: 1, module_version: "1", f: "hv vx" }, { v: 1, module_version: "1" }]) {
+    assert.ok((await mode_leaves_for(hello)).every((node) => node === undefined), JSON.stringify(hello));
+  }
+});
+
+test("an older module with no f, and a state with no hello yet, get no mode leaves", async () => {
+  assert.ok((await mode_leaves_for({ v: 1, module_version: "0.9", bar: true, which_key_root: true })).every((node) => node === undefined));
+  assert.ok((await mode_leaves_for(null)).every((node) => node === undefined));
+});
+
+test("a module with mode_keys but no v code gets the insert leaves and no caret or visual leaves", async () => {
+  const world = setup({ hello: { v: 1, module_version: "1", mode_keys: true } });
+  await world.module.sync();
+  assert.ok(MODE_LEAF_KEYS.every((keys) => leaf_at(world.state()?.tree, keys) === undefined));
+  assert.deepEqual(leaf_at(world.state()?.tree, ["i"]), { native: "mode.insert", args: {} });
+});
+
+test("an about: page's tree has no caret or visual leaf for a hello without the v code, and has them with it", async () => {
+  const keymap = compile_config({ config: { ...empty_config(), settings: { site_rules: [{ site: "about:config", bind: { Q: { id: "page.reload" } } }] } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+  for (const [f, expected] of [[undefined, false], ["v", true]] as const) {
+    const { module, state, config } = setup({ hello: { v: 1, module_version: "1", mode_keys: true, ...(f && { f }) } });
+    config.keymap = keymap;
+    await module.sync();
+    assert.ok(state()?.address_trees?.[0]?.tree.children["Q"], "the about: tree is there");
+    assert.deepEqual(MODE_LEAF_KEYS.map((keys) => leaf_at(state()?.address_trees?.[0]?.tree, keys) !== undefined), MODE_LEAF_KEYS.map(() => expected));
+  }
+});
+
+test("a module without the hb feature gets panels with no link-only hint keys, and one with it gets them", () => {
+  const without = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command)!;
+  const keys = (table: WhichKeyTable, path: string) => table.panels[path]?.rows.map((row) => row.keys) ?? [];
+  // `f` and `F` run on any module, the rest of the group needs `hb`.
+  assert.ok(without.root!.rows.some((row) => row.keys === "f"));
+  assert.ok(!keys(without, "w").includes("h"), "the w panel lists wh for a module without hb");
+  for (const key of ["l", "I", "n", "r", "Y"]) assert.ok(!keys(without, ";").includes(key), key);
+  assert.ok(keys(table_of()!, ";").includes("l") && keys(table_of()!, "w").includes("h"));
+});
+
+test("the help.whichkey leaf follows the hello flag on an about: page's tree too", async () => {
+  const keymap = compile_config({ config: { ...empty_config(), settings: { site_rules: [{ site: "about:config", bind: { Q: { id: "page.reload" } } }] } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+  const root_leaves = (state: ModuleState | undefined) => Object.entries(state?.address_trees?.[0]?.tree.children ?? {}).filter(([, node]) => typeof node === "object" && "native" in node && node.native === "help.whichkey").map(([token]) => token);
+  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true }, ["<A-?>"]], [{ v: 1, module_version: "1" }, []]] as const) {
+    const { module, state, config } = setup({ hello: { ...hello } });
+    config.keymap = { ...keymap, which_key_delay_ms: 500 };
+    await module.sync();
+    assert.ok(state()?.address_trees?.[0]?.tree.children["Q"], "the about: tree is there");
+    assert.deepEqual(root_leaves(state()), expected);
+    assert.deepEqual(root_leaf_keys(state()), expected);
   }
 });

@@ -3,8 +3,10 @@
 
 import type { CommandDef } from "./command.ts";
 import type { BoundInvocation } from "./invocation.ts";
-import type { NativeLeaf, PageHintAction, ScopeNode, ScopeTree } from "./browser_module_protocol.ts";
-import { check_module_args, is_module_command_id, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS } from "./browser_module_protocol.ts";
+import type { AddressTree, NativeLeaf, PageHintAction, PageHintFilter, ScopeNode, ScopeTree, TabRangeKeyKind } from "./browser_module_protocol.ts";
+import { check_module_args, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
+import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
+import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
 import type { ModuleHello } from "./browser_module_protocol.ts";
 import { create_matcher } from "./keys/matcher.ts";
 import { COMPILED_KEYMAP_VERSION, current_keymap } from "./prefix_tree.ts";
@@ -43,7 +45,9 @@ const runs_without_page = (step: LeafStep, allowed: ReadonlySet<string>): boolea
 export const forwards_leaf = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => !has_guard(leaf) && leaf.steps.length > 0 && leaf.steps.every((step) => step.leave !== true && runs_without_page(step, allowed));
 
 // A key that opens the command line: the bare `:`, or one with text typed in whose first word is a command of the locked-page set (`tM` types `tab.move --offset=`). The background opens the line over the locked page as a panel, else the address bar (`background/cmdline_panel.ts`).
-// Text for any other command is left out, because that command needs a page. That keeps `sh` (the heading list reads the page), `;;` and `A` on the page.
+// Text for any other command is left out, because that command needs a page. That keeps `;;` and `A` on the page.
+// `heading` is the one word that runs in the page yet opens the line here: the module lists the headings (`page_headings.read`) and the background runs the pick through it (`page_heading.go`).
+export const MODULE_LINE_WORDS: readonly string[] = ["heading"];
 export const opens_line_leaf = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => line_text_of(leaf, allowed) !== undefined;
 
 // The text a line key types, or undefined when the leaf opens no line on a locked page.
@@ -52,19 +56,35 @@ export const line_text_of = (leaf: TreeLeaf, allowed: ReadonlySet<string>): stri
   if (has_guard(leaf) || step?.invocation.id !== "cmdline.open" || step.capture !== undefined || step.register !== undefined) return undefined;
   const text = step.invocation.args?.["text"];
   if (text === undefined || text === "") return "";
-  return typeof text === "string" && allowed.has(text.split(" ", 1)[0]!) ? text : undefined;
+  const word = typeof text === "string" ? text.split(" ", 1)[0]! : undefined;
+  return word !== undefined && (allowed.has(word) || MODULE_LINE_WORDS.includes(word)) ? (text as string) : undefined;
 };
 
+// The mode command and the modes the module enters itself, as native commands. Item and insert mode stay out: they need DesertFox's page code.
+export const MODE_COMMAND_ID = "mode.set";
+const MODE_ENTRIES: Readonly<Record<string, Pick<NativeLeaf, "native" | "args">>> = {
+  caret: { native: "mode.caret", args: {} },
+  visual: { native: "mode.visual", args: { line: 0 } },
+  visual_line: { native: "mode.visual", args: { line: 1 } },
+};
 // Whether the module that said this hello runs a native command. A command added after the first module version waits for its hello flag, so an older module never gets a tree with a command it does not define (it refuses the whole tree for one). With no hello yet only the first commands are on.
 export type NativeAllowed = (id: string) => boolean;
 export const native_allowed_by = (hello: Pick<ModuleHello, "mode_keys"> | undefined): NativeAllowed => (id) => hello?.mode_keys === true || !(MODE_KEY_COMMAND_IDS as readonly string[]).includes(id);
 const ALL_NATIVE: NativeAllowed = () => true;
 
 // A leaf of one step that the module runs itself (the protocol's command list), with its args filled and checked by the registry.
+// A `mode.set` leaf for caret, visual or line visual mode becomes the module's own mode command. The caller turns that off by refusing `mode.set` in `check_args`, for a module that does not say the `v` hello feature.
 export function native_leaf(leaf: TreeLeaf, check_args: CheckCommandArgs, allowed: NativeAllowed = ALL_NATIVE): NativeLeaf | undefined {
   if (has_guard(leaf) || leaf.steps.length !== 1) return undefined;
   const { invocation, capture, register, count_rule } = leaf.steps[0]!;
-  if (capture !== undefined || register !== undefined || invocation.prompt !== undefined || !is_module_command_id(invocation.id) || !allowed(invocation.id)) return undefined;
+  if (capture !== undefined || register !== undefined || invocation.prompt !== undefined) return undefined;
+  if (invocation.id === MODE_COMMAND_ID) {
+    const mode = check_args(MODE_COMMAND_ID, invocation.args)?.["mode"];
+    const entry = typeof mode === "string" && Object.hasOwn(MODE_ENTRIES, mode) ? MODE_ENTRIES[mode] : undefined;
+    // Ignore and insert mode are the module's own `mode.set` command, below.
+    if (entry) return { ...entry, args: { ...entry.args }, ...(count_rule !== "ignore" && { count_rule }) };
+  }
+  if (!is_module_command_id(invocation.id) || !allowed(invocation.id)) return undefined;
   const filled = check_args(invocation.id, invocation.args);
   const args = filled && check_module_args(invocation.id, filled);
   if (!args?.ok) return undefined;
@@ -104,13 +124,65 @@ function prune_children(branch: TreeBranch, depth: number, path: readonly string
   }));
 }
 
-// The normal tree with only the leaves a locked page can run. A key that leads only to other leaves is left out, so the page or Firefox keeps it. The bare command line key stays, as a forward leaf. Site rules do not apply: a locked page matches none.
-export function scope_tree_of(keymap: CompiledKeymap | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed = ALL_NATIVE): ScopeTree {
-  // A tree of an older format has another shape, so it gives no keys until the background recompiles.
-  const root = current_keymap(keymap)?.modes.normal;
+// The leaves of one normal tree that a locked page can run. The global tree and the tree of each about: address both go through here, so a rule that maps a leaf for locked pages maps it on every tree. A key that leads only to other leaves is left out, so the page or Firefox keeps it. The bare command line key stays, as a forward leaf.
+function scope_tree_from(root: TreeBranch | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed): ScopeTree {
   const pruning: Pruning = { allowed, check_args, native_allowed, line_keys: [], hint_keys: [] };
   const children = root ? prune_children(root, 1, [], pruning) : {};
-  return { children, ...(pruning.line_keys.length > 0 && { line_keys: pruning.line_keys }), ...(pruning.hint_keys.length > 0 && { hint_keys: pruning.hint_keys }) };
+  return { children, register_keys: true, ...(pruning.line_keys.length > 0 && { line_keys: pruning.line_keys }), ...(pruning.hint_keys.length > 0 && { hint_keys: pruning.hint_keys }) };
+}
+
+// The global tree: the normal tree with no site rule applied. A tree of an older format has another shape, so it gives no keys until the background recompiles.
+export const scope_tree_of = (keymap: CompiledKeymap | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed = ALL_NATIVE): ScopeTree => scope_tree_from(current_keymap(keymap)?.modes.normal, allowed, check_args, native_allowed);
+
+// The normal tree of an about: address under the site rules that match it, or undefined when the rules turn DesertFox off there. Never used for a private tab.
+export function normal_tree_at(keymap: CompiledKeymap | undefined, address: string): TreeBranch | undefined | "off" {
+  const current = current_keymap(keymap);
+  if (!current) return undefined;
+  const page = normal_tree_for(current.modes.normal, unguarded_columns_for(current, address));
+  return page.all_off ? "off" : page.tree;
+}
+
+// The entry the module takes for an address: the longest pattern that covers it, an exact pattern before a prefix pattern of the same length. The module has a copy of this rule (`address_entry` in desertfox-browser.js).
+export function address_entry_of(entries: readonly AddressTree[], address: string): AddressTree | undefined {
+  let best: { entry: AddressTree; length: number; exact: boolean } | undefined;
+  for (const entry of entries) {
+    for (const site of entry.sites) {
+      const about = about_pattern_of(site);
+      if (!about || !matches_about_pattern(site, address)) continue;
+      const [length, exact] = [about.base.length, !about.prefix];
+      if (!best || length > best.length || (length === best.length && exact && !best.exact)) best = { entry, length, exact };
+    }
+  }
+  return best?.entry;
+}
+
+// The keymap a run request is matched against for the page the key came from. `published` is the list of trees last written to the module's state, so the run check and the module cut the caps at the same pages. On an about: address in a normal tab that has a published entry, it holds the normal tree under that address's site rules. Any other page, and a page with no entry, get the keymap as it is, as the module takes the global tree there.
+export function keymap_for_page(keymap: CompiledKeymap | undefined, page: { url: string | undefined; incognito: boolean } | undefined, published: readonly AddressTree[]): CompiledKeymap | undefined {
+  const current = current_keymap(keymap);
+  if (!current || !page?.url?.startsWith("about:") || page.incognito) return keymap;
+  if (!address_entry_of(published, page.url)) return keymap;
+  const root = normal_tree_at(current, page.url);
+  const normal = root === "off" ? { kind: "branch" as const, children: {} } : root;
+  const { normal: _, ...others } = current.modes;
+  return { ...current, modes: { ...others, ...(normal && { normal }) } };
+}
+
+// One tree for each distinct outcome of the about: site rules, with every rule pattern that gives it. An exact pattern is judged at its own address and a prefix pattern at its base plus `?`, an address that no exact rule covers, so the two never share a tree by accident. The module takes the entry `address_entry_of` names. Past MAX_ADDRESS_TREES distinct trees the later patterns keep the global tree, in the module and in the run check alike.
+export function address_trees_of_keymap(keymap: CompiledKeymap | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed = ALL_NATIVE): AddressTree[] {
+  const groups = new Map<string, AddressTree>();
+  for (const site of new Set((current_keymap(keymap)?.site_rules ?? []).map((rule) => rule.site))) {
+    const about = about_pattern_of(site);
+    if (!about) continue;
+    const root = normal_tree_at(keymap, about.prefix ? `${about.base}?` : about.base);
+    const tree = root === "off" ? { children: {} } : scope_tree_from(root, allowed, check_args, native_allowed);
+    if (!validate_scope_tree(tree).ok) continue;
+    const key = JSON.stringify([tree, root === "off"]);
+    const group = groups.get(key);
+    if (group) {
+      if (group.sites.length < MAX_ADDRESS_TREE_SITES) group.sites.push(site);
+    } else if (groups.size < MAX_ADDRESS_TREES) groups.set(key, { sites: [site], tree, ...(root === "off" && { off: true as const }) });
+  }
+  return [...groups.values()];
 }
 
 // The scope tree in the shape `create_matcher` walks, for the module's bundle. A leaf keeps its scope node in `scope`, and a forward leaf has no steps.
@@ -136,7 +208,8 @@ const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
 export type ResolvedRun = { ok: true; leaf: TreeLeaf; count: number | undefined } | { ok: false; problem: string; shown?: true; hint?: true };
 
 // Matches a run request's keys against the full normal tree, never the module's copy, so a stale or forged copy cannot run a key the keymap does not bind there now.
-// The keys must reach a leaf with the last token, with no count, register or hold typed among them, and the leaf must run with no page. A problem marked `shown` is one the user caused and is told about.
+// The keys must reach a leaf with the last token, with no count or hold typed among them, and the leaf must run with no page. A register (`"a`) may start the keys: the matcher checks its name and fills it into the steps that take one.
+// A problem marked `shown` is one the user caused and is told about.
 export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: string, count: number, allowed: ReadonlySet<string>): ResolvedRun {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
@@ -148,7 +221,7 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
   for (const [index, token] of keys.entries()) {
     const result = matcher.feed("normal", token);
     const last = index === keys.length - 1;
-    if (result.kind_ === "pending" && !last && result.count === undefined && result.register_keys_ === undefined && result.held_ === undefined) continue;
+    if (result.kind_ === "pending" && !last && result.count === undefined && result.held_ === undefined) continue;
     if (result.kind_ !== "match" || !last || result.count !== undefined || result.held_ !== undefined || result.keys?.length !== keys.length) return { ok: false, problem: `${label} is not a key DesertFox runs here`, shown: true };
     const leaf = without_list_guard(result.leaf);
     if (!forwards_leaf(leaf, allowed) && !opens_line_leaf(leaf, allowed)) return { ok: false, problem: `${label} needs a page DesertFox runs on`, shown: true, ...(is_hint_leaf(leaf) && { hint: true as const }) };
@@ -158,15 +231,19 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
 }
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.
-// Only a lone `hint.run` step maps: a plain click, a tab or a background tab, or a copy of a link's address. Any other action, filter or arg value needs DesertFox's page code, so it is refused.
-export type PageHintChoice = { ok: true; action: PageHintAction } | { ok: false; problem: string };
+// Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`extended`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
+export type PageHintChoice = { ok: true; action: PageHintAction; filter?: PageHintFilter; rapid?: true } | { ok: false; problem: string };
 const PAGE_HINT_REFUSAL = "This hint does not run on this page";
 const ANY_ELEMENT_FILTERS: readonly unknown[] = [undefined, "all", "clickable"];
 const LINK_FILTERS: readonly unknown[] = [...ANY_ELEMENT_FILTERS, "links"];
-// The registry fills every hint arg, so these are the values that change nothing on such a page. `frames` stays free: the page's own frames get no labels.
-const PLAIN_HINT_ARGS: Record<string, readonly unknown[]> = { text: [undefined, ""], rapid: [undefined, false], register: [undefined, ""] };
+// The registry fills every hint arg, so these are the values that change nothing on such a page. `frames` stays free: the page's own frames get no labels. `rapid` is read apart.
+const PLAIN_HINT_ARGS: Record<string, readonly unknown[]> = { text: [undefined, ""], register: [undefined, ""] };
+// What each action does with an image's address. `here` on images is the click of `;I`, which opens the image in a tab.
+const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", tab: "tab", background: "background", window: "window", copy: "yank" };
+// Only these actions repeat: each pick goes on with no page of its own to change.
+const RAPID_ACTIONS: readonly PageHintAction[] = ["tab", "background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string): PageHintChoice {
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -182,10 +259,62 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   }
   const step = leaf && !has_guard(leaf) && leaf.steps.length === 1 ? leaf.steps[0] : undefined;
   if (!step || step.invocation.id !== "hint.run" || step.capture !== undefined || step.invocation.prompt !== undefined) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const { action = "here", filter, frames: _frames, ...rest } = step.invocation.args ?? {};
+  const { action = "here", filter, frames: _frames, rapid, ...rest } = step.invocation.args ?? {};
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  if (action === "here" && ANY_ELEMENT_FILTERS.includes(filter)) return { ok: true, action: "follow" };
-  if ((action === "tab" || action === "background") && LINK_FILTERS.includes(filter)) return { ok: true, action };
-  if (action === "copy" && LINK_FILTERS.includes(filter)) return { ok: true, action: "yank" };
-  return { ok: false, problem: PAGE_HINT_REFUSAL };
+  if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
+  const choice = extended ? extended_choice(action, filter) : plain_choice(action, filter);
+  if (!choice || (rapid === true && !(extended && RAPID_ACTIONS.includes(choice.action)))) return { ok: false, problem: PAGE_HINT_REFUSAL };
+  return { ok: true, ...choice, ...(rapid === true && { rapid: true as const }) };
+}
+
+type Mapped = { action: PageHintAction; filter?: PageHintFilter };
+
+const plain_choice = (action: unknown, filter: unknown): Mapped | undefined => {
+  if (action === "here" && ANY_ELEMENT_FILTERS.includes(filter)) return { action: "follow" };
+  if ((action === "tab" || action === "background") && LINK_FILTERS.includes(filter)) return { action };
+  if (action === "copy" && LINK_FILTERS.includes(filter)) return { action: "yank" };
+  return undefined;
+};
+
+const extended_choice = (action: unknown, filter: unknown): Mapped | undefined => {
+  if (filter === "images") return typeof action === "string" && Object.hasOwn(IMAGE_ACTIONS, action) ? { action: IMAGE_ACTIONS[action]!, filter: "images" } : undefined;
+  if (action === "here" && filter === "links") return { action: "follow", filter: "links" };
+  if (action === "window" && LINK_FILTERS.includes(filter)) return { action: "window" };
+  // The filter on a copy tells the module that the extension reads the picks (`page_links.read`), so it does not copy by itself as it did for an extension from before.
+  if (action === "copy" && LINK_FILTERS.includes(filter)) return { action: "yank", filter: "links" };
+  return plain_choice(action, filter);
+};
+
+// ---- The tab range in the vertical strip (see docs/design/browser_module.md, "Tab range in the strip").
+
+const RANGE_MOVES: readonly unknown[] = ["down", "up", "first", "last"];
+const START_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "start" } };
+const END_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "end" } };
+const ends_mode = ({ id, args }: BoundInvocation): boolean => id === "mode.escape" || (id === "mode.set" && args?.["mode"] === "normal");
+export const plain_leaf = (node: TreeNode | undefined): node is TreeLeaf =>
+  node?.kind === "leaf" && !has_guard(node) && node.steps.every((step) => step.capture === undefined && step.register === undefined && step.invocation.prompt === undefined);
+
+function leaf_at(node: TreeNode | undefined, keys: readonly string[]): TreeLeaf | undefined {
+  let at = node;
+  for (const key of keys) at = at?.kind === "branch" && Object.hasOwn(at.children, key) ? at.children[key] : undefined;
+  return plain_leaf(at) ? at : undefined;
+}
+
+// The trees a key of the strip's tab range comes from: `sidebar` for the key that starts it, `tab_visual` for a key of the range.
+export type RangeTree = "sidebar" | "tab_visual";
+
+// What a key of the strip's range runs, or undefined for a key it does not run. In the `sidebar` tree only `sidebar.visual` counts: the module has made the focused tab the active one, so the range starts there.
+// In the `tab_visual` tree every step must move the range, act on it (at most once) or leave the mode. The strip has no page mode to leave, so a leave step, and the end of an action, become the range's own end. A refused action stops before the end, so the range stays.
+export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree, keys: readonly string[]): { kind: TabRangeKeyKind; invocations: BoundInvocation[] } | undefined {
+  const leaf = leaf_at((current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.[mode], keys);
+  if (!leaf || keys.length === 0) return undefined;
+  const invocations = leaf.steps.map((step) => step.invocation);
+  if (mode === "sidebar") return invocations.length === 1 && invocations[0]!.id === "sidebar.visual" ? { kind: "move", invocations: [START_RANGE] } : undefined;
+  const moves = invocations.filter(({ id, args }) => id === "tab.visual" && RANGE_MOVES.includes(args?.["action"]));
+  const acts = invocations.filter(({ id }) => id === "tab.act");
+  const mode_leaves = invocations.filter(ends_mode);
+  // The range is checked once, before the first step. A close moves the focus out of the range, so a second action would act on that tab.
+  if (acts.length > 1 || moves.length + acts.length + mode_leaves.length !== invocations.length) return undefined;
+  const kind = acts.length > 0 ? "act" : mode_leaves.length > 0 ? "end" : "move";
+  return { kind, invocations: [...invocations.filter((invocation) => !ends_mode(invocation)), ...(kind === "move" ? [] : [END_RANGE])] };
 }

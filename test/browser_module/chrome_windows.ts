@@ -155,6 +155,7 @@ export function browser_with_dialog(firefox: Firefox, { nested = false, url = PR
   dialog_root.append(field, dialog, ...extra);
   const dialog_doc = chrome_document(dialog_root, dialog_view, url);
   dialog_doc.own();
+  Object.assign(dialog_view, { document: dialog_doc.document });
   if (outer) {
     const prefs_view = { browsingContext: { embedderElement: outer } };
     const prefs_root = new Node("html");

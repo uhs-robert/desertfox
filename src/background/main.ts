@@ -63,14 +63,16 @@ import { ask_item_start, create_tab_item } from "./tab_item.ts";
 import { step_target, tab_steps } from "./tab_steps.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, SLOT_TABLE_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { attach_browser_module, browser_module_call } from "./browser_module_call.ts";
+import { create_register_read, create_run_without_page, read_module_headings } from "./browser_module_page_keys.ts";
+import { NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
 import { chrome_hints } from "../commands/hint_browser.ts";
-import { create_browser_module, read_bar_config, module_setting_on, stored_setting_on } from "./browser_module.ts";
+import { arm_sidebar_once, create_browser_module, read_bar_config, module_setting_on, stored_setting_on } from "./browser_module.ts";
 import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab } from "./browser_deps.ts";
 import { create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
-import { create_module_run } from "./browser_module_run.ts";
+import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
 import { create_cmdline_panel, create_devtools_cmdline_handlers } from "./cmdline_panel.ts";
 import { locked_page_command_ids } from "../shared/browser_module_scope.ts";
 import { list_keys } from "./list_keys.ts";
@@ -154,7 +156,7 @@ const cmdline_panel = create_cmdline_panel({
     return cmdline.open(await cmdline.issue_ticket(tab.tab_id), tab.tab_id, frame_id, tab.window_id, tab, tab.incognito, mode);
   },
 });
-const router_deps = { ...make_router_deps(get_config, repeat_memory, cmdline_panel.open), record_step };
+const router_deps = { ...make_router_deps(get_config, repeat_memory, cmdline_panel.open), record_step, run_without_page: create_run_without_page((kind, args) => browser_module_call.call(kind, args)) };
 const router = create_router(router_deps);
 const watch_tab = (tab_id: number) =>
   watch_page_ready({ get_tab: (id) => ignore_refusal(browser.tabs.get(id)), on_updated: browser.tabs.onUpdated, on_removed: browser.tabs.onRemoved, has_content_script, set_timer: (callback, ms) => setTimeout(callback, ms), clear_timer: (timer) => clearTimeout(timer as number) }, tab_id);
@@ -264,6 +266,7 @@ const complete_items = create_complete_items({
   is_opener: cmdline.is_opener,
   search_engines: async () => (await get_config()).search_engines,
   page_of,
+  locked_headings: (tab_id) => read_module_headings((kind, args) => browser_module_call.call(kind, args), tab_id),
   line_frame_url: async (tab_id) => {
     const frame_id = await cmdline.target_of(tab_id);
     return frame_id === undefined ? undefined : (await refused_as(browser.webNavigation.getFrame({ tabId: tab_id, frameId: frame_id }), null))?.url;
@@ -352,23 +355,31 @@ browser.tabs.onRemoved.addListener((tab_id) => {
 });
 void get_config().then(() => browser_module_rpc.sync()).catch(warn_and_go("browser_module_rpc.sync"));
 const locked_commands = locked_page_command_ids(registry.list());
+const module_check_args = (id: string, args: Record<string, unknown> | undefined) => {
+  const command = registry.get(id);
+  const checked = command && check_args(command, args);
+  return checked?.ok ? checked.args : undefined;
+};
 const browser_module = create_browser_module({
   session: browser.storage.session,
   is_on: () => module_setting_on(browser.storage.local),
   read_bar_config: () => read_bar_config(browser.storage.local),
   read_theme: async () => (await browser.storage.local.get(THEME_STORAGE_KEY))[THEME_STORAGE_KEY],
   on_bar_change: () => void browser.tabs.query({}).then((tabs) => tabs.forEach((tab) => tab.id === undefined || void best_effort(send_to_tab(tab.id, { type: "tree_updated" })))).catch(warn_and_go("browser_module.on_bar_change")),
-  check_args: (id, args) => {
-    const command = registry.get(id);
-    const checked = command && check_args(command, args);
-    return checked?.ok ? checked.args : undefined;
-  },
+  check_args: module_check_args,
   locked_commands,
   find_command: (id) => registry.get(id),
-  handlers: { ...browser_module_rpc.handlers, run: create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands, run: router.run, show_refusal: router_deps.show_refusal, open_line: async (text) => {
+  handlers: { ...browser_module_rpc.handlers, "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), run: create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
     const tab = await router_deps.active_tab();
     if (tab) await router_deps.open_cmdline(tab.tab_id, 0, text);
-  }, active_url: async () => (await router_deps.active_tab())?.url, pages_on: () => pages_setting_on(browser.storage.local) }), ...chrome_hints.handlers, ...create_devtools_cmdline_handlers({ open: (tab_id) => cmdline_panel.open(tab_id, ""), refuse: (tab_id, message) => router_deps.show_refusal(tab_id, { id: "devtools.cmdline", message }) }) },
+  }, active_url: async () => (await router_deps.active_tab())?.url, active_page: async () => { const tab = await router_deps.active_tab(); return tab && { tab_id: tab.tab_id, url: tab.url, incognito: tab.incognito !== false }; }, pages_on: () => pages_setting_on(browser.storage.local) }), ...create_tab_range_run({
+    read_keymap: () => stored_keymap(browser.storage.local),
+    run: router.run,
+    range_anchor: async () => {
+      const window_id = (await router_deps.active_tab())?.window_id;
+      return window_id === undefined ? undefined : tab_visual.range_anchor(window_id);
+    },
+  }), ...chrome_hints.handlers, ...create_devtools_cmdline_handlers({ open: (tab_id) => cmdline_panel.open(tab_id, ""), refuse: (tab_id, message) => router_deps.show_refusal(tab_id, { id: "devtools.cmdline", message }) }) },
   on_reply: (reply) => {
     browser_module_rpc.push_answered(reply);
     browser_module_call.hear(reply);
@@ -434,6 +445,8 @@ browser.commands.onCommand.addListener((slot_name: string) => void (async () => 
   const stored = await browser.storage.local.get(SLOT_TABLE_STORAGE_KEY);
   const invocations: BoundInvocation[] | undefined = (stored[SLOT_TABLE_STORAGE_KEY] as SlotTable | undefined)?.[slot_name];
   if (!invocations) return;
+  // The module takes the prefix with the focus in the sidebar, where the page's own arm would only refuse for want of a page.
+  if (invocations.some((invocation) => invocation.id === NORMAL_ONCE_COMMAND_ID) && (await arm_sidebar_once((kind, args) => browser_module_call.call(kind, args)).catch(warn_and_go("arm_sidebar_once", false)))) return;
   const [active] = await browser.tabs.query({ active: true, currentWindow: true });
   const mode = active?.id === undefined ? "normal" : await tab_modes.recall(active.id);
   if (shortcut_allowed(mode, invocations, (id) => registry.get(id), await read_disabled())) await router.run({ invocations, mode, may_prompt: true });

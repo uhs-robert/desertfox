@@ -114,12 +114,14 @@ function toolbox_in(win: { document: unknown }, docked: boolean) {
   // A twisty inside a line, which is a button of its own: the line's label covers it.
   inspector.add(".devtools-button", { left: 900, top: 5, width: 20, height: 20 });
   markup.add("button, [role=button], [role=tab], [role=treeitem]", { left: 22, top: 12, width: 10, height: 10 }, { parent: lines[0]!, tag: "button" });
-  frame_in(toolbox, { left: 0, top: 30, width: 1000, height: 570 }, "chrome://devtools/content/webconsole/index.html", { visible: false });
+  const console_panel = frame_in(toolbox, { left: 0, top: 30, width: 1000, height: 570 }, "chrome://devtools/content/webconsole/index.html", { visible: false });
+  const network_panel = frame_in(toolbox, { left: 0, top: 30, width: 1000, height: 570 }, "chrome://devtools/content/netmonitor/index.html", { visible: false });
+  const other_panel = frame_in(toolbox, { left: 0, top: 30, width: 1000, height: 570 }, "chrome://devtools/content/accessibility/index.html", { visible: false });
   frame_in(toolbox, { left: 0, top: 30, width: 1000, height: 570 }, null);
-  return { toolbox, tabs, inspector, rules, search, markup, lines };
+  return { toolbox, tabs, inspector, rules, search, markup, lines, console_panel, network_panel, other_panel };
 }
 
-function started({ table = TABLE as unknown, docked = true } = {}) {
+function started({ table = TABLE as unknown, docked = true, state = {} as Record<string, unknown> } = {}) {
   const firefox = create_firefox({ extra_files: { [CHROME_HINTS_FILE]: source_of(CHROME_HINTS_FILE) } });
   // Chrome hints watch new windows. None here is one they label.
   Object.assign(firefox.Services, { ww: { registerNotification: () => undefined, unregisterNotification: () => undefined } });
@@ -130,11 +132,12 @@ function started({ table = TABLE as unknown, docked = true } = {}) {
   browser_window.add_tab();
   const window = docked ? browser_window : firefox.make_window({ devtools_window: true });
   if (!docked) window.open();
-  firefox.write_state(STATE);
+  firefox.write_state({ ...STATE, ...state });
   const dom = toolbox_in(window.win, docked);
   let focused: unknown = dom.lines[0];
   Object.assign(window.win.document, { commandDispatcher: { get focusedElement() { return focused; } } });
-  Object.assign(window.win, { innerWidth: 1200, innerHeight: 800 });
+  const clock = { now: 1000 };
+  Object.assign(window.win, { innerWidth: 1200, innerHeight: 800, performance: { timeOrigin: 0, now: () => clock.now } });
   // The window as the module's files see it: a browser window is the global of its context, not the object the context was made from. The core takes a DevTools window as it opens.
   (firefox.Services.focus as { activeWindow: unknown }).activeWindow = docked ? vm.runInContext("globalThis", window.win.context!) : window.win;
   let sent = 0;
@@ -156,8 +159,8 @@ function started({ table = TABLE as unknown, docked = true } = {}) {
   };
   const collect = (session = 1, ask = asked(), colors = "") => call("devtools_hints.collect", { session, ask, colors });
   const target_rows = () => pushes("chrome_hints.targets").flatMap((args) => JSON.parse(args.targets as string) as number[][]);
-  const draw = async (session: number, gen: number, rows: [number, string][], typed = "") => {
-    send("devtools_hints.draw", { session, gen, part: 0, parts: 1, typed, labels: JSON.stringify(rows) });
+  const draw = async (session: number, gen: number, rows: [number, string][], typed = "", extra: Record<string, unknown> = {}) => {
+    send("devtools_hints.draw", { session, gen, part: 0, parts: 1, typed, labels: JSON.stringify(rows), ...extra });
     await settle();
   };
   const layers = () => [dom.toolbox, dom.inspector, dom.markup].flatMap(({ html }) => html.children.filter((child) => child.className === "desertfox-devtools-hints"));
@@ -176,7 +179,7 @@ function started({ table = TABLE as unknown, docked = true } = {}) {
   if (table !== null) {
     send("devtools.keys", { keys: table });
   }
-  return { firefox, window, dom, send, from_module, reply, pushes, press, asked, call, collect, target_rows, draw, layers, labels, drawn, set_focus };
+  return { clock, firefox, window, dom, send, from_module, reply, pushes, press, asked, call, collect, target_rows, draw, layers, labels, drawn, set_focus };
 }
 
 test("the hello says devtools_hints, so the extension may push the hint key", async () => {
@@ -475,4 +478,133 @@ test("hints work the same in a DevTools window of its own", async () => {
   const id = fixture.target_rows()[1]![0]!;
   assert.equal((await fixture.call("devtools_hints.pick", { session: 1, id }))?.ok, true);
   assert.deepEqual((fixture.dom.tabs[1] as Element).dispatched, ["mousedown", "mouseup", "click"]);
+});
+
+// ---- Hint mode keys.
+
+const HINT_KEYS = { hint_mode_keys: [{ key: "<C-c>", op: "escape" }, { key: "<F1>", op: "whichkey" }] };
+
+test("with hint mode keys a session sends texts for buttons and tabs, none for markup lines or areas, and Shift-Tab goes with its token", async () => {
+  const { press, collect, dom, pushes, target_rows, draw } = started({ state: HINT_KEYS });
+  await settle();
+  dom.tabs[0]!.attrs.set("title", "Inspector");
+  dom.tabs[1]!.text = "Console";
+  dom.lines[0]!.text = "secret page text";
+  dom.rules.text = "rule view text";
+  press("f");
+  await settle();
+  await collect();
+  const texts = pushes("chrome_hints.texts").flatMap((args) => JSON.parse(args.texts as string) as [number, string][]);
+  const ids = target_rows().map(([id]) => id!);
+  assert.deepEqual(texts, [[ids[0], "Inspector"], [ids[1], "Console"]]);
+  await draw(1, 1, ids.map((id, index) => [id, String.fromCharCode(97 + index)] as [number, string]));
+  press("Tab", { shiftKey: true });
+  assert.deepEqual(pushes("chrome_hints.key").map(({ key, token }) => [key, token]), [["Tab", "<S-Tab>"]]);
+});
+
+test("text is opt-in per row: the Console input sends its name only, and request rows and an unknown panel's buttons send none", async () => {
+  const { press, collect, dom, pushes } = started({ state: HINT_KEYS });
+  await settle();
+  for (const panel of [dom.console_panel, dom.network_panel, dom.other_panel]) panel.frame.visible = true;
+  dom.console_panel.inner!.add(".jsterm-input-container", { left: 10, top: 500, width: 600, height: 30 }, { props: { text: "fetch(secret_token)", attrs: new Map([["aria-label", "Input"]]) } });
+  dom.console_panel.inner!.add(".devtools-togglebutton, .devtools-button", { left: 900, top: 5, width: 20, height: 20 }, { props: { text: "Clear" } });
+  dom.network_panel.inner!.add(".request-list-item", { left: 10, top: 40, width: 500, height: 20 }, { props: { text: "200 GET api.example.com/session?token=abc" } });
+  dom.other_panel.inner!.add("button, [role=button], [role=tab], [role=treeitem]", { left: 10, top: 40, width: 80, height: 20 }, { props: { text: "page accessible name" } });
+  press("f");
+  await settle();
+  await collect();
+  const sent = pushes("chrome_hints.texts").flatMap((args) => JSON.parse(args.texts as string) as [number, string][]).map(([, text]) => text);
+  assert.ok(sent.includes("Clear"), "a DevTools button sent no text");
+  assert.ok(sent.includes("Input"), "the Console input sent no name");
+  for (const text of sent) assert.doesNotMatch(text, /secret_token|api\.example|page accessible/, text);
+});
+
+test("without hint mode keys a session sends no texts", async () => {
+  const { press, collect, pushes } = started();
+  await settle();
+  press("f");
+  await settle();
+  await collect();
+  assert.deepEqual(pushes("chrome_hints.texts"), []);
+});
+
+test("a text mode draw shows the typed text and the key line in the toolbox layer and marks the active label", async () => {
+  const { press, collect, target_rows, draw, layers } = started({ state: HINT_KEYS });
+  await settle();
+  press("f");
+  await settle();
+  await collect();
+  const rows = target_rows().map(([id], index) => [id!, String.fromCharCode(97 + index)] as [number, string]);
+  await draw(1, 1, rows, "", { query: "con", active: rows[1]![0], key_line: 1 });
+  const nodes = layers()[0]!.shadow!.children.find((child) => child.className === "desertfox-hints")!.children;
+  assert.equal(nodes.find((node) => node.className === "desertfox-hint-text")?.textContent, "text: con");
+  assert.match(String(nodes.find((node) => node.className === "desertfox-hint-keys")?.textContent), /Enter: pick/);
+  assert.equal(layers().flatMap((host) => host.shadow!.descendants()).filter((node) => node.className === "desertfox-hint desertfox-hint-active").length, 1);
+  press("c");
+  assert.equal(layers().length, 3);
+});
+
+test("Tab in label mode turns overlapping labels and Shift-Tab turns them back, and in text mode Tab only goes to the extension", async () => {
+  const { press, collect, target_rows, draw, layers, pushes } = started({ state: HINT_KEYS });
+  await settle();
+  press("f");
+  await settle();
+  await collect();
+  const rows = target_rows().map(([id], index) => [id!, String.fromCharCode(97 + index)] as [number, string]);
+  await draw(1, 1, rows);
+  // The markup view's layer holds three labels. The first two overlap.
+  const labels = () => layers().map((host) => host.shadow!.children[0]!.children.filter((node) => node.className === "desertfox-hint")).find((nodes) => nodes.length === 3)!;
+  const [first, second, third] = labels();
+  for (const node of [first!, second!]) Object.assign(node, { box: { left: 10, top: 10, width: 20, height: 14 } });
+  Object.assign(third!, { box: { left: 300, top: 10, width: 20, height: 14 } });
+  assert.ok(press("Tab").prevented);
+  assert.deepEqual(labels(), [second, first, third], "Tab turned no label");
+  press("Tab", { shiftKey: true });
+  assert.deepEqual(labels(), [first, second, third], "Shift-Tab did not turn it back");
+  assert.equal(pushes("chrome_hints.key").length, 2);
+  await draw(1, 2, rows, "", { query: "x" });
+  const order = labels();
+  for (const node of order) Object.assign(node, { box: { left: 10, top: 10, width: 20, height: 14 } });
+  press("Tab");
+  assert.deepEqual(labels(), order, "Tab in text mode turned labels");
+});
+
+test("a key bound to mode.escape ends the session and is taken, one bound to help.whichkey ends it and goes on", async () => {
+  for (const [key, patch, taken] of [["c", { ctrlKey: true }, true], ["F1", {}, false]] as const) {
+    const { press, collect, pushes, layers, drawn } = started({ state: HINT_KEYS });
+    await settle();
+    await drawn();
+    assert.equal(layers().length, 3);
+    assert.equal(press(key, patch).prevented, taken, key);
+    await settle();
+    assert.equal(layers().length, 0, key);
+    assert.deepEqual(pushes("chrome_hints.end"), [{ session: 1 }], key);
+    void collect;
+  }
+});
+
+test("letters right after a text pick are dropped for 300 ms, and none after an Enter pick", async () => {
+  const picked = async (last_key: string, after_key?: string) => {
+    const fixture = started({ state: HINT_KEYS });
+    await settle();
+    fixture.press("f");
+    await settle();
+    await fixture.collect();
+    const rows = fixture.target_rows().map(([id], index) => [id!, String.fromCharCode(97 + index)] as [number, string]);
+    await fixture.draw(1, 1, rows, "", { query: "ins", active: rows[0]![0] });
+    fixture.press(last_key);
+    if (after_key) fixture.press(after_key);
+    await fixture.call("devtools_hints.pick", { session: 1, id: rows[0]![0] });
+    return fixture;
+  };
+  const by_text = await picked("s");
+  assert.ok(by_text.press("p").prevented, "the rest of the word reached a DevTools key");
+  assert.equal(by_text.press("p", { ctrlKey: true }).prevented, false, "a chord was dropped");
+  by_text.clock.now += 301;
+  assert.equal(by_text.press("p").prevented, false, "the grace outlived its time");
+  const by_enter = await picked("Enter");
+  assert.equal(by_enter.press("p").prevented, false);
+  // A letter that arrives after Enter but before the pick reply does not turn the Enter pick into a text pick.
+  const late = await picked("Enter", "x");
+  assert.equal(late.press("p").prevented, false, "an Enter pick started the grace");
 });

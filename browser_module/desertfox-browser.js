@@ -8,7 +8,7 @@
 //
 // The surface for feature files, on `Services.desertfox_browser_module` (a feature file sorts after this one in name order, so the core exists when it loads):
 //   adopt(file_url)            In a window: load the feature file into the core sandbox, once per process. Only a file beside this one is taken.
-//   define_command(id, spec)   In the sandbox: run command `id` when a key row names it. spec = { args: { name: { type: "int" | "number" | "enum", values? } }, run(context) }.
+//   define_command(id, spec)   In the sandbox: run command `id` when a key row names it. spec = { args: { name: { type: "int" | "optional_int" | "number" | "enum", values? } }, run(context) }.
 //                              The core checks every arg against `args` before `run`, and a row whose args fail is not taken.
 //                              context = { window, browser, tab, args, repeat }.
 //   add_frame_script(fn)       In the sandbox: load `fn` as a frame script into every tab, once, when the module turns on. The script stays loaded for the session, so it checks the pref itself.
@@ -20,9 +20,9 @@
 //                              fn({ window, event, token }) runs only where the module may act (the pref, DesertFox, private access, the toolbar switch) and returns true when it took the key.
 //                              From then on the core also attaches every DevTools toolbox window.
 //   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a flag), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
-//   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. `value` is undefined once the key is removed.
+//   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
 //   log_once(text)             One line in the browser console per distinct text.
-//   set_hello_flag(name, on)   In the sandbox: say in the hello that a feature runs, for a name on HELLO_FLAGS below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
+//   set_hello_flag(name, on)   In the sandbox: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURES below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
 //   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)? }. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
 //                              `row_runs` whether a single-key row would run the key, `in_field` false here, `insert_keys` the state's insert table as a Map of key token to command id, or undefined. It returns true when it took the key (the core then stops it), false to leave it to the page, undefined to let the rows decide.
@@ -41,11 +41,18 @@
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
 //   on_shut_down(fn)           In the sandbox: run `fn` when the module turns off for the session, so a feature takes its own listeners down.
 //   sidebar_row(win, keys)     In the sandbox: the sidebar table's row for `keys` (one or two key tokens) as { id }, { prefix: true } when they begin a longer row, else undefined. Undefined too whenever may_act(win) is false.
+//   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }.
+//   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
+//   scope_tree(win)            In the sandbox: the state's raw tree of the keys a locked page runs, or undefined, and undefined whenever may_act(win) is false. A feature reads it as data, never trusting its shape.
+//   normal_once_keys(win)      In the sandbox: the chords bound to the one-shot normal prefix, or [] whenever may_act(win) is false.
+//   focus_keys(win)            In the sandbox: the tree's key paths whose command moves the focus on purpose, or [] whenever may_act(win) is false.
 //   chrome_hint_keys(win)      In the sandbox: the key token lists of the `hint.browser` bindings, or [] whenever may_act(win) is false.
+//   hint_mode_keys(win)        In the sandbox: a Map of the hint mode keys a session acts on itself, key token to "escape" or "whichkey". Undefined when the extension does not run hint mode keys or may_act(win) is false.
 //   token_of(event)            In the sandbox: the key token of a key event, as a key row names it, or null for a modifier alone.
 //   is_field(element)          In the sandbox: whether `element` is a text field, the rule the core's own key gate uses.
 //   deep_active(doc)           In the sandbox: the element with the focus in `doc`, followed into shadow roots.
 //   focused_element(win)       In the sandbox: the element with the focus in `win`, followed into shadow roots and frames of this process.
+//   toolbox_place(win, element)  In the sandbox: where `element` sits in DevTools short of a window of its own: "docked" (under a toolbox frame, a DevTools window's too), "tab" (a toolbox opened as a tab) or undefined.
 //   blur_field(context)        In the sandbox: drop the focus from the text field a key of `context` (as the taker gets it) was typed in, as a plain Escape does. Returns whether a field was blurred: false for design mode, a field in an iframe of a remote page and a subdialog, which keep their Escape.
 //   send_escape(context)       In the sandbox: send the page an Escape keydown and keyup, from the focused element, as `page.send_key` does. They are trusted on a system page, so `on_key` skips them while the module sends. Returns whether it was sent.
 //   ime_in_field(win)          In the sandbox: whether the window's input state says a text field has the focus, which covers a field in a page of another process.
@@ -66,6 +73,8 @@
 //   page_hints_wanted(win)     In the sandbox: whether the state says the extension answers a page hint start, and false whenever may_act(win) is false.
 //   share_content_pages(route)  In the sandbox: the content hints feature lends its route to pages in a content process, route = { labels(browser), refuses(browser), collect(win, browser, action), links(browser, scope), excluded_host(host) }, so chrome hints and the locked page rule reach them. The first one stays.
 //   content_pages()            In the sandbox: that route, or undefined while no feature lent one.
+//   keep_picked_links(tag, pairs, tab)  In the sandbox: a copy pick of a page hint session leaves its [address, text] pairs here, under the session's number and the tab it was picked in. A later call replaces them.
+//   take_picked_links(tag, tab)  In the sandbox: those pairs once, for `page_links.read` with the scope `picked:<tag>`, only for the same session and tab, or undefined.
 // A feature file either lets an error in its start throw, and the core then turns the module off for the session, or undoes its own start and stays off alone. Either way no half of a feature takes keys.
 //
 // It never makes a network request and never runs code it reads from storage: a key row names a command from the fixed list the feature files define, with checked args.
@@ -124,11 +133,18 @@
     const FROM_MODULE_STORAGE_KEY = "desertfox_browser_module_from_module";
     const MAX_KEY_ROWS = 32;
     const MAX_SIDEBAR_KEY_TOKENS = 2;
+    const MAX_NORMAL_ONCE_KEYS = 4;
+    const MAX_FOCUS_KEYS = 64;
+    const MAX_SEQUENCE_KEYS = 8;
     const MAX_INSERT_KEY_ROWS = 8;
-    const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey"];
+    const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"];
     const MAX_CHROME_HINT_BINDINGS = 4;
     const MAX_CHROME_HINT_KEY_TOKENS = 4;
+    const HINT_MODE_KEY_OPS = ["escape", "whichkey"];
+    const MAX_HINT_MODE_KEYS = 16;
     const MAX_STATE_TABS = 1024;
+    const MAX_ADDRESS_TREES = 8;
+    const MAX_ADDRESS_TREE_SITES = 32;
     const MAX_MESSAGES = 16;
     const MAX_MESSAGE_LIST_BYTES = 4096;
     const MAX_ERROR_CHARS = 120;
@@ -141,9 +157,12 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window"];
+    const PAGE_HINT_FILTERS = ["links", "images"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
+    const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
+    const TAB_RANGE_KEY_KINDS = ["move", "act", "end"];
     const EXTENSION_TO_MODULE_KINDS = {
       page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       "pane.split_new_tab": { args: {}, reply: true, max_bytes: 256 },
@@ -159,31 +178,39 @@
       "cmdline_panel.open": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
       "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "chrome_hints.collect_here": { args: { session: "int", start: "int", colors: "text" }, reply: true, max_bytes: 1024 },
-      "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text" }, reply: false, max_bytes: 4096 },
+      "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: 4096 },
       "chrome_hints.pick": { args: { session: "int", id: "int" }, reply: true, max_bytes: 256 },
       "chrome_hints.clear": { args: { session: "int" }, reply: false, max_bytes: 256 },
-      "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text" }, reply: true, max_bytes: 1024 },
+      "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
       "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
       "devtools_hints.collect": { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 },
-      "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text" }, reply: false, max_bytes: 4096 },
+      "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: 4096 },
       "devtools_hints.pick": { args: { session: "int", id: "int" }, reply: true, max_bytes: 256 },
       "devtools_hints.clear": { args: { session: "int" }, reply: false, max_bytes: 256 },
       "devtools.visual_keys": { args: { keys: "devtools_visual_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
       "firefox_page.open": { args: { page: "firefox_page", where: "optional_open_where", tab_id: "optional_int" }, reply: true, max_bytes: 256 },
       "selection.read": { args: { tab_id: "int" }, reply: true, max_bytes: 8192 },
+      "sidebar.normal_once": { args: {}, reply: true, max_bytes: 256 },
       "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: 65536 },
+      "page_headings.read": { args: { tab_id: "int" }, reply: true, max_bytes: 49152 },
+      "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: 256 },
     };
     const MODULE_TO_EXTENSION_KINDS = {
       page_call: { args: { tab_id: "int", document_id: "int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       page_gone: { args: { tab_id: "int", document_id: "int" }, reply: false, max_bytes: 256, max_age_ms: 60000 },
       run: { args: { keys: "text", count: "int" }, reply: true, max_bytes: 512 },
       "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text" }, reply: false, max_bytes: 4096 },
-      "chrome_hints.key": { args: { session: "int", seq: "int", key: "text" }, reply: false, max_bytes: 256 },
+      "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text" }, reply: false, max_bytes: 256 },
+      "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text" }, reply: false, max_bytes: 4096 },
       "chrome_hints.end": { args: { session: "int" }, reply: false, max_bytes: 256 },
       "chrome_hints.want": { args: { start: "int" }, reply: true, max_bytes: 256 },
       "devtools_hints.ask": { args: { ask: "int" }, reply: true, max_bytes: 256 },
       "devtools_cmdline.ask": { args: { tab_id: "optional_int" }, reply: true, max_bytes: 256 },
       "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
+      "visual.report": { args: { tab_id: "int", mode: "visual_mode" }, reply: false, max_bytes: 256 },
+      "tab_range.start": { args: { keys: "text" }, reply: true, max_bytes: 512 },
+      "tab_range.key": { args: { keys: "text" }, reply: true, max_bytes: 512 },
+      "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
     };
     const MODULE_VERSION = "1.0.0";
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
@@ -243,8 +270,9 @@
       const out = {};
       for (const [name, rule] of Object.entries(spec.args ?? {})) {
         const value = Object.hasOwn(args, name) ? args[name] : undefined;
+        if (rule.type === "optional_int" && value === undefined) continue;
         const fits =
-          rule.type === "enum" ? rule.values.includes(value) : typeof value === "number" && Number.isFinite(value) && (rule.type !== "int" || Number.isInteger(value));
+          rule.type === "enum" ? rule.values.includes(value) : typeof value === "number" && Number.isFinite(value) && (rule.type !== "int" && rule.type !== "optional_int" || Number.isInteger(value));
         if (!fits) return undefined;
         out[name] = value;
       }
@@ -274,7 +302,42 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, insert_keys: read_insert_keys(value.insert_keys) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)) };
+    }
+
+    // address_trees_of: an entry that fails is left out and its pages keep `tree`, as with an extension that sends none. The taker checks each tree itself.
+    const ABOUT_SITE = /^about:([a-z0-9][a-z0-9._-]*)(\*?)$/;
+    function read_address_trees(value) {
+      if (!Array.isArray(value)) return [];
+      return value.slice(0, MAX_ADDRESS_TREES).flatMap((entry) => {
+        const fits = is_record(entry) && is_record(entry.tree) && Array.isArray(entry.sites) && entry.sites.length > 0 && entry.sites.length <= MAX_ADDRESS_TREE_SITES;
+        return fits && entry.sites.every((site) => typeof site === "string" && ABOUT_SITE.test(site)) ? [{ sites: entry.sites, tree: entry.tree, off: entry.off === true }] : [];
+      });
+    }
+
+    // The entry of the site rules for the address a tab shows: the longest pattern that covers it, an exact one before a prefix one of the same length, `about:name` with a fragment allowed or `about:name*` as a prefix, as `matches_about_pattern` does. None in a private window, where no rule applies.
+    function address_entry(state, win, browser) {
+      const address = browser.currentURI?.spec;
+      if (state.address_trees.length === 0 || typeof address !== "string" || PrivateBrowsingUtils.isWindowPrivate(win)) return undefined;
+      let best;
+      let best_length = -1;
+      let best_exact = false;
+      for (const entry of state.address_trees) {
+        for (const site of entry.sites) {
+          const prefix = site.endsWith("*");
+          const base = prefix ? site.slice(0, -1) : site;
+          const covers = prefix ? address.startsWith(base) : address === base || address.startsWith(`${base}#`);
+          if (covers && (base.length > best_length || (base.length === best_length && !prefix && !best_exact))) [best, best_length, best_exact] = [entry, base.length, !prefix];
+        }
+      }
+      return best;
+    }
+
+    // normal_once_keys_of and focus_keys_of: a list of key paths of at most `max_tokens` tokens each. A bad list is [] and the rest of the state stays.
+    function read_key_list(value, max_items, max_tokens) {
+      if (!Array.isArray(value) || value.length > max_items) return [];
+      const fits = (path) => typeof path === "string" && path.split(" ").length <= max_tokens && path.split(" ").every((key) => KEY_TOKEN.test(key));
+      return value.every(fits) ? [...value] : [];
     }
 
     // read_insert_keys: a bad table is undefined, and the plain Escape stays. A row with a command this version does not know is skipped, so a newer extension can add rows. The result maps a key token to its command.
@@ -299,17 +362,32 @@
       return value.map((keys) => [...keys]);
     }
 
+    // hint_mode_keys_of: a bad table leaves sessions to labels and plain Escape, and the rest of the state alone.
+    function read_hint_mode_keys(value) {
+      if (!Array.isArray(value) || value.length > MAX_HINT_MODE_KEYS) return undefined;
+      const rows = new Map();
+      for (const row of value) {
+        if (!is_record(row) || typeof row.key !== "string" || !KEY_TOKEN.test(row.key) || !HINT_MODE_KEY_OPS.includes(row.op) || rows.has(row.key)) return undefined;
+        rows.set(row.key, row.op);
+      }
+      return rows;
+    }
+
     // sidebar_keys_of: a bad table leaves the sidebar without keys and the rest of the state alone. Each row's key prefix maps to { prefix: true }.
-    function read_sidebar_keys(value) {
+    const read_sidebar_keys = (value) => read_key_rows(value, (row) => (typeof row.id === "string" ? { id: row.id } : undefined));
+
+    // sidebar_keys_of and tab_range_keys_of: rows of one or two key tokens, each with what `entry_of` reads of it. A bad row empties the table.
+    function read_key_rows(value, entry_of) {
       const rows = new Map();
       if (!Array.isArray(value) || value.length > MAX_KEY_ROWS) return rows;
       for (const row of value) {
         const keys = is_record(row) && Array.isArray(row.keys) ? row.keys : [];
-        if (typeof row?.id !== "string" || keys.length === 0 || keys.length > MAX_SIDEBAR_KEY_TOKENS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return new Map();
+        const entry = is_record(row) ? entry_of(row) : undefined;
+        if (!entry || keys.length === 0 || keys.length > MAX_SIDEBAR_KEY_TOKENS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return new Map();
         const joined = keys.join(" ");
-        if (rows.has(joined) || (keys.length > 1 && rows.get(keys[0])?.id)) return new Map();
+        if (rows.has(joined) || (keys.length > 1 && rows.has(keys[0]) && !rows.get(keys[0]).prefix)) return new Map();
         if (keys.length > 1) rows.set(keys[0], { prefix: true });
-        rows.set(joined, { id: row.id });
+        rows.set(joined, entry);
       }
       return rows;
     }
@@ -329,16 +407,19 @@
 
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
+    // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
+    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c" };
     const hello_flags = new Set();
 
     // The hello goes once to each extension object, only while the module is on, and again when a flag changes. The extension reads it as foreign input.
     function say_hello(extension, again = false) {
       if (!active || !extension || (hello_for.has(extension) && !again) || !enabled_by_pref()) return;
       hello_for.add(extension);
-      const flags = Object.fromEntries([...hello_flags].map((name) => [name, true]));
+      const flags = Object.fromEntries([...hello_flags].filter((name) => HELLO_FLAGS.includes(name)).map((name) => [name, true]));
+      const features = [...hello_flags].filter((name) => Object.hasOwn(HELLO_FEATURES, name)).map((name) => HELLO_FEATURES[name]);
       // A rewrite for a flag is no new hello: the extension sends the DevTools table once per matched hello, so a feature must keep what it has.
       if (!again) for (const fn of hello_listeners) fn();
-      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags });
+      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(features.length > 0 && { f: features.join(" ") }) });
     }
 
     function take_back_hello() {
@@ -456,19 +537,25 @@
       }
     }
 
-    // The focus is in DevTools: a window of its own, a document under the toolbox frame that DevTools docks in a tab, or a toolbox opened as a tab (its document or a panel under it).
-    function key_in_devtools(win, target) {
-      if (win.document.documentElement?.getAttribute("windowtype") === DEVTOOLS_WINDOW_TYPE) return true;
+    // Where `target` sits in DevTools, short of a window of its own: "docked" under a toolbox frame (the one DevTools docks in a tab, and also the frame of a DevTools window, so the caller checks the window kind), "tab" in a toolbox opened as a tab (its document or a panel under it), else undefined.
+    // A docked toolbox's own document is about:devtools-toolbox too, so a toolbox document says "tab" only when no docking frame lies above it.
+    function toolbox_place(win, target) {
       let doc = target?.ownerDocument;
+      let in_toolbox_document = false;
       for (let depth = 0; doc && doc !== win.document && depth < 8; depth++) {
-        if (is_toolbox_document(doc)) return true;
+        if (is_toolbox_document(doc)) in_toolbox_document = true;
         // frameElement is null across the <browser> that holds a docked toolbox, so its embedder names that frame.
         const frame = doc.defaultView?.frameElement ?? doc.defaultView?.browsingContext?.embedderElement;
-        if (!frame) return false;
-        if (frame.classList?.contains("devtools-toolbox-iframe")) return true;
+        if (!frame) break;
+        if (frame.classList?.contains("devtools-toolbox-iframe")) return "docked";
         doc = frame.ownerDocument;
       }
-      return false;
+      return in_toolbox_document ? "tab" : undefined;
+    }
+
+    // The focus is in DevTools: a window of its own, or a place `toolbox_place` names.
+    function key_in_devtools(win, target) {
+      return win.document.documentElement?.getAttribute("windowtype") === DEVTOOLS_WINDOW_TYPE || toolbox_place(win, target) !== undefined;
     }
 
     // The DevTools guard. No key row is ever taken there. Only the feature that claimed DevTools keys sees the key.
@@ -494,12 +581,15 @@
       const state = state_for(win);
       // A key the module may not take here ends a half-typed sequence, as a key DesertFox does not see ends it in a page.
       if (!state) return void key_taker?.reset(win);
+      const address = address_entry(state, win, page.browser);
+      // Site rules turned DesertFox off on this about: page: no key of the module runs there, Escape included.
+      if (address?.off) return void key_taker?.reset(win);
       if (escape_blurs_field(win, page, state, event)) return;
       const row = state.keys.get(token_of(event));
       const command = row && commands.get(row.id);
       const args = command && checked_args(command, row.args);
       if (key_taker) {
-        const taken = offer_key(win, page, state, event, args !== undefined);
+        const taken = offer_key(win, page, state, event, args !== undefined, address?.tree ?? state.tree);
         if (taken !== undefined) return;
       }
       if (!args || in_field(win, page, event)) return;
@@ -568,7 +658,7 @@
 
     // The taker sees a key only where the module may take it: on a tab left to the module. The one predicate for a key typed into a text field is `in_field`.
     // `row_runs` says a single-key row would run the key. A taker with no `field_key` sees no key in a field.
-    function offer_key(win, page, state, event, row_runs) {
+    function offer_key(win, page, state, event, row_runs, tree) {
       const tab = win.gBrowser.getTabForBrowser(page.browser);
       if (!left_to_module(state, page.browser, tab)) {
         key_taker.reset(win);
@@ -579,7 +669,7 @@
         key_taker.reset(win);
         return false;
       }
-      const context = { window: win, browser: page.browser, tab, event, tree: state.tree, row_runs, in_field: field, insert_keys: state.insert_keys };
+      const context = { window: win, browser: page.browser, tab, event, tree, row_runs, in_field: field, insert_keys: state.insert_keys };
       const taken = field ? key_taker.field_key(context) : key_taker.key(context);
       if (taken === true) {
         event.preventDefault();
@@ -888,8 +978,11 @@
       if (kind === "direction") return value === "left" || value === "right";
       if (kind === "move_direction") return value === "left" || value === "right" || value === "down";
       if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.includes(value);
+      if (kind === "page_hint_filter") return value === undefined || PAGE_HINT_FILTERS.includes(value);
       if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.includes(value);
+      if (kind === "visual_mode") return VISUAL_REPORT_MODES.includes(value);
       if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.includes(value);
+      if (kind === "optional_text") return value === undefined || typeof value === "string";
       if (kind === "optional_int" && value === undefined) return true;
       if (kind === "step") return Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_RESIZE_STEPS;
       return typeof value === "number" && Number.isFinite(value) && (kind === "number" || Number.isInteger(value));
@@ -1010,10 +1103,10 @@
         if (Object.hasOwn(changes, STATE_STORAGE_KEY) && key_taker) {
           const before = read_state_value(deserialized(changes[STATE_STORAGE_KEY].oldValue));
           const after = read_state_value(deserialized(changes[STATE_STORAGE_KEY].newValue));
-          if (after?.enabled !== true || JSON.stringify(before?.tree) !== JSON.stringify(after.tree)) key_taker.reset();
+          if (after?.enabled !== true || JSON.stringify([before?.tree, before?.address_trees ?? []]) !== JSON.stringify([after.tree, after.address_trees])) key_taker.reset();
         }
         if (!enabled_by_pref() || shut || desertfox() !== extension) return;
-        for (const [key, watcher] of session_watchers) if (Object.hasOwn(changes, key)) tell_watcher(watcher, key, changes[key].newValue);
+        for (const [key, watchers] of session_watchers) if (Object.hasOwn(changes, key)) for (const watcher of watchers) tell_watcher(watcher, key, changes[key].newValue);
         if (!Object.hasOwn(changes, FROM_EXTENSION_STORAGE_KEY)) return;
         const holder = changes[FROM_EXTENSION_STORAGE_KEY].newValue;
         if (holder === undefined) return;
@@ -1112,6 +1205,9 @@
     let locked_page_rule;
     let page_hints;
     let content_pages;
+    // The addresses a page hint session's copy picks kept, read once (`take_picked_links`). The cap is the page links feature's.
+    let picked_links;
+    const MAX_PICKED_LINKS = 500;
     const core = {
       attach(win) {
         if (shut || windows.has(win)) return;
@@ -1187,14 +1283,11 @@
         return { ok: true, id: message.id };
       },
       watch_session(keys, watcher) {
-        for (const key of keys) {
-          if (session_watchers.has(key)) log_once(`two feature files watch ${key}, the first one hears it`);
-          else session_watchers.set(key, watcher);
-        }
+        for (const key of keys) session_watchers.set(key, [...(session_watchers.get(key) ?? []), watcher]);
       },
       log_once,
       set_hello_flag(name, on) {
-        if (!HELLO_FLAGS.includes(name) || typeof on !== "boolean") {
+        if ((!HELLO_FLAGS.includes(name) && !Object.hasOwn(HELLO_FEATURES, name)) || typeof on !== "boolean") {
           log_once(`refused the hello flag ${String(name)}`);
           return false;
         }
@@ -1249,11 +1342,21 @@
       },
       may_act: (win) => state_for(win) !== undefined,
       sidebar_row: (win, keys) => state_for(win)?.sidebar_keys.get(keys.join(" ")),
+      tab_range_row: (win, keys) => state_for(win)?.tab_range_keys.get(keys.join(" ")),
+      tab_range_end(win) {
+        for (const [keys, row] of state_for(win)?.tab_range_keys ?? []) if (row.kind === "end") return keys.split(" ");
+        return undefined;
+      },
+      scope_tree: (win) => state_for(win)?.tree,
+      normal_once_keys: (win) => state_for(win)?.normal_once_keys ?? [],
+      focus_keys: (win) => state_for(win)?.focus_keys ?? [],
       chrome_hint_keys: (win) => state_for(win)?.chrome_hint_keys ?? [],
+      hint_mode_keys: (win) => state_for(win)?.hint_mode_keys,
       token_of,
       is_field,
       deep_active,
       focused_element,
+      toolbox_place,
       ime_in_field,
       blur_field: (context) => {
         const page = page_of_context(context);
@@ -1298,6 +1401,15 @@
         else content_pages = Object.freeze({ ...route });
       },
       content_pages: () => content_pages,
+      keep_picked_links(tag, pairs, tab) {
+        picked_links = Number.isSafeInteger(tag) && Array.isArray(pairs) ? { tag, tab, pairs: pairs.slice(0, MAX_PICKED_LINKS) } : undefined;
+      },
+      take_picked_links(tag, tab) {
+        if (picked_links?.tag !== tag || picked_links.tab !== tab) return undefined;
+        const taken = picked_links.pairs;
+        picked_links = undefined;
+        return taken;
+      },
       shut_down() {
         fail_awaited("the module shut down");
         key_taker?.reset();

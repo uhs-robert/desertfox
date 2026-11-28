@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { create_browser_module } from "../../src/background/browser_module.ts";
-import { create_module_run, with_address_bar } from "../../src/background/browser_module_run.ts";
+import { create_module_run, create_tab_range_run, with_address_bar } from "../../src/background/browser_module_run.ts";
 import { create_router } from "../../src/background/router.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import type { RouteRequest } from "../../src/background/router.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, EXTENSION_TO_MODULE_KINDS, MAX_KEY_ROWS, validate_message } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState } from "../../src/shared/browser_module_protocol.ts";
-import { locked_page_command_ids } from "../../src/shared/browser_module_scope.ts";
+import { address_trees_of_keymap, locked_page_command_ids } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import type { KeymapConfig } from "../../src/shared/keymap.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
@@ -31,7 +31,7 @@ const DEFAULT = compiled();
 function run_setup(answer: RunResponse = { ok: true }) {
   const runs: RouteRequest[] = [];
   const shown: Refusal[] = [];
-  const state = { keymap: DEFAULT as CompiledKeymap | undefined, url: undefined as string | undefined, pages_on: false };
+  const state = { keymap: DEFAULT as CompiledKeymap | undefined, url: undefined as string | undefined, pages_on: false, incognito: false, tab_id: 7 };
   const lines: string[] = [];
   const run = create_module_run({
     read_keymap: async () => state.keymap,
@@ -40,6 +40,8 @@ function run_setup(answer: RunResponse = { ok: true }) {
     show_refusal: async (_tab, refusal) => void shown.push(refusal),
     open_line: async (text) => void lines.push(text),
     active_url: async () => state.url,
+    active_page: async () => ({ tab_id: state.tab_id, url: state.url, incognito: state.incognito }),
+    published_address_trees: async () => address_trees_of_keymap(state.keymap, locked_commands, real_check),
     pages_on: async () => state.pages_on,
   });
   return { run, runs, shown, state, lines };
@@ -49,9 +51,9 @@ test("a run request runs its binding in the active tab, in normal mode, with the
   const { run, runs, shown } = run_setup();
   await run({ keys: "x x", count: 3 });
   assert.equal(runs.length, 1);
-  assert.deepEqual(runs[0], { invocations: [{ id: "tab.close", args: { side: "none" }, count: 3 }], mode: "normal", may_prompt: true });
-  // No sender tab: chrome names none, so the router takes the active tab.
-  assert.equal("sender_tab_id" in runs[0]!, false);
+  assert.deepEqual(runs[0], { invocations: [{ id: "tab.close", args: { side: "none" }, count: 3 }], mode: "normal", may_prompt: true, sender_tab_id: 7 });
+  // The tab the background found active carries the binding, never one the module names.
+  assert.equal(runs[0]!.sender_tab_id, 7);
   await run({ keys: "H", count: 0 });
   assert.deepEqual(runs[1]!.invocations, [{ id: "page.back", args: {} }]);
   assert.deepEqual(shown, []);
@@ -275,14 +277,15 @@ test("the bare command line key opens the line over the active tab and runs noth
   assert.deepEqual(shown, []);
 });
 
-test("a line key with text opens the line with it when its command needs no page, and refuses otherwise", async () => {
+test("a line key with text opens the line with it when its command needs no page or runs through the module, and refuses otherwise", async () => {
   const { run, runs, shown, lines } = run_setup();
   await run({ keys: "t M", count: 0 });
-  assert.deepEqual(lines, ["tab.move --offset="]);
+  await run({ keys: "s h", count: 0 });
+  assert.deepEqual(lines, ["tab.move --offset=", "heading "]);
   assert.deepEqual(runs, []);
-  for (const keys of ["s h", "; ;", "A"]) await assert.rejects(run({ keys, count: 0 }), /not a key|needs a page/, keys);
-  assert.deepEqual(lines, ["tab.move --offset="]);
-  assert.equal(shown.length, 3);
+  for (const keys of ["; ;", "A"]) await assert.rejects(run({ keys, count: 0 }), /not a key|needs a page/, keys);
+  assert.deepEqual(lines, ["tab.move --offset=", "heading "]);
+  assert.equal(shown.length, 2);
 });
 
 test("a prompt step handed to the address bar ends the binding, so its later steps do not run", async () => {
@@ -308,4 +311,205 @@ test("a prompt step handed to the address bar ends the binding, so its later ste
   assert.deepEqual(answer, { ok: true, cancelled: true });
   assert.equal(bar_texts.length, 1);
   assert.deepEqual(ran, [], "tab.close ran while the bar was still open");
+});
+
+// ---- The tab range in the vertical strip.
+
+// The tab the window's range is anchored at.
+const RANGE_ANCHOR = 7;
+
+// A window as the range commands leave it: a start makes a range unless the window has one tab, an end or an action's end removes it.
+function range_setup({ answer = { ok: true } as RunResponse, one_tab = false, wait_ms = 2000 } = {}) {
+  const runs: RouteRequest[] = [];
+  const window = { range: false };
+  const handlers = create_tab_range_run(
+    {
+      read_keymap: async () => DEFAULT,
+      run: async (request) => {
+        runs.push(request);
+        const actions = request.invocations.map(({ args }) => args?.["action"]);
+        if (actions.includes("start") && one_tab) return { ok: false, refusal: { id: "tab.visual", message: "Only one tab to select" } };
+        if (!answer.ok) return answer;
+        if (actions.includes("start")) window.range = true;
+        if (actions.includes("end")) window.range = false;
+        return answer;
+      },
+      range_anchor: async () => (window.range ? RANGE_ANCHOR : undefined),
+    },
+    wait_ms,
+  );
+  const start = (keys: string) => handlers["tab_range.start"]({ keys });
+  const key = (keys: string) => handlers["tab_range.key"]({ keys });
+  return { start, key, runs, window };
+}
+// The compiled keymap fills every arg, so only the ones that tell the steps apart are compared.
+const steps_of = (runs: RouteRequest[]) => runs.map((request) => request.invocations.map(({ id, args }) => [id, args?.["action"], args?.["format"]].filter((part) => part !== undefined).join(" ")));
+
+test("the strip's range keys run the range commands of the default keymap, an action and Escape end the range there, and each reply says whether it goes on", async () => {
+  const { start, key, runs } = range_setup();
+  assert.equal(await start("v"), "on");
+  const replies = [];
+  for (const keys of ["j", "g g", "y o"]) replies.push(await key(keys));
+  await start("v");
+  replies.push(await key("d"), await start("v"), await key("<Escape>"));
+  assert.deepEqual(replies, ["on", "on", "off", "off", "on", "off"]);
+  assert.deepEqual(steps_of(runs), [["tab.visual start"], ["tab.visual down"], ["tab.visual first"], ["tab.act copy org", "tab.visual end"], ["tab.visual start"], ["tab.act close", "tab.visual end"], ["tab.visual start"], ["tab.visual end"]]);
+  assert.ok(runs.every((request) => request.mode === "normal" && request.may_prompt === false));
+});
+
+test("a move and an action run on the range's anchor tab, not on the tab active when the router reads it", async () => {
+  const { start, key, runs } = range_setup();
+  await start("v");
+  await key("j");
+  await key("d");
+  assert.deepEqual(runs.map((request) => request.sender_tab_id), [undefined, RANGE_ANCHOR, RANGE_ANCHOR]);
+});
+
+test("a second action typed before the first one's reply finds no range and runs nothing", async () => {
+  const { start, key, runs } = range_setup();
+  await start("v");
+  await key("j");
+  // Both p presses go out before the first reply comes back.
+  const replies = await Promise.all([key("p"), key("p"), key("j")]);
+  assert.deepEqual(replies, ["off", "off", "off"]);
+  assert.deepEqual(steps_of(runs), [["tab.visual start"], ["tab.visual down"], ["tab.act pin", "tab.visual end"]]);
+});
+
+test("in a window with one tab, v d typed fast closes nothing: the start refuses and the d finds no range", async () => {
+  const { start, key, runs } = range_setup({ one_tab: true });
+  const [started, closed] = await Promise.allSettled([start("v"), key("d")]);
+  assert.equal(started.status, "rejected");
+  assert.deepEqual(closed, { status: "fulfilled", value: "off" });
+  assert.deepEqual(steps_of(runs), [["tab.visual start"]]);
+});
+
+test("a range key off the table refuses, and a key of another sidebar command or of normal mode never runs", async () => {
+  const { start, key, runs } = range_setup();
+  await assert.rejects(start("j"), /is not a key of the tab range/);
+  for (const keys of ["g t", "?", "x x", "v"]) await assert.rejects(key(keys), /is not a key of the tab range/, keys);
+  assert.deepEqual(runs, []);
+});
+
+test("the range keys run one at a time in the order they came, however long the keymap read takes", async () => {
+  const order: string[] = [];
+  let reads = 0;
+  const handlers = create_tab_range_run({
+    // The first read is the slowest, so without the queue the move would run before the start.
+    read_keymap: () => new Promise((resolve) => setTimeout(() => resolve(DEFAULT), reads++ === 0 ? 20 : 0)),
+    run: async (request) => (order.push(String(request.invocations[0]!.args?.["action"])), { ok: true }),
+    range_anchor: async () => RANGE_ANCHOR,
+  });
+  await Promise.all([handlers["tab_range.start"]({ keys: "v" }), handlers["tab_range.key"]({ keys: "j" }), handlers["tab_range.key"]({ keys: "k" })]);
+  assert.deepEqual(order, ["start", "down", "up"]);
+});
+
+test("a refused action throws, so the module keeps the range, and the next key still runs", async () => {
+  const { start, key, runs, window } = range_setup({ answer: { ok: false, refusal: { id: "tab.act", message: "Refused to close 12 tabs" } } as RunResponse });
+  window.range = true;
+  await assert.rejects(key("d"), /Refused to close 12 tabs/);
+  await assert.rejects(key("j"));
+  assert.equal(runs.length, 2);
+  await assert.rejects(start("v"));
+});
+
+test("a run that never answers holds the later keys only until the wait ends, and while it runs on, a move or an action runs nothing and an end still runs", async () => {
+  const runs: string[] = [];
+  const handlers = create_tab_range_run(
+    {
+      read_keymap: async () => DEFAULT,
+      run: (request) => (runs.push(String(request.invocations[0]!.args?.["action"])), runs.length === 1 ? new Promise<RunResponse>(() => undefined) : Promise.resolve({ ok: true })),
+      range_anchor: async () => RANGE_ANCHOR,
+    },
+    20,
+  );
+  const stuck = handlers["tab_range.key"]({ keys: "y y" });
+  const next = handlers["tab_range.key"]({ keys: "j" });
+  await assert.rejects(stuck, /took too long/);
+  assert.equal(await next, "off");
+  assert.equal(await handlers["tab_range.key"]({ keys: "d" }), "off");
+  assert.equal(await handlers["tab_range.key"]({ keys: "<Escape>" }), "off");
+  assert.deepEqual(runs, ["copy", "end"]);
+});
+
+test("a start whose keymap read outlived the wait never runs, so an Escape answered in the meantime stays the last word", async () => {
+  const runs: RouteRequest[] = [];
+  const handlers = create_tab_range_run(
+    {
+      read_keymap: () => new Promise((resolve) => setTimeout(() => resolve(DEFAULT), 40)),
+      run: async (request) => (runs.push(request), { ok: true }),
+      range_anchor: async () => undefined,
+    },
+    20,
+  );
+  await assert.rejects(handlers["tab_range.start"]({ keys: "v" }), /took too long/);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(runs, []);
+});
+
+test("each key's wait counts from its arrival, so a key behind a stuck one waits no longer than the limit", async () => {
+  const handlers = create_tab_range_run({ read_keymap: () => new Promise(() => undefined), run: async () => ({ ok: true }), range_anchor: async () => RANGE_ANCHOR }, 40);
+  const settled = [handlers["tab_range.start"]({ keys: "v" }), handlers["tab_range.key"]({ keys: "j" })].map((reply) => reply.then(() => "answered", () => "refused"));
+  const at_limit = new Promise((resolve) => setTimeout(() => resolve("waiting"), 60));
+  assert.deepEqual(await Promise.all(settled.map((reply) => Promise.race([reply, at_limit]))), ["refused", "refused"]);
+});
+
+test("a run that never settles frees its slot after five waits, so the strip keys run again", async () => {
+  const runs: string[] = [];
+  const handlers = create_tab_range_run(
+    {
+      read_keymap: async () => DEFAULT,
+      run: (request) => (runs.push(String(request.invocations[0]!.args?.["action"])), runs.length === 1 ? new Promise<RunResponse>(() => undefined) : Promise.resolve({ ok: true })),
+      range_anchor: async () => RANGE_ANCHOR,
+    },
+    20,
+  );
+  await assert.rejects(handlers["tab_range.key"]({ keys: "y y" }), /took too long/);
+  assert.equal(await handlers["tab_range.key"]({ keys: "j" }), "off");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(await handlers["tab_range.key"]({ keys: "j" }), "on");
+  assert.deepEqual(runs, ["copy", "down"]);
+});
+
+// A late move or action already counts itself as a late run, so the end key is the one only the expired check stops.
+test("an end key whose wait runs out during the keymap read runs nothing once the read answers", async () => {
+  const runs: RouteRequest[] = [];
+  const handlers = create_tab_range_run(
+    {
+      read_keymap: () => new Promise((resolve) => setTimeout(() => resolve(DEFAULT), 40)),
+      run: async (request) => (runs.push(request), { ok: true }),
+      range_anchor: async () => RANGE_ANCHOR,
+    },
+    20,
+  );
+  await assert.rejects(handlers["tab_range.key"]({ keys: "<Escape>" }), /took too long/);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(runs, []);
+});
+
+const with_rules = (site_rules: unknown[]): CompiledKeymap => compile_config({ config: { ...empty_config(), settings: { site_rules } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+
+test("a run request on an about: page follows its site rules, and a private tab and a web page do not", async () => {
+  const { run, runs, state } = run_setup();
+  state.keymap = with_rules([{ site: "about:config*", bind: { Q: { id: "page.reload" } }, pass: "H" }]);
+  state.url = "about:config#x";
+  await run({ keys: "Q", count: 0 });
+  assert.deepEqual(runs.map((request) => request.invocations[0]!.id), ["page.reload"]);
+  await assert.rejects(run({ keys: "H", count: 0 }));
+  state.incognito = true;
+  await assert.rejects(run({ keys: "Q", count: 0 }));
+  await run({ keys: "H", count: 0 });
+  state.incognito = false;
+  state.url = "https://a.test/";
+  await assert.rejects(run({ keys: "Q", count: 0 }));
+});
+
+test("the state carries the address trees beside the tree, and a keymap with no about: rule has none", async () => {
+  const { module, state, config } = channel_setup();
+  await module.sync();
+  assert.equal(state()!.address_trees, undefined);
+  config.keymap = with_rules([{ site: "about:config", pass: "H" }, { site: "about:support", off: true }]);
+  await module.sync();
+  assert.deepEqual(state()!.address_trees?.map(({ sites, off }) => [sites, off]), [[["about:config"], undefined], [["about:support"], true]]);
+  assert.equal(state()!.address_trees![0]!.tree.children["H"], undefined);
+  assert.ok(state()!.tree!.children["H"], "the global tree keeps H");
 });

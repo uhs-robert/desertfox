@@ -4,11 +4,11 @@
 
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch, TreeNode } from "../shared/prefix_tree.ts";
-import type { CommandMeta } from "../shared/command.ts";
+import type { CommandMeta, Mode } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, KeyRow, KindTable, SidebarKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
+import type { AddressTree, BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -25,15 +25,25 @@ import {
   DEVTOOLS_CMDLINE_KEY,
   has_hello_feature,
   validate_module_hello,
+  HELLO_FEATURES,
   HELLO_MIN_INTERVAL_MS,
   MESSAGE_MIN_GAP_MS,
   is_sidebar_command_id,
   CHROME_HINT_COMMAND_ID,
+  NORMAL_ONCE_COMMAND_ID,
   chrome_hint_keys_of,
+  hint_mode_keys_of,
+  MAX_HINT_MODE_KEYS,
   MAX_CHROME_HINT_BINDINGS,
   MAX_CHROME_HINT_KEY_TOKENS,
   MAX_SIDEBAR_KEY_TOKENS,
   sidebar_keys_of,
+  SIDEBAR_ONCE_KIND,
+  tab_range_keys_of,
+  normal_once_keys_of,
+  focus_keys_of,
+  MAX_NORMAL_ONCE_KEYS,
+  MAX_FOCUS_KEYS,
   insert_keys_of,
   INSERT_KEY_COMMAND_IDS,
   MAX_INSERT_KEY_ROWS,
@@ -49,6 +59,7 @@ import {
   MODULE_TO_EXTENSION_KINDS,
   validate_message,
   validate_message_list,
+  VISUAL_REPORT_MODES,
   validate_module_state,
   validate_scope_tree,
   ROOT_LIST_COMMAND_ID,
@@ -64,7 +75,7 @@ import {
 } from "../shared/browser_module_protocol.ts";
 import { DEFAULT_SETTINGS, DEFAULT_TOAST_ERROR_MS, DEFAULT_TOAST_MS } from "../shared/default_settings.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
-import { native_allowed_by, native_leaf, scope_tree_of } from "../shared/browser_module_scope.ts";
+import { address_trees_of_keymap, MODE_COMMAND_ID, native_allowed_by, native_leaf, page_hint_action_of, plain_leaf, range_run_of, scope_tree_of } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { is_reply } from "../shared/browser_module_protocol.ts";
@@ -81,7 +92,8 @@ export type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 // The mode commands stay out of the rows: a table that is capped at MAX_KEY_ROWS could push a scroll key out, and the module's own fallbacks cover them where no tree is.
 function row_of(key: string, node: TreeNode, check_args: CheckCommandArgs): KeyRow | undefined {
   const native = node.kind === "leaf" ? native_leaf(node, check_args, (id) => !(MODE_KEY_COMMAND_IDS as readonly string[]).includes(id)) : undefined;
-  return native && { key, id: native.native, args: native.args };
+  // Caret and visual mode are `mode.set` leaves that become module commands, so the id test above does not see them.
+  return native && !native.native.startsWith("mode.") ? { key, id: native.native, args: native.args } : undefined;
 }
 
 // The single-key normal bindings the module may run, in key order. The scope tree beside them holds sequences and counts, for a module that reads it.
@@ -95,7 +107,17 @@ export function key_rows_of(keymap: CompiledKeymap | undefined, check_args: Chec
 const sends_plain_escape = (args: Record<string, unknown>): boolean =>
   args["key"] === "Escape" && args["key_code"] === 27 && (args["target"] === undefined || args["target"] === "") && args["times"] === 1 && ["ctrl", "shift", "alt", "meta", "keypress", "focus"].every((name) => args[name] === false);
 
-// The keymap's insert mode, as the keys the module takes in a text field: one-token keys whose leaf runs one command of the protocol's fixed list. Other rows (register paste, the external editor) stay with the page code. Undefined when there is no current keymap, so the module keeps its plain Escape.
+// `<C-r>` is a branch whose one child is the capture of the register name, since `register.paste` takes the name as a key. The module waits for that next key itself.
+const is_register_paste_branch = (node: TreeNode): boolean => {
+  if (node.kind !== "branch") return false;
+  const only = Object.entries(node.children);
+  const [token, leaf] = only[0] ?? [];
+  if (only.length !== 1 || token !== "" || leaf?.kind !== "leaf" || leaf.steps.length !== 1 || leaf.when_focus !== undefined || leaf.when_present !== undefined || leaf.otherwise !== undefined || leaf.otherwise_page !== undefined) return false;
+  const step = leaf.steps[0]!;
+  return step.invocation.id === "register.paste" && step.capture === "name" && step.register === undefined && step.invocation.prompt === undefined;
+};
+
+// The keymap's insert mode, as the keys the module takes in a text field: one-token keys whose leaf runs one command of the protocol's fixed list. Other rows (such as the external editor) stay with the page code. Undefined when there is no current keymap, so the module keeps its plain Escape.
 export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): InsertKeyRow[] | undefined {
   const current = current_keymap(keymap);
   if (current === undefined) return undefined;
@@ -104,6 +126,10 @@ export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: C
   if (insert_tree?.kind !== "branch") return [];
   const rows: InsertKeyRow[] = [];
   for (const [key, node] of Object.entries(insert_tree.children)) {
+    if (is_register_paste_branch(node)) {
+      rows.push({ key, id: "register.paste" });
+      continue;
+    }
     if (node.kind !== "leaf" || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) continue;
     const { invocation, capture, register } = node.steps[0]!;
     if (capture !== undefined || register !== undefined || invocation.prompt !== undefined || !(INSERT_KEY_COMMAND_IDS as readonly string[]).includes(invocation.id)) continue;
@@ -133,6 +159,25 @@ export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: 
   return sidebar_keys_of(sorted) ?? [];
 }
 
+// ---- The tab range in the vertical strip: `v` there starts it, and the keys of the `tab_visual` mode drive it, each sent back by the module (`range_run_of`).
+
+// The `tab_visual` keys of one or two tokens that the strip's range runs, in key order. Each leaf's args must pass the schema, as for the sidebar table.
+export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): TabRangeKeyRow[] {
+  const range_tree = (current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.["tab_visual"];
+  const rows: TabRangeKeyRow[] = [];
+  const walk = (node: TreeNode | undefined, keys: string[]): void => {
+    if (node?.kind === "branch") {
+      if (keys.length < MAX_SIDEBAR_KEY_TOKENS) for (const [key, child] of Object.entries(node.children)) walk(child, [...keys, key]);
+      return;
+    }
+    const run = range_run_of(keymap, "tab_visual", keys);
+    if (run && plain_leaf(node) && node.steps.every(({ invocation }) => check_args(invocation.id, invocation.args))) rows.push({ keys, kind: run.kind });
+  };
+  walk(range_tree, []);
+  const sorted = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_KEY_ROWS);
+  return tab_range_keys_of(sorted) ?? [];
+}
+
 // The normal-mode bindings that run `hint.browser` alone, as key token lists in key order. The module takes them with the focus in Firefox's own dialogs and windows, where no content script hears them.
 export function chrome_hint_keys_of_keymap(keymap: CompiledKeymap | undefined): string[][] {
   const bindings: string[][] = [];
@@ -151,6 +196,46 @@ export function chrome_hint_keys_of_keymap(keymap: CompiledKeymap | undefined): 
   return chrome_hint_keys_of(sorted) ?? [];
 }
 
+// The `browser` chords bound to `mode.normal_once` alone, in key order.
+export function normal_once_keys_of_keymap(keymap: CompiledKeymap | undefined): string[] {
+  const chords = Object.entries(current_keymap(keymap)?.modes.browser?.children ?? {}).flatMap(([key, node]) => (node.kind === "leaf" && node.steps.length === 1 && node.steps[0]!.invocation.id === NORMAL_ONCE_COMMAND_ID ? [key] : []));
+  return normal_once_keys_of(chords.sort().slice(0, MAX_NORMAL_ONCE_KEYS)) ?? [];
+}
+
+// The commands that move the focus on purpose. A leaf with one of them leaves the focus where it went, so the sidebar's one-shot prefix does not pull it back.
+export const FOCUS_COMMAND_IDS: readonly string[] = ["pane.focus", "pane.focus_side", "browser.focus_page"];
+
+// The key paths of the scope tree's forward leaves that run a focus command, found on the compiled normal tree.
+export function focus_keys_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree): string[] {
+  const paths: string[] = [];
+  const walk = (scope: ScopeTree, node: TreeNode | undefined, path: string[]): void => {
+    for (const [token, child] of Object.entries(scope.children)) {
+      const compiled = node?.kind === "branch" ? node.children[token] : undefined;
+      if (child === "forward") {
+        if (compiled?.kind === "leaf" && compiled.steps.some((step) => FOCUS_COMMAND_IDS.includes(step.invocation.id))) paths.push([...path, token].join(" "));
+      } else if (!("native" in child)) walk(child, compiled, [...path, token]);
+    }
+  };
+  walk(tree, current_keymap(keymap)?.modes.normal, []);
+  return focus_keys_of(paths.slice(0, MAX_FOCUS_KEYS)) ?? [];
+}
+
+// The single keys of hint mode bound to `mode.escape` or `help.whichkey`, for the module's sessions. A key the picker takes itself (a character, Tab, Shift-Tab, Enter, Space, Backspace) never reaches the keymap in a session, and plain Escape always ends one, so neither gets a row.
+const PICKER_KEYS = new Set(["<Tab>", "<S-Tab>", "<Enter>", "<Space>", "<Backspace>", "<Escape>"]);
+const HINT_MODE_OPS: Record<string, HintModeKeyRow["op"]> = { "mode.escape": "escape", "help.whichkey": "whichkey" };
+export function hint_mode_keys_of_keymap(keymap: CompiledKeymap | undefined): HintModeKeyRow[] {
+  const hint = keymap?.modes.hint;
+  if (hint?.kind !== "branch") return [];
+  const rows: HintModeKeyRow[] = [];
+  for (const [key, node] of Object.entries(hint.children).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if ([...key].length === 1 || PICKER_KEYS.has(key) || node.kind !== "leaf" || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) continue;
+    const { invocation, capture, register } = node.steps[0]!;
+    const op = Object.hasOwn(HINT_MODE_OPS, invocation.id) ? HINT_MODE_OPS[invocation.id] : undefined;
+    if (op !== undefined && capture === undefined && register === undefined && invocation.prompt === undefined) rows.push({ key, op });
+  }
+  return hint_mode_keys_of(rows.slice(0, MAX_HINT_MODE_KEYS)) ?? [];
+}
+
 // The compiled branch cut to the keys of the scope tree, so the panels list only what the module runs on a locked page, with the labels and group names of the full tree.
 function branch_in_scope(branch: TreeBranch, scope: ScopeTree): TreeBranch {
   const children: Record<string, TreeNode> = {};
@@ -164,15 +249,38 @@ function branch_in_scope(branch: TreeBranch, scope: ScopeTree): TreeBranch {
   return { ...branch, children };
 }
 
+// The scope tree with the hint keys the module starts (`hint_keys`) added as leaves, so the which-key panels list them: the tree itself leaves a hint leaf out, because the module turns it into a start. A key the page hint mapping refuses stays out, so a panel lists only hints that run.
+export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | undefined, hint_links: boolean): ScopeTree {
+  const grown = structuredClone(tree);
+  const set = (at: Record<string, ScopeNode>, token: string, node: ScopeNode): void => void Object.defineProperty(at, token, { value: node, enumerable: true, writable: true, configurable: true });
+  for (const typed of tree.hint_keys ?? []) {
+    if (!page_hint_action_of(keymap, typed, hint_links).ok) continue;
+    const tokens = typed.split(" ");
+    const last = tokens.pop()!;
+    let at: Record<string, ScopeNode> | undefined = grown.children;
+    for (const token of tokens) {
+      const next: ScopeNode | undefined = Object.hasOwn(at, token) ? at[token] : undefined;
+      if (next === undefined) set(at, token, { children: {} });
+      else if (typeof next === "string" || !("children" in next)) {
+        at = undefined;
+        break;
+      }
+      at = (at[token] as { children: Record<string, ScopeNode> }).children;
+    }
+    if (at && !Object.hasOwn(at, last)) set(at, last, "forward");
+  }
+  return grown;
+}
+
 const shown_text = (text: string, max_chars: number): string => text.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, max_chars);
 
 // The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows. Undefined when which-key is off or the table is over a limit.
-export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined): WhichKeyTable | undefined {
+export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
   if (!normal || !(delay_ms >= 0)) return undefined;
   const border = keymap?.which_key_border ?? "square";
-  const shown = branch_in_scope(normal, tree);
+  const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap, hint_links));
   const panels: Record<string, WhichKeyTablePanel> = {};
   const table_panel_of = (panel: WhichKeyPanel): WhichKeyTablePanel | undefined => {
     const rows = panel.rows.slice(0, MAX_WHICH_KEY_ROWS).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));
@@ -299,14 +407,20 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   // The message each tab shows in the bar, in memory only like `bars`. The module hides it at `until`, and a tab entry drops it once `until` has passed.
   const toasts = new Map<string, BarToast>();
   let toast_count = 0;
+  // The caret or visual mode the module reports for each tab, in memory only like `bars`: a tab with no DesertFox page code has no record to keep it in, and the module reports `normal` when the mode ends.
+  const visual_modes = new Map<string, Mode>();
   // What the last hello said, kept so that a sync needs no hello read: the hello has its own limiter.
   let hello_bar = false;
   // Whether the last hello said the module shows the root list. An older module refuses a whole tree that holds the `help.whichkey` leaf, so the leaf goes only to one that says so.
   let hello_root_list = false;
+  // Whether the last hello said the module runs caret and visual mode. An older module refuses a whole tree that holds a native command it does not know, so the mode leaves go only to one that says so.
+  let hello_visual = false;
   // Whether that hello says the bar draws toasts. An older module builds a bar that ignores the field, so its refusals stay desktop notices.
   let hello_message = false;
   // Whether that hello says the module defines the mode commands, so the tree may carry them.
   let hello_mode_keys = false;
+  // Whether that hello says `hb`, so the which-key panels list the link-only hint keys, which an older module refuses.
+  let hello_hint_links = false;
   // The module keeps the DevTools key table in memory only, so each new hello gets it again.
   let devtools_keys_sent = false;
   // Counts each reset of `devtools_keys_sent`, so a send that a newer hello overtook does not mark the newer hello as served.
@@ -318,12 +432,16 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const hello = validate_module_hello(stored_hello);
     const flags = hello.ok ? hello.value : undefined;
     if (flags?.devtools_visual === true && !(await send_now("devtools.visual_keys", { keys: DEVTOOLS_VISUAL_KEYS })).ok) return false;
-    const keys = [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys: rows }) => (flags?.[flag] === true ? rows : [])), ...(has_hello_feature(flags, "c") ? [DEVTOOLS_CMDLINE_KEY] : [])];
+    const keys = [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys: rows }) => (flags?.[flag] === true ? rows : [])), ...(has_hello_feature(flags, HELLO_FEATURES.devtools_cmdline) ? [DEVTOOLS_CMDLINE_KEY] : [])];
     return (await send_now("devtools.keys", { keys })).ok;
   };
   const bar_built = (stored_hello: unknown): boolean => {
     const hello = validate_module_hello(stored_hello);
     return hello.ok && hello.value.v === BROWSER_MODULE_PROTOCOL_VERSION && hello.value.bar === true;
+  };
+  const visual_built = (stored_hello: unknown): boolean => {
+    const hello = validate_module_hello(stored_hello);
+    return hello.ok && hello.value.v === BROWSER_MODULE_PROTOCOL_VERSION && has_hello_feature(hello.value, HELLO_FEATURES.visual_mode);
   };
   const root_list_built = (stored_hello: unknown): boolean => {
     const hello = validate_module_hello(stored_hello);
@@ -351,9 +469,14 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     return toasts.get(id);
   };
   // A load hides the page's own fields but not the toast, which the page never reported.
-  const tab_with_bar = (id: string, tab: TabState | undefined): TabState => {
+  const tab_with_bar = (id: string, tab: TabState | undefined, entry = true): TabState => {
     const toast = live_toast(id);
-    const base = { mode: tab?.mode ?? "normal", live: tab?.live ?? false, ...(toast && { toast }) };
+    const held = visual_modes.get(id);
+    // A page with DesertFox's own script shows the mode it reports. A state entry of a tab with none holds the module's mode from an earlier write, which `held` replaces or ends. A fresh record keeps its own mode, a child frame's included, and takes `held` only over normal.
+    const written = tab?.mode ?? "normal";
+    const overridable = (VISUAL_REPORT_MODES as readonly string[]).includes(written);
+    const mode = tab?.live === true || !overridable ? written : entry ? (held ?? "normal") : written === "normal" ? (held ?? "normal") : written;
+    const base = { mode, live: tab?.live ?? false, ...(toast && { toast }) };
     if (loading.has(id)) return base;
     const { pending: _, count: __, ...top } = bars.get(id) ?? {};
     return { ...base, ...(child_keys.has(id) ? { ...top, ...child_keys.get(id) } : bars.get(id)) };
@@ -362,7 +485,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   const tab_of_record = (id: string, record: TabModeRecord): TabState => {
     if (record.awaiting_commit) loading.add(id);
     else loading.delete(id);
-    return tab_with_bar(id, tab_state_of(record));
+    return tab_with_bar(id, tab_state_of(record), false);
   };
 
   const kinds = deps.kinds ?? { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS };
@@ -384,11 +507,29 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     if (validate_message_list(kept, kinds.from_extension).ok) await deps.session.set({ [BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY]: kept });
   };
 
+  // The module says a tab entered or left caret or visual mode. Only the badge reads it, so a stale or forged claim shows a wrong label at worst. It counts only while the module said it runs the modes, and never past the state's tab cap.
+  const report_visual_mode = async (args: ModuleArgs): Promise<void> => {
+    const id = String(args.tab_id);
+    const mode = args.mode;
+    if (!hello_visual || !Number.isInteger(args.tab_id) || !(VISUAL_REPORT_MODES as readonly unknown[]).includes(mode)) return;
+    if (mode === "normal") visual_modes.delete(id);
+    else if (visual_modes.has(id) || visual_modes.size < MAX_STATE_TABS) visual_modes.set(id, mode as Mode);
+    else return;
+    await enqueue(async () => {
+      const state = await read_state();
+      if (state === undefined || !(await deps.is_on())) return;
+      if (!(id in state.tabs) && Object.keys(state.tabs).length >= MAX_STATE_TABS) return;
+      await write_state({ ...state, tabs: { ...state.tabs, [id]: tab_with_bar(id, state.tabs[id]) } });
+    });
+  };
+
+  const handlers: BrowserModuleDeps["handlers"] = { ...deps.handlers, "visual.report": report_visual_mode };
+
   const run_request = async (request: ModuleRequest): Promise<ModuleReply | undefined> => {
     const row = kinds.from_module[request.kind]!;
     const reply = (ok: boolean, error?: string, value?: string): ModuleReply | undefined =>
       row.reply ? { v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: request.id, ok, ...(error === undefined ? {} : { error }), ...(typeof value === "string" ? { value } : {}) } : undefined;
-    const handler = deps.handlers[request.kind];
+    const handler = handlers[request.kind];
     if (handler === undefined) return reply(false, "no handler for this kind");
     try {
       const answered = reply(true, undefined, (await handler(request.args)) ?? undefined);
@@ -447,10 +588,16 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_message = hello_bar && checked_hello.ok && checked_hello.value.bar_message === true;
     const root_list_changed = hello_root_list !== root_list_built(hello);
     hello_root_list = root_list_built(hello);
+    const visual_changed = hello_visual !== visual_built(hello);
+    hello_visual = visual_built(hello);
+    // A module that went away takes its modes with it.
+    if (!hello_visual) visual_modes.clear();
     const had_mode_keys = hello_mode_keys;
     hello_mode_keys = checked_hello.ok && checked_hello.value.mode_keys === true;
+    const had_hint_links = hello_hint_links;
+    hello_hint_links = checked_hello.ok && has_hello_feature(checked_hello.value, HELLO_FEATURES.hint_links);
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -464,8 +611,11 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     if (!(await deps.is_on())) {
       hello_bar = false;
       hello_root_list = false;
+      hello_visual = false;
+      visual_modes.clear();
       hello_message = false;
       hello_mode_keys = false;
+      hello_hint_links = false;
       devtools_keys_sent = false;
       hello_generation++;
       set_bar_seen(false);
@@ -484,6 +634,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     }
     // A locked page has no record, so its live toast would vanish from the rewrite.
     for (const id of [...toasts.keys()]) if (!(id in tabs) && live_toast(id) && Object.keys(tabs).length < MAX_STATE_TABS) tabs[id] = tab_with_bar(id, undefined);
+    for (const id of visual_modes.keys()) if (!(id in tabs) && Object.keys(tabs).length < MAX_STATE_TABS) tabs[id] = tab_with_bar(id, undefined);
     const bar_theme = bar_theme_of(await deps.read_theme?.());
     const blur_on_load = (await deps.read_blur_on_load?.()) === true;
     const keymap = disabled ? undefined : await deps.read_keymap();
@@ -492,16 +643,27 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const locked_keys = (check_args: CheckCommandArgs) => {
       const scope = keymap && deps.locked_commands && scope_tree_of(keymap, deps.locked_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command) : undefined, check_args };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links) : undefined, check_args };
     };
-    const without_root_list: CheckCommandArgs = (id, args) => (id === ROOT_LIST_COMMAND_ID ? undefined : deps.check_args(id, args));
-    let locked = locked_keys(hello_root_list ? deps.check_args : without_root_list);
+    // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
+    const with_visual: CheckCommandArgs = hello_visual ? deps.check_args : (id, args) => {
+      const checked = deps.check_args(id, args);
+      return id === MODE_COMMAND_ID && (VISUAL_REPORT_MODES as readonly unknown[]).includes(checked?.["mode"]) ? undefined : checked;
+    };
+    const without_root_list: CheckCommandArgs = (id, args) => (id === ROOT_LIST_COMMAND_ID ? undefined : with_visual(id, args));
+    let locked = locked_keys(hello_root_list ? with_visual : without_root_list);
     if (hello_root_list && !locked.which_key?.root) locked = locked_keys(without_root_list);
     const { fits, which_key } = locked;
+    // The pages of site rules take the same checked leaves, so the root list leaf follows the same hello rule there.
+    const address_trees = fits && deps.locked_commands ? address_trees_of_keymap(keymap, deps.locked_commands, locked.check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) })) : [];
     const sidebar_keys = sidebar_rows_of(keymap, deps.check_args);
+    const tab_range_keys = tab_range_rows_of(keymap, deps.check_args);
     const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
+    const normal_once_keys = normal_once_keys_of_keymap(keymap);
+    const focus_keys = fits ? focus_keys_of_keymap(keymap, fits) : [];
     const insert_keys = insert_rows_of(keymap, deps.check_args);
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }) });
+    const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }) });
     request_hello_read();
     request_messages_read();
   };
@@ -512,10 +674,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     // No state yet: a full sync is on its way or the setting just turned off.
     if (state === undefined) return;
     // A tab with no entry has nothing to clear, so a close need not rewrite the whole state.
-    if (record === undefined && !(tab_id in state.tabs)) return void (bars.delete(tab_id), toasts.delete(tab_id), child_keys.delete(tab_id), frame_keys.delete(tab_id), loading.delete(tab_id));
+    if (record === undefined && !(tab_id in state.tabs)) return void (bars.delete(tab_id), toasts.delete(tab_id), visual_modes.delete(tab_id), child_keys.delete(tab_id), frame_keys.delete(tab_id), loading.delete(tab_id));
     const tabs = { ...state.tabs };
     // A tab that closed, or whose new page took over, has nothing half-typed any more.
-    if (record === undefined) (bars.delete(tab_id), toasts.delete(tab_id), child_keys.delete(tab_id), frame_keys.delete(tab_id), loading.delete(tab_id));
+    if (record === undefined) (bars.delete(tab_id), toasts.delete(tab_id), visual_modes.delete(tab_id), child_keys.delete(tab_id), frame_keys.delete(tab_id), loading.delete(tab_id));
     if (record === undefined) delete tabs[tab_id];
     else if (tab_id in tabs || Object.keys(tabs).length < MAX_STATE_TABS) tabs[tab_id] = tab_of_record(tab_id, record);
     await write_state({ ...state, tabs });
@@ -606,6 +768,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   return {
     // Run at each background start, and after anything that changes the setting, the keymap or the switch.
     sync,
+    // The about: trees in the state the module reads now, for the run check.
+    published_address_trees: async (): Promise<readonly AddressTree[]> => (await read_state())?.address_trees ?? [],
     tab_changed,
     bar_report: (tab_id: number, frame_id: number, incognito: boolean, raw: Record<string, unknown>) => enqueue(() => bar_report_now(String(tab_id), frame_id, incognito, raw)),
     bar_focus: (tab_id: number, frame_id: number) => enqueue(() => bar_focus_now(String(tab_id), frame_id)),
@@ -637,4 +801,9 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       }
     },
   };
+}
+
+// `<A-o>` with the focus in Firefox's own sidebar, where no page hears it. Runs beside the page's own arm, which acts only in a page with the focus, so the two never both hold the keys. The reply only says whether the module armed. No hello flag gates the send: a module older than the kind refuses it, which reads as not armed.
+export async function arm_sidebar_once(call: (kind: string, args: ModuleArgs) => Promise<{ ok: boolean }>): Promise<boolean> {
+  return (await call(SIDEBAR_ONCE_KIND, {})).ok;
 }

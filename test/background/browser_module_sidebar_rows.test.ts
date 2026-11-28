@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_browser_module, sidebar_rows_of } from "../../src/background/browser_module.ts";
+import "../../src/background/command_modules.ts";
+import { arm_sidebar_once, create_browser_module, focus_keys_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
 import type { CheckCommandArgs } from "../../src/background/browser_module.ts";
-import { BROWSER_MODULE_STATE_STORAGE_KEY, MAX_KEY_ROWS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, BROWSER_MODULE_STATE_STORAGE_KEY, focus_keys_of, MAX_KEY_ROWS, normal_once_keys_of, tab_range_keys_of } from "../../src/shared/browser_module_protocol.ts";
+import type { ModuleArgs, ModuleStatus } from "../../src/shared/browser_module_protocol.ts";
+import { create_module_call } from "../../src/background/browser_module_call.ts";
 import { COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeLeaf, TreeNode } from "../../src/shared/prefix_tree.ts";
 
@@ -56,4 +65,90 @@ test("the state carries the sidebar table, and none while the switch is off", as
     const written = bucket[BROWSER_MODULE_STATE_STORAGE_KEY] as { sidebar_keys?: unknown };
     assert.deepEqual(written.sidebar_keys, disabled ? undefined : [{ keys: ["j"], id: "sidebar.down" }]);
   }
+});
+
+// A module channel that answers each request as the module core would: `answer` is the reply's ok and error.
+function module_answering(answer: { ok: boolean; error?: string }, status: ModuleStatus["result"] = "matched") {
+  const kinds: string[] = [];
+  const module_call = create_module_call({
+    send: async (kind, _args, on_id) => {
+      kinds.push(kind);
+      on_id?.("m1");
+      setImmediate(() => module_call.hear({ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: "m1", ...answer }));
+      return { ok: true, id: "m1" };
+    },
+    withdraw: async () => undefined,
+    read_status: async () => ({ result: status }) as ModuleStatus,
+    later: () => () => undefined,
+  });
+  return { kinds, call: (kind: string, args: ModuleArgs) => module_call.call(kind, args) };
+}
+
+// The shortcut handler runs the page's own arm whenever arm_sidebar_once is false.
+test("<A-o> falls back to the page arm, without a word, when a module older than sidebar.normal_once refuses the kind", async (t) => {
+  const logged = [t.mock.method(console, "warn"), t.mock.method(console, "error"), t.mock.method(console, "info")];
+  const older = module_answering({ ok: false, error: "the kind is not on the allow list" });
+  assert.equal(await arm_sidebar_once(older.call), false);
+  assert.deepEqual(older.kinds, ["sidebar.normal_once"]);
+  assert.deepEqual(logged.map((spy) => spy.mock.callCount()), [0, 0, 0]);
+});
+
+test("<A-o> skips the page arm when the module armed the sidebar, and sends nothing with the module off", async () => {
+  const known = module_answering({ ok: true });
+  assert.equal(await arm_sidebar_once(known.call), true);
+  assert.deepEqual(known.kinds, ["sidebar.normal_once"]);
+  const outside = module_answering({ ok: false, error: "The focus is not in the sidebar" });
+  assert.equal(await arm_sidebar_once(outside.call), false);
+  const off = module_answering({ ok: true }, "waiting");
+  assert.equal(await arm_sidebar_once(off.call), false);
+  assert.deepEqual(off.kinds, []);
+});
+
+test("the state names the chords of mode.normal_once and the tree's forward keys that move the focus", () => {
+  const compiled = { format_version: COMPILED_KEYMAP_VERSION, modes: { normal: branch({ g: branch({ t: leaf("tab.goto"), p: leaf("pane.focus") }), "<C-w>": leaf("browser.focus_page") }), browser: branch({ "<A-o>": leaf("mode.normal_once"), "<A-j>": leaf("tab.next"), "<A-p>": leaf("mode.normal_once") }) }, mode_indicator: "always", which_key_delay_ms: 0, toast_ms: 1, toast_error_ms: 1 } as unknown as CompiledKeymap;
+  assert.deepEqual(normal_once_keys_of_keymap(compiled), ["<A-o>", "<A-p>"]);
+  assert.deepEqual(normal_once_keys_of_keymap(undefined), []);
+  const tree = { children: { g: { children: { t: "forward", p: "forward" } }, "<C-w>": "forward" } } as const;
+  assert.deepEqual(focus_keys_of_keymap(compiled, tree), ["g p", "<C-w>"]);
+  assert.deepEqual(normal_once_keys_of(["<A-o>", "two words"]), undefined);
+  assert.deepEqual(focus_keys_of(["g p", 3]), undefined);
+});
+
+// ---- The tab range in the vertical strip.
+
+const real_check: CheckCommandArgs = (id, args) => {
+  const command = registry.get(id);
+  const checked = command && check_args(command, args);
+  return checked?.ok ? checked.args : undefined;
+};
+const compiled_default = (): CompiledKeymap => compile_config({ config: { ...empty_config(), keymap: {} }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+
+test("the default keymap gives the strip's range table, and the sidebar table the v that starts it", () => {
+  const keymap = compiled_default();
+  const rows = tab_range_rows_of(keymap, real_check);
+  const by_kind = (kind: string) => rows.filter((row) => row.kind === kind).map((row) => row.keys.join(" "));
+  assert.deepEqual(by_kind("move"), ["G", "g g", "j", "k"]);
+  assert.deepEqual(by_kind("act"), ["D", "b", "d", "g a", "m", "p", "r", "w", "y o", "y t", "y u", "y y"]);
+  assert.deepEqual(by_kind("end"), ["<C-[>", "<Escape>"]);
+  // The keys of normal mode that end the range first, and the key panel, need a page.
+  assert.ok(!rows.some((row) => ["g t", "?", "<A-?>"].includes(row.keys.join(" "))));
+  assert.deepEqual(tab_range_keys_of(rows), rows);
+  assert.ok(sidebar_rows_of(keymap, real_check).some((row) => row.keys.join(" ") === "v" && row.id === "sidebar.visual"));
+});
+
+test("the range table leaves out a leaf with another command, two actions, a guard, a prompt or refused args, and is empty with no keymap", () => {
+  const range = (children: Record<string, TreeNode>): CompiledKeymap => ({ ...keymap({}), modes: { normal: branch({}), tab_visual: branch(children) } }) as unknown as CompiledKeymap;
+  const with_args = (id: string, args: Record<string, unknown>, more: Partial<TreeLeaf> = {}): TreeLeaf => ({ kind: "leaf", steps: [{ invocation: { id, args }, runs_in: "background", count_rule: "repeat" }], ...more });
+  const mixed = with_args("tab.act", { action: "pin" });
+  mixed.steps.push({ invocation: { id: "tab.next" }, runs_in: "background", count_rule: "repeat" });
+  // The first close moves the focus out of the range, so a second one would close that tab.
+  const two_acts = with_args("tab.act", { action: "close" });
+  two_acts.steps.push(two_acts.steps[0]!);
+  const rows = tab_range_rows_of(
+    range({ c: two_acts, j: with_args("tab.visual", { action: "down" }), s: with_args("tab.visual", { action: "start" }), x: mixed, a: with_args("tab.act", { action: "pin" }, { when_focus: "input" }), q: with_args("mode.set", { mode: "insert" }), "<Escape>": with_args("mode.escape", {}) }),
+    any_args,
+  );
+  assert.deepEqual(rows, [{ keys: ["<Escape>"], kind: "end" }, { keys: ["j"], kind: "move" }]);
+  assert.deepEqual(tab_range_rows_of(range({ j: with_args("tab.visual", { action: "down" }) }), () => undefined), []);
+  assert.deepEqual(tab_range_rows_of(undefined, any_args), []);
 });
