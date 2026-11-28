@@ -4,6 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CTRL } from "./harness.mjs";
+import { HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "keys"];
@@ -201,7 +202,7 @@ export async function run_cases(context) {
   await tab_case("on about:preferences ;; opens the line with hint typed, and --links with Enter labels the page in the window's layer, Escape ends it and a line with an unmapped arg labels nothing", async () => {
     await home("ph_line");
     await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
-    await poll_until("the hello to say the module starts typed hint lines", async () => (parseInt((await session_value("desertfox_browser_module_hello"))?.b ?? "0", 16) & (1 << 9)) !== 0, { timeout_ms: 5000 });
+    await poll_until("the hello to say the module starts typed hint lines", async () => (parseInt((await session_value("desertfox_browser_module_hello"))?.b ?? "0", 16) & (1 << HELLO_FEATURE_BITS.cmdline_hints)) !== 0, { timeout_ms: 5000 });
     await press_keys(";;");
     await panel.wait_open(";; on about:preferences");
     await panel.line_holds("hint ");
@@ -216,6 +217,7 @@ export async function run_cases(context) {
     await press_keys(";;");
     await panel.wait_open(";; again");
     await press_keys("-k", "minus", "-k", "minus", "grab");
+    await panel.line_holds("hint --grab");
     await press_keys("-k", "Return");
     await poll_until("the line to close", async () => (await panel.state()).state === "none", { timeout_ms: 5000 });
     await sleep(1500);
