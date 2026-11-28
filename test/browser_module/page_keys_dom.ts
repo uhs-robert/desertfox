@@ -46,6 +46,7 @@ export class El {
   shadow: El | null = null;
   host: El | null = null;
   contentDocument: El | null = null;
+  nodePrincipal: { equals: (other: unknown) => boolean } | null = null;
   connected = false;
   visible = true;
   disabled = false;

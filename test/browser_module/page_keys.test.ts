@@ -16,6 +16,9 @@ const element = (local_name: string, top: number, attrs: Record<string, string> 
 const heading = (level: number, top: number, text = `Heading ${level} at ${top}`) => element(`h${level}`, top, {}, text);
 const paragraph = (top: number, text = "A paragraph of running text that is long enough to count as a stop.") => element("p", top, {}, text);
 
+const SAME_ORIGIN = { equals: (other: unknown) => other === SAME_ORIGIN };
+const OTHER_ORIGIN = { equals: (other: unknown) => other === OTHER_ORIGIN };
+
 // The frame script as Firefox runs it in one tab, over `page`. `send` is what it sends the parent.
 function frame_world(build: (page: Page) => void, { inner = 7, enabled = true } = {}) {
   const page = new Page();
@@ -36,6 +39,7 @@ function frame_world(build: (page: Page) => void, { inner = 7, enabled = true } 
     body: page.body,
     documentElement: page.root,
     querySelectorAll: (selector: string) => page.root.querySelectorAll(selector),
+    nodePrincipal: SAME_ORIGIN,
     elementFromPoint: () => null,
     execCommand: (name: string, _ui: boolean, text: string) => {
       executed.push(`${name}:${text}`);
@@ -101,6 +105,26 @@ test("]i and [i walk the form controls in page order through shadow roots, from 
   assert.equal(world.page.active, first, "a count past the first control stops on it");
   world.key("page.focus_field", { direction: "prev", steps: 1 });
   assert.equal(world.page.active, first, "before the first control nothing moves");
+});
+
+test("]i and [i enter a frame of the page's own origin and never a frame of another origin", () => {
+  const same_field = control("input", 10, { type: "text" });
+  const other_field = control("input", 20, { type: "text" });
+  const same_frame = new El("iframe", {}, null);
+  const other_frame = new El("iframe", {}, null);
+  const same_doc = new El("html", {}, null);
+  const other_doc = new El("html", {}, null);
+  same_doc.append(same_field);
+  other_doc.append(other_field);
+  same_doc.nodePrincipal = SAME_ORIGIN;
+  other_doc.nodePrincipal = OTHER_ORIGIN;
+  same_frame.contentDocument = same_doc;
+  other_frame.contentDocument = other_doc;
+  const world = frame_world((page) => page.add(other_frame, same_frame));
+  world.key("page.focus_field", { direction: "next", steps: 1 });
+  world.key("page.focus_field", { direction: "next", steps: 1 });
+  assert.equal(other_field.focused, 0, "a cross-origin frame is not read");
+  assert.equal(same_field.focused > 0, true, "a same-origin frame is");
 });
 
 test("]l and [l focus the next and previous link and ignore anchors with no href", () => {

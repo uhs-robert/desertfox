@@ -211,7 +211,8 @@
           } catch (_) {
             inner = null;
           }
-          if (inner) collect(inner, selector, test, [...frames, element], found, depth + 1);
+          // The script runs with the system principal, so a cross-origin frame in this process is readable. Only a frame of the page's own origin is entered.
+          if (inner && inner.nodePrincipal?.equals(content.document.nodePrincipal)) collect(inner, selector, test, [...frames, element], found, depth + 1);
         }
       }
       return found;
