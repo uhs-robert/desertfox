@@ -627,6 +627,7 @@
     }
 
     // Where the focus sits in chrome, when it is a place this file labels: a tab's prompt or a settings sub-dialog (both a `dialogFrame`), an open panel this file labels, or the Library or Page Info.
+    const in_dialog_frame = (win, doc) => doc !== win.document && !!doc.defaultView?.browsingContext?.embedderElement?.classList?.contains("dialogFrame");
     // Undefined with the focus in a page, whose content script takes the keys, or anywhere else.
     function chrome_place(win) {
       const type = window_type(win);
@@ -637,7 +638,7 @@
       if (!doc) return undefined;
       if (doc !== win.document && doc === sidebar_panel_document(win)) return { doc, frame_win: doc.defaultView, sidebar: true };
       if (doc === win.document && in_vertical_strip(win, focused)) return { strip: true };
-      if (doc !== win.document && doc.defaultView?.browsingContext?.embedderElement?.classList?.contains("dialogFrame")) return labelled_dialog(doc) ? { doc, frame_win: doc.defaultView } : undefined;
+      if (in_dialog_frame(win, doc)) return labelled_dialog(doc) ? { doc, frame_win: doc.defaultView } : undefined;
       // A panel view that slid in, such as the blocked-download view, can leave no element focused. The keys then go to the window's own document, under the open panel.
       const nothing_focused = focused === win.document.documentElement || focused === win.document.body;
       const opened = open_panels(win.document).find(({ panel }) => holds(panel, focused) || nothing_focused);
@@ -652,7 +653,12 @@
 
     // A field where a session would read what the user types: the address bar, the find bar, a tab-modal prompt, or a page no content script reaches.
     // `focused_element` stops at a page in another process, so the window's input state covers a field there.
-    const field_focused = (win) => core.is_field(core.focused_element(win)) || core.ime_in_field(win);
+    // A select in a labelled dialog is no field: Firefox opens the print dialog with its printer select focused, and gB must start there. A text field there still is one.
+    function field_focused(win) {
+      const focused = core.focused_element(win);
+      const select_in_dialog = focused?.localName === "select" && in_dialog_frame(win, focused.ownerDocument) && labelled_dialog(focused.ownerDocument);
+      return (core.is_field(focused) && !select_in_dialog) || core.ime_in_field(win);
+    }
 
     // The window the request names, only when it is a browser window in front. A window that lost the focus between the key and the request gets no session.
     function window_for(window_id) {

@@ -151,6 +151,35 @@ export async function run_cases(context) {
     await poll_until("the page to read the typed text", async () => (await page_title()) === "gB", { timeout_ms: 5000 });
   });
 
+  // Chrome code in the print dialog's document: `code` gets { doc, deep }. Null while the dialog has not loaded.
+  const PRINT = "chrome://global/content/print.html";
+  const in_print = (code) =>
+    chrome(`(async () => {
+      const frame = [...${W}.document.querySelectorAll(".dialogFrame")].find((f) => f.contentDocument?.documentURI.startsWith(${JSON.stringify(PRINT)}) && f.contentDocument.readyState === "complete");
+      if (!frame) return null;
+      const doc = frame.contentDocument;
+      const find = (root, selector) => root.querySelector(selector) ?? [...root.querySelectorAll("*")].map((e) => e.openOrClosedShadowRoot && find(e.openOrClosedShadowRoot, selector)).find(Boolean) ?? null;
+      return (${code})({ doc, deep: (selector) => find(doc, selector) });
+    })()`);
+
+  await tab_case("the print dialog opened with Ctrl+P has the printer select focused, and gB typed there labels its controls and a Cancel pick closes it", async () => {
+    await home("dh_print");
+    await press_keys("-M", "ctrl", "p", "-m", "ctrl");
+    await poll_until("the print preview to settle", async () => (await in_print(`({ deep }) => !!deep("#printer-picker")`)) === true, { timeout_ms: 10000 });
+    await sleep(800);
+    // Firefox opens the dialog with the select focused. The test keeps it there, since moving the focus first hid this.
+    const focus = await in_print(`({ doc }) => doc.activeElement?.id ?? doc.activeElement?.localName ?? null`);
+    expect(focus === "printer-picker", `the print dialog opened with the focus on ${focus}, not the printer select`);
+    await in_print(`({ deep }) => { deep("#more-settings > summary").scrollIntoView({ block: "center" }); return true; }`);
+    const labels = await start_hints(W, "the print dialog");
+    const cancel = label_of(labels, (target) => target === "cancel-button");
+    expect(cancel !== undefined, `no label on Cancel: ${labels.map((label) => label.target).join(", ")}`);
+    expect((await in_print(`({ doc }) => doc.activeElement?.id`)) === "printer-picker", "gB moved the printer select's focus or typed into it");
+    await press_keys(...cancel.split(""));
+    await poll_until("the Cancel pick to close the dialog", async () => (await in_print(`() => true`)) === null, { timeout_ms: 5000 });
+    await expect_ended(W, "a pick in the print dialog");
+  });
+
   await tab_case("in a settings sub-dialog gB labels its buttons, closing the dialog mid-session ends it, and a pick of Cancel closes the dialog", async () => {
     await home("dh_subdialog");
     await open_tab("about:preferences");

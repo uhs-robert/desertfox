@@ -96,6 +96,24 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
+  await run_case("after a finished one-shot in the history list, Firefox's menu bar is not active and a plain j reaches the list", async () => {
+    await select_first_tab();
+    await show_history();
+    await into_list();
+    const row = (await focus()).panel;
+    const mark = events.length;
+    await arm();
+    await press_keys("j");
+    await explain(wait_event(mark, scroll_of("p57s_a"), "j after Alt+O to scroll the page"));
+    await explain(poll_until("the hold to end after the leaf", async () => (await held()) === null));
+    await sleep(300);
+    const bar = await menu_bar();
+    expect(bar.inactive === "true" && bar.open === 0, `the menu bar is active after the one-shot: ${JSON.stringify(bar)}`);
+    await press_keys("j");
+    await explain(poll_until("a plain j to move the list", async () => (await focus()).panel !== row));
+    await hide_panel();
+  });
+
   await run_case("in the history search box, Alt+O then gt goes to the next tab, types nothing and keeps the focus in the box", async () => {
     await select_first_tab();
     await show_history();

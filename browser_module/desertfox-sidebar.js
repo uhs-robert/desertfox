@@ -301,10 +301,9 @@
     // Firefox fires the shortcut for the chord's own keydown, so a `sidebar.normal_once` this soon after a chord typed here only confirms it. Else a second chord that ended the hold would start it again.
     const ONCE_CONFIRM_MS = 1000;
 
-    // Per window: the walk of the one sequence, the element that had the focus and the chords that end it. `waiting` marks the hold after a key that opens the command line, and `refocus` whether the reply to a forwarded leaf brings the focus back.
+    // Per window: the walk of the one sequence, the element that had the focus and the chords that end it. `waiting` marks the hold after a key that opens the command line.
+    // The walk brings the focus back to that element after the leaf (`return_focus_to`).
     const onces = new Map();
-    // Per window, the sequence started last, even one that has ended.
-    const latest_once = new WeakMap();
     // Per window, when a chord was last typed here.
     const chord_at = new WeakMap();
     // The windows where the module stopped a key with Alt. Firefox reads the Alt keyup after a stopped keydown as a lone Alt and opens the menu bar, so that keyup stops here too.
@@ -330,12 +329,10 @@
       once.timer = win.setTimeout(() => onces.get(win) === once && once.turn === turn && end_once(win), ONCE_IDLE_MS);
     };
 
-    // `completed` says the sequence ran its leaf, so a late reply may still bring the focus back.
-    function end_once(win, completed = false) {
+    function end_once(win) {
       const once = onces.get(win);
       if (!once) return;
       onces.delete(win);
-      once.cancelled = !completed;
       win.clearTimeout?.(once.timer);
       once.walk.end();
       core.release_keys(win, ONCE_OWNER);
@@ -345,15 +342,12 @@
     // The extension took the held text and opens the line in the page now. Its answer comes only when that line closes, so the hold ends here.
     function line_taken(win, once) {
       if (onces.get(win) !== once || !once.waiting) return;
-      end_once(win, true);
+      end_once(win);
       focus_line(win, once);
     }
 
     function after_reply(win, once) {
-      if (onces.get(win) === once && once.waiting) return end_once(win, true);
-      // A reply that comes after the sequence was cancelled, or once a newer one started, must not take the focus back. A key can start one before the timer runs.
-      const may_refocus = () => latest_once.get(win) === once && !once.cancelled;
-      if (once.refocus && may_refocus()) win.setTimeout(() => may_refocus() && focus_back(win, once.element), 0);
+      if (onces.get(win) === once && once.waiting) end_once(win);
     }
 
     // A line that opens in the page focuses itself inside the page only, and the window's focus would stay in the sidebar, so later keys would miss it. The module's own line panel takes the focus itself.
@@ -383,14 +377,13 @@
       // A second ask starts the sequence again.
       end_once(win);
       const chords = chords_in(win);
-      const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, refocus: false, walk: undefined };
-      once.walk = core.key_walk(win, { group, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
+      const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined };
+      once.walk = core.key_walk(win, { group, return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
       if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
       // A key typed before the chord is not the start of a row or a binding typed after the sequence.
       forget_held_keys(win);
       core.hold_keys(win, ONCE_OWNER);
       onces.set(win, once);
-      latest_once.set(win, once);
       once_timer(win, once);
       // The extension's ask arms the hold with no key of this feature, so the core hears here that the held keys are gone.
       retell_pending(win);
@@ -446,14 +439,11 @@
       if (step.kind === "held") return;
       if (step.kind === "line") {
         once.waiting = true;
-        once.refocus = false;
         return;
       }
       if (step.kind === "ran") {
-        once.refocus = step.forward && !core.focus_keys(win).includes(step.keys);
         if (step.held) once_timer(win, once);
-        else end_once(win, true);
-        if (!step.forward) win.setTimeout(() => focus_back(win, once.element), 0);
+        else end_once(win);
         return;
       }
       end_once(win);
@@ -462,14 +452,6 @@
       if (step.kind !== "none" || is_field(once.element)) return;
       const refused = core.send("run", { keys: step.keys, count: 0 });
       if (!refused.ok) core.log_once(`a key was not sent to DesertFox: ${refused.problem}`);
-    }
-
-    // After the command the focus goes back to the sidebar element that had it, unless the command put it in a text field or the user left the window.
-    function focus_back(win, element) {
-      if (!element?.isConnected || win.closed || Services.focus?.activeWindow !== win || !core.may_act(win)) return;
-      const now = core.focused_element(win);
-      if (now === element || core.is_field(now) || core.ime_in_field(win) || !has_function(element, "focus")) return;
-      element.focus();
     }
 
     // ---- The tab range in the strip. Firefox keeps the active tab in every multiselection, so `v` first makes the focused tab the active one, and the range's anchor is that tab.
