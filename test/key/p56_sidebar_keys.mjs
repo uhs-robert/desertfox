@@ -1,5 +1,7 @@
 // The browser module's sidebar keys with real keys: j, k, Enter, d, / and Escape in the history and open tabs panels and in the vertical tab strip, and gB over the history rows and the default bookmarks tree.
 // The sidebar table is the one the extension builds from the default keymap's sidebar mode.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
@@ -14,7 +16,7 @@ const HELPERS = `
 `;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, config_copy, load_config_dir, config_dir } = context;
   const steps = module_steps(context);
   const { chrome, session_value, set_session_value, module_status } = steps;
 
@@ -260,6 +262,34 @@ export async function run_cases(context) {
     await press_keys("E", "H");
     await explain(poll_until("EH to move the sidebar back", async () => await at_start(), { timeout_ms: 5000 }));
     await hide_panel();
+  });
+
+  await run_case("in the history list, with the pane group moved to Q, Q then L moves the sidebar to the right and Q then H back", async () => {
+    const dir = config_copy();
+    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"En" = ""\n"EN" = ""\n"Eu" = ""\n"Ex" = ""\n"E<" = ""\n"E>" = ""\n"E=" = ""\n"Eh" = ""\n"El" = ""\n"Ek" = ""\n"ES" = ""\n"ED" = ""\n"EH" = ""\n"EL" = ""\n"EJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\n');
+    await load_config_dir(dir);
+    try {
+      await poll_until("the state to name Q as the pane group", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["Q"]));
+      await sidebar_table_ready();
+      const at_start = () => chrome(`(async () => Services.prefs.getBoolPref("sidebar.position_start", true))()`);
+      on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.position_start"))()`));
+      await show_panel("viewHistorySidebar");
+      await clear_search();
+      await into_list();
+      expect(await at_start(), "the sidebar does not start at the start side");
+      await press_keys("Q", "L");
+      await explain(poll_until("QL to move the sidebar to the end", async () => !(await at_start()), { timeout_ms: 5000 }));
+      await sleep(500);
+      await chrome(`(async () => { ${W}.SidebarController.browser.focus(); })()`);
+      await explain(poll_until("the focus to be in the sidebar", async () => (await focus()).in_panel));
+      await press_keys("Q", "H");
+      await explain(poll_until("QH to move the sidebar back", async () => await at_start(), { timeout_ms: 5000 }));
+      await hide_panel();
+
+    } finally {
+      await load_config_dir(config_dir);
+      await poll_until("the state to name E as the pane group again", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["E"]));
+    }
   });
 
   await run_case("in the open tabs panel d closes the row's tab", async () => {
