@@ -8,7 +8,7 @@ import type { CommandMeta, Mode } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { AddressTree, BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
+import type { AddressTree, BarConfig, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -19,6 +19,9 @@ import {
   bar_config_of,
   bar_fields_of,
   bar_theme_of,
+  CARET_KEY_MODES,
+  caret_keys_of,
+  is_caret_arrow_key,
   DEVTOOLS_FLAGGED_KEYS,
   DEVTOOLS_TOOL_SECOND_KEYS,
   DEVTOOLS_TREE_KEYS,
@@ -189,6 +192,62 @@ export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args
   const base = rows.sort(by_keys).slice(0, MAX_KEY_ROWS);
   const sorted = [...base, ...container_rows.sort(by_keys).slice(0, MAX_KEY_ROWS - base.length)].sort(by_keys);
   return tab_range_keys_of(sorted) ?? [];
+}
+
+// ---- Caret and visual mode on a parent-process about: page: the module runs the moves itself, from these tables.
+
+// The op the module runs for a leaf's checked args, or undefined for a command it has no op for (e, W, ^, f, a find, a mode switch). A yank into a register stays out: registers live in the extension.
+function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | undefined {
+  if (id === "visual.act") {
+    if (args["action"] === "swap") return "swap";
+    return args["action"] === "yank" && (args["register"] ?? "") === "" ? "yank" : undefined;
+  }
+  if (id !== "caret.move" || args["big"] === true) return undefined;
+  const back = args["direction"] === "back";
+  switch (args["unit"]) {
+    case "char":
+      return back ? "char_back" : "char_forward";
+    case "line":
+      return back ? "line_up" : "line_down";
+    case "word":
+      return back ? "word_back" : "word_forward";
+    // The page ignores the direction of the line and text ends, so the module does too.
+    case "line_start":
+      return "line_start";
+    case "line_end":
+      return "line_end";
+    case "start":
+      return "text_start";
+    case "end":
+      return "text_end";
+    default:
+      return undefined;
+  }
+}
+
+// Each caret mode's keys of one or two tokens whose plain leaf runs one command with a module op, in key order. Arrow keys stay out, as Firefox's own moves. Undefined with no current keymap, so the module keeps its fixed tables. A mode the compiler dropped, because the user unbound all its keys, gets an empty table.
+export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): CaretKeys | undefined {
+  const current = current_keymap(keymap);
+  if (current === undefined) return undefined;
+  const tables: CaretKeys = {};
+  for (const mode of CARET_KEY_MODES) {
+    const rows: CaretKeyRow[] = [];
+    const walk = (node: TreeNode | undefined, keys: string[]): void => {
+      if (node?.kind === "branch") {
+        if (keys.length < MAX_SIDEBAR_KEY_TOKENS) for (const [key, child] of Object.entries(node.children)) walk(child, [...keys, key]);
+        return;
+      }
+      if (node === undefined || keys.length === 0 || keys.some(is_caret_arrow_key) || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) return;
+      const { invocation, capture } = node.steps[0]!;
+      if (capture !== undefined || invocation.prompt !== undefined) return;
+      const args = check_args(invocation.id, invocation.args);
+      const op = args && caret_op_of(invocation.id, args);
+      if (op) rows.push({ keys, op });
+    };
+    walk((current.modes as Record<string, TreeNode | undefined>)[mode], []);
+    tables[mode] = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_KEY_ROWS);
+  }
+  return caret_keys_of(tables);
 }
 
 // The normal-mode bindings that run `hint.browser` alone, as key token lists in key order. The module takes them with the focus in Firefox's own dialogs and windows, where no content script hears them.
@@ -542,6 +601,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_hint_states = false;
   // The same for `ht`, the text copies.
   let hello_hint_texts = false;
+  // Whether that hello says the module reads the caret tables. An older module keeps its fixed table, so it gets none.
+  let hello_caret_keys = false;
   // The module keeps the DevTools key table in memory only, so each new hello gets it again.
   let devtools_keys_sent = false;
   // Counts each reset of `devtools_keys_sent`, so a send that a newer hello overtook does not mark the newer hello as served.
@@ -723,8 +784,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const had_hint_texts = hello_hint_texts;
     hello_hint_states = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_states");
     hello_hint_texts = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_texts");
+    const had_caret_keys = hello_caret_keys;
+    hello_caret_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "caret_keys");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_caret_keys !== had_caret_keys || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -746,6 +809,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_hint_filters = false;
       hello_hint_states = false;
       hello_hint_texts = false;
+      hello_caret_keys = false;
       devtools_keys_sent = false;
       hello_generation++;
       set_bar_seen(false);
@@ -797,7 +861,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const sidebar_groups = sidebar_groups_of_keymap(keymap, sidebar_keys);
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }) });
+    const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args) : undefined;
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }) });
     request_hello_read();
     request_messages_read();
   };

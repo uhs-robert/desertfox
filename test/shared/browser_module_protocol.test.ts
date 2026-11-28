@@ -32,6 +32,8 @@ import {
   MAX_INSERT_KEY_ROWS,
   insert_keys_of,
   tab_range_keys_of,
+  caret_keys_of,
+  CARET_KEY_OPS,
   validate_scope_tree,
   MAX_KEY_ROWS,
   MAX_MESSAGE_LIST_BYTES,
@@ -849,6 +851,42 @@ test("the range table takes key rows of a known kind, and a bad row, a kind it d
   assert.deepEqual(kept.ok && kept.value.tab_range_keys, rows);
   const without = validate_module_state(state({ tab_range_keys: [{ keys: ["j"], kind: "jump" }] }));
   assert.ok(without.ok && without.value.tab_range_keys === undefined, "a bad table is left out and the state stays");
+});
+
+test("the caret tables take rows per mode: an unknown op or an arrow key skips its row, and a bad table drops only its mode", () => {
+  const caret = [{ keys: ["n"], op: "line_down" }, { keys: ["g", "g"], op: "text_start" }];
+  const visual = [{ keys: ["o"], op: "swap" }, { keys: ["y"], op: "yank" }];
+  assert.deepEqual(caret_keys_of({ caret, visual, later: 1 }), { caret, visual });
+  assert.deepEqual(caret_keys_of({ caret: [] }), { caret: [] }, "an empty table is kept: the mode takes no move key");
+  assert.deepEqual(caret_keys_of({ caret: [...caret, { keys: ["z"], op: "page_down" }, { keys: ["<ArrowDown>"], op: "line_down" }, { keys: ["<S-ArrowLeft>"], op: "char_back" }] }), { caret });
+  const bad_tables = [
+    "n",
+    [{ keys: ["n"], op: 3 }],
+    [{ keys: ["n"] }],
+    [{ keys: [], op: "line_down" }],
+    [{ keys: ["g", "g", "g"], op: "text_start" }],
+    [{ keys: ["two words"], op: "line_down" }],
+    [{ keys: ["x\u0000"], op: "line_down" }],
+    [{ keys: ["g"], op: "text_end" }, { keys: ["g", "g"], op: "text_start" }],
+    [{ keys: ["g", "g"], op: "text_start" }, { keys: ["g"], op: "text_end" }],
+    [{ keys: ["n"], op: "line_down" }, { keys: ["n"], op: "line_up" }],
+    Array.from({ length: MAX_KEY_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], op: "line_down" })),
+  ];
+  for (const bad of bad_tables) assert.deepEqual(caret_keys_of({ caret: bad, visual }), { visual }, JSON.stringify(bad).slice(0, 60));
+  assert.equal(caret_keys_of({ caret: "n" }), undefined);
+  assert.equal(caret_keys_of([caret]), undefined);
+  assert.deepEqual(caret_keys_of({ caret: Array.from({ length: MAX_KEY_ROWS }, (_, index) => ({ keys: [`<F${index + 1}>`], op: CARET_KEY_OPS[index % CARET_KEY_OPS.length] })) })?.caret?.length, MAX_KEY_ROWS);
+  const kept = validate_module_state(state({ caret_keys: { caret, visual_line: [{ keys: ["n"], op: "fly" }] } }));
+  assert.deepEqual(kept.ok && kept.value.caret_keys, { caret, visual_line: [] });
+  const without = validate_module_state(state({ caret_keys: { caret: "n" } }));
+  assert.ok(without.ok && without.value.caret_keys === undefined, "a bad field is left out and the state stays");
+});
+
+test("the caret_keys feature reads back from its bit 8 and has no frozen code", () => {
+  assert.equal(HELLO_FEATURE_BITS.caret_keys, 8);
+  assert.equal(has_hello_feature({ b: "100" }, "caret_keys"), true);
+  assert.equal(has_hello_feature({ b: "ff", f: "hk v hb c hf hx ht rt" }, "caret_keys"), false);
+  assert.ok(!Object.hasOwn(HELLO_FEATURES, "caret_keys"));
 });
 
 test("the Space toggle needs both hb and rt in the hello", () => {
