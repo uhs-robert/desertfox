@@ -1063,6 +1063,7 @@ test("the keys work in the synced tabs panel, old and new", () => {
     run_timers();
     assert.deepEqual(typed, ["ArrowDown"]);
   }
+});
 
 // ---- The tab range in the vertical strip, `v`.
 
