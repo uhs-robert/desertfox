@@ -203,6 +203,7 @@ export async function run_cases(context) {
     let ok = null;
     await poll_until("a label on OK", async () => (ok = await chrome(login_ok_label)) !== null, { timeout_ms: 5000 });
     await take_shot("/tmp/desertfox-grant-hints-login.png");
+    await sleep(LABELS_SEEN_MS);
     await press_keys(...ok.split(""));
     await poll_until("the confirm mark to show", () => chrome(confirm_shown), { timeout_ms: 3000 });
     await sleep(800);

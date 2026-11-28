@@ -217,6 +217,9 @@ test("in a tab's prompt the buttons in the dialog's shadow root get labels at th
   assert.deepEqual(rows.map((row) => row.slice(1)), [[500, 350, 60, 24], [600, 350, 60, 24]]);
   await run.draw(5, [[rows[0]![0]!, "a"], [rows[1]![0]!, "s"]]);
   assert.deepEqual(run.chrome.labels().map((label) => [label.left, label.top]), [["500px", "350px"], ["600px", "350px"]]);
+  // A prompt's pick must name the label the user's keys spelled, typed after the labels showed a while.
+  run.chrome.clock.now += 300;
+  run.chrome.press("s");
   assert.equal((await run.pick(5, rows[1]![0]!))?.ok, true);
   const chrome = run.chrome as unknown as { cancel: Node; accept: Node; field: Node };
   assert.deepEqual([chrome.cancel.clicks, chrome.accept.clicks], [1, 0]);
@@ -261,6 +264,8 @@ test("a pick in a prompt the page replaced is refused, so a page cannot slip ano
   await run.draw(5, [[rows[0]![0]!, "a"], [rows[1]![0]!, "s"]]);
   const chrome = run.chrome as unknown as { accept: Node };
   chrome.accept.remove();
+  run.chrome.clock.now += 300;
+  run.chrome.press("a");
   assert.equal((await run.pick(5, rows[0]![0]!))?.error, "The hint's target is gone");
   assert.equal(chrome.accept.clicks, 0);
 });
