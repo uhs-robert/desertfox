@@ -561,7 +561,7 @@ test("hints on Firefox's own pages: the want carries the token and the matched k
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["page_hints.want"], { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 });
   const collect = (action: unknown, more: Record<string, unknown> = {}) => validate_message({ v: V, id: "p1", kind: "page_hints.collect", args: { session: 1, start: 2, action, colors: "", ...more } }, EXTENSION_TO_MODULE_KINDS);
   for (const action of PAGE_HINT_ACTIONS) assert.ok(collect(action).ok, action);
-  for (const action of ["here", "copy", "inspect", "", undefined, 1]) assert.equal(collect(action).ok, false, String(action));
+  for (const action of ["here", "copy", "delete", "", undefined, 1]) assert.equal(collect(action).ok, false, String(action));
   // The filter is a name of a list and the rapid flag a number, so a selector or an address still never fits: the only text is the colors.
   for (const filter of [undefined, "links", "images", "frames"]) assert.ok(collect("tab", { filter, rapid: 1 }).ok, String(filter));
   for (const filter of ["a[href]", "inspect", "", 1]) assert.equal(collect("tab", { filter }).ok, false, String(filter));

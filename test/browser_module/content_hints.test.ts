@@ -69,6 +69,7 @@ function restricted_window(firefox: Firefox, options: Options, build: (root: Nod
   const to_child: Sent[] = [];
   const browser = Object.assign(new Node("browser", { box: AREA }), {
     isRemoteBrowser: true,
+    contentPrincipal: principal,
     remoteType: remote_type,
     innerWindowID: 10,
     browsingContext: { currentWindowGlobal: { documentPrincipal: principal, documentURI: { spec: address } } },
@@ -114,7 +115,7 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
     content: chrome.content,
     Services: { prefs: firefox.Services.prefs, appinfo: { remoteType: remote_type } },
     Components: { interfaces: { nsIImageLoadingContent: { CURRENT_REQUEST: 0 } } },
-    ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.set(next_timer, run), next_timer++), clearTimeout: (id: number) => void timers.delete(id) }) },
+    ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.set(next_timer, run), next_timer++), clearTimeout: (id: number) => void timers.delete(id), ContentDOMReference: { get: (element: Node) => ({ browsingContextId: 7, id: 0.25, element_name: element.localName }) } }) },
     addMessageListener: (name: string, listener: (message: { data: unknown }) => void) => message_listeners.set(name, [...(message_listeners.get(name) ?? []), listener]),
     addEventListener: (type: string, listener: (event: unknown) => void) => events.set(type, (events.get(type) ?? new Set()).add(listener)),
     removeEventListener: (type: string, listener: (event: unknown) => void) => void events.get(type)?.delete(listener),
@@ -1764,5 +1765,86 @@ test("caret and visual start no session on a page in a content process: the mode
     assert.equal(run.run.rows(5).length, 0, `${action} labelled a content page`);
     assert.equal(run.run.child_picks().length, 0);
     assert.equal(run.run.held(), undefined, `${action} kept the window's keys`);
+  }
+});
+
+// The inspect action of `hint_inspect` on a restricted host: the frame script replies with the element's reference, and chrome hands it to DevTools after its own checks.
+function with_shim(run: Run, { enabled = true } = {}) {
+  const inspected: [unknown, unknown][] = [];
+  Object.assign(run.firefox.module_exports, { DevToolsShim: { isEnabled: () => enabled, inspectNode: (tab: unknown, ref: unknown) => void inspected.push([tab, ref]) } });
+  return inspected;
+}
+const inspect_page = () => {
+  const embed = frame_of(20, 20, "https://embed.test/player");
+  return { embed, build: (root: Node) => root.append(embed, listing().parts.rating) };
+};
+
+test("on a restricted host an inspect pick on a frame opens the inspector on the reference the frame script made, for the selected tab, after the typed label", async () => {
+  const { embed, build } = inspect_page();
+  const run = start_on({}, build);
+  const inspected = with_shim(run);
+  const inspecting = await labelled(run, 5, "inspect", { filter: "frames" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, embed)!], "only the frame got a label");
+  assert.equal((await inspecting.pick(embed))?.ok, true);
+  assert.deepEqual(plain(inspected), [[plain(run.chrome.tabs.selectedTab), { browsingContextId: 7, id: 0.25 }]], "the reference held a field the frame script did not mean to send");
+  assert.deepEqual([embed.focused, embed.clicks, run.marked()], [0, 0, false]);
+
+  const untyped = start_on({}, build);
+  const none = with_shim(untyped);
+  const again = await labelled(untyped, 6, "inspect", { filter: "frames" });
+  assert.equal((await again.pick(embed, false))?.ok, false);
+  assert.deepEqual(none, [], "a pick of a label the user did not type opened the inspector");
+});
+
+test("an inspect pick opens nothing when DevTools is off, when a lock keeps it off a system page, when the tab or the window changed, or when the reference is not the two numbers a frame script makes", async () => {
+  const { embed, build } = inspect_page();
+  const attempt = async (setup: (run: Run) => void, options: Options = {}, shim = {}) => {
+    const run = start_on(options, build);
+    const inspected = with_shim(run, shim);
+    const inspecting = await labelled(run, 5, "inspect", { filter: "frames" });
+    setup(run);
+    const reply = await inspecting.pick(embed);
+    return { reply, inspected };
+  };
+  const off = await attempt(() => undefined, {}, { enabled: false });
+  assert.deepEqual([off.reply?.ok, off.inspected], [false, []]);
+  assert.match(String(off.reply?.error), /DevTools is turned off/);
+
+  const lock = (run: Run) => (run.firefox.locked_prefs.add("devtools.chrome.enabled"), run.firefox.set_named_pref("devtools.chrome.enabled", false));
+  const system = await attempt(lock, { about: "about:privatebrowsing", remote_type: "privilegedabout" });
+  assert.deepEqual([system.reply?.ok, system.inspected], [false, []], "a locked-off DevTools opened on a system page");
+  assert.match(String(system.reply?.error), /locked off/);
+  const web = await attempt(lock);
+  assert.equal(web.reply?.ok, true, "the lock covers system pages only, as Firefox's own menu does");
+  assert.equal(web.inspected.length, 1);
+
+  const switched = await attempt((run) => Object.assign(run.chrome.tabs, { selectedBrowser: new Node("browser") }));
+  assert.deepEqual([switched.reply?.ok, switched.inspected], [false, []], "the tab was no longer selected");
+  const private_now = await attempt((run) => Object.assign(run.chrome.win, { private_window: true }));
+  assert.deepEqual([private_now.reply?.ok, private_now.inspected], [false, []], "the module may not act in this window");
+
+  for (const bad of [{ browsingContextId: "7", id: 0.25 }, { browsingContextId: 7, id: "x" }, { browsingContextId: 7 }, { browsingContextId: 1.5, id: 0.25 }, "ref", null]) {
+    const run = start_on({}, build);
+    const inspected = with_shim(run);
+    run.child.tamper.with = (message) => (message.name === `${PREFIX}picked` ? { name: message.name, data: { ...message.data, ref: bad } } : message);
+    const inspecting = await labelled(run, 5, "inspect", { filter: "frames" });
+    assert.equal((await inspecting.pick(embed))?.ok, false, JSON.stringify(bad));
+    assert.deepEqual(inspected, [], JSON.stringify(bad));
+  }
+  // A page cannot say ref in a reply that is no inspect: the extra field is dropped.
+  const copying = start_on({}, build);
+  const none = with_shim(copying);
+  copying.child.tamper.with = (message) => (message.name === `${PREFIX}picked` ? { name: message.name, data: { ...message.data, ref: { browsingContextId: 7, id: 0.25 } } } : message);
+  const copy = await labelled(copying, 5, "focus", { filter: "frames" });
+  await copy.pick(embed);
+  assert.deepEqual(none, []);
+});
+
+test("the frame script takes the inspect action with the frames filter only", async () => {
+  const run = start_on({}, listing().build);
+  for (const filter of [undefined, "links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"]) {
+    run.child.ask("collect", { req: 99, inner: 10, kind: "restricted", action: "inspect", ...(filter && { filter }) });
+    await run.flush();
+    assert.equal(run.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)?.data.error, "not_here", String(filter));
   }
 });

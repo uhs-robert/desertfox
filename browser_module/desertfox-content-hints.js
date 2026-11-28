@@ -238,11 +238,14 @@
       }
     }
 
+    // The element reference of an inspect pick, rebuilt with the two fields `ContentDOMReference.get` makes, so nothing else the page could shape passes on.
+    const reference_of = (ref) => (typeof ref === "object" && ref !== null && Number.isSafeInteger(ref.browsingContextId) && typeof ref.id === "number" && Number.isFinite(ref.id) ? { ok: true, ref: { browsingContextId: ref.browsingContextId, id: ref.id } } : { ok: false, error: PICK_ERRORS.gone });
     function checked_pick(data) {
       if (!data) return { ok: false, error: PAGE_CHANGED };
       if (data.ok !== true) return { ok: false, error: own(PICK_ERRORS, data.error) ?? "The pick failed" };
       if (data.png !== undefined) return typeof data.png === "string" && data.png.length <= MAX_IMAGE_BASE64_CHARS && /^[A-Za-z0-9+/]+={0,2}$/.test(data.png) ? { ok: true, png: data.png } : { ok: false, error: PICK_ERRORS.image_failed };
       if (data.text !== undefined) return typeof data.text === "string" && data.text !== "" && new TextEncoder().encode(data.text).length <= MAX_COPY_BYTES ? { ok: true, text: data.text } : { ok: false, error: PICK_ERRORS.nothing_to_copy };
+      if (data.ref !== undefined) return reference_of(data.ref);
       if (data.href === undefined) return { ok: true };
       const href = web_address(data.href);
       return href ? { ok: true, href } : { ok: false, error: PICK_ERRORS.no_link };
@@ -493,7 +496,7 @@
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
       if (action === IMAGE_ACTION) return filter === "images";
-      if (filter === "frames") return action === "yank";
+      if (filter === "frames") return action === "yank" || action === "inspect";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     const BUTTONS = "button, [role=button], input[type=button], input[type=submit], input[type=reset], input[type=image]";
@@ -759,6 +762,11 @@
           const href = owner.filter === "images" ? image_href(element) : web_href(element);
           if (href !== target.address) return reply({ ok: false, error: "changed" });
           return reply(href ? { ok: true, href } : { ok: false, error: "no_link" });
+        }
+        // The reference names the element in this process, and chrome opens the inspector on it. It carries nothing else of the page.
+        if (owner.action === "inspect") {
+          const { ContentDOMReference } = ChromeUtils.importESModule("resource://gre/modules/ContentDOMReference.sys.mjs");
+          return reply({ ok: true, ref: ContentDOMReference.get(element) });
         }
         if (owner.action === "yank" && owner.filter === "frames") {
           const href = frame_href(element);

@@ -708,3 +708,16 @@ test("`;;` opens the line only when the word hint is allowed, and the word is no
   // The hint keys themselves stay page keys: only the line word joined.
   assert.equal(node_at(tree, [";", "l"]), undefined);
 });
+
+test("a module with hint_inspect maps ;of to the inspect action on frames, and one without it, or without hint_frames, refuses it", () => {
+  const keymap = compiled({ normal: { gI: { id: "hint.run", args: { action: "inspect", filter: "links" } }, gR: { id: "hint.run", args: { action: "inspect", filter: "frames", rapid: true } } } });
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, true, false, true), { ok: true, action: "inspect", filter: "frames" });
+  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, true, false, false), refused);
+  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, false, false, true), refused);
+  assert.deepEqual(page_hint_action_of(keymap, "g I", true, true, true, true, true, false, true), refused, "inspect on another filter");
+  assert.deepEqual(page_hint_action_of(keymap, "g R", true, true, true, true, true, false, true), refused, "an inspect never repeats");
+  // The typed `hint --inspect --frames` line takes the same choice.
+  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, true), { ok: true, action: "inspect", filter: "frames" });
+  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, false), refused);
+});

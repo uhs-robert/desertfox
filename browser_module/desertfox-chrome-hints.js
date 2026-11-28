@@ -458,6 +458,8 @@
     // The actions of `visual_hints`: a pick starts the module's own caret or visual mode on the element, and copies and changes nothing.
     const VISUAL_ACTIONS = ["caret", "visual"];
     const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS, IMAGE_ACTION];
+    // The action of `hint_inspect`: a pick on the frames filter opens the DevTools inspector on that frame element.
+    const INSPECT_ACTION = "inspect";
     const MAX_COPY_BYTES = 65536;
     // The PNG of a picture is at most 8 MB, and the picture at most 16 million pixels, so a canvas never takes more than 64 MB.
     const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -1431,7 +1433,7 @@
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
       if (action === IMAGE_ACTION) return filter === "images";
-      if (filter === "frames") return action === "yank";
+      if (filter === "frames") return action === "yank" || action === INSPECT_ACTION;
       if (VISUAL_ACTIONS.includes(action)) return filter === "prose";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
@@ -1977,7 +1979,7 @@
       // The extension holds the Space toggle, so it says at each pick whether the session stays. An extension without `rt` sends none, and the session keeps what its start chose.
       if (page && (stays === 0 || stays === 1) && RAPID_ACTIONS.includes(page.action)) page.rapid = stays === 1;
       // A copy always needs the spelled label, whatever kind of session it runs in: a copy puts a page's text on the clipboard, so a request alone never makes one.
-      const named_by_keys = !(session.spelled_keys || COPY_ACTIONS.includes(page?.action)) || spelled(session, id);
+      const named_by_keys = !(session.spelled_keys || COPY_ACTIONS.includes(page?.action) || page?.action === INSPECT_ACTION) || spelled(session, id);
       // A rapid session stays open after a pick, with what the user typed forgotten until the extension draws every label again.
       const rapid = page?.rapid === true;
       const remote = element ? undefined : rapid ? page.remote : take_remote(page);
@@ -2006,6 +2008,7 @@
         return { ok: true };
       }
       if (VISUAL_ACTIONS.includes(page?.action)) return start_visual(win, element, page);
+      if (page?.action === INSPECT_ACTION) return inspect_own_frame(win, element, page);
       if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(element, page.action) : { ok: false, error: "Type the hint key to pick this" };
       if (page?.action === IMAGE_ACTION) return keyed ? copy_image_of(element) : { ok: false, error: "Type the hint key to pick this" };
       // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
@@ -2040,6 +2043,32 @@
       const started = core.run_command(page.action === "caret" ? "mode.caret" : "mode.visual", page.action === "caret" ? {} : { line: 0 }, { window: win, browser, tab: tabs.selectedTab, target: element });
       return started ? { ok: true } : { ok: false, error: "Caret and visual mode are not here" };
     }
+
+    // Opens the docked inspector on a frame element of this process's page, the same way `inspect_frame` does for a reference the frame script made.
+    function inspect_own_frame(win, element, page) {
+      const browser = tabs_of(win)?.selectedBrowser;
+      if (!browser || page_document(browser) !== page.doc || element.ownerDocument !== page.doc) return Promise.resolve({ ok: false, error: "The page changed" });
+      const { ContentDOMReference } = ChromeUtils.importESModule("resource://gre/modules/ContentDOMReference.sys.mjs");
+      return inspect_frame(win, browser, ContentDOMReference.get(element));
+    }
+
+    // Opens the docked inspector on the element `ref` names, for a frame the user picked on the selected tab. The reference came from the module's own code (here or the frame script), never from a page or the extension. It opens the inspector and changes no stored state, so it needs no Enter.
+    // Firefox's own menu hides Inspect when an enterprise policy locks `devtools.chrome.enabled` off and the page is the system's, so this refuses there too. `inspectNode` returns nothing and shows nothing when DevTools is off, so that case is read first.
+    async function inspect_frame(win, browser, ref) {
+      if (win.closed || !core.may_act(win) || tabs_of(win)?.selectedBrowser !== browser) return { ok: false, error: "The page changed" };
+      const { DevToolsShim } = ChromeUtils.importESModule("chrome://devtools-startup/content/DevToolsShim.sys.mjs");
+      if (!DevToolsShim.isEnabled()) return { ok: false, error: "DevTools is turned off" };
+      const locked_off = Services.prefs.prefIsLocked(DEVTOOLS_CHROME_PREF) && !Services.prefs.getBoolPref(DEVTOOLS_CHROME_PREF, false);
+      if (locked_off && browser.contentPrincipal?.isSystemPrincipal !== false) return { ok: false, error: "DevTools is locked off for this page" };
+      try {
+        await DevToolsShim.inspectNode(tabs_of(win).selectedTab, ref);
+        return { ok: true };
+      } catch (error) {
+        core.log_once(`the inspector did not open: ${error}`);
+        return { ok: false, error: "The inspector did not open" };
+      }
+    }
+    const DEVTOOLS_CHROME_PREF = "devtools.chrome.enabled";
 
     // A box or a heading takes the focus through a tabindex of -1 that goes with the focus, so the page's own markup stays as it was. Then j and k scroll the box.
     // A frame element takes the focus as it is and passes it on into its page, so it gets no tabindex.
@@ -2079,6 +2108,7 @@
       const picked = await reply;
       if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
+      if (page.action === INSPECT_ACTION) return inspect_frame(win, page.browser, picked.ref);
       if (TEXT_ACTIONS.includes(page.action)) return copy_string(picked.text);
       if (page.action === IMAGE_ACTION) return copy_png(picked.png);
       return run_link(win, picked.href, page.action, keep);
@@ -2434,6 +2464,7 @@
     core.set_hello_flag("hint_states", true);
     core.set_hello_flag("hint_texts", true);
     core.set_hello_flag("hint_frames", true);
+    core.set_hello_flag("hint_inspect", true);
     core.set_hello_flag("rapid_toggle", true);
     core.set_hello_flag("visual_hints", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
