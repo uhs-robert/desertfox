@@ -427,7 +427,7 @@ function define(core) {
     return run_native(leaf, result, context, token, walk.caller?.run_native);
   }
 
-  // One key sequence of the selected tab's tree, fed from a place that holds the window's keys itself: the sidebar's one-shot prefix and its E group. The core's `key_walk` hands it out.
+  // One key sequence of the selected tab's tree, fed from a place that holds the window's keys itself: the sidebar's one-shot prefix and its e group. The core's `key_walk` hands it out.
   // It is the page's walk, so counts, registers, Space holds and the which-key prefix panels work as on a locked page. Hint keys are no leaves here unless `hint_leaves` asks: they bind nothing, and the caller says why.
   // With `hint_leaves` they act as on the page, for the locked page's own one-shot.
   // `on_line_taken` runs when the extension takes the text of the walk's line hold for a line it opens in the page (`held_keys.take`).

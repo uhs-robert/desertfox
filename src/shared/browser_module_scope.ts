@@ -8,12 +8,13 @@ import { CAPTURE_NATIVES, check_module_args, is_module_command_id, MAX_ADDRESS_T
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
 import type { ModuleHello } from "./browser_module_protocol.ts";
+import { keymap_while_recording, with_stop_for_record } from "./macro_stop_key.ts";
 import { create_matcher } from "./keys/matcher.ts";
 import { COMPILED_KEYMAP_VERSION, current_keymap } from "./prefix_tree.ts";
 import type { CompiledKeymap, LeafStep, TreeBranch, TreeLeaf, TreeNode } from "./prefix_tree.ts";
 
-// Background commands that still make no sense with no DesertFox page: a mode needs a page to hold it, and `frame.exit` a frame to leave. `macro.record` stays out because a page swaps its key for `macro.stop` while a macro records, and the stored tree has no such swap.
-const DENIED_IDS: readonly string[] = ["media.act", "frame.exit", "macro.record"];
+// Background commands that still make no sense with no DesertFox page: a mode needs a page to hold it, and `frame.exit` a frame to leave.
+const DENIED_IDS: readonly string[] = ["media.act", "frame.exit"];
 // `sidebar.` commands run only in the module, in the sidebar, and refuse in the extension.
 const DENIED_GROUPS: readonly string[] = ["mode.", "sidebar."];
 
@@ -168,24 +169,25 @@ export function address_entry_of(entries: readonly AddressTree[], address: strin
 }
 
 // The keymap a run request is matched against for the page the key came from. `published` is the list of trees last written to the module's state, so the run check and the module cut the caps at the same pages. On an about: address in a normal tab that has a published entry, it holds the normal tree under that address's site rules. Any other page, and a page with no entry, get the keymap as it is, as the module takes the global tree there.
-export function keymap_for_page(keymap: CompiledKeymap | undefined, page: { url: string | undefined; incognito: boolean } | undefined, published: readonly AddressTree[]): CompiledKeymap | undefined {
+export function keymap_for_page(keymap: CompiledKeymap | undefined, page: { url: string | undefined; incognito: boolean } | undefined, published: readonly AddressTree[], recording = false): CompiledKeymap | undefined {
   const current = current_keymap(keymap);
-  if (!current || !page?.url?.startsWith("about:") || page.incognito) return keymap;
-  if (!address_entry_of(published, page.url)) return keymap;
+  if (!current || !page?.url?.startsWith("about:") || page.incognito) return keymap_while_recording(keymap, recording);
+  if (!address_entry_of(published, page.url)) return keymap_while_recording(keymap, recording);
   const root = normal_tree_at(current, page.url);
-  const normal = root === "off" ? { kind: "branch" as const, children: {} } : root;
+  // The stop key goes on after the site binds, as on a page: a bind under the record key would otherwise replace it.
+  const normal = root === "off" ? { kind: "branch" as const, children: {} } : root && recording ? with_stop_for_record(root) : root;
   const { normal: _, ...others } = current.modes;
   return { ...current, modes: { ...others, ...(normal && { normal }) } };
 }
 
 // One tree for each distinct outcome of the about: site rules, with every rule pattern that gives it. An exact pattern is judged at its own address and a prefix pattern at its base plus `?`, an address that no exact rule covers, so the two never share a tree by accident. The module takes the entry `address_entry_of` names. Past MAX_ADDRESS_TREES distinct trees the later patterns keep the global tree, in the module and in the run check alike.
-export function address_trees_of_keymap(keymap: CompiledKeymap | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed = ALL_NATIVE): AddressTree[] {
+export function address_trees_of_keymap(keymap: CompiledKeymap | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed = ALL_NATIVE, recording = false): AddressTree[] {
   const groups = new Map<string, AddressTree>();
   for (const site of new Set((current_keymap(keymap)?.site_rules ?? []).map((rule) => rule.site))) {
     const about = about_pattern_of(site);
     if (!about) continue;
     const root = normal_tree_at(keymap, about.prefix ? `${about.base}?` : about.base);
-    const tree = root === "off" ? { children: {} } : scope_tree_from(root, allowed, check_args, native_allowed);
+    const tree = root === "off" ? { children: {} } : scope_tree_from(root && recording ? with_stop_for_record(root) : root, allowed, check_args, native_allowed);
     if (!validate_scope_tree(tree).ok) continue;
     const key = JSON.stringify([tree, root === "off"]);
     const group = groups.get(key);
@@ -252,8 +254,8 @@ const LINK_FILTERS: readonly unknown[] = [...ANY_ELEMENT_FILTERS, "links"];
 const PLAIN_HINT_ARGS: Record<string, readonly unknown[]> = { text: [undefined, ""], register: [undefined, ""] };
 // What each action does with an image's address. `here` on images is the click of `;I`, which opens the image in a tab.
 const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", tab: "tab", background: "background", window: "window", copy: "yank" };
-// Only these actions repeat: each pick goes on with no page of its own to change.
-const RAPID_ACTIONS: readonly PageHintAction[] = ["tab", "background", "yank"];
+// Only these actions repeat: each pick goes on with no page of its own to change. `tab` is not one, because its pick selects the new tab and that ends the session, so a rapid `tab` is accepted and runs one pick.
+const RAPID_ACTIONS: readonly PageHintAction[] = ["background", "yank"];
 
 export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false): PageHintChoice {
   const keys = keys_text.split(" ");
@@ -275,8 +277,9 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
   const choice = (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
-  if (!choice || (rapid === true && !(extended && RAPID_ACTIONS.includes(choice.action)))) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  return { ok: true, ...choice, ...(rapid === true && { rapid: true as const }) };
+  const repeats = choice !== undefined && RAPID_ACTIONS.includes(choice.action);
+  if (!choice || (rapid === true && !(extended && (repeats || choice.action === "tab")))) return { ok: false, problem: PAGE_HINT_REFUSAL };
+  return { ok: true, ...choice, ...(rapid === true && repeats && { rapid: true as const }) };
 }
 
 type Mapped = { action: PageHintAction; filter?: PageHintFilter };

@@ -56,7 +56,8 @@
 //   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
 //   scope_tree(win)            In the sandbox: the state's raw tree of the keys a locked page runs, or undefined, and undefined whenever may_act(win) is false. A feature reads it as data, never trusting its shape.
 //   normal_once_keys(win)      In the sandbox: the chords bound to the one-shot normal prefix, or [] whenever may_act(win) is false.
-//   pane_groups(win)           In the sandbox: the one-key prefixes that open the pane group, from the state, or ["E"] when it names none.
+//   pane_groups(win)           In the sandbox: the one-key prefixes that open the pane group, from the state, or ["e"] when it names none.
+//   sidebar_groups(win)        In the sandbox: the one-key prefixes of container keys the vertical tab strip walks on the focused tab, from the state, or [] when it names none.
 //   focus_keys(win)            In the sandbox: the tree's key paths whose command moves the focus on purpose, or [] whenever may_act(win) is false.
 //   chrome_hint_keys(win)      In the sandbox: the key token lists of the `hint.browser` bindings, or [] whenever may_act(win) is false.
 //   hint_mode_keys(win)        In the sandbox: a Map of the hint mode keys a session acts on itself, key token to "escape" or "whichkey". Undefined when the extension does not run hint mode keys or may_act(win) is false.
@@ -147,8 +148,9 @@
     const MAX_SIDEBAR_KEY_TOKENS = 2;
     const MAX_NORMAL_ONCE_KEYS = 4;
     const MAX_FOCUS_KEYS = 64;
-    const DEFAULT_PANE_GROUPS = ["E"];
+    const DEFAULT_PANE_GROUPS = ["e"];
     const MAX_PANE_GROUPS = 4;
+    const MAX_SIDEBAR_GROUPS = 4;
     const MAX_SEQUENCE_KEYS = 8;
     const MAX_INSERT_KEY_ROWS = 8;
     const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"];
@@ -321,7 +323,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)) };
     }
 
     // address_trees_of: an entry that fails is left out and its pages keep `tree`, as with an extension that sends none. The taker checks each tree itself.
@@ -973,8 +975,8 @@
     const session_watchers = new Map();
     // Every half-typed key change goes through the taker's `key` or `reset`, so the watchers hear it after those.
     const pending_watchers = new Set();
-    // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table and the strip's tab range.
-    const PENDING_SOURCES = ["sidebar", "range"];
+    // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group.
+    const PENDING_SOURCES = ["sidebar", "range", "devtools"];
     // Per window, the keys a feature set with set_pending_keys and the tab selected then.
     let outside_pending = new WeakMap();
     const drop_outside_pending = (win) => (win ? outside_pending.delete(win) : (outside_pending = new WeakMap()));
@@ -1471,6 +1473,7 @@
         const groups = state_for(win)?.pane_groups;
         return groups?.length > 0 ? groups : DEFAULT_PANE_GROUPS;
       },
+      sidebar_groups: (win) => state_for(win)?.sidebar_groups ?? [],
       chrome_hint_keys: (win) => state_for(win)?.chrome_hint_keys ?? [],
       hint_mode_keys: (win) => state_for(win)?.hint_mode_keys,
       token_of,

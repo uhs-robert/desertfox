@@ -285,3 +285,89 @@ test("a toolbox in a tab: the line opens in that browser window for the inspecte
   plain_tab.select_b();
   assert.equal((await plain_tab.ask({ tab_id: 7 })).ok, false);
 });
+
+// A DevTools window of its own has the focus, and its toolbox is tab A's. The `:` key already put tab A in front.
+function devtools_window_world({ toolbox_of_tab = "a" as "a" | "b" | "none" } = {}) {
+  const world = devtools_world();
+  const services = world.firefox.Services as { focus: { activeWindow: unknown } };
+  const focused = { isConnected: true, ownerDocument: { documentURI: "chrome://devtools/content/inspector/index.xhtml", defaultView: { focus: () => world.log.push("focus DevTools view") } }, focus: () => world.log.push("focus DevTools element") };
+  const devtools_window: Record<string, unknown> = {
+    closed: false,
+    document: { documentElement: { getAttribute: (name: string) => (name === "windowtype" ? "devtools:toolbox" : null) }, commandDispatcher: { focusedElement: focused } },
+    focus: () => (world.log.push("focus DevTools window"), (services.focus.activeWindow = devtools_window)),
+  };
+  // The window turns active a moment after the call, as in Firefox.
+  world.win.focus = () => {
+    world.log.push("focus browser window");
+    queueMicrotask(() => {
+      services.focus.activeWindow = world.win;
+      world.window.fire("activate");
+    });
+  };
+  const toolbox = { topWindow: devtools_window };
+  const inspected = { a: world.tab_a, b: world.tab_b, none: undefined }[toolbox_of_tab];
+  Object.assign(world.firefox.module_exports, { DevToolsShim: { isInitialized: () => true, getToolboxes: () => [{ topWindow: world.win }, toolbox], getToolboxForTab: (tab: unknown) => (tab === inspected ? toolbox : null) } });
+  services.focus.activeWindow = devtools_window;
+  return { ...world, devtools_window, services };
+}
+
+test("from a DevTools window the line opens over the inspected page once its browser window has the focus, and Escape gives the focus back to the DevTools window", async () => {
+  const world = devtools_window_world();
+  assert.deepEqual(await world.ask({ tab_id: 7 }), OPENED);
+  assert.equal(world.anchors[0], world.opener, "over the page, not a toolbox container");
+  assert.ok(world.log.indexOf("focus browser window") < world.log.indexOf("focus panel browser"), "the window has the focus before the line takes it");
+  world.browser()!.fire("DOMWindowClose");
+  assert.deepEqual(world.log.slice(-3), ["focus DevTools window", "focus DevTools view", "focus DevTools element"]);
+  assert.equal(world.log.includes("focus opener"), false, "not the page");
+});
+
+test("from a DevTools window the line leaves the focus alone when it left the browser window first", async () => {
+  const world = devtools_window_world();
+  await world.ask({ tab_id: 7 });
+  world.services.focus.activeWindow = null;
+  world.browser()!.fire("DOMWindowClose");
+  assert.equal(world.log.some((entry) => entry.startsWith("focus DevTools") || entry === "focus opener"), false);
+});
+
+test("from a DevTools window it refuses a tab that is not the toolbox's, a toolbox that is no tab's and an inspected tab that is not in front, and focuses nothing", async () => {
+  const refused = { ok: false, error: "The tab that asked is no longer selected" };
+  for (const toolbox_of_tab of ["b", "none"] as const) {
+    const world = devtools_window_world({ toolbox_of_tab });
+    assert.deepEqual(await world.ask({ tab_id: 7 }), refused, toolbox_of_tab);
+    assert.equal(world.created.length, 0);
+    assert.equal(world.log.includes("focus browser window"), false);
+  }
+  const behind = devtools_window_world({ toolbox_of_tab: "b" });
+  assert.deepEqual(await behind.ask({ tab_id: 8 }), refused, "tab B is the toolbox's but tab A is in front");
+  assert.equal(behind.log.includes("focus browser window"), false);
+});
+
+test("from a DevTools window a browser window that never turns active opens no line, and the focus goes back to the DevTools window", async () => {
+  const world = devtools_window_world();
+  world.win.focus = () => void world.log.push("focus browser window");
+  const reply = world.ask({ tab_id: 7 });
+  await settle();
+  world.window.run_timers();
+  assert.deepEqual(await reply, { ok: false, error: "The browser window did not take the focus" });
+  assert.equal(world.created.length, 0);
+  assert.equal(world.log.at(-1), "focus DevTools window");
+});
+
+test("from a DevTools window a tab switch, a closed DevTools window or the module turned off while the browser window turns active opens no line", async () => {
+  for (const change of ["tab switch", "DevTools window closed", "module off"] as const) {
+    const world = devtools_window_world();
+    world.win.focus = () => void world.log.push("focus browser window");
+    const reply = world.ask({ tab_id: 7 });
+    await settle();
+    assert.ok(world.log.includes("focus browser window"), change);
+    if (change === "tab switch") world.select_b();
+    if (change === "DevTools window closed") world.devtools_window.closed = true;
+    if (change === "module off") world.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: false, keys: [], tabs: {} });
+    await settle();
+    world.services.focus.activeWindow = world.win;
+    world.window.fire("activate");
+    assert.deepEqual(await reply, { ok: false, error: "The tab that asked is no longer selected" }, change);
+    assert.equal(world.created.length, 0, change);
+    assert.equal(world.log.at(-1), change === "DevTools window closed" ? "focus browser window" : "focus DevTools window", change);
+  }
+});
