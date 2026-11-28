@@ -5,7 +5,7 @@ import { compile_config } from "../../src/background/compile.ts";
 import { chrome_hint_keys_of_keymap, create_browser_module, sidebar_page_hint_keys_of, sidebar_rows_of, tab_range_rows_of, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_TOOL_SECOND_KEYS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { keymap_while_recording } from "../../src/shared/macro_stop_key.ts";
@@ -31,7 +31,7 @@ const SHOWN_TREE = tree_with_hint_keys(DEFAULT_TREE, DEFAULT_KEYMAP_COMPILED, tr
 const table_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = DEFAULT_TREE) => which_key_table_of_keymap(keymap, tree, find_command, true);
 
 // The rows of the state's sidebar, hint and range tables, as the sync builds them.
-const mode_rows_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = scope_tree_of(keymap, LOCKED, real_check), hello_flags = true) => ({ sidebar_keys: sidebar_rows_of(keymap, real_check), chrome_hint_keys: chrome_hint_keys_of_keymap(keymap), page_hint_keys: sidebar_page_hint_keys_of(keymap, tree, hello_flags, hello_flags, hello_flags, hello_flags), tab_range_keys: tab_range_rows_of(keymap, real_check) });
+const mode_rows_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = scope_tree_of(keymap, LOCKED, real_check), hello_flags = true) => ({ sidebar_keys: sidebar_rows_of(keymap, real_check), chrome_hint_keys: chrome_hint_keys_of_keymap(keymap), page_hint_keys: sidebar_page_hint_keys_of(keymap, tree, hello_flags, hello_flags, hello_flags, hello_flags), tab_range_keys: tab_range_rows_of(keymap, real_check), devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS });
 const panel_rows = (panel: { rows: { keys: string; command: string }[] } | undefined) => panel?.rows.map((row) => `${row.keys} ${row.command}`);
 
 // Every branch path of the scope tree, the root left out.
@@ -123,7 +123,7 @@ test("a panel shows the page panel's rows for the same keys: the label, the grou
 
 test("the default table stays small beside its cap", () => {
   const with_modes = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
-  assert.ok(with_modes.modes?.sidebar && with_modes.modes.range, "the sets are not measured");
+  assert.ok(with_modes.modes?.sidebar && with_modes.modes.range && with_modes.modes.devtools, "the sets are not measured");
   const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
   assert.ok(bytes < 16 * 1024, `${bytes} bytes`);
   assert.ok(bytes < MAX_WHICH_KEY_BYTES / 3);
@@ -341,6 +341,16 @@ test("the module's own hello decides whether the hover, double click and downloa
     assert.ok((await keys_in("hb hf hx", path)).includes(key), `${path} ${key} missing with hx`);
     assert.ok(!(await keys_in("hb hf", path)).includes(key), `${path} ${key} listed without hx`);
   }
+});
+
+test("the devtools set holds the g group with the labels of its second keys, and a delay of 0 or no rows leave it out", () => {
+  const table = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
+  assert.deepEqual(Object.keys(table.modes!.devtools!), ["g"]);
+  assert.deepEqual([table.modes!.devtools!["g"]!.title, panel_rows(table.modes!.devtools!["g"])], [["+Go"], ["t Next tool", "T Previous tool"]]);
+  assert.deepEqual(which_key_table_of(table), table);
+  const without = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, { ...mode_rows_of(), devtools_keys: [] })!;
+  assert.equal(without.modes?.devtools, undefined);
+  assert.equal(which_key_table_of_keymap({ ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms: 0 }, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!.modes, undefined);
 });
 
 test("the sidebar panel set lists the sidebar's own rows and the hint.browser binding, and the range set the range's prefixes", () => {

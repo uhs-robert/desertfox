@@ -974,8 +974,8 @@
     const session_watchers = new Map();
     // Every half-typed key change goes through the taker's `key` or `reset`, so the watchers hear it after those.
     const pending_watchers = new Set();
-    // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table and the strip's tab range.
-    const PENDING_SOURCES = ["sidebar", "range"];
+    // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group.
+    const PENDING_SOURCES = ["sidebar", "range", "devtools"];
     // Per window, the keys a feature set with set_pending_keys and the tab selected then.
     let outside_pending = new WeakMap();
     const drop_outside_pending = (win) => (win ? outside_pending.delete(win) : (outside_pending = new WeakMap()));

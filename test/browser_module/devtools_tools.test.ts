@@ -170,6 +170,78 @@ test("the hold ends on a blur of the element, a click in the window, a page hide
   }
 });
 
+type PendingCore = { module_pending(win: unknown): unknown };
+// The core runs in its own realm, so the answer is copied into this one to compare.
+const pending_of = (env: ReturnType<typeof started>) => {
+  const answer = (env.firefox.Services.desertfox_browser_module as PendingCore).module_pending(vm.runInContext("globalThis", env.window.win.context!));
+  return answer === undefined ? undefined : JSON.parse(JSON.stringify(answer));
+};
+
+test("g lists its second keys in the which-key panel of the devtools set while it holds, and every end clears them", async () => {
+  const ends: Record<string, (env: ReturnType<typeof started>) => void | Promise<void>> = {
+    "t": ({ press }) => void press("t"),
+    "T": ({ press }) => void press("T", { shiftKey: true }),
+    "a key with a row": ({ press }) => void press("j"),
+    "a key with no row": ({ press }) => void press("x"),
+    "a modifier": ({ press }) => void press("t", { ctrlKey: true }),
+    "another element": ({ press, dom }) => void press("t", {}, dom.element("div")),
+    "a blur": ({ dom, tree }) => {
+      tree.focus();
+      dom.doc.focus_on(null);
+    },
+    "a click": ({ window }) => void window.fire("mousedown"),
+    "a page hide": ({ dom }) => void dom.view.fire("pagehide", { target: dom.view }),
+    "a new hello": async ({ firefox }) => {
+      firefox.start_extension();
+      await settle();
+    },
+    "the pref off": ({ firefox }) => firefox.set_pref(false),
+    "its time": ({ window }) => window.run_timers(),
+  };
+  for (const with_walk of [false, true]) {
+    for (const [name, end] of Object.entries(ends)) {
+      const env = started({ with_walk });
+      await settle();
+      env.tree.focus();
+      assert.equal(env.press("g"), true, name);
+      assert.deepEqual(pending_of(env), { keys: ["g"], source: "devtools", held: true }, `g, ${name}`);
+      await end(env);
+      assert.equal(pending_of(env), undefined, `after ${name}, with the walk ${with_walk}`);
+    }
+  }
+});
+
+test("a second g restarts the hold with the keys still set, and the module going off clears them", async () => {
+  const env = started();
+  await settle();
+  env.press("g");
+  env.press("g");
+  assert.deepEqual(pending_of(env), { keys: ["g"], source: "devtools", held: true });
+  env.press("t");
+  assert.equal(pending_of(env), undefined);
+  env.press("g");
+  env.firefox.write_state({ ...STATE, enabled: false });
+  await settle();
+  assert.equal(pending_of(env), undefined);
+});
+
+test("e sets no pending keys, so the devtools set lists only the g group", async () => {
+  const env = started({ written: { ...STATE, pane_groups: ["e"] } });
+  await settle();
+  env.press("e");
+  assert.equal(pending_of(env), undefined);
+});
+
+test("Escape after g ends the hold, clears the panel keys and stays out of DevTools, and sends no chord", async () => {
+  const env = started();
+  await settle();
+  assert.equal(env.press("g"), true);
+  assert.equal(env.press("Escape"), true);
+  assert.equal(pending_of(env), undefined);
+  assert.equal(env.press("t"), false, "the hold ended");
+  assert.deepEqual(env.chords(), []);
+});
+
 test("the hold keeps no timer once it ended", async () => {
   const { press, window } = started();
   await settle();
