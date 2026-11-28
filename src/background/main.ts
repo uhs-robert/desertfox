@@ -375,9 +375,9 @@ const browser_module = create_browser_module({
   }, active_url: async () => (await router_deps.active_tab())?.url, active_page: async () => { const tab = await router_deps.active_tab(); return tab && { tab_id: tab.tab_id, url: tab.url, incognito: tab.incognito !== false }; }, pages_on: () => pages_setting_on(browser.storage.local) }), ...create_tab_range_run({
     read_keymap: () => stored_keymap(browser.storage.local),
     run: router.run,
-    has_range: async () => {
+    range_anchor: async () => {
       const window_id = (await router_deps.active_tab())?.window_id;
-      return window_id !== undefined && tab_visual.has_range(window_id);
+      return window_id === undefined ? undefined : tab_visual.range_anchor(window_id);
     },
   }), ...chrome_hints.handlers },
   on_reply: (reply) => {

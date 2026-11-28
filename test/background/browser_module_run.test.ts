@@ -315,6 +315,9 @@ test("a prompt step handed to the address bar ends the binding, so its later ste
 
 // ---- The tab range in the vertical strip.
 
+// The tab the window's range is anchored at.
+const RANGE_ANCHOR = 7;
+
 // A window as the range commands leave it: a start makes a range unless the window has one tab, an end or an action's end removes it.
 function range_setup({ answer = { ok: true } as RunResponse, one_tab = false, wait_ms = 2000 } = {}) {
   const runs: RouteRequest[] = [];
@@ -331,7 +334,7 @@ function range_setup({ answer = { ok: true } as RunResponse, one_tab = false, wa
         if (actions.includes("end")) window.range = false;
         return answer;
       },
-      has_range: async () => window.range,
+      range_anchor: async () => (window.range ? RANGE_ANCHOR : undefined),
     },
     wait_ms,
   );
@@ -352,6 +355,14 @@ test("the strip's range keys run the range commands of the default keymap, an ac
   assert.deepEqual(replies, ["on", "on", "off", "off", "on", "off"]);
   assert.deepEqual(steps_of(runs), [["tab.visual start"], ["tab.visual down"], ["tab.visual first"], ["tab.act copy org", "tab.visual end"], ["tab.visual start"], ["tab.act close", "tab.visual end"], ["tab.visual start"], ["tab.visual end"]]);
   assert.ok(runs.every((request) => request.mode === "normal" && request.may_prompt === false));
+});
+
+test("a move and an action run on the range's anchor tab, not on the tab active when the router reads it", async () => {
+  const { start, key, runs } = range_setup();
+  await start("v");
+  await key("j");
+  await key("d");
+  assert.deepEqual(runs.map((request) => request.sender_tab_id), [undefined, RANGE_ANCHOR, RANGE_ANCHOR]);
 });
 
 test("a second action typed before the first one's reply finds no range and runs nothing", async () => {
@@ -386,7 +397,7 @@ test("the range keys run one at a time in the order they came, however long the 
     // The first read is the slowest, so without the queue the move would run before the start.
     read_keymap: () => new Promise((resolve) => setTimeout(() => resolve(DEFAULT), reads++ === 0 ? 20 : 0)),
     run: async (request) => (order.push(String(request.invocations[0]!.args?.["action"])), { ok: true }),
-    has_range: async () => true,
+    range_anchor: async () => RANGE_ANCHOR,
   });
   await Promise.all([handlers["tab_range.start"]({ keys: "v" }), handlers["tab_range.key"]({ keys: "j" }), handlers["tab_range.key"]({ keys: "k" })]);
   assert.deepEqual(order, ["start", "down", "up"]);
@@ -407,7 +418,7 @@ test("a run that never answers holds the later keys only until the wait ends, an
     {
       read_keymap: async () => DEFAULT,
       run: (request) => (runs.push(String(request.invocations[0]!.args?.["action"])), runs.length === 1 ? new Promise<RunResponse>(() => undefined) : Promise.resolve({ ok: true })),
-      has_range: async () => true,
+      range_anchor: async () => RANGE_ANCHOR,
     },
     20,
   );
@@ -426,7 +437,7 @@ test("a start whose keymap read outlived the wait never runs, so an Escape answe
     {
       read_keymap: () => new Promise((resolve) => setTimeout(() => resolve(DEFAULT), 40)),
       run: async (request) => (runs.push(request), { ok: true }),
-      has_range: async () => false,
+      range_anchor: async () => undefined,
     },
     20,
   );
@@ -436,7 +447,7 @@ test("a start whose keymap read outlived the wait never runs, so an Escape answe
 });
 
 test("each key's wait counts from its arrival, so a key behind a stuck one waits no longer than the limit", async () => {
-  const handlers = create_tab_range_run({ read_keymap: () => new Promise(() => undefined), run: async () => ({ ok: true }), has_range: async () => true }, 40);
+  const handlers = create_tab_range_run({ read_keymap: () => new Promise(() => undefined), run: async () => ({ ok: true }), range_anchor: async () => RANGE_ANCHOR }, 40);
   const settled = [handlers["tab_range.start"]({ keys: "v" }), handlers["tab_range.key"]({ keys: "j" })].map((reply) => reply.then(() => "answered", () => "refused"));
   const at_limit = new Promise((resolve) => setTimeout(() => resolve("waiting"), 60));
   assert.deepEqual(await Promise.all(settled.map((reply) => Promise.race([reply, at_limit]))), ["refused", "refused"]);

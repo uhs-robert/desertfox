@@ -69,8 +69,8 @@ export function create_module_run(deps: ModuleRunDeps) {
 }
 
 export type TabRangeRunDeps = Pick<ModuleRunDeps, "read_keymap" | "run"> & {
-  // Whether the active tab's window has a range anchored at that tab (`tab_visual.has_range`).
-  has_range: () => Promise<boolean>;
+  // The active tab when its window has a range anchored at that tab, else undefined (`tab_visual.range_anchor`).
+  range_anchor: () => Promise<number | undefined>;
 };
 
 // What a range key's reply says, as its `value`: the range goes on, or it is over and the module drops its own.
@@ -111,9 +111,11 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
       const run = range_run_of(await deps.read_keymap(), tree, keys);
       if (!run) throw new Error(`${keys.join("")} is not a key of the tab range`);
       // A key typed after an action, before its reply, or after a refused start finds no range. It runs nothing, or it would act on the active tab alone. A key behind a run still going past its wait runs nothing either.
-      if (run.kind !== "end" && (late_runs > 0 || (tree === "tab_visual" && !(await deps.has_range())))) return RANGE_OFF;
+      const anchor = run.kind !== "end" && tree === "tab_visual" ? await deps.range_anchor() : undefined;
+      if (run.kind !== "end" && (late_runs > 0 || (tree === "tab_visual" && anchor === undefined))) return RANGE_OFF;
       if (expired()) return RANGE_OFF;
-      const response = await deps.run({ invocations: run.invocations, mode: "normal", may_prompt: false });
+      // The router pins the first step to the checked anchor, so a tab switch after the check cannot aim the action at another tab or window.
+      const response = await deps.run({ invocations: run.invocations, mode: "normal", may_prompt: false, ...(anchor !== undefined && { sender_tab_id: anchor }) });
       if (!response.ok) throw new Error(response.refusal.message);
       return run.kind === "move" ? RANGE_ON : RANGE_OFF;
     });
