@@ -464,11 +464,13 @@
     const RANGE_START = "tab_range.start";
     const RANGE_KEY = "tab_range.key";
 
-    // `on_reply` sees the extension's answer: a refused start leaves no range, and an action that ran ends it.
-    function send_range_key(win, range, request, keys, kind) {
+    // The reply's `value` says when the extension's range is over: after an action, or for a key that came once it was. A refused start leaves no range either. A refused action keeps it.
+    const RANGE_OFF = "off";
+
+    function send_range_key(win, range, request, keys) {
       const sent = core.send(request, { keys: keys.join(" ") }, (reply) => {
         if (range === undefined || ranges.get(win) !== range) return;
-        if (reply.ok ? kind === "act" : request === RANGE_START) ranges.delete(win);
+        if (reply.value === RANGE_OFF || (!reply.ok && request === RANGE_START)) ranges.delete(win);
       });
       if (sent.ok) return;
       core.log_once(`a tab range key was not sent to DesertFox: ${sent.problem}`);
@@ -483,7 +485,7 @@
       win.gBrowser.selectedTab = where.current;
       const range = { pending: undefined };
       ranges.set(win, range);
-      send_range_key(win, range, RANGE_START, keys, "move");
+      send_range_key(win, range, RANGE_START, keys);
       return true;
     }
 
@@ -491,7 +493,7 @@
     function end_range(win, tell) {
       if (!ranges.delete(win)) return;
       const keys = tell && !range_missing ? core.tab_range_end(win) : undefined;
-      if (keys) send_range_key(win, undefined, RANGE_KEY, keys, "end");
+      if (keys) send_range_key(win, undefined, RANGE_KEY, keys);
     }
 
     // True when the range took the key. A key off the table ends the range and goes on as a sidebar key.
@@ -514,7 +516,7 @@
         return false;
       }
       if (row.kind === "end") ranges.delete(win);
-      send_range_key(win, row.kind === "end" ? undefined : range, RANGE_KEY, keys, row.kind);
+      send_range_key(win, row.kind === "end" ? undefined : range, RANGE_KEY, keys);
       return true;
     }
 

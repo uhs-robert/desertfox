@@ -10,6 +10,7 @@ import type { RouteRequest } from "./router.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import { runs_page_code } from "./browser_module_rpc.ts";
 import { keep_chain, warn_and_go } from "../shared/swallow.ts";
+import { ACTION_WAIT_MS } from "./tab_visual.ts";
 
 export type ModuleRunDeps = {
   read_keymap: () => Promise<CompiledKeymap | undefined>;
@@ -59,19 +60,44 @@ export function create_module_run(deps: ModuleRunDeps) {
   };
 }
 
-// The handlers of `tab_range.start` and `tab_range.key`, the keys of a tab range in the vertical strip. Each throws for a refusal, so the module's reply says the key did not run and the module keeps or drops its range by it.
-// The keys run one at a time in the order they came, so a move typed fast behind `v` never lands before the start.
-export function create_tab_range_run(deps: Pick<ModuleRunDeps, "read_keymap" | "run">) {
+export type TabRangeRunDeps = Pick<ModuleRunDeps, "read_keymap" | "run"> & {
+  // Whether the active tab's window has a range anchored at that tab (`tab_visual.has_range`).
+  has_range: () => Promise<boolean>;
+};
+
+// What a range key's reply says, as its `value`: the range goes on, or it is over and the module drops its own.
+export const RANGE_ON = "on";
+export const RANGE_OFF = "off";
+
+// The handlers of `tab_range.start` and `tab_range.key`, the keys of a tab range in the vertical strip. Each throws for a refusal, which keeps the module's range (a refused action, a close over the limit), except a refused start.
+// The keys run one at a time in the order they came, so a move typed fast behind `v` never lands before the start. Each waits at most `wait_ms`, as an action on a page does, so one stuck run cannot hold every later key.
+export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAIT_MS) {
   let queue: Promise<unknown> = Promise.resolve();
-  const run_in = (tree: RangeTree) => (args: ModuleArgs): Promise<void> => {
+  const within_wait = async <T>(work: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("The tab range key took too long")), wait_ms)));
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const run_in = (tree: RangeTree) => (args: ModuleArgs): Promise<string> => {
     // The kind row checked that `keys` is text.
     const keys = (args as { keys: string }).keys.split(" ");
-    const turn = queue.then(async () => {
-      const run = range_run_of(await deps.read_keymap(), tree, keys);
-      if (!run) throw new Error(`${keys.join("")} is not a key of the tab range`);
-      const response = await deps.run({ invocations: run.invocations, mode: "normal", may_prompt: false });
-      if (!response.ok) throw new Error(response.refusal.message);
-    });
+    const turn = queue.then(() =>
+      within_wait(
+        (async () => {
+          const run = range_run_of(await deps.read_keymap(), tree, keys);
+          if (!run) throw new Error(`${keys.join("")} is not a key of the tab range`);
+          // A key typed after an action, before its reply, or after a refused start finds no range. It runs nothing, or it would act on the active tab alone.
+          if (run.kind !== "end" && tree === "tab_visual" && !(await deps.has_range())) return RANGE_OFF;
+          const response = await deps.run({ invocations: run.invocations, mode: "normal", may_prompt: false });
+          if (!response.ok) throw new Error(response.refusal.message);
+          return run.kind === "move" ? RANGE_ON : RANGE_OFF;
+        })(),
+      ),
+    );
     queue = keep_chain(turn);
     return turn;
   };

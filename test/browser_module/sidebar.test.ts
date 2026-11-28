@@ -928,9 +928,9 @@ function range_setup(options: Parameters<typeof setup>[0] = {}) {
   const is_range = (message: { kind?: string }) => message.kind === "tab_range.start" || message.kind === "tab_range.key";
   const runs = () => from_module().filter(is_range).map((message) => message.args);
   const kinds = () => from_module().filter(is_range).map((message) => message.kind);
-  // The extension's answer to the newest range request.
-  const answer = async (ok: boolean) => {
-    write({ reply_to: from_module().filter(is_range).at(-1)!.id, ok, ...(ok ? {} : { error: "refused" }) });
+  // The extension's answer to the newest range request. `value` says whether its range goes on.
+  const answer = async (ok: boolean, value?: "on" | "off") => {
+    write({ reply_to: from_module().filter(is_range).at(-1)!.id, ok, ...(ok ? {} : { error: "refused" }), ...(value && { value }) });
     await settle();
   };
   // The strip has the focus on its first tab, and the strip's own focus sits on `item`.
@@ -959,12 +959,12 @@ test("v in the strip makes the focused tab the active one, starts the range ther
   assert.equal(tab_container.ariaFocusedItem, strip_tabs[2], "a range key moved the strip's focus");
 });
 
-test("an action ends the range once the extension ran it, and a refused one keeps it", async () => {
+test("an action ends the range once the extension says so, a refused one keeps it, and a key after the range ended drops it", async () => {
   const { strip_tabs, label, tab_container, press, runs, answer, start } = range_setup();
   await start();
   press("p");
   await settle();
-  await answer(true);
+  await answer(true, "off");
   tab_container.ariaFocusedItem = strip_tabs[0]!;
   press("j");
   assert.equal(tab_container.ariaFocusedItem, label, "j after the action did not move the strip's focus");
@@ -974,6 +974,12 @@ test("an action ends the range once the extension ran it, and a refused one keep
   await settle();
   await answer(false);
   press("j");
+  await settle();
+  // A refused action kept the range, and the extension now says this j came once it was over.
+  await answer(true, "off");
+  tab_container.ariaFocusedItem = strip_tabs[0]!;
+  press("j");
+  assert.equal(tab_container.ariaFocusedItem, label, "j after the range ended did not move the strip's focus");
   await settle();
   assert.deepEqual(runs().map((args) => args?.["keys"]), ["v", "p", "v", "g a", "j"]);
 });

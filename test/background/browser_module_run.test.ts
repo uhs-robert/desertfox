@@ -312,22 +312,61 @@ test("a prompt step handed to the address bar ends the binding, so its later ste
 
 // ---- The tab range in the vertical strip.
 
-function range_setup(answer: RunResponse = { ok: true }) {
+// A window as the range commands leave it: a start makes a range unless the window has one tab, an end or an action's end removes it.
+function range_setup({ answer = { ok: true } as RunResponse, one_tab = false, wait_ms = 2000 } = {}) {
   const runs: RouteRequest[] = [];
-  const handlers = create_tab_range_run({ read_keymap: async () => DEFAULT, run: async (request) => (runs.push(request), answer) });
+  const window = { range: false };
+  const handlers = create_tab_range_run(
+    {
+      read_keymap: async () => DEFAULT,
+      run: async (request) => {
+        runs.push(request);
+        const actions = request.invocations.map(({ args }) => args?.["action"]);
+        if (actions.includes("start") && one_tab) return { ok: false, refusal: { id: "tab.visual", message: "Only one tab to select" } };
+        if (!answer.ok) return answer;
+        if (actions.includes("start")) window.range = true;
+        if (actions.includes("end")) window.range = false;
+        return answer;
+      },
+      has_range: async () => window.range,
+    },
+    wait_ms,
+  );
   const start = (keys: string) => handlers["tab_range.start"]({ keys });
   const key = (keys: string) => handlers["tab_range.key"]({ keys });
-  return { start, key, runs };
+  return { start, key, runs, window };
 }
+// The compiled keymap fills every arg, so only the ones that tell the steps apart are compared.
+const steps_of = (runs: RouteRequest[]) => runs.map((request) => request.invocations.map(({ id, args }) => [id, args?.["action"], args?.["format"]].filter((part) => part !== undefined).join(" ")));
 
-test("the strip's range keys run the range commands of the default keymap, and an action and Escape end the range there", async () => {
+test("the strip's range keys run the range commands of the default keymap, an action and Escape end the range there, and each reply says whether it goes on", async () => {
+  const { start, key, runs } = range_setup();
+  assert.equal(await start("v"), "on");
+  const replies = [];
+  for (const keys of ["j", "g g", "y o"]) replies.push(await key(keys));
+  await start("v");
+  replies.push(await key("d"), await start("v"), await key("<Escape>"));
+  assert.deepEqual(replies, ["on", "on", "off", "off", "on", "off"]);
+  assert.deepEqual(steps_of(runs), [["tab.visual start"], ["tab.visual down"], ["tab.visual first"], ["tab.act copy org", "tab.visual end"], ["tab.visual start"], ["tab.act close", "tab.visual end"], ["tab.visual start"], ["tab.visual end"]]);
+  assert.ok(runs.every((request) => request.mode === "normal" && request.may_prompt === false));
+});
+
+test("a second action typed before the first one's reply finds no range and runs nothing", async () => {
   const { start, key, runs } = range_setup();
   await start("v");
-  for (const keys of ["j", "g g", "y o", "d", "<Escape>"]) await key(keys);
-  // The compiled keymap fills every arg, so only the ones that tell the steps apart are compared.
-  const steps = runs.map((request) => request.invocations.map(({ id, args }) => [id, args?.["action"], args?.["format"]].filter((part) => part !== undefined).join(" ")));
-  assert.deepEqual(steps, [["tab.visual start"], ["tab.visual down"], ["tab.visual first"], ["tab.act copy org", "tab.visual end"], ["tab.act close", "tab.visual end"], ["tab.visual end"]]);
-  assert.ok(runs.every((request) => request.mode === "normal" && request.may_prompt === false));
+  await key("j");
+  // Both p presses go out before the first reply comes back.
+  const replies = await Promise.all([key("p"), key("p"), key("j")]);
+  assert.deepEqual(replies, ["off", "off", "off"]);
+  assert.deepEqual(steps_of(runs), [["tab.visual start"], ["tab.visual down"], ["tab.act pin", "tab.visual end"]]);
+});
+
+test("in a window with one tab, v d typed fast closes nothing: the start refuses and the d finds no range", async () => {
+  const { start, key, runs } = range_setup({ one_tab: true });
+  const [started, closed] = await Promise.allSettled([start("v"), key("d")]);
+  assert.equal(started.status, "rejected");
+  assert.deepEqual(closed, { status: "fulfilled", value: "off" });
+  assert.deepEqual(steps_of(runs), [["tab.visual start"]]);
 });
 
 test("a range key off the table refuses, and a key of another sidebar command or of normal mode never runs", async () => {
@@ -344,14 +383,34 @@ test("the range keys run one at a time in the order they came, however long the 
     // The first read is the slowest, so without the queue the move would run before the start.
     read_keymap: () => new Promise((resolve) => setTimeout(() => resolve(DEFAULT), reads++ === 0 ? 20 : 0)),
     run: async (request) => (order.push(String(request.invocations[0]!.args?.["action"])), { ok: true }),
+    has_range: async () => true,
   });
   await Promise.all([handlers["tab_range.start"]({ keys: "v" }), handlers["tab_range.key"]({ keys: "j" }), handlers["tab_range.key"]({ keys: "k" })]);
   assert.deepEqual(order, ["start", "down", "up"]);
 });
 
-test("a refused range key throws, so the module keeps the range, and the next key still runs", async () => {
-  const { key, runs } = range_setup({ ok: false, refusal: { id: "tab.act", message: "Refused to close 12 tabs" } } as RunResponse);
+test("a refused action throws, so the module keeps the range, and the next key still runs", async () => {
+  const { start, key, runs, window } = range_setup({ answer: { ok: false, refusal: { id: "tab.act", message: "Refused to close 12 tabs" } } as RunResponse });
+  window.range = true;
   await assert.rejects(key("d"), /Refused to close 12 tabs/);
   await assert.rejects(key("j"));
   assert.equal(runs.length, 2);
+  await assert.rejects(start("v"));
+});
+
+test("a run that never answers holds the later keys only until the wait ends", async () => {
+  const runs: string[] = [];
+  const handlers = create_tab_range_run(
+    {
+      read_keymap: async () => DEFAULT,
+      run: (request) => (runs.push(String(request.invocations[0]!.args?.["action"])), runs.length === 1 ? new Promise<RunResponse>(() => undefined) : Promise.resolve({ ok: true })),
+      has_range: async () => true,
+    },
+    20,
+  );
+  const stuck = handlers["tab_range.key"]({ keys: "y y" });
+  const next = handlers["tab_range.key"]({ keys: "j" });
+  await assert.rejects(stuck, /took too long/);
+  assert.equal(await next, "on");
+  assert.deepEqual(runs, ["copy", "down"]);
 });
