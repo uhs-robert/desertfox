@@ -5,7 +5,7 @@ import { compile_config } from "../../src/background/compile.ts";
 import { create_browser_module, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -49,6 +49,16 @@ test("the table's root panel lists the first keys of the scope tree, as the page
   assert.deepEqual(table.root!.rows.map((row) => row.keys).sort(), Object.keys(SHOWN_TREE.children).filter((token) => token !== "").sort());
   const page_labels = new Map(page.rows.map((row) => [row.keys, row.command]));
   for (const row of table.root!.rows) assert.equal(row.command, page_labels.get(row.keys), row.keys);
+  assert.deepEqual(which_key_table_of(table), table);
+});
+
+test("the table's hint panel lists the hint mode keys whole, as content hint mode's manual list does", () => {
+  const table = table_of()!;
+  const page = panel_after_prefix(DEFAULT_KEYMAP_COMPILED.modes.hint, [], find_command);
+  assert.ok(table.hint);
+  assert.deepEqual(table.hint.title, ["keys"]);
+  assert.deepEqual(table.hint.rows.map((row) => [row.keys, row.command]), page.rows.map((row) => [row.keys, row.command.slice(0, MAX_WHICH_KEY_LABEL_CHARS)]));
+  assert.ok(table.hint.rows.some((row) => row.keys === "<A-?>"));
   assert.deepEqual(which_key_table_of(table), table);
 });
 

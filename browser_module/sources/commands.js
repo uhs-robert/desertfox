@@ -8,6 +8,7 @@
 // On a page chrome hints label themselves (the rule says "page_hints"), each hint key starts those hints instead, through the core's `page_hints`.
 
 import { validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import { MARK_ADD_KEY, MARK_JUMP_KEY } from "../../src/shared/mark_names.ts";
 import { matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
 import { event_to_token } from "../../src/shared/keys/token.ts";
@@ -30,6 +31,7 @@ if (typeof core === "object" && core !== null) {
 }
 
 function define(core) {
+  const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
   // The module's own keys. The tree has no mode or command line leaves, because those need DesertFox's page code, so these two are fixed: DesertFox's default for ignore mode both ways, and the command line key.
   const IGNORE_TOGGLE_KEY = "<S-Escape>";
   const ADDRESS_BAR_KEY = ":";
@@ -193,7 +195,8 @@ function define(core) {
     const parsed = JSON.parse(text);
     const tree = notice === undefined ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
     const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
-    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, sends_register: tree.register_keys === true, pending: undefined, typed: [], held: false };
+    const find_keys = new Set(Array.isArray(tree.find_keys) ? tree.find_keys : []);
+    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, find_keys, sends_register: tree.register_keys === true, pending: undefined, typed: [], held: false };
     walks.set(win, fresh);
     return fresh;
   }
@@ -201,8 +204,14 @@ function define(core) {
   // The walk keeps the typed keys of the binding itself (`walk.typed`, the group's keys while a hold is on), because on a match inside a hold the matcher's `keys` leave out the leaf. The count and the register go in the request apart from them.
   const REGISTER_PREFIX = '"';
 
-  function run_native(leaf, result, context) {
-    const { native, args, count_rule } = leaf;
+  // The keys a capture leaf takes by command, as `CAPTURE_NATIVES` in the protocol names the arg.
+  const CAPTURE_KEYS = { "mark.add": MARK_ADD_KEY, "mark.jump": MARK_JUMP_KEY };
+
+  // `typed` is the key that matched. A capture leaf takes it as its arg, and a key that fits no mark is spent: it reaches neither the command nor the page.
+  function run_native(leaf, result, context, typed) {
+    const { native, count_rule, capture } = leaf;
+    if (capture !== undefined && !(Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed))) return true;
+    const args = capture === undefined ? leaf.args : { ...leaf.args, [capture]: typed };
     const count = result.count;
     const counted = count !== undefined && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
     const times = count !== undefined && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1;
@@ -347,6 +356,8 @@ function define(core) {
     if (result.kind_ !== "match") return false;
     const leaf = result.leaf.scope;
     if (leaf === "forward") {
+      // Find is refused in private tabs, so Firefox keeps the key and its quick find works there.
+      if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(win)) return false;
       // Without the tree's flag the extension takes no register, so the keys do nothing as before.
       if (result.register_keys_ !== undefined && !walk.sends_register) return true;
       return forward(result, path, walk, win);
@@ -355,7 +366,7 @@ function define(core) {
     if (result.register_keys_ !== undefined && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
     if (leaf === NOTICE_LEAF) return notice_once(path, browser);
     if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
-    return run_native(leaf, result, context);
+    return run_native(leaf, result, context, token);
   }
 
   // Keys in a field. The core calls this, not `key`, while a text field has the focus, because the page types there. It returns true for a key it took, and false to leave the key to the page, which is the default for every key.

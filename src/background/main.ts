@@ -39,7 +39,7 @@ import { create_word_lookup } from "../shared/completion/word_lookup.ts";
 import { build_completer, create_omnibox, OMNIBOX_HINT } from "./omnibox.ts";
 import { create_router } from "./router.ts";
 import { wire_private_cleanup } from "./store_turns.ts";
-import { browser_mark_store } from "./mark_store.ts";
+import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
 import { browser_register_store } from "./register_store.ts";
 import { create_repeat_memory } from "./repeat_memory.ts";
@@ -51,6 +51,8 @@ import { create_macro_replay, wire_macro_replay } from "./macro_replay.ts";
 import { check_play_step } from "../commands/macro.ts";
 import { wire_repeat } from "../commands/command.ts";
 import { wire_tab_insert } from "../commands/mode.ts";
+import { wire_find_line } from "../commands/find.ts";
+import { find_mode_of } from "../shared/find_line.ts";
 import { tab_visual } from "../commands/tab_visual.ts";
 import { wire_before_own_load } from "../commands/open_target.ts";
 import { create_media_quality } from "./media_quality.ts";
@@ -64,6 +66,7 @@ import { step_target, tab_steps } from "./tab_steps.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, SLOT_TABLE_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { attach_browser_module, browser_module_call } from "./browser_module_call.ts";
 import { create_register_read, create_run_without_page, read_module_headings } from "./browser_module_page_keys.ts";
+import { create_page_position } from "./browser_module_positions.ts";
 import { NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
 import { chrome_hints } from "../commands/hint_browser.ts";
 import { arm_sidebar_once, create_browser_module, read_bar_config, module_setting_on, stored_setting_on } from "./browser_module.ts";
@@ -156,6 +159,7 @@ const cmdline_panel = create_cmdline_panel({
     return cmdline.open(await cmdline.issue_ticket(tab.tab_id), tab.tab_id, frame_id, tab.window_id, tab, tab.incognito, mode);
   },
 });
+wire_find_line((tab_id, direction) => cmdline_panel.open(tab_id, "", find_mode_of(direction)));
 const router_deps = { ...make_router_deps(get_config, repeat_memory, cmdline_panel.open), record_step, run_without_page: create_run_without_page((kind, args) => browser_module_call.call(kind, args)) };
 const router = create_router(router_deps);
 const watch_tab = (tab_id: number) =>
@@ -360,6 +364,16 @@ const module_check_args = (id: string, args: Record<string, unknown> | undefined
   const checked = command && check_args(command, args);
   return checked?.ok ? checked.args : undefined;
 };
+const page_position_handler = create_page_position({
+  tab_of: async (tab_id) => {
+    const tab = await ignore_refusal(browser.tabs.get(tab_id));
+    return tab && { incognito: tab.incognito, id: tab.id, window_id: tab.windowId, url: tab.url, frame_id: 0 };
+  },
+  answer_mark: (request, tab) => answer_mark_request(browser_mark_store, request, tab, global_mark_jump),
+  answer_step: (request, tab) => answer_mark_step(browser_mark_store, request, tab),
+  answer_jump: jump_step,
+  now: Date.now,
+});
 const browser_module = create_browser_module({
   session: browser.storage.session,
   is_on: () => module_setting_on(browser.storage.local),
@@ -369,7 +383,7 @@ const browser_module = create_browser_module({
   check_args: module_check_args,
   locked_commands,
   find_command: (id) => registry.get(id),
-  handlers: { ...browser_module_rpc.handlers, "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), run: create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
+  handlers: { ...browser_module_rpc.handlers, page_position: page_position_handler, "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), run: create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
     const tab = await router_deps.active_tab();
     if (tab) await router_deps.open_cmdline(tab.tab_id, 0, text);
   }, active_url: async () => (await router_deps.active_tab())?.url, active_page: async () => { const tab = await router_deps.active_tab(); return tab && { tab_id: tab.tab_id, url: tab.url, incognito: tab.incognito !== false }; }, pages_on: () => pages_setting_on(browser.storage.local) }), ...create_tab_range_run({

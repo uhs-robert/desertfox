@@ -4,7 +4,7 @@
 import type { CommandDef } from "./command.ts";
 import type { BoundInvocation } from "./invocation.ts";
 import type { AddressTree, NativeLeaf, PageHintAction, PageHintFilter, ScopeNode, ScopeTree, TabRangeKeyKind } from "./browser_module_protocol.ts";
-import { check_module_args, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
+import { CAPTURE_NATIVES, check_module_args, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
 import type { ModuleHello } from "./browser_module_protocol.ts";
@@ -34,8 +34,8 @@ const has_guard = (leaf: TreeLeaf): boolean => leaf.when_focus !== undefined || 
 export const without_list_guard = (leaf: TreeLeaf): TreeLeaf => (leaf.when_present !== undefined && leaf.when_focus === undefined && leaf.otherwise !== undefined && leaf.otherwise_page === undefined ? leaf.otherwise : leaf);
 
 // A content command with a background command of the same params that does the same from what the browser lists of the tab. On a locked page the leaf runs the variant, so the keymap binds one command and the page code runs where it exists.
-// `copy.page` cannot read the page's canonical or short link, so those two formats give the address. `copy.page_links` asks the module for the page's links (`page_links.read`).
-export const LOCKED_VARIANTS: Readonly<Record<string, string>> = { "copy.url": "copy.page", "copy.links": "copy.page_links" };
+// `copy.page` cannot read the page's canonical or short link, so those two formats give the address. `copy.page_links` asks the module for the page's links (`page_links.read`). The find commands run through the module's Finder.
+export const LOCKED_VARIANTS: Readonly<Record<string, string>> = { "copy.url": "copy.page", "copy.links": "copy.page_links", "find.open": "find.page", "find.next": "find.page_next", "find.prev": "find.page_prev" };
 
 // Every step is a command of the set or has a variant in it, so the router runs the whole leaf with no page. A step that prompts opens the address bar (`address_bar.open`), which needs no page either.
 const runs_without_page = (step: LeafStep, allowed: ReadonlySet<string>): boolean => {
@@ -72,32 +72,39 @@ export type NativeAllowed = (id: string) => boolean;
 export const native_allowed_by = (hello: Pick<ModuleHello, "mode_keys"> | undefined): NativeAllowed => (id) => hello?.mode_keys === true || !(MODE_KEY_COMMAND_IDS as readonly string[]).includes(id);
 const ALL_NATIVE: NativeAllowed = () => true;
 
-// A leaf of one step that the module runs itself (the protocol's command list), with its args filled and checked by the registry.
+// A leaf of one step that the module runs itself (the protocol's command list), with its args filled and checked by the registry. A capture is allowed for the natives of `CAPTURE_NATIVES` only: the leaf names the arg and leaves it out, and the module fills it from the key typed.
 // A `mode.set` leaf for caret, visual or line visual mode becomes the module's own mode command. The caller turns that off by refusing `mode.set` in `check_args`, for a module that does not say the `v` hello feature.
 export function native_leaf(leaf: TreeLeaf, check_args: CheckCommandArgs, allowed: NativeAllowed = ALL_NATIVE): NativeLeaf | undefined {
   if (has_guard(leaf) || leaf.steps.length !== 1) return undefined;
   const { invocation, capture, register, count_rule } = leaf.steps[0]!;
-  if (capture !== undefined || register !== undefined || invocation.prompt !== undefined) return undefined;
-  if (invocation.id === MODE_COMMAND_ID) {
+  if (register !== undefined || invocation.prompt !== undefined) return undefined;
+  if (capture === undefined && invocation.id === MODE_COMMAND_ID) {
     const mode = check_args(MODE_COMMAND_ID, invocation.args)?.["mode"];
     const entry = typeof mode === "string" && Object.hasOwn(MODE_ENTRIES, mode) ? MODE_ENTRIES[mode] : undefined;
     // Ignore and insert mode are the module's own `mode.set` command, below.
     if (entry) return { ...entry, args: { ...entry.args }, ...(count_rule !== "ignore" && { count_rule }) };
   }
   if (!is_module_command_id(invocation.id) || !allowed(invocation.id)) return undefined;
-  const filled = check_args(invocation.id, invocation.args);
+  const captured = capture === undefined ? undefined : CAPTURE_NATIVES[invocation.id];
+  if (capture !== undefined && captured?.param !== capture) return undefined;
+  const filled = check_args(invocation.id, captured ? { ...invocation.args, [captured.param]: captured.sample } : invocation.args);
   const args = filled && check_module_args(invocation.id, filled);
   if (!args?.ok) return undefined;
-  return { native: invocation.id, args: args.value, ...(count_rule !== "ignore" && { count_rule }) };
+  const { [captured?.param ?? ""]: _sample, ...kept } = args.value;
+  return { native: invocation.id, args: captured ? kept : args.value, ...(captured && { capture: captured.param }), ...(count_rule !== "ignore" && { count_rule }) };
 }
 
 // A leaf that starts hints, which run only in DesertFox's page code.
 export const is_hint_leaf = (leaf: TreeLeaf): boolean => leaf.steps.some((step) => step.invocation.id === "hint.run");
 
-// A forward leaf after which the line opens: a line key (`:`, `tM`), or a key whose command prompts for a value (`o`).
-const prompts_or_opens_line = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => opens_line_leaf(leaf, allowed) || leaf.steps.some((step) => step.invocation.prompt !== undefined);
+// `/` and `?` open the find line. `*` and `#` search the selected text and open nothing.
+const opens_find_line = (step: LeafStep): boolean => step.invocation.id === "find.open" && step.invocation.args?.["source"] !== "word";
 
-type Pruning = { allowed: ReadonlySet<string>; check_args: CheckCommandArgs; native_allowed: NativeAllowed; line_keys: string[]; hint_keys: string[] };
+// A forward leaf after which the line opens: a line key (`:`, `tM`), a find key, or a key whose command prompts for a value (`o`).
+const prompts_or_opens_line = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => opens_line_leaf(leaf, allowed) || leaf.steps.some((step) => step.invocation.prompt !== undefined || opens_find_line(step));
+
+type Pruning = { allowed: ReadonlySet<string>; check_args: CheckCommandArgs; native_allowed: NativeAllowed; line_keys: string[]; hint_keys: string[]; find_keys: string[] };
+
 
 function prune_node(node: TreeNode, depth: number, path: readonly string[], pruning: Pruning): ScopeNode | undefined {
   if (node.kind === "leaf") {
@@ -110,6 +117,7 @@ function prune_node(node: TreeNode, depth: number, path: readonly string[], prun
     }
     // A path through a capture key (the empty token) names no keys the module could match it by.
     if (prompts_or_opens_line(node, pruning.allowed) && !path.includes("")) pruning.line_keys.push(path.join(" "));
+    if (node.steps.some(opens_find_line) && !path.includes("")) pruning.find_keys.push(path.join(" "));
     return "forward";
   }
   if (depth >= MAX_SEQUENCE_KEYS) return undefined;
@@ -126,9 +134,9 @@ function prune_children(branch: TreeBranch, depth: number, path: readonly string
 
 // The leaves of one normal tree that a locked page can run. The global tree and the tree of each about: address both go through here, so a rule that maps a leaf for locked pages maps it on every tree. A key that leads only to other leaves is left out, so the page or Firefox keeps it. The bare command line key stays, as a forward leaf.
 function scope_tree_from(root: TreeBranch | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed): ScopeTree {
-  const pruning: Pruning = { allowed, check_args, native_allowed, line_keys: [], hint_keys: [] };
+  const pruning: Pruning = { allowed, check_args, native_allowed, line_keys: [], hint_keys: [], find_keys: [] };
   const children = root ? prune_children(root, 1, [], pruning) : {};
-  return { children, register_keys: true, ...(pruning.line_keys.length > 0 && { line_keys: pruning.line_keys }), ...(pruning.hint_keys.length > 0 && { hint_keys: pruning.hint_keys }) };
+  return { children, register_keys: true, ...(pruning.line_keys.length > 0 && { line_keys: pruning.line_keys }), ...(pruning.hint_keys.length > 0 && { hint_keys: pruning.hint_keys }), ...(pruning.find_keys.length > 0 && { find_keys: pruning.find_keys }) };
 }
 
 // The global tree: the normal tree with no site rule applied. A tree of an older format has another shape, so it gives no keys until the background recompiles.
@@ -231,6 +239,7 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
 }
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.
+// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`.
 // Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`extended`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
 export type PageHintChoice = { ok: true; action: PageHintAction; filter?: PageHintFilter; rapid?: true } | { ok: false; problem: string };
 const PAGE_HINT_REFUSAL = "This hint does not run on this page";
@@ -243,7 +252,7 @@ const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", t
 // Only these actions repeat: each pick goes on with no page of its own to change.
 const RAPID_ACTIONS: readonly PageHintAction[] = ["tab", "background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false): PageHintChoice {
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -262,7 +271,7 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   const { action = "here", filter, frames: _frames, rapid, ...rest } = step.invocation.args ?? {};
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const choice = extended ? extended_choice(action, filter) : plain_choice(action, filter);
+  const choice = (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
   if (!choice || (rapid === true && !(extended && RAPID_ACTIONS.includes(choice.action)))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   return { ok: true, ...choice, ...(rapid === true && { rapid: true as const }) };
 }
@@ -273,6 +282,16 @@ const plain_choice = (action: unknown, filter: unknown): Mapped | undefined => {
   if (action === "here" && ANY_ELEMENT_FILTERS.includes(filter)) return { action: "follow" };
   if ((action === "tab" || action === "background") && LINK_FILTERS.includes(filter)) return { action };
   if (action === "copy" && LINK_FILTERS.includes(filter)) return { action: "yank" };
+  return undefined;
+};
+
+// The filters of a module with `hf`. `;s` (`grab_swipe` on swipeable boxes) is the focus of a scroll target, the same as `;fs`. A copy of text and the media, drag and frame filters stay refused.
+const CLICK_FILTERS: readonly unknown[] = ["buttons", "every", "prose", "inputs"];
+const FOCUS_FILTERS: readonly unknown[] = ["inputs", "scrollable", "headings", "swipeable"];
+const element_choice = (action: unknown, filter: unknown): Mapped | undefined => {
+  if (action === "here" && CLICK_FILTERS.includes(filter)) return { action: "follow", filter: filter as PageHintFilter };
+  if (action === "focus" && FOCUS_FILTERS.includes(filter)) return { action: "focus", filter: filter as PageHintFilter };
+  if (action === "grab_swipe" && filter === "swipeable") return { action: "focus", filter: "swipeable" };
   return undefined;
 };
 

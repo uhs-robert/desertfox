@@ -51,6 +51,11 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "pane.move": [/Needs the browser module/],
   "hint.browser": [/Needs the browser module/],
   "copy.page_links": [/Needs the browser module/],
+  // Find goes through the browser module's Finder, which the stub lacks.
+  "find.page": [/needs the browser module's command line panel/, /The browser module could not read the selection here/],
+  "find.page_text": [/needs the browser module/i],
+  "find.page_next": [/needs the browser module/i],
+  "find.page_prev": [/needs the browser module/i],
   // The browser module runs these in the sidebar. The extension has no focus there.
   "sidebar.down": [/Works only with focus in the sidebar/],
   "sidebar.up": [/Works only with focus in the sidebar/],
@@ -235,6 +240,7 @@ test("no background handler refuses args the schema accepts", async () => {
 const PLAIN_ERRORS: Record<string, { count: number; why: string }> = {
   "src/background/browser_module_rpc.ts": { count: 16, why: "a refused page call or a failed push on a locked page, turned into an error answer or a rejected tabs.sendMessage stand-in, not a command handler" },
   "src/background/browser_module_page_keys.ts": { count: 3, why: "a refused register.read request from the browser module, turned into the module's error reply, not a command handler" },
+  "src/background/browser_module_positions.ts": { count: 6, why: "a refused page_position request from the browser module (a bad field, a gone tab, a rate over the cap, a store refusal), turned into the module's error reply, not a command handler" },
   "src/background/browser_module_run.ts": { count: 5, why: "a refused run or tab range request from the browser module, turned into the module's error reply, not a command handler" },
   "src/background/chrome_hints.ts": { count: 2, why: "a refused or superseded page hint start from the browser module, turned into the module's error reply so it gives the keys back, not a command handler" },
   "src/content/locked_shim.ts": { count: 11, why: "the extension API stand-in on a locked page, rejecting as runtime.sendMessage and storage.local.get reject, not a command handler" },

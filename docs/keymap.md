@@ -14,7 +14,7 @@ A register prefix `"<reg>` and a count go before any command in normal, caret, v
 
 The `caret`, `visual` and `cmdline` rows bind placeholder commands that refuse until their piece builds them.
 
-The Locked pages column of the normal table marks the keys that also work on pages DesertFox cannot reach, such as about:addons, when the browser module is installed. A key that prompts there opens the address bar with `df ` and the command typed in. The column comes from the same derivation as the module's key tree (`src/shared/browser_module_scope.ts`). It covers pages with no page code. With `browser_module_pages` on, the PDF viewer and Reader View run DesertFox's own page code, so the keys of the tables work there, not only the marked ones, except the routes `LOCKED_PAGE_ROUTES` refuses (see [Page code on locked pages](design/browser_module.md#page-code-on-locked-pages)). While it is off, a hint key there shows a notice once per page that names the setting. On about:preferences, about:addons, about:downloads and about:config the module labels the page itself for a plain click (`f`), a new or background tab (`F`) and a link copy (`;yl`) (see [Hints on Firefox's own pages](design/browser_module.md#hints-on-firefoxs-own-pages)). On other about: pages a hint key shows a notice that hints do not run there.
+The Locked pages column of the normal table marks the keys that also work on pages DesertFox cannot reach, such as about:addons, when the browser module is installed. A key that prompts there opens the address bar with `df ` and the command typed in. The column comes from the same derivation as the module's key tree (`src/shared/browser_module_scope.ts`). It covers pages with no page code. With `browser_module_pages` on, the PDF viewer and Reader View run DesertFox's own page code, so the keys of the tables work there, not only the marked ones, except the routes `LOCKED_PAGE_ROUTES` refuses (see [Page code on locked pages](design/browser_module.md#page-code-on-locked-pages)). While it is off, a hint key there shows a notice once per page that names the setting. On about:preferences, about:addons, about:downloads and about:config the module labels the page itself for a plain click (`f`), a new or background tab (`F`) and a link copy (`;yl`) (see [Hints on Firefox's own pages](design/browser_module.md#hints-on-firefoxs-own-pages)). On other about: pages a hint key shows a notice that hints do not run there. Find (`/`, `?`, `*`, `#`, `n`, `N`) works there through Firefox's own Finder, which differs from the page's find: the text is typed in the command line panel and searched on Enter, it is plain text with no regular expression and no smart case, a toast shows the place (`3/12`), `*` and `#` read the selected text of a parent-process about: page only, and a private tab is refused (see [Find on locked pages](design/browser_module.md#find-on-locked-pages)).
 
 With the browser module installed, `gB` labels the controls of Firefox itself (toolbars, tabs, menus, permission prompts, the downloads panel, dialogs, the Library and Page Info), and `j`, `k`, `h` and `l` walk open menus and panels as the arrow keys do. Only `gB` has a row below, because the walk letters are fixed. A hint pick that grants something, such as Allow on a permission prompt or opening a download, marks the control and waits for you to press Enter. A script cannot press it for you. See [the browser module design](design/browser_module.md#popup-walk).
 
@@ -44,8 +44,8 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `<C-b>` | `scroll.pages --fraction=-1` | Scroll page up | yes |
 | `H` | `page.back` | Back | yes |
 | `L` | `page.forward` | Forward | yes |
-| `<C-o>` | `page.jump --older` | Jump back |  |
-| `<C-i>` | `page.jump --newer` | Jump forward |  |
+| `<C-o>` | `page.jump --older` | Jump back | yes |
+| `<C-i>` | `page.jump --newer` | Jump forward | yes |
 | `rr` | `page.reload` | Reload | yes |
 | `rh` | `page.reload --hard` | Hard reload | yes |
 | `R` | `page.reload --hard` | Hard reload | yes |
@@ -66,8 +66,8 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `{` | `page.heading --prev-block` | Previous paragraph | yes |
 | `]H` | `page.heading --last` | Last heading | yes |
 | `[H` | `page.heading --first` | First heading | yes |
-| `]'` | `mark.step --next` | Next mark |  |
-| `['` | `mark.step --prev` | Previous mark |  |
+| `]'` | `mark.step --next` | Next mark | yes |
+| `['` | `mark.step --prev` | Previous mark | yes |
 | `]l` | `page.focus_link --next` | Next link | yes |
 | `[l` | `page.focus_link --prev` | Previous link | yes |
 | `]g` | `tabgroup.next` | Next tab group | yes |
@@ -76,8 +76,8 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `[t` | `tab.prev` | Previous tab | yes |
 | `]T` | `tab.goto -1` | Last tab | yes |
 | `[T` | `tab.goto 1` | First tab | yes |
-| `]j` | `page.jump --newer` | Jump forward |  |
-| `[j` | `page.jump --older` | Jump back |  |
+| `]j` | `page.jump --newer` | Jump forward | yes |
+| `[j` | `page.jump --older` | Jump back | yes |
 | `]v` | `media skip next` | Next video |  |
 | `[v` | `media skip previous` | Previous video |  |
 | `sh` | `cmdline.open --text='heading '` | Search headings | yes |
@@ -258,11 +258,11 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `,fl` | `firefox logins` | Firefox passwords | yes |
 | `,fP` | `firefox processes` | Firefox processes | yes |
 | `,ff` | `firefox` (prompts) | Firefox page | yes |
-| `m` | `mark.add` | Set mark |  |
+| `m` | `mark.add` | Set mark | yes |
 | `q` | `macro.record` | Record macro |  |
 | `@` | `macro.play` | Play macro | yes |
-| `'` | `mark.jump` | Jump to mark |  |
-| `` ` `` | `mark.jump` | Jump to mark |  |
+| `'` | `mark.jump` | Jump to mark | yes |
+| `` ` `` | `mark.jump` | Jump to mark | yes |
 | `o` | `open` (prompts) | Open URL | yes |
 | `O` | `open --tab` (prompts) | Open URL | yes |
 | `ge` | `open` (prompts) | Open URL | yes |
@@ -307,12 +307,12 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `;gg` | `hint --grab --draggable` | Grab an element and drop it on a target |  |
 | `;Gg` | `hint --grab-move --draggable` | Grab an element and move it with the keys |  |
 | `:` | `cmdline.open` | Command line | yes |
-| `/` | `find` | Find forward |  |
-| `?` | `find --backward` | Find backward |  |
-| `*` | `find --word` | Find word forward |  |
-| `#` | `find --backward --word` | Find word backward |  |
-| `n` | `find.next` | Next match |  |
-| `N` | `find.prev` | Previous match |  |
+| `/` | `find` | Find forward | yes |
+| `?` | `find --backward` | Find backward | yes |
+| `*` | `find --word` | Find word forward | yes |
+| `#` | `find --backward --word` | Find word backward | yes |
+| `n` | `find.next` | Next match | yes |
+| `N` | `find.prev` | Previous match | yes |
 | `g?` | `help` | Help | yes |
 | `gV` | `mode caret` | Set mode | yes |
 

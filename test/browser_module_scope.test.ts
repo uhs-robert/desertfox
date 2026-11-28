@@ -39,7 +39,7 @@ test("the locked-page set: background commands that need no page, minus the deny
   assert.deepEqual([...allowed].sort(), [
     "bookmark.add", "bookmark.edit_url", "bookmark.move", "bookmark.open", "bookmark.open_folder", "bookmark.remove", "bookmark.rename",
     "browser.close_all", "browser.focus_page", "browser.open_firefox_page", "command.repeat", "config.reload", "copy.page", "copy.page_links", "copy.tabs", "debug.perf", "debug.restart", "engine.show",
-    "help.issue", "help.key", "help.open", "hint.browser", "history.open", "macro.play", "macro.stop", "mark.clear", "mark.delete", "mark.list",
+    "find.page", "find.page_next", "find.page_prev", "find.page_text", "help.issue", "help.key", "help.open", "hint.browser", "history.open", "macro.play", "macro.stop", "mark.clear", "mark.delete", "mark.list",
     "native.install", "native.update", "open.anything", "open.clipboard", "open.search", "open.url",
     "page.back", "page.forward", "page.home", "page.print", "page.reader", "page.reload", "page.save_pdf",
     "pane.close_both", "pane.equalize", "pane.focus", "pane.focus_side", "pane.move", "pane.resize", "pane.split", "pane.unsplit", "permissions.grant",
@@ -68,8 +68,8 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   for (const keys of [["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "mode.set", args: { mode: "ignore" } }, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-v>"]), { native: "mode.pass_next", args: {} });
   assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: {} });
-  // Hints, find, marks and the page's own Escape need DesertFox's page code.
-  for (const keys of [["f"], ["/"], ["m"], [";", "l"], ["<Esc>"], ["<Escape>"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
+  // Hints and the page's own Escape need DesertFox's page code.
+  for (const keys of [["f"], [";", "l"], ["<Esc>"], ["<Escape>"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   // The bare command line key stays, so the background opens the line as a panel. A line with typed text stays only when its command runs with no page (`tM`) or through the module (`sh`), not for `A` or `;;`.
   assert.equal(node_at(DEFAULT_TREE, [":"]), "forward");
   assert.equal(node_at(DEFAULT_TREE, ["t", "M"]), "forward");
@@ -88,6 +88,33 @@ test("the page keys run in the module's frame script, with the count in `steps` 
   for (const [key, position] of [["t", "top"], ["z", "center"], ["b", "bottom"]]) assert.deepEqual(node_at(DEFAULT_TREE, ["z", key!]), { native: "scroll.align", args: { position } }, `z${key}`);
   for (const keys of [["g", "i"], [";", "f", "e"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "page.focus_input", args: {} }, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, [",", "b"]), { native: "page.blur", args: {} });
+});
+
+test("the marks and the jump list run in the module: a capture leaf takes the typed key, and the rest take a count in `steps`", () => {
+  assert.deepEqual(node_at(DEFAULT_TREE, ["m", ""]), { native: "mark.add", args: {}, capture: "key" });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["'", ""]), { native: "mark.jump", args: {}, capture: "key" });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["`", ""]), { native: "mark.jump", args: {}, capture: "key" });
+  const stepped = (native: string, direction: string) => ({ native, args: { direction, steps: 1 }, count_rule: { param: "steps" } });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["]", "'"]), stepped("mark.step", "next"));
+  assert.deepEqual(node_at(DEFAULT_TREE, ["[", "'"]), stepped("mark.step", "prev"));
+  for (const keys of [["<C-o>"], ["[", "j"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), stepped("page.jump", "older"), keys.join(""));
+  for (const keys of [["<C-i>"], ["]", "j"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), stepped("page.jump", "newer"), keys.join(""));
+  assert.ok(validate_scope_tree(DEFAULT_TREE).ok);
+});
+
+test("a capture leaf is valid only for a native that takes a typed key, under the capture token, naming that arg", () => {
+  const leaf = { native: "mark.add", args: {}, capture: "key" };
+  assert.ok(validate_scope_tree({ children: { m: { children: { "": leaf } } } }).ok);
+  assert.ok(validate_scope_tree({ children: { m: { children: { a: { native: "mark.add", args: { key: "a" } } } } } }).ok, "a fixed key needs no capture");
+  const refused = [
+    { children: { m: { children: { "": { ...leaf, capture: "direction" } } } } },
+    { children: { m: { children: { "": { native: "mark.step", args: { direction: "next", steps: 1 }, capture: "direction" } } } } },
+    { children: { m: { children: { x: leaf } } } },
+    { children: { m: { children: { "": { ...leaf, native: "tab.next", args: {} } } } } },
+    { children: { m: { children: { "": { ...leaf, args: { key: "ab" } } } } } },
+    { children: { m: { children: { a: { native: "mark.add", args: {} } } } } },
+  ];
+  for (const tree of refused) assert.equal(validate_scope_tree(tree).ok, false, JSON.stringify(tree));
 });
 
 test("a module that does not know the page keys skips their leaves and keeps the rest of the tree", () => {
@@ -120,6 +147,24 @@ test("the page yanks run on a locked page as their background variant, with thei
   const bound = resolve_run(compiled({ normal: { e: { id: "copy.url", args: { format: "title", register: "a" } } } } as KeymapConfig), "e", 0, allowed);
   assert.ok(bound.ok);
   assert.deepEqual(counted_steps(bound.leaf.steps, undefined).map(({ id, args }) => ({ id, ...args })), [{ id: "copy.page", format: "title", register: "a" }]);
+});
+
+test("the find keys run on a locked page as their background variants, and only / and ? hold the keys for the line", () => {
+  for (const keys of ["/", "?", "*", "#", "n", "N"]) assert.equal(node_at(DEFAULT_TREE, [keys]), "forward", keys);
+  for (const keys of ["/", "?"]) assert.ok(DEFAULT_TREE.line_keys?.includes(keys), keys);
+  for (const keys of ["*", "#", "n", "N"]) assert.equal(DEFAULT_TREE.line_keys?.includes(keys), false, keys);
+  // A private window leaves the two line keys to Firefox's quick find.
+  assert.deepEqual(DEFAULT_TREE.find_keys, ["/", "?"]);
+  assert.equal(validate_scope_tree({ children: {}, find_keys: ["a  b"] }).ok, false);
+  const variants = (keys: string) => {
+    const resolved = resolve_run(compiled(), keys, 0, allowed);
+    assert.ok(resolved.ok, keys);
+    return counted_steps(resolved.leaf.steps, undefined).map(({ id, args }) => ({ id, ...args }));
+  };
+  assert.deepEqual(variants("/"), [{ id: "find.page", direction: "forward", source: "typed" }]);
+  assert.deepEqual(variants("#"), [{ id: "find.page", direction: "backward", source: "word" }]);
+  assert.deepEqual(variants("n"), [{ id: "find.page_next" }]);
+  assert.deepEqual(variants("N"), [{ id: "find.page_prev" }]);
 });
 
 test("the tree names the hint keys of the user's keymap, which the module claims where hints cannot run now", () => {
@@ -166,6 +211,14 @@ test("a remapped key follows, and an unbound key leaves the tree", () => {
   // A key bound to a page command leaves too.
   const to_page = scope_tree_of(compiled({ normal: { u: { id: "hint.run" } } }), allowed, real_check);
   assert.equal(node_at(to_page, ["u"]), undefined);
+  // The key test's remap case binds a key to this command to keep it out of the tree. It must compile into the normal keymap (a command of another mode is skipped with a warning) and stay out of the locked tree, so a later native port fails here first.
+  assert.equal(allowed.has("frame.exit"), false);
+  const to_frame_exit = compile_config({ config: { ...empty_config(), keymap: { normal: { xx: { id: "frame.exit" } } } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
+  assert.deepEqual(to_frame_exit.warnings, []);
+  assert.equal(node_at(scope_tree_of(to_frame_exit.compiled, allowed, real_check), ["x", "x"]), undefined);
+  const in_normal = to_frame_exit.compiled.modes.normal;
+  const bound = in_normal?.kind === "branch" ? in_normal.children.x : undefined;
+  assert.equal(bound?.kind === "branch" && bound.children.x?.kind, "leaf");
   assert.deepEqual(scope_tree_of(undefined, allowed, real_check), { children: {}, register_keys: true });
   assert.deepEqual(scope_tree_of({ ...compiled(), format_version: 1 as never }, allowed, real_check), { children: {}, register_keys: true });
 });
@@ -256,7 +309,7 @@ test("a forged, stale or page key, a typed count or register and junk are refuse
   // Not bound, a prefix only, a sequence broken and retried as a first key, past the leaf.
   for (const keys of ["Q Q Q", "g", "g J", "x x x", "<C-S-F12>"]) assert.equal(refused(keys)?.shown, true, keys);
   // Bound, but to page code: hints, find, the command line, a mark.
-  for (const keys of ["f", "/", "A", "m a"]) assert.match(refused(keys)!.problem, /needs a page/, keys);
+  for (const keys of ["f", "A", "m a"]) assert.match(refused(keys)!.problem, /needs a page/, keys);
   // A count or a hold belongs in `count` or nowhere, never in the keys. A register name the pattern refuses, or a register with no command, runs nothing.
   for (const keys of ["5 x x", "t <Space> n", "\" ! x x", "\"", "\" a", "x \" a x"]) refused(keys);
   // Junk keys text is no sequence and is not shown.
@@ -322,6 +375,24 @@ test("a module with the hb feature also maps links alone, images, a new window a
   for (const keys of ["g R", "g M", "; b", "; x l", "; y h"]) assert.deepEqual(action(keys), refused, keys);
   for (const keys of ["; l", "; I", "w h", "; Y", "; y I", "; n l"]) assert.deepEqual(page_hint_action_of(keymap, keys), refused, keys);
   assert.deepEqual(page_hint_action_of(keymap, "; y l"), { ok: true, action: "yank" });
+});
+
+test("a module with the hf feature also maps the click filters and the focus keys, and a module with hb alone refuses them", () => {
+  const keymap = compiled({ normal: { gR: { id: "hint.run", args: { action: "here", filter: "buttons", rapid: true } }, gC: { id: "hint.run", args: { action: "copy_text", filter: "all" } }, gU: { id: "hint.run", args: { action: "here", filter: "custom" } } } });
+  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true);
+  assert.deepEqual(action("; b"), { ok: true, action: "follow", filter: "buttons" });
+  assert.deepEqual(action("; a"), { ok: true, action: "follow", filter: "every" });
+  assert.deepEqual(action("; t"), { ok: true, action: "follow", filter: "prose" });
+  assert.deepEqual(action("; i"), { ok: true, action: "follow", filter: "inputs" });
+  assert.deepEqual(action("; f s"), { ok: true, action: "focus", filter: "scrollable" });
+  assert.deepEqual(action("; f h"), { ok: true, action: "focus", filter: "headings" });
+  assert.deepEqual(action("; f i"), { ok: true, action: "focus", filter: "inputs" });
+  assert.deepEqual(action("; s"), { ok: true, action: "focus", filter: "swipeable" });
+  assert.deepEqual(action("; l"), { ok: true, action: "follow", filter: "links" });
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  // A rapid click, the text copy, the custom filter, hover, double click and download stay refused: each needs more than a filter.
+  for (const keys of ["g R", "g C", "g U", "; y t", "; u"]) assert.deepEqual(action(keys), refused, keys);
+  for (const keys of ["; b", "; a", "; t", "; i", "; f s", "; f h", "; s"]) assert.deepEqual(page_hint_action_of(keymap, keys, true), refused, keys);
 });
 
 const with_rules = (site_rules: unknown[]): CompiledKeymap => compile_config({ config: { ...empty_config(), settings: { site_rules } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;

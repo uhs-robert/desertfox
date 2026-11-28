@@ -47,7 +47,7 @@ const MAX_BYTES = {
   // The sink of tab range mode.
   "tab_visual.js": 1 * 1024,
   // The command line page: completion for every setting, the registry validator, and the key-capture matcher. Opened by the first `:`.
-  "cmdline_page.js": 63 * 1024,
+  "cmdline_page.js": 63 * 1024 + 128,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.
@@ -55,7 +55,7 @@ const MAX_BYTES = {
   // The devtools page.
   "devtools.js": 2 * 1024,
   // The extension API stand-in that the browser module runs before content.js on a locked page. It loads once per locked page, not in every frame. About 7 KB is the site resolver that the shim runs on the keymap snapshot.
-  "locked_shim.js": 17 * 1024,
+  "locked_shim.js": 17.5 * 1024,
 };
 
 // The content.js guard (its MAX_BYTES entry) may rise in steps, never past this. See AGENTS.md, "Content script size".
