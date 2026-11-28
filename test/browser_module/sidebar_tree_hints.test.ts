@@ -193,20 +193,24 @@ test("a tree that scrolled by a whole row moves the labels up and leaves the row
   assert.deepEqual(run.typed, []);
 });
 
-test("a row outside the visible range is refused at the pick even when its index still names its node", async () => {
+test("a gB pick of a row that scrolled one row and stays in view types nothing", async () => {
   const run = with_tree();
   const rows = await label_all(run);
   const sidebar = tree_of(run);
-  type_label(run, 3);
-  sidebar.state.first_visible = 4;
-  const reply = await run.pick(5, rows[3]![0]!);
-  assert.equal(reply?.ok, true, "the last row is still in view");
-  sidebar.state.first_visible = 0;
-  const run2 = with_tree();
-  const rows2 = await label_all(run2);
-  type_label(run2, 0);
-  tree_of(run2).state.first_visible = 1;
-  assert.equal((await run2.pick(5, rows2[0]![0]!))?.ok, false);
+  // Row 1 stays in view, one row higher than its label.
+  sidebar.state.first_visible = 1;
+  assert.equal((await pick_row(run, rows, 1))?.error, "The hint's target moved");
+  assert.deepEqual(sidebar.selected, []);
+  run.chrome.fire_timers();
+  assert.deepEqual(run.typed, []);
+});
+
+test("a row scrolled out of the visible range is refused at the pick even when its index still names its node", async () => {
+  const run = with_tree();
+  const rows = await label_all(run);
+  type_label(run, 0);
+  tree_of(run).state.first_visible = 1;
+  assert.equal((await run.pick(5, rows[0]![0]!))?.ok, false);
 });
 
 test("gB in a tree scrolled down starts at the first visible row", async () => {

@@ -613,11 +613,16 @@
     // A wheel scroll moves rows out of the body without changing which node sits at an index, so the row must also be in view.
     const tree_row_shown = (win, tree_row) => !win.closed && tree_row_same(tree_row) && tree_row.row >= tree_row.tree.getFirstVisibleRow() && tree_row.row <= tree_row.tree.getLastVisibleRow();
 
+    // A row still in view can sit a row away from its label after a scroll, so a tree pick also checks the row against the box drawn for it.
+    const tree_row_moved = (win, { tree_row, drawn }) => {
+      const now = tree_row_shown(win, tree_row) ? tree_row_now(win, tree_row) : undefined;
+      return !now || box_moved(drawn, now);
+    };
+
     // Selects the row and types Enter into the focused tree, which opens a bookmark and toggles a folder as the user's own Enter does. The key goes out after this event, so the row is checked again then.
     // The window's keys are held while it goes out, so the sidebar's listener does not read the typed Enter as its own open key.
     function pick_tree_row(win, { tree_row }) {
       const { tree, row } = tree_row;
-      if (!tree_row_shown(win, tree_row)) return { ok: false, error: "The hint's target moved" };
       tree.view.selection.select(row);
       tree.focus();
       const sent = core.type_key(win, "Enter", () => {
@@ -1744,12 +1749,10 @@
       }
       // A copy after Space turned rapid off still joins the list the earlier picks made, as in content hint mode.
       const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid || owner.picked ? owner : undefined, tag, address, win) : undefined;
-      if (target.tree_row && page && page.action !== "follow") {
-        // A row still in view can sit a row away from its label after a scroll.
-        const now = tree_row_shown(win, target.tree_row) ? tree_row_now(win, target.tree_row) : undefined;
-        return now && !box_moved(drawn, now) ? run_link(win, row_address(target), page.action, keep) : { ok: false, error: "The hint's target moved" };
+      if (target.tree_row) {
+        if (tree_row_moved(win, target)) return { ok: false, error: "The hint's target moved" };
+        return page && page.action !== "follow" ? run_link(win, row_address(target), page.action, keep) : pick_tree_row(win, target);
       }
-      if (target.tree_row) return pick_tree_row(win, target);
       if (!element) return content_pick(win, target, look, page, remote, keep);
       if (win.closed || !element.isConnected) return { ok: false, error: "The hint's target is gone" };
       if (bar_waits(element)) return { ok: false, error: "The prompt is not ready yet" };

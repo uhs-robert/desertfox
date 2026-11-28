@@ -317,8 +317,19 @@ export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | un
 
 const shown_text = (text: string, max_chars: number): string => text.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, max_chars);
 
-// The rows of the state's own tables, which the module matches outside the tree: the sidebar table, the `hint.browser` bindings the sidebar also takes, and the strip's tab range.
-export type ModeTableRows = { sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; tab_range_keys: TabRangeKeyRow[] };
+// The page hint keys that run over sidebar rows, by the module's own rule: a tab, a background tab, a window or a copy of an address on links, and a follow on links, buttons, every box or prose. The actions and filters the sidebar refuses (hover, focus, download, text and picture copies, images, inputs) stay out.
+const SIDEBAR_LINK_ACTIONS: readonly string[] = ["tab", "background", "window", "yank"];
+const SIDEBAR_FOLLOW_FILTERS: readonly (string | undefined)[] = [undefined, "links", "buttons", "every", "prose"];
+export function sidebar_page_hint_keys_of(keymap: CompiledKeymap | undefined, tree: ScopeTree, hint_links: boolean, hint_filters = false, hint_states = false, hint_texts = false): string[][] {
+  return (tree.hint_keys ?? []).filter((typed) => {
+    const choice = page_hint_action_of(keymap, typed, hint_links, hint_filters, hint_states, hint_texts);
+    if (!choice.ok) return false;
+    return choice.action === "follow" ? SIDEBAR_FOLLOW_FILTERS.includes(choice.filter) : SIDEBAR_LINK_ACTIONS.includes(choice.action) && choice.filter !== "images";
+  }).map((typed) => typed.split(" "));
+}
+
+// The rows of the state's own tables, which the module matches outside the tree: the sidebar table, the `hint.browser` bindings and the page hint keys the sidebar also takes, and the strip's tab range.
+export type ModeTableRows = { sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; page_hint_keys?: string[][]; tab_range_keys: TabRangeKeyRow[] };
 
 const node_at = (node: TreeNode | undefined, keys: string[]): TreeNode | undefined => keys.reduce<TreeNode | undefined>((at, token) => (at?.kind === "branch" && Object.hasOwn(at.children, token) ? at.children[token] : undefined), node);
 
@@ -375,8 +386,8 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     add_panels(panels, shown, shown, []);
     const modes_tree = current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined;
     const mode_branches: Record<WhichKeyModeSource, TreeBranch> = {
-      // The sidebar lists its own rows only: the normal keys do not run there.
-      sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["sidebar"] })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
+      // The sidebar lists its own rows, then the normal keys it also runs (gB and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there.
+      sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["sidebar"] })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal })), ...(mode_rows?.page_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
       range: branch_of_rows((mode_rows?.tab_range_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["tab_visual"] })), [modes_tree?.["tab_visual"], normal]),
     };
     for (const [source, branch] of Object.entries(mode_branches) as [WhichKeyModeSource, TreeBranch][]) {
@@ -761,7 +772,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const locked_keys = (check_args: CheckCommandArgs) => {
       const scope = keymap && deps.locked_commands && scope_tree_of(keymap, deps.locked_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, tab_range_keys }) : undefined, check_args };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys }) : undefined, check_args };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
     const with_visual: CheckCommandArgs = hello_visual ? deps.check_args : (id, args) => {
