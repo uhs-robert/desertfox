@@ -974,3 +974,92 @@ test("a held chord's auto-repeat neither ends the hold nor starts a new one", ()
   press("o", { ...alt_o, repeat: true });
   assert.equal(held(), undefined, "an auto-repeat started a hold");
 });
+
+// ---- The hint start: the sidebar matches the `hint.browser` binding and calls the start chrome hints lend.
+
+const HINT_KEYS = [["g", "B"]];
+const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
+
+// Lends a start that records its calls, as chrome hints do, and answers `answer`.
+function with_lent_start(run: ReturnType<typeof setup>, answer = true) {
+  const calls: Record<string, unknown>[] = [];
+  (run.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints({ handles: () => false, start: (args: Record<string, unknown>) => (calls.push(args), answer) });
+  return calls;
+}
+
+test("gB in a panel list starts the lent hints with the whole binding, though the sidebar took the g for gg", () => {
+  const run = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const calls = with_lent_start(run);
+  run.focus(panel_row(run.panel_doc));
+  assert.ok(run.press("g").prevented, "the g of gg was not taken");
+  assert.deepEqual(calls, []);
+  const second = run.press("B");
+  assert.ok(second.prevented);
+  assert.equal(calls.length, 1);
+  assert.deepEqual([calls[0]!.keys, calls[0]!.count, calls[0]!.window, calls[0]!.browser], ["g B", 0, run.win, (run.win as { SidebarController: { browser: unknown } }).SidebarController.browser]);
+  assert.equal((calls[0]!.event as { isTrusted: boolean }).isTrusted, true);
+  run.run_timers();
+  assert.deepEqual(run.typed, [], "the binding moved the list");
+  run.press("g");
+  assert.ok(run.press("g").prevented);
+  run.run_timers();
+  assert.deepEqual(run.typed, ["Home"], "gg stopped working after a gB");
+  assert.equal(calls.length, 1);
+});
+
+test("gB in the vertical strip starts the lent hints", () => {
+  const run = setup({ vertical: true, written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const calls = with_lent_start(run);
+  run.focus(run.strip_tabs[0]!);
+  assert.ok(run.press("g").prevented);
+  assert.ok(run.press("B").prevented);
+  assert.equal(calls.length, 1);
+});
+
+test("a binding that is not whole, one typed in the search box, a refused start or no lent start leave the keys as they were", () => {
+  const half = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const half_calls = with_lent_start(half);
+  half.focus(panel_row(half.panel_doc));
+  half.press("g");
+  half.press("j");
+  half.press("B");
+  assert.deepEqual(half_calls, [], "g j B counted as gB");
+  half.run_timers();
+  assert.deepEqual(half.typed, ["ArrowDown"]);
+
+  const field = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const field_calls = with_lent_start(field);
+  field.focus(make_node(field.panel_doc, "input", { type: "search" }));
+  field.press("g");
+  assert.equal(field.press("B").prevented, false);
+  assert.deepEqual(field_calls, []);
+
+  const refused = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const refused_calls = with_lent_start(refused, false);
+  refused.focus(panel_row(refused.panel_doc));
+  refused.press("g");
+  assert.equal(refused.press("B").prevented, false, "a refused start still took the key");
+  assert.equal(refused_calls.length, 1);
+
+  const none = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  none.focus(panel_row(none.panel_doc));
+  none.press("g");
+  assert.equal(none.press("B").prevented, false);
+
+  const unbound = setup();
+  const unbound_calls = with_lent_start(unbound);
+  unbound.focus(panel_row(unbound.panel_doc));
+  unbound.press("g");
+  unbound.press("B");
+  assert.deepEqual(unbound_calls, []);
+});
+
+test("the keys work in the synced tabs panel, old and new", () => {
+  for (const panel_url of [SYNCED_URL, "chrome://browser/content/syncedtabs/sidebar.html"]) {
+    const { panel_doc, focus, press, typed, run_timers } = setup({ panel_url });
+    focus(panel_row(panel_doc));
+    assert.ok(press("j").prevented, panel_url);
+    run_timers();
+    assert.deepEqual(typed, ["ArrowDown"]);
+  }
+});

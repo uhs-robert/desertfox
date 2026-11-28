@@ -1,6 +1,7 @@
 // DesertFox browser module, the sidebar feature: keys in Firefox's own sidebar, the vertical tab strip and the history, bookmarks and open tabs panels. See docs/design/browser_module.md.
 // The keys come from the sidebar table in the extension's state (the core's sidebar_row). They act only with the focus in one of those places, never in an add-on's sidebar and never in a text field, except the key that leaves.
 // In a panel the moves type arrow keys, so Firefox keeps its own selection and scrolling. In the strip they move the strip's own keyboard focus.
+// A `hint.browser` binding (`gB`) typed there starts chrome hints through the start they lend, since this feature takes the `g` first.
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. `E` there starts the same hold inside the E pane group, so EH, EL and EJ run from the sidebar.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
 
@@ -42,6 +43,8 @@
       ["chrome://browser/content/sidebar/sidebar-bookmarks.html", "bookmarks"],
       ["chrome://browser/content/places/bookmarksSidebar.xhtml", "bookmarks"],
       ["chrome://browser/content/sidebar/sidebar-opentabs.html", "opentabs"],
+      ["chrome://browser/content/sidebar/sidebar-syncedtabs.html", "syncedtabs"],
+      ["chrome://browser/content/syncedtabs/sidebar.html", "syncedtabs"],
     ]);
     const LEAVE = "sidebar.leave";
     const ESCAPE = "<Escape>";
@@ -264,6 +267,25 @@
       return true;
     }
 
+    // ---- The hint start. Chrome hints lend it (`page_hints().start`), and the sidebar matches the `hint.browser` binding itself: the `g` of `gg` is taken here, so chrome hints never hear a binding that starts with it.
+
+    // { held, done? } for `token` after the `held` keys of a binding: the keys held on, and the whole binding once typed. A key that goes on no binding is tried alone.
+    function hint_step(bindings, held, token) {
+      const step = (keys) => {
+        const going = bindings.filter((binding) => keys.length <= binding.length && keys.every((key, index) => binding[index] === key));
+        if (going.some((binding) => binding.length === keys.length)) return { held: [], done: keys };
+        return going.length > 0 ? { held: keys } : undefined;
+      };
+      return step([...held, token]) ?? (held.length > 0 ? step([token]) : undefined) ?? { held: [] };
+    }
+
+    // The lent start takes the sidebar's browser as the name of the sidebar region. It labels the panel's rows, or the window's controls from the strip, and never starts from a search box.
+    function start_hints(win, event, keys) {
+      const lent = typeof core.page_hints === "function" ? core.page_hints() : undefined;
+      const browser = win.SidebarController?.browser;
+      return has_function(lent, "start") && !!browser && lent.start({ window: win, browser, event, keys: keys.join(" "), count: 0 }) === true;
+    }
+
     // ---- The one-shot normal prefix. The tree is the extension's, read here as data: a child counts only as an own key, a leaf only as "forward" or a native command, which the core checks again.
 
     const ONCE_OWNER = "sidebar_once";
@@ -476,6 +498,7 @@
       const place = place_of(win, event.originalTarget ?? event.target);
       if (!place) {
         record.pending = undefined;
+        record.hint_held = [];
         return;
       }
       // Another feature holds the window's keys (a hint session on the chrome): the sidebar claims nothing until it lets go.
@@ -485,6 +508,16 @@
       if (chord_key(win, token, event) || (record.pending === undefined && pane_group_key(win, place, token, event))) return;
       const choice = decide(place, token, record.pending, (keys) => core.sidebar_row(win, keys));
       record.pending = choice.pending;
+      const hint = place.field ? { held: [] } : hint_step(core.chrome_hint_keys(win), record.hint_held, token);
+      // A key the sidebar did not take is chrome hints' own to hold, so only a key taken here counts toward the binding.
+      record.hint_held = choice.take ? hint.held : [];
+      if (hint.done && start_hints(win, event, hint.done)) {
+        record.pending = undefined;
+        record.hint_held = [];
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (!choice.take) return;
       // The action runs first, so one that refuses or throws leaves the key to Firefox.
       if (choice.id && ACTIONS[choice.id][place.kind](win, place) === false) return;
@@ -494,7 +527,7 @@
 
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
-      const record = { pending: undefined };
+      const record = { pending: undefined, hint_held: [] };
       const guarded = (handler) => (event) => {
         try {
           handler(event);
@@ -507,6 +540,7 @@
       const keyup = guarded((event) => chord_key_up(win, event));
       const focus = guarded((event) => {
         record.pending = undefined;
+        record.hint_held = [];
         // The focus left the place the prefix was typed in: the sequence ends there.
         const once = onces.get(win);
         const here = once && place_key(win, core.focused_element(win));
@@ -516,6 +550,7 @@
       });
       const blur = () => {
         record.pending = undefined;
+        record.hint_held = [];
         alt_up_owed.delete(win);
         end_once(win);
       };
