@@ -642,6 +642,7 @@ test("selection.read takes a tab id only and answers with text, so no address or
 test("the hello's f keeps the known codes once each, skips unknown ones and drops a value that is not short lowercase codes", () => {
   const f_of = (f: unknown) => { const checked = validate_module_hello({ v: V, module_version: "1", f }); assert.ok(checked.ok, JSON.stringify(f)); return checked.value.f; };
   assert.equal(f_of("hk"), "hk");
+  assert.equal(f_of("hk hb hf hx"), "hk hb hf hx", "the hello lost a code");
   assert.equal(f_of("zz hk q hk"), "hk", "an unknown code or a repeat was kept");
   assert.equal(f_of("zz q"), undefined, "a list of unknown codes left an empty f");
   for (const bad of ["HK", "hkx", " hk", "hk ", "hk  zz", "hk,zz", "h\u202ek", "", ["hk"], 1, true, `hk ${"zz ".repeat(30)}zz`]) assert.equal(f_of(bad), undefined, JSON.stringify(bad));

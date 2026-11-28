@@ -390,9 +390,34 @@ test("a module with the hf feature also maps the click filters and the focus key
   assert.deepEqual(action("; s"), { ok: true, action: "focus", filter: "swipeable" });
   assert.deepEqual(action("; l"), { ok: true, action: "follow", filter: "links" });
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  // A rapid click, the text copy, the custom filter, hover, double click and download stay refused: each needs more than a filter.
+  // A rapid click, the text copy and the custom filter stay refused: each needs more than a filter. Hover, double click and download need `hx`.
   for (const keys of ["g R", "g C", "g U", "; y t", "; u"]) assert.deepEqual(action(keys), refused, keys);
   for (const keys of ["; b", "; a", "; t", "; i", "; f s", "; f h", "; s"]) assert.deepEqual(page_hint_action_of(keymap, keys, true), refused, keys);
+});
+
+test("a module with the hx feature also maps hover, double click and download, and a module without it refuses each", () => {
+  const keymap = compiled({ normal: { gR: { id: "hint.run", args: { action: "hover", filter: "buttons", rapid: true } } } });
+  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true);
+  assert.deepEqual(action("; h b"), { ok: true, action: "hover", filter: "buttons" });
+  assert.deepEqual(action("; h a"), { ok: true, action: "hover", filter: "every" });
+  assert.deepEqual(action("; h t"), { ok: true, action: "hover", filter: "prose" });
+  assert.deepEqual(action("; h i"), { ok: true, action: "hover", filter: "inputs" });
+  assert.deepEqual(action("; h l"), { ok: true, action: "hover", filter: "links" });
+  assert.deepEqual(action("; 2 b"), { ok: true, action: "double_click", filter: "buttons" });
+  assert.deepEqual(action("; 2 a"), { ok: true, action: "double_click", filter: "every" });
+  assert.deepEqual(action("; 2 t"), { ok: true, action: "double_click", filter: "prose" });
+  assert.deepEqual(action("; 2 i"), { ok: true, action: "double_click", filter: "inputs" });
+  assert.deepEqual(action("; d l"), { ok: true, action: "download", filter: "links" });
+  assert.deepEqual(action("; d I"), { ok: true, action: "download", filter: "images" });
+  // The keys of hf still map as before.
+  assert.deepEqual(action("; b"), { ok: true, action: "follow", filter: "buttons" });
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  // A repeating hover, a hover on images or media, a frame hover, a download of media and the older keys with a rapid flag stay refused.
+  for (const keys of ["g R", "; h I", "; h m", "; h f", "; d m", "; 2 l", "; 2 I", "; h s", "; x l"]) assert.deepEqual(action(keys), refused, keys);
+  // An older module has no hx: nothing of the three maps, whichever other features it has.
+  for (const keys of ["; h b", "; h l", "; 2 b", "; d l", "; d I"]) {
+    for (const [extended, filters] of [[false, false], [true, false], [true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, false), refused, `${keys} ${extended} ${filters}`);
+  }
 });
 
 const with_rules = (site_rules: unknown[]): CompiledKeymap => compile_config({ config: { ...empty_config(), settings: { site_rules } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;

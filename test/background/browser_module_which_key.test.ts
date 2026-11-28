@@ -90,6 +90,17 @@ test("the hint groups are in the table, and only hint keys a page session runs a
   }
 });
 
+test("the hover, double click and download keys are listed only for a module that says hx", () => {
+  const rows = (table: ReturnType<typeof table_of>, path: string) => table!.panels[path]?.rows.map((row) => row.keys) ?? [];
+  const with_states = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true);
+  const without = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, false);
+  for (const [path, key] of [["; h", "b"], ["; 2", "b"], ["; d", "l"], ["; d", "I"]] as const) {
+    assert.ok(rows(with_states, path).includes(key), `${path} ${key} missing with hx`);
+    assert.ok(!rows(without, path).includes(key), `${path} ${key} listed without hx`);
+  }
+  assert.ok(!rows(with_states, "; 2").includes("l"), "a double click on links is listed");
+});
+
 test("a panel shows the page panel's rows for the same keys: the label, the group names and the order, with no description", () => {
   const table = table_of()!;
   const page = panel_after_prefix(DEFAULT_KEYMAP_COMPILED.modes.normal, ["g"], find_command);
