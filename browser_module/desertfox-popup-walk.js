@@ -1,5 +1,5 @@
 // DesertFox browser module, the popup walk feature: in an open menu or panel, the Library, Page Info and Picture-in-Picture, j, k, h and l move as the arrow keys do. See docs/design/browser_module.md.
-// In the address bar's and the search bar's results, j and k move down and up once Tab or an arrow key moved into them.
+// In the address bar's and the search bar's results, j and k move down and up once Tab or an arrow key moved into them. In the same state the `hint.browser` bindings and the page hint keys start chrome hints over the results.
 // Firefox does all the moving. The feature takes the letter and types the matching arrow key into the same window once the letter's event is over, so each menu, panel, tree and list handles it as its own arrow key.
 // It also closes the Library on Escape when the focus is in one of its trees and the search box is empty, since Firefox binds no Escape there.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every chrome window of these types, open or opened later.
@@ -159,11 +159,66 @@
       return core.chrome_hint_keys(win).some((keys) => keys[0] === token);
     };
 
+    // ---- Hint keys in the results. The walk owns them there as it owns j and k, so no listener order splits a binding, and chrome hints start through the starts they lend.
+    // A binding's first keys wait for the rest. Any key off the binding, a pause or a click types them back into the field at the caret, ahead of that key, so the user loses no letter.
+
+    const HINT_KEY_WAIT_MS = 1000;
+    const hint_starts = () => {
+      const lent = typeof core.page_hints === "function" ? core.page_hints() : undefined;
+      return ["match_binding", "start_urlbar", "start_urlbar_page", "sidebar_page_keys"].every((name) => typeof lent?.[name] === "function") ? lent : undefined;
+    };
+
+    // Types the held keys back into the field they were taken from, while it still has the focus. A key with no character of its own (a named key in a binding) is dropped.
+    function give_back(win, record) {
+      const { field, text } = record.hint_held ?? {};
+      if (!field) return;
+      win.clearTimeout(record.hint_held.timer);
+      record.hint_held = undefined;
+      if (text !== "" && core.focused_element(win) === field) field.editor?.insertText(text);
+    }
+    const typed_text = (event) => ([...event.key].length === 1 ? event.key : "");
+
+    // True when the key was a hint key of the results and is taken. `results_walk` is the window's flag before this key.
+    function results_hint_key(win, record, event, results_walk) {
+      const held = record.hint_held;
+      const bar = focused_results(win);
+      const in_state = bar !== undefined && moved_into_results(bar) && (results_walk || (held !== undefined && held.field === bar.inputField));
+      const plain = !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey && !Object.hasOwn(RESULT_KEYS, event.key);
+      const lent = in_state && plain && core.keys_held_by(win) === undefined && core.may_act(win) ? hint_starts() : undefined;
+      const browser_keys = lent ? core.chrome_hint_keys(win) : [];
+      const held_tokens = held?.tokens ?? [];
+      const step = lent ? lent.match_binding([...browser_keys, ...lent.sidebar_page_keys(win)], held_tokens, event) : { take: false };
+      const goes_on = step.take && (step.done ? step.keys : step.held).length === held_tokens.length + 1;
+      if (held && !goes_on) {
+        give_back(win, record);
+        return false;
+      }
+      if (!step.take) return false;
+      event.preventDefault();
+      // Chrome hints listen on the window root too: once their start holds the window, they would read this key as one typed for the labels.
+      event.stopImmediatePropagation();
+      const text = (held?.text ?? "") + typed_text(event);
+      if (held) win.clearTimeout(held.timer);
+      if (!step.done) {
+        record.hint_held = { field: bar.inputField, tokens: step.held, text, timer: win.setTimeout(() => give_back(win, record), HINT_KEY_WAIT_MS) };
+        return true;
+      }
+      record.hint_held = undefined;
+      const keys = step.keys.join(" ");
+      const args = { window: win, event, keys };
+      const started = browser_keys.some((binding) => binding.join(" ") === keys) ? lent.start_urlbar(args) : lent.start_urlbar_page({ ...args, count: 0 });
+      if (!started && text !== "") bar.inputField.editor?.insertText(text);
+      return true;
+    }
+
     function on_key(win, record, event) {
       record.waiting = undefined;
       if (!event.isTrusted) return;
       const results_walk = record.results_walk;
-      if (!MODIFIER_KEYS.has(event.key)) record.results_walk = moves_selection(win, event);
+      if (!MODIFIER_KEYS.has(event.key)) {
+        record.results_walk = moves_selection(win, event);
+        if (results_hint_key(win, record, event, results_walk)) return;
+      }
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
       if (!Object.hasOwn(WALK_KEYS, event.key) && event.key !== "Escape") return;
       if (!core.may_act(win)) return;
@@ -196,7 +251,7 @@
 
     function attach(win) {
       if (stopped || attached.has(win) || !ATTACHED_TYPES.has(window_type(win))) return;
-      const record = { type: window_type(win), popups: new Set(), waiting: undefined, results_walk: false };
+      const record = { type: window_type(win), popups: new Set(), waiting: undefined, results_walk: false, hint_held: undefined };
       for (const popup of win.document.querySelectorAll("menupopup, panel")) if (is_tracked(popup) && is_open(popup)) record.popups.add(popup);
       const guarded = (handler) => (event) => {
         try {
@@ -213,7 +268,10 @@
         if (is_tracked(popup)) record.popups.add(popup);
       });
       const hidden = guarded((event) => record.popups.delete(event.originalTarget));
-      const mousedown = () => (record.results_walk = false);
+      const mousedown = guarded(() => {
+        record.results_walk = false;
+        give_back(win, record);
+      });
       const unload = () => detach(win);
       // The window root hears a key before the window's own capture listeners, so the walk goes before the core, which could take the same letter as a scroll key.
       const root = win.windowRoot;
@@ -232,6 +290,8 @@
         win.removeEventListener("unload", unload);
         record.popups.clear();
         record.waiting = undefined;
+        if (record.hint_held) win.clearTimeout(record.hint_held.timer);
+        record.hint_held = undefined;
       });
     }
 

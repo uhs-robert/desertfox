@@ -230,3 +230,72 @@ export function started(make: (firefox: Firefox) => ReturnType<typeof chrome_win
   };
   return { firefox, chrome, send, from_module, reply, pushes, tokens, target_rows, collect_here, draw, pick, held, type_binding, typed, open_window };
 }
+
+// A browser window with the address bar's results open and the focus in its field, after the user moved into them with Tab (`behavior`).
+// Rows: a bookmark (its main part, a result menu button), a javascript: row, a tip with its button, a row of quick actions (restart, settings, an unknown one, one that enters search mode), and the one-offs (a local mode, the settings button and an add-engine button).
+// `picks` records Firefox's own mouse pick, and `listeners` the controller's listeners. `search_bar` makes it the new search bar's results, with the address bar's elsewhere.
+export const URLBAR_TAKE = "[role=button], [selectable], a, button.searchbar-engine-one-off-item";
+export function browser_with_results(firefox: Firefox, { behavior = "tab" as string, search_bar = false } = {}) {
+  const window = chrome_window(firefox, "navigator:browser", (root) => root.append(button("reload-button", 10)));
+  const field = Object.assign(new Node("input", { box: box(300, 10, 600) }), { type: "text", editor: { inserted: [] as string[], insertText(text: string) { this.inserted.push(text); } } });
+  const view = new Node("div", { className: "urlbarView", box: box(280, 40, 700, 400) });
+  const row = (result: unknown, ...parts: Node[]) => {
+    const made = Object.assign(new Node("div", { className: "urlbarView-row" }), { result });
+    made.append(...parts);
+    view.append(made);
+    return made;
+  };
+  const part = (local_name: string, class_name: string, at: ReturnType<typeof box>, attributes: Record<string, string> = {}) => {
+    const made = new Node(local_name, { className: class_name, box: at });
+    for (const [name, value] of Object.entries(attributes)) made.setAttribute(name, value);
+    return made;
+  };
+  const bookmark_main = part("span", "urlbarView-row-inner", box(290, 50, 500, 30), { selectable: "" });
+  const bookmark_menu = part("span", "urlbarView-button urlbarView-button-menu", box(900, 50, 30, 30), { role: "button", "keyboard-inaccessible": "" });
+  const bookmark = row({ payload: { url: "https://example.com/mark" } }, bookmark_main, bookmark_menu);
+  const script_main = part("span", "urlbarView-row-inner", box(290, 90, 500, 30), { selectable: "" });
+  row({ payload: { url: "javascript:alert(1)" } }, script_main);
+  const tip_button = part("span", "urlbarView-button urlbarView-button-tip", box(290, 130, 100, 30), { role: "button" });
+  row({ payload: { type: "update_restart" } }, tip_button);
+  const action = (key: string, left: number, more: Record<string, string> = {}) => part("span", "urlbarView-action-btn", box(left, 170, 80, 30), { role: "button", "data-action": key, ...more });
+  const restart = action("restart", 290);
+  const settings_action = action("settings", 380);
+  const unknown_action = action("someday", 470);
+  const search_mode = action("engine-1", 560, { "data-provides-searchmode": "true" });
+  row({ payload: {} }, restart, settings_action, unknown_action, search_mode);
+  const disabled = part("span", "urlbarView-button", box(650, 170, 80, 30), { role: "button", "aria-disabled": "true" });
+  view.children.at(-1)!.append(disabled);
+  const one_off = part("button", "searchbar-engine-one-off-item", box(290, 400, 30, 30));
+  const one_off_settings = part("button", "searchbar-engine-one-off-item search-setting-button", box(330, 400, 30, 30));
+  const add_engine = part("button", "searchbar-engine-one-off-item searchbar-engine-one-off-add-engine", box(370, 400, 30, 30));
+  view.append(one_off, one_off_settings, add_engine);
+  view.query[URLBAR_TAKE] = [bookmark_main, script_main, bookmark_menu, tip_button, restart, settings_action, unknown_action, search_mode, disabled, one_off, one_off_settings, add_engine];
+  window.root.append(field, view);
+  const picks: { element: Node; button: number }[] = [];
+  const listeners = new Set<Record<string, () => void>>();
+  const bar = {
+    inputField: field,
+    view: { isOpen: true, panel: view },
+    controller: { userSelectionBehavior: behavior, addListener: (listener: Record<string, () => void>) => listeners.add(listener), removeListener: (listener: Record<string, () => void>) => listeners.delete(listener) },
+    pickElement: (element: Node, event: { type: string; button: number }) => picks.push({ element, button: event.type === "mouseup" ? event.button : -1 }),
+  };
+  if (search_bar) {
+    window.root.append(Object.assign(new Node("moz-searchbar", { id: "searchbar-new" }), bar));
+    Object.assign(window.win, { gURLBar: { inputField: new Node("input"), view: { isOpen: false }, controller: {} } });
+  } else Object.assign(window.win, { gURLBar: bar });
+  window.own();
+  Object.assign(window.win, {
+    MouseEvent: class {
+      type: string;
+      button: number;
+      constructor(type: string, init: { button: number }) {
+        this.type = type;
+        this.button = init.button;
+      }
+    },
+  });
+  window.focus(field);
+  // Firefox tells the controller's listeners of a change of the results.
+  const notify = (name: string) => [...listeners].forEach((listener) => listener[name]?.());
+  return { ...window, bar, field, view, bookmark, bookmark_main, bookmark_menu, script_main, tip_button, restart, settings_action, unknown_action, search_mode, disabled, one_off, one_off_settings, add_engine, picks, listeners, notify };
+}
