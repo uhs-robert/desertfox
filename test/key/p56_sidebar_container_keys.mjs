@@ -83,7 +83,7 @@ export async function run_cases(context) {
     await press_keys("w");
     await explain(poll_until("w to reopen the tab in the container", async () => {
       const now = await strip();
-      return now.in_container[1] === true && now.count === 3;
+      return now.in_container[1] === true && now.count === 3 && now.urls[1] !== "about:blank";
     }, { timeout_ms: 5000 }));
   });
 
