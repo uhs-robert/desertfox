@@ -8,7 +8,7 @@ import type { CommandMeta, Mode } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { AddressTree, BarConfig, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
+import type { AddressTree, BarConfig, ModuleNoticeId, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -58,7 +58,10 @@ import {
   MAX_INSERT_KEY_ROWS,
   MODE_KEY_COMMAND_IDS,
   MAX_KEY_ROWS,
+  MAX_NOTICE_COUNT,
   MAX_STATE_TABS,
+  MODULE_NOTICES,
+  NOTICE_MIN_GAP_MS,
   MAX_TOAST_CHARS,
   status_of_hello,
   EXTENSION_TO_MODULE_KINDS,
@@ -531,6 +534,9 @@ export type BrowserModuleDeps = {
   kinds?: { from_module: KindTable; from_extension: KindTable };
   // One handler per kind the module may request. Handlers run outside the queue and at the same time, so one may await `send`. Each reply is written when its handler settles, so replies can land in any order, and the module matches each to its request by `reply_to`. The text it gives is the reply's `value`, within its kind's limit. A handler that throws gives an error reply when the kind expects one. A push may run twice after a background restart, because its id leaves no trace here, so a handler is idempotent.
   handlers: Record<string, (args: ModuleArgs) => Promise<string | void>>;
+  // `notice.show`: a toast on the tab, through the path a refusal takes to a locked page, and whether a tab id names an open tab. Without both, a notice shows nothing.
+  show_notice?: (tab_id: number, id: string, text: string, kind: ToastKind) => Promise<void>;
+  tab_exists?: (tab_id: number) => Promise<boolean>;
   // Hears each change of the status the settings page shows: `undefined` when the setting turns off, else the result of the last hello check.
   on_status?: (status: ModuleStatus | undefined) => void;
   // Hears each reply the module sends to a request of the extension.
@@ -712,7 +718,23 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     });
   };
 
-  const handlers: BrowserModuleDeps["handlers"] = { ...deps.handlers, "visual.report": report_visual_mode };
+  // The module asks for a toast after an action it ran. Only the id and the count come from it: the text is the table's, and the tab is only checked to exist, never read. Each tab gets at most one per NOTICE_MIN_GAP_MS, as the module is not trusted to limit itself.
+  const last_notice_at = new Map<number, number>();
+  const show_module_notice = async (args: ModuleArgs): Promise<void> => {
+    const { tab_id, notice, n } = args;
+    if (!deps.show_notice || !deps.tab_exists || typeof tab_id !== "number" || !Number.isInteger(tab_id) || typeof notice !== "string" || !Object.hasOwn(MODULE_NOTICES, notice)) return;
+    if (n !== undefined && (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > MAX_NOTICE_COUNT)) return;
+    const { kind, text: template } = MODULE_NOTICES[notice as ModuleNoticeId];
+    const text = template(n);
+    if (text === undefined) return;
+    const now = deps.now();
+    for (const [id, at] of last_notice_at) if (now - at >= NOTICE_MIN_GAP_MS) last_notice_at.delete(id);
+    if (last_notice_at.has(tab_id)) return;
+    last_notice_at.set(tab_id, now);
+    if (await deps.tab_exists(tab_id)) await deps.show_notice(tab_id, `module_notice.${notice}`, text, kind);
+  };
+
+  const handlers: BrowserModuleDeps["handlers"] = { ...deps.handlers, "visual.report": report_visual_mode, "notice.show": show_module_notice };
 
   const run_request = async (request: ModuleRequest): Promise<ModuleReply | undefined> => {
     const row = kinds.from_module[request.kind]!;

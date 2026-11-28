@@ -7,7 +7,7 @@ import { create_module_call } from "../../src/background/browser_module_call.ts"
 import { apply_mode_report, create_tab_modes } from "../../src/background/tab_modes.ts";
 import type { TabModeRecord } from "../../src/background/tab_modes.ts";
 import { DEVTOOLS_CMDLINE_KEY, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_SEARCH_KEYS, DEVTOOLS_TOOL_KEYS, DEVTOOLS_TREE_KEYS, DEVTOOLS_VISUAL_KEY, DEVTOOLS_VISUAL_KEYS, EXTENSION_TO_MODULE_KINDS, MESSAGE_MIN_GAP_MS, MODULE_TO_EXTENSION_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS, MAX_NOTICE_COUNT, NOTICE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
 import type { KindTable } from "../../src/shared/browser_module_protocol.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeLeaf, TreeNode } from "../../src/shared/prefix_tree.ts";
@@ -60,7 +60,7 @@ const TEST_KINDS: { from_module: KindTable; from_extension: KindTable } = {
 
 const BAR_CONFIG = { left: ["mode", "pending"] as ("mode" | "pending")[], right: ["tabs"] as "tabs"[], border: "auto" as const };
 
-function setup(options: { on?: boolean; disabled?: boolean; records?: Record<string, TabModeRecord>; bar_setting?: boolean; theme?: unknown; blur_on_load?: boolean; kinds?: typeof TEST_KINDS } = {}) {
+function setup(options: { on?: boolean; disabled?: boolean; records?: Record<string, TabModeRecord>; bar_setting?: boolean; theme?: unknown; blur_on_load?: boolean; kinds?: typeof TEST_KINDS; more?: Partial<Parameters<typeof create_browser_module>[0]> } = {}) {
   const data = new Map<string, unknown>();
   const bar_changes = { count: 0 };
   const config = { bar_setting: options.bar_setting ?? true, theme: options.theme as unknown, on: options.on ?? true, disabled: options.disabled ?? false, records: options.records ?? {}, now: 10_000, gets: [] as string[] };
@@ -99,6 +99,7 @@ function setup(options: { on?: boolean; disabled?: boolean; records?: Record<str
     on_status: (status) => void statuses.push(status),
     now: () => config.now,
     later: (run) => void timers.push(run),
+    ...options.more,
   });
   // The queue is first in, first out, and a sync asks for an input read behind itself, so three turns settle it.
   const flush = async () => {
@@ -1109,4 +1110,83 @@ test("a fresh record keeps a child frame's own mode, and takes the module's mode
   assert.equal(state_of(world.data).tabs["6"]!.mode, "caret", "a loading tab with no mode of its own keeps the module's");
   await deliver(world, [visual_report("v2", 6, "normal")]);
   assert.equal(state_of(world.data).tabs["6"]!.mode, "normal", "the state entry's stale mode ends with the report");
+});
+
+const NOTICE_KINDS = { from_module: { "notice.show": MODULE_TO_EXTENSION_KINDS["notice.show"]! }, from_extension: TEST_KINDS.from_extension };
+const notice = (id: string, args: Record<string, unknown>) => ({ v: 1, id, kind: "notice.show", args });
+
+// A world whose notices reach the bar through `show_toast`, as main.ts sends them through the refusal path, with tabs 3 and 4 open.
+async function notice_world() {
+  const shown: unknown[][] = [];
+  const asked: number[] = [];
+  let module: ReturnType<typeof create_browser_module> | undefined;
+  const world = setup({
+    kinds: NOTICE_KINDS,
+    more: {
+      tab_exists: async (tab_id) => (asked.push(tab_id), tab_id === 3 || tab_id === 4),
+      show_notice: async (tab_id, id, text, kind) => {
+        shown.push([tab_id, id, text, kind]);
+        await module!.show_toast(tab_id, false, false, text, kind);
+      },
+    },
+  });
+  module = world.module;
+  await world.module.sync();
+  await world.raise_bar();
+  return { ...world, shown, asked };
+}
+
+test("a copy notice lands in the tab's bar entry as Copied N characters, built from the table", async () => {
+  const world = await notice_world();
+  await deliver(world, [notice("n1", { tab_id: 3, notice: "copied_chars", n: 12 })]);
+  assert.deepEqual(world.shown, [[3, "module_notice.copied_chars", "Copied 12 characters", "success"]]);
+  assert.deepEqual(state_of(world.data).tabs["3"]!.toast, { id: 0, text: "Copied 12 characters", kind: "success", until: world.config.now + 1 });
+  world.config.now += NOTICE_MIN_GAP_MS;
+  await deliver(world, [notice("n2", { tab_id: 3, notice: "copied_chars", n: 1 })]);
+  assert.equal((state_of(world.data).tabs["3"]!.toast as { text: string }).text, "Copied 1 character");
+});
+
+test("notices are limited per tab: a burst shows one, another tab still gets its own, and the gap lets the next through", async () => {
+  const world = await notice_world();
+  await deliver(world, [notice("n1", { tab_id: 3, notice: "copied_chars", n: 1 }), notice("n2", { tab_id: 3, notice: "copied_chars", n: 2 }), notice("n3", { tab_id: 4, notice: "copied_chars", n: 3 })]);
+  assert.deepEqual(world.shown.map(([tab_id, , text]) => [tab_id, text]), [[3, "Copied 1 character"], [4, "Copied 3 characters"]]);
+  await deliver(world, [notice("n4", { tab_id: 3, notice: "copied_chars", n: 4 })]);
+  assert.equal(world.shown.length, 2, "within the gap");
+  world.config.now += NOTICE_MIN_GAP_MS;
+  await deliver(world, [notice("n5", { tab_id: 3, notice: "copied_chars", n: 5 })]);
+  assert.equal(world.shown.length, 3);
+});
+
+test("a notice with an unknown id, a bad count, a bad or missing tab, or extra text shows nothing, and only the id and count are read", async () => {
+  const world = await notice_world();
+  const bad = [
+    { tab_id: 3, notice: "copied_text", n: 1 },
+    { tab_id: 3, notice: "toString", n: 1 },
+    { tab_id: 3, notice: "copied_chars", n: MAX_NOTICE_COUNT + 1 },
+    { tab_id: 3, notice: "copied_chars", n: -1 },
+    { tab_id: 3, notice: "copied_chars", n: 1.5 },
+    { tab_id: 3, notice: "copied_chars" },
+    { tab_id: 3, notice: "copied_chars", n: 0 },
+    { tab_id: "3", notice: "copied_chars", n: 1 },
+    { tab_id: 3.5, notice: "copied_chars", n: 1 },
+    { notice: "copied_chars", n: 1 },
+  ];
+  for (const [index, args] of bad.entries()) {
+    world.config.now += NOTICE_MIN_GAP_MS;
+    await deliver(world, [notice(`b${index}`, args)]);
+  }
+  assert.deepEqual(world.shown, [], "nothing reached the toast");
+  await deliver(world, [notice("gone", { tab_id: 9, notice: "copied_chars", n: 1 })]);
+  assert.deepEqual(world.asked, [9], "only the tab that passed the checks was looked up");
+  assert.deepEqual(world.shown, [], "a tab that does not exist gets no toast");
+  await deliver(world, [notice("extra", { tab_id: 4, notice: "copied_chars", n: 2, text: "secret page words" })]);
+  assert.deepEqual(world.shown, [[4, "module_notice.copied_chars", "Copied 2 characters", "success"]], "a field the kind does not take never reaches the toast");
+});
+
+test("without the toast and tab deps a notice shows nothing and fails nothing", async () => {
+  const world = setup({ kinds: NOTICE_KINDS });
+  await world.module.sync();
+  await world.raise_bar();
+  await deliver(world, [notice("n1", { tab_id: 3, notice: "copied_chars", n: 1 })]);
+  assert.equal("toast" in (state_of(world.data).tabs["3"] ?? {}), false);
 });
