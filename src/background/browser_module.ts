@@ -730,8 +730,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const now = deps.now();
     for (const [id, at] of last_notice_at) if (now - at >= NOTICE_MIN_GAP_MS) last_notice_at.delete(id);
     if (last_notice_at.has(tab_id)) return;
+    // Held across the await, so two pushes read at once cannot both pass. A tab that does not exist gives it back.
     last_notice_at.set(tab_id, now);
-    if (await deps.tab_exists(tab_id)) await deps.show_notice(tab_id, `module_notice.${notice}`, text, kind);
+    if (!(await deps.tab_exists(tab_id))) return void last_notice_at.delete(tab_id);
+    await deps.show_notice(tab_id, `module_notice.${notice}`, text, kind);
   };
 
   const handlers: BrowserModuleDeps["handlers"] = { ...deps.handlers, "visual.report": report_visual_mode, "notice.show": show_module_notice };

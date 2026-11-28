@@ -1119,11 +1119,12 @@ const notice = (id: string, args: Record<string, unknown>) => ({ v: 1, id, kind:
 async function notice_world() {
   const shown: unknown[][] = [];
   const asked: number[] = [];
+  const open_tabs = new Set([3, 4]);
   let module: ReturnType<typeof create_browser_module> | undefined;
   const world = setup({
     kinds: NOTICE_KINDS,
     more: {
-      tab_exists: async (tab_id) => (asked.push(tab_id), tab_id === 3 || tab_id === 4),
+      tab_exists: async (tab_id) => (asked.push(tab_id), open_tabs.has(tab_id)),
       show_notice: async (tab_id, id, text, kind) => {
         shown.push([tab_id, id, text, kind]);
         await module!.show_toast(tab_id, false, false, text, kind);
@@ -1133,7 +1134,7 @@ async function notice_world() {
   module = world.module;
   await world.module.sync();
   await world.raise_bar();
-  return { ...world, shown, asked };
+  return { ...world, shown, asked, open_tabs };
 }
 
 test("a copy notice lands in the tab's bar entry as Copied N characters, built from the table", async () => {
@@ -1179,6 +1180,11 @@ test("a notice with an unknown id, a bad count, a bad or missing tab, or extra t
   await deliver(world, [notice("gone", { tab_id: 9, notice: "copied_chars", n: 1 })]);
   assert.deepEqual(world.asked, [9], "only the tab that passed the checks was looked up");
   assert.deepEqual(world.shown, [], "a tab that does not exist gets no toast");
+  world.open_tabs.add(9);
+  await deliver(world, [notice("opened", { tab_id: 9, notice: "copied_chars", n: 1 })]);
+  assert.deepEqual(world.shown, [[9, "module_notice.copied_chars", "Copied 1 character", "success"]], "a missing tab does not spend the gap");
+  world.shown.length = 0;
+  world.config.now += NOTICE_MIN_GAP_MS;
   await deliver(world, [notice("extra", { tab_id: 4, notice: "copied_chars", n: 2, text: "secret page words" })]);
   assert.deepEqual(world.shown, [[4, "module_notice.copied_chars", "Copied 2 characters", "success"]], "a field the kind does not take never reaches the toast");
 });

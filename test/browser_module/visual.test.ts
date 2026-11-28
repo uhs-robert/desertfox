@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, has_hello_feature, MAX_KEY_ROWS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, has_hello_feature, MAX_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 
@@ -859,6 +859,7 @@ test("the module's copy of the ops, the modes and the row cap matches the protoc
   assert.deepEqual(list("CARET_KEY_OPS"), CARET_KEY_OPS);
   assert.deepEqual(list("CARET_KEY_MODES"), CARET_KEY_MODES);
   assert.equal(Number(/const MAX_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_KEY_ROWS);
+  assert.equal(Number(/const NOTICE_MIN_GAP_MS = (\d+);/.exec(source)![1]), NOTICE_MIN_GAP_MS, "the module sends no faster than the extension shows");
 });
 
 test("a pushed table replaces the fixed one: a remapped key moves, the unbound j is cancelled, and its prefix comes from the table", () => {
