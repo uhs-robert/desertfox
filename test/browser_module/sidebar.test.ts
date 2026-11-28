@@ -1096,6 +1096,20 @@ test("a refused start, a tab switch, a focus move out of the strip and a new Des
   }, "a new DesertFox");
 });
 
+test("<A-o> inside a range ends it with the table's end and keeps the hold, so a later strip key no longer drives the range", async () => {
+  const env = range_setup({ written: range_state({ tree: ONCE_TREE, normal_once_keys: ["<A-o>"] }) });
+  await env.start();
+  assert.ok(env.press("o", { altKey: true }).prevented);
+  const core = env.firefox.Services.desertfox_browser_module as { keys_held_by(win: unknown): unknown };
+  assert.equal(core.keys_held_by(env.win), "sidebar_once");
+  env.press("Escape");
+  env.in_strip(env.strip_tabs[0]!);
+  env.press("j");
+  assert.equal(env.tab_container.ariaFocusedItem, env.label, "j after the chord still went to the range");
+  await settle();
+  assert.deepEqual(env.runs().map((args) => args?.["keys"]), ["v", "<Escape>"]);
+});
+
 test("v takes nothing in a panel, on a group label or without a range table, and nothing reaches the extension", async () => {
   const panel = range_setup();
   panel.focus(panel_row(panel.panel_doc));

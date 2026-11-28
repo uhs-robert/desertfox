@@ -553,7 +553,11 @@
       if (core.keys_held_by(win) !== undefined || popup_owns_keys(win) || !core.may_act(win)) return;
       const token = core.token_of(event);
       if (!token) return;
-      if (chord_key(win, token, event)) return;
+      // A held one-shot hands its keys to normal mode, so a `d` after it must not act on the range.
+      if (chord_key(win, token, event)) {
+        end_range(win, true);
+        return;
+      }
       const range = ranges.get(win);
       if (range && range_key(win, range, place, token)) {
         event.preventDefault();
