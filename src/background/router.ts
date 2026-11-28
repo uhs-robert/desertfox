@@ -152,7 +152,9 @@ export function create_router(deps: RouterDeps): Router {
     const fail_at = async (index: number, message: string): Promise<RunResponse> => {
       await record_step(request.invocations, { ok: false, message, failed_step: index }, { is_private });
       const refusal: Refusal = { id: request.invocations[index]!.id, message };
-      const { context } = await read_now(request, index === 0);
+      const { active, context } = await read_now(request, index === 0);
+      // A sender that closed mid-command falls back to the active tab. Do not show a private refusal in a normal window, or the reverse.
+      if ((active?.incognito === true) !== is_private) return { ok: false, refusal };
       await deps.show_refusal(context.tab_id, refusal, context.frame_id);
       return { ok: false, refusal };
     };

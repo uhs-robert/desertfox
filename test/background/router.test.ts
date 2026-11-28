@@ -363,6 +363,46 @@ test("the private flag comes from the sender tab, not the active tab", async () 
   assert.equal(slots.normal, undefined);
 });
 
+// get_tab answers once for the first read, then reports the sender tab as closed.
+function closed_sender_refusal(sender_private: boolean, active_private: boolean) {
+  const log: string[] = [];
+  let answered = false;
+  const { deps } = make_fake(
+    { "scroll.lines": { label: "Scroll", intent: "x", runs_in: "content" } },
+    {
+      active_tab: async () => ({ tab_id: 2, window_id: 1, url: undefined, incognito: active_private }),
+      get_tab: async (tab_id) => {
+        if (answered) return undefined;
+        answered = true;
+        return { tab_id, window_id: 1, url: undefined, incognito: sender_private };
+      },
+      send_to_tab: async () => { throw new Error("tab closed"); },
+      show_refusal: async (tab_id, refusal) => void log.push(`refuse ${tab_id} ${refusal.message}`),
+    },
+  );
+  return { log, run: () => create_router(deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 }) };
+}
+
+test("a refusal for a private tab that closed mid-command is dropped when the active tab is normal", async () => {
+  const { log, run } = closed_sender_refusal(true, false);
+  assert.equal((await run()).ok, false);
+  assert.deepEqual(log, []);
+});
+
+test("a refusal for a normal tab that closed mid-command is dropped when the active tab is private", async () => {
+  const { log, run } = closed_sender_refusal(false, true);
+  assert.equal((await run()).ok, false);
+  assert.deepEqual(log, []);
+});
+
+test("a refusal for a tab that closed mid-command still shows on an active tab of the same privacy", async () => {
+  for (const privacy of [true, false]) {
+    const { log, run } = closed_sender_refusal(privacy, privacy);
+    await run();
+    assert.deepEqual(log, ["refuse 2 Scroll needs a page DesertFox runs on"]);
+  }
+});
+
 test("two overlapping runs each keep their own sender tab", async () => {
   const sent: number[] = [];
   const releases: (() => void)[] = [];
