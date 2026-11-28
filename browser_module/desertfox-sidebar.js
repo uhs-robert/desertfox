@@ -4,6 +4,7 @@
 // A `hint.browser` binding (`gB`) typed in the history, synced tabs and open tabs lists, the bookmarks tree or the strip starts chrome hints through the start they lend. This feature alone matches it there, since it takes the `g` of `gg`.
 // A hint key of the page tree (`f`, `F`, `;yl` and the rest) starts the page hint session of chrome hints there, whose action the extension names: a new tab, a background tab, a new window or a copy of a row's address.
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`E` by default) there starts the same hold inside the group, so EH, EL and EJ run from the sidebar.
+// A key the sidebar table does not bind falls through to that walk when it begins a path of the tree, so `gt`, `J`, `t`, `:` and the scrolls run as on a locked page, with the focus left in the sidebar. A mode key (`i`, `V`) stays Firefox's.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // The first keys of a longer row, of the sidebar table, a `hint.browser` binding or the range, go to the core (`set_pending_keys`), so the which-key panel lists what can follow.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
@@ -101,13 +102,14 @@
       return true;
     };
 
-    // { take, id?, keys?, pending? }: take the key, run `id` if set, bound to `keys`, and hold `pending` as the first key of a two-key row.
+    // { take, id?, keys?, pending?, unbound?, held? }: take the key, run `id` if set, bound to `keys`, and hold `pending` as the first key of a two-key row.
     // A held key and Escape end the sequence. A held key and any other key try the pair, then the second key alone.
+    // `unbound` says no row binds the key, with or without the held key, which comes back as `held`, so the key may fall through to the walk with it.
     function decide(place, token, pending, row_of) {
       if (pending !== undefined && token === ESCAPE) return { take: true };
       const pair = pending === undefined ? undefined : row_of([pending, token]);
       const row = pair?.id ? pair : row_of([token]);
-      if (!row) return { take: false };
+      if (!row) return { take: false, unbound: true, held: pending };
       if (row.prefix) return place.field ? { take: false } : { take: true, pending: token };
       if (place.field && row.id !== LEAVE) return { take: false };
       return runs_in(row.id, place) ? { take: true, id: row.id, keys: pair?.id ? [pending, token] : [token] } : { take: false };
@@ -428,12 +430,61 @@
       return true;
     }
 
+    // ---- The fall-through: a key no sidebar row binds starts the same walk, as if `<A-o>` came first. It is no chord, so it shows no root list and owes no Alt keyup.
+    // Only a key that begins a path of the tree is taken, so Tab, the function keys and Firefox's shortcuts stay Firefox's.
+    // A mode leaf is never taken: insert, pass-next, ignore, caret and visual mode would act on the page while the focus stays here, where no key could leave them.
+
+    const fall_missing = once_missing || typeof core.scope_tree !== "function";
+
+    // The node of the state's tree at `tokens`, read as data.
+    function tree_node_at(win, tokens) {
+      let node = core.scope_tree(win);
+      for (const token of tokens) {
+        const children = node?.children;
+        if (typeof children !== "object" || children === null || !Object.hasOwn(children, token)) return undefined;
+        node = children[token];
+      }
+      return node;
+    }
+    const is_branch = (node) => typeof node?.children === "object" && node.children !== null;
+    const is_mode_leaf = (node) => typeof node?.native === "string" && node.native.startsWith("mode.");
+
+    // `held` is the sidebar's held first key of a row (the `g` of `gg`), which the walk reads first, so `gt` and `gT` still run.
+    // A first key that is a prefix starts the walk inside it, as the pane group does, so the root list never shows and the prefix's panel follows at once. A one-key leaf starts it outside, and its own key closes the list in the same keydown.
+    function fall_through(win, place, held, token, event) {
+      if (fall_missing || place.field) return;
+      const tokens = held === undefined ? [token] : [held, token];
+      const node = tree_node_at(win, tokens);
+      if (node === undefined || is_mode_leaf(node)) return;
+      const group = tokens.length > 1 || is_branch(node) ? tokens[0] : undefined;
+      if (!start_once(win, group).ok) return;
+      const once = onces.get(win);
+      once.fell = { typed: group === undefined ? [] : [group] };
+      if (tokens.length > 1 || group === undefined) return once_key(win, once, event);
+      event.preventDefault();
+      event.stopPropagation();
+    }
+
+    // Firefox gives the focus to the new tab's page once its own switch is done, which can come after the walk gave it back to the sidebar. A leaf's own switch takes it back from the page this long after the key.
+    const SWITCH_FOCUS_MS = 1000;
+    const focus_after_switch = new Map();
+    function pull_focus_back(win, target) {
+      const back = focus_after_switch.get(win);
+      if (!back) return;
+      focus_after_switch.delete(win);
+      if (Date.now() > back.until || !page_region_of(win, target)) return;
+      win.setTimeout(() => {
+        if (back.element.isConnected && Services.focus?.activeWindow === win && core.may_act(win) && !is_field(core.focused_element(win))) back.element.focus();
+      }, 0);
+    }
+
     // Every key goes nowhere but the sequence. A key that binds nothing ends it, as in a page, so it never types into a search box.
     function once_key(win, once, event) {
       // A guard the arm passed can fail later: the module or the toolbar switch went off, DesertFox went away, a menu opened. The key then goes on.
       if (!core.may_act(win) || core.keys_held_by(win) !== ONCE_OWNER || popup_owns_keys(win)) return end_once(win);
       const token = core.token_of(event);
       if (!token) return;
+      if (once.fell && is_mode_leaf(tree_node_at(win, [...once.fell.typed, token]))) return end_once(win);
       event.preventDefault();
       event.stopPropagation();
       owe_alt_up(win, event);
@@ -441,8 +492,18 @@
       if (once.chords.includes(token) && event.repeat) return;
       if (once.chords.includes(token)) chord_at.set(win, Date.now());
       if (token === ESCAPE || once.chords.includes(token)) return end_once(win);
-      const step = once.walk.feed(event);
-      if (step.kind === "pending") return once_timer(win, once);
+      // A leaf that switches the tab (`J`, `gt`) fires TabSelect inside the feed, and that switch must not cancel the walk, which then gives the focus back.
+      once.feeding = true;
+      let step;
+      try {
+        step = once.walk.feed(event);
+      } finally {
+        once.feeding = false;
+      }
+      if (step.kind === "pending") {
+        once.fell?.typed.push(token);
+        return once_timer(win, once);
+      }
       // The command line opens: a key typed meanwhile runs nothing and goes to the line's text.
       if (step.kind === "held") return;
       if (step.kind === "line") {
@@ -450,6 +511,8 @@
         return;
       }
       if (step.kind === "ran") {
+        if (once.switched) focus_after_switch.set(win, { element: once.element, until: Date.now() + SWITCH_FOCUS_MS });
+        once.switched = false;
         if (step.held) once_timer(win, once);
         else end_once(win);
         return;
@@ -457,7 +520,8 @@
       end_once(win);
       // A key the tree lacks, a hint key or one that needs page code among them, goes out as a `run`, so the extension says why it does not run here.
       // Not from a text field: the key is a character the user typed there, and it must not reach the extension or a refusal toast.
-      if (step.kind !== "none" || is_field(once.element)) return;
+      // Not after a fall-through either: the user asked for no walk, and a key off the tree stays silent, as on a page.
+      if (step.kind !== "none" || is_field(once.element) || once.fell) return;
       const refused = core.send("run", { keys: step.keys, count: 0 });
       if (!refused.ok) core.log_once(`a key was not sent to DesertFox: ${refused.problem}`);
     }
@@ -585,6 +649,8 @@
 
     function on_key(win, record, event) {
       if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing) return;
+      // A key after the switch is the user's next move, such as an Escape to the page, which no pull back must undo.
+      focus_after_switch.delete(win);
       const once = onces.get(win);
       // The hold owns every key, so a key the sidebar held before it no longer begins a row.
       if (once) {
@@ -653,7 +719,10 @@
         event.stopImmediatePropagation();
         return;
       }
-      if (!choice.take) return;
+      if (!choice.take) {
+        if (choice.unbound && record.hint_held.length === 0) fall_through(win, place, choice.held, token, event);
+        return;
+      }
       // The action runs first, so one that refuses or throws leaves the key to Firefox.
       if (choice.id && ACTIONS[choice.id][place.kind](win, place, choice.keys) === false) return;
       event.preventDefault();
@@ -689,21 +758,25 @@
         if (ranges.has(win) && place_key(win, core.focused_element(win)) !== "strip") end_range(win, true);
         const region = page_region_of(win, event.originalTarget ?? event.target);
         if (region) last_page_focus.set(win, new WeakRef(region));
+        pull_focus_back(win, event.originalTarget ?? event.target);
       });
       const blur = guarded(() => {
         record.pending = undefined;
         record.hint_held = [];
         alt_up_owed.delete(win);
+        focus_after_switch.delete(win);
         end_once(win);
       });
       const unload = () => detach(win);
       // A tab switch the range did not make leaves Firefox's own selection, and the range's moves would do nothing.
-      // A tab switch also ends the one-shot sequence, unless the line is opening, and drops a held first key.
+      // A tab switch also ends the one-shot sequence, unless the line is opening or the sequence's own leaf made it, and drops a held first key.
       const tab_select = guarded(() => {
         ranges.delete(win);
         record.pending = undefined;
         record.hint_held = [];
-        if (onces.has(win) && !onces.get(win).waiting) end_once(win);
+        const once = onces.get(win);
+        if (once?.feeding) once.switched = true;
+        else if (once && !once.waiting) end_once(win);
       });
       const strip = win.gBrowser?.tabContainer;
       const root = win.windowRoot;
@@ -728,6 +801,7 @@
 
     function detach(win) {
       end_once(win);
+      focus_after_switch.delete(win);
       ranges.delete(win);
       attached.get(win)?.();
       attached.delete(win);
