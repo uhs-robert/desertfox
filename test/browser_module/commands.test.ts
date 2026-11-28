@@ -91,9 +91,9 @@ test("a count past the cap repeats a native command 100 times", () => {
   assert.equal(window.tab_moves.length, 100);
 });
 
-test("keys the tree leaves out reach the page: f, q and v", () => {
+test("keys the tree leaves out reach the page: f, c and v", () => {
   const { press, runs } = started();
-  for (const key of ["f", "q", "v"]) assert.equal(press(key).prevented, false, key);
+  for (const key of ["f", "c", "v"]) assert.equal(press(key).prevented, false, key);
   assert.deepEqual(runs(), []);
 });
 
@@ -1403,12 +1403,12 @@ test("<A-o> in a field runs one command of the tree, with a count or two keys, a
 test("a key that binds nothing after the chord is dropped in a field and never sent, and outside a field it goes out as a refusal", () => {
   const { chord, in_field, press, runs } = armed_world();
   chord();
-  assert.equal(in_field("q").prevented, true, "the key is not typed into the field");
+  assert.equal(in_field("c").prevented, true, "the key is not typed into the field");
   assert.deepEqual(runs(), [], "the typed character never reaches the extension");
-  assert.equal(in_field("q").prevented, false);
+  assert.equal(in_field("c").prevented, false);
   press("o", ONCE_CHORD);
-  assert.equal(press("q").prevented, true);
-  assert.deepEqual(runs(), [{ keys: "q", count: 0 }]);
+  assert.equal(press("c").prevented, true);
+  assert.deepEqual(runs(), [{ keys: "c", count: 0 }]);
 });
 
 test("Escape and the chord again end the one-shot and type nothing, and the chord's auto-repeat ends nothing", () => {

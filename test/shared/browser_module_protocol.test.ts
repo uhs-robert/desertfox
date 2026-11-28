@@ -94,6 +94,17 @@ test("pane_groups is a list of at most four one-key tokens, kept when valid and 
   assert.ok(absent.ok && !("pane_groups" in absent.value));
 });
 
+test("sidebar_groups is a list of at most four one-key tokens, kept when valid and dropped when not", () => {
+  const kept = validate_module_state(state({ sidebar_groups: ["c", "C"] }));
+  assert.ok(kept.ok && JSON.stringify(kept.value.sidebar_groups) === '["c","C"]');
+  for (const sidebar_groups of ["c", [], ["g c"], [""], [5], ["a", "b", "c", "d", "e"], null]) {
+    const checked = validate_module_state(state({ sidebar_groups }));
+    assert.ok(checked.ok && !("sidebar_groups" in checked.value), JSON.stringify(sidebar_groups));
+  }
+  const absent = validate_module_state(state());
+  assert.ok(absent.ok && !("sidebar_groups" in absent.value));
+});
+
 test("an absent tab is in normal mode and not live", () => {
   const checked = validate_module_state(state({ tabs: undefined }));
   assert.ok(checked.ok);
