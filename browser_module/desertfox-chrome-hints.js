@@ -425,8 +425,15 @@
     const PAGE_FIELDS = "input, textarea, select";
     const LINKS = "a[href]";
     // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
-    const PAGE_FILTERS = ["links", "images"];
+    const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
     const RAPID_ACTIONS = ["tab", "background", "yank"];
+    // What each filter of a page session may go with. The request names a filter only, and this module holds the selectors and tests below. Every other pair is refused whole, so a compromised extension cannot click a control with a filter meant for focus.
+    const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
+    const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable"];
+    const PAGE_BUTTONS = "button, [role=button], moz-button, moz-box-button, input[type=button], input[type=submit], input[type=reset], input[type=image]";
+    const PAGE_HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
+    const NO_OWN_TEXT = new Set(["script", "style", "noscript", "template", "textarea", "option", "title", "meta", "link", "head", "svg", "math", "text", "tspan", "desc", "defs", "datalist", "optgroup", "select"]);
+    const PAGE_ROOTS = new Set(["html", "body"]);
 
     // The address a link goes to, only when it is on the web. A new tab or a copy takes no other, so no about:, chrome: or javascript: address leaves the page.
     function web_address(element) {
@@ -441,11 +448,43 @@
     }
     const target_address = (element, filter) => (filter === "images" ? image_address(element) : web_address(element));
 
+    // Every element under `root`, its shadow roots too. `deep_all` stops at a match, which suits a control and never `*`.
+    function every_under(root) {
+      const found = [];
+      for (const element of root.querySelectorAll("*")) {
+        found.push(element);
+        const shadow = shadow_of(element);
+        if (shadow) found.push(...every_under(shadow));
+      }
+      return found;
+    }
+    const has_own_text = (element) => !NO_OWN_TEXT.has(element.localName) && !element.hidden && [...element.childNodes].some((node) => node.nodeType === 3 && String(node.nodeValue).trim() !== "");
+    // A wrapper whose one child says it all is no target.
+    const every_target = (element) => !PAGE_ROOTS.has(element.localName) && (element.children.length !== 1 || has_own_text(element) || element.matches(`${PAGE_CONTROLS}, ${PAGE_FIELDS}`));
+    function scroll_box(element) {
+      if (PAGE_ROOTS.has(element.localName)) return false;
+      const style = element.ownerDocument.defaultView.getComputedStyle(element);
+      const scrolls = (overflow) => overflow === "auto" || overflow === "scroll" || overflow === "overlay";
+      return (element.scrollHeight > element.clientHeight && scrolls(style.overflowY)) || (element.scrollWidth > element.clientWidth && scrolls(style.overflowX));
+    }
+    // A scroll-snap box. A carousel that moves by transform has no scroll for `j` and `k` to move, so it stays out.
+    const swipe_box = (element) => element.ownerDocument.defaultView.getComputedStyle(element).scrollSnapType !== "none";
+    // The elements a filter of `hf` names. `focus` never clicks, so its targets are boxes and headings besides the fields.
+    function filtered_elements(doc, action, filter) {
+      if (filter === "buttons") return deep_all(doc, PAGE_BUTTONS);
+      if (filter === "inputs") return deep_all(doc, PAGE_FIELDS).filter((element) => !(element.localName === "input" && element.type === "hidden") && (element.matches(CONTROLS) || core.is_field(element)));
+      if (filter === "headings") return deep_all(doc, PAGE_HEADINGS).filter((element) => clean_text(element.innerText ?? element.textContent) !== undefined);
+      if (filter === "prose") return every_under(doc).filter(has_own_text);
+      if (filter === "every") return every_under(doc).filter(every_target);
+      return every_under(doc).filter((element) => scroll_box(element) || (filter === "swipeable" && swipe_box(element)));
+    }
+
     // `follow` labels the controls, the links and the text fields, or with the `links` filter every link. The images filter labels the images. The other actions label only links to the web.
     function page_targets(win, doc, action, filter) {
       const row = page_row(doc);
       let elements;
       if (filter === "images") elements = deep_all(doc, "img").filter((element) => image_address(element) !== undefined);
+      else if (filter !== undefined && filter !== "links") elements = filtered_elements(doc, action, filter);
       else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
       else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
       else elements = deep_all(doc, LINKS).filter((element) => web_address(element) !== undefined);
@@ -969,12 +1008,18 @@
 
     // A start the user's hint key asked for on a page of Firefox's own. As with collect_here, the token is spent whatever the answer, and it opens only on the page it was typed on, still shown in its tab.
     // `filter` and `rapid` come from an extension that runs the `hb` feature. An older one sends neither, and its yank is copied here (see `run_link`).
+    // `focus` needs a filter of its own list. `follow` takes the links and element filters, never images. An action of links takes `links` or `images` or none.
+    function allowed_pair(action, filter) {
+      if (action === "focus") return FOCUS_FILTERS.includes(filter);
+      if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
+      return filter === undefined || filter === "links" || filter === "images";
+    }
     function page_collect({ session: tag, start, action, colors, filter, rapid }) {
       const asked = starting;
       if (!asked || asked.token !== start || asked.collecting) return { ok: false, error: "The hint key is stale" };
       const options = { filter: PAGE_FILTERS.includes(filter) ? filter : undefined, rapid: rapid === 1 && RAPID_ACTIONS.includes(action) };
-      // A click on an image lands on the control around it, with no grant check on that control, so images never go with `follow`.
-      if (action === "follow" && options.filter === "images") {
+      // A click on an image lands on the control around it, with no grant check on that control, so images never go with `follow`. Each other filter goes only with the action its list names.
+      if (!allowed_pair(action, options.filter)) {
         end_start();
         return { ok: false, error: "This hint does not run on this page" };
       }
@@ -1466,8 +1511,12 @@
       if (bar_waits(element)) return { ok: false, error: "The prompt is not ready yet" };
       if (!usable(element)) return { ok: false, error: "The hint's target is gone" };
       if (moved(win, element, drawn)) return { ok: false, error: "The hint's target moved" };
+      if (page?.action === "focus") {
+        focus_target(element);
+        return { ok: true };
+      }
       if (page && page.action !== "follow") return run_link(win, target_address(element, page.filter), page.action, keep);
-      if (grants(win, element)) {
+      if (grants(win, element) || (WRAPPER_FILTERS.includes(page?.filter) && (in_grant(win, element) || holds_grant(win, element)))) {
         // A control can come to grant after the collect, as when a prompt's Remember is ticked.
         if (!keyed) return { ok: false, error: "Type the hint key to pick this" };
         if (!begin_confirm(win, target, look)) return { ok: false, error: "Another feature holds the window's keys" };
@@ -1477,6 +1526,27 @@
       run_target(win, target);
       return { ok: true };
     }
+
+    // A box or a heading takes the focus through a tabindex of -1 that goes with the focus, so the page's own markup stays as it was. Then j and k scroll the box.
+    function focus_target(element) {
+      if (!element.hasAttribute("tabindex") && element.tabIndex < 0) {
+        element.setAttribute("tabindex", "-1");
+        element.addEventListener("blur", () => element.removeAttribute("tabindex"), { once: true });
+      }
+      element.focus();
+    }
+
+    // `every` and `prose` label wrappers, not only controls. A click on a wrapper reaches its own handlers, which may act on a control inside, so a wrapper that holds a grant, or sits in one, waits for Enter as that control does.
+    const WRAPPER_FILTERS = ["every", "prose"];
+    // The same from outside: a click on a box inside a control that grants reaches the control, and so does a click on the text of a label whose control grants. The walk goes up through slots and shadow hosts, tests element nodes only, and tests each label it passes, since a label outside a shadow root still activates its control.
+    function in_grant(win, element) {
+      for (let at = element; at; at = at.assignedSlot ?? at.parentNode ?? at.host) {
+        if (at.nodeType !== 1) continue;
+        if (grants(win, at) || (at.localName === "label" && at.control && grants(win, at.control))) return true;
+      }
+      return false;
+    }
+    const holds_grant = (win, element) => [...every_under(element), ...(shadow_of(element) ? every_under(shadow_of(element)) : [])].some((inner) => grants(win, inner));
 
     // A pick of a target in a content process: the route's frame script checks and runs it, and a link action brings back the link's address. A grant only marks it here.
     async function content_pick(win, target, look, page, remote, keep) {
@@ -1489,7 +1559,7 @@
       const reply = remote.pick(target.remote_id, false);
       if (page.rapid !== true) remote.clear();
       const picked = await reply;
-      if (!picked.ok || page.action === "follow") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
+      if (!picked.ok || page.action === "follow" || page.action === "focus") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
       return run_link(win, picked.href, page.action, keep);
     }
@@ -1688,6 +1758,7 @@
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
     core.set_hello_flag("hint_links", true);
+    core.set_hello_flag("hint_filters", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });
   }

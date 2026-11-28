@@ -1,0 +1,26 @@
+// The filter lists of a page hint session live in five places: the protocol, the module's core, the command table, chrome hints and the frame script of the content hints. This test reads each source and checks that the lists agree.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { PAGE_HINT_ACTIONS, PAGE_HINT_FILTERS } from "../../src/shared/browser_module_protocol.ts";
+
+const source = (file: string) => readFileSync(new URL(`../../browser_module/${file}`, import.meta.url), "utf8");
+const list_named = (text: string, name: string): string[] => {
+  const match = new RegExp(`(?:const|var) ${name} = \\[([^\\]]*)\\]`).exec(text);
+  assert.ok(match, `${name} is missing`);
+  return [...match![1]!.matchAll(/"([a-z_]+)"/g)].map((word) => word[1]!);
+};
+
+test("the filter and action lists of the protocol, the core, the command table and both collectors agree", () => {
+  for (const file of ["desertfox-browser.js", "desertfox-commands.js"]) {
+    assert.deepEqual(list_named(source(file), "PAGE_HINT_FILTERS"), [...PAGE_HINT_FILTERS], file);
+    assert.deepEqual(list_named(source(file), "PAGE_HINT_ACTIONS"), [...PAGE_HINT_ACTIONS], file);
+  }
+  assert.deepEqual(list_named(source("desertfox-chrome-hints.js"), "PAGE_FILTERS"), [...PAGE_HINT_FILTERS]);
+  assert.deepEqual(list_named(source("desertfox-content-hints.js"), "FILTERS"), [...PAGE_HINT_FILTERS]);
+  for (const name of ["FOLLOW_FILTERS", "FOCUS_FILTERS"]) {
+    const chrome = list_named(source("desertfox-chrome-hints.js"), name);
+    assert.ok(chrome.length > 0 && chrome.every((filter) => (PAGE_HINT_FILTERS as readonly string[]).includes(filter)), name);
+    assert.deepEqual(list_named(source("desertfox-content-hints.js"), name), chrome, name);
+  }
+});

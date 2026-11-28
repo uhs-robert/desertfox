@@ -453,18 +453,52 @@
     // An image's own web address, for the images filter.
     const image_href = (element) => (element.localName === "img" && typeof element.currentSrc === "string" && /^https?:\/\/\S+$/i.test(element.currentSrc) ? element.currentSrc : undefined);
 
+    // The filters of `hf` and what each goes with (the same lists as chrome hints, which holds the other copy of this table). The request names a filter only.
+    const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
+    const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
+    const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable"];
+    function allowed_pair(action, filter) {
+      if (action === "focus") return FOCUS_FILTERS.includes(filter);
+      if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
+      return filter === undefined || filter === "links" || filter === "images";
+    }
+    const BUTTONS = "button, [role=button], input[type=button], input[type=submit], input[type=reset], input[type=image]";
+    const HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
+    const NO_OWN_TEXT = new Set(["script", "style", "noscript", "template", "textarea", "option", "title", "meta", "link", "head", "svg", "math", "text", "tspan", "desc", "defs", "datalist", "optgroup", "select"]);
+    const PAGE_ROOTS = new Set(["html", "body"]);
+    const has_own_text = (element) => !NO_OWN_TEXT.has(element.localName) && !element.hidden && [...element.childNodes].some((node) => node.nodeType === 3 && String(node.nodeValue).trim() !== "");
+    const every_target = (element) => !PAGE_ROOTS.has(element.localName) && (element.children.length !== 1 || has_own_text(element) || usable(element));
+    function scroll_box(element) {
+      if (PAGE_ROOTS.has(element.localName)) return false;
+      const style = element.ownerDocument.defaultView.getComputedStyle(element);
+      const scrolls = (overflow) => overflow === "auto" || overflow === "scroll" || overflow === "overlay";
+      return (element.scrollHeight > element.clientHeight && scrolls(style.overflowY)) || (element.scrollWidth > element.clientWidth && scrolls(style.overflowX));
+    }
+    // A scroll-snap box. A carousel that moves by transform has no scroll for `j` and `k` to move, so it stays out.
+    const swipe_box = (element) => element.ownerDocument.defaultView.getComputedStyle(element).scrollSnapType !== "none";
+    // The candidates of a filter of `hf` and whether one counts. `every`, `prose`, `scrollable` and `swipeable` name boxes that are no control, so they take no `usable` test, only the visible one.
+    function filter_source(doc, filter) {
+      if (filter === "buttons") return { selector: BUTTONS, counts: usable };
+      if (filter === "inputs") return { selector: "input, textarea, select, [contenteditable]", counts: usable };
+      if (filter === "headings") return { selector: HEADINGS, counts: (element) => element.checkVisibility() && String(element.innerText ?? "").trim() !== "" };
+      if (filter === "prose") return { selector: "*", counts: (element) => element.checkVisibility() && has_own_text(element) };
+      if (filter === "every") return { selector: "*", counts: (element) => element.checkVisibility() && every_target(element) };
+      return { selector: "*", counts: (element) => element.checkVisibility() && (scroll_box(element) || (filter === "swipeable" && swipe_box(element))) };
+    }
+
     function collect_targets(win, doc, action, page, filter) {
       const images = filter === "images";
+      const source = filter !== undefined && filter !== "links" && !images ? filter_source(doc, filter) : undefined;
       const view_width = win.innerWidth;
       const view_height = win.innerHeight;
       const found = [];
       const seen = new Set();
-      for (const element of deep_all(doc, images ? "img" : CANDIDATES)) {
+      for (const element of deep_all(doc, images ? "img" : source ? source.selector : CANDIDATES)) {
         if (found.length >= MAX_TARGETS) break;
-        if (seen.has(element) || !(images ? image_href(element) !== undefined && element.checkVisibility() : usable(element))) continue;
+        if (seen.has(element) || !(images ? image_href(element) !== undefined && element.checkVisibility() : source ? source.counts(element) : usable(element))) continue;
         seen.add(element);
         const flags = images ? LINK_BIT : flags_of(element, page);
-        if ((images || action !== "follow" || filter === "links") && (flags & LINK_BIT) === 0) continue;
+        if ((images || (action !== "follow" && action !== "focus") || filter === "links") && (flags & LINK_BIT) === 0) continue;
         const box = box_of(element);
         const center_x = box.left + box.width / 2;
         const center_y = box.top + box.height / 2;
@@ -529,10 +563,10 @@
     addMessageListener(MESSAGE_PREFIX + "collect", ({ data }) => {
       const { req, inner, kind, action } = data ?? {};
       if (!Number.isSafeInteger(req)) return;
-      const options = { filter: data.filter === "links" || data.filter === "images" ? data.filter : undefined, rapid: data.rapid === true && (action === "tab" || action === "background" || action === "yank") };
+      const options = { filter: FILTERS.includes(data.filter) ? data.filter : undefined, rapid: data.rapid === true && (action === "tab" || action === "background" || action === "yank") };
       const reply = (fields) => sendAsyncMessage(MESSAGE_PREFIX + "targets", { req, inner, ...fields });
-      // An image's click lands on the control around it, so images never go with `follow`.
-      if (action === "follow" && options.filter === "images") return reply({ error: "not_here" });
+      // An image's click lands on the control around it, so images never go with `follow`, and each other filter goes only with the action its list names.
+      if (!allowed_pair(action, options.filter)) return reply({ error: "not_here" });
       try {
         end_session();
         const win = content;
@@ -573,6 +607,14 @@
         const now = box_of(element);
         if (Math.abs(now.left - target.box.left) > MOVED_PX || Math.abs(now.top - target.box.top) > MOVED_PX) return reply({ ok: false, error: "moved" });
         if (identity_of(element, owner.page) !== target.identity) return reply({ ok: false, error: "changed" });
+        if (owner.action === "focus") {
+          if (!element.hasAttribute("tabindex") && element.tabIndex < 0) {
+            element.setAttribute("tabindex", "-1");
+            element.addEventListener("blur", () => element.removeAttribute("tabindex"), { once: true });
+          }
+          element.focus();
+          return reply({ ok: true });
+        }
         if (owner.action !== "follow") {
           const href = (target.flags & LINK_BIT) !== 0 ? (owner.filter === "images" ? image_href(element) : web_href(element)) : undefined;
           return reply(href ? { ok: true, href } : { ok: false, error: "no_link" });
