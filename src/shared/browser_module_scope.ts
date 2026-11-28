@@ -4,7 +4,7 @@
 import type { CommandDef } from "./command.ts";
 import type { BoundInvocation } from "./invocation.ts";
 import type { AddressTree, NativeLeaf, PageHintAction, ScopeNode, ScopeTree } from "./browser_module_protocol.ts";
-import { check_module_args, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
+import { CAPTURE_NATIVES, check_module_args, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
 import type { ModuleHello } from "./browser_module_protocol.ts";
@@ -65,15 +65,18 @@ export type NativeAllowed = (id: string) => boolean;
 export const native_allowed_by = (hello: Pick<ModuleHello, "mode_keys"> | undefined): NativeAllowed => (id) => hello?.mode_keys === true || !(MODE_KEY_COMMAND_IDS as readonly string[]).includes(id);
 const ALL_NATIVE: NativeAllowed = () => true;
 
-// A leaf of one step that the module runs itself (the protocol's command list), with its args filled and checked by the registry.
+// A leaf of one step that the module runs itself (the protocol's command list), with its args filled and checked by the registry. A capture is allowed for the natives of `CAPTURE_NATIVES` only: the leaf names the arg and leaves it out, and the module fills it from the key typed.
 export function native_leaf(leaf: TreeLeaf, check_args: CheckCommandArgs, allowed: NativeAllowed = ALL_NATIVE): NativeLeaf | undefined {
   if (has_guard(leaf) || leaf.steps.length !== 1) return undefined;
   const { invocation, capture, register, count_rule } = leaf.steps[0]!;
-  if (capture !== undefined || register !== undefined || invocation.prompt !== undefined || !is_module_command_id(invocation.id) || !allowed(invocation.id)) return undefined;
-  const filled = check_args(invocation.id, invocation.args);
+  if (register !== undefined || invocation.prompt !== undefined || !is_module_command_id(invocation.id) || !allowed(invocation.id)) return undefined;
+  const captured = capture === undefined ? undefined : CAPTURE_NATIVES[invocation.id];
+  if (capture !== undefined && captured?.param !== capture) return undefined;
+  const filled = check_args(invocation.id, captured ? { ...invocation.args, [captured.param]: captured.sample } : invocation.args);
   const args = filled && check_module_args(invocation.id, filled);
   if (!args?.ok) return undefined;
-  return { native: invocation.id, args: args.value, ...(count_rule !== "ignore" && { count_rule }) };
+  const { [captured?.param ?? ""]: _sample, ...kept } = args.value;
+  return { native: invocation.id, args: captured ? kept : args.value, ...(captured && { capture: captured.param }), ...(count_rule !== "ignore" && { count_rule }) };
 }
 
 // A leaf that starts hints, which run only in DesertFox's page code.

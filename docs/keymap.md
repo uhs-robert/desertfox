@@ -44,8 +44,8 @@ bound: 559 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `<C-b>` | `scroll.pages --fraction=-1` | Scroll page up | yes |
 | `H` | `page.back` | Back | yes |
 | `L` | `page.forward` | Forward | yes |
-| `<C-o>` | `page.jump --older` | Jump back |  |
-| `<C-i>` | `page.jump --newer` | Jump forward |  |
+| `<C-o>` | `page.jump --older` | Jump back | yes |
+| `<C-i>` | `page.jump --newer` | Jump forward | yes |
 | `rr` | `page.reload` | Reload | yes |
 | `rh` | `page.reload --hard` | Hard reload | yes |
 | `R` | `page.reload --hard` | Hard reload | yes |
@@ -66,8 +66,8 @@ bound: 559 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `{` | `page.heading --prev-block` | Previous paragraph | yes |
 | `]H` | `page.heading --last` | Last heading | yes |
 | `[H` | `page.heading --first` | First heading | yes |
-| `]'` | `mark.step --next` | Next mark |  |
-| `['` | `mark.step --prev` | Previous mark |  |
+| `]'` | `mark.step --next` | Next mark | yes |
+| `['` | `mark.step --prev` | Previous mark | yes |
 | `]l` | `page.focus_link --next` | Next link | yes |
 | `[l` | `page.focus_link --prev` | Previous link | yes |
 | `]g` | `tabgroup.next` | Next tab group | yes |
@@ -76,8 +76,8 @@ bound: 559 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `[t` | `tab.prev` | Previous tab | yes |
 | `]T` | `tab.goto -1` | Last tab | yes |
 | `[T` | `tab.goto 1` | First tab | yes |
-| `]j` | `page.jump --newer` | Jump forward |  |
-| `[j` | `page.jump --older` | Jump back |  |
+| `]j` | `page.jump --newer` | Jump forward | yes |
+| `[j` | `page.jump --older` | Jump back | yes |
 | `]v` | `media skip next` | Next video |  |
 | `[v` | `media skip previous` | Previous video |  |
 | `sh` | `cmdline.open --text='heading '` | Search headings | yes |
@@ -258,11 +258,11 @@ bound: 559 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `,fl` | `firefox logins` | Firefox passwords | yes |
 | `,fP` | `firefox processes` | Firefox processes | yes |
 | `,ff` | `firefox` (prompts) | Firefox page | yes |
-| `m` | `mark.add` | Set mark |  |
+| `m` | `mark.add` | Set mark | yes |
 | `q` | `macro.record` | Record macro |  |
 | `@` | `macro.play` | Play macro | yes |
-| `'` | `mark.jump` | Jump to mark |  |
-| `` ` `` | `mark.jump` | Jump to mark |  |
+| `'` | `mark.jump` | Jump to mark | yes |
+| `` ` `` | `mark.jump` | Jump to mark | yes |
 | `o` | `open` (prompts) | Open URL | yes |
 | `O` | `open --tab` (prompts) | Open URL | yes |
 | `ge` | `open` (prompts) | Open URL | yes |
