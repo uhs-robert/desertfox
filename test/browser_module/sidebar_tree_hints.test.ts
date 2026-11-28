@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Node } from "./chrome_dom.ts";
-import { box, chrome_document, chrome_window, started, STATE } from "./chrome_windows.ts";
+import { box, chrome_document, chrome_window, settle, started, STATE } from "./chrome_windows.ts";
 import type { Firefox } from "./chrome_windows.ts";
 
 const BOOKMARKS_URL = "chrome://browser/content/places/bookmarksSidebar.xhtml";
@@ -260,4 +260,70 @@ test("an empty tree, a tree with no body and a search box focus give nothing to 
   sidebar.focus(sidebar.search);
   assert.ok(!type_gb(typed_in_search).some((event) => event.prevented));
   assert.deepEqual(typed_in_search.tokens(), []);
+});
+
+// ---- Page hint keys over the tree: a link action takes a row's bookmark address, read from its node at the pick.
+
+const PAGE_STATE = { ...SIDEBAR_STATE, page_hints: true, tree: { children: {}, hint_keys: ["F", "; y"] } };
+
+function page_tree(rows: Row[] = ROWS) {
+  const run = started((firefox) => bookmarks_window(firefox, { rows }), { files: [SIDEBAR_FILE], state: PAGE_STATE });
+  const opened: string[] = [];
+  Object.assign((run.chrome.win as unknown as { gBrowser: object }).gBrowser, { selectedTab: { userContextId: 0 }, addTab: (address: string) => (opened.push(address), {}) });
+  Object.assign(run.firefox.Services.scriptSecurityManager as object, { createNullPrincipal: () => ({}) });
+  const press = (keys: string[]) => keys.map((key) => run.chrome.press(key, { target: tree_of(run).tree, originalTarget: tree_of(run).tree }));
+  const collect = async (action: string, more: Record<string, unknown> = {}) => {
+    const id = run.send("page_hints.collect", { session: 5, start: run.pushes("page_hints.want").at(-1)?.start, action, colors: "", ...more });
+    await settle();
+    return run.reply(id);
+  };
+  const labelled = async () => {
+    const rows_now = run.target_rows();
+    await run.draw(5, rows_now.map(([id], index) => [id!, String.fromCharCode(97 + index)]));
+    return rows_now;
+  };
+  return { ...run, opened, press, collect, labelled };
+}
+
+test("F in the bookmarks tree labels only the bookmarks with a web address, and a pick opens the bookmark's address without typing Enter", async () => {
+  const run = page_tree([...ROWS.slice(0, 4), { bookmarkGuid: "js", uri: "javascript:alert(1)" }]);
+  assert.ok(run.press(["F"])[0]!.prevented);
+  assert.equal((await run.collect("tab"))?.ok, true);
+  const rows = await run.labelled();
+  const top = (row: number) => PANEL_TOP + BODY_TOP + row * ROW_PITCH;
+  // Not the folder (row 0), the separator (row 2) or the javascript: bookmark (row 4).
+  assert.deepEqual(rows.map((row) => row[2]), [top(1), top(3)]);
+  assert.equal((await pick_row(run, rows, 1))?.ok, true);
+  assert.deepEqual(run.opened, ["https://b.example/"]);
+  assert.deepEqual(tree_of(run).selected, [], "the pick selected the row as follow does");
+  run.chrome.fire_timers();
+  assert.deepEqual(run.typed, [], "the pick typed Enter");
+  assert.equal(JSON.stringify(run.from_module()).includes("b.example"), false, "the address crossed to the extension");
+});
+
+test("a yank of a bookmark row leaves its address for page_links.read, and a folder gets no label", async () => {
+  const run = page_tree();
+  run.press([";", "y"]);
+  assert.equal((await run.collect("yank", { filter: "links" }))?.ok, true);
+  const rows = await run.labelled();
+  assert.equal(rows.length, 3, "the folder or the separator got a label");
+  assert.equal((await pick_row(run, rows, 0))?.ok, true);
+  const core = run.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  assert.deepEqual(JSON.parse(JSON.stringify(core.take_picked_links(5, (run.chrome.win as unknown as { gBrowser: { selectedTab: unknown } }).gBrowser.selectedTab))), [["https://a.example/", ""]]);
+});
+
+test("a tree row that moved or scrolled out between the collect and the pick opens nothing", async () => {
+  const moved = page_tree();
+  moved.press(["F"]);
+  await moved.collect("tab");
+  const rows = await moved.labelled();
+  tree_of(moved).state.rows = [{ bookmarkGuid: "new", uri: "https://new.example/" }, ...ROWS];
+  assert.equal((await pick_row(moved, rows, 0))?.error, "The hint's target moved");
+  const scrolled = page_tree();
+  scrolled.press(["F"]);
+  await scrolled.collect("tab");
+  const scrolled_rows = await scrolled.labelled();
+  tree_of(scrolled).state.first_visible = 3;
+  assert.equal((await pick_row(scrolled, scrolled_rows, 0))?.error, "The hint's target moved");
+  assert.deepEqual([...moved.opened, ...scrolled.opened], []);
 });
