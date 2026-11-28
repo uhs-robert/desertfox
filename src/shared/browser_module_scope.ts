@@ -244,7 +244,7 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
 }
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.
-// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`. With `hx` (the `states` flag) it maps hover, double click and download, such as `;hb`, `;2b` and `;dl`. With `ht` (the `texts` flag) it maps the text copies `;yt`, `;yh` and `;yc`.
+// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`. With `hx` (the `states` flag) it maps hover, double click and download, such as `;hb`, `;2b` and `;dl`. With `ht` (the `texts` flag) it maps the text copies `;yt`, `;yh` and `;yc` and the picture copy `;yi`.
 // Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`extended`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
 export type PageHintChoice = { ok: true; action: PageHintAction; filter?: PageHintFilter; rapid?: true } | { ok: false; problem: string };
 const PAGE_HINT_REFUSAL = "This hint does not run on this page";
@@ -305,10 +305,10 @@ export const STATE_FILTERS: Readonly<Record<string, readonly unknown[]>> = { hov
 const state_choice = (action: unknown, filter: unknown): Mapped | undefined =>
   typeof action === "string" && Object.hasOwn(STATE_FILTERS, action) && STATE_FILTERS[action]!.includes(filter) ? { action: action as PageHintAction, filter: filter as PageHintFilter } : undefined;
 
-// What each action of `ht` takes. The web's `all` filter of `;yt` has no module copy: it maps to `every`, the boxes `;yh` and `;yc` label, so the three keys label the same targets. The copies never repeat (`RAPID_ACTIONS`).
-export const TEXT_FILTERS: Readonly<Record<string, readonly unknown[]>> = { copy_text: ["all", "every"], copy_html: ["every"], copy_selector: ["every"] };
+// What each action of `ht` takes. `;yi` takes the `images` filter and no other. The web's `all` filter of `;yt` has no module copy: it maps to `every`, the boxes `;yh` and `;yc` label, so the three keys label the same targets. The copies never repeat (`RAPID_ACTIONS`).
+export const TEXT_FILTERS: Readonly<Record<string, readonly unknown[]>> = { copy_text: ["all", "every"], copy_html: ["every"], copy_selector: ["every"], copy_image: ["images"] };
 const text_choice = (action: unknown, filter: unknown): Mapped | undefined =>
-  typeof action === "string" && Object.hasOwn(TEXT_FILTERS, action) && TEXT_FILTERS[action]!.includes(filter) ? { action: action as PageHintAction, filter: "every" } : undefined;
+  typeof action === "string" && Object.hasOwn(TEXT_FILTERS, action) && TEXT_FILTERS[action]!.includes(filter) ? { action: action as PageHintAction, filter: action === "copy_image" ? "images" : "every" } : undefined;
 
 const extended_choice = (action: unknown, filter: unknown): Mapped | undefined => {
   if (filter === "images") return typeof action === "string" && Object.hasOwn(IMAGE_ACTIONS, action) ? { action: IMAGE_ACTIONS[action]!, filter: "images" } : undefined;

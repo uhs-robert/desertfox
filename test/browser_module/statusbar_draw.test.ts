@@ -1,4 +1,4 @@
-// The status bar in a fake window: the hello it rewrites, what it draws from the state, how it treats a hostile state, how it drops widgets in a narrow bar, and that it leaves nothing behind at unload.
+// The status bar in a fake window: the hello flags it sets, what it draws from the state, how it treats a hostile state, how it drops widgets in a narrow bar, and that it leaves nothing behind at unload.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BAR_COLORS, BAR_CONFIG, create_bar_fixture, FakeNode } from "./statusbar_window.ts";
@@ -19,7 +19,7 @@ function started(options = {}) {
   return fixture;
 }
 
-test("the bar rewrites the core's hello with bar true, and a hello that comes later too", () => {
+test("the bar sets bar and bar_message in the core's hello, and a hello that comes later has them too", () => {
   const early = started();
   assert.deepEqual(early.firefox.hello(), { v: 1, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, bar: true, bar_message: true, f: "c" });
 
@@ -30,7 +30,7 @@ test("the bar rewrites the core's hello with bar true, and a hello that comes la
   assert.deepEqual(late.firefox.hello(), { v: 1, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, bar: true, bar_message: true, f: "c" });
 });
 
-test("the bar writes no hello of its own while the module is off", () => {
+test("the bar says nothing in the hello while the module is off", () => {
   const fixture = create_bar_fixture();
   fixture.firefox.set_pref(false);
   fixture.firefox.start_extension({ private_access: true });
@@ -396,12 +396,14 @@ test("each window listens on its own, and the frame script loads once", () => {
   assert.equal(scripts(), 1);
 });
 
-test("the hello keeps a field the core adds, and the bar adds only bar and bar_message", () => {
+test("a flag the core rewrites for keeps bar and bar_message, because the core writes the hello", () => {
   const fixture = started();
-  fixture.firefox.extension_writes("desertfox_browser_module_hello", { v: 1, module_version: "1.0.0", later_field: "x" });
-  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", later_field: "x", bar: true, bar_message: true });
+  const core = fixture.firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
+  assert.equal(core.set_hello_flag("which_key_root", true), true);
+  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, bar: true, bar_message: true, which_key_root: true, f: "c" });
   fixture.firefox.set_named_pref("desertfox.browser_module.statusbar", false);
-  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", later_field: "x" });
+  assert.equal((fixture.firefox.hello() as { which_key_root?: boolean }).which_key_root, true);
+  assert.equal((fixture.firefox.hello() as { bar?: boolean }).bar, undefined);
 });
 
 test("a draw that fails retracts bar true and hides the bar, so the corner badge returns", () => {

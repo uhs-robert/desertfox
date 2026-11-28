@@ -1519,7 +1519,7 @@ test("a text copy goes only with the every filter and never repeats", async () =
 
 test("the text copy actions are in the protocol's list and the hello code ht is a known feature", () => {
   for (const action of ["copy_text", "copy_html", "copy_selector"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
-  assert.equal(protocol.PAGE_HINT_ACTIONS.includes("copy_image" as never), false, "copy_image is B2d-2");
+  assert.ok(protocol.PAGE_HINT_ACTIONS.includes("copy_image"));
   assert.equal(protocol.HELLO_FEATURES.hint_texts, "ht");
   assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk ht" } as never, "ht"));
   assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hx" } as never, "ht"), false);
@@ -1543,4 +1543,121 @@ test("a text or markup copy of a box with a password field in a template is refu
   const { pick } = await labelled_session(run, 6, "copy_text", { filter: "every" });
   assert.equal((await pick(padded))?.ok, true);
   assert.deepEqual(run.copied, ["a padded box"]);
+});
+
+// The picture copy of `ht`: a loaded image drawn on a canvas, put on the clipboard as a PNG, and nothing of it sent to the extension.
+
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5]);
+const PNG_PREFIX = "data:image/png;base64,";
+
+// Stand-ins for the canvas, the image decoder, the transferable and the clipboard. `drawn` lists the canvases, `written` each image that reached the clipboard with its flavor. `install` puts the decoder and the clipboard in a run.
+function picture_world(png: () => Buffer = () => PNG_BYTES) {
+  const drawn: { width: number; height: number; from: unknown }[] = [];
+  const written: { flavor: string; image: unknown }[] = [];
+  const decoded: ArrayBuffer[] = [];
+  // The size the decoder reports for the PNG, which a test sets to what a forged PNG declares.
+  const decoded_size = { width: 40, height: 30 };
+  const canvas = () => {
+    const entry = { width: 0, height: 0, from: undefined as unknown };
+    drawn.push(entry);
+    return Object.assign(entry, { getContext: () => ({ drawImage: (from: unknown) => void (entry.from = from) }), toDataURL: (type: string) => `${type === "image/png" ? PNG_PREFIX : "data:image/jpeg;base64,"}${png().toString("base64")}` });
+  };
+  const make = { canvas };
+  const page_image = (left: number, top: number, props: Record<string, unknown> = {}) => el("img", left, top, { currentSrc: "chrome://browser/skin/x.png", src: "chrome://browser/skin/x.png", complete: true, naturalWidth: 40, naturalHeight: 30, ...props });
+  const install = (run: ReturnType<typeof start_on>) => {
+    Object.assign(run.chrome.page, { createElementNS: (_ns: string, name: string) => (name === "canvas" ? make.canvas() : new Node(name)) });
+    const { classes, interfaces } = run.firefox.Components;
+    classes["@mozilla.org/image/tools;1"] = { getService: () => ({ decodeImageFromArrayBuffer: (buffer: ArrayBuffer, type: string) => (decoded.push(buffer), { decoded_as: type, ...decoded_size }) }) };
+    classes["@mozilla.org/widget/transferable;1"] = {
+      createInstance: () => {
+        const transferable = { init: () => undefined, addDataFlavor: () => undefined, set: undefined as { flavor: string; image: unknown } | undefined, setTransferData: (flavor: string, image: unknown) => void (transferable.set = { flavor, image }) };
+        return transferable;
+      },
+    };
+    Object.assign(interfaces, { nsITransferable: {}, nsIClipboard: { kGlobalClipboard: 0 }, imgITools: {} });
+    Object.assign(run.firefox.Services, { clipboard: { setData: (transferable: { set?: { flavor: string; image: unknown } }) => void written.push(transferable.set!) } });
+  };
+  return { drawn, written, decoded, decoded_size, page_image, install, make };
+}
+
+test("a picture copy draws a loaded image on a canvas of its own size, puts the PNG on the clipboard as an image, and sends nothing of it to the extension", async () => {
+  const world = picture_world();
+  const pic = world.page_image(20, 20);
+  const run = start_on("about:preferences", (root) => root.append(pic, prose(20, 100)));
+  world.install(run);
+  const { pick } = await labelled_session(run, 5, "copy_image", { filter: "images" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, pic)], "only the image was labelled, and a chrome: image counts");
+  assert.equal((await pick(pic))?.ok, true);
+  assert.deepEqual(world.drawn.map(({ width, height, from }) => [width, height, from === pic]), [[40, 30, true]]);
+  assert.deepEqual(world.written, [{ flavor: "image/png", image: { decoded_as: "image/png", width: 40, height: 30 } }]);
+  assert.deepEqual([...Buffer.from(world.decoded[0]!)], [...PNG_BYTES]);
+  assert.deepEqual(run.copied, [], "the image went through the text clipboard helper");
+  assert.equal(run.chrome.opened.length, 0);
+  assert.equal(JSON.stringify(run.from_module()).includes(PNG_BYTES.toString("base64")), false, "the pixels went to the extension");
+  assert.equal(run.held(), undefined);
+});
+
+test("a picture copy labels only images that are loaded, takes the user's typed label, never repeats and goes only with the images filter", async () => {
+  const world = picture_world();
+  const loaded = world.page_image(20, 20);
+  const data = world.page_image(200, 20, { currentSrc: "data:image/png;base64,AAAA", src: "data:image/png;base64,AAAA" });
+  const loading = world.page_image(20, 80, { complete: false });
+  const broken = world.page_image(200, 80, { naturalWidth: 0 });
+  const run = start_on("about:preferences", (root) => root.append(loaded, data, loading, broken, prose(20, 140)));
+  world.install(run);
+  const { pick } = await labelled_session(run, 5, "copy_image", { filter: "images", rapid: 1 });
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, loaded)!, run.id_of(5, data)!].sort(), "an unloaded, broken or non-image box was labelled");
+  assert.equal((await pick(loaded, false))?.error, "The keys typed do not name this hint");
+  assert.deepEqual(world.written, [], "an untyped pick wrote an image");
+
+  const second = picture_world();
+  const one = second.page_image(20, 20);
+  const again = start_on("about:preferences", (root) => root.append(one, second.page_image(200, 20)));
+  second.install(again);
+  const picked = await labelled_session(again, 6, "copy_image", { filter: "images", rapid: 1 });
+  assert.equal((await picked.pick(one))?.ok, true);
+  assert.equal(again.held(), undefined, "a picture copy stayed open as a rapid session");
+  assert.equal(second.written.length, 1);
+
+  for (const filter of [undefined, "links", "every", "buttons", "prose"]) {
+    const refused = start_on("about:preferences", (root) => root.append(picture_world().page_image(20, 20)));
+    assert.equal(refused.hint_key(), true);
+    assert.equal((await refused.collect(7, "copy_image", undefined, filter === undefined ? {} : { filter }))?.ok, false, `copy_image ${filter}`);
+  }
+});
+
+test("a picture copy refuses an image that stopped being loaded, one over 16 million pixels and a PNG over 8 MB, each with a fixed error, and writes nothing", async () => {
+  const cases: [string, (pic: Node) => void, () => Buffer, string][] = [
+    ["not loaded", (pic) => void Object.assign(pic, { complete: false }), () => PNG_BYTES, "The image is not loaded"],
+    ["too many pixels", (pic) => void Object.assign(pic, { naturalWidth: 5000, naturalHeight: 5000 }), () => PNG_BYTES, "The image is too large to copy"],
+    ["PNG over 8 MB", () => undefined, () => Buffer.alloc(8 * 1024 * 1024 + 1, 7), "The image is too large to copy"],
+    ["empty PNG", () => undefined, () => Buffer.alloc(0), "Could not copy"],
+    ["a PNG that declares 30000 by 30000", () => undefined, () => PNG_BYTES, "The image is too large to copy"],
+  ];
+  for (const [name, change, png, error] of cases) {
+    const world = picture_world(png);
+    const pic = world.page_image(20, 20);
+    const run = start_on("about:preferences", (root) => root.append(pic));
+    world.install(run);
+    if (name.startsWith("a PNG that declares")) Object.assign(world.decoded_size, { width: 30000, height: 30000 });
+    const { pick } = await labelled_session(run, 5, "copy_image", { filter: "images" });
+    change(pic);
+    const picked = await pick(pic);
+    assert.equal(picked?.ok, false, name);
+    assert.equal(picked?.error, error, name);
+    assert.deepEqual(world.written, [], name);
+    if (name === "too many pixels" || name === "not loaded") assert.deepEqual(world.drawn, [], `${name} drew a canvas`);
+  }
+  const world = picture_world();
+  const pic = world.page_image(20, 20);
+  world.make.canvas = () => {
+    throw new Error("no canvas for chrome://browser/skin/x.png");
+  };
+  const run = start_on("about:preferences", (root) => root.append(pic));
+  world.install(run);
+  const { pick } = await labelled_session(run, 5, "copy_image", { filter: "images" });
+  const result = await pick(pic);
+  assert.equal(result?.error, "Could not copy");
+  assert.deepEqual(world.written, []);
+  assert.equal(JSON.stringify(run.from_module()).includes("x.png"), false);
 });

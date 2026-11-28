@@ -484,14 +484,28 @@ function define(core) {
   // Per window, the one-shot walk started last, even one that has ended.
   const latest_once_walks = new WeakMap();
 
-  // The focus goes back to `element`, unless the leaf put it in a text field, the user left the window, the module may no longer act there, or `element` is in a page that is no longer shown.
+  // The focus goes back to `element`, unless the leaf put it in a text field, the user left the window, the module may no longer act there, or `element` is in a page or a docked toolbox that is no longer shown.
   function return_focus(win, element, browser, inner) {
     if (!element?.isConnected || win.closed || Services.focus?.activeWindow !== win || !core.may_act(win)) return;
     const in_page = element === browser || element.ownerDocument?.defaultView?.browsingContext?.top?.embedderElement === browser;
     if (in_page && (win.gBrowser.selectedBrowser !== browser || browser.innerWindowID !== inner)) return;
+    if (!in_page && win.gBrowser.selectedBrowser !== browser && docked_in_tab(win, element, browser)) return;
     const now = core.focused_element(win);
     if (now === element || core.is_field(now) || core.ime_in_field(win) || typeof element.focus !== "function") return;
     element.focus();
+  }
+
+  // Whether `element` sits in a toolbox docked in the tab of `browser`, which hides with that tab: the outermost frame above it is in the tab's browser container.
+  function docked_in_tab(win, element, browser) {
+    let frame = null;
+    let doc = element.ownerDocument;
+    for (let depth = 0; doc && depth < 8; depth++) {
+      const above = doc.defaultView?.frameElement ?? doc.defaultView?.browsingContext?.embedderElement;
+      if (!above) break;
+      frame = above;
+      doc = above.ownerDocument;
+    }
+    return frame !== null && win.gBrowser.getBrowserContainer?.(browser)?.contains(frame) === true;
   }
 
   // ---- The one-shot normal command on a locked page. Its chord (`mode.normal_once`, the state's `normal_once_keys`) arms one key sequence of the page's walk, from `core.key_walk`, in a text field too.
