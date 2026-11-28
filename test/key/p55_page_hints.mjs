@@ -61,6 +61,12 @@ const watch_pick = `(async () => {
   };
   for (const type of ["click", "focusin"]) doc.addEventListener(type, note, { capture: true, once: true });
 })()`;
+// Chrome code: the which-key panel of the window, read through its closed shadow root, or null while none is up.
+const whichkey_panel = `(async () => {
+  const host = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
+  const root = host?.openOrClosedShadowRoot;
+  return root ? { title: root.querySelector(".chip")?.textContent ?? "", rows: [...root.querySelectorAll(".row")].map((row) => row.textContent) } : null;
+})()`;
 const held_by = `(async () => Services.desertfox_browser_module.keys_held_by(${W}) ?? null)()`;
 const in_field = `(async () => ${W}.windowUtils.IMEStatus === Components.interfaces.nsIDOMWindowUtils.IME_STATUS_ENABLED)()`;
 
@@ -172,6 +178,23 @@ export async function run_cases(context) {
     await press_keys(...label.split(""));
     await poll_until("the pick to toggle the pref", async () => (await chrome(`(async () => Services.prefs.getBoolPref("${SORT_PREF}"))()`)) !== before, { timeout_ms: 3000 });
     await expect_ended("a pick on about:preferences");
+  });
+
+  await tab_case("on about:preferences alt+? in a session lists the hint keys while the labels stay, the next key closes the list, and a label still picks", async () => {
+    await home("ph_whichkey");
+    await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
+    await start_hints("f", "about:preferences");
+    const hint_rows = (await session_value("desertfox_browser_module_state")).which_key.hint.rows.length;
+    await press_keys("-M", "alt", "?", "-m", "alt");
+    await poll_until("the hint key list", async () => (await chrome(whichkey_panel))?.rows.length === hint_rows, { timeout_ms: 3000 });
+    expect((await chrome(page_layers)) > 0 && (await chrome(label_count)) > 0, "the labels went when the list showed");
+    const section = await chrome(label_on(`(doc, deep_find) => { const host = doc.getElementById("category-tabs-browsing"); return host ? deep_find(host.openOrClosedShadowRoot ?? host, "button, a") ?? host : null; }`));
+    expect(section !== null, "the Tabs and browsing section got no label");
+    await press_keys("-k", "Tab");
+    await poll_until("the list to close on the next key", async () => (await chrome(whichkey_panel)) === null, { timeout_ms: 3000 });
+    expect((await chrome(label_count)) > 0, "the key that closed the list ended the session");
+    await press_keys(...section.split(""));
+    await expect_ended("a pick after the list");
   });
 
   await tab_case("on about:preferences a pick of the search box focuses it and the bar says INSERT, Escape then blurs it, and Escape in a session ends the session first", async () => {

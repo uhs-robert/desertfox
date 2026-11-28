@@ -108,7 +108,9 @@ function start(win, core, undo) {
     }
     const root = value.root === undefined ? undefined : read_panel(value.root);
     if (value.root !== undefined && !root) return undefined;
-    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, root };
+    const hint = value.hint === undefined ? undefined : read_panel(value.hint);
+    if (value.hint !== undefined && !hint) return undefined;
+    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, root, hint };
   }
 
   // The state is read when a sequence starts, not watched. The extension's bucket keeps the holder it wrote until the next write, so the same holder means the same table.
@@ -220,7 +222,8 @@ function start(win, core, undo) {
     stop_root_close?.();
     stop_root_close = undefined;
   };
-  const show_root = (target, shown_now) => {
+  // `which` names the panel: "hint" is the hint mode key list, anything else the root list.
+  const show_root = (target, shown_now, which) => {
     if (target !== win) return;
     if (!shown_now) {
       if (!root_shown) return;
@@ -228,10 +231,11 @@ function start(win, core, undo) {
       return end_sequence();
     }
     const shown = table_and_theme();
-    if (!shown?.table?.root) return;
+    const panel = which === "hint" ? shown?.table?.hint : shown?.table?.root;
+    if (!panel) return;
     end_sequence();
     close_root();
-    draw(shown.table.root, shown.table, shown.theme);
+    draw(panel, shown.table, shown.theme);
     root_shown = true;
     opening_root = true;
     // A listener added now would also hear the key that opened the list, so it waits one microtask.

@@ -536,6 +536,17 @@ test("a which-key root panel rides along when it is valid, and a bad one leaves 
   }
 });
 
+
+test("a which-key hint panel rides along when it is valid, and a bad one leaves the whole table out", () => {
+  const hint = { title: ["keys"], rows: [{ keys: "<Tab>", command: "Next label" }] };
+  const checked = validate_module_state(state({ which_key: { ...WHICH_KEY, hint: { ...hint, extra: 1 } } }));
+  assert.ok(checked.ok);
+  assert.deepEqual(checked.value.which_key, { ...WHICH_KEY, hint });
+  for (const bad of [{ title: ["keys"], rows: [] }, { title: [], rows: [{ keys: "g", command: "a\u202eb" }] }, "x", null]) {
+    const refused = validate_module_state(state({ which_key: { ...WHICH_KEY, hint: bad } }));
+    assert.ok(refused.ok && refused.value.which_key === undefined, JSON.stringify(bad));
+  }
+});
 test("a which-key table with a delay of 0 is kept, for the root list alone", () => {
   const root = { title: ["keys"], rows: [{ keys: "g", command: "+Go", more: true as const }] };
   assert.deepEqual(which_key_table_of({ delay_ms: 0, border: "square", panels: {}, root }), { delay_ms: 0, border: "square", panels: {}, root });

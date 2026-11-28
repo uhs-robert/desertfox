@@ -426,6 +426,41 @@ test("show_root_list and hide_root_list open and close the list for a caller out
   assert.deepEqual(firefox.errors, []);
 });
 
+test("show_root_list with \"hint\" draws the hint mode key list, and the same call with no panel name still draws the root list", async () => {
+  const { core, window, shown, firefox } = started();
+  const win = vm.runInContext("globalThis", window.win.context!);
+  const rows_of_panel = (rows: { keys: string; command: string }[]) => rows.map((row) => `${row.keys}➜${row.command}`);
+  (core.show_root_list as (win: unknown, which?: string) => void)(win, "hint");
+  assert.deepEqual(shown()?.rows, rows_of_panel(TABLE.hint!.rows));
+  core.hide_root_list(win);
+  assert.equal(shown(), undefined);
+  core.show_root_list(win);
+  assert.deepEqual(shown()?.rows, rows_of_panel(TABLE.root!.rows));
+  core.hide_root_list(win);
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("a hint list with no hint panel in the table, or an unknown panel name, draws nothing", () => {
+  const { core, window, shown, firefox } = started({ written: state({ which_key: { ...TABLE, hint: undefined } }) });
+  const win = vm.runInContext("globalThis", window.win.context!);
+  (core.show_root_list as (win: unknown, which?: string) => void)(win, "hint");
+  assert.equal(shown(), undefined);
+  const other = started();
+  const other_win = vm.runInContext("globalThis", other.window.win.context!);
+  (other.core.show_root_list as (win: unknown, which?: string) => void)(other_win, "panels");
+  assert.deepEqual(other.shown()?.rows, TABLE.root!.rows.map((row) => `${row.keys}➜${row.command}`), "an unknown name fell back to the root list");
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("a hostile hint panel leaves the table out", () => {
+  const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, hint: { title: ["keys"], rows: [{ keys: "a", command: "x‮y" }] } } }) });
+  const win = vm.runInContext("globalThis", window.win.context!);
+  (core.show_root_list as (win: unknown, which?: string) => void)(win, "hint");
+  assert.equal(shown(), undefined);
+  core.show_root_list(win);
+  assert.equal(shown(), undefined, "the root list is part of the same table");
+});
+
 test("two shows in one turn leave one closing listener, and a key closes the list and removes it", async () => {
   const { core, window, shown, press, firefox } = started();
   const win = vm.runInContext("globalThis", window.win.context!);

@@ -5,7 +5,7 @@ import { compile_config } from "../../src/background/compile.ts";
 import { create_browser_module, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, native_allowed_by, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -50,6 +50,16 @@ test("the table's root panel lists the first keys of the scope tree, as the page
   assert.deepEqual(which_key_table_of(table), table);
 });
 
+test("the table's hint panel lists the hint mode keys whole, as content hint mode's manual list does", () => {
+  const table = table_of()!;
+  const page = panel_after_prefix(DEFAULT_KEYMAP_COMPILED.modes.hint, [], find_command);
+  assert.ok(table.hint);
+  assert.deepEqual(table.hint.title, ["keys"]);
+  assert.deepEqual(table.hint.rows.map((row) => [row.keys, row.command]), page.rows.map((row) => [row.keys, row.command.slice(0, MAX_WHICH_KEY_LABEL_CHARS)]));
+  assert.ok(table.hint.rows.some((row) => row.keys === "<A-?>"));
+  assert.deepEqual(which_key_table_of(table), table);
+});
+
 test("each row is a key of the scope tree under its path, so no hint, caret or other key a locked page cannot run is listed", () => {
   const table = table_of()!;
   for (const [path, panel] of Object.entries(table.panels)) {
@@ -79,8 +89,8 @@ test("a panel shows the page panel's rows for the same keys: the label, the grou
 
 test("the default table stays small beside its cap", () => {
   const bytes = new TextEncoder().encode(JSON.stringify(table_of())).length;
-  assert.ok(bytes < 12 * 1024, `${bytes} bytes`);
-  assert.ok(bytes < MAX_WHICH_KEY_BYTES / 4);
+  assert.ok(bytes < 16 * 1024, `${bytes} bytes`);
+  assert.ok(bytes < MAX_WHICH_KEY_BYTES / 3);
 });
 
 test("which-key off sends only the root list, and the skip list and the border follow the settings", () => {

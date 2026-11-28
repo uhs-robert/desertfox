@@ -742,6 +742,26 @@ test("a key the hint keymap binds to mode.escape ends the session, one bound to 
   assert.equal(plain_escape.page_layers().length, 0, "plain Escape left the session with no Escape row");
 });
 
+test("a key bound to help.whichkey in a page session shows the hint key list, any next key closes it with the key still handled, and the end of the session closes it too", async () => {
+  const state = { hint_mode_keys: [{ key: "<F1>", op: "whichkey" }] };
+  const run = await text_mode_run(state);
+  const core = run.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean, which?: string) => void): () => void };
+  const calls: [boolean, string | undefined][] = [];
+  core.watch_root_list((_win, shown, which) => calls.push([shown, which]));
+  run.chrome.press("F1");
+  assert.deepEqual(calls, [[true, "hint"]]);
+  assert.equal(run.page_layers().length, 1, "the labels stayed");
+  assert.deepEqual(run.pushes("chrome_hints.key"), [], "the which-key key went to the extension");
+  run.chrome.press("Tab");
+  assert.deepEqual(calls, [[true, "hint"], [false, undefined]]);
+  assert.equal(run.pushes("chrome_hints.key").length, 1, "the key that closed the list was handled");
+  calls.length = 0;
+  run.chrome.press("F1");
+  run.chrome.press("Escape");
+  assert.deepEqual(calls, [[true, "hint"], [false, undefined]]);
+  assert.equal(run.page_layers().length, 0);
+});
+
 // A row of Firefox View: its link and its buttons sit in the open shadow root of the row, and a moz-button carries its class on the host.
 function view_row(top: number, href: string) {
   const row = el("fxview-tab-row", 20, top);

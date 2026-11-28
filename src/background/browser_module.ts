@@ -251,7 +251,10 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   if (delay_ms > 0) add_panels(shown, []);
   const skip = keymap?.which_key_skip?.slice(0, MAX_WHICH_KEY_SKIP);
   const root = table_panel_of(panel_after_prefix(shown, [], find_command, border));
-  const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }) };
+  // The hint mode key list is the `hint` tree whole: the scope tree cuts the normal keys only, and a session lists all its keys.
+  const hint_branch = current_keymap(keymap)?.modes.hint;
+  const hint = hint_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(hint_branch, [], find_command, border)) : undefined;
+  const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }) };
   const checked = which_key_table_of(table);
   if (!checked) console.warn(`DesertFox: the which-key panels of locked pages were left out, because they are over the limit of ${MAX_WHICH_KEY_PANELS} panels or ${MAX_WHICH_KEY_BYTES} bytes`);
   return checked;
