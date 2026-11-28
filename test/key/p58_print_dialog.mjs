@@ -1,0 +1,134 @@
+// DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
+// In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, gB and f still label the dialog, a text field types its keys, and Escape there leaves the field before a second one closes the dialog.
+// With the preview focused, G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows.
+// The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
+import { CTRL } from "./harness.mjs";
+import { module_steps } from "./browser_module_steps.mjs";
+
+export const areas = ["keys", "hints"];
+
+const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
+const PRINT = "chrome://global/content/print.html";
+const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length)()`;
+
+export async function run_cases(context) {
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
+  const steps = module_steps(context);
+  const { chrome, home } = steps;
+  const layers = () => chrome(LAYER_COUNT);
+
+  // Chrome code run on the print settings document, with `deep(selector)` through shadow roots. Null while no print dialog shows.
+  const in_print = (code) =>
+    chrome(`(async () => {
+      const w = ${W};
+      const frame = [...w.document.querySelectorAll(".dialogFrame")].find((f) => f.contentDocument?.documentURI === ${JSON.stringify(PRINT)} && f.contentDocument.readyState === "complete");
+      if (!frame) return null;
+      const doc = frame.contentDocument;
+      const find = (root, selector) => root.querySelector(selector) ?? [...root.querySelectorAll("*")].map((e) => e.openOrClosedShadowRoot && find(e.openOrClosedShadowRoot, selector)).find(Boolean) ?? null;
+      const deep = (selector) => find(doc, selector);
+      const preview = [...(frame.parentElement?.querySelectorAll("print-preview browser.printPreviewBrowser") ?? [])].find((b) => b.checkVisibility());
+      return (${code})({ w, doc, deep, frame, preview });
+    })()`);
+  const close_dialogs = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      const box = w.gBrowser.getTabDialogBox(w.gBrowser.selectedBrowser);
+      for (const dialog of [...(box.getTabDialogManager?.()._dialogs ?? [])]) try { dialog.close(); } catch (_) {}
+    })()`);
+  const dialog_open = async () => (await in_print(`() => true`)) === true;
+
+  // The print dialog over the harness page, and the focus on `focus` (a selector), or on the preview. The test window is tall, so More settings opens and the pane is cut short until it overflows.
+  async function open_print(id, focus = "#printer-picker") {
+    await home(id);
+    on_teardown(close_dialogs);
+    await chrome(`(async () => { const w = ${W}; w.focus(); w.PrintUtils.startPrintWindow(w.gBrowser.selectedBrowser.browsingContext); })()`);
+    await poll_until("the print settings to load", () => in_print(`({ deep }) => !!deep("#printer-picker")`), { timeout_ms: 10000 });
+    await poll_until("the preview to render its sheets", () => in_print(`({ preview }) => Number(preview?.getAttribute("sheet-count")) > 1`), { timeout_ms: 10000 });
+    await in_print(`({ deep, preview }) => {
+      deep("#more-settings").open = true;
+      deep(".body-container").style.maxHeight = "200px";
+      deep("#percent-scale-choice").click();
+      if (${JSON.stringify(focus)} === "preview") preview.focus();
+      else deep(${JSON.stringify(focus)}).focus();
+      return true;
+    }`);
+    await sleep(300);
+  }
+
+  const pane = () => in_print(`({ deep }) => { const box = deep(".body-container"); return { top: box.scrollTop, max: box.scrollHeight - box.clientHeight }; }`);
+  const printer = () => in_print(`({ deep }) => deep("#printer-picker").value`);
+  async function pane_moves(keys, what, moved) {
+    const before = (await pane()).top;
+    await press_keys(...keys);
+    let now;
+    await poll_until(what, async () => moved(before, (now = (await pane()).top)), { timeout_ms: 3000 });
+    return now - before;
+  }
+
+  await setup("turn the module on", async () => {
+    await steps.turn_on_module();
+  });
+
+  await run_case("in the print settings j, k, 5j, G and gg scroll the pane and leave the focused printer drop-down as it was", async () => {
+    await open_print("pd_pane");
+    const { max } = await pane();
+    expect(max > 200, `the settings pane does not overflow: ${max}`);
+    const value = await printer();
+    const one = await pane_moves(["j"], "j to scroll the pane down", (before, now) => now > before);
+    await pane_moves(["k"], "k to scroll the pane up", (before, now) => now < before);
+    const five = await pane_moves(["5", "j"], "5j to scroll the pane down", (before, now) => now > before);
+    expect(five > one * 3, `5j scrolled ${five} px, j ${one} px`);
+    await pane_moves(["G"], "G to reach the pane's end", (_before, now) => now >= max - 2);
+    await pane_moves(["g", "g"], "gg to reach the pane's top", (_before, now) => now === 0);
+    expect((await printer()) === value, "a scroll key changed the printer");
+    expect(await in_print(`({ doc }) => doc.activeElement?.id === "printer-picker"`), "a scroll key moved the focus");
+    expect(await dialog_open(), "a scroll key closed the dialog");
+  });
+
+  await run_case("in the print settings gB and f label the dialog, and Escape ends the labels with the dialog still open", async () => {
+    await open_print("pd_hints");
+    on_teardown(async () => {
+      if ((await layers()) > 0) await press_keys("-k", "Escape");
+    });
+    for (const keys of [["g", "B"], ["f"]]) {
+      await press_keys(...keys);
+      await poll_until(`${keys.join("")}: the labels to show`, async () => (await layers()) > 0, { timeout_ms: 4000 });
+      await press_keys("-k", "Escape");
+      await poll_until(`${keys.join("")}: the labels to go`, async () => (await layers()) === 0, { timeout_ms: 3000 });
+      expect(await dialog_open(), `Escape after ${keys.join("")} closed the dialog`);
+    }
+  });
+
+  await run_case("in a text field of the print settings the keys type, the first Escape leaves the field and the second closes the dialog", async () => {
+    await open_print("pd_field", "#percent-scale");
+    await in_print(`({ deep }) => { deep("#percent-scale").select(); return true; }`);
+    const top = (await pane()).top;
+    await press_keys("5", "0");
+    await poll_until("50 to land in the scale field", () => in_print(`({ deep }) => deep("#percent-scale").value === "50"`), { timeout_ms: 3000 });
+    await press_keys("j");
+    await sleep(300);
+    expect((await pane()).top === top, "j in the copies field scrolled the pane");
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to leave the field", () => in_print(`({ doc }) => doc.activeElement?.id !== "percent-scale"`), { timeout_ms: 3000 });
+    await sleep(300);
+    expect(await dialog_open(), "the first Escape closed the dialog");
+    await press_keys("-k", "Escape");
+    await poll_until("the second Escape to close the dialog", async () => !(await dialog_open()), { timeout_ms: 5000 });
+  });
+
+  await run_case("with the preview focused G, gg and Ctrl+F scroll it, and Firefox's page count follows", async () => {
+    await open_print("pd_preview", "preview");
+    const pages = () => in_print(`({ preview }) => ({ current: Number(preview.getAttribute("current-page")), count: Number(preview.getAttribute("sheet-count")) })`);
+    expect(await in_print(`({ w, preview }) => w.document.commandDispatcher.focusedElement === preview`), "the preview did not take the focus");
+    await press_keys("G");
+    await poll_until("G to show the last sheet", async () => {
+      const { current, count } = await pages();
+      return current === count;
+    }, { timeout_ms: 5000 });
+    await press_keys("g", "g");
+    await poll_until("gg to show the first sheet", async () => (await pages()).current === 1, { timeout_ms: 5000 });
+    await press_keys(...CTRL("f"));
+    await poll_until("Ctrl+F to show the second sheet", async () => (await pages()).current === 2, { timeout_ms: 5000 });
+    expect(await dialog_open(), "a preview key closed the dialog");
+  });
+}

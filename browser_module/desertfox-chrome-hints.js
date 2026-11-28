@@ -19,6 +19,7 @@
 // In text mode the check is of the typed text: the target's own text must match it, and the last key must be Enter or a character that left that one match.
 // A page in a content process that the content hints route labels (desertfox-content-hints.js, through the core's `share_content_pages`) runs the same session. Its targets carry no element: the route's frame script holds them, and a pick goes to it.
 // A page hint key typed in a sidebar panel or the vertical strip runs the same page session over the sidebar's rows (`start_sidebar_page`, called by desertfox-sidebar.js). A link action there opens or copies the web address the row stands for, read here at the pick.
+// In the print dialog's settings the print dialog feature (desertfox-print-dialog.js) matches the binding and the page hint keys on its walk and calls `start_print` or `start_print_page`. A page hint key there runs `follow` only, over the dialog's controls and its preview.
 
 (function desertfox_browser_module_chrome_hints(scope) {
   "use strict";
@@ -257,6 +258,7 @@
     function kind_of(element) {
       if (element.localName === "tab") return "tab";
       if (element.localName === "sidebar-tab-row") return "row";
+      if (element.localName === "browser" && element.classList.contains("printPreviewBrowser")) return "preview";
       if (core.is_field(element)) return "field";
       if (element.localName === "richlistitem" && element.parentNode?.id === "downloadsListBox") return "download";
       if (element.localName === "radio") return "radio";
@@ -654,12 +656,36 @@
       if (!doc) return undefined;
       if (doc !== win.document && doc === sidebar_panel_document(win)) return { doc, frame_win: doc.defaultView, sidebar: true };
       if (doc === win.document && in_vertical_strip(win, focused)) return { strip: true };
-      if (in_dialog_frame(win, doc)) return labelled_dialog(doc) ? { doc, frame_win: doc.defaultView } : undefined;
+      if (in_dialog_frame(win, doc)) return labelled_dialog(doc) ? { doc, frame_win: doc.defaultView, ...(print_settings(doc) && { print: true }) } : undefined;
       // A panel view that slid in, such as the blocked-download view, can leave no element focused. The keys then go to the window's own document, under the open panel.
       const nothing_focused = focused === win.document.documentElement || focused === win.document.body;
       const opened = open_panels(win.document).find(({ panel }) => holds(panel, focused) || nothing_focused);
       return opened ? { opened } : undefined;
     }
+
+    // The print dialog's settings, by its exact address and the system principal, so no page passes as it. desertfox-print-dialog.js owns its keys.
+    function print_settings(doc) {
+      try {
+        return doc.documentURI === PRINT_URL && doc.nodePrincipal?.isSystemPrincipal === true;
+      } catch {
+        return false;
+      }
+    }
+
+    // The print dialog's preview of the page, beside the settings frame in the same dialog box: `<print-preview>` holds one preview browser per version, and its stack names the one it shows.
+    function print_preview_of(doc) {
+      const frame = doc.defaultView?.browsingContext?.embedderElement;
+      const preview = [...(frame?.parentElement?.children ?? [])].find((child) => child.localName === "print-preview");
+      const stack = preview?.querySelector(":scope > stack.previewStack");
+      const shown = stack?.getAttribute("previewtype");
+      return [...(stack?.children ?? [])].find((child) => child.localName === "browser" && child.classList.contains("printPreviewBrowser") && child.getAttribute("previewtype") === shown);
+    }
+
+    // The print dialog's labels: its controls and the preview, whose pick gives it the focus, so the scroll keys reach it.
+    const print_targets = (win, doc) => {
+      const preview = print_preview_of(doc);
+      return [...control_targets(win, doc), ...(preview ? visible_targets(win, [preview]) : [])];
+    };
 
     // A XUL menu holds the keys while it is open, so a session would fight it. Tooltips and the address bar's results are popups too, but hold no keys.
     function menu_open(doc) {
@@ -970,6 +996,27 @@
       return starting?.win === win;
     }
 
+    // The print dialog's starts, for a key the print dialog feature matched on its own walk: the `g` of `gg` and of `gB` is the walk's there, so no listener order splits a binding.
+    // `start_print` takes a `hint.browser` binding. `start_print_page` takes a page hint key, whose action the extension names, and `page_collect` runs only `follow` there.
+    // Both run only with the focus in the print settings and out of a text field.
+    function print_place(win, event) {
+      if (event?.isTrusted !== true || !core.may_act(win)) return undefined;
+      const place = chrome_place(win);
+      return place?.print && !field_focused(win) && !menu_open(win.document) ? place : undefined;
+    }
+    function start_print({ window: win, event, keys }) {
+      const place = print_place(win, event);
+      if (!place || typeof keys !== "string" || !core.chrome_hint_keys(win).some((binding) => binding.join(" ") === keys)) return false;
+      begin_start(win, { frame_win: place.frame_win });
+      return starting?.win === win;
+    }
+    function start_print_page({ window: win, event, keys, count }) {
+      const place = print_place(win, event);
+      if (!place || typeof keys !== "string" || !Number.isInteger(count) || !sidebar_page_keys(win).some((path) => path.join(" ") === keys)) return false;
+      begin_start(win, { frame_win: place.frame_win, page: { print: true, doc: place.doc, keys, count } });
+      return starting?.win === win;
+    }
+
     function on_start_key(event) {
       if (!event.isTrusted || event.isComposing || MODIFIER_KEYS.has(event.key)) return;
       if (!core.may_act(starting.win)) return end_start();
@@ -985,8 +1032,8 @@
       const bindings = core.chrome_hint_keys(win);
       // The menu test reads every menu of the window, so it goes last: most keys are typed in a page, which `chrome_place` turns away cheaply.
       const place = (holder === undefined || holder === PREFIX_OWNER) && bindings.length > 0 ? chrome_place(win) : undefined;
-      // The sidebar's listener owns the binding in its panels and the strip, see `start_sidebar`.
-      const free = place && !place.sidebar && !place.strip && !field_focused(win) && !menu_open(win.document);
+      // The sidebar's listener owns the binding in its panels and the strip, see `start_sidebar`, and the print dialog's listener in its settings, see `start_print`.
+      const free = place && !place.sidebar && !place.strip && !place.print && !field_focused(win) && !menu_open(win.document);
       const step = free ? match_binding(bindings, record.held, event) : { take: false, held: [] };
       record.held = step.held;
       if (step.held.length > 0) core.hold_keys(win, PREFIX_OWNER);
@@ -1194,7 +1241,7 @@
       }
       if (place.sidebar) return open_session(tag, win, sidebar_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
       if (place.strip) return open_session(tag, win, window_targets(win), colors, { early_keys: asked.early_keys, keyed: true });
-      return open_session(tag, win, control_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
+      return open_session(tag, win, place.print ? print_targets(win, place.doc) : control_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
     }
 
     // A start the user's hint key asked for on a page of Firefox's own. As with collect_here, the token is spent whatever the answer, and it opens only on the page it was typed on, still shown in its tab.
@@ -1215,6 +1262,7 @@
       if (!asked || asked.token !== start || asked.collecting) return { ok: false, error: "The hint key is stale" };
       const options = { filter: PAGE_FILTERS.includes(filter) ? filter : undefined, rapid: rapid === 1 && RAPID_ACTIONS.includes(action) };
       if (asked.page?.sidebar) return sidebar_page_collect(asked, tag, action, colors, options);
+      if (asked.page?.print) return print_page_collect(asked, tag, action, colors, options);
       // A click on an image lands on the control around it, with no grant check on that control, so images never go with `follow`. Each other filter goes only with the action its list names.
       if (!allowed_pair(action, options.filter)) {
         end_start();
@@ -1250,6 +1298,18 @@
       const found = action === "follow" ? all : all.filter((target) => row_address(target) !== undefined);
       core.keep_picked_links(tag, []);
       return open_session(tag, win, found, colors, { page: { sidebar: true, doc, action, ...options }, early_keys: asked.early_keys, keyed: true });
+    }
+
+    // The same start in the print dialog: only `follow` with no filter, so F, a yank or a hover do nothing there. The session is the one `gB` opens, keyed, with its grant waits: Print waits for the user's Enter.
+    function print_page_collect(asked, tag, action, colors, options) {
+      end_start();
+      if (action !== "follow" || options.filter !== undefined) return { ok: false, error: "This hint does not run in the print dialog" };
+      const refused = asked_problem(asked);
+      if (refused) return { ok: false, error: refused };
+      const { win } = asked;
+      const place = chrome_place(win);
+      if (!place?.print || place.doc !== asked.page.doc) return { ok: false, error: "The print dialog changed" };
+      return open_session(tag, win, print_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
     }
 
     // The same start on a page in a content process. The start keeps the window's keys while the page answers, so a key typed meanwhile reaches neither the page nor another feature. Its token is spent at once.
@@ -1855,7 +1915,7 @@
       const tabs = tabs_of(win);
       if (kind === "tab" && tabs) tabs.selectedTab = element;
       else if (kind === "row") row_main(element)?.click();
-      else if (kind === "field") element.focus();
+      else if (kind === "field" || kind === "preview") element.focus();
       else if (kind === "menu") element.open = true;
       else if (kind === "download") choose_download(win, element);
       // The radio's <command> reads the group's choice, so the radio is chosen first. Page Info's permission rows work this way.
@@ -2163,7 +2223,7 @@
     core.register_kind("chrome_hints.pick", pick);
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
-    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding });
+    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
     core.set_hello_flag("hint_links", true);

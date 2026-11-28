@@ -192,8 +192,10 @@ function define(core) {
     return text;
   }
 
-  function new_walk(win, browser, text, notice) {
+  // `more_hint_keys` are key paths that become hint leaves beside the tree's own `hint_keys`.
+  function new_walk(win, browser, text, notice, more_hint_keys) {
     const parsed = JSON.parse(text);
+    if (Array.isArray(more_hint_keys)) parsed.hint_keys = [...(Array.isArray(parsed.hint_keys) ? parsed.hint_keys : []), ...more_hint_keys.filter((path) => typeof path === "string" && path !== "")];
     const tree = notice === undefined ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
     const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
     const find_keys = new Set(Array.isArray(tree.find_keys) ? tree.find_keys : []);
@@ -216,7 +218,8 @@ function define(core) {
   const CAPTURE_KEYS = { "mark.add": MARK_ADD_KEY, "mark.jump": MARK_JUMP_KEY };
 
   // `typed` is the key that matched. A capture leaf takes it as its arg, and a key that fits no mark is spent: it reaches neither the command nor the page.
-  function run_native(leaf, result, context, typed) {
+  // `run` is the core's `run_command`, or the one a walk's caller gave, which runs the command on its own target.
+  function run_native(leaf, result, context, typed, run = core.run_command) {
     const { native, count_rule, capture } = leaf;
     if (capture !== undefined && !(Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed))) return true;
     const args = capture === undefined ? leaf.args : { ...leaf.args, [capture]: typed };
@@ -224,7 +227,7 @@ function define(core) {
     const counted = count !== undefined && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
     const times = count !== undefined && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1;
     for (let time = 0; time < times; time++) {
-      if (!core.run_command(native, counted, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat })) return false;
+      if (!run(native, counted, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat })) return false;
     }
     return true;
   }
@@ -392,6 +395,7 @@ function define(core) {
   function run_leaf(result, path, walk, context, token, on_reply) {
     const leaf = result.leaf.scope;
     if (leaf === "forward") {
+      if (result.register_keys_ === undefined && walk.caller?.forward?.(path.join(" "), result.count ?? 0) === true) return true;
       // Find is refused in private tabs, so Firefox keeps the key and its quick find works there.
       if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
       // Without the tree's flag the extension takes no register, so the keys do nothing as before.
@@ -401,24 +405,36 @@ function define(core) {
     // A hint key with a register does nothing, as before: a hint yank takes no register on a locked page.
     if (result.register_keys_ !== undefined && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
     if (leaf === NOTICE_LEAF) return notice_once(path, context.browser);
+    if (leaf === PAGE_HINT_LEAF && walk.caller?.hint_start) {
+      walk.caller.hint_start(path.join(" "), result.count ?? 0, context.event);
+      return true;
+    }
     if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
-    return run_native(leaf, result, context, token);
+    return run_native(leaf, result, context, token, walk.caller?.run_native);
   }
 
   // One key sequence of the selected tab's tree, fed from a place that holds the window's keys itself: the sidebar's one-shot prefix and its E group. The core's `key_walk` hands it out.
   // It is the page's walk, so counts, registers, Space holds and the which-key prefix panels work as on a locked page. Hint keys are no leaves here unless `hint_leaves` asks: they bind nothing, and the caller says why.
   // With `hint_leaves` they act as on the page, for the locked page's own one-shot.
   // `on_line_taken` runs when the extension takes the text of the walk's line hold for a line it opens in the page (`held_keys.take`).
+  // A caller that runs the walk outside the tab's page (the print dialog) can take over three of its leaves. `run_native(id, args, context)` runs a native leaf in place of the core's `run_command`.
+  // `forward(keys, count)` sees a forward leaf before it goes to the extension, and returns true when it ran the leaf itself. `hint_start(keys, count, event)` makes the hint keys leaves that call it, with `hint_paths` as more such key paths, and the key stays claimed.
   // `return_focus_to` is the element that had the focus as the sequence began. After the leaf the focus goes back to it (`return_focus`): a native leaf at once, a forwarded one when the extension answers.
   // A leaf on the state's `focus_keys` or one that opens the line leaves the focus where it went, and so does an answer that comes once the sequence was cancelled or a newer one started.
   // feed(event) gives { kind }: "pending" for a key that goes on, "ran" (with `keys`, `forward` for a leaf the extension runs, and `held` while a hold keeps the group open), "line" after a key that opens the command line,
   // "held" for a key typed while the line opens, which goes to the line's text, "none" (with `keys`, the binding's tokens typed) for a key that binds nothing, and "ended" once the walk is over without a leaf: a Space that ended a hold, or a reset, a tab switch or a load since.
-  function once_walk({ window: win, browser, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to } = {}) {
+  function once_walk({ window: win, browser, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths } = {}) {
     const text = tree === undefined ? "" : tree_text(tree);
     if (text === "") return undefined;
     reset_walk(win);
-    const walk = new_walk(win, browser, text, hint_leaves === true ? hint_notice_of(browser, win) : undefined);
+    const caller_hints = typeof hint_start === "function";
+    const walk = new_walk(win, browser, text, caller_hints ? PAGE_HINTS : hint_leaves === true ? hint_notice_of(browser, win) : undefined, caller_hints ? hint_paths : undefined);
     walk.once = true;
+    walk.caller = {
+      ...(typeof native_runner === "function" && { run_native: native_runner }),
+      ...(typeof forward_hook === "function" && { forward: forward_hook }),
+      ...(caller_hints && { hint_start }),
+    };
     // The binding's own tokens, for the refusal: a count or register prefix leaves no tokens in the matcher's group.
     const binding_tokens = [];
     let line_hold;
