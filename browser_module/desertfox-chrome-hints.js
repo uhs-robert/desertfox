@@ -1,5 +1,5 @@
 // DesertFox browser module, hints over Firefox's own UI: the nav bar, the tab strip, the bookmarks toolbar, the sidebar buttons, the menu bar, the rows of an open app menu,
-// a permission prompt (doorhanger) and the downloads panel, and the controls of a tab's prompt, a settings sub-dialog, the Library and Page Info.
+// a permission prompt (doorhanger) and the downloads panel, the controls of a tab's prompt, a settings sub-dialog, the Library and Page Info, and the rows of the history, synced tabs and open tabs sidebar panels.
 // The module collects the targets and sends only ids and boxes. The extension makes the labels, narrows them as the user types and names the target to pick. The module draws what it is told and runs one fixed action per target kind.
 // Requests: chrome_hints.collect starts a session, chrome_hints.collect_here starts one where the user typed the binding, chrome_hints.draw shows labels, chrome_hints.pick runs a target, chrome_hints.clear ends it.
 // Pushes and calls back: chrome_hints.targets, chrome_hints.texts, chrome_hints.key, chrome_hints.end and chrome_hints.want.
@@ -250,9 +250,10 @@
       return text === "" ? undefined : text;
     }
 
-    // The fixed action of each target: a tab is selected, a menu, a drop-down or a bookmarks folder opens, a download row is chosen as a click on it would, a radio is chosen, a text field of a page takes the focus, a button runs its command or is clicked.
+    // The fixed action of each target: a tab is selected, a sidebar row clicks its own link (never its delete or close button), a menu, a drop-down or a bookmarks folder opens, a download row is chosen as a click on it would, a radio is chosen, a text field of a page takes the focus, a button runs its command or is clicked.
     function kind_of(element) {
       if (element.localName === "tab") return "tab";
+      if (element.localName === "sidebar-tab-row") return "row";
       if (core.is_field(element)) return "field";
       if (element.localName === "richlistitem" && element.parentNode?.id === "downloadsListBox") return "download";
       if (element.localName === "radio") return "radio";
@@ -432,9 +433,15 @@
     // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
     const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
     const RAPID_ACTIONS = ["tab", "background", "yank"];
+    const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     // What each filter of a page session may go with. The request names a filter only, and this module holds the selectors and tests below. Every other pair is refused whole, so a compromised extension cannot click a control with a filter meant for focus.
     const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
     const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable"];
+    // The actions of `hx`. A double click and a download never run at once, whatever the target (see `pick`). A double click leaves links out, as on the web.
+    const HOVER_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
+    const DOUBLE_CLICK_FILTERS = ["buttons", "every", "prose", "inputs"];
+    const DOWNLOAD_FILTERS = ["links", "images"];
+    const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
     const PAGE_BUTTONS = "button, [role=button], moz-button, moz-box-button, input[type=button], input[type=submit], input[type=reset], input[type=image]";
     const PAGE_HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
     const NO_OWN_TEXT = new Set(["script", "style", "noscript", "template", "textarea", "option", "title", "meta", "link", "head", "svg", "math", "text", "tspan", "desc", "defs", "datalist", "optgroup", "select"]);
@@ -496,6 +503,32 @@
       return visible_targets(win, elements.filter((element) => !row?.never?.(element)));
     }
 
+    // Firefox's own sidebar panels whose rows get labels, by exact address, so an add-on's sidebar (webext-panels.xhtml) and the XUL trees never do.
+    // Their rows are `sidebar-tab-row`, with the page's own button for the row's main link in the row's shadow root.
+    const SIDEBAR_HINT_PAGES = new Set(["chrome://browser/content/sidebar/sidebar-history.html", "chrome://browser/content/sidebar/sidebar-syncedtabs.html", "chrome://browser/content/sidebar/sidebar-opentabs.html"]);
+    const SIDEBAR_ROWS = "sidebar-tab-row, summary";
+    const SIDEBAR_ROW_MAIN = "a#fxview-tab-row-main";
+
+    // The open sidebar panel's document, when this file labels it.
+    function sidebar_panel_document(win) {
+      const doc = win.SidebarController?.browser?.contentDocument;
+      return doc?.nodePrincipal?.isSystemPrincipal === true && SIDEBAR_HINT_PAGES.has(String(doc.documentURI ?? "").replace(/[?#].*$/, "")) ? doc : undefined;
+    }
+
+    // A row's link is its pick. The row's delete and close buttons are never taken, so no pick removes anything. A group header folds, which changes nothing stored.
+    const row_main = (row) => shadow_of(row)?.querySelector(SIDEBAR_ROW_MAIN) ?? null;
+
+    // The rows of the panel that show at their place in the panel. Rows outside its view are rendered too, and a header folds.
+    function sidebar_targets(win, doc) {
+      const view = doc.defaultView;
+      const area = { left: 0, top: 0, width: view.innerWidth, height: view.innerHeight };
+      const rows = deep_all(doc, SIDEBAR_ROWS).filter((element) => within(box_of(element), area) && (element.localName !== "sidebar-tab-row" || row_main(element) !== null));
+      return visible_targets(win, rows).map((target) => ({ ...target, silent: true }));
+    }
+
+    // The vertical tab strip, with the focus in it: gB there labels the window's own controls, its tabs among them.
+    const in_vertical_strip = (win, element) => win.gBrowser?.tabContainer?.verticalMode === true && element.closest?.("#tabbrowser-tabs") != null;
+
     const window_type = (win) => win.document?.documentElement?.getAttribute("windowtype") || (win.document?.documentURI === FILE_HANDLER_URL ? FILE_HANDLER : "");
     // Whether `node` sits under `root`, through the shadow roots between them: a doorhanger's focused button is inside its moz-button.
     function holds(root, node) {
@@ -512,6 +545,8 @@
       const focused = core.focused_element(win);
       const doc = focused?.ownerDocument;
       if (!doc) return undefined;
+      if (doc !== win.document && doc === sidebar_panel_document(win)) return { doc, frame_win: doc.defaultView, sidebar: true };
+      if (doc === win.document && in_vertical_strip(win, focused)) return { strip: true };
       if (doc !== win.document && doc.defaultView?.browsingContext?.embedderElement?.classList?.contains("dialogFrame")) return labelled_dialog(doc) ? { doc, frame_win: doc.defaultView } : undefined;
       // A panel view that slid in, such as the blocked-download view, can leave no element focused. The keys then go to the window's own document, under the open panel.
       const nothing_focused = focused === win.document.documentElement || focused === win.document.body;
@@ -744,7 +779,7 @@
       if (held.length > 0 && token === ESCAPE) return { take: true, held: [] };
       const step = (keys) => {
         const going = bindings.filter((binding) => keys.length <= binding.length && keys.every((key, index) => binding[index] === key));
-        if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true };
+        if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true, keys };
         return going.length > 0 ? { take: true, held: keys } : undefined;
       };
       return step([...held, token]) ?? (held.length > 0 ? step([token]) : undefined) ?? { take: false, held: [] };
@@ -790,6 +825,17 @@
       return starting?.win === win;
     }
 
+    // The sidebar's start for a `hint.browser` binding it matched itself with `match_binding`. In the sidebar panels and the vertical strip the sidebar's listener alone owns the binding: `on_free_key` leaves those places alone, so no listener order splits a binding or takes the `g` of the sidebar's `gg`.
+    // Only the places `chrome_place` labels, so a panel or a strip the user left has no start, and only a binding the state lists.
+    function start_sidebar({ window: win, event, keys }) {
+      if (event?.isTrusted !== true || typeof keys !== "string" || !core.may_act(win)) return false;
+      if (!core.chrome_hint_keys(win).some((binding) => binding.join(" ") === keys)) return false;
+      const place = chrome_place(win);
+      if (!(place?.sidebar || place?.strip) || field_focused(win)) return false;
+      begin_start(win, { frame_win: place.frame_win });
+      return starting?.win === win;
+    }
+
     function on_start_key(event) {
       if (!event.isTrusted || event.isComposing || MODIFIER_KEYS.has(event.key)) return;
       if (!core.may_act(starting.win)) return end_start();
@@ -805,7 +851,8 @@
       const bindings = core.chrome_hint_keys(win);
       // The menu test reads every menu of the window, so it goes last: most keys are typed in a page, which `chrome_place` turns away cheaply.
       const place = (holder === undefined || holder === PREFIX_OWNER) && bindings.length > 0 ? chrome_place(win) : undefined;
-      const free = place && !field_focused(win) && !menu_open(win.document);
+      // The sidebar's listener owns the binding in its panels and the strip, see `start_sidebar`.
+      const free = place && !place.sidebar && !place.strip && !field_focused(win) && !menu_open(win.document);
       const step = free ? match_binding(bindings, record.held, event) : { take: false, held: [] };
       record.held = step.held;
       if (step.held.length > 0) core.hold_keys(win, PREFIX_OWNER);
@@ -876,7 +923,7 @@
       for (const target of found) {
         const kind = target.element ? kind_of(target.element) : "remote";
         // A target in a content process brings the text its frame script read, which is foreign input here too.
-        const text = session.picker_keys ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
+        const text = session.picker_keys && !target.silent ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
         session.targets.set(next_target_id++, { ...target, kind, text });
       }
       const window_layer = make_layer(doc, theme, true, page ? PAGE_HOST_CLASS : HOST_CLASS);
@@ -1008,6 +1055,8 @@
         const { found, places } = panel_place(place.opened);
         return open_session(tag, win, found, colors, { ...places, early_keys: asked.early_keys, keyed: true });
       }
+      if (place.sidebar) return open_session(tag, win, sidebar_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
+      if (place.strip) return open_session(tag, win, window_targets(win), colors, { early_keys: asked.early_keys, keyed: true });
       return open_session(tag, win, control_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
     }
 
@@ -1017,7 +1066,10 @@
     function allowed_pair(action, filter) {
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
-      return filter === undefined || filter === "links" || filter === "images";
+      if (action === "hover") return HOVER_FILTERS.includes(filter);
+      if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
+      if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
+      return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     function page_collect({ session: tag, start, action, colors, filter, rapid }) {
       const asked = starting;
@@ -1389,10 +1441,11 @@
     const time_of = (event, win) => ((event.originalTarget?.ownerDocument ?? event.originalTarget)?.defaultView ?? win).performance.timeOrigin + event.timeStamp;
 
     // Marks the control with a frame and a note, and holds the window's keys until Enter, another key or any end. False, with no mark, while another feature holds the window.
-    function begin_confirm(win, target, look) {
+    // `then` is what the user's Enter runs: for a target here it takes no argument, and for a target in a content process it takes the frame script's reply to the confirmed pick. Without it Enter runs the click of `run_target`.
+    function begin_confirm(win, target, look, then) {
       end_confirm();
       const shown_at = time_now(win);
-      confirming = { win, target, page: look.page, identity: target.element ? identity_of(win, target.element) : undefined, shown_at, counts_at: shown_at + security_delay_ms(), undo: [] };
+      confirming = { win, target, page: look.page, then, identity: target.element ? identity_of(win, target.element) : undefined, shown_at, counts_at: shown_at + security_delay_ms(), undo: [] };
       if (!core.hold_keys(win, KEY_OWNER)) {
         end_confirm();
         return false;
@@ -1487,9 +1540,12 @@
       const remote = state === READY && !asked.target.element ? take_remote(asked.page) : undefined;
       end_confirm();
       if (remote) {
-        void remote.pick(asked.target.remote_id, true).then((picked) => picked.ok || core.log_once(`a confirmed pick in a page did not run: ${picked.error}`));
+        void remote.pick(asked.target.remote_id, true).then((picked) => (picked.ok ? asked.then?.(picked) : core.log_once(`a confirmed pick in a page did not run: ${picked.error}`)));
         remote.clear();
-      } else if (state === READY && asked.target.element) run_target(asked.win, asked.target);
+      } else if (state === READY && asked.target.element) {
+        if (asked.then) asked.then();
+        else run_target(asked.win, asked.target);
+      }
     }
 
     // ---- Pick.
@@ -1534,6 +1590,18 @@
         focus_target(element);
         return { ok: true };
       }
+      // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
+      if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
+      // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
+      if (ALWAYS_ENTER_ACTIONS.includes(page?.action)) {
+        const marked_address = page.action === "download" ? target_address(element, page.filter) : undefined;
+        if (page.action === "download" && marked_address === undefined) return { ok: false, error: "The link has no web address" };
+        if (!keyed) return { ok: false, error: "Type the hint key to pick this" };
+        // The address is the one marked, so a page that swaps it before the Enter saves nothing.
+        const then = page.action === "download" ? () => (target_address(element, page.filter) === marked_address ? save_link(win, marked_address) : core.log_once("a download was left alone: the link changed")) : () => pointer_events(element, DOUBLE_CLICK_STEPS);
+        if (!begin_confirm(win, target, look, then)) return { ok: false, error: "Another feature holds the window's keys" };
+        return { ok: true };
+      }
       if (page && page.action !== "follow") return run_link(win, target_address(element, page.filter), page.action, keep);
       if (grants(win, element) || (WRAPPER_FILTERS.includes(page?.filter) && (in_grant(win, element) || holds_grant(win, element)))) {
         // A control can come to grant after the collect, as when a prompt's Remember is ticked.
@@ -1570,15 +1638,18 @@
     // A pick of a target in a content process: the route's frame script checks and runs it, and a link action brings back the link's address. A grant only marks it here.
     async function content_pick(win, target, look, page, remote, keep) {
       if (!remote) return { ok: false, error: "The hints have ended" };
-      if (target.grants && page.action === "follow") {
-        if (begin_confirm(win, target, { ...look, page: { ...page, remote } })) return { ok: true };
+      const always_enter = ALWAYS_ENTER_ACTIONS.includes(page.action);
+      if ((target.grants && page.action === "follow") || always_enter) {
+        // The frame script holds the same rule, so a pick sent without the Enter fails there too. After the Enter a download brings back the address, which is saved here.
+        const then = always_enter && page.action === "download" ? (picked) => (tabs_of(win)?.selectedBrowser === page.browser ? save_link(win, picked.href) : core.log_once("a download was left alone: the page changed")) : undefined;
+        if (begin_confirm(win, target, { ...look, page: { ...page, remote } }, then)) return { ok: true };
         remote.clear();
         return { ok: false, error: "Another feature holds the window's keys" };
       }
       const reply = remote.pick(target.remote_id, false);
       if (page.rapid !== true) remote.clear();
       const picked = await reply;
-      if (!picked.ok || page.action === "follow" || page.action === "focus") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
+      if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
       return run_link(win, picked.href, page.action, keep);
     }
@@ -1610,6 +1681,7 @@
     function run_target(win, { element, kind }) {
       const tabs = tabs_of(win);
       if (kind === "tab" && tabs) tabs.selectedTab = element;
+      else if (kind === "row") row_main(element)?.click();
       else if (kind === "field") element.focus();
       else if (kind === "menu") element.open = true;
       else if (kind === "download") choose_download(win, element);
@@ -1633,6 +1705,37 @@
       else list.ensureElementIsVisible?.(row);
     }
 
+    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. On a parent-process about: page they are trusted, since the window has the system principal. A CSS :hover rule does not set either way. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
+    const ENTER_STEPS = [["pointerover", 0], ["mouseover", 0], ["pointerenter", 0], ["mouseenter", 0]];
+    const HOVER_STEPS = [...ENTER_STEPS, ["pointermove", 0], ["mousemove", 0]];
+    const DOUBLE_CLICK_STEPS = [...ENTER_STEPS, ...[1, 2].flatMap((count) => [["pointerdown", 0], ["mousedown", count], ["pointerup", 0], ["mouseup", count], ["click", count]]), ["dblclick", 2]];
+    function send_pointer_events(element, view, at, steps) {
+      for (const [type, detail] of steps) {
+        const pointer = type[0] === "p";
+        const stays_inside = /(enter|leave)$/.test(type);
+        const init = { bubbles: !stays_inside, cancelable: true, composed: !stays_inside, button: 0, buttons: type.endsWith("down") ? 1 : 0, clientX: at.x, clientY: at.y, pointerType: "mouse", isPrimary: true, ...(!pointer && { detail }) };
+        element.dispatchEvent(new (pointer || type === "click" ? view.PointerEvent : view.MouseEvent)(type, init));
+      }
+    }
+    function pointer_events(element, steps) {
+      const box = box_of(element);
+      const view = element.ownerDocument.defaultView;
+      if (!view || !shows_at_its_box(element.ownerDocument, element, box)) return false;
+      send_pointer_events(element, view, { x: box.left + box.width / 2, y: box.top + box.height / 2 }, steps);
+      return true;
+    }
+
+    // Saves a web address into the user's own download folder, as Save Link As does, with no file picker: `saveURL` with its skip-prompt flag takes the folder of the user's settings. A user who set Firefox to ask where to save still gets Firefox's own picker. The address is checked again here, whoever read it.
+    function save_link(win, address) {
+      if (typeof address !== "string" || !/^https?:\/\/[^\s\p{Cc}\p{Cf}]+$/iu.test(address)) return { ok: false, error: "The link has no web address" };
+      const save = win.saveURL ?? win.wrappedJSObject?.saveURL;
+      if (typeof save !== "function") return { ok: false, error: "This window cannot save a link" };
+      const is_private = PrivateBrowsingUtils.isWindowPrivate(win);
+      const principal = Services.scriptSecurityManager.createNullPrincipal({ userContextId: tabs_of(win)?.selectedTab?.userContextId ?? 0, privateBrowsingId: is_private ? 1 : 0 });
+      save.call(win, address, null, null, null, true, true, null, null, null, is_private, principal);
+      return { ok: true };
+    }
+
     // A new tab loads the address as a link the user opened would, with no principal of the page or of chrome behind it.
     // A copy with `keep` leaves the address to the extension, which copies it as a page's links are copied, into the clipboard and the register. Without `keep` the extension is an older one, and the module copies.
     function run_link(win, address, action, keep) {
@@ -1645,6 +1748,7 @@
         Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(address);
         return { ok: true };
       }
+      if (!LINK_ACTIONS.includes(action)) return { ok: false, error: "This hint does not run on this page" };
       const tabs = tabs_of(win);
       const user_context_id = tabs.selectedTab?.userContextId ?? 0;
       if (action === "window") {
@@ -1773,11 +1877,12 @@
     core.register_kind("chrome_hints.pick", pick);
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
-    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page });
+    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, match_binding });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
     core.set_hello_flag("hint_links", true);
     core.set_hello_flag("hint_filters", true);
+    core.set_hello_flag("hint_states", true);
     core.set_hello_flag("rapid_toggle", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });

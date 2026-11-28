@@ -983,6 +983,103 @@ test("a held chord's auto-repeat neither ends the hold nor starts a new one", ()
   assert.equal(held(), undefined, "an auto-repeat started a hold");
 });
 
+// ---- The hint start: the sidebar matches the `hint.browser` binding and calls the start chrome hints lend.
+
+const HINT_KEYS = [["g", "B"]];
+const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
+
+// Lends what chrome hints lend, with a start that records its calls and answers `answer`. The matcher stands in for chrome hints' own, with its shape: the keys held, `done` and `keys` for a whole binding.
+function with_lent_start(run: ReturnType<typeof setup>, answer = true) {
+  const calls: Record<string, unknown>[] = [];
+  const match_binding = (bindings: string[][], held: string[], event: { key: string }) => {
+    const step = (keys: string[]) => {
+      const going = bindings.filter((binding) => keys.length <= binding.length && keys.every((key, index) => binding[index] === key));
+      if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true, keys };
+      return going.length > 0 ? { take: true, held: keys } : undefined;
+    };
+    return step([...held, event.key]) ?? (held.length > 0 ? step([event.key]) : undefined) ?? { take: false, held: [] };
+  };
+  (run.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints({ handles: () => false, start: () => false, match_binding, start_sidebar: (args: Record<string, unknown>) => (calls.push(args), answer) });
+  return calls;
+}
+
+test("gB in a panel list starts the lent hints with the whole binding, though the sidebar took the g for gg", () => {
+  const run = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const calls = with_lent_start(run);
+  run.focus(panel_row(run.panel_doc));
+  assert.ok(run.press("g").prevented, "the g of gg was not taken");
+  assert.equal(calls.length, 0);
+  const second = run.press("B");
+  assert.ok(second.prevented);
+  assert.equal(calls.length, 1);
+  assert.deepEqual([calls[0]!.keys, calls[0]!.window], ["g B", run.win]);
+  assert.equal((calls[0]!.event as { isTrusted: boolean }).isTrusted, true);
+  run.run_timers();
+  assert.deepEqual(run.typed, [], "the binding moved the list");
+  run.press("g");
+  assert.ok(run.press("g").prevented);
+  run.run_timers();
+  assert.deepEqual(run.typed, ["Home"], "gg stopped working after a gB");
+  assert.equal(calls.length, 1);
+});
+
+test("gB in the vertical strip starts the lent hints", () => {
+  const run = setup({ vertical: true, written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const calls = with_lent_start(run);
+  run.focus(run.strip_tabs[0]!);
+  assert.ok(run.press("g").prevented);
+  assert.ok(run.press("B").prevented);
+  assert.equal(calls.length, 1);
+});
+
+test("a binding that is not whole, one typed in the search box, a refused start or no lent start leave the keys as they were", () => {
+  const half = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const half_calls = with_lent_start(half);
+  half.focus(panel_row(half.panel_doc));
+  half.press("g");
+  half.press("j");
+  half.press("B");
+  assert.deepEqual(half_calls, [], "g j B counted as gB");
+  half.run_timers();
+  assert.deepEqual(half.typed, ["ArrowDown"]);
+
+  const field = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const field_calls = with_lent_start(field);
+  field.focus(make_node(field.panel_doc, "input", { type: "search" }));
+  field.press("g");
+  assert.equal(field.press("B").prevented, false);
+  assert.deepEqual(field_calls, []);
+
+  const refused = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const refused_calls = with_lent_start(refused, false);
+  refused.focus(panel_row(refused.panel_doc));
+  refused.press("g");
+  assert.equal(refused.press("B").prevented, false, "a refused start still took the key");
+  assert.equal(refused_calls.length, 1);
+
+  const none = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  none.focus(panel_row(none.panel_doc));
+  none.press("g");
+  assert.equal(none.press("B").prevented, false);
+
+  const unbound = setup();
+  const unbound_calls = with_lent_start(unbound);
+  unbound.focus(panel_row(unbound.panel_doc));
+  unbound.press("g");
+  unbound.press("B");
+  assert.deepEqual(unbound_calls, []);
+});
+
+test("the keys work in the synced tabs panel, old and new", () => {
+  for (const panel_url of [SYNCED_URL, "chrome://browser/content/syncedtabs/sidebar.html"]) {
+    const { panel_doc, focus, press, typed, run_timers } = setup({ panel_url });
+    focus(panel_row(panel_doc));
+    assert.ok(press("j").prevented, panel_url);
+    run_timers();
+    assert.deepEqual(typed, ["ArrowDown"]);
+  }
+});
+
 test("the which-key root list shows at once after <A-o> and closes on the first key, and a prefix shows as the walk's pending keys", () => {
   const { firefox, win, panel_doc, focus, press } = once_setup({ written: chord_state() });
   const core = firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): void; module_pending(win: unknown): unknown };
