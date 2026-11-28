@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, has_hello_feature, MAX_KEY_ROWS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, has_hello_feature, MAX_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 
@@ -137,7 +137,8 @@ function world({ saved = undefined as string | undefined, caret = undefined as b
     return event.prevented && event.stopped;
   };
   const calls = () => shown.selection.calls.splice(0);
-  return { firefox, window, key_window, a, b, core, shown, run, reported, type, calls };
+  const notices = () => ((firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: unknown }[]).filter((message) => message.kind === "notice.show").map((message) => JSON.parse(JSON.stringify(message.args)) as unknown);
+  return { firefox, window, key_window, a, b, core, shown, run, reported, type, calls, notices };
 }
 
 // An Escape typed in the page, as Firefox hands it to the window: its target sits in the page's document.
@@ -753,6 +754,20 @@ test("y in visual and line visual mode copies the selection's plain text and goe
   }
 });
 
+test("a copy sends one notice with the tab and the count and no text, and a second y within the gap sends none", () => {
+  const w = world();
+  with_clipboard(w);
+  w.run("mode.visual");
+  w.shown.selection.text = "some words";
+  assert.equal(w.type("y"), true);
+  const tab_id = (w.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { kind?: string; args?: { tab_id: number } }[]).find((message) => message.kind === "visual.report")!.args!.tab_id;
+  assert.deepEqual(w.notices(), [{ tab_id, notice: "copied_chars", n: 10 }]);
+  w.run("mode.visual");
+  w.shown.selection.text = "more words";
+  assert.equal(w.type("y"), true);
+  assert.equal(w.notices().length, 1, "a held y cannot flood the bar");
+});
+
 test("a copy in a private tab goes on the clipboard as private data, never through the clipboard helper", () => {
   const w = world();
   const copied = with_clipboard(w);
@@ -785,6 +800,7 @@ test("a copy that throws keeps visual mode and the selection, so y can be tried 
   assert.deepEqual(w.calls(), [], "the selection is not collapsed");
   assert.equal(w.reported().at(-1), "visual");
   assert.deepEqual(moves_of(w, ["l"]), ["extend forward character"], "still in visual mode");
+  assert.deepEqual(w.notices(), [], "a failed copy says nothing");
 });
 
 test("y copies nothing in caret mode, with an empty selection, or over the cap, and the empty and oversize cases keep the mode", () => {
@@ -805,6 +821,7 @@ test("y copies nothing in caret mode, with an empty selection, or over the cap, 
   assert.deepEqual([copied, empty_copied, big_copied], [[], [], []]);
   assert.equal(empty.reported().at(-1), "visual");
   assert.equal(big.reported().at(-1), "visual");
+  assert.deepEqual([caret.notices(), empty.notices(), big.notices()], [[], [], []]);
 });
 
 test("a page cannot make the copy: an untrusted y, a y outside a mode, with a modifier, in a field or from another document copies nothing", () => {
@@ -842,6 +859,7 @@ test("the module's copy of the ops, the modes and the row cap matches the protoc
   assert.deepEqual(list("CARET_KEY_OPS"), CARET_KEY_OPS);
   assert.deepEqual(list("CARET_KEY_MODES"), CARET_KEY_MODES);
   assert.equal(Number(/const MAX_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_KEY_ROWS);
+  assert.equal(Number(/const NOTICE_MIN_GAP_MS = (\d+);/.exec(source)![1]), NOTICE_MIN_GAP_MS, "the module sends no faster than the extension shows");
 });
 
 test("a pushed table replaces the fixed one: a remapped key moves, the unbound j is cancelled, and its prefix comes from the table", () => {

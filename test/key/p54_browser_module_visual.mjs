@@ -17,7 +17,7 @@ const STATE_KEY = "desertfox_browser_module_state";
 export async function run_cases(context) {
   const { run_case, setup, poll_until, press_keys, on_teardown, run_line, expect, sleep, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value } = steps;
+  const { chrome, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value, bar_message } = steps;
 
   const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`);
   const mode_is = (label) => async () => (await bar_mode()) === label;
@@ -209,7 +209,7 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("y in visual mode on about:config copies the selection to the clipboard and goes on in caret mode, and y in caret mode copies nothing", async () => {
+  await run_case("y in visual mode on about:config copies the selection to the clipboard, shows Copied N characters in the bar and goes on in caret mode, and y in caret mode copies nothing", async () => {
     await open_tab("about:config");
     await focus_page();
     await show_config_rows();
@@ -221,6 +221,8 @@ export async function run_cases(context) {
     const picked = await selection_settles("$ grows the selection to the line end", (now) => now.text.length > 1);
     await press_keys("y");
     await poll_until("the selection on the clipboard", async () => (await clipboard()) === picked.text, { timeout_ms: 3000 });
+    const notice = `Copied ${picked.text.length} characters`;
+    await poll_until(`"${notice}" in the bar`, async () => (await bar_message()) === notice, { timeout_ms: 3000 });
     await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 5000 });
     expect((await selection()).collapsed, "the selection collapsed to a caret");
     await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(SENTINEL)}); })()`);
@@ -341,6 +343,8 @@ export async function run_cases(context) {
       await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished"));
     })()`);
     await poll_until("the private window to be the newest", () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); return PrivateBrowsingUtils.isWindowPrivate(${W}); })()`), { timeout_ms: 10000 });
+    // A key typed before the new window holds the keyboard focus goes to the old one.
+    await poll_until("the private window to hold the focus", () => chrome(`(async () => Services.focus.activeWindow === ${W})()`), { timeout_ms: 10000 });
     await open_tab("about:config");
     await focus_page();
     await show_config_rows();
