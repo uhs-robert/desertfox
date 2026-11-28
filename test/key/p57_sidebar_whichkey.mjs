@@ -88,6 +88,12 @@ export async function run_cases(context) {
     // z is no key of the sidebar table, and a held g with it runs nothing.
     await press_keys("z");
     await gone("a key off the table");
+    await shows("g", "the g panel before the focus moves to the page", sidebar_g);
+    // The sidebar stays open: only the focus goes, as a click into the page moves it.
+    await chrome(`(async () => { ${W}.gBrowser.selectedBrowser.focus(); })()`);
+    await gone("the focus moving to the page");
+    await hide_sidebar();
+    await show_history();
     await shows("g", "the g panel before a tab switch", sidebar_g);
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[1]; })()`);
     await gone("a tab switch");

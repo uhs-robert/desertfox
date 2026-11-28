@@ -120,7 +120,9 @@ test("a panel shows the page panel's rows for the same keys: the label, the grou
 });
 
 test("the default table stays small beside its cap", () => {
-  const bytes = new TextEncoder().encode(JSON.stringify(table_of())).length;
+  const with_modes = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, mode_rows_of())!;
+  assert.ok(with_modes.modes?.sidebar && with_modes.modes.range, "the sets are not measured");
+  const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
   assert.ok(bytes < 16 * 1024, `${bytes} bytes`);
   assert.ok(bytes < MAX_WHICH_KEY_BYTES / 3);
 });
@@ -370,4 +372,14 @@ test("the validator keeps the known panel sets, drops an unknown source and refu
   assert.equal(which_key_table_of({ ...table, modes: [] }), undefined);
   const many = Object.fromEntries(Array.from({ length: MAX_WHICH_KEY_MODE_PANELS + 1 }, (_, index) => [`<F${index + 1}>`, panel]));
   assert.equal(which_key_table_of({ ...table, modes: { range: many } }), undefined);
+});
+
+test("panel sets over their limit are left out, and the locked-page panels and the root list stay", () => {
+  const sidebar = Object.fromEntries(Array.from({ length: MAX_WHICH_KEY_MODE_PANELS + 1 }, (_, index) => [`<F${index + 1}>j`, { id: "sidebar.down", label: "Next row" }]));
+  const keymap = compiled({ ...empty_config(), keymap: { sidebar } as never });
+  const rows = mode_rows_of(keymap);
+  assert.ok(rows.sidebar_keys.length > MAX_WHICH_KEY_MODE_PANELS, "the keymap did not make enough prefixes");
+  const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, false, false, rows)!;
+  assert.equal(table.modes, undefined);
+  assert.ok(table.root && Object.keys(table.panels).length > 0);
 });

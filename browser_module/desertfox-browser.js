@@ -34,7 +34,7 @@
 //   module_pending(win)        Anywhere: the keys the taker holds half typed in that window's selected tab, as { keys, count?, held? }, else the keys of set_pending_keys, or undefined. The which-key feature reads it.
 //   watch_pending(fn)          Anywhere: fn(win) after each key the taker saw and each reset, with `win` undefined for a reset of every window, so a feature can follow module_pending. Returns the call that stops it.
 //   set_pending_keys(win, source, keys, { held? })  In the sandbox: the keys a feature that matches its own table holds half typed in `win`, so the which-key panel lists what can follow. `source` is one of PENDING_SOURCES below and picks the panel set, `keys` a token list, or undefined to clear that source's keys only.
-//                              module_pending gives them as { keys, source, held? } while the taker holds no keys there and the selected tab is the one they were set on. A key the taker sees in the window drops them. Returns false for a source or keys it refuses.
+//                              Setting keys resets the taker's walk in `win`, so the newer keys win. module_pending gives them as { keys, source, held? } while the taker holds no keys there and the selected tab is the one they were set on. A key the taker sees in the window drops them. Returns false for a source or keys it refuses.
 //                              A listener that throws is logged and the key goes on.
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
@@ -1366,6 +1366,8 @@
           outside_pending.delete(win);
         } else {
           if (!Array.isArray(keys) || keys.length === 0 || keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return false;
+          // The newer keys win: a walk left half typed on the page before the focus moved (by a click, which no key resets) would hide these.
+          key_taker?.reset(win);
           outside_pending.set(win, { source, keys: [...keys], held: options?.held === true, tab: win.gBrowser?.selectedTab });
         }
         after_pending(win);

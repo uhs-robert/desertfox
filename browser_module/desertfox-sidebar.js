@@ -547,8 +547,9 @@
       const told = record.told;
       if (told?.source === now?.source && told?.keys.join(" ") === now?.keys.join(" ")) return;
       record.told = now;
-      if (told && told.source !== now?.source) core.set_pending_keys(win, told.source, undefined);
+      // The core keeps one source a window, so new keys replace the old ones without a clear.
       if (now) core.set_pending_keys(win, now.source, now.keys);
+      else if (told) core.set_pending_keys(win, told.source, undefined);
     }
     // For a change with no event of the window: a reply that ended the range.
     const retell_pending = (win) => {

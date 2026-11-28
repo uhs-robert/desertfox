@@ -687,7 +687,7 @@ test("set_pending_keys refuses a source off the list and bad keys, and one sourc
   assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"], source: "sidebar" });
 });
 
-test("a page walk wins over a stale sidebar pending, a page key drops it, and the sidebar's clear leaves the walk", () => {
+test("a page key drops a stale sidebar pending, the sidebar's clear leaves the walk, and keys set later reset the walk", () => {
   const { core, window, shown, type } = started();
   const win = window_of(window);
   core.set_pending_keys(win, "sidebar", ["g"]);
@@ -701,16 +701,32 @@ test("a page walk wins over a stale sidebar pending, a page key drops it, and th
   assert.deepEqual(shown()?.rows, rows_of("g"));
   type("Escape");
   assert.equal(core.module_pending(win), undefined, "the page key left the sidebar's keys");
-  // Keys a feature sets while the walk holds keys wait behind the walk.
+  // Keys a feature sets while the walk holds keys reset the walk: the newer keys win.
   type("g");
   core.set_pending_keys(win, "range", ["y"]);
-  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"] }, "a feature's keys hid the walk under way");
+  assert.deepEqual(plain(core.module_pending(win)), { keys: ["y"], source: "range" }, "the walk under way hid the newer keys");
   window.run_timers();
-  assert.deepEqual(shown()?.rows, rows_of("g"));
-  type("Escape");
+  assert.deepEqual(shown()?.rows, mode_rows_of("range", "y"));
+  core.set_pending_keys(win, "range", undefined);
+  assert.equal(core.module_pending(win), undefined, "the walk came back after the feature cleared");
   // A page walk that ends while a feature's keys are set leaves no panel of them either: the page key dropped them.
   core.set_pending_keys(win, "sidebar", ["g"]);
   type("g", "g");
+  window.run_timers();
+  assert.deepEqual([core.module_pending(win), shown()], [undefined, undefined]);
+});
+
+test("g on the page, a click into the sidebar and g there show the sidebar's panel, and gg there leaves no page panel behind", () => {
+  const { core, window, shown, type } = started();
+  const win = window_of(window);
+  type("g");
+  window.run_timers();
+  assert.deepEqual(shown()?.rows, rows_of("g"));
+  // A click moves the focus with no key, so the walk still holds its g when the sidebar takes the next one.
+  core.set_pending_keys(win, "sidebar", ["g"]);
+  window.run_timers();
+  assert.deepEqual([shown()?.title, shown()?.rows], ["+Go", mode_rows_of("sidebar", "g")]);
+  core.set_pending_keys(win, "sidebar", undefined);
   window.run_timers();
   assert.deepEqual([core.module_pending(win), shown()], [undefined, undefined]);
 });
