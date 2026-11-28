@@ -397,7 +397,7 @@ def one_line(value):
 
 def note_truncated(reply):
     if reply.get("truncated") is True:
-        sys.stderr.write("desertfox: truncated: the reply left out rows to stay under its size cap\n")
+        sys.stderr.write("desertfox: truncated: more rows match than this reply holds; narrow the request to see the rest\n")
 
 
 def without_ok(reply):
