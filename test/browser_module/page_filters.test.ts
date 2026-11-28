@@ -23,4 +23,12 @@ test("the filter and action lists of the protocol, the core, the command table a
     assert.ok(chrome.length > 0 && chrome.every((filter) => (PAGE_HINT_FILTERS as readonly string[]).includes(filter)), name);
     assert.deepEqual(list_named(source("desertfox-content-hints.js"), name), chrome, name);
   }
+  // The actions of `hx` and the lists they go with, in both collectors, and the links-only actions the collectors still take.
+  for (const name of ["HOVER_FILTERS", "DOUBLE_CLICK_FILTERS", "DOWNLOAD_FILTERS", "ALWAYS_ENTER_ACTIONS", "LINK_ACTIONS"]) {
+    const chrome = list_named(source("desertfox-chrome-hints.js"), name);
+    assert.ok(chrome.length > 0, name);
+    assert.deepEqual(list_named(source("desertfox-content-hints.js"), name), chrome, name);
+  }
+  assert.deepEqual(list_named(source("desertfox-chrome-hints.js"), "ALWAYS_ENTER_ACTIONS"), ["double_click", "download"]);
+  for (const name of ["HOVER_FILTERS", "DOUBLE_CLICK_FILTERS", "DOWNLOAD_FILTERS"]) assert.ok(list_named(source("desertfox-chrome-hints.js"), name).every((filter) => (PAGE_HINT_FILTERS as readonly string[]).includes(filter)), name);
 });

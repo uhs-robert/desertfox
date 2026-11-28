@@ -29,9 +29,19 @@ const web_principal = (host: string, scheme = "https", patch: Partial<Principal>
 type Sent = { name: string; data: Record<string, unknown> };
 type Options = { host?: string; scheme?: string; remote_type?: string; principal?: Principal; content_dpr?: number; chrome_dpr?: number; child_remote_type?: string; pref?: string | undefined; about?: string; private_window?: boolean; private_access?: boolean };
 
-// An element of the page with a box in the page's own pixels.
+// The pointer events the page's window builds.
+class PointerLike {
+  type: string;
+  init: Record<string, unknown>;
+  constructor(type: string, init: Record<string, unknown>) {
+    this.type = type;
+    this.init = init;
+  }
+}
+// An element of the page with a box in the page's own pixels. `dispatched` lists the pointer events it was sent, as `type:detail`.
 const el = (local_name: string, left: number, top: number, props: Partial<Node> & Record<string, unknown> = {}, attrs: Record<string, string> = {}) => {
-  const node = Object.assign(new Node(local_name, { box: box(left, top) }), { focused: 0, isContentEditable: false }, props);
+  const node = Object.assign(new Node(local_name, { box: box(left, top) }), { focused: 0, isContentEditable: false, dispatched: [] as string[] }, props);
+  Object.assign(node, { dispatchEvent: (event: PointerLike) => (node.dispatched.push(`${event.type}:${event.init.detail ?? 0}`), true) });
   for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
   return Object.assign(node, { focus: () => void node.focused++ });
 };
@@ -75,7 +85,7 @@ function restricted_window(firefox: Firefox, options: Options, build: (root: Nod
   Object.assign(window.win, { gBrowser: tabs, devicePixelRatio: chrome_dpr, private_window: options.private_window === true });
   const page_root = new Node("html");
   build(page_root);
-  const content = { location: { href: about ?? `${scheme}://${host}/addon/one/` }, devicePixelRatio: content_dpr, innerWidth: AREA.width / (content_dpr / chrome_dpr), innerHeight: AREA.height / (content_dpr / chrome_dpr), windowGlobalChild: { innerWindowId: 10 } } as Record<string, unknown>;
+  const content = { location: { href: about ?? `${scheme}://${host}/addon/one/` }, devicePixelRatio: content_dpr, innerWidth: AREA.width / (content_dpr / chrome_dpr), innerHeight: AREA.height / (content_dpr / chrome_dpr), windowGlobalChild: { innerWindowId: 10 }, MouseEvent: PointerLike, PointerEvent: PointerLike } as Record<string, unknown>;
   const page = chrome_document(page_root, content, address);
   Object.assign(page.document, { nodePrincipal: principal, visibilityState: "visible" });
   page.own();
@@ -595,7 +605,7 @@ test("the frame script labels scroll boxes and scroll-snap boxes for a focus, an
 
 test("the frame script refuses a filter with an action it does not go with, whatever the extension sends", async () => {
   const run = start_on({}, listing().build);
-  for (const [action, filter] of [["focus", "buttons"], ["focus", undefined], ["follow", "headings"], ["follow", "scrollable"], ["tab", "every"]] as const) {
+  for (const [action, filter] of [["focus", "buttons"], ["focus", undefined], ["follow", "headings"], ["follow", "scrollable"], ["tab", "every"], ["hover", undefined], ["hover", "images"], ["double_click", "links"], ["double_click", undefined], ["download", "buttons"], ["download", undefined], ["bogus", "links"]] as const) {
     run.child.ask("collect", { req: 99, inner: 10, kind: "restricted", action, ...(filter !== undefined && { filter }) });
     await run.flush();
     assert.equal(run.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)?.data.error, "not_here", `${action} ${filter}`);
@@ -964,7 +974,7 @@ test("the frame script of a start page refuses a state-changing control sent wit
   assert.ok([parts.pin, parts.dismiss, parts.toggle, parts.settings, parts.internal].every((part) => part.clicks === 0));
   // A link action labels links to the web only: the about: link has no label.
   const links = start_on({ about: "about:home" }, start_page().build);
-  links.child.ask("collect", { req: 5, inner: 10, kind: "home", action: "copy" });
+  links.child.ask("collect", { req: 5, inner: 10, kind: "home", action: "yank" });
   const link_rows = links.child.sent.at(-1)!.data.rows as number[][];
   assert.equal(link_rows.length, 2, "the link action labelled more than the two web links");
 });
@@ -1335,4 +1345,101 @@ test("the frame script counts the list in UTF-8 bytes, so a page of wide text st
   const pairs = await run.pairs("page");
   assert.ok(pairs.length > 100 && pairs.length < 400, `${pairs.length} links`);
   assert.ok(new TextEncoder().encode(JSON.stringify(run.child.sent.at(-1)!.data)).length <= 65536);
+});
+
+// Hover, double click and download (`hx`) on a restricted host.
+
+const saves_of = (run: Run) => {
+  const saves: unknown[][] = [];
+  Object.assign(run.chrome.win, { saveURL: (...args: unknown[]) => void saves.push(args) });
+  return saves;
+};
+
+test("a hover on a restricted host sends the pointer events from the frame script at once, with no click, no mark and no Enter, even on a button", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build);
+  const { pick } = await labelled(run, 5, "hover", { filter: "buttons" });
+  assert.equal((await pick(parts.rating))?.ok, true);
+  assert.deepEqual(parts.rating.dispatched, ["pointerover:0", "mouseover:0", "pointerenter:0", "mouseenter:0", "pointermove:0", "mousemove:0"]);
+  assert.equal(parts.rating.clicks, 0);
+  assert.equal(run.marked(), false, "a hover waited for Enter");
+  assert.deepEqual(run.child_picks().map(({ confirmed }) => confirmed), [false]);
+  assert.equal(run.held(), undefined);
+});
+
+test("a double click on a restricted host marks even a field that acts at once, and the frame script sends the two clicks only after the user's own Enter", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build);
+  const { pick } = await labelled(run, 5, "double_click", { filter: "inputs" });
+  assert.equal((await pick(parts.search))?.ok, true);
+  assert.equal(parts.search.dispatched.length, 0);
+  assert.ok(run.marked(), "a double click on a field acted at once");
+  assert.equal(run.child_picks().length, 0, "the mark asked the frame script before Enter");
+  run.chrome.press("Enter", { isTrusted: false });
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter", { isTrusted: false });
+  await run.flush();
+  assert.equal(parts.search.dispatched.length, 0);
+  run.chrome.press("Enter");
+  await run.flush();
+  assert.deepEqual(run.child_picks().map(({ confirmed }) => confirmed), [true]);
+  assert.deepEqual(parts.search.dispatched, ["pointerover:0", "mouseover:0", "pointerenter:0", "mouseenter:0", "pointerdown:0", "mousedown:1", "pointerup:0", "mouseup:1", "click:1", "pointerdown:0", "mousedown:2", "pointerup:0", "mouseup:2", "click:2", "dblclick:2"]);
+  assert.equal(parts.search.clicks, 0);
+});
+
+test("the frame script runs a double click or a download only with confirmed: true, whatever chrome sends", () => {
+  const { parts, build } = listing();
+  for (const [action, filter, part] of [["double_click", "buttons", parts.rating], ["double_click", "inputs", parts.search], ["download", "links", parts.other], ["download", "links", parts.install]] as const) {
+    const run = start_on({}, build);
+    run.child.ask("collect", { req: 3, inner: 10, kind: "restricted", action, filter });
+    const rows = run.child.sent.at(-1)!.data.rows as number[][];
+    const row = rows.find((each) => each[1] === part.box.left && each[2] === part.box.top)!;
+    assert.ok(row, `${action} ${filter} did not label the target`);
+    run.child.ask("pick", { req: 4, inner: 10, session: 3, id: row[0], confirmed: false });
+    assert.deepEqual(run.child.sent.at(-1)!.data, { req: 4, inner: 10, ok: false, error: "needs_enter" }, `${action} ${filter}`);
+    assert.equal(part.dispatched.length, 0, `${action} ${filter} sent events with no Enter`);
+  }
+});
+
+test("a download on a restricted host waits for Enter, then saves the address the frame script brings, which takes an install link and a link that downloads, and only a web address", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build);
+  const saves = saves_of(run);
+  const { pick } = await labelled(run, 5, "download", { filter: "links" });
+  assert.ok(run.id_of(5, parts.install), "a link to a file got no label");
+  assert.equal(run.id_of(5, parts.rating), undefined, "a button was labelled");
+  assert.equal((await pick(parts.install))?.ok, true);
+  assert.equal(saves.length, 0, "a download saved before the Enter");
+  assert.ok(run.marked());
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  await run.flush();
+  assert.equal(saves.length, 1);
+  assert.deepEqual([saves[0]![0], saves[0]![5], saves[0]![9]], ["https://addons.mozilla.org/firefox/downloads/file/1/x.xpi", true, false]);
+  assert.deepEqual(plain(saves[0]![10]), { null_principal: { userContextId: 0 } });
+  assert.equal(parts.install.clicks, 0, "a download clicked the link");
+
+  for (const href of ["javascript:alert(1)", "data:text/html,x", "about:config", "file:///etc/passwd", "https://a.test/ x"]) {
+    const tampered = start_on({}, listing().build);
+    const tampered_saves = saves_of(tampered);
+    tampered.child.tamper.with = (message) => (message.name === `${PREFIX}picked` && message.data.ok === true ? { name: message.name, data: { ...message.data, href } } : message);
+    const picked = await labelled(tampered, 6, "download", { filter: "links" });
+    await picked.pick(tampered.chrome.page_root.children[0]!);
+    tampered.chrome.clock.now += DWELL_MS;
+    tampered.chrome.press("Enter");
+    await tampered.flush();
+    assert.equal(tampered_saves.length, 0, `${href} was saved`);
+  }
+});
+
+test("a download of an image takes its web address, and a download saves nothing when the tab shows another page by the Enter", async () => {
+  const pic = el("img", 20, 20, { currentSrc: "https://addons.mozilla.org/p.png", src: "https://addons.mozilla.org/p.png" });
+  const run = start_on({}, (root) => root.append(pic));
+  const saves = saves_of(run);
+  const { pick } = await labelled(run, 5, "download", { filter: "images" });
+  assert.equal((await pick(pic))?.ok, true);
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  await run.flush();
+  assert.deepEqual(saves.map(([address]) => address), ["https://addons.mozilla.org/p.png"]);
 });
