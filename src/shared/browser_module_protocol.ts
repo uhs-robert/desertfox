@@ -7,7 +7,7 @@ import type { Mode } from "./command.ts";
 import type { ContentRequests } from "./messages/map.ts";
 import type { ToastKind } from "./messages/tab.ts";
 import { BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_KEYMAP_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY } from "./config/storage_keys.ts";
-import { BROWSER_BAR_BORDERS, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
+import { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
 import { MODULE_FIREFOX_PAGES } from "./firefox_pages.ts";
 import type { WhichKeyBorder } from "./config.ts";
 import { about_pattern_of } from "./match_pattern.ts";
@@ -61,8 +61,9 @@ export const PANE_DIRECTIONS = ["left", "right"] as const;
 // Where `pane.move` sends what has the focus. Down only docks DevTools at the bottom.
 export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // What a pick does in a hint session on one of Firefox's own pages: click or focus the target, or, for a link to a web address only, open it in a tab, a background tab or a new window, or copy it. The module reads the address itself, so none crosses the channel: a copy keeps the pick in the module, and the extension asks for it once with `page_links.read`.
-// `window` is a module with the `hb` feature (`HELLO_FEATURES`) only, `focus` a module with `hf`, and `hover`, `double_click` and `download` a module with `hx`.
-export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download"] as const;
+// `window` is a module with the `hb` feature (`HELLO_FEATURES`) only, `focus` a module with `hf`, and `hover`, `double_click` and `download` a module with `hx`, and `copy_text`, `copy_html` and `copy_selector` a module with `ht`.
+// The three copy actions of `ht` carry no text: the module copies the target's text, markup or selector into the clipboard itself, and nothing of it crosses the channel or fills a register.
+export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
 // The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`.
@@ -92,6 +93,8 @@ export const DEVTOOLS_TREE_KEYS: DevtoolsKeyRow[] = [
 ];
 // Pushed only to a module whose hello says `devtools_hints`: a module before it refuses a table with an action it does not know, and would lose the tree keys too.
 export const DEVTOOLS_HINT_KEY: DevtoolsKeyRow = { key: "f", action: "hints.start" };
+// A second key for the same action, under the same flag, since a module with `devtools_hints` takes any row for `hints.start`.
+export const DEVTOOLS_HINT_SEMICOLON_KEY: DevtoolsKeyRow = { key: ";", action: "hints.start" };
 // Pushed only to a module whose hello says `devtools_visual`, for the same reason.
 export const DEVTOOLS_VISUAL_KEY: DevtoolsKeyRow = { key: "v", action: "visual.start" };
 // Pushed only to a module whose hello says `devtools_search`, for the same reason.
@@ -110,7 +113,7 @@ export const DEVTOOLS_TOOL_KEYS: DevtoolsKeyRow[] = [
 export const DEVTOOLS_CMDLINE_KEY: DevtoolsKeyRow = { key: ":", action: "cmdline.open" };
 // The rows past the tree keys, each list behind the hello flag of its feature. A new feature adds its flag and rows here, and the background pushes them.
 export const DEVTOOLS_FLAGGED_KEYS = [
-  { flag: "devtools_hints", keys: [DEVTOOLS_HINT_KEY] },
+  { flag: "devtools_hints", keys: [DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] },
   { flag: "devtools_visual", keys: [DEVTOOLS_VISUAL_KEY] },
   { flag: "devtools_search", keys: DEVTOOLS_SEARCH_KEYS },
   { flag: "devtools_tools", keys: DEVTOOLS_TOOL_KEYS },
@@ -203,7 +206,7 @@ export const JUMP_DIRECTIONS = ["older", "newer"] as const;
 export const MODE_KEY_COMMAND_IDS = ["mode.insert", "mode.pass_next", "mode.set"] as const;
 // The values `mode.set` takes on a locked page. The other modes need DesertFox's page code.
 export const MODULE_MODES = ["ignore", "insert"] as const;
-// The commands the module takes in a text field, from the keymap's `insert` mode (the state's `insert_keys`). `mode.escape` leaves insert mode and drops the focus from the field, and `page.send_key` is the row that sends the page a plain Escape. `help.whichkey` is reserved: the module keeps the row and takes no key by it yet. `register.paste` is `<C-r>`: the module takes the next key as the register name and asks the extension for its text (`register.read`).
+// The commands the module takes in a text field, from the keymap's `insert` mode (the state's `insert_keys`). `mode.escape` leaves insert mode and drops the focus from the field, and `page.send_key` is the row that sends the page a plain Escape. `help.whichkey` shows the which-key root list. `register.paste` is `<C-r>`: the module takes the next key as the register name and asks the extension for its text (`register.read`).
 export const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"] as const;
 export type InsertKeyCommandId = (typeof INSERT_KEY_COMMAND_IDS)[number];
 export const MAX_INSERT_KEY_ROWS = 8;
@@ -257,15 +260,16 @@ export type BarColors = Record<BarRole, string> & Partial<Record<(typeof BAR_OPT
 export type BarTheme = { dark: BarColors; light: BarColors };
 // What the settings say about the bar. The state carries it only while `browser_bar` is on, so its absence tells the module not to draw.
 export type BarWidget = (typeof BROWSER_BAR_WIDGETS)[number];
-export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number] };
+export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number]; mode_style?: (typeof BROWSER_BAR_MODE_STYLES)[number] };
 // `blur_on_load` is the setting of that name, so the module takes the focus out of a field a locked page focused as it loaded. Absent means off.
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[] };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[] };
 // `tab_range_keys`: the keys of a tab range in the strip. An older module ignores the field, and its sidebar leaves the `sidebar.visual` key to Firefox.
 // `normal_once_keys`: the chords bound to `mode.normal_once`, so the module starts the one-shot prefix in the sidebar on the keydown itself, before a key typed fast behind it. An older module ignores the field and waits for `sidebar.normal_once`.
 // `focus_keys`: the key paths of the tree's forward leaves whose command moves the focus on purpose (a pane focus), so the module leaves the focus where the command put it. An older module ignores the field.
+// `pane_groups`: up to MAX_PANE_GROUPS one-key prefixes of the normal tree that hold pane commands (`E` by default), so docked DevTools and the sidebar start the group on any of them. A modifier chord is left out: DevTools and the sidebar pass those on. An older module keeps `E`.
 export const MAX_NORMAL_ONCE_KEYS = 4;
 export const MAX_FOCUS_KEYS = 64;
 // The normal-mode keys DesertFox runs on a locked page, as a prefix tree the module matches with `src/shared/keys/matcher.ts` (see `src/shared/browser_module_scope.ts`). `keys` stays beside it for a module that predates the tree.
@@ -306,11 +310,12 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `hk`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
 // `hf`: a page session takes the `buttons`, `every`, `prose`, `inputs`, `scrollable`, `headings` and `swipeable` filters and the `focus` action.
 // `hx`: a page session takes the `hover`, `double_click` and `download` actions. The last two always wait for the user's Enter.
+// `ht`: a page session takes the `copy_text`, `copy_html` and `copy_selector` actions, each with the `every` filter. A pick copies at most 64 KB of UTF-8 to the clipboard and tells the extension only whether it worked.
 // `v`: the module runs caret and visual mode on a parent-process about: page (`mode.caret`, `mode.visual`), so it may get the `mode.set` leaves for them and sends `visual.report`.
 // `hb`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
 // `rt`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
 // `c`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
-export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", rapid_toggle: "rt" } as const;
+export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const;
 export const MAX_HELLO_FEATURE_CHARS = 64;
 const KNOWN_FEATURES: readonly string[] = Object.values(HELLO_FEATURES);
 
@@ -485,17 +490,25 @@ export function bar_theme_of(value: unknown): BarTheme | undefined {
 const widgets_of = (value: unknown): BarWidget[] | undefined =>
   Array.isArray(value) && value.length <= BROWSER_BAR_WIDGETS.length && new Set(value).size === value.length && value.every((item) => (BROWSER_BAR_WIDGETS as readonly unknown[]).includes(item)) ? (value as BarWidget[]) : undefined;
 
-// A bar config needs both lists and the border, else it is left out and the module draws nothing.
+// A bar config needs both lists and the border, else it is left out and the module draws nothing. `mode_style` is optional: a bad value is dropped and the module uses its own default.
 export function bar_config_of(value: unknown): BarConfig | undefined {
   if (!is_record(value)) return undefined;
   const [left, right] = [widgets_of(value.left), widgets_of(value.right)];
-  return left && right && (BROWSER_BAR_BORDERS as readonly unknown[]).includes(value.border) ? { left, right, border: value.border as BarConfig["border"] } : undefined;
+  if (!left || !right || !(BROWSER_BAR_BORDERS as readonly unknown[]).includes(value.border)) return undefined;
+  const mode_style = (BROWSER_BAR_MODE_STYLES as readonly unknown[]).includes(value.mode_style) ? (value.mode_style as BarConfig["mode_style"]) : undefined;
+  return { left, right, border: value.border as BarConfig["border"], ...(mode_style && { mode_style }) };
 }
 
 // The sidebar table, or undefined when any part of it is bad: then the sidebar has no keys, and the tab and scroll keys stay. A row may not begin another row, because the module would never see the longer one.
 // A bad list is left out and the rest of the state stays, as for the sidebar table.
 export function normal_once_keys_of(value: unknown): string[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_NORMAL_ONCE_KEYS || !value.every(is_key_token)) return undefined;
+  return [...(value as string[])];
+}
+
+export const MAX_PANE_GROUPS = 4;
+export function pane_groups_of(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_PANE_GROUPS || !value.every(is_key_token)) return undefined;
   return [...(value as string[])];
 }
 
@@ -661,10 +674,11 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const which_key = which_key_table_of(value.which_key);
   const normal_once_keys = normal_once_keys_of(value.normal_once_keys);
   const focus_keys = focus_keys_of(value.focus_keys);
+  const pane_groups = pane_groups_of(value.pane_groups);
   const insert_keys = insert_keys_of(value.insert_keys);
   const hint_mode_keys = hint_mode_keys_of(value.hint_mode_keys);
   const tab_range_keys = tab_range_keys_of(value.tab_range_keys);
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }) } };
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }) } };
 }
 
 // What the module writes. The value comes from chrome code, so the extension treats it as foreign input: a size cap first, then the fields it reads. An older or newer module may send more fields, which are ignored.

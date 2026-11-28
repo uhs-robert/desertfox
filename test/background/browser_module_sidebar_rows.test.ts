@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { arm_sidebar_once, create_browser_module, take_held_keys, focus_keys_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
+import { arm_sidebar_once, create_browser_module, take_held_keys, focus_keys_of_keymap, pane_groups_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -102,6 +102,28 @@ test("<A-o> skips the page arm when the module armed the sidebar, and sends noth
   const off = module_answering({ ok: true }, "waiting");
   assert.equal(await arm_sidebar_once(off.call), false);
   assert.deepEqual(off.kinds, []);
+});
+
+test("the pane groups are the one-key prefixes that mostly hold pane command leaves", () => {
+  const keymap = (normal: unknown) => ({ format_version: COMPILED_KEYMAP_VERSION, modes: { normal }, mode_indicator: "always", which_key_delay_ms: 0, toast_ms: 1, toast_error_ms: 1 }) as unknown as CompiledKeymap;
+  const pane = (...keys: string[]) => branch(Object.fromEntries(keys.map((key) => [key, leaf("pane.move")])));
+  // The default group also holds two tab commands.
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ g: branch({ t: leaf("tab.goto") }), E: branch({ H: leaf("pane.focus"), L: leaf("pane.move"), p: leaf("tab.split_other") }) }))), ["E"]);
+  // A partial move keeps the old key and adds the new one, a full move leaves one.
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ E: branch({ h: leaf("pane.focus_side"), l: leaf("pane.focus_side") }), Q: pane("H", "L", "J") }))), ["E", "Q"]);
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ Q: pane("H", "L") }))), ["Q"]);
+  // A tie keeps both, in tree order.
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ Z: pane("H"), Q: pane("H") }))), ["Z", "Q"]);
+  // A mixed prefix is never claimed, with one stray pane leaf or none.
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ g: branch({ B: leaf("hint.browser"), t: leaf("tab.goto"), p: leaf("pane.focus") }), ",": branch({ e: leaf("pane.focus"), r: leaf("config.reload"), s: leaf("tab.next") }) }))), []);
+  // Modifier chords, a deeper prefix and a bare leaf are left out.
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ "<AC-e>": pane("H"), "<CS-e>": pane("H"), "<MS-e>": pane("H"), "<S-e>": pane("H") }))), ["<S-e>"]);
+  // Exactly half pane leaves is not more than half.
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ x: branch({ a: leaf("pane.move"), b: leaf("tab.next") }) }))), []);
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ "<C-e>": pane("H"), "<A-x>": pane("H"), g: branch({ e: pane("H") }), x: leaf("pane.move") }))), []);
+  // At most four, in tree order.
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ a: pane("H"), b: pane("H"), c: pane("H"), d: pane("H"), e: pane("H") }))), ["a", "b", "c", "d"]);
+  assert.deepEqual(pane_groups_of_keymap(undefined), []);
 });
 
 test("the keys the module held behind a one-shot line key come back cleaned and capped, and an older or absent module gives none", async () => {

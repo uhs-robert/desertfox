@@ -1,6 +1,8 @@
 // The browser module's DevTools tree keys: j, k, h and l in the Inspector markup, the Debugger sources, Storage and Network, docked, in a DevTools window and in a toolbox tab.
 // Also what it leaves to DevTools: every other key, Escape (the split console), the console input, and every key with the setting browser_module off.
-// And hints in DevTools: f labels the tool tabs and the markup lines, a label picks, Escape ends them, docked and in a DevTools window, with a module that does not say devtools_hints and with a lost ask.
+// And hints in DevTools: f or ; labels the tool tabs and the markup lines, a label picks, Escape ends them, docked and in a DevTools window, with a module that does not say devtools_hints and with a lost ask.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "keys"];
@@ -52,7 +54,7 @@ const LAYER_COUNT = `(async () => { ${TOOLBOX} if (!tb) return 0; let count = 0;
 const TREE_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>tree</title><main><section><p>one</p><p>two</p></section><p>three</p></main><div style='height:4000px'></div>")}`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, in_background, clear_notices } = context;
+  const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, in_background, clear_notices, config_copy, load_config_dir, config_dir } = context;
   const steps = module_steps(context);
   const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
 
@@ -201,6 +203,44 @@ export async function run_cases(context) {
     await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
   });
 
+  await run_case("with the pane group moved from E to Q, Q then H, L and J dock the toolbox and E then H no longer does", async () => {
+    await home("bm_dt_pane_remap");
+    const dir = config_copy();
+    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"En" = ""\n"EN" = ""\n"Eu" = ""\n"Ex" = ""\n"E<" = ""\n"E>" = ""\n"E=" = ""\n"Eh" = ""\n"El" = ""\n"Ek" = ""\n"ES" = ""\n"ED" = ""\n"EH" = ""\n"EL" = ""\n"EJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\nQJ = "pane.move down"\n');
+    await load_config_dir(dir);
+    try {
+      await poll_until("the state to name Q as the pane group", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["Q"]) && (await session_value(STATE_KEY))?.tree?.children?.Q !== undefined);
+      await open_tab(TREE_PAGE);
+      await show_tool("inspector");
+      const host = () => chrome(`(async () => { ${TOOLBOX} return tb.hostType; })()`);
+      const dock = async (keys, want) => {
+        await markup_on_section();
+        await focus_in_devtools();
+        await press_keys(...keys);
+        await poll_until(`${keys.join("")} to dock DevTools ${want}`, async () => (await host()) === want, { timeout_ms: 5000 });
+        await sleep(500);
+      };
+      expect((await host()) === "bottom", `the toolbox starts at ${await host()}`);
+      await dock(["Q", "H"], "left");
+      await dock(["Q", "L"], "right");
+      await dock(["Q", "J"], "bottom");
+      await dock(["Q", "H"], "left");
+      await markup_on_section();
+      await focus_in_devtools();
+      await press_keys("E", "L");
+      await sleep(NO_EFFECT_MS);
+      expect((await host()) === "left", "E then L moved the toolbox after E was unbound");
+      await dock(["Q", "J"], "bottom");
+
+    } finally {
+      // The restore types ,r, so the toolbox goes first and the page takes the focus.
+      await chrome(`(async () => { ${TOOLBOX} await tb?.destroy(); })()`);
+      await home("bm_dt_pane_remap_end");
+      await load_config_dir(config_dir);
+      await poll_until("the state to name E as the pane group again", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["E"]));
+    }
+  });
+
   await run_case("docked Storage: j and k move through the storage tree", async () => {
     await home("bm_dt_storage");
     await open_tab(TREE_PAGE);
@@ -341,11 +381,11 @@ export async function run_cases(context) {
   const layers = () => chrome(LAYER_COUNT);
   const query_text = () => chrome(`(async () => { ${TOOLBOX} const docs = [tb.doc]; for (const doc of docs) for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) docs.push(frame.contentDocument); for (const doc of docs) for (const host of doc.querySelectorAll(".${HINT_HOST}")) { const node = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-text"); if (node) return node.textContent; } return null; })()`);
   const tool_now = () => chrome(`(async () => { ${TOOLBOX} return tb.currentToolId; })()`);
-  async function start_hints(what) {
+  async function start_hints(what, key = "f") {
     on_teardown(async () => {
       if ((await layers()) > 0) await press_keys("-k", "Escape");
     });
-    await press_keys("f");
+    await press_keys(key);
     await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
     return labels_now();
   }
@@ -389,6 +429,18 @@ export async function run_cases(context) {
     await expect_no_layer("Escape");
     await sleep(NO_EFFECT_MS);
     expect(!(await chrome(`(async () => { ${TOOLBOX} return tb.splitConsole; })()`)), "Escape opened the split console");
+  });
+
+  await run_case("docked hints: ; starts the same labels as f, and Escape ends them", async () => {
+    await home("bm_dt_hints_semicolon");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    const labels = await start_hints("semicolon", ";");
+    expect(labels.some(({ target }) => target === "toolbox-tab-webconsole"), `; labelled no tool tab: ${JSON.stringify(labels.map(({ target }) => target))}`);
+    await press_keys("-k", "Escape");
+    await expect_no_layer("Escape after ;");
   });
 
   await run_case("docked hints: / opens text mode with the typed text shown, Tab keeps it open, and typing a tool's name picks it", async () => {
@@ -463,7 +515,7 @@ export async function run_cases(context) {
       await moves("l", markup_state, ["section", true], "the tree keys stay: l expands");
     } finally {
       await set_session_value(HELLO_KEY, own_hello);
-      await poll_until("the hint key to come back with the module's own hello", async () => (await last_table()) === "jkhlfv/nNgJK:", { timeout_ms: 5000 });
+      await poll_until("the hint key to come back with the module's own hello", async () => (await last_table()) === "jkhlf;v/nNgJK:", { timeout_ms: 5000 });
     }
   });
 

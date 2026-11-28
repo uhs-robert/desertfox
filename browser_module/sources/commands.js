@@ -302,6 +302,7 @@ function define(core) {
       set_flag(inserted, context.browser, false);
       return false;
     }
+    if (row === "help.whichkey") return show_which_key(context);
     return row === "page.send_key" && core.send_escape(context);
   }
 
@@ -315,6 +316,11 @@ function define(core) {
     }
     end_hold(win);
     return event.key === "Escape" ? true : undefined;
+  }
+
+  // The key goes to Firefox when nothing draws the list. A user who binds a plain character here loses that character in a field, as on a web page.
+  function show_which_key(context) {
+    return core.show_root_list(context.window) === true;
   }
 
   function take_key(context) {
@@ -611,6 +617,7 @@ function define(core) {
     if (is_inserted(browser)) return insert_key(context, token);
     const row = insert_row_of(context, token);
     if (row === "mode.escape") return core.blur_field(context);
+    if (row === "help.whichkey") return show_which_key(context);
     return row === "page.send_key" && core.send_escape(context);
   }
 

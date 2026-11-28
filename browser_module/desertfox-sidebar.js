@@ -2,7 +2,7 @@
 // The keys come from the sidebar table in the extension's state (the core's sidebar_row). They act only with the focus in one of those places, never in an add-on's sidebar and never in a text field, except the key that leaves.
 // In a panel the moves type arrow keys, so Firefox keeps its own selection and scrolling. In the strip they move the strip's own keyboard focus.
 // A `hint.browser` binding (`gB`) typed in the history, synced tabs and open tabs lists or the strip starts chrome hints through the start they lend. This feature alone matches it there, since it takes the `g` of `gg`.
-// `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. `E` there starts the same hold inside the E pane group, so EH, EL and EJ run from the sidebar.
+// `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`E` by default) there starts the same hold inside the group, so EH, EL and EJ run from the sidebar.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
 
@@ -37,6 +37,9 @@
     if (once_missing) core.log_once(`the core has no ${once_missing}, so <A-o> stays off in the sidebar`);
     const range_missing = ["tab_range_row", "tab_range_end", "send"].find((name) => typeof core[name] !== "function");
     if (range_missing) core.log_once(`the core has no ${range_missing}, so v starts no tab range in the strip`);
+
+    // The keys of a text field in a panel come from the insert table, as on a page. An older core lacks the calls, and the field keeps only the Escape of the sidebar table.
+    const field_keys_missing = ["insert_row", "show_root_list", "hide_root_list"].find((name) => typeof core[name] !== "function");
 
     const BROWSER = "navigator:browser";
     // The panel pages the keys act in, by the panel each belongs to. The revamped and the older pages both count. An add-on's sidebar loads webext-panels.xhtml, which is not here.
@@ -287,8 +290,11 @@
     const ONCE_OWNER = "sidebar_once";
     // The chord that ends a hold armed by `sidebar.normal_once` from an extension whose state names no chord.
     const ONCE_KEY = "<A-o>";
-    // The key of the pane group in the extension's default keymap. A remap of it leaves the group to `<A-o>`.
-    const PANE_GROUP = "E";
+    // The keys of the pane group: the extension's `pane_groups`, `E` by default or with an older core.
+    const pane_groups_of = (win) => {
+      const list = core.pane_groups?.(win);
+      return Array.isArray(list) && list.length > 0 ? list : ["E"];
+    };
     // The hold eats every key of the window, so it must end on its own: this long after the prefix and after each key of the sequence.
     const ONCE_IDLE_MS = 3000;
     // Firefox fires the shortcut for the chord's own keydown, so a `sidebar.normal_once` this soon after a chord typed here only confirms it. Else a second chord that ended the hold would start it again.
@@ -352,7 +358,7 @@
       win.gBrowser.selectedBrowser.focus();
     }
 
-    // `group` is the token of a prefix the walk starts inside, with its key already typed: the E pane group, which the sidebar holds itself.
+    // `group` is the token of a prefix the walk starts inside, with its key already typed: a pane group, which the sidebar holds itself.
     function start_once(win, group) {
       const element = core.focused_element(win);
       if (!place_of(win, element)) return { ok: false, error: "The focus is not in the sidebar" };
@@ -391,10 +397,10 @@
       return true;
     }
 
-    // The E pane group in a sidebar place, with no field and no row of the sidebar table on E: the sequence starts inside the group, so EH, EL and EJ reach the extension as `E <key>` and run from the tree. The same hold as `<A-o>`, so it ends the same way.
+    // A pane group key in a sidebar place, with no field and no row of the sidebar table on it: the sequence starts inside the group, so EH, EL and EJ reach the extension as `<group key> <key>` and run from the tree. The same hold as `<A-o>`, so it ends the same way.
     function pane_group_key(win, place, token, event) {
-      if (token !== PANE_GROUP || once_missing || place.field || event.repeat || event.ctrlKey || event.altKey || event.metaKey || core.sidebar_row(win, [token])) return false;
-      if (!start_once(win, PANE_GROUP).ok) return false;
+      if (!pane_groups_of(win).includes(token) || once_missing || place.field || event.repeat || event.ctrlKey || event.altKey || event.metaKey || core.sidebar_row(win, [token])) return false;
+      if (!start_once(win, token).ok) return false;
       event.preventDefault();
       event.stopPropagation();
       return true;
@@ -499,6 +505,23 @@
       return true;
     }
 
+    // ---- Keys of a text field in a panel: the insert table's rows, as in a field on a page. <A-Escape> stays unbound, because a panel has no page to send an Escape to. <C-r> stays Firefox's reload.
+
+    // The windows where a key of this feature drew the root list.
+    const lists_up = new WeakSet();
+
+    function field_key(win, place, token) {
+      if (field_keys_missing) return false;
+      const row = core.insert_row(win, token);
+      if (row === "help.whichkey") {
+        const drawn = core.show_root_list(win) === true;
+        if (drawn) lists_up.add(win);
+        return drawn;
+      }
+      // A plain Escape is the sidebar table's row, so it still does nothing when that table is missing.
+      return row === "mode.escape" && token !== ESCAPE && leave(win, place) !== false;
+    }
+
     // ---- Windows.
 
     const attached = new Map();
@@ -522,6 +545,14 @@
       // A held one-shot hands its keys to normal mode, so a `d` after it must not act on the range.
       if (chord_key(win, token, event)) {
         end_range(win, true);
+        return;
+      }
+      // The sidebar stops the keys it takes, so the which-key panel's own close on the window never hears them. A key that opens the list shows it again below.
+      if (lists_up.delete(win)) core.hide_root_list(win);
+      if (place.kind === "panel" && place.field && field_key(win, place, token)) {
+        owe_alt_up(win, event);
+        event.preventDefault();
+        event.stopPropagation();
         return;
       }
       const range = ranges.get(win);

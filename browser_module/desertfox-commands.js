@@ -47,7 +47,7 @@
   var MAX_RESIZE_STEPS = 20;
   var PANE_DIRECTIONS = ["left", "right"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
-  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download"];
+  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"];
   var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
@@ -113,7 +113,7 @@
   var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
   var MAX_SEQUENCE_KEYS = 8;
   var MAX_TREE_BYTES = 32 * 1024;
-  var HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", rapid_toggle: "rt" };
+  var HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
   var KNOWN_FEATURES = Object.values(HELLO_FEATURES);
   var bad = (problem) => ({ ok: false, problem });
   var is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -571,6 +571,7 @@
         set_flag(inserted, context.browser, false);
         return false;
       }
+      if (row === "help.whichkey") return show_which_key(context);
       return row === "page.send_key" && core2.send_escape(context);
     }
     function line_hold_key(win, browser2, event) {
@@ -582,6 +583,9 @@
       }
       end_hold(win);
       return event.key === "Escape" ? true : void 0;
+    }
+    function show_which_key(context) {
+      return core2.show_root_list(context.window) === true;
     }
     function take_key(context) {
       const { window: win, browser: browser2, event, tree } = context;
@@ -821,6 +825,7 @@
       if (is_inserted(browser2)) return insert_key(context, token);
       const row = insert_row_of(context, token);
       if (row === "mode.escape") return core2.blur_field(context);
+      if (row === "help.whichkey") return show_which_key(context);
       return row === "page.send_key" && core2.send_escape(context);
     }
     function pending_in(win) {

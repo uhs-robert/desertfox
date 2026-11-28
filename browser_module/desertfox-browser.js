@@ -34,7 +34,7 @@
 //   module_pending(win)        Anywhere: the keys the taker holds half typed in that window's selected tab, as { keys, count? }, or undefined. The which-key feature reads it.
 //   watch_pending(fn)          Anywhere: fn(win) after each key the taker saw and each reset, with `win` undefined for a reset of every window, so a feature can follow module_pending. Returns the call that stops it.
 //                              A listener that throws is logged and the key goes on.
-//   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
+//   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
 //   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, return_focus_to? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
@@ -46,10 +46,12 @@
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
 //   on_shut_down(fn)           In the sandbox: run `fn` when the module turns off for the session, so a feature takes its own listeners down.
 //   sidebar_row(win, keys)     In the sandbox: the sidebar table's row for `keys` (one or two key tokens) as { id }, { prefix: true } when they begin a longer row, else undefined. Undefined too whenever may_act(win) is false.
+//   insert_row(win, token)     In the sandbox: the command id the state's insert table binds to the key `token` (as the taker's field_key reads it), else undefined. Undefined with no insert table, and whenever may_act(win) is false.
 //   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }.
 //   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
 //   scope_tree(win)            In the sandbox: the state's raw tree of the keys a locked page runs, or undefined, and undefined whenever may_act(win) is false. A feature reads it as data, never trusting its shape.
 //   normal_once_keys(win)      In the sandbox: the chords bound to the one-shot normal prefix, or [] whenever may_act(win) is false.
+//   pane_groups(win)           In the sandbox: the one-key prefixes that open the pane group, from the state, or ["E"] when it names none.
 //   focus_keys(win)            In the sandbox: the tree's key paths whose command moves the focus on purpose, or [] whenever may_act(win) is false.
 //   chrome_hint_keys(win)      In the sandbox: the key token lists of the `hint.browser` bindings, or [] whenever may_act(win) is false.
 //   hint_mode_keys(win)        In the sandbox: a Map of the hint mode keys a session acts on itself, key token to "escape" or "whichkey". Undefined when the extension does not run hint mode keys or may_act(win) is false.
@@ -140,6 +142,8 @@
     const MAX_SIDEBAR_KEY_TOKENS = 2;
     const MAX_NORMAL_ONCE_KEYS = 4;
     const MAX_FOCUS_KEYS = 64;
+    const DEFAULT_PANE_GROUPS = ["E"];
+    const MAX_PANE_GROUPS = 4;
     const MAX_SEQUENCE_KEYS = 8;
     const MAX_INSERT_KEY_ROWS = 8;
     const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"];
@@ -162,7 +166,7 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"];
     const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
@@ -312,7 +316,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)) };
     }
 
     // address_trees_of: an entry that fails is left out and its pages keep `tree`, as with an extension that sends none. The taker checks each tree itself.
@@ -418,7 +422,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
-    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", rapid_toggle: "rt" };
+    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();
 
     // The hello goes once to each extension object, only while the module is on, and again when a flag changes. The extension reads it as foreign input.
@@ -957,16 +961,19 @@
       command.run(context);
     }
     const root_list_watchers = new Set();
+    // Whether a watcher drew the list, so a key that asks for it can stay Firefox's when nothing draws.
     const tell_root_list = (win, shown, which) => {
+      let drawn = false;
       for (const watcher of [...root_list_watchers]) {
         try {
-          watcher(win, shown, which);
+          if (watcher(win, shown, which) === true) drawn = true;
         } catch (error) {
           log_once(`a watcher of the root list failed: ${error}`);
         }
       }
+      return drawn;
     };
-    commands.set("help.whichkey", { args: {}, run: ({ window }) => tell_root_list(window, true) });
+    commands.set("help.whichkey", { args: {}, run: ({ window }) => void tell_root_list(window, true) });
     const after_pending = (win, result) => {
       for (const watcher of [...pending_watchers]) {
         try {
@@ -1394,6 +1401,7 @@
       },
       may_act: (win) => state_for(win) !== undefined,
       sidebar_row: (win, keys) => state_for(win)?.sidebar_keys.get(keys.join(" ")),
+      insert_row: (win, token) => state_for(win)?.insert_keys?.get(token),
       tab_range_row: (win, keys) => state_for(win)?.tab_range_keys.get(keys.join(" ")),
       tab_range_end(win) {
         for (const [keys, row] of state_for(win)?.tab_range_keys ?? []) if (row.kind === "end") return keys.split(" ");
@@ -1402,6 +1410,10 @@
       scope_tree: (win) => state_for(win)?.tree,
       normal_once_keys: (win) => state_for(win)?.normal_once_keys ?? [],
       focus_keys: (win) => state_for(win)?.focus_keys ?? [],
+      pane_groups(win) {
+        const groups = state_for(win)?.pane_groups;
+        return groups?.length > 0 ? groups : DEFAULT_PANE_GROUPS;
+      },
       chrome_hint_keys: (win) => state_for(win)?.chrome_hint_keys ?? [],
       hint_mode_keys: (win) => state_for(win)?.hint_mode_keys,
       token_of,

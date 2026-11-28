@@ -9,7 +9,7 @@ import { GRAB_STEPS_PX } from "./grab_steps.ts";
 import { BUILT_IN_PAGE, DEFAULT_SITE_ROW_NAMES, FALLBACK_ENGINE_NAME } from "./table_constants.ts";
 import { BUILT_IN_THEME_NAMES } from "./theme_names.ts";
 import { DESKTOP_THEME, LIGHT_INTENSITIES } from "./theme/roles.ts";
-import { BROWSER_BAR_BORDERS, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
+import { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
 
 type EnumValue = string | number | boolean;
 
@@ -23,7 +23,7 @@ export type BindingTable = Readonly<Record<string, BindStep | readonly BindStep[
 // A site mode: its badge label and its own table of binds, in the same formats as `bind`.
 export type SiteModeTable = Readonly<Record<string, { label: string; bind: BindingTable; sticky?: boolean }>>;
 
-export { BROWSER_BAR_BORDERS, BROWSER_BAR_WIDGETS };
+export { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS };
 // The keymap modes a site row can bind keys in. `normal` is what the `bind` column writes in short form.
 export const SITE_KEYMAP_MODES = ["normal", "visual", "visual_line", "caret", "item"] as const;
 export type SiteKeymapMode = (typeof SITE_KEYMAP_MODES)[number];
@@ -156,6 +156,8 @@ export const SETTINGS_TABLE = {
   browser_bar_right: { kind: "enum_list", values: BROWSER_BAR_WIDGETS, default: ["container", "scroll", "tabs"] },
   // `auto` follows the corners of the Firefox panes and falls back to `square` when it finds none.
   browser_bar_border: { kind: "enum", values: BROWSER_BAR_BORDERS, default: "none" },
+  // `text` draws the mode of the browser bar as colored text (-- NORMAL --). `badge` draws it on a colored box. The mode badge on the page keeps its look either way.
+  browser_bar_mode_style: { kind: "enum", values: BROWSER_BAR_MODE_STYLES, default: "text" },
   history_completion_max: { kind: "number", whole: true, min: 0, default: 10 },
   history_list_max: { kind: "number", whole: true, min: 0, default: 20 },
   // `true` means analog, as it did before the digital face.

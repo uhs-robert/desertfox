@@ -1,5 +1,7 @@
 // The browser module's sidebar keys with real keys: j, k, Enter, d, / and Escape in the history and open tabs panels and in the vertical tab strip, and gB over the history rows.
 // The sidebar table is the one the extension builds from the default keymap's sidebar mode.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
@@ -14,7 +16,7 @@ const HELPERS = `
 `;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, config_copy, load_config_dir, config_dir } = context;
   const steps = module_steps(context);
   const { chrome, session_value, set_session_value, module_status } = steps;
 
@@ -177,6 +179,34 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
+  await run_case("in the history list, with the pane group moved to Q, Q then L moves the sidebar to the right and Q then H back", async () => {
+    const dir = config_copy();
+    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"En" = ""\n"EN" = ""\n"Eu" = ""\n"Ex" = ""\n"E<" = ""\n"E>" = ""\n"E=" = ""\n"Eh" = ""\n"El" = ""\n"Ek" = ""\n"ES" = ""\n"ED" = ""\n"EH" = ""\n"EL" = ""\n"EJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\n');
+    await load_config_dir(dir);
+    try {
+      await poll_until("the state to name Q as the pane group", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["Q"]));
+      await sidebar_table_ready();
+      const at_start = () => chrome(`(async () => Services.prefs.getBoolPref("sidebar.position_start", true))()`);
+      on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.position_start"))()`));
+      await show_panel("viewHistorySidebar");
+      await clear_search();
+      await into_list();
+      expect(await at_start(), "the sidebar does not start at the start side");
+      await press_keys("Q", "L");
+      await explain(poll_until("QL to move the sidebar to the end", async () => !(await at_start()), { timeout_ms: 5000 }));
+      await sleep(500);
+      await chrome(`(async () => { ${W}.SidebarController.browser.focus(); })()`);
+      await explain(poll_until("the focus to be in the sidebar", async () => (await focus()).in_panel));
+      await press_keys("Q", "H");
+      await explain(poll_until("QH to move the sidebar back", async () => await at_start(), { timeout_ms: 5000 }));
+      await hide_panel();
+
+    } finally {
+      await load_config_dir(config_dir);
+      await poll_until("the state to name E as the pane group again", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["E"]));
+    }
+  });
+
   await run_case("in the open tabs panel d closes the row's tab", async () => {
     await sidebar_table_ready();
     await open_page("page", "p56_close", { new_tab: true });
@@ -217,6 +247,34 @@ export async function run_cases(context) {
     await strip_wait(poll_until("the selected tab to take the focus", async () => /^tab/.test((await strip()).window ?? "")));
     await press_keys("-k", "Escape");
     await strip_wait(poll_until("Escape to give the focus back to the page", async () => (await focus()).page));
+  });
+
+  await run_case("in the history search box <A-?> shows the key list and types nothing", async () => {
+    await sidebar_table_ready();
+    await poll_until("the state to carry the which-key row", async () => ((await session_value(STATE_KEY))?.insert_keys ?? []).some((row) => row.id === "help.whichkey"), { timeout_ms: 5000 });
+    await show_panel("viewHistorySidebar");
+    await clear_search();
+    await press_keys("-M", "alt", "?", "-m", "alt");
+    await explain(poll_until("the which-key panel to show", () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`), { timeout_ms: 5000 }));
+    expect((await focus()).value === "", "<A-?> typed into the search box");
+    const host_up = () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`);
+    expect(await host_up(), "the which-key panel was gone before the next key");
+    await press_keys("x");
+    await explain(poll_until("the next key to close the which-key panel", async () => !(await host_up()), { timeout_ms: 5000 }));
+    await clear_search();
+    await hide_panel();
+  });
+
+  await run_case("in the history search box <A-?> then Escape closes the which-key panel and moves to the list", async () => {
+    await sidebar_table_ready();
+    await show_panel("viewHistorySidebar");
+    await clear_search();
+    const host_up = () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`);
+    await press_keys("-M", "alt", "?", "-m", "alt");
+    await explain(poll_until("the which-key panel to show", host_up, { timeout_ms: 5000 }));
+    await press_keys("-k", "Escape");
+    await explain(poll_until("Escape to close the which-key panel", async () => !(await host_up()), { timeout_ms: 5000 }));
+    await hide_panel();
   });
 
   await run_case("with no sidebar table Escape leaves the focus in the panel's search box", async () => {

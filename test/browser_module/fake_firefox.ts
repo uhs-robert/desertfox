@@ -226,7 +226,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       reportError: (text: unknown) => errors.push(String(text)),
       Sandbox: () => {
         firefox.sandboxes++;
-        return contextify({ Services, Components, ChromeUtils, TextEncoder });
+        return contextify({ Services, Components, ChromeUtils, TextEncoder, TextDecoder });
       },
     },
   };
