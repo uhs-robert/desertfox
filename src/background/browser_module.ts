@@ -8,7 +8,7 @@ import type { CommandMeta } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { AddressTree, BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
+import type { AddressTree, BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -36,6 +36,7 @@ import {
   MAX_SIDEBAR_KEY_TOKENS,
   sidebar_keys_of,
   SIDEBAR_ONCE_KIND,
+  tab_range_keys_of,
   normal_once_keys_of,
   focus_keys_of,
   MAX_NORMAL_ONCE_KEYS,
@@ -70,7 +71,7 @@ import {
 } from "../shared/browser_module_protocol.ts";
 import { DEFAULT_SETTINGS, DEFAULT_TOAST_ERROR_MS, DEFAULT_TOAST_MS } from "../shared/default_settings.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
-import { address_trees_of_keymap, native_allowed_by, native_leaf, scope_tree_of } from "../shared/browser_module_scope.ts";
+import { address_trees_of_keymap, native_allowed_by, native_leaf, plain_leaf, range_run_of, scope_tree_of } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { is_reply } from "../shared/browser_module_protocol.ts";
@@ -151,6 +152,25 @@ export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: 
   walk(sidebar_tree, []);
   const sorted = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_KEY_ROWS);
   return sidebar_keys_of(sorted) ?? [];
+}
+
+// ---- The tab range in the vertical strip: `v` there starts it, and the keys of the `tab_visual` mode drive it, each sent back by the module (`range_run_of`).
+
+// The `tab_visual` keys of one or two tokens that the strip's range runs, in key order. Each leaf's args must pass the schema, as for the sidebar table.
+export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): TabRangeKeyRow[] {
+  const range_tree = (current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.["tab_visual"];
+  const rows: TabRangeKeyRow[] = [];
+  const walk = (node: TreeNode | undefined, keys: string[]): void => {
+    if (node?.kind === "branch") {
+      if (keys.length < MAX_SIDEBAR_KEY_TOKENS) for (const [key, child] of Object.entries(node.children)) walk(child, [...keys, key]);
+      return;
+    }
+    const run = range_run_of(keymap, "tab_visual", keys);
+    if (run && plain_leaf(node) && node.steps.every(({ invocation }) => check_args(invocation.id, invocation.args))) rows.push({ keys, kind: run.kind });
+  };
+  walk(range_tree, []);
+  const sorted = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_KEY_ROWS);
+  return tab_range_keys_of(sorted) ?? [];
 }
 
 // The normal-mode bindings that run `hint.browser` alone, as key token lists in key order. The module takes them with the focus in Firefox's own dialogs and windows, where no content script hears them.
@@ -561,12 +581,13 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     // The pages of site rules take the same checked leaves, so the root list leaf follows the same hello rule there.
     const address_trees = fits && deps.locked_commands ? address_trees_of_keymap(keymap, deps.locked_commands, locked.check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) })) : [];
     const sidebar_keys = sidebar_rows_of(keymap, deps.check_args);
+    const tab_range_keys = tab_range_rows_of(keymap, deps.check_args);
     const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
     const normal_once_keys = normal_once_keys_of_keymap(keymap);
     const focus_keys = fits ? focus_keys_of_keymap(keymap, fits) : [];
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys });
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }) });
     request_hello_read();
     request_messages_read();
   };

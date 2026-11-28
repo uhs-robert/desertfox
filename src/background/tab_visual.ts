@@ -127,6 +127,12 @@ export function make_tab_visual_handler(deps: TabVisualDeps, action_wait_ms = AC
       clearTimeout(timer);
     },
     forget_window: (window_id: number): Promise<void> => in_turn(() => deps.remove_record(window_id)),
+    // The anchor of the window's range when it is the active tab, the one kind of range a move or an action may run on.
+    range_anchor: (window_id: number): Promise<number | undefined> =>
+      in_turn(async () => {
+        const record = await deps.read_record(window_id);
+        return record !== undefined && (await deps.tabs_in_window(window_id)).some((tab) => tab.active && tab.id === record.anchor) ? record.anchor : undefined;
+      }),
   };
 }
 
