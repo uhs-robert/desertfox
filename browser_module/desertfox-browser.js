@@ -23,6 +23,7 @@
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(name, on)   In the sandbox: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURES below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
+//   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
 //   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)? }. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
 //                              `row_runs` whether a single-key row would run the key, `in_field` false here, `insert_keys` the state's insert table as a Map of key token to command id, or undefined. It returns true when it took the key (the core then stops it), false to leave it to the page, undefined to let the rows decide.
@@ -33,8 +34,8 @@
 //   module_pending(win)        Anywhere: the keys the taker holds half typed in that window's selected tab, as { keys, count? }, or undefined. The which-key feature reads it.
 //   watch_pending(fn)          Anywhere: fn(win) after each key the taker saw and each reset, with `win` undefined for a reset of every window, so a feature can follow module_pending. Returns the call that stops it.
 //                              A listener that throws is logged and the key goes on.
-//   watch_root_list(fn)        Anywhere: fn(win, shown) when `win` should show the which-key root list (`shown` true) or hide it (false). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
-//   show_root_list(win)        In the sandbox: show the root list in `win`, as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
+//   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
+//   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
 //   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
@@ -160,6 +161,7 @@
     const PAGE_HINT_FILTERS = ["links", "images"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
+    const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
     const TAB_RANGE_KEY_KINDS = ["move", "act", "end"];
     const EXTENSION_TO_MODULE_KINDS = {
@@ -211,6 +213,7 @@
       "tab_range.start": { args: { keys: "text" }, reply: true, max_bytes: 512 },
       "tab_range.key": { args: { keys: "text" }, reply: true, max_bytes: 512 },
       "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
+      page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: 512 },
     };
     const MODULE_VERSION = "1.0.0";
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
@@ -596,7 +599,7 @@
       const tab = win.gBrowser.getTabForBrowser(page.browser);
       if (!left_to_module(state, page.browser, tab)) return;
       // The command runs first, so one that throws leaves the key to the page.
-      command.run({ window: win, browser: page.browser, tab, args, repeat: event.repeat });
+      run_watched(row.id, command, { window: win, browser: page.browser, tab, args, repeat: event.repeat });
       event.preventDefault();
       event.stopPropagation();
     }
@@ -934,11 +937,23 @@
     const session_watchers = new Map();
     // Every half-typed key change goes through the taker's `key` or `reset`, so the watchers hear it after those.
     const pending_watchers = new Set();
+    const command_watchers = [];
+    // Runs a command a key named. The watchers see it first, so a watcher that asks the page for something has its question in before the command's own message.
+    function run_watched(id, command, context) {
+      for (const watcher of command_watchers) {
+        try {
+          watcher(id, context.args, context);
+        } catch (error) {
+          log_once(`a command watcher failed: ${error}`);
+        }
+      }
+      command.run(context);
+    }
     const root_list_watchers = new Set();
-    const tell_root_list = (win, shown) => {
+    const tell_root_list = (win, shown, which) => {
       for (const watcher of [...root_list_watchers]) {
         try {
-          watcher(win, shown);
+          watcher(win, shown, which);
         } catch (error) {
           log_once(`a watcher of the root list failed: ${error}`);
         }
@@ -980,6 +995,7 @@
       if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.includes(value);
       if (kind === "page_hint_filter") return value === undefined || PAGE_HINT_FILTERS.includes(value);
       if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.includes(value);
+      if (kind === "position_op") return POSITION_OPS.includes(value);
       if (kind === "visual_mode") return VISUAL_REPORT_MODES.includes(value);
       if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.includes(value);
       if (kind === "optional_text") return value === undefined || typeof value === "string";
@@ -1306,14 +1322,17 @@
         const command = commands.get(id);
         const checked = command && checked_args(command, args);
         if (!checked) return false;
-        command.run({ ...context, args: checked });
+        run_watched(id, command, { ...context, args: checked });
         return true;
+      },
+      watch_commands(fn) {
+        if (typeof fn === "function") command_watchers.push(fn);
       },
       watch_pending(fn) {
         pending_watchers.add(fn);
         return () => void pending_watchers.delete(fn);
       },
-      show_root_list: (win) => tell_root_list(win, true),
+      show_root_list: (win, which) => tell_root_list(win, true, which),
       hide_root_list: (win) => tell_root_list(win, false),
       watch_root_list(fn) {
         root_list_watchers.add(fn);

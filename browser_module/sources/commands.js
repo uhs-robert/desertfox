@@ -8,6 +8,7 @@
 // On a page chrome hints label themselves (the rule says "page_hints"), each hint key starts those hints instead, through the core's `page_hints`.
 
 import { validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import { MARK_ADD_KEY, MARK_JUMP_KEY } from "../../src/shared/mark_names.ts";
 import { matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
 import { event_to_token } from "../../src/shared/keys/token.ts";
@@ -203,8 +204,14 @@ function define(core) {
   // The walk keeps the typed keys of the binding itself (`walk.typed`, the group's keys while a hold is on), because on a match inside a hold the matcher's `keys` leave out the leaf. The count and the register go in the request apart from them.
   const REGISTER_PREFIX = '"';
 
-  function run_native(leaf, result, context) {
-    const { native, args, count_rule } = leaf;
+  // The keys a capture leaf takes by command, as `CAPTURE_NATIVES` in the protocol names the arg.
+  const CAPTURE_KEYS = { "mark.add": MARK_ADD_KEY, "mark.jump": MARK_JUMP_KEY };
+
+  // `typed` is the key that matched. A capture leaf takes it as its arg, and a key that fits no mark is spent: it reaches neither the command nor the page.
+  function run_native(leaf, result, context, typed) {
+    const { native, count_rule, capture } = leaf;
+    if (capture !== undefined && !(Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed))) return true;
+    const args = capture === undefined ? leaf.args : { ...leaf.args, [capture]: typed };
     const count = result.count;
     const counted = count !== undefined && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
     const times = count !== undefined && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1;
@@ -359,7 +366,7 @@ function define(core) {
     if (result.register_keys_ !== undefined && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
     if (leaf === NOTICE_LEAF) return notice_once(path, browser);
     if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
-    return run_native(leaf, result, context);
+    return run_native(leaf, result, context, token);
   }
 
   // Keys in a field. The core calls this, not `key`, while a text field has the focus, because the page types there. It returns true for a key it took, and false to leave the key to the page, which is the default for every key.

@@ -95,6 +95,8 @@
     const PERMISSION_LIST_URLS = new Set([`${PREFERENCES_DIALOGS}permissions.xhtml`, `${PREFERENCES_DIALOGS}sitePermissions.xhtml`]);
     const PRINT_URL = "chrome://global/content/print.html";
     const SANITIZE_URL = "chrome://browser/content/sanitize_v2.xhtml";
+    // Manage Data (Remove All, Remove Selected, Save Changes) deletes cookies and site storage for good. Its Remove Selected confirm opens as a native window gB never labels, so that row is a guard only.
+    const SITE_DATA_URLS = [`${PREFERENCES_DIALOGS}siteDataSettings.xhtml`, `${PREFERENCES_DIALOGS}siteDataRemoveSelected.xhtml`];
     const BOOKMARK_PROPERTIES_URL = "chrome://browser/content/places/bookmarkProperties.xhtml";
     // What a pick of a control in these dialogs waits on (`grants`).
     // Print: Print sends the page to a printer or opens a save picker. Clear recent history: its accept button deletes data for good. The file window: its accept button runs the file with an app or saves it, and Remember stores the choice for good.
@@ -104,6 +106,7 @@
       [PRINT_URL, (element) => !(["select", "summary", "moz-segmented-control-item"].includes(element.localName) || (element.localName === "input" && PRINT_AT_ONCE_INPUTS.has(element.getAttribute("type") ?? "text")) || element.id === "cancel-button")],
       [SANITIZE_URL, (element) => !(["checkbox", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "sanitizeDialogClose")],
       [FILE_HANDLER_URL, (element) => !(["radio", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "chooseButton")],
+      ...SITE_DATA_URLS.map((url) => [url, (element) => !(["searchBox", "sitesList"].includes(element.id) || element.getAttribute("dlgtype") === "cancel")]),
       [BOOKMARK_PROPERTIES_URL, () => false],
     ]);
     // Controls beyond CONTROLS that a dialog's labels take. A text field there still never types: its pick only focuses it, as on a page.
@@ -117,8 +120,8 @@
       if (url.startsWith(PREFERENCES_DIALOGS) || url === EXTERNAL_PROTOCOL_URL || url === CLIENT_CERT_URL || DIALOG_WAITS.has(url)) return true;
       return url === PROMPT_URL && prompt_kind(doc).startsWith("prompt:");
     }
-    // A dialog where a pick can grant, so the user's typed label must name it. The settings sub-dialogs hold prefs only, bar the two permission lists.
-    const grant_dialog = (doc) => labelled_dialog(doc) && (!dialog_url(doc).startsWith(PREFERENCES_DIALOGS) || PERMISSION_LIST_URLS.has(dialog_url(doc)));
+    // A dialog where a pick can grant, so the user's typed label must name it. The settings sub-dialogs hold prefs only, bar the two permission lists and the site data dialogs.
+    const grant_dialog = (doc) => labelled_dialog(doc) && (!dialog_url(doc).startsWith(PREFERENCES_DIALOGS) || PERMISSION_LIST_URLS.has(dialog_url(doc)) || SITE_DATA_URLS.includes(dialog_url(doc)));
     const prompt_kind = (doc) => doc.getElementById("commonDialog")?.getAttribute("windowtype") ?? "";
 
     // Where the targets of the window sit. Each row is a root and what to take under it. A root missing in this Firefox is skipped.
@@ -548,6 +551,7 @@
       const ended = session;
       if (!ended) return;
       session = null;
+      if (ended.key_list_up) hide_key_list(ended);
       undo_all(ended);
       if (tell) send("chrome_hints.end", { session: ended.tag });
     }
@@ -624,7 +628,7 @@
 
     // A key while labels hold the window: ENDS for Escape, a key the hint keymap binds to `mode.escape` or a key with Ctrl, Alt or Meta, TAKEN for a key it binds to `help.whichkey`, { key, token } to hand on, or undefined to leave it alone.
     // A key that is no letter and no hint key (an arrow, F5) goes on as if no labels showed. Plain Escape ends whatever the keymap says, so a session never keeps the window's keys while the extension is gone.
-    // The which-key panel of hint mode is not drawn here yet, so its key is only taken, and the labels stay as on a page.
+    // The key bound to `help.whichkey` is taken and the session shows the hint key list (see `show_key_list`), and the labels stay as on a page.
     function held_key(event, win) {
       const token = core.token_of(event);
       const op = token === null ? undefined : core.hint_mode_keys(win)?.get(token);
@@ -638,14 +642,29 @@
       return op === "whichkey" ? TAKEN : { key, token };
     }
 
+    // A session with labels up has no panel until the first draw, so a key before it shows nothing. An older extension sends no hint panel, and the key then does nothing.
+    function show_key_list(owner) {
+      if (owner.drawn_gen === 0) return;
+      owner.key_list_up = true;
+      core.show_root_list(owner.win, "hint");
+    }
+
+    function hide_key_list(owner) {
+      owner.key_list_up = false;
+      core.hide_root_list(owner.win);
+    }
+
     // While a session runs, each letter and hint key in its window is the session's. Escape ends it here, so it works with no answer from the extension.
     // Tab and Shift-Tab in label mode turn the overlapping labels here, as on a page. In text mode they move the active match, which the extension alone knows.
     function on_key(event) {
       if (!session || !event.isTrusted || event.isComposing || MODIFIER_KEYS.has(event.key)) return;
       if (!core.may_act(session.win)) return end_session(false);
       const typed = held_key(event, session.win);
+      if (typed === TAKEN) return show_key_list(session);
+      // The session's listener stops the key before the which-key file's own close listener sees it, so the session closes the list.
+      if (session.key_list_up) hide_key_list(session);
       if (typed === ENDS) return end_session(true);
-      if (typed === undefined || typed === TAKEN) return;
+      if (typed === undefined) return;
       if (session.drawn_gen === 0) {
         if (session.early_keys.length < MAX_EARLY_KEYS) session.early_keys.push(typed);
         return;

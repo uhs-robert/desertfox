@@ -68,8 +68,8 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   for (const keys of [["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "mode.set", args: { mode: "ignore" } }, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-v>"]), { native: "mode.pass_next", args: {} });
   assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: {} });
-  // Hints, marks and the page's own Escape need DesertFox's page code.
-  for (const keys of [["f"], ["m"], [";", "l"], ["<Esc>"], ["<Escape>"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
+  // Hints and the page's own Escape need DesertFox's page code.
+  for (const keys of [["f"], [";", "l"], ["<Esc>"], ["<Escape>"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   // The bare command line key stays, so the background opens the line as a panel. A line with typed text stays only when its command runs with no page (`tM`) or through the module (`sh`), not for `A` or `;;`.
   assert.equal(node_at(DEFAULT_TREE, [":"]), "forward");
   assert.equal(node_at(DEFAULT_TREE, ["t", "M"]), "forward");
@@ -88,6 +88,33 @@ test("the page keys run in the module's frame script, with the count in `steps` 
   for (const [key, position] of [["t", "top"], ["z", "center"], ["b", "bottom"]]) assert.deepEqual(node_at(DEFAULT_TREE, ["z", key!]), { native: "scroll.align", args: { position } }, `z${key}`);
   for (const keys of [["g", "i"], [";", "f", "e"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "page.focus_input", args: {} }, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, [",", "b"]), { native: "page.blur", args: {} });
+});
+
+test("the marks and the jump list run in the module: a capture leaf takes the typed key, and the rest take a count in `steps`", () => {
+  assert.deepEqual(node_at(DEFAULT_TREE, ["m", ""]), { native: "mark.add", args: {}, capture: "key" });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["'", ""]), { native: "mark.jump", args: {}, capture: "key" });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["`", ""]), { native: "mark.jump", args: {}, capture: "key" });
+  const stepped = (native: string, direction: string) => ({ native, args: { direction, steps: 1 }, count_rule: { param: "steps" } });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["]", "'"]), stepped("mark.step", "next"));
+  assert.deepEqual(node_at(DEFAULT_TREE, ["[", "'"]), stepped("mark.step", "prev"));
+  for (const keys of [["<C-o>"], ["[", "j"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), stepped("page.jump", "older"), keys.join(""));
+  for (const keys of [["<C-i>"], ["]", "j"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), stepped("page.jump", "newer"), keys.join(""));
+  assert.ok(validate_scope_tree(DEFAULT_TREE).ok);
+});
+
+test("a capture leaf is valid only for a native that takes a typed key, under the capture token, naming that arg", () => {
+  const leaf = { native: "mark.add", args: {}, capture: "key" };
+  assert.ok(validate_scope_tree({ children: { m: { children: { "": leaf } } } }).ok);
+  assert.ok(validate_scope_tree({ children: { m: { children: { a: { native: "mark.add", args: { key: "a" } } } } } }).ok, "a fixed key needs no capture");
+  const refused = [
+    { children: { m: { children: { "": { ...leaf, capture: "direction" } } } } },
+    { children: { m: { children: { "": { native: "mark.step", args: { direction: "next", steps: 1 }, capture: "direction" } } } } },
+    { children: { m: { children: { x: leaf } } } },
+    { children: { m: { children: { "": { ...leaf, native: "tab.next", args: {} } } } } },
+    { children: { m: { children: { "": { ...leaf, args: { key: "ab" } } } } } },
+    { children: { m: { children: { a: { native: "mark.add", args: {} } } } } },
+  ];
+  for (const tree of refused) assert.equal(validate_scope_tree(tree).ok, false, JSON.stringify(tree));
 });
 
 test("a module that does not know the page keys skips their leaves and keeps the rest of the tree", () => {
