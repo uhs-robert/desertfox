@@ -139,6 +139,15 @@ test("nothing is taken with the toolbar switch off, another protocol version, no
   }
 });
 
+test("pane_groups(win) gives the state's one-key list and falls back to E for none or a bad one", () => {
+  const cases: [unknown, string[]][] = [[["H", "Q"], ["H", "Q"]], [undefined, ["E"]], [[], ["E"]], ["H", ["E"]], [["two words"], ["E"]], [[7], ["E"]], [["a", "b", "c", "d", "e"], ["E"]]];
+  for (const [pane_groups, expected] of cases) {
+    const { firefox, window } = started({ written: state({ pane_groups }) });
+    const core = firefox.Services.desertfox_browser_module as { pane_groups(win: unknown): string[] };
+    assert.deepEqual([...core.pane_groups(window.win)], expected, JSON.stringify(pane_groups));
+  }
+});
+
 test("unknown fields are accepted, and a row the module cannot run is skipped without losing the others", () => {
   const keys = [
     { key: "J", id: "tab.next", args: {}, label: "new field" },

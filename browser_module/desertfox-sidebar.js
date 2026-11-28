@@ -2,7 +2,7 @@
 // The keys come from the sidebar table in the extension's state (the core's sidebar_row). They act only with the focus in one of those places, never in an add-on's sidebar and never in a text field, except the key that leaves.
 // In a panel the moves type arrow keys, so Firefox keeps its own selection and scrolling. In the strip they move the strip's own keyboard focus.
 // A `hint.browser` binding (`gB`) typed in the history, synced tabs and open tabs lists or the strip starts chrome hints through the start they lend. This feature alone matches it there, since it takes the `g` of `gg`.
-// `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. `E` there starts the same hold inside the E pane group, so EH, EL and EJ run from the sidebar.
+// `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`E` by default) there starts the same hold inside the group, so EH, EL and EJ run from the sidebar.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
 
@@ -287,8 +287,11 @@
     const ONCE_OWNER = "sidebar_once";
     // The chord that ends a hold armed by `sidebar.normal_once` from an extension whose state names no chord.
     const ONCE_KEY = "<A-o>";
-    // The key of the pane group in the extension's default keymap. A remap of it leaves the group to `<A-o>`.
-    const PANE_GROUP = "E";
+    // The keys of the pane group: the extension's `pane_groups`, `E` by default or with an older core.
+    const pane_groups_of = (win) => {
+      const list = core.pane_groups?.(win);
+      return Array.isArray(list) && list.length > 0 ? list : ["E"];
+    };
     // The hold eats every key of the window, so it must end on its own: this long after the prefix and after each key of the sequence.
     const ONCE_IDLE_MS = 3000;
     // Firefox fires the shortcut for the chord's own keydown, so a `sidebar.normal_once` this soon after a chord typed here only confirms it. Else a second chord that ended the hold would start it again.
@@ -358,7 +361,7 @@
       win.gBrowser.selectedBrowser.focus();
     }
 
-    // `group` is the token of a prefix the walk starts inside, with its key already typed: the E pane group, which the sidebar holds itself.
+    // `group` is the token of a prefix the walk starts inside, with its key already typed: a pane group, which the sidebar holds itself.
     function start_once(win, group) {
       const element = core.focused_element(win);
       if (!place_of(win, element)) return { ok: false, error: "The focus is not in the sidebar" };
@@ -398,10 +401,10 @@
       return true;
     }
 
-    // The E pane group in a sidebar place, with no field and no row of the sidebar table on E: the sequence starts inside the group, so EH, EL and EJ reach the extension as `E <key>` and run from the tree. The same hold as `<A-o>`, so it ends the same way.
+    // A pane group key in a sidebar place, with no field and no row of the sidebar table on it: the sequence starts inside the group, so EH, EL and EJ reach the extension as `<group key> <key>` and run from the tree. The same hold as `<A-o>`, so it ends the same way.
     function pane_group_key(win, place, token, event) {
-      if (token !== PANE_GROUP || once_missing || place.field || event.repeat || event.ctrlKey || event.altKey || event.metaKey || core.sidebar_row(win, [token])) return false;
-      if (!start_once(win, PANE_GROUP).ok) return false;
+      if (!pane_groups_of(win).includes(token) || once_missing || place.field || event.repeat || event.ctrlKey || event.altKey || event.metaKey || core.sidebar_row(win, [token])) return false;
+      if (!start_once(win, token).ok) return false;
       event.preventDefault();
       event.stopPropagation();
       return true;
