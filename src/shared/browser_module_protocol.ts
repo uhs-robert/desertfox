@@ -109,6 +109,11 @@ export const DEVTOOLS_TOOL_KEYS: DevtoolsKeyRow[] = [
   { key: "J", action: "tab.next" },
   { key: "K", action: "tab.prev" },
 ];
+// The second keys of the `g` prefix above with their panel labels, for `which_key.modes.devtools`. The module matches these keys in code, so the extension names them here to draw them.
+export const DEVTOOLS_TOOL_SECOND_KEYS: readonly { keys: string; label: string }[] = [
+  { keys: "t", label: "Next tool" },
+  { keys: "T", label: "Previous tool" },
+];
 // Pushed only to a module whose hello says the `devtools_cmdline` feature, for the same reason. `:` opens the command line panel over the toolbox's inspected tab.
 export const DEVTOOLS_CMDLINE_KEY: DevtoolsKeyRow = { key: ":", action: "cmdline.open" };
 // The rows past the tree keys, each list behind the hello flag of its feature. A new feature adds its flag and rows here, and the background pushes them.
@@ -294,8 +299,8 @@ export const MAX_ADDRESS_TREE_SITES = 32;
 export type WhichKeyTableRow = { keys: string; command: string; more?: true };
 export type WhichKeyTablePanel = { title: string[]; rows: WhichKeyTableRow[] };
 // `root` is the panel of the keys with nothing typed, which `help.whichkey` shows on a locked page. An older module ignores it.
-// `modes` holds a panel set per table the module matches outside the tree, keyed by path as `panels` is: `sidebar` for the sidebar table (its rows and the `hint.browser` bindings) and `range` for the strip's tab range. A feature names its set when it tells the core its half-typed keys (`set_pending_keys`). An older module ignores the field.
-export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range"] as const;
+// `modes` holds a panel set per table the module matches outside the tree, keyed by path as `panels` is: `sidebar` for the sidebar table (its rows and the `hint.browser` bindings) and `range` for the strip's tab range and `devtools` for the DevTools `g` group, whose second keys the module owns (`DEVTOOLS_TOOL_SECOND_KEYS`). A feature names its set when it tells the core its half-typed keys (`set_pending_keys`). An older module ignores the field.
+export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"] as const;
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>> };

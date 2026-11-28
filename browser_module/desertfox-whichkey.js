@@ -135,7 +135,7 @@
     const MAX_WHICH_KEY_BYTES = 49152;
     const MAX_WHICH_KEY_PANELS = 64;
     const MAX_WHICH_KEY_MODE_PANELS = 16;
-    const WHICH_KEY_MODE_SOURCES = ["sidebar", "range"];
+    const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
     const MAX_WHICH_KEY_ROWS = 80;
     const MAX_WHICH_KEY_TITLE_PARTS = 8;
     const MAX_WHICH_KEY_LABEL_CHARS = 60;
