@@ -1120,11 +1120,16 @@ async function notice_world() {
   const shown: unknown[][] = [];
   const asked: number[] = [];
   const open_tabs = new Set([3, 4]);
+  // With `hold` on, each lookup waits until the test answers it from `waiting`.
+  const lookups = { hold: false, waiting: [] as ((open: boolean) => void)[] };
   let module: ReturnType<typeof create_browser_module> | undefined;
   const world = setup({
     kinds: NOTICE_KINDS,
     more: {
-      tab_exists: async (tab_id) => (asked.push(tab_id), open_tabs.has(tab_id)),
+      tab_exists: async (tab_id) => {
+        asked.push(tab_id);
+        return lookups.hold ? new Promise<boolean>((resolve) => void lookups.waiting.push(resolve)) : open_tabs.has(tab_id);
+      },
       show_notice: async (tab_id, id, text, kind) => {
         shown.push([tab_id, id, text, kind]);
         await module!.show_toast(tab_id, false, false, text, kind);
@@ -1134,7 +1139,7 @@ async function notice_world() {
   module = world.module;
   await world.module.sync();
   await world.raise_bar();
-  return { ...world, shown, asked, open_tabs };
+  return { ...world, shown, asked, open_tabs, lookups };
 }
 
 test("a copy notice lands in the tab's bar entry as Copied N characters, built from the table", async () => {
@@ -1156,6 +1161,41 @@ test("notices are limited per tab: a burst shows one, another tab still gets its
   world.config.now += NOTICE_MIN_GAP_MS;
   await deliver(world, [notice("n5", { tab_id: 3, notice: "copied_chars", n: 5 })]);
   assert.equal(world.shown.length, 3);
+});
+
+test("a pending tab lookup blocks every other notice for its tab, however long it waits, and the gap counts from the delivery", async () => {
+  const world = await notice_world();
+  world.lookups.hold = true;
+  await deliver(world, [notice("n1", { tab_id: 3, notice: "copied_chars", n: 1 })]);
+  world.config.now += NOTICE_MIN_GAP_MS * 4;
+  await deliver(world, [notice("n2", { tab_id: 3, notice: "copied_chars", n: 2 }), notice("n3", { tab_id: 3, notice: "copied_chars", n: 3 })]);
+  assert.equal(world.lookups.waiting.length, 1, "no second lookup starts for the tab");
+  world.lookups.waiting.shift()!(true);
+  await settle(world);
+  assert.deepEqual(world.shown.map(([, , text]) => text), ["Copied 1 character"]);
+  world.lookups.hold = false;
+  await deliver(world, [notice("n4", { tab_id: 3, notice: "copied_chars", n: 4 })]);
+  assert.equal(world.shown.length, 1, "within the gap of the delivery, though the request came long before");
+  world.config.now += NOTICE_MIN_GAP_MS;
+  await deliver(world, [notice("n5", { tab_id: 3, notice: "copied_chars", n: 5 })]);
+  assert.equal(world.shown.length, 2);
+});
+
+test("a lookup that answers late that the tab is gone clears only its own mark, so a later notice still waits its turn", async () => {
+  const world = await notice_world();
+  world.lookups.hold = true;
+  await deliver(world, [notice("n1", { tab_id: 3, notice: "copied_chars", n: 1 })]);
+  world.config.now += NOTICE_MIN_GAP_MS * 4;
+  await deliver(world, [notice("n2", { tab_id: 3, notice: "copied_chars", n: 2 })]);
+  world.lookups.waiting.shift()!(false);
+  await settle(world);
+  assert.deepEqual(world.shown, [], "the gone tab shows nothing, and the notice that came while it waited was dropped");
+  await deliver(world, [notice("n3", { tab_id: 3, notice: "copied_chars", n: 3 })]);
+  await deliver(world, [notice("n4", { tab_id: 3, notice: "copied_chars", n: 4 })]);
+  assert.equal(world.lookups.waiting.length, 1, "the newer lookup holds the tab");
+  world.lookups.waiting.shift()!(true);
+  await settle(world);
+  assert.deepEqual(world.shown.map((row) => row[2]), ["Copied 3 characters"]);
 });
 
 test("a notice with an unknown id, a bad count, a bad or missing tab, or extra text shows nothing, and only the id and count are read", async () => {

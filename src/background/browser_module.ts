@@ -719,7 +719,9 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   };
 
   // The module asks for a toast after an action it ran. Only the id and the count come from it: the text is the table's, and the tab is only checked to exist, never read. Each tab gets at most one per NOTICE_MIN_GAP_MS, as the module is not trusted to limit itself.
-  const last_notice_at = new Map<number, number>();
+  const delivered_notice_at = new Map<number, number>();
+  // A tab whose `tab_exists` lookup is still pending. The gap's expiry never touches it, so no second notice for the tab starts while the first waits.
+  const notice_lookups = new Set<number>();
   const show_module_notice = async (args: ModuleArgs): Promise<void> => {
     const { tab_id, notice, n } = args;
     if (!deps.show_notice || !deps.tab_exists || typeof tab_id !== "number" || !Number.isInteger(tab_id) || typeof notice !== "string" || !Object.hasOwn(MODULE_NOTICES, notice)) return;
@@ -728,11 +730,15 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const text = template(n);
     if (text === undefined) return;
     const now = deps.now();
-    for (const [id, at] of last_notice_at) if (now - at >= NOTICE_MIN_GAP_MS) last_notice_at.delete(id);
-    if (last_notice_at.has(tab_id)) return;
-    // Held across the await, so two pushes read at once cannot both pass. A tab that does not exist gives it back.
-    last_notice_at.set(tab_id, now);
-    if (!(await deps.tab_exists(tab_id))) return void last_notice_at.delete(tab_id);
+    for (const [id, at] of delivered_notice_at) if (now - at >= NOTICE_MIN_GAP_MS) delivered_notice_at.delete(id);
+    if (notice_lookups.has(tab_id) || delivered_notice_at.has(tab_id)) return;
+    notice_lookups.add(tab_id);
+    try {
+      if (!(await deps.tab_exists(tab_id))) return;
+    } finally {
+      notice_lookups.delete(tab_id);
+    }
+    delivered_notice_at.set(tab_id, deps.now());
     await deps.show_notice(tab_id, `module_notice.${notice}`, text, kind);
   };
 
