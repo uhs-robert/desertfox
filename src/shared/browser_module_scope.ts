@@ -100,8 +100,11 @@ export const is_hint_leaf = (leaf: TreeLeaf): boolean => leaf.steps.some((step) 
 // `/` and `?` open the find line. `*` and `#` search the selected text and open nothing.
 const opens_find_line = (step: LeafStep): boolean => step.invocation.id === "find.open" && step.invocation.args?.["source"] !== "word";
 
+// A leaf whose line opens through the router, not `cmdline.open`: a key whose command prompts for a value (`o`), or a find key.
+export const prompts_or_opens_find = (leaf: TreeLeaf): boolean => leaf.steps.some((step) => step.invocation.prompt !== undefined || opens_find_line(step));
+
 // A forward leaf after which the line opens: a line key (`:`, `tM`), a find key, or a key whose command prompts for a value (`o`).
-const prompts_or_opens_line = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => opens_line_leaf(leaf, allowed) || leaf.steps.some((step) => step.invocation.prompt !== undefined || opens_find_line(step));
+const prompts_or_opens_line = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => opens_line_leaf(leaf, allowed) || prompts_or_opens_find(leaf);
 
 type Pruning = { allowed: ReadonlySet<string>; check_args: CheckCommandArgs; native_allowed: NativeAllowed; line_keys: string[]; hint_keys: string[]; find_keys: string[] };
 

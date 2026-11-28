@@ -1300,3 +1300,44 @@ test("a tree with no mark leaves, as an older extension sends, keeps m and the q
   const { press } = started({ written: state({ tree: { ...DEFAULT_TREE, children } }) });
   for (const key of ["m", "'", "`"]) assert.equal(press(key).prevented, false, key);
 });
+
+// ---- The one-shot walk the core hands out (`key_walk`), as the sidebar's prefix feeds it.
+
+type Walk = { feed(event: FakeEvent): { kind: string; keys?: string; held?: boolean; forward?: boolean }; end(): void };
+const walk_of = (core: Core, win: unknown, options: { group?: string } = {}) => (core as unknown as { key_walk(win: unknown, options: object): Walk | undefined }).key_walk(win, options);
+
+test("a one-shot walk runs one sequence of the tree with its count, starts inside a group, and refuses a group the tree lacks", () => {
+  const tree: ScopeTree = { children: { g: { children: { t: "forward" } }, E: { children: { H: "forward" } }, ":": "forward" }, line_keys: [":"] };
+  const { core, window: fake, runs } = started({ written: state({ tree }) });
+  const window = { win: vm.runInContext("globalThis", fake.win.context!) };
+  const walk = walk_of(core, window.win)!;
+  assert.deepEqual(["3", "g"].map((key) => walk.feed(key_event(key)).kind), ["pending", "pending"]);
+  assert.deepEqual(plain(core.module_pending(window.win)), { keys: ["g"], count: 3 });
+  assert.deepEqual(plain(walk.feed(key_event("t"))), { kind: "ran", keys: "g t", held: false, forward: true });
+  assert.deepEqual(runs(), [{ keys: "g t", count: 3 }]);
+  walk.end();
+  assert.equal(core.module_pending(window.win), undefined);
+  const grouped = walk_of(core, window.win, { group: "E" })!;
+  assert.deepEqual(plain(grouped.feed(key_event("x"))), { kind: "none", keys: "E x" });
+  assert.equal(walk_of(core, window.win, { group: "Q" }), undefined);
+});
+
+test("after a one-shot line key the walk holds the typed text for the line, and a reset or a tab switch ends a walk under way", () => {
+  const tree: ScopeTree = { children: { g: { children: { t: "forward" } }, ":": "forward" }, line_keys: [":"] };
+  const { core, window: fake, second, press, on_tab } = started({ written: state({ tree }) });
+  const window = { win: vm.runInContext("globalThis", fake.win.context!) };
+  const walk = walk_of(core, window.win)!;
+  assert.equal(walk.feed(key_event(":")).kind, "line");
+  assert.deepEqual(["a", "b"].map((key) => walk.feed(key_event(key)).kind), ["held", "held"]);
+  walk.end();
+  assert.equal(core.take_held_keys(window.win, true), "ab", "the end of the walk dropped the line's text");
+  const reset = walk_of(core, window.win)!;
+  reset.feed(key_event("g"));
+  // A key on the page starts the page's own walk.
+  press("x");
+  assert.equal(reset.feed(key_event("t")).kind, "ended", "a page key kept the one-shot walk");
+  const switched = walk_of(core, window.win)!;
+  switched.feed(key_event("g"));
+  on_tab(second);
+  assert.equal(switched.feed(key_event("t")).kind, "ended");
+});
