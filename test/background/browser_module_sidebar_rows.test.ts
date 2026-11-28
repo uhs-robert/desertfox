@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { arm_sidebar_once, create_browser_module, take_held_keys, focus_keys_of_keymap, pane_groups_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
+import { arm_sidebar_once, create_browser_module, take_held_keys, focus_keys_of_keymap, pane_groups_of_keymap, sidebar_groups_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -184,4 +184,56 @@ test("the range table leaves out a leaf with another command, two actions, a gua
   assert.deepEqual(rows, [{ keys: ["<Escape>"], kind: "end" }, { keys: ["j"], kind: "move" }]);
   assert.deepEqual(tab_range_rows_of(range({ j: with_args("tab.visual", { action: "down" }) }), () => undefined), []);
   assert.deepEqual(tab_range_rows_of(undefined, any_args), []);
+});
+
+// ---- Container keys: the strip's groups and the range's container rows.
+
+const compiled_with = (keymap_config: Record<string, unknown>, settings: Record<string, unknown> = {}): CompiledKeymap =>
+  compile_config({ config: { ...empty_config(), keymap: keymap_config, settings }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+
+test("the range gets a container row for each container key, and no row for the prefix that opens a prompt", () => {
+  const rows = tab_range_rows_of(compiled_with({ container_keys: { w: "Work", h: "Home" } }), real_check);
+  const keys = rows.map((row) => row.keys.join(" "));
+  assert.ok(keys.includes("c w") && keys.includes("c h"), keys.join(","));
+  assert.deepEqual(rows.find((row) => row.keys.join(" ") === "c w"), { keys: ["c", "w"], kind: "act" });
+  assert.ok(!keys.some((key) => key.startsWith("C ")), "C got a row");
+  assert.deepEqual(tab_range_keys_of(rows), rows);
+});
+
+test("a remapped reopen prefix moves the range's container rows, and an explicit range key wins over a generated one", () => {
+  const remapped = tab_range_rows_of(compiled_with({ container_keys: { w: "Work" } }, { container_prefixes: { reopen: "X", tab: "Y" } }), real_check).map((row) => row.keys.join(" "));
+  assert.ok(remapped.includes("X w") && !remapped.includes("c w"), remapped.join(","));
+  const own = compiled_with({ container_keys: { w: "Work" }, tab_visual: { cw: { id: "tab.act", args: { action: "pin" } } } });
+  const own_rows = tab_range_rows_of(own, real_check);
+  assert.ok(own_rows.some((row) => row.keys.join(" ") === "c w"));
+  const leaf_of = (own.modes as Record<string, TreeNode>)["tab_visual"] as TreeNode & { kind: "branch" };
+  const c = leaf_of.children["c"] as TreeNode & { kind: "branch" };
+  assert.equal((c.children["w"] as TreeLeaf).steps[0]!.invocation.args?.["action"], "pin");
+});
+
+test("container rows come last under the row cap: they fill only what the base rows leave, and the last go first", () => {
+  // Single last keys: 36 of them are more than the room.
+  const keys = Object.fromEntries([..."abcdefghijklmnopqrstuvwxyz0123456789"].map((key) => [key, `Box${key}`]));
+  const base = tab_range_rows_of(compiled_default(), real_check);
+  const rows = tab_range_rows_of(compiled_with({ container_keys: keys }), real_check);
+  assert.equal(rows.length, MAX_KEY_ROWS);
+  for (const row of base) assert.ok(rows.some((one) => one.keys.join(" ") === row.keys.join(" ")), `${row.keys.join(" ")} was cut`);
+  assert.equal(rows.filter((row) => row.keys[0] === "c").length, MAX_KEY_ROWS - base.length);
+  assert.deepEqual(tab_range_keys_of(rows), rows);
+});
+
+test("the strip's groups are the one-key prefixes with container keys, follow a remap, skip chords and sidebar rows, and are capped", () => {
+  const sidebar = (keymap_config: Record<string, unknown>, settings: Record<string, unknown> = {}, rows: { keys: string[]; id: string }[] = []) =>
+    sidebar_groups_of_keymap(compiled_with(keymap_config, settings), rows as never);
+  assert.deepEqual(sidebar({ container_keys: { w: "Work" } }), ["c", "C"]);
+  assert.deepEqual(sidebar({ container_keys: { w: "Work" } }, { container_prefixes: { reopen: "X", tab: "Y" } }), ["X", "Y"]);
+  assert.deepEqual(sidebar({ container_keys: { w: "Work" } }, {}, [{ keys: ["c"], id: "sidebar.close_item" }]), ["C"]);
+  assert.deepEqual(sidebar({}), []);
+  assert.deepEqual(sidebar({ container_keys: { w: "Work" } }, { container_prefixes: { reopen: "<C-x>", tab: "C" } }), ["C"]);
+  assert.deepEqual(sidebar_groups_of_keymap(undefined, []), []);
+});
+
+test("a user key that binds open.url with a container in its own group makes that group one", () => {
+  const groups = sidebar_groups_of_keymap(compiled_with({ normal: { zw: { id: "open.url", args: { where: "tab", container: "Work" }, prompt: { param: "url" } } } }), []);
+  assert.deepEqual(groups, ["z"]);
 });
