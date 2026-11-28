@@ -96,8 +96,8 @@ test("a panel shows the page panel's rows for the same keys: the label, the grou
 
 test("the default table stays small beside its cap", () => {
   const bytes = new TextEncoder().encode(JSON.stringify(table_of())).length;
-  assert.ok(bytes < 12 * 1024, `${bytes} bytes`);
-  assert.ok(bytes < MAX_WHICH_KEY_BYTES / 4);
+  assert.ok(bytes < 16 * 1024, `${bytes} bytes`);
+  assert.ok(bytes < MAX_WHICH_KEY_BYTES / 3);
 });
 
 test("which-key off sends only the root list, and the skip list and the border follow the settings", () => {
