@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BROWSER_MODULE_PROTOCOL_VERSION, SIDEBAR_ONCE_KIND, sidebar_keys_of, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
@@ -147,7 +147,8 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
     return container;
   };
   const all_tabs_panel: number[] = [];
-  const tab_container = { verticalMode: vertical, ariaFocusableItems: [strip_tabs[0], label, strip_tabs[1], strip_tabs[2]], ariaFocusedItem: null as FakeNode | null };
+  const strip_events = make_target();
+  const tab_container = { verticalMode: vertical, ariaFocusableItems: [strip_tabs[0], label, strip_tabs[1], strip_tabs[2]], ariaFocusedItem: null as FakeNode | null, addEventListener: strip_events.addEventListener, removeEventListener: strip_events.removeEventListener };
   const win = fake.win as unknown as Record<string, unknown> & { gBrowser: Record<string, unknown> };
   Object.assign(win, {
     windowRoot: root,
@@ -201,7 +202,7 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
   const run_timers = () => {
     while (timers.length > 0) timers.splice(0).forEach((run) => run());
   };
-  return { firefox, win, fake, main_doc, panel_doc, page, tab, container_of, strip_tabs, label, group, tab_container, removed, all_tabs_panel, typed, timers, run_timers, focus, press, root, own, watchers };
+  return { firefox, win, fake, main_doc, panel_doc, page, tab, container_of, strip_tabs, label, group, tab_container, strip_events, removed, all_tabs_panel, typed, timers, run_timers, focus, press, root, own, watchers };
 }
 
 const panel_row = (doc: FakeDocument, more: Partial<FakeNode> = {}) => make_node(doc, "sidebar-tab-row", { attributes: { tabindex: "0" }, ...more });
@@ -1062,4 +1063,167 @@ test("the keys work in the synced tabs panel, old and new", () => {
     run_timers();
     assert.deepEqual(typed, ["ArrowDown"]);
   }
+
+// ---- The tab range in the vertical strip, `v`.
+
+const RANGE_KEYS = [
+  { keys: ["<Escape>"], kind: "end" },
+  { keys: ["G"], kind: "move" },
+  { keys: ["d"], kind: "act" },
+  { keys: ["g", "a"], kind: "act" },
+  { keys: ["g", "g"], kind: "move" },
+  { keys: ["j"], kind: "move" },
+  { keys: ["k"], kind: "move" },
+  { keys: ["p"], kind: "act" },
+];
+const range_state = (patch: Record<string, unknown> = {}) => state({ sidebar_keys: [...SIDEBAR_KEYS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: RANGE_KEYS, ...patch });
+
+function range_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = setup({ vertical: true, written: range_state(), ...options });
+  const from_module = () => plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { id?: string; kind?: string; args?: Record<string, unknown> }[];
+  const write = (message: Record<string, unknown>) => {
+    const list = (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as unknown[]).slice(-10);
+    env.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, sent_at: Date.now(), ...message }]);
+  };
+  const is_range = (message: { kind?: string }) => message.kind === "tab_range.start" || message.kind === "tab_range.key";
+  const runs = () => from_module().filter(is_range).map((message) => message.args);
+  const kinds = () => from_module().filter(is_range).map((message) => message.kind);
+  // The extension's answer to the newest range request. `value` says whether its range goes on.
+  const answer = async (ok: boolean, value?: "on" | "off") => {
+    write({ reply_to: from_module().filter(is_range).at(-1)!.id, ok, ...(ok ? {} : { error: "refused" }), ...(value && { value }) });
+    await settle();
+  };
+  // The strip has the focus on its first tab, and the strip's own focus sits on `item`.
+  const in_strip = (item: FakeNode) => {
+    env.win.gBrowser.selectedTab = env.strip_tabs[0];
+    env.focus(env.strip_tabs[0]!);
+    env.tab_container.ariaFocusedItem = item;
+  };
+  const start = async (item = env.strip_tabs[2]!) => {
+    in_strip(item);
+    assert.ok(env.press("v").prevented, "v was not taken");
+    await settle();
+  };
+  return { ...env, runs, kinds, answer, in_strip, start };
+}
+
+test("v in the strip makes the focused tab the active one, starts the range there, and j, gg, k and G go to the extension while the strip's focus stays", async () => {
+  const { win, strip_tabs, tab_container, press, runs, kinds, start } = range_setup();
+  await start();
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[2]);
+  assert.equal(strip_tabs[2]!.focused, 1, "the tab took no focus before the switch, so Firefox would take it from the strip");
+  for (const key of ["j", "g", "g", "k", "G"]) assert.ok(press(key).prevented, `${key} was not taken`);
+  await settle();
+  assert.deepEqual(runs(), [{ keys: "v" }, { keys: "j" }, { keys: "g g" }, { keys: "k" }, { keys: "G" }]);
+  assert.deepEqual(kinds(), ["tab_range.start", "tab_range.key", "tab_range.key", "tab_range.key", "tab_range.key"]);
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[2], "a range key moved the strip's focus");
+});
+
+test("an action ends the range once the extension says so, a refused one keeps it, and a key after the range ended drops it", async () => {
+  const { strip_tabs, label, tab_container, press, runs, answer, start } = range_setup();
+  await start();
+  press("p");
+  await settle();
+  await answer(true, "off");
+  tab_container.ariaFocusedItem = strip_tabs[0]!;
+  press("j");
+  assert.equal(tab_container.ariaFocusedItem, label, "j after the action did not move the strip's focus");
+  await start();
+  press("g");
+  press("a");
+  await settle();
+  await answer(false);
+  press("j");
+  await settle();
+  // A refused action kept the range, and the extension now says this j came once it was over.
+  await answer(true, "off");
+  tab_container.ariaFocusedItem = strip_tabs[0]!;
+  press("j");
+  assert.equal(tab_container.ariaFocusedItem, label, "j after the range ended did not move the strip's focus");
+  await settle();
+  assert.deepEqual(runs().map((args) => args?.["keys"]), ["v", "p", "v", "g a", "j"]);
+});
+
+test("Escape ends the range at once, and a key off the table ends it with the table's end and goes on as a sidebar key", async () => {
+  const { strip_tabs, label, tab_container, all_tabs_panel, press, runs, start } = range_setup();
+  await start();
+  assert.ok(press("Escape").prevented);
+  tab_container.ariaFocusedItem = strip_tabs[0]!;
+  press("j");
+  assert.equal(tab_container.ariaFocusedItem, label);
+  await start();
+  assert.ok(press("/").prevented);
+  assert.deepEqual(all_tabs_panel, [1], "/ did not run as a sidebar key");
+  await settle();
+  assert.deepEqual(runs().map((args) => args?.["keys"]), ["v", "<Escape>", "v", "<Escape>"]);
+});
+
+test("a refused start, a tab switch, a focus move out of the strip and a new DesertFox each end the range", async () => {
+  const ends = async (end: (env: ReturnType<typeof range_setup>) => Promise<void> | void, why: string) => {
+    const env = range_setup();
+    await env.start();
+    await end(env);
+    env.in_strip(env.strip_tabs[0]!);
+    env.press("j");
+    assert.equal(env.tab_container.ariaFocusedItem, env.label, `j did not move the strip's focus after ${why}`);
+    return env.runs().map((args) => args?.["keys"]);
+  };
+  assert.deepEqual(await ends((env) => env.answer(false), "a refused start"), ["v"]);
+  assert.deepEqual(await ends((env) => env.strip_events.fire("TabSelect", key_event("TabSelect")), "a tab switch"), ["v"]);
+  assert.deepEqual(
+    await ends(async (env) => {
+      env.focus(env.page);
+      await settle();
+    }, "a focus move"),
+    ["v", "<Escape>"],
+  );
+  // A new DesertFox has a message list of its own, so only the j matters there.
+  await ends((env) => {
+    env.firefox.start_extension();
+    env.firefox.write_state(range_state());
+  }, "a new DesertFox");
+});
+
+test("<A-o> inside a range ends it with the table's end and keeps the hold, so a later strip key no longer drives the range", async () => {
+  const env = range_setup({ written: range_state({ tree: ONCE_TREE, normal_once_keys: ["<A-o>"] }) });
+  await env.start();
+  assert.ok(env.press("o", { altKey: true }).prevented);
+  const core = env.firefox.Services.desertfox_browser_module as { keys_held_by(win: unknown): unknown };
+  assert.equal(core.keys_held_by(env.win), "sidebar_once");
+  env.press("Escape");
+  env.in_strip(env.strip_tabs[0]!);
+  env.press("j");
+  assert.equal(env.tab_container.ariaFocusedItem, env.label, "j after the chord still went to the range");
+  await settle();
+  assert.deepEqual(env.runs().map((args) => args?.["keys"]), ["v", "<Escape>"]);
+});
+
+test("v takes nothing in a panel, on a group label or without a range table, and nothing reaches the extension", async () => {
+  const panel = range_setup();
+  panel.focus(panel_row(panel.panel_doc));
+  assert.equal(panel.press("v").prevented, false, "v was taken in a panel");
+  const on_label = range_setup();
+  on_label.in_strip(on_label.label);
+  assert.equal(on_label.press("v").prevented, false, "v was taken on a group label");
+  const no_table = range_setup({ written: range_state({ tab_range_keys: undefined }) });
+  no_table.in_strip(no_table.strip_tabs[2]!);
+  assert.equal(no_table.press("v").prevented, false, "v was taken without a range table");
+  assert.equal(no_table.win.gBrowser.selectedTab, no_table.strip_tabs[0]);
+  await settle();
+  assert.deepEqual([panel.runs(), on_label.runs(), no_table.runs()], [[], [], []]);
+});
+
+test("the core's range table takes what tab_range_keys_of takes, and names its first end row", () => {
+  for (const table of [RANGE_KEYS, "j", [{ keys: ["j"], kind: "jump" }], [{ keys: ["g"], kind: "move" }, { keys: ["g", "g"], kind: "move" }], [{ keys: ["j"], kind: "move" }, { keys: ["j"], kind: "end" }]]) {
+    const { firefox, win } = setup({ written: range_state({ tab_range_keys: table }) });
+    const core = firefox.Services.desertfox_browser_module as { tab_range_row(win: unknown, keys: string[]): { kind?: string } | undefined };
+    const rows = tab_range_keys_of(table);
+    assert.equal(core.tab_range_row(win, ["j"])?.kind, rows?.find((row) => row.keys.join(" ") === "j")?.kind, JSON.stringify(table));
+  }
+  const { firefox, win } = setup({ written: range_state() });
+  const core = firefox.Services.desertfox_browser_module as { tab_range_row(win: unknown, keys: string[]): unknown; tab_range_end(win: unknown): unknown };
+  assert.deepEqual(plain(core.tab_range_row(win, ["g"])), { prefix: true });
+  assert.deepEqual(plain(core.tab_range_end(win)), ["<Escape>"]);
+  const off = setup({ written: range_state({ enabled: false }) });
+  assert.equal((off.firefox.Services.desertfox_browser_module as { tab_range_end(win: unknown): unknown }).tab_range_end(off.win), undefined);
 });

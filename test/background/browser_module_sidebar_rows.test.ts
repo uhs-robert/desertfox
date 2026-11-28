@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arm_sidebar_once, create_browser_module, focus_keys_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of } from "../../src/background/browser_module.ts";
+import "../../src/background/command_modules.ts";
+import { arm_sidebar_once, create_browser_module, focus_keys_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
 import type { CheckCommandArgs } from "../../src/background/browser_module.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, BROWSER_MODULE_STATE_STORAGE_KEY, focus_keys_of, MAX_KEY_ROWS, normal_once_keys_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, BROWSER_MODULE_STATE_STORAGE_KEY, focus_keys_of, MAX_KEY_ROWS, normal_once_keys_of, tab_range_keys_of } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleArgs, ModuleStatus } from "../../src/shared/browser_module_protocol.ts";
 import { create_module_call } from "../../src/background/browser_module_call.ts";
 import { COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
@@ -105,4 +112,43 @@ test("the state names the chords of mode.normal_once and the tree's forward keys
   assert.deepEqual(focus_keys_of_keymap(compiled, tree), ["g p", "<C-w>"]);
   assert.deepEqual(normal_once_keys_of(["<A-o>", "two words"]), undefined);
   assert.deepEqual(focus_keys_of(["g p", 3]), undefined);
+});
+
+// ---- The tab range in the vertical strip.
+
+const real_check: CheckCommandArgs = (id, args) => {
+  const command = registry.get(id);
+  const checked = command && check_args(command, args);
+  return checked?.ok ? checked.args : undefined;
+};
+const compiled_default = (): CompiledKeymap => compile_config({ config: { ...empty_config(), keymap: {} }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+
+test("the default keymap gives the strip's range table, and the sidebar table the v that starts it", () => {
+  const keymap = compiled_default();
+  const rows = tab_range_rows_of(keymap, real_check);
+  const by_kind = (kind: string) => rows.filter((row) => row.kind === kind).map((row) => row.keys.join(" "));
+  assert.deepEqual(by_kind("move"), ["G", "g g", "j", "k"]);
+  assert.deepEqual(by_kind("act"), ["D", "b", "d", "g a", "m", "p", "r", "w", "y o", "y t", "y u", "y y"]);
+  assert.deepEqual(by_kind("end"), ["<C-[>", "<Escape>"]);
+  // The keys of normal mode that end the range first, and the key panel, need a page.
+  assert.ok(!rows.some((row) => ["g t", "?", "<A-?>"].includes(row.keys.join(" "))));
+  assert.deepEqual(tab_range_keys_of(rows), rows);
+  assert.ok(sidebar_rows_of(keymap, real_check).some((row) => row.keys.join(" ") === "v" && row.id === "sidebar.visual"));
+});
+
+test("the range table leaves out a leaf with another command, two actions, a guard, a prompt or refused args, and is empty with no keymap", () => {
+  const range = (children: Record<string, TreeNode>): CompiledKeymap => ({ ...keymap({}), modes: { normal: branch({}), tab_visual: branch(children) } }) as unknown as CompiledKeymap;
+  const with_args = (id: string, args: Record<string, unknown>, more: Partial<TreeLeaf> = {}): TreeLeaf => ({ kind: "leaf", steps: [{ invocation: { id, args }, runs_in: "background", count_rule: "repeat" }], ...more });
+  const mixed = with_args("tab.act", { action: "pin" });
+  mixed.steps.push({ invocation: { id: "tab.next" }, runs_in: "background", count_rule: "repeat" });
+  // The first close moves the focus out of the range, so a second one would close that tab.
+  const two_acts = with_args("tab.act", { action: "close" });
+  two_acts.steps.push(two_acts.steps[0]!);
+  const rows = tab_range_rows_of(
+    range({ c: two_acts, j: with_args("tab.visual", { action: "down" }), s: with_args("tab.visual", { action: "start" }), x: mixed, a: with_args("tab.act", { action: "pin" }, { when_focus: "input" }), q: with_args("mode.set", { mode: "insert" }), "<Escape>": with_args("mode.escape", {}) }),
+    any_args,
+  );
+  assert.deepEqual(rows, [{ keys: ["<Escape>"], kind: "end" }, { keys: ["j"], kind: "move" }]);
+  assert.deepEqual(tab_range_rows_of(range({ j: with_args("tab.visual", { action: "down" }) }), () => undefined), []);
+  assert.deepEqual(tab_range_rows_of(undefined, any_args), []);
 });

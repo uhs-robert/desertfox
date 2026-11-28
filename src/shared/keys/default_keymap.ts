@@ -654,6 +654,7 @@ const SIDEBAR_KEYS: ModeBindings = {
   d: { id: "sidebar.close_item", label: "Close the tab" },
   "/": { id: "sidebar.filter", label: "Filter the list" },
   "<Escape>": { id: "sidebar.leave", label: "Leave the sidebar" },
+  v: { id: "sidebar.visual", label: "Select a range of tabs" },
 };
 
 // Each child mode takes the keys of its parent that it does not bind itself (`src/shared/keys/mode_parents.ts`).
