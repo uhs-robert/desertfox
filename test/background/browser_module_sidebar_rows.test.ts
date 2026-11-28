@@ -117,6 +117,9 @@ test("the pane groups are the one-key prefixes that mostly hold pane command lea
   // A mixed prefix is never claimed, with one stray pane leaf or none.
   assert.deepEqual(pane_groups_of_keymap(keymap(branch({ g: branch({ B: leaf("hint.browser"), t: leaf("tab.goto"), p: leaf("pane.focus") }), ",": branch({ e: leaf("pane.focus"), r: leaf("config.reload"), s: leaf("tab.next") }) }))), []);
   // Modifier chords, a deeper prefix and a bare leaf are left out.
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ "<AC-e>": pane("H"), "<CS-e>": pane("H"), "<MS-e>": pane("H"), "<S-e>": pane("H") }))), ["<S-e>"]);
+  // Exactly half pane leaves is not more than half.
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ x: branch({ a: leaf("pane.move"), b: leaf("tab.next") }) }))), []);
   assert.deepEqual(pane_groups_of_keymap(keymap(branch({ "<C-e>": pane("H"), "<A-x>": pane("H"), g: branch({ e: pane("H") }), x: leaf("pane.move") }))), []);
   // At most four, in tree order.
   assert.deepEqual(pane_groups_of_keymap(keymap(branch({ a: pane("H"), b: pane("H"), c: pane("H"), d: pane("H"), e: pane("H") }))), ["a", "b", "c", "d"]);
