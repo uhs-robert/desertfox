@@ -31,7 +31,11 @@ export async function run_cases(context) {
   const badge_present = () => in_selected_page(`(win) => !!win.document.querySelector("[data-desertfox-mode]")`);
 
   await setup("turn the module on", () => steps.turn_on_module());
-  on_teardown(() => run_line(":unset browser_bar"));
+  // The private window the last case closes leaves the main window without the focus, and the command line needs it.
+  on_teardown(async () => {
+    await chrome(`(async () => { ${W}.focus(); ${W}.gBrowser.selectedBrowser.focus(); })()`);
+    await run_line(":unset browser_bar");
+  });
   await run_line(":set browser_bar true");
 
   await run_case("the bar says in the hello that it is built, and shows NORMAL on a DesertFox page", async () => {
@@ -105,6 +109,58 @@ export async function run_cases(context) {
     await poll_until("the badge to leave", async () => !(await badge_present()));
   });
 
+  await run_case("the mode is colored text with dashes by default and a colored box with browser_bar_mode_style badge, and its text is the same", async () => {
+    on_teardown(() => run_line(":unset browser_bar_mode_style"));
+    // The ::before content is the dash text of the text style, and the computed background is the box of the badge.
+    const mode_look = () =>
+      chrome(`(async () => {
+        const bar = ${W}.document.getElementById("desertfox-statusbar");
+        const mode = bar && bar.querySelector(".dfx-mode");
+        if (!mode) return null;
+        const style = ${W}.getComputedStyle(mode);
+        return { text: mode.textContent, before: ${W}.getComputedStyle(mode, "::before").content, box: style.backgroundColor, style: bar.getAttribute("data-mode-style") };
+      })()`);
+    const look_is = (style) => async () => {
+      const look = await mode_look();
+      return look?.style === style && look.text === "NORMAL";
+    };
+    await run_line(":unset browser_bar_mode_style");
+    await poll_until("the text style", look_is("text"), { timeout_ms: 8000 });
+    const text = await mode_look();
+    expect(text.text === "NORMAL" && text.before === '"-- "' && text.box === "rgba(0, 0, 0, 0)", `the text style looks like ${JSON.stringify(text)}`);
+    await shot("mode-text");
+    await run_line(":set browser_bar_mode_style badge");
+    await poll_until("the badge style", look_is("badge"), { timeout_ms: 8000 });
+    const badge = await mode_look();
+    expect(badge.text === "NORMAL" && badge.before === "none" && badge.box !== "rgba(0, 0, 0, 0)", `the badge style looks like ${JSON.stringify(badge)}`);
+    await shot("mode-badge");
+    await run_line(":unset browser_bar_mode_style");
+    await poll_until("the text style again", look_is("text"), { timeout_ms: 8000 });
+  });
+
+  await run_case("the text style of ignore mode reads at 4.5 against the real bar background", async () => {
+    const channels = (text) => {
+      const match = /^rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)(?:,\s*([\d.]+))?\)$/.exec(text);
+      expect(match !== null && (match[4] === undefined || Number(match[4]) === 1), `a color the check cannot read or a translucent one: ${text}`);
+      return match.slice(1, 4).map(Number);
+    };
+    const luminance = (rgb) => {
+      const [r, g, b] = rgb.map((channel) => ((channel / 255) <= 0.03928 ? channel / 255 / 12.92 : (((channel / 255) + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    await press_keys("-M", "shift", "-k", "Escape", "-m", "shift");
+    await poll_until("IGNORE in the bar", left_is("IGNORE"), { timeout_ms: 8000 });
+    const drawn = await chrome(`(async () => {
+      const bar = ${W}.document.getElementById("desertfox-statusbar");
+      return { ink: ${W}.getComputedStyle(bar.querySelector(".dfx-mode")).color, background: ${W}.getComputedStyle(bar).backgroundColor };
+    })()`);
+    const [high, low] = [luminance(channels(drawn.ink)), luminance(channels(drawn.background))].sort((a, b) => b - a);
+    const ratio = (high + 0.05) / (low + 0.05);
+    expect(ratio >= 4.5, `the ignore text ${drawn.ink} on ${drawn.background} has contrast ${ratio.toFixed(2)}`);
+    await press_keys("-M", "shift", "-k", "Escape", "-m", "shift");
+    await poll_until("NORMAL again", left_is("NORMAL"), { timeout_ms: 8000 });
+  });
+
   await run_case("the bar corner draws one shape for each border setting, with and without TextFox variables", async () => {
     const root_vars = (set) =>
       chrome(`(async () => {
@@ -125,6 +181,110 @@ export async function run_cases(context) {
       }
     }
     await root_vars(false);
+  });
+
+  // The focus edge: the module marks the window root and the one focused region with `desertfox-focus`.
+  const DEVTOOLS = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
+  const edge_now = () =>
+    chrome(`(async () => {
+      const d = ${W}.document;
+      const region = d.querySelector("[desertfox-focus]:not(:root)");
+      const look = region ? ${W}.getComputedStyle(region) : null;
+      return { place: d.documentElement.getAttribute("desertfox-focus"), frame: d.documentElement.hasAttribute("desertfox-focus-frame"), count: d.querySelectorAll("[desertfox-focus]").length, docked: !!${W}.gBrowser.getBrowserContainer(${W}.gBrowser.selectedBrowser)?.querySelector(".devtools-toolbox-iframe"), focused: String(d.commandDispatcher.focusedElement?.localName), region: region ? region.localName + "#" + region.id : null, outline: look && [look.outlineStyle, look.outlineWidth, look.outlineColor].join(" "), border_color: look && look.borderTopColor, bevel: look && look.getPropertyValue("--tf-bevel-line").trim() };
+    })()`);
+  const edge_is = (place) => async () => (await edge_now()).place === place;
+  const open_sidebar_focused = () => chrome(`(async () => { const w = ${W}; await w.SidebarController.show("viewBookmarksSidebar"); w.SidebarController.browser.focus(); })()`);
+  const hide_sidebar = () => chrome(`(async () => { const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); })()`);
+  const focus_selected_page = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
+
+  await run_case("the focus edge marks the sidebar and then the page beside it, and both leave when the sidebar closes", async () => {
+    on_teardown(hide_sidebar);
+    await focus_selected_page();
+    await poll_until("no edge on a lone page", edge_is(null));
+    await open_sidebar_focused();
+    await poll_until("the sidebar edge", edge_is("sidebar"), { timeout_ms: 8000 });
+    const sidebar = await edge_now();
+    expect(sidebar.count === 2 && sidebar.region === "vbox#sidebar-box" && /^solid /.test(sidebar.outline), `the sidebar edge is ${JSON.stringify(sidebar)}`);
+    await shot("edge-sidebar");
+    await focus_selected_page();
+    await poll_until("the page edge while the sidebar is open", edge_is("page"));
+    expect((await edge_now()).region === "browser#", `the page edge sits on ${(await edge_now()).region}`);
+    await shot("edge-sidebar-page");
+    await hide_sidebar();
+    await poll_until("the edge gone with the sidebar", async () => (await edge_now()).count === 0);
+  });
+
+  await run_case("the setting browser_focus_edge off takes the edge away, and on brings it back", async () => {
+    on_teardown(hide_sidebar);
+    // The command line opens from the page, so the teardown puts the focus there first.
+    on_teardown(async () => {
+      await hide_sidebar();
+      await focus_selected_page();
+      await run_line(":unset browser_focus_edge");
+    });
+    await open_sidebar_focused();
+    await poll_until("the sidebar edge", edge_is("sidebar"), { timeout_ms: 8000 });
+    // The command line opens from the page, so the focus leaves the sidebar for it. The page beside an open sidebar has the edge too.
+    await focus_selected_page();
+    await poll_until("the page edge", edge_is("page"), { timeout_ms: 8000 });
+    await run_line(":set browser_focus_edge false");
+    await poll_until("no edge with the setting off", async () => (await edge_now()).count === 0, { timeout_ms: 8000 });
+    await run_line(":unset browser_focus_edge");
+    await focus_selected_page();
+    await poll_until("the edge again", edge_is("page"), { timeout_ms: 8000 });
+    await hide_sidebar();
+  });
+
+  await run_case("the focus edge marks docked DevTools and the page above it, and leaves when DevTools closes", async () => {
+    on_teardown(() => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`));
+    await focus_selected_page();
+    // The first toolbox takes longer than one debugger call may run, so the call starts it and the case waits for it.
+    await chrome(`(async () => { ${DEVTOOLS} void gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: "webconsole", hostType: "bottom" }); })()`);
+    await poll_until("the docked console", () => chrome(`(async () => { ${DEVTOOLS} const toolbox = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return toolbox?.hostType === "bottom" && !!toolbox.getPanel("webconsole"); })()`), { timeout_ms: 15000 });
+    await poll_until("the DevTools edge", edge_is("devtools"), { timeout_ms: 8000 });
+    const devtools = await edge_now();
+    expect(devtools.count === 2 && /devtools-toolbox-iframe|^browser#/.test(devtools.region) && /^solid /.test(devtools.outline), `the DevTools edge is ${JSON.stringify(devtools)}`);
+    await shot("edge-devtools");
+    await focus_selected_page();
+    await poll_until("the page edge above DevTools", edge_is("page"));
+    await shot("edge-devtools-page");
+    await chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`);
+    await poll_until("the edge gone with DevTools", async () => (await edge_now()).count === 0, { timeout_ms: 8000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(await edge_now())}`);
+    });
+  });
+
+  await run_case("a pane of a split view gets no edge of ours, because Firefox marks the active pane itself", async () => {
+    on_teardown(() => chrome(`(async () => { const g = ${W}.gBrowser; for (const tab of g.tabs) tab.splitview?.unsplitTabs(); while (g.tabs.length > 1 && g.tabs.at(-1).linkedBrowser.currentURI.spec === "about:blank") g.removeTab(g.tabs.at(-1)); })()`));
+    await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs.at(-1); const first = g.selectedTab; const second = g.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); g.addTabSplitView([first, second]); g.selectedTab = first; g.selectedBrowser.focus(); })()`);
+    await poll_until("a split view", () => chrome(`(async () => ${W}.gBrowser.splitViews.length)()`).then((count) => count > 0));
+    const own_mark = () => chrome(`(async () => { const w = ${W}; const g = w.gBrowser; const color = (tab) => w.getComputedStyle(g.getBrowserContainer(tab.linkedBrowser)).borderTopColor; const [a, b] = g.selectedTab.splitview.tabs; return { selected: color(g.selectedTab), other: color(a === g.selectedTab ? b : a) }; })()`);
+    await poll_until("Firefox's mark on the focused pane", async () => {
+      const mark = await own_mark();
+      return mark.selected !== mark.other;
+    }, { timeout_ms: 8000 });
+    expect((await edge_now()).count === 0, `a split pane got our edge: ${JSON.stringify(await edge_now())}`);
+    await shot("edge-split");
+  });
+
+  await run_case("with a TextFox style the sidebar edge beats TextFox's important border, and the outline stays off", async () => {
+    // A user sheet is the origin of userChrome.css, so this is what TextFox's rule competes as.
+    const TEXTFOX = encodeURIComponent(":root { --tf-bg: #101010; --tf-accent: rgb(255, 0, 0); --tf-border: rgb(1, 2, 3); --tf-border-width: 2px; } #sidebar-box { border: var(--tf-border-width) solid var(--tf-border) !important; --tf-bevel-line: var(--tf-border) !important; } #sidebar-box:hover { border-color: var(--tf-accent) !important; --tf-bevel-line: var(--tf-accent) !important; }");
+    const sheet = `data:text/css;charset=utf-8,${TEXTFOX}`;
+    on_teardown(() => chrome(`(async () => { const w = ${W}; w.windowUtils.removeSheetUsingURIString(${JSON.stringify(sheet)}, w.windowUtils.USER_SHEET); })()`));
+    on_teardown(hide_sidebar);
+    await chrome(`(async () => { const w = ${W}; w.windowUtils.loadSheetUsingURIString(${JSON.stringify(sheet)}, w.windowUtils.USER_SHEET); })()`);
+    await open_sidebar_focused();
+    await poll_until("the framed sidebar edge", async () => {
+      const edge = await edge_now();
+      return edge.place === "sidebar" && edge.frame;
+    }, { timeout_ms: 8000 });
+    const framed = await edge_now();
+    expect(framed.border_color === "rgb(255, 0, 0)" && framed.bevel === "rgb(255, 0, 0)" && /^none /.test(framed.outline), `the framed edge is ${JSON.stringify(framed)}`);
+    await shot("edge-sidebar-textfox");
+    await focus_selected_page();
+    await poll_until("the sidebar back to TextFox's own border", () => chrome(`(async () => ${W}.getComputedStyle(${W}.document.getElementById("sidebar-box")).borderTopColor === "rgb(1, 2, 3)")()`), { timeout_ms: 8000 });
+    await hide_sidebar();
   });
 
   await run_case("the bar in a private window with private access", async () => {

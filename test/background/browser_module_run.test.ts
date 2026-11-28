@@ -538,3 +538,15 @@ test("while a macro records for the tab's privacy, q stops it and q a is no key,
   assert.equal(runs.at(-1)!.invocations[0]!.id, "macro.record");
   await assert.rejects(run({ keys: "q", count: 0 }));
 });
+
+test("a site bind under the record key on an about: page keeps q as the stop key while recording", async () => {
+  const { run, runs, state } = run_setup();
+  state.keymap = with_rules([{ site: "about:support", bind: { qx: { id: "tab.pin" } } }]);
+  state.url = "about:support";
+  state.recording.add(false);
+  await run({ keys: "q", count: 0 });
+  assert.equal(runs.at(-1)!.invocations[0]!.id, "macro.stop");
+  state.recording.clear();
+  await run({ keys: "q x", count: 0 });
+  assert.equal(runs.at(-1)!.invocations[0]!.id, "tab.pin");
+});

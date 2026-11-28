@@ -8,6 +8,7 @@ import { CAPTURE_NATIVES, check_module_args, is_module_command_id, MAX_ADDRESS_T
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
 import type { ModuleHello } from "./browser_module_protocol.ts";
+import { keymap_while_recording, with_stop_for_record } from "./macro_stop_key.ts";
 import { create_matcher } from "./keys/matcher.ts";
 import { COMPILED_KEYMAP_VERSION, current_keymap } from "./prefix_tree.ts";
 import type { CompiledKeymap, LeafStep, TreeBranch, TreeLeaf, TreeNode } from "./prefix_tree.ts";
@@ -168,24 +169,25 @@ export function address_entry_of(entries: readonly AddressTree[], address: strin
 }
 
 // The keymap a run request is matched against for the page the key came from. `published` is the list of trees last written to the module's state, so the run check and the module cut the caps at the same pages. On an about: address in a normal tab that has a published entry, it holds the normal tree under that address's site rules. Any other page, and a page with no entry, get the keymap as it is, as the module takes the global tree there.
-export function keymap_for_page(keymap: CompiledKeymap | undefined, page: { url: string | undefined; incognito: boolean } | undefined, published: readonly AddressTree[]): CompiledKeymap | undefined {
+export function keymap_for_page(keymap: CompiledKeymap | undefined, page: { url: string | undefined; incognito: boolean } | undefined, published: readonly AddressTree[], recording = false): CompiledKeymap | undefined {
   const current = current_keymap(keymap);
-  if (!current || !page?.url?.startsWith("about:") || page.incognito) return keymap;
-  if (!address_entry_of(published, page.url)) return keymap;
+  if (!current || !page?.url?.startsWith("about:") || page.incognito) return keymap_while_recording(keymap, recording);
+  if (!address_entry_of(published, page.url)) return keymap_while_recording(keymap, recording);
   const root = normal_tree_at(current, page.url);
-  const normal = root === "off" ? { kind: "branch" as const, children: {} } : root;
+  // The stop key goes on after the site binds, as on a page: a bind under the record key would otherwise replace it.
+  const normal = root === "off" ? { kind: "branch" as const, children: {} } : root && recording ? with_stop_for_record(root) : root;
   const { normal: _, ...others } = current.modes;
   return { ...current, modes: { ...others, ...(normal && { normal }) } };
 }
 
 // One tree for each distinct outcome of the about: site rules, with every rule pattern that gives it. An exact pattern is judged at its own address and a prefix pattern at its base plus `?`, an address that no exact rule covers, so the two never share a tree by accident. The module takes the entry `address_entry_of` names. Past MAX_ADDRESS_TREES distinct trees the later patterns keep the global tree, in the module and in the run check alike.
-export function address_trees_of_keymap(keymap: CompiledKeymap | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed = ALL_NATIVE): AddressTree[] {
+export function address_trees_of_keymap(keymap: CompiledKeymap | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed = ALL_NATIVE, recording = false): AddressTree[] {
   const groups = new Map<string, AddressTree>();
   for (const site of new Set((current_keymap(keymap)?.site_rules ?? []).map((rule) => rule.site))) {
     const about = about_pattern_of(site);
     if (!about) continue;
     const root = normal_tree_at(keymap, about.prefix ? `${about.base}?` : about.base);
-    const tree = root === "off" ? { children: {} } : scope_tree_from(root, allowed, check_args, native_allowed);
+    const tree = root === "off" ? { children: {} } : scope_tree_from(root && recording ? with_stop_for_record(root) : root, allowed, check_args, native_allowed);
     if (!validate_scope_tree(tree).ok) continue;
     const key = JSON.stringify([tree, root === "off"]);
     const group = groups.get(key);
@@ -242,7 +244,7 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
 }
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.
-// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`. With `hx` (the `states` flag) it maps hover, double click and download, such as `;hb`, `;2b` and `;dl`.
+// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`. With `hx` (the `states` flag) it maps hover, double click and download, such as `;hb`, `;2b` and `;dl`. With `ht` (the `texts` flag) it maps the text copies `;yt`, `;yh` and `;yc`.
 // Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`extended`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
 export type PageHintChoice = { ok: true; action: PageHintAction; filter?: PageHintFilter; rapid?: true } | { ok: false; problem: string };
 const PAGE_HINT_REFUSAL = "This hint does not run on this page";
@@ -255,7 +257,7 @@ const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", t
 // Only these actions repeat: each pick goes on with no page of its own to change.
 const RAPID_ACTIONS: readonly PageHintAction[] = ["tab", "background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false): PageHintChoice {
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -274,7 +276,7 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   const { action = "here", filter, frames: _frames, rapid, ...rest } = step.invocation.args ?? {};
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const choice = (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
+  const choice = (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
   if (!choice || (rapid === true && !(extended && RAPID_ACTIONS.includes(choice.action)))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   return { ok: true, ...choice, ...(rapid === true && { rapid: true as const }) };
 }
@@ -302,6 +304,11 @@ const element_choice = (action: unknown, filter: unknown): Mapped | undefined =>
 export const STATE_FILTERS: Readonly<Record<string, readonly unknown[]>> = { hover: ["links", "buttons", "every", "prose", "inputs"], double_click: ["buttons", "every", "prose", "inputs"], download: ["links", "images"] };
 const state_choice = (action: unknown, filter: unknown): Mapped | undefined =>
   typeof action === "string" && Object.hasOwn(STATE_FILTERS, action) && STATE_FILTERS[action]!.includes(filter) ? { action: action as PageHintAction, filter: filter as PageHintFilter } : undefined;
+
+// What each action of `ht` takes. The web's `all` filter of `;yt` has no module copy: it maps to `every`, the boxes `;yh` and `;yc` label, so the three keys label the same targets. The copies never repeat (`RAPID_ACTIONS`).
+export const TEXT_FILTERS: Readonly<Record<string, readonly unknown[]>> = { copy_text: ["all", "every"], copy_html: ["every"], copy_selector: ["every"] };
+const text_choice = (action: unknown, filter: unknown): Mapped | undefined =>
+  typeof action === "string" && Object.hasOwn(TEXT_FILTERS, action) && TEXT_FILTERS[action]!.includes(filter) ? { action: action as PageHintAction, filter: "every" } : undefined;
 
 const extended_choice = (action: unknown, filter: unknown): Mapped | undefined => {
   if (filter === "images") return typeof action === "string" && Object.hasOwn(IMAGE_ACTIONS, action) ? { action: IMAGE_ACTIONS[action]!, filter: "images" } : undefined;

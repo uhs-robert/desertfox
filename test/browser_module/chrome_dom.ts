@@ -52,6 +52,14 @@ export class Node {
   get childNodes(): (Node | { nodeType: number; nodeValue: string })[] {
     return [...(this.text === "" ? [] : [{ nodeType: 3, nodeValue: this.text }]), ...this.children];
   }
+  get parentElement(): Node | null {
+    return this.parentNode;
+  }
+  getRootNode(): Node {
+    let node: Node = this;
+    while (node.parentNode) node = node.parentNode;
+    return node;
+  }
   get textContent(): string {
     return this.text + this.children.map((child) => child.textContent).join("");
   }

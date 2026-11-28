@@ -8,7 +8,7 @@ const STATE_KEY = "desertfox_browser_module_state";
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, in_background } = context;
+  const { run_case, setup, expect, poll_until, press_keys, in_background, on_teardown } = context;
   const steps = module_steps(context);
   const { chrome, session_value, open_tab, focus_page, home } = steps;
 
@@ -17,6 +17,9 @@ export async function run_cases(context) {
   const recording = () => in_background(`browser.storage.session.get("desertfox_macro_recording").then((items) => items.desertfox_macro_recording?.register ?? null)`);
   const macro_a = () => in_background(`browser.storage.local.get("desertfox_register_a").then((items) => items.desertfox_register_a ?? null)`);
   const tree_q = async () => (await session_value(STATE_KEY))?.tree?.children?.q;
+
+  // A failed wait must not leave a recording on for the pieces after this one.
+  on_teardown(() => in_background(`browser.storage.session.remove(["desertfox_macro_recording", "desertfox_private_macro_recording"])`));
 
   await setup("turn the module on, with the tree in its state", async () => {
     await steps.turn_on_module();
@@ -42,6 +45,8 @@ export async function run_cases(context) {
     await press_keys("q");
     await poll_until("q to end the recording", async () => (await recording()) === null);
     await poll_until("the record key back in the state's tree", async () => typeof (await tree_q()) === "object");
+    // The recording ends before the register is written, so wait for the macro.
+    await poll_until("the macro in register a", async () => (await macro_a()) !== null);
     const macro = await macro_a();
     expect(Array.isArray(macro) && macro.length === 1, `the macro holds ${JSON.stringify(macro)}, not the one forwarded step`);
 
@@ -51,5 +56,19 @@ export async function run_cases(context) {
     await poll_until("@a to replay the forwarded step", async () => (await selected_index()) === 2);
     await context.sleep(500);
     expect((await selected_index()) === 2, `the replay left tab ${await selected_index()}, so it played the module's key too`);
+  
+  await run_case("a recording started on a web page ends with q on about:preferences", async () => {
+    await home("bmm_macro_web");
+    await open_tab("about:preferences");
+    await select_index(0);
+    await focus_page();
+    await press_keys("q", "b");
+    await poll_until("the recording into b", async () => (await recording()) === "b");
+    await select_index(1);
+    await focus_page();
+    await poll_until("the stop key in the state's tree", async () => (await tree_q()) === "forward");
+    await press_keys("q");
+    await poll_until("q on the module page to end the recording", async () => (await recording()) === null);
   });
+});
 }

@@ -158,8 +158,8 @@ test("a narrow bar drops the widgets of the lowest priority first and never the 
   fixture.resize(2000);
   fixture.run_frames();
   assert.deepEqual(fixture.widgets("right"), ["50%", "[1/2]", "example.com/a"]);
-  // NORMAL, g, recording @q and the tab place need about 60 columns of 8 px.
-  fixture.resize(8 * 40 + 16);
+  // NORMAL, g, recording @q and the tab place need about 64 columns of 8 px.
+  fixture.resize(8 * 44 + 16);
   fixture.run_frames();
   assert.deepEqual(fixture.widgets("right"), ["[1/2]"]);
   assert.equal(fixture.widgets("left")[0], "NORMAL");
@@ -365,7 +365,7 @@ test("unload takes every listener, observer, sheet and the bar away", () => {
   const fixture = started();
   fixture.firefox.write_state(state_with({}));
   fixture.run_frames();
-  assert.equal(fixture.sheets.size, 1);
+  assert.equal(fixture.sheets.size, 2, "the bar's sheet and the focus edge's");
   assert.ok(fixture.window.listener_count("unload") > 0);
   const ready_before = fixture.firefox.ready_listener_count();
   const pref_observers_before = fixture.firefox.pref_observer_count();

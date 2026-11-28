@@ -58,8 +58,9 @@ export function create_module_run(deps: ModuleRunDeps) {
     const { keys, count } = args as { keys: string; count: number };
     // The tab the rules were read for runs the binding, even when the focus moves on before the router reads the active tab.
     const page = await deps.active_page?.();
-    const keymap = keymap_while_recording(await deps.read_keymap(), page !== undefined && (await deps.recording_in?.(page.incognito)) === true);
-    const resolved = resolve_run(deps.published_address_trees ? keymap_for_page(keymap, page, await deps.published_address_trees()) : keymap, keys, count, deps.locked_commands);
+    const keymap = await deps.read_keymap();
+    const recording = page !== undefined && (await deps.recording_in?.(page.incognito)) === true;
+    const resolved = resolve_run(deps.published_address_trees ? keymap_for_page(keymap, page, await deps.published_address_trees(), recording) : keymap_while_recording(keymap, recording), keys, count, deps.locked_commands);
     if (!resolved.ok && resolved.hint) return refuse(hint_refusal_text(await deps.active_url(), await deps.pages_on()), true);
     if (!resolved.ok) return refuse(resolved.problem, resolved.shown === true);
     const line_text = line_text_of(resolved.leaf, deps.locked_commands);
