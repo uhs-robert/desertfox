@@ -30,7 +30,10 @@ export const chrome_hints = create_chrome_hints({
     await show_toast_on_tab({ tab_id: tab?.id }, "hint.browser", message, "error");
   },
   new_session: () => 1 + Math.floor(Math.random() * 0x7ffffffe),
-  page_action: async (keys) => page_hint_action_of(await stored_keymap(browser.storage.local), keys, (await read_module_hello())?.f?.split(" ").includes(HELLO_FEATURES.hint_links) === true),
+  page_action: async (keys) => {
+    const features = (await read_module_hello())?.f?.split(" ") ?? [];
+    return page_hint_action_of(await stored_keymap(browser.storage.local), keys, features.includes(HELLO_FEATURES.hint_links), features.includes(HELLO_FEATURES.hint_filters));
+  },
   // The picks stay in the module until this read, and then the page's own copy path runs on them. The tab is the one the session started on, and the module hands the picks only to that tab.
   start_tab: async () => (await browser.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id,
   yank: async (session, tab_id) => {

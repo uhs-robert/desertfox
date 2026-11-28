@@ -42,8 +42,8 @@
   var MAX_RESIZE_STEPS = 20;
   var PANE_DIRECTIONS = ["left", "right"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
-  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window"];
-  var PAGE_HINT_FILTERS = ["links", "images"];
+  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus"];
+  var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev"];
   var MAX_DEVTOOLS_KEY_ROWS = 16;
@@ -94,7 +94,7 @@
   var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
   var MAX_SEQUENCE_KEYS = 8;
   var MAX_TREE_BYTES = 32 * 1024;
-  var HELLO_FEATURES = { hint_mode_keys: "hk", hint_links: "hb" };
+  var HELLO_FEATURES = { hint_mode_keys: "hk", hint_links: "hb", hint_filters: "hf" };
   var KNOWN_FEATURES = Object.values(HELLO_FEATURES);
   var bad = (problem) => ({ ok: false, problem });
   var is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);

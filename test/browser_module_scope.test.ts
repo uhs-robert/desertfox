@@ -303,6 +303,23 @@ test("a module with the hb feature also maps links alone, images, a new window a
   assert.deepEqual(page_hint_action_of(keymap, "; y l"), { ok: true, action: "yank" });
 });
 
+test("a module with the hf feature also maps the click filters and the focus keys, and a module with hb alone refuses them", () => {
+  const keymap = compiled({ normal: { gR: { id: "hint.run", args: { action: "here", filter: "buttons", rapid: true } }, gC: { id: "hint.run", args: { action: "copy_text", filter: "all" } }, gU: { id: "hint.run", args: { action: "here", filter: "custom" } } } });
+  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true);
+  assert.deepEqual(action("; b"), { ok: true, action: "follow", filter: "buttons" });
+  assert.deepEqual(action("; a"), { ok: true, action: "follow", filter: "every" });
+  assert.deepEqual(action("; t"), { ok: true, action: "follow", filter: "prose" });
+  assert.deepEqual(action("; i"), { ok: true, action: "follow", filter: "inputs" });
+  assert.deepEqual(action("; f s"), { ok: true, action: "focus", filter: "scrollable" });
+  assert.deepEqual(action("; f h"), { ok: true, action: "focus", filter: "headings" });
+  assert.deepEqual(action("; s"), { ok: true, action: "focus", filter: "swipeable" });
+  assert.deepEqual(action("; l"), { ok: true, action: "follow", filter: "links" });
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  // A rapid click, the text copy, the custom filter, hover, double click and download stay refused: each needs more than a filter.
+  for (const keys of ["g R", "g C", "g U", "; y t", "; u"]) assert.deepEqual(action(keys), refused, keys);
+  for (const keys of ["; b", "; a", "; t", "; i", "; f s", "; f h", "; s"]) assert.deepEqual(page_hint_action_of(keymap, keys, true), refused, keys);
+});
+
 const with_rules = (site_rules: unknown[]): CompiledKeymap => compile_config({ config: { ...empty_config(), settings: { site_rules } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
 const published = (keymap: CompiledKeymap) => address_trees_of_keymap(keymap, allowed, real_check);
 const address_trees = (site_rules: unknown[]) => address_trees_of_keymap(with_rules(site_rules), allowed, real_check);
