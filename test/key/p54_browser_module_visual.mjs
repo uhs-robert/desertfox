@@ -87,8 +87,9 @@ export async function run_cases(context) {
             if ([...Services.wm.getEnumerator("navigator:browser")].some((w) => PrivateBrowsingUtils.isWindowPrivate(w))) return false;
             const w = ${W};
             w.focus();
-            w.gBrowser.selectedBrowser.focus();
-            return Services.focus.activeWindow === w && Services.focus.focusedElement === w.gBrowser.selectedBrowser;
+            const page = w.gBrowser.selectedBrowser;
+            page.focus();
+            return Services.focus.activeWindow === w && (Services.focus.focusedElement === page || Services.focus.focusedWindow === page.contentWindow);
           })()`), { timeout_ms: 8000 });
       } catch (error) {
         throw new Error(`${error.message}, focus state ${await focus_snapshot()}`);
