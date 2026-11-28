@@ -479,11 +479,14 @@ test("the DevTools hint rows match the chrome hint rows they stand beside, and t
 
 test("hints on Firefox's own pages: the want carries the token and the matched keys, the collect takes an action of the fixed list only, and the state and hello flags are kept only when true", () => {
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["page_hints.want"], { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 });
-  const collect = (action: unknown) => validate_message({ v: V, id: "p1", kind: "page_hints.collect", args: { session: 1, start: 2, action, colors: "" } }, EXTENSION_TO_MODULE_KINDS);
+  const collect = (action: unknown, more: Record<string, unknown> = {}) => validate_message({ v: V, id: "p1", kind: "page_hints.collect", args: { session: 1, start: 2, action, colors: "", ...more } }, EXTENSION_TO_MODULE_KINDS);
   for (const action of PAGE_HINT_ACTIONS) assert.ok(collect(action).ok, action);
-  for (const action of ["here", "window", "copy", "inspect", "", undefined, 1]) assert.equal(collect(action).ok, false, String(action));
-  // A selector or an address never fits a collect: its only text is the colors, and the action is a name of the list.
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS["page_hints.collect"]!.args), ["session", "start", "action", "colors"]);
+  for (const action of ["here", "copy", "inspect", "", undefined, 1]) assert.equal(collect(action).ok, false, String(action));
+  // The filter is a name of a list and the rapid flag a number, so a selector or an address still never fits: the only text is the colors.
+  for (const filter of [undefined, "links", "images"]) assert.ok(collect("tab", { filter, rapid: 1 }).ok, String(filter));
+  for (const filter of ["a[href]", "frames", "", 1]) assert.equal(collect("tab", { filter }).ok, false, String(filter));
+  assert.equal(collect("tab", { rapid: "yes" }).ok, false);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS["page_hints.collect"]!.args), ["session", "start", "action", "colors", "filter", "rapid"]);
   const kept = validate_module_state(state({ page_hints: true }));
   assert.ok(kept.ok && kept.value.page_hints === true);
   for (const flag of [false, "true", 1, undefined]) {
