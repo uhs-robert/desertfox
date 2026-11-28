@@ -61,12 +61,12 @@ export const PANE_DIRECTIONS = ["left", "right"] as const;
 // Where `pane.move` sends what has the focus. Down only docks DevTools at the bottom.
 export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // What a pick does in a hint session on one of Firefox's own pages: click or focus the target, or, for a link to a web address only, open it in a tab, a background tab or a new window, or copy it. The module reads the address itself, so none crosses the channel: a copy keeps the pick in the module, and the extension asks for it once with `page_links.read`.
-// `window` is a module with the `hb` feature (`HELLO_FEATURES`) only, `focus` a module with `hf`, and `hover`, `double_click` and `download` a module with `hx`, and `copy_text`, `copy_html`, `copy_selector` and `copy_image` a module with `ht`.
-// The four copy actions of `ht` carry no text or pixels: the module copies the target's text, markup, selector or picture into the clipboard itself, and nothing of it crosses the channel or fills a register.
+// `window` is a module with the `hint_links` feature (`HELLO_FEATURE_BITS`) only, `focus` a module with `hint_filters`, and `hover`, `double_click` and `download` a module with `hint_states`, and `copy_text`, `copy_html`, `copy_selector` and `copy_image` a module with `hint_texts`.
+// The four copy actions of `hint_texts` carry no text or pixels: the module copies the target's text, markup, selector or picture into the clipboard itself, and nothing of it crosses the channel or fills a register.
 export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
-// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hm` and goes with `focus`, `hover` and `yank` only.
+// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only.
 export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"] as const;
 export type PageHintFilter = (typeof PAGE_HINT_FILTERS)[number];
 // `page_links.read` scope of the addresses a session of copy picks kept: this prefix and the session's number. The module hands them over once.
@@ -109,7 +109,12 @@ export const DEVTOOLS_TOOL_KEYS: DevtoolsKeyRow[] = [
   { key: "J", action: "tab.next" },
   { key: "K", action: "tab.prev" },
 ];
-// Pushed only to a module whose hello says the `c` feature (`HELLO_FEATURES.devtools_cmdline`), for the same reason. `:` opens the command line panel over the toolbox's inspected tab.
+// The second keys of the `g` prefix above with their panel labels, for `which_key.modes.devtools`. The module matches these keys in code, so the extension names them here to draw them.
+export const DEVTOOLS_TOOL_SECOND_KEYS: readonly { keys: string; label: string }[] = [
+  { keys: "t", label: "Next tool" },
+  { keys: "T", label: "Previous tool" },
+];
+// Pushed only to a module whose hello says the `devtools_cmdline` feature, for the same reason. `:` opens the command line panel over the toolbox's inspected tab.
 export const DEVTOOLS_CMDLINE_KEY: DevtoolsKeyRow = { key: ":", action: "cmdline.open" };
 // The rows past the tree keys, each list behind the hello flag of its feature. A new feature adds its flag and rows here, and the background pushes them.
 export const DEVTOOLS_FLAGGED_KEYS = [
@@ -182,7 +187,7 @@ export const MODULE_COMMAND_ARGS = {
   "scroll.align": { position: "align_position" },
   "page.focus_input": {},
   "page.blur": {},
-  // Returns the keys from a frame to the page: the module blurs the frame element that holds the focus. A module that does not say `hm` skips the leaf.
+  // Returns the keys from a frame to the page: the module blurs the frame element that holds the focus. A module that does not say `hint_frames` skips the leaf.
   "frame.exit": {},
   // The marks and the jump list. The module reads the page's scroll offset and the extension's stores keep the marks and places (`page_position`), so they persist and are shared with every page DesertFox runs on. `mark.add` and `mark.jump` take the key typed after the prefix (see `CAPTURE_NATIVES`).
   "mark.add": { key: "mark_add_key" },
@@ -296,8 +301,8 @@ export const MAX_ADDRESS_TREE_SITES = 32;
 export type WhichKeyTableRow = { keys: string; command: string; more?: true };
 export type WhichKeyTablePanel = { title: string[]; rows: WhichKeyTableRow[] };
 // `root` is the panel of the keys with nothing typed, which `help.whichkey` shows on a locked page. An older module ignores it.
-// `modes` holds a panel set per table the module matches outside the tree, keyed by path as `panels` is: `sidebar` for the sidebar table (its rows and the `hint.browser` bindings) and `range` for the strip's tab range. A feature names its set when it tells the core its half-typed keys (`set_pending_keys`). An older module ignores the field.
-export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range"] as const;
+// `modes` holds a panel set per table the module matches outside the tree, keyed by path as `panels` is: `sidebar` for the sidebar table (its rows and the `hint.browser` bindings) and `range` for the strip's tab range and `devtools` for the DevTools `g` group, whose second keys the module owns (`DEVTOOLS_TOOL_SECOND_KEYS`). A feature names its set when it tells the core its half-typed keys (`set_pending_keys`). An older module ignores the field.
+export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"] as const;
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>> };
@@ -310,32 +315,45 @@ export const MAX_WHICH_KEY_LABEL_CHARS = 60;
 export const MAX_WHICH_KEY_SKIP = 64;
 export const MAX_WHICH_KEY_DELAY_MS = 60_000;
 export const WHICH_KEY_BORDERS = ["square", "round", "chamfer"] as const satisfies readonly WhichKeyBorder[];
-// `bar` says the module built its status bar. `devtools_hints` says it runs hints in DevTools, so it may get the `hints.start` row. `devtools_visual` says it runs visual mode there, so it may get the `visual.start` row and the visual table. `bar_message` says the bar draws the `toast` of a tab, so a module without it keeps the desktop notice. `devtools_search` says it runs the Inspector search keys, so it may get the `search.` rows. `devtools_tools` says it runs the tool and tab keys there, so it may get the `tool.prefix`, `tab.next` and `tab.prev` rows. `page_hints` says it runs hints on Firefox's own pages. `firefox_pages` says it answers `firefox_page.open`. `pane_moves` says it answers `pane.move`. `which_key_root` says it shows the which-key root list. `f` lists the codes of HELLO_FEATURES that the module runs, and `has_hello_feature` is the one reader.
-export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string };
-// Each new feature says itself in the hello as a short code in `f`, the codes joined by one space, and not as a flag of its own: an extension before the 320 byte cap refuses a hello over 256 bytes, and the flags above already fill most of that.
-// `hk`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
-// `hf`: a page session takes the `buttons`, `every`, `prose`, `inputs`, `scrollable`, `headings` and `swipeable` filters and the `focus` action.
-// `hx`: a page session takes the `hover`, `double_click` and `download` actions. The last two always wait for the user's Enter.
-// `hm`: a page session takes the `frames` filter (the page's `iframe` and `<browser>` elements) with `focus`, `hover` and `yank`, and the module runs `frame.exit`. A frame pick moves the focus into the frame, sends a pointer move to the frame element only, or copies the frame's web address.
-// `ht`: a page session takes the `copy_text`, `copy_html` and `copy_selector` actions, each with the `every` filter, and `copy_image` with the `images` filter. A pick copies at most 64 KB of UTF-8, or a picture of at most 8 MB as PNG, to the clipboard and tells the extension only whether it worked.
-// `v`: the module runs caret and visual mode on a parent-process about: page (`mode.caret`, `mode.visual`), so it may get the `mode.set` leaves for them and sends `visual.report`.
-// `hb`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
-// `rt`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
-// `c`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
-export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", hint_frames: "hm", rapid_toggle: "rt" } as const;
+// `bar` says the module built its status bar. `devtools_hints` says it runs hints in DevTools, so it may get the `hints.start` row. `devtools_visual` says it runs visual mode there, so it may get the `visual.start` row and the visual table. `bar_message` says the bar draws the `toast` of a tab, so a module without it keeps the desktop notice. `devtools_search` says it runs the Inspector search keys, so it may get the `search.` rows. `devtools_tools` says it runs the tool and tab keys there, so it may get the `tool.prefix`, `tab.next` and `tab.prev` rows. `page_hints` says it runs hints on Firefox's own pages. `firefox_pages` says it answers `firefox_page.open`. `pane_moves` says it answers `pane.move`. `which_key_root` says it shows the which-key root list. `b` is the bit set of HELLO_FEATURE_BITS that the module runs, `f` lists the frozen codes of HELLO_FEATURES among them, and `has_hello_feature` is the one reader of both.
+export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string };
+// Each feature after the flags above says itself in the hello as one bit of `b`, not as a flag of its own: an extension before the 320 byte cap refuses a hello over 256 bytes, and the flags already fill most of that.
+// `b` is lowercase hex, most significant digit first, and bit n is worth 2^n, so "29" holds bits 0, 3 and 5. The module writes no leading zero digit.
+// Adding a feature: append a name with the next free index to HELLO_FEATURE_BITS here and in the core's copy in desertfox-browser.js, describe it below, and read it with `has_hello_feature(hello, name)`. It gets no code in HELLO_FEATURES. An index is never moved or reused: a feature that goes away moves its index to RETIRED_HELLO_FEATURE_BITS, so a hello from an older module never reads as a newer feature.
+// `hint_mode_keys`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
+// `hint_filters`: a page session takes the `buttons`, `every`, `prose`, `inputs`, `scrollable`, `headings` and `swipeable` filters and the `focus` action.
+// `hint_states`: a page session takes the `hover`, `double_click` and `download` actions. The last two always wait for the user's Enter.
+// `hint_texts`: a page session takes the `copy_text`, `copy_html` and `copy_selector` actions, each with the `every` filter, and `copy_image` with the `images` filter. A pick copies at most 64 KB of UTF-8, or a picture of at most 8 MB as PNG, to the clipboard and tells the extension only whether it worked.
+// `visual_mode`: the module runs caret and visual mode on a parent-process about: page (`mode.caret`, `mode.visual`), so it may get the `mode.set` leaves for them and sends `visual.report`.
+// `hint_links`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
+// `rapid_toggle`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
+// `caret_keys`: the index is held for the caret key feature of another branch. Nothing reads or says it yet, and the table has no gap.
+// `hint_frames`: a page session takes the `frames` filter (the page's `iframe` and `<browser>` elements) with `focus`, `hover` and `yank`, and the module runs `frame.exit`. A frame pick moves the focus into the frame, sends a pointer move to the frame element only, or copies the frame's web address.
+// `devtools_cmdline`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
+export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9 } as const;
+export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
+export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
+// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 10 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
+export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
+// The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
+export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
 export const MAX_HELLO_FEATURE_CHARS = 64;
 const KNOWN_FEATURES: readonly string[] = Object.values(HELLO_FEATURES);
 
-// Whether the hello's `f` holds this whole code. Whole codes only: "hv" and "vx" never match "v".
-export function has_hello_feature(hello: Pick<ModuleHello, "f"> | undefined, code: string): boolean {
-  return typeof hello?.f === "string" && hello.f.split(" ").includes(code);
+function has_feature_bit(bits: string, index: number): boolean {
+  const digit = bits[bits.length - 1 - (index >> 2)];
+  return digit !== undefined && (parseInt(digit, 16) & (1 << (index & 3))) !== 0;
 }
 
-// Whether the module takes the frame hints (`hm`). The one reader, so a later move of the code to a bit changes this line only.
-export const module_has_frame_hints = (hello: Pick<ModuleHello, "f"> | undefined): boolean => has_hello_feature(hello, HELLO_FEATURES.hint_frames);
+// Whether the hello says this feature: its bit in `b`, or its frozen code in `f` for a module from before `b`. Whole codes only: "hv" and "vx" never match "v".
+export function has_hello_feature(hello: Pick<ModuleHello, "f" | "b"> | undefined, feature: HelloFeature): boolean {
+  if (typeof hello?.b === "string" && has_feature_bit(hello.b, HELLO_FEATURE_BITS[feature])) return true;
+  const code: string | undefined = (HELLO_FEATURES as Partial<Record<HelloFeature, string>>)[feature];
+  return code !== undefined && typeof hello?.f === "string" && hello.f.split(" ").includes(code);
+}
 
-// Whether the module follows the Space toggle of a page hint session: `rt` stands on `hb`, so a module with only one of them gets none.
-export const module_toggles_rapid = (hello: Pick<ModuleHello, "f"> | undefined): boolean => has_hello_feature(hello, HELLO_FEATURES.hint_links) && has_hello_feature(hello, HELLO_FEATURES.rapid_toggle);
+// Whether the module follows the Space toggle of a page hint session: `rapid_toggle` stands on `hint_links`, so a module with only one of them gets none.
+export const module_toggles_rapid = (hello: Pick<ModuleHello, "f" | "b"> | undefined): boolean => has_hello_feature(hello, "hint_links") && has_hello_feature(hello, "rapid_toggle");
 
 // The known codes of a hello's `f`, joined by one space, or undefined. A value that is not codes of one or two lowercase letters is dropped whole, and a code this version does not know is skipped, so a newer module can add codes.
 function hello_features_of(value: unknown): string | undefined {
@@ -343,6 +361,9 @@ function hello_features_of(value: unknown): string | undefined {
   const known = [...new Set(value.split(" "))].filter((code) => KNOWN_FEATURES.includes(code));
   return known.length > 0 ? known.join(" ") : undefined;
 }
+
+// A hello's `b` as it came, or undefined for a value that is not lowercase hex of at most MAX_HELLO_FEATURE_BIT_DIGITS digits. A bit this version does not know stays in and is never read, so a newer module can add bits.
+const hello_feature_bits_of = (value: unknown): string | undefined => (typeof value === "string" && new RegExp(`^[0-9a-f]{1,${MAX_HELLO_FEATURE_BIT_DIGITS}}$`).test(value) ? value : undefined);
 
 // What the module takes for a tab id the state does not list.
 export const ABSENT_TAB: TabState = { mode: "normal", live: false };
@@ -732,7 +753,8 @@ export function validate_module_hello(value: unknown): Checked<ModuleHello> {
   const version = value.module_version;
   if (typeof version !== "string" || version.length === 0 || version.length > MAX_MODULE_VERSION_CHARS || /[\p{Cc}\p{Cf}]/u.test(version)) return bad("module_version must be text of 1 to 32 characters");
   const features = hello_features_of(value.f);
-  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }) } };
+  const feature_bits = hello_feature_bits_of(value.b);
+  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }) } };
 }
 
 // What the settings page shows. `waiting`: no valid hello yet.

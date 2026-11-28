@@ -370,7 +370,8 @@ test("a module with the hb feature also maps links alone, images, a new window a
   assert.deepEqual(action("; n l"), { ok: true, action: "window" });
   assert.deepEqual(action("w h"), { ok: true, action: "window" });
   assert.deepEqual(action("; Y"), { ok: true, action: "yank", filter: "links", rapid: true });
-  assert.deepEqual(action("g T"), { ok: true, action: "tab", rapid: true });
+  // A rapid tab is accepted and runs one pick: its pick selects the new tab, which ends the session.
+  assert.deepEqual(action("g T"), { ok: true, action: "tab" });
   assert.deepEqual(action("f"), { ok: true, action: "follow" });
   const refused = { ok: false, problem: "This hint does not run on this page" };
   // A rapid click, a filter that needs page code and a delete are refused still. So is every new mapping for a module without the feature.
@@ -625,7 +626,7 @@ test("the run check follows the trees published to the module: eight mode-key ru
   assert.equal(resolve_run(keymap_for_page(keymap, { url: "about:zz", incognito: false }, published_gated), "Q", 0, allowed).ok, true);
 });
 
-test("a module with the hm feature maps ;ff, ;hf and ;yf to the frames filter, and a module without it, an inspect, a delete or a click on frames is refused", () => {
+test("a module with the hint_frames feature maps ;ff, ;hf and ;yf to the frames filter, and a module without it, an inspect, a delete or a click on frames is refused", () => {
   const keymap = compiled({ normal: { gI: { id: "hint.run", args: { action: "here", filter: "frames" } }, gR: { id: "hint.run", args: { action: "copy", filter: "frames", rapid: true } } } });
   const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true, true);
   assert.deepEqual(action("; f f"), { ok: true, action: "focus", filter: "frames" }, "the registry's default action for frames is a focus");
@@ -634,7 +635,7 @@ test("a module with the hm feature maps ;ff, ;hf and ;yf to the frames filter, a
   const refused = { ok: false, problem: "This hint does not run on this page" };
   for (const keys of ["; o f", "; x f", "g I"]) assert.deepEqual(action(keys), refused, keys);
   assert.deepEqual(action("g R"), refused, "a frame copy never repeats");
-  // An older module has no hm, whichever other features it has.
+  // An older module has no hint_frames, whichever other features it has.
   for (const keys of ["; f f", "; h f", "; y f"]) {
     for (const [extended, filters, states, texts] of [[false, false, false, false], [true, false, false, false], [true, true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, texts, false), refused, `${keys} ${extended} ${filters}`);
   }

@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
-import { IME_ENABLED } from "./fake_firefox.ts";
+import { IME_ENABLED, key_event } from "./fake_firefox.ts";
 import { Node } from "./chrome_dom.ts";
-import { box, browser_with_dialog, button, chrome_window, library, page_info, started, STATE } from "./chrome_windows.ts";
+import { box, browser_with_dialog, button, chrome_window, library, page_info, settle, started, STATE } from "./chrome_windows.ts";
 
 test("the binding typed in the Library holds the keys from its first key, asks the extension once with a token, and the controls there get labels", async () => {
   const run = started(library);
@@ -232,16 +232,61 @@ test("a binding typed in the prompt's field starts nothing, so it types there", 
   assert.deepEqual(run.tokens(), []);
 });
 
-test("in the print dialog a focused select takes the binding, as Firefox opens it with the printer picker focused, while a text field there does not", async () => {
-  const print_url = "chrome://global/content/print.html";
+// The print dialog's settings: a select focused as Firefox opens it, the system principal unless `system` is false, and `state` beside the gB binding.
+function print_dialog({ system = true, state = {} as Record<string, unknown> } = {}) {
   const picker = new Node("select", { id: "printer-picker", box: box(20, 100, 200) });
-  const print = started((firefox) => browser_with_dialog(firefox, { url: print_url, extra: [picker] }));
-  print.chrome.focus(picker);
-  assert.ok(print.type_binding().some((event) => event.prevented), "gB typed with the printer select focused was not taken");
+  const run = started((firefox) => browser_with_dialog(firefox, { url: PRINT_URL, extra: [picker] }), { state: { ...STATE, ...state } });
+  const chrome = run.chrome as unknown as { dialog_doc: { document: object }; field: Node };
+  if (system) Object.assign(chrome.dialog_doc.document, { nodePrincipal: { isSystemPrincipal: true } });
+  run.chrome.focus(picker);
+  type Starts = { start_print(args: object): boolean; start_print_page(args: object): boolean };
+  const lent = () => (run.firefox.Services.desertfox_browser_module as { page_hints(): Starts }).page_hints();
+  const trusted = key_event("B");
+  return { ...run, picker, field: chrome.field, lent, trusted };
+}
+const PRINT_URL = "chrome://global/content/print.html";
+
+test("in the print dialog the gB binding is the print dialog feature's: the free key leaves it, and the lent start labels with a select focused but not from a text field", () => {
+  const print = print_dialog();
+  assert.ok(!print.type_binding().some((event) => event.prevented), "chrome hints took a key of the print dialog's walk");
+  assert.equal(print.held(), undefined);
+  assert.equal(print.lent().start_print({ window: print.chrome.win, event: print.trusted, keys: "g B" }), true);
   assert.equal(print.tokens().length, 1);
-  const text = started((firefox) => browser_with_dialog(firefox, { url: print_url }));
-  text.chrome.focus((text.chrome as unknown as { field: Node }).field);
-  assert.ok(!text.type_binding().some((event) => event.prevented), "gB typed in a text field of the print dialog was taken");
+  assert.equal(print.held(), "chrome_hints");
+  const text = print_dialog();
+  text.chrome.focus(text.field);
+  assert.equal(text.lent().start_print({ window: text.chrome.win, event: text.trusted, keys: "g B" }), false, "a start ran from a text field of the print dialog");
+  assert.equal(text.lent().start_print({ window: text.chrome.win, event: { ...text.trusted, isTrusted: false }, keys: "g B" }), false);
+  assert.equal(print_dialog().lent().start_print({ window: print.chrome.win, event: print.trusted, keys: "g x" }), false, "a start ran for keys no binding lists");
+});
+
+test("a print dialog with no system principal is no print dialog: chrome hints take gB there as in any dialog, and the print starts refuse", () => {
+  const print = print_dialog({ system: false });
+  assert.ok(print.type_binding().some((event) => event.prevented));
+  assert.equal(print.tokens().length, 1);
+  const other = print_dialog({ system: false });
+  assert.equal(other.lent().start_print({ window: other.chrome.win, event: other.trusted, keys: "g B" }), false);
+});
+
+test("a page hint key in the print dialog asks for the action, and only a plain follow labels the dialog's controls there", async () => {
+  const hinted = { page_hints: true, tree: { children: {}, hint_keys: ["f", "F"] } };
+  for (const [action, filter, ok] of [["follow", undefined, true], ["follow", "links", false], ["yank", undefined, false], ["focus", "inputs", false]] as const) {
+    const print = print_dialog({ state: hinted });
+    assert.equal(print.lent().start_print_page({ window: print.chrome.win, event: print.trusted, keys: "f", count: 0 }), true);
+    const wants = print.pushes("page_hints.want");
+    assert.deepEqual(wants.map((args) => [args.keys, args.count]), [["f", 0]]);
+    const id = print.send("page_hints.collect", { session: 5, start: wants[0]!.start, action, colors: "", ...(filter && { filter }) });
+    await settle();
+    const reply = print.reply(id);
+    assert.equal(reply?.ok, ok, `${action} ${filter}`);
+    if (!ok) assert.equal(reply?.error, "This hint does not run in the print dialog");
+    else assert.ok(print.target_rows().length > 0, "a follow labelled nothing");
+    assert.equal(print.held(), ok ? "chrome_hints" : undefined);
+  }
+  const unlisted = print_dialog({ state: hinted });
+  assert.equal(unlisted.lent().start_print_page({ window: unlisted.chrome.win, event: unlisted.trusted, keys: "z", count: 0 }), false);
+  const older = print_dialog();
+  assert.equal(older.lent().start_print_page({ window: older.chrome.win, event: older.trusted, keys: "f", count: 0 }), false, "a start ran with an extension that answers no page hint start");
 });
 
 test("a settings sub-dialog inside about:preferences adds each frame's place to its buttons' boxes", async () => {

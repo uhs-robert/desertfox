@@ -466,6 +466,18 @@ test("a tab, a background tab and a copy label only links to the web, take the a
   assert.equal((await none.collect(5, "yank"))?.error, "Nothing to hint here");
 });
 
+test("a rapid tab pick opens one tab and ends the session, and a rapid background pick keeps it", async () => {
+  for (const [action, stays] of [["tab", false], ["background", true]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)));
+    const [one] = run.chrome.page_root.children as [Node];
+    const { pick } = await labelled_session(run, 5, action, { filter: "links", rapid: 1 });
+    assert.equal((await pick(one))?.ok, true);
+    assert.deepEqual(run.chrome.opened.map(({ address }) => address), ["https://one.test/"]);
+    assert.equal(run.page_layers().length, stays ? 1 : 0, `${action}: layers after the pick`);
+    assert.equal(run.held() !== undefined, stays, `${action}: keys after the pick`);
+  }
+});
+
 const image = (src: string, left: number, top: number) => el("img", left, top, { currentSrc: src, src });
 
 test("the links filter labels links only and a pick clicks one, and the images filter labels images only and opens or copies their web address", async () => {
@@ -707,7 +719,8 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.get(run.id_of(5, long)!), "x".repeat(protocol.CHROME_HINT_TEXT_CHARS));
   assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
-  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf hx ht hm rt");
+  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf hx ht rt");
+  assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_frames"));
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);
@@ -1386,8 +1399,8 @@ test("each action of hx goes only with its own filters: any other pair, or no fi
 test("the new actions are in the protocol's list and the hello code hx is a known feature", () => {
   for (const action of ["hover", "double_click", "download"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
   assert.equal(protocol.HELLO_FEATURES.hint_states, "hx");
-  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hx" } as never, "hx"));
-  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hb" } as never, "hx"), false);
+  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hx" } as never, "hint_states"));
+  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hb" } as never, "hint_states"), false);
 });
 
 test("a download saves nothing when the link's address changed between the mark and the Enter, even to another web address", async () => {
@@ -1521,8 +1534,8 @@ test("the text copy actions are in the protocol's list and the hello code ht is 
   for (const action of ["copy_text", "copy_html", "copy_selector"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
   assert.ok(protocol.PAGE_HINT_ACTIONS.includes("copy_image"));
   assert.equal(protocol.HELLO_FEATURES.hint_texts, "ht");
-  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk ht" } as never, "ht"));
-  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hx" } as never, "ht"), false);
+  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk ht" } as never, "hint_texts"));
+  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hx" } as never, "hint_texts"), false);
 });
 
 test("a text or markup copy of a box with a password field in a template is refused, as the markup carries the template, and the copied text is trimmed", async () => {
@@ -1662,7 +1675,7 @@ test("a picture copy refuses an image that stopped being loaded, one over 16 mil
   assert.equal(JSON.stringify(run.from_module()).includes("x.png"), false);
 });
 
-// The frames filter of `hm`: the page's `iframe` and `<browser>` elements. A pick focuses the frame element, sends the pointer events to that element only, or keeps the frame's own web address for a copy.
+// The frames filter of `hint_frames`: the page's `iframe` and `<browser>` elements. A pick focuses the frame element, sends the pointer events to that element only, or keeps the frame's own web address for a copy.
 const frame_element = (local_name: string, left: number, top: number, props: Record<string, unknown> = {}) => {
   const node = Object.assign(el(local_name, left, top, { focused: 0, ...props }), { focused: 0 });
   return Object.assign(node, { focus: () => void node.focused++ });

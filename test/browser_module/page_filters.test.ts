@@ -32,7 +32,7 @@ test("the filter and action lists of the protocol, the core, the command table a
   }
   assert.deepEqual(list_named(source("desertfox-chrome-hints.js"), "ALWAYS_ENTER_ACTIONS"), ["double_click", "download"]);
   for (const name of ["HOVER_FILTERS", "DOUBLE_CLICK_FILTERS", "DOWNLOAD_FILTERS"]) assert.ok(list_named(source("desertfox-chrome-hints.js"), name).every((filter) => (PAGE_HINT_FILTERS as readonly string[]).includes(filter)), name);
-  // The extension's own table, which decides what it lists and sends. The frames filter belongs to `hm` and has its own mapping (`frame_choice`).
+  // The extension's own table, which decides what it lists and sends. The frames filter belongs to `hint_frames` and has its own mapping (`frame_choice`).
   for (const [action, name] of [["hover", "HOVER_FILTERS"], ["double_click", "DOUBLE_CLICK_FILTERS"], ["download", "DOWNLOAD_FILTERS"]] as const) assert.deepEqual([...STATE_FILTERS[action]!], list_named(source("desertfox-chrome-hints.js"), name).filter((filter) => filter !== "frames"), action);
   // The actions of `ht`: the same list in both collectors and in the extension's table, each with the one filter `every`, and the same byte cap. The picture copy has the one filter `images` and the same pixel and byte caps.
   assert.deepEqual(list_named(source("desertfox-chrome-hints.js"), "TEXT_ACTIONS"), Object.keys(TEXT_FILTERS).filter((action) => action !== "copy_image"));
@@ -50,7 +50,7 @@ test("the filter and action lists of the protocol, the core, the command table a
     assert.ok(source(file).includes('if (TEXT_ACTIONS.includes(action)) return filter === "every";'), `${file} takes a text copy with another filter`);
   }
   assert.ok(Object.entries(TEXT_FILTERS).every(([action, filters]) => filters.includes(action === "copy_image" ? "images" : "every")));
-  // The frames filter of `hm` goes with a focus, a hover and a copy in both collectors, and with no other action.
+  // The frames filter of `hint_frames` goes with a focus, a hover and a copy in both collectors, and with no other action.
   for (const file of ["desertfox-chrome-hints.js", "desertfox-content-hints.js"]) {
     assert.ok(source(file).includes('if (filter === "frames") return action === "yank";'), `${file} takes a frame with another action`);
     for (const name of ["FOCUS_FILTERS", "HOVER_FILTERS"]) assert.ok(list_named(source(file), name).includes("frames"), `${file} ${name}`);

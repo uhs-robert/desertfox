@@ -637,6 +637,17 @@ test("a rapid session keeps its frame session and idle timer for the next pick, 
   assert.equal(older.page_layers().length, 0);
 });
 
+test("the frame script ends a tab session at its pick even when a collect says rapid, and keeps a background one", () => {
+  for (const [action, stays] of [["tab", false], ["background", true]] as const) {
+    const run = start_on({}, listing().build);
+    run.child.ask("collect", { req: 3, inner: 10, kind: "restricted", action, filter: "links", rapid: true });
+    const row = (run.child.sent.at(-1)!.data.rows as number[][])[0]!;
+    run.child.ask("pick", { req: 4, inner: 10, session: 3, id: row[0], confirmed: true });
+    assert.equal(run.child.sent.at(-1)!.data.ok, true, action);
+    assert.equal(run.child.listening() > 0, stays, `${action}: frame session after the pick`);
+  }
+});
+
 test("on a content-process page a pick that says rapid keeps the frame session and one that says not rapid clears it, whatever the collect said", async () => {
   const { parts, build } = listing();
   const run = start_on({}, build);
@@ -1696,7 +1707,7 @@ test("the frame script refuses a picture over 16 million pixels or a PNG over 8 
   }
 });
 
-// The frames filter of `hm` on a restricted host: the `iframe` elements of the top document. The frame script focuses the frame element, sends the pointer events to it, or hands chrome its `src` once.
+// The frames filter of `hint_frames` on a restricted host: the `iframe` elements of the top document. The frame script focuses the frame element, sends the pointer events to it, or hands chrome its `src` once.
 const frame_of = (left: number, top: number, src: string) => el("iframe", left, top, { src });
 
 test("on a restricted host the frames filter labels the iframes, a focus lands on the iframe element with no tabindex, and a hover sends the pointer events to the iframe and clicks nothing", async () => {

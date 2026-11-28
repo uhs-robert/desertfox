@@ -1,6 +1,7 @@
 // The browser module's DevTools tree keys: j, k, h and l in the Inspector markup, the Debugger sources, Storage and Network, docked, in a DevTools window and in a toolbox tab.
 // Also what it leaves to DevTools: every other key, Escape (the split console), the console input, and every key with the setting browser_module off.
 // And the one-shot <A-o> and the pane group e on the shared key walk in docked DevTools: the root list and the e panel show, keys run from the page's tree, a field types nothing.
+// And g in docked DevTools shows the which-key panel of gt and gT, which t closes.
 // And hints in DevTools: f or ; labels the tool tabs and the markup lines, a label picks, Escape ends them, docked and in a DevTools window, with a module that does not say devtools_hints and with a lost ask.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -709,26 +710,32 @@ export async function run_cases(context) {
     await clear_notices();
     on_teardown(clear_notices);
     await chrome(`(async () => { ${TOOLBOX} await tb.openSplitConsole(); })()`);
-    await poll_until("the split console", () => chrome(`(async () => { ${TOOLBOX} return tb.splitConsole === true && !!tb.getPanel("webconsole")?.hud; })()`), { timeout_ms: 5000 });
-    const console_text = () => chrome(`(async () => { ${TOOLBOX} return tb.getPanel("webconsole").hud.ui.outputNode.ownerDocument.querySelector(".jsterm-input-container")?.textContent ?? null; })()`);
-    const focus_input = () => chrome(`(async () => { ${TOOLBOX} const hud = tb.getPanel("webconsole").hud; hud.ui.outputNode.ownerDocument.defaultView.focus(); hud.ui.jsterm.focus(); })()`);
-    await focus_input();
-    const start = await selected_index();
-    await arm_once();
-    await press_keys("J");
-    await poll_until("Alt+O J to select another browser tab", async () => (await selected_index()) !== start, { timeout_ms: 5000 });
-    await select_index(start);
-    await focus_input();
-    await arm_once();
-    await press_keys("q");
-    await sleep(NO_EFFECT_MS);
-    const typed = (await console_text()) ?? "";
-    expect(!/[Jq]/.test(typed), `a key after Alt+O typed into the console input: ${JSON.stringify(typed)}`);
-    const notices = Object.values((await in_background(`browser.notifications.getAll()`)) ?? {}).length;
-    expect(notices === 0, "q after Alt+O in the console input reached the extension");
-    await press_keys("q");
-    await poll_until("a plain q to type into the console input", async () => (await console_text())?.includes("q"), { timeout_ms: 3000 });
-    await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
+    try {
+      await poll_until("the split console", () => chrome(`(async () => { ${TOOLBOX} return tb.splitConsole === true && !!tb.getPanel("webconsole")?.hud; })()`), { timeout_ms: 5000 });
+      // The input container's text also holds the editor's onboarding hint, which has a c in it.
+      const console_text = () => chrome(`(async () => { ${TOOLBOX} return tb.getPanel("webconsole").hud.ui.jsterm._getValue(); })()`);
+      const focus_input = () => chrome(`(async () => { ${TOOLBOX} const hud = tb.getPanel("webconsole").hud; hud.ui.outputNode.ownerDocument.defaultView.focus(); hud.ui.jsterm.focus(); })()`);
+      await focus_input();
+      const start = await selected_index();
+      await arm_once();
+      await press_keys("J");
+      await poll_until("Alt+O J to select another browser tab", async () => (await selected_index()) !== start, { timeout_ms: 5000 });
+      await select_index(start);
+      await focus_input();
+      await arm_once();
+      // `q` is `macro.record` in the module tree, so the unbound `c` stands for a key the tree lacks.
+      await press_keys("c");
+      await sleep(NO_EFFECT_MS);
+      const typed = (await console_text()) ?? "";
+      expect(!/[Jc]/.test(typed), `a key after Alt+O typed into the console input: ${JSON.stringify(typed)}`);
+      const notices = Object.values((await in_background(`browser.notifications.getAll()`)) ?? {}).length;
+      expect(notices === 0, "c after Alt+O in the console input reached the extension");
+      await press_keys("c");
+      await poll_until("a plain c to type into the console input", async () => (await console_text())?.includes("c"), { timeout_ms: 3000 });
+    } finally {
+      // An open split console takes the focus from every later case.
+      await chrome(`(async () => { ${TOOLBOX} await tb?.closeSplitConsole(); })()`);
+    }
   });
 
   await run_case("docked Inspector: e shows the e panel and waits past the old 1 s hold, so e, a pause, then H docks the toolbox left", async () => {
@@ -746,6 +753,22 @@ export async function run_cases(context) {
     await poll_until("e, a pause, H to dock DevTools left", async () => (await host()) === "left", { timeout_ms: 5000 });
     await chrome(`(async () => { ${TOOLBOX} await tb.switchHost("bottom"); })()`);
     await poll_until("the toolbox back at the bottom", async () => (await host()) === "bottom", { timeout_ms: 5000 });
+  });
+
+  await run_case("docked Inspector: g shows the which-key panel with t and T, and t switches the tool and closes it", async () => {
+    await home("bm_dt_g_panel");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    const [, ids] = await tools_now();
+    const next = ids[1 % ids.length];
+    await press_keys("g");
+    await poll_until("the g panel after g", async () => (await chrome(WHICHKEY_NOW))?.rows === 2, { timeout_ms: 3000 });
+    const shown = await chrome(WHICHKEY_NOW);
+    expect(shown.title.includes("Go"), `the g panel is titled ${JSON.stringify(shown.title)}`);
+    await moves(["t"], async () => (await tools_now())[0], next, "t after g selects the next tool");
+    await root_list_closed("t after g");
   });
 
   // The e hold opens (its panel shows) and Escape ends it with nothing changed in the markup tree or the toolbox.
