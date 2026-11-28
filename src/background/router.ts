@@ -49,7 +49,7 @@ export type RouterDeps = {
   // Replaces the `.` recorder, for a caller that records every step.
   record_step?: RecordStep;
   // Runs a content command on a tab with no content script through the browser module, or says nothing (undefined) for a command it does not serve. Only asked after the send to the tab failed.
-  run_without_page?: (command_id: string, args: CheckedArgs, tab_id: number) => Promise<Outcome | undefined>;
+  run_without_page?: (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean) => Promise<Outcome | undefined>;
   // Gets the time one background command took from the start of its step to its answer, for `debug.perf`.
   record_timing?: (command_id: string, ms: number) => void;
 };
@@ -69,6 +69,8 @@ export type RouteRequest = {
   from_page?: true;
   // Set when the command line submitted the request (`CommandContext.from_line`).
   from_line?: true;
+  // Set only for a request the command line panel's own page sent: the background checked its sender, which the `from_line` of a message body does not prove.
+  from_panel?: true;
   // Carried to every step's context (`CommandContext.noted_run`).
   noted_run?: number;
   // Set by keys and Firefox shortcuts: a missing value opens the command line. A snippet's `desertfox.run` leaves it
@@ -273,7 +275,7 @@ export function create_router(deps: RouterDeps): Router {
       return outcome_of_reply(await deps.send_to_tab(tab_id, { type: "run_in_content", invocations, ...(request.instant && { repeat: true as const }) }, frame_id));
     } catch {
       if (await refused_as(request.lost_reply_is_done?.() ?? Promise.resolve(false), false)) return done;
-      const served = times === 1 ? await refused_as(deps.run_without_page?.(command.id, args, tab_id) ?? Promise.resolve(undefined), undefined) : undefined;
+      const served = times === 1 ? await refused_as(deps.run_without_page?.(command.id, args, tab_id, request.from_panel === true) ?? Promise.resolve(undefined), undefined) : undefined;
       if (served !== undefined) return served;
       return refuse(needs_message(command, NO_PAGE, request));
     }

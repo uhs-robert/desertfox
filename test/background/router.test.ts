@@ -757,6 +757,12 @@ test("a content command that finds no page runs through the module's stand-in wh
   const served = make_fake(commands, { ...gone, run_without_page: async (id, _args, tab_id) => (asked.push([id, tab_id]), { ok: true }) });
   assert.equal((await create_router(served.deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 })).ok, true);
   assert.deepEqual(asked, [["scroll.lines", 1]]);
+  // The stand-in also hears whether the panel's page sent the run, so it can tell a typed line from a key.
+  const lines: boolean[] = [];
+  const framed = make_fake(commands, { ...gone, run_without_page: async (_id, _args, _tab_id, from_panel) => (lines.push(from_panel), { ok: true }) });
+  await create_router(framed.deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1, from_panel: true });
+  await create_router(framed.deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 });
+  assert.deepEqual(lines, [true, false]);
   const refused = make_fake(commands, { ...gone, run_without_page: async () => ({ ok: false, message: "The headings of this page cannot be read" }) });
   const refusal = await create_router(refused.deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 });
   assert.deepEqual(refusal.ok === false && refusal.refusal.message, "The headings of this page cannot be read");

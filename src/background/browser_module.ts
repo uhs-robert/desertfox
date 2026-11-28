@@ -89,7 +89,7 @@ import {
 import { DEFAULT_SETTINGS, DEFAULT_TOAST_ERROR_MS, DEFAULT_TOAST_MS } from "../shared/default_settings.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
 import { keymap_while_recording } from "../shared/macro_stop_key.ts";
-import { address_trees_of_keymap, MODE_COMMAND_ID, native_allowed_by, native_leaf, page_hint_action_of, plain_leaf, range_run_of, scope_tree_of } from "../shared/browser_module_scope.ts";
+import { address_trees_of_keymap, HINT_LINE_WORD, MODE_COMMAND_ID, native_allowed_by, native_leaf, page_hint_action_of, plain_leaf, range_run_of, scope_tree_of } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { is_reply } from "../shared/browser_module_protocol.ts";
@@ -621,6 +621,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_hint_visuals = false;
   // Whether that hello says the module reads the caret tables. An older module keeps its fixed table, so it gets none.
   let hello_caret_keys = false;
+  // Whether that hello says the module starts hints for a typed `hint` line, so `;;` opens the line there.
+  let hello_cmdline_hints = false;
   // The module keeps the DevTools key table in memory only, so each new hello gets it again.
   let devtools_keys_sent = false;
   // Counts each reset of `devtools_keys_sent`, so a send that a newer hello overtook does not mark the newer hello as served.
@@ -832,8 +834,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_hint_visuals = checked_hello.ok && module_runs_visual_hints(checked_hello.value);
     const had_caret_keys = hello_caret_keys;
     hello_caret_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "caret_keys");
+    const had_cmdline_hints = hello_cmdline_hints;
+    hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_caret_keys !== had_caret_keys || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -858,6 +862,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_hint_frames = false;
       hello_hint_visuals = false;
       hello_caret_keys = false;
+      hello_cmdline_hints = false;
       devtools_keys_sent = false;
       hello_generation++;
       set_bar_seen(false);
@@ -887,8 +892,9 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
     // A tree over its cap is left out, and the module falls back to the single keys, which stay.
     // The root list keys stay with the page until the module says it shows the list and the table carries the list.
+    const line_commands = deps.locked_commands && (hello_cmdline_hints ? new Set([...deps.locked_commands, HINT_LINE_WORD]) : deps.locked_commands);
     const locked_keys = (check_args: CheckCommandArgs) => {
-      const scope = keymap && deps.locked_commands && scope_tree_of(keymap, deps.locked_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
+      const scope = keymap && line_commands && scope_tree_of(keymap, line_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
       return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS }, hello_hint_frames, hello_hint_visuals) : undefined, check_args };
     };
@@ -902,7 +908,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     if (hello_root_list && !locked.which_key?.root) locked = locked_keys(without_root_list);
     const { fits, which_key } = locked;
     // The pages of site rules take the same checked leaves, so the root list leaf follows the same hello rule there.
-    const address_trees = fits && deps.locked_commands ? address_trees_of_keymap(stored, deps.locked_commands, locked.check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }), recording) : [];
+    const address_trees = fits && line_commands ? address_trees_of_keymap(stored, line_commands, locked.check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }), recording) : [];
     const normal_once_keys = normal_once_keys_of_keymap(keymap);
     const focus_keys = fits ? focus_keys_of_keymap(keymap, fits) : [];
     const pane_groups = pane_groups_of_keymap(keymap);

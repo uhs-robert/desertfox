@@ -251,6 +251,20 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     return result;
   }
 
+  // Starts the page session for a start token the module minted and the action chosen for it. The collect's own failure comes back for the caller to show.
+  async function start_page_session(start: number, chosen: Extract<PageHintChoice, { ok: true }> & { rapid_toggle?: true }, asked_at: number): Promise<{ ok: true } | { ok: false; error: string }> {
+    const yank = chosen.action === "yank" && chosen.filter !== undefined;
+    const copy_notice = COPY_NOTICES[chosen.action];
+    const tab_id = yank ? await deps.start_tab() : undefined;
+    // A newer start began during the read, and this one would replace its session.
+    if (starts !== asked_at) return { ok: false, error: STALE_START };
+    // The module keeps a content page's session open after a pick only when its collect said rapid, so a toggleable session asks for it and each pick then says whether it stays.
+    const toggles = chosen.rapid_toggle === true && RAPID_TOGGLE_ACTIONS.includes(chosen.action);
+    const fields = { ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(copy_notice !== undefined && { copy_notice }), ...(tab_id !== undefined && { tab_id }) };
+    const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...((chosen.rapid || toggles) && { rapid: 1 }) };
+    return begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));
+  }
+
   const handlers = {
     // Once every part is in, the labels go out. A part that never comes leaves the session without labels, and the module ends it.
     "chrome_hints.targets": (args: ModuleArgs): Promise<void> =>
@@ -352,14 +366,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         await deps.notify(undefined, chosen.problem);
         throw new Error(chosen.problem);
       }
-      const yank = chosen.action === "yank" && chosen.filter !== undefined;
-      const copy_notice = COPY_NOTICES[chosen.action];
-      const tab_id = yank ? await deps.start_tab() : undefined;
-      // The module keeps a content page's session open after a pick only when its collect said rapid, so a toggleable session asks for it and each pick then says whether it stays.
-      const toggles = chosen.rapid_toggle === true && RAPID_TOGGLE_ACTIONS.includes(chosen.action);
-      const fields = { ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(copy_notice !== undefined && { copy_notice }), ...(tab_id !== undefined && { tab_id }) };
-      const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...((chosen.rapid || toggles) && { rapid: 1 }) };
-      const result = await begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));
+      const result = await start_page_session(start, chosen, asked_at);
       if (!result.ok && result.error !== STALE_START) await deps.notify(undefined, result.error);
     },
     // The module heard the hint key in DevTools. As with `want`, its token goes back as it came.
@@ -375,6 +382,8 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     handlers,
     // Starts a session in the window. A second start ends the first.
     start: (window_id: number) => begin({ window_id }, (session, colors) => deps.call("chrome_hints.collect", { session, window_id, colors })),
+    // Starts the session of a typed `hint` line, for the token the module minted for the line's tab (`page_hints.start_line`).
+    start_line: (start: number, chosen: Parameters<typeof start_page_session>[1]) => start_page_session(start, chosen, ++starts),
   };
 }
 

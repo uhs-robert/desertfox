@@ -10,7 +10,7 @@ type Sent = { kind: string; args: Record<string, number | string> };
 
 const page_action_of: ChromeHintDeps["page_action"] = async (keys) => (keys === "; Y" ? { ok: true, action: "yank", filter: "links", rapid: true } : keys === "; y I" ? { ok: true, action: "yank", filter: "images" } : keys === "; l" ? { ok: true, action: "follow", filter: "links" } : keys === "f" ? { ok: true, action: "follow" } : keys === "; y l" ? { ok: true, action: "yank" } : { ok: false, problem: "This hint does not run on this page" });
 
-function make({ collect = { ok: true } as { ok: true } | { ok: false; error: string }, pick = { ok: true } as { ok: true } | { ok: false; error: string }, colors = async () => "", page_action = page_action_of, key_line = false, yank_result = { ok: true } as { ok: true } | { ok: false; error: string } } = {}) {
+function make({ collect = { ok: true } as { ok: true } | { ok: false; error: string }, pick = { ok: true } as { ok: true } | { ok: false; error: string }, colors = async () => "", page_action = page_action_of, key_line = false, yank_result = { ok: true } as { ok: true } | { ok: false; error: string }, start_tab = async (): Promise<number | undefined> => 55 } = {}) {
   const bucket = new Map<string, unknown>();
   const pushed: Sent[] = [];
   const called: Sent[] = [];
@@ -40,7 +40,7 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
     new_session: () => next++,
     page_action,
     key_line: async () => key_line,
-    start_tab: async () => 55,
+    start_tab,
     yank: async (session, tab_id) => (yanks.push(session), tabs_read.push(tab_id), yank_result),
   };
   const hints = create_chrome_hints(deps);
@@ -340,6 +340,21 @@ test("a page start whose action loads after a newer start began sends nothing, s
   assert.deepEqual(slow.called.map((sent) => sent.args.start), [81], "the older start still asked the module to collect");
   assert.equal(slow.session()?.session, newer, "the older start replaced the newer session");
   assert.deepEqual(slow.pushed.filter((sent) => sent.kind === "chrome_hints.clear"), [], "the older start cleared the newer session");
+});
+
+test("a typed-line start whose tab read is overtaken by a key start sends nothing, so the newer session stays", async () => {
+  let release = () => {};
+  let reads = 0;
+  // Only the line start's read waits. The key start's own read answers at once.
+  const raced = make({ start_tab: () => (reads++ === 0 ? new Promise<number>((resolve) => (release = () => resolve(55))) : Promise.resolve(55)) });
+  const pending = raced.hints.start_line(91, { ok: true, action: "yank", filter: "links" });
+  await flush();
+  await raced.hints.handlers["page_hints.want"]({ start: 92, keys: "; y l", count: 0 });
+  const newer = raced.session()!.session;
+  release();
+  assert.deepEqual(await pending, { ok: false, error: "The hint key is stale" });
+  assert.deepEqual(raced.called.map((sent) => sent.args.start), [92], "the line start asked the module to collect");
+  assert.equal(raced.session()?.session, newer, "the line start replaced the newer session");
 });
 
 // ---- Text mode: `/`, Tab, Shift-Tab, Enter and Backspace, run by the page's picker over the texts the module sent.

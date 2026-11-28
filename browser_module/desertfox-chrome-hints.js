@@ -961,8 +961,9 @@
     // The window's keys are held from the binding's last key on, so the labels' letters never reach the popup walk or the dialog.
     // `frame_win`: the dialog the binding was typed in, whose clicks stay in its own document.
     // `page`: the page of Firefox's own the hint key was typed on, with that key and its count. Its start asks with page_hints.want, and a refusal of it ends the start at once.
+    // `quiet`: the extension asked for the token itself (`start_line`), so nothing is pushed.
     // `urlbar`: the bar whose results the binding was typed in.
-    function begin_start(win, { frame_win, page, urlbar } = {}) {
+    function begin_start(win, { frame_win, page, urlbar, quiet } = {}) {
       end_start();
       const token = 1 + Math.floor(Math.random() * 0x7ffffffe);
       starting = { win, token, made_at: Date.now(), early_keys: [], undo: [], page, urlbar };
@@ -975,7 +976,7 @@
       const timer = win.setTimeout(end_start, START_TOKEN_MS);
       starting.undo.push(() => win.clearTimeout(timer));
       const refused = (reply) => !reply.ok && starting?.token === token && end_start();
-      const asked = page ? send("page_hints.want", { start: token, keys: page.keys, count: page.count }, refused) : send("chrome_hints.want", { start: token });
+      const asked = quiet ? true : page ? send("page_hints.want", { start: token, keys: page.keys, count: page.count }, refused) : send("chrome_hints.want", { start: token });
       if (!asked) end_start();
     }
 
@@ -987,6 +988,45 @@
       if ((!doc && !kind) || tabs_of(win)?.selectedBrowser !== browser) return false;
       begin_start(win, { page: { browser, inner: browser.innerWindowID, doc, kind, keys, count } });
       return starting?.win === win;
+    }
+
+    // The start of a typed `hint` line (`page_hints.start_line`), which has no key to ask by. The extension sends this request only from the run of a line its command line panel ended.
+    // The module checks what a key press shows instead: the tab is the selected one of the window in front, and its page is one these hints label. The token goes back as the reply and is spent by the one `page_hints.collect`.
+    // The line's panel closes as the line ends, and a field in it would refuse the start, so the start waits for the panel to go.
+    const LINE_PANEL_ID = "desertfox-cmdline-panel";
+    const LINE_PANEL_WAIT_MS = 1000;
+    function line_panel_closed(win) {
+      return new Promise((resolve) => {
+        const panel = win.document.getElementById(LINE_PANEL_ID);
+        if (!panel || panel.state === "closed") return resolve();
+        const done = () => {
+          panel.removeEventListener("popuphidden", done);
+          win.clearTimeout(timer);
+          resolve();
+        };
+        const timer = win.setTimeout(done, LINE_PANEL_WAIT_MS);
+        panel.addEventListener("popuphidden", done);
+      });
+    }
+
+    async function start_line({ tab_id }) {
+      let tab = null;
+      try {
+        tab = ExtensionParent.apiManager.global.tabTracker.getTab(tab_id, null);
+      } catch (_) {
+        tab = null;
+      }
+      const win = tab && !tab.closing ? [...Services.wm.getEnumerator("navigator:browser")].find((each) => !each.closed && tabs_of(each)?.getTabForBrowser(tab.linkedBrowser) === tab) : undefined;
+      if (!win) return { ok: false, error: "The tab that asked is gone" };
+      if (!core.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
+      await line_panel_closed(win);
+      if (win.closed || !core.may_act(win) || Services.focus.activeWindow !== win || tabs_of(win).selectedTab !== tab) return { ok: false, error: "The tab that asked is no longer selected" };
+      const browser = tab.linkedBrowser;
+      const doc = page_document(browser);
+      const kind = doc ? undefined : content_kind(browser);
+      if (!doc && !kind) return { ok: false, error: "Hints do not run on this page" };
+      begin_start(win, { page: { browser, inner: browser.innerWindowID, doc, kind, keys: "", count: 0 }, quiet: true });
+      return starting?.win === win && starting.page.browser === browser ? { ok: true, value: String(starting.token) } : { ok: false, error: "Another feature holds the keys" };
     }
 
     // The sidebar's start for a `hint.browser` binding it matched itself with `match_binding`. In the sidebar panels and the vertical strip the sidebar's listener alone owns the binding: `on_free_key` leaves those places alone, so no listener order splits a binding or takes the `g` of the sidebar's `gg`.
@@ -2384,8 +2424,10 @@
     core.register_kind("chrome_hints.pick", pick);
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
+    core.register_kind("page_hints.start_line", start_line);
     core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page });
     core.set_hello_flag("page_hints", true);
+    core.set_hello_flag("cmdline_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
     core.set_hello_flag("hint_links", true);
     core.set_hello_flag("hint_filters", true);

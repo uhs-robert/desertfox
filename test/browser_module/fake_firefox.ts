@@ -558,6 +558,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     report,
     from_frame,
     move_tab,
+    // The id the extension's tab tracker gives a tab, which `getTab` then finds again.
+    tab_id_of: (tab: unknown): number => (ChromeUtils.importESModule("x") as { ExtensionParent: { apiManager: { global: { tabTracker: { getId(tab: unknown): number } } } } }).ExtensionParent.apiManager.global.tabTracker.getId(tab),
     // Runs every timer set so far, as if its time had passed.
     run_timers: () => {
       const due = [...timers.values()];
