@@ -698,13 +698,9 @@ test("the hello's f keeps the known codes once each, skips unknown ones and drop
   assert.match((validate_module_hello({ v: V, module_version: "1", f: "z".repeat(400) }) as { problem: string }).problem, /^hello is \d+ bytes, over the 320 byte cap: a browser module newer than this DesertFox sends more, so update DesertFox$/);
 });
 
-test("the hello says mode_keys only when it is true, and a hello with every flag and the longest version still fits", () => {
+test("the hello says mode_keys only when it is true", () => {
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", mode_keys: true }), { ok: true, value: { v: V, module_version: "1", mode_keys: true } });
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", mode_keys: "true" }), { ok: true, value: { v: V, module_version: "1" } });
-  // Room for a full table of 32 bits, so a feature added later never pushes the longest hello past the cap.
-  const every_flag = { v: V, module_version: "x".repeat(32), bar: true, bar_message: true, devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, page_hints: true, firefox_pages: true, pane_moves: true, which_key_root: true, mode_keys: true, f: Object.values(HELLO_FEATURES).join(" "), b: "f".repeat(Math.max(8, Math.ceil((Math.max(...Object.values(HELLO_FEATURE_BITS), ...RETIRED_HELLO_FEATURE_BITS) + 1) / 4))) };
-  assert.ok(validate_module_hello(every_flag).ok, "every flag with a 32 character version");
-  assert.ok(new TextEncoder().encode(JSON.stringify(every_flag)).length <= MAX_HELLO_BYTES);
 });
 
 test("mode.insert and mode.pass_next take no args, and mode.set takes ignore or insert only", () => {
@@ -782,6 +778,9 @@ test("has_hello_feature reads bit n of b as 2^n, from the last hex digit up, bes
 });
 
 test("the bit table is append only: each index once, no gap, a retired index never back in use", () => {
+  // An index never moves: an older module's bit must keep its meaning. A new feature appends here.
+  assert.deepEqual(Object.entries(HELLO_FEATURE_BITS).slice(0, 8), Object.entries({ hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7 }));
+  assert.ok(Object.values(HELLO_FEATURE_BITS).every((index) => index < MAX_HELLO_FEATURE_BIT_DIGITS * 4), "a bit past what b may hold");
   const used = [...Object.values(HELLO_FEATURE_BITS), ...RETIRED_HELLO_FEATURE_BITS].sort((a, b) => a - b);
   assert.deepEqual(used, used.map((_, index) => index));
   for (const name of Object.keys(HELLO_FEATURES)) assert.ok(Object.hasOwn(HELLO_FEATURE_BITS, name), `${name} has a frozen code and no bit`);
@@ -791,16 +790,6 @@ test("a bad b is dropped like a bad f and the hello stays valid", () => {
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", b: "8f" }), { ok: true, value: { v: V, module_version: "1", b: "8f" } });
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", b: "f".repeat(MAX_HELLO_FEATURE_BIT_DIGITS) }), { ok: true, value: { v: V, module_version: "1", b: "f".repeat(MAX_HELLO_FEATURE_BIT_DIGITS) } });
   for (const b of ["", "8F", "0x8", "g", " 8", "8 ", "-1", "f".repeat(MAX_HELLO_FEATURE_BIT_DIGITS + 1), 8, true, ["8"], null]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f: "c", b }), { ok: true, value: { v: V, module_version: "1", f: "c" } }, JSON.stringify(b));
-});
-
-test("an extension from before b reads only f, and the module's hello still gives it every frozen feature", () => {
-  const every_feature = { v: V, module_version: "1", f: Object.values(HELLO_FEATURES).join(" "), b: "ff" };
-  const checked = validate_module_hello(every_feature);
-  assert.ok(checked.ok);
-  const { b: _bits, ...f_only } = checked.value;
-  const read_f_only = (code: string) => typeof f_only.f === "string" && f_only.f.split(" ").includes(code);
-  for (const code of Object.values(HELLO_FEATURES)) assert.ok(read_f_only(code), code);
-  for (const name of Object.keys(HELLO_FEATURES) as (keyof typeof HELLO_FEATURES)[]) assert.ok(has_hello_feature(f_only, name), name);
 });
 
 test("register.read names a tab and a register key, and its reply fits the kind with a full text", () => {

@@ -51,7 +51,7 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.equal(constant_in(source, "FROM_EXTENSION_STORAGE_KEY"), JSON.stringify(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY));
   assert.equal(constant_in(source, "FROM_MODULE_STORAGE_KEY"), JSON.stringify(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY));
   assert.equal(constant_in(source, "PROTOCOL_VERSION"), String(BROWSER_MODULE_PROTOCOL_VERSION));
-  for (const name of ["MAX_KEY_ROWS", "MAX_STATE_TABS", "MAX_ADDRESS_TREES", "MAX_ADDRESS_TREE_SITES", "MAX_MESSAGES", "MAX_MESSAGE_LIST_BYTES", "MAX_ERROR_CHARS", "DEFAULT_MAX_AGE_MS", "MAX_KIND_BYTES", "MESSAGE_ENVELOPE_BYTES", "MAX_RESIZE_STEPS", "MAX_SIDEBAR_KEY_TOKENS", "MAX_DEVTOOLS_KEY_ROWS", "MAX_DEVTOOLS_VISUAL_ROWS", "MAX_NORMAL_ONCE_KEYS", "MAX_FOCUS_KEYS", "MAX_SEQUENCE_KEYS", "MAX_INSERT_KEY_ROWS"] as const) assert.equal(constant_in(source, name), String(protocol[name]), name);
+  for (const name of ["MAX_KEY_ROWS", "MAX_STATE_TABS", "MAX_ADDRESS_TREES", "MAX_ADDRESS_TREE_SITES", "MAX_MESSAGES", "MAX_MESSAGE_LIST_BYTES", "MAX_ERROR_CHARS", "DEFAULT_MAX_AGE_MS", "MAX_KIND_BYTES", "MESSAGE_ENVELOPE_BYTES", "MAX_RESIZE_STEPS", "MAX_SIDEBAR_KEY_TOKENS", "MAX_DEVTOOLS_KEY_ROWS", "MAX_DEVTOOLS_VISUAL_ROWS", "MAX_NORMAL_ONCE_KEYS", "MAX_FOCUS_KEYS", "MAX_SEQUENCE_KEYS", "MAX_INSERT_KEY_ROWS", "MAX_HELLO_FEATURE_BIT_DIGITS"] as const) assert.equal(constant_in(source, name), String(protocol[name]), name);
   assert.match(source, new RegExp(`\\{1,${protocol.MAX_MESSAGE_ID_CHARS}\\}`), "the message id pattern takes MAX_MESSAGE_ID_CHARS");
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_REGIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_REGIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_ACTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_ACTIONS);
@@ -67,6 +67,30 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.deepEqual(table_in(source, "MODULE_TO_EXTENSION_KINDS"), protocol.MODULE_TO_EXTENSION_KINDS);
   assert.deepEqual(table_in(source, "HELLO_FEATURE_BITS"), protocol.HELLO_FEATURE_BITS);
   assert.deepEqual(table_in(source, "HELLO_FEATURES"), protocol.HELLO_FEATURES);
+});
+
+test("every feature at once reads back through validate_module_hello, each from its own bit", () => {
+  const firefox = create_firefox();
+  firefox.make_window().load();
+  firefox.start_extension();
+  const core = firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
+  const features = Object.keys(protocol.HELLO_FEATURE_BITS) as protocol.HelloFeature[];
+  for (const name of features) assert.equal(core.set_hello_flag(name, true), true, name);
+  const { f: _codes, ...bits_only } = plain(firefox.hello()) as Record<string, unknown>;
+  const checked = protocol.validate_module_hello(bits_only);
+  assert.ok(checked.ok);
+  assert.equal(checked.value.b, "ff");
+  for (const name of features) assert.ok(protocol.has_hello_feature(checked.value, name), name);
+});
+
+test("the longest hello the core can say fits the cap: every flag, every frozen code, the longest version and a full b", () => {
+  const source = source_of(CORE_FILE);
+  const flags: string[] = plain(vm.runInNewContext(/const HELLO_FLAGS = (\[[^\]]*\]);/.exec(source)![1]!));
+  const codes: Record<string, string> = table_in(source, "HELLO_FEATURES");
+  const longest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "x".repeat(protocol.MAX_MODULE_VERSION_CHARS), ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS) };
+  const checked = protocol.validate_module_hello(longest);
+  assert.ok(checked.ok && checked.value.b === longest.b, "the longest hello kept its b");
+  assert.ok(new TextEncoder().encode(JSON.stringify(longest)).length <= protocol.MAX_HELLO_BYTES);
 });
 
 test("each feature the core says reads back through validate_module_hello as that feature alone, from b and from the frozen f", () => {

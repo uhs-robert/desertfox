@@ -429,6 +429,8 @@
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
     const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7 };
+    // The extension drops a longer `b` whole.
+    const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();
 
@@ -1361,7 +1363,8 @@
       },
       log_once,
       set_hello_flag(name, on) {
-        if ((!HELLO_FLAGS.includes(name) && !Object.hasOwn(HELLO_FEATURE_BITS, name)) || typeof on !== "boolean") {
+        const is_feature = Object.hasOwn(HELLO_FEATURE_BITS, name) && HELLO_FEATURE_BITS[name] < MAX_HELLO_FEATURE_BIT_DIGITS * 4;
+        if ((!HELLO_FLAGS.includes(name) && !is_feature) || typeof on !== "boolean") {
           log_once(`refused the hello flag ${String(name)}`);
           return false;
         }
