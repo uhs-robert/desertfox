@@ -1406,7 +1406,7 @@
         if (!rapid) remote?.clear();
         return { ok: false, error: "The keys typed do not name this hint" };
       }
-      const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid ? owner : undefined, tag, address) : undefined;
+      const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid ? owner : undefined, tag, address, win) : undefined;
       if (!element) return content_pick(win, target, look, page, remote, keep);
       if (win.closed || !element.isConnected) return { ok: false, error: "The hint's target is gone" };
       if (bar_waits(element)) return { ok: false, error: "The prompt is not ready yet" };
@@ -1452,11 +1452,11 @@
     }
 
     // The addresses a copy session picked, in order, each once. The extension asks for them with `page_links.read` right after the pick, and they leave the module with that read.
-    function keep_yank(owner, tag, address) {
+    function keep_yank(owner, tag, address, win) {
       const picked = owner?.picked ?? [];
       if (!picked.some(([kept]) => kept === address)) picked.push([address, ""]);
       if (owner) owner.picked = picked;
-      core.keep_picked_links(tag, picked);
+      core.keep_picked_links(tag, picked, tabs_of(win)?.selectedTab);
     }
 
     const box_moved = (drawn, now) => Math.abs(now.left - drawn.left) > MOVED_PX || Math.abs(now.top - drawn.top) > MOVED_PX;

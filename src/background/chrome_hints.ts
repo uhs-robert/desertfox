@@ -26,6 +26,8 @@ export type ChromeHintSession = {
   // `rapid`: a pick leaves the session open with all labels drawn again. `yank`: a pick copies an address, which the module keeps for the extension to ask for (`yank`) after the pick.
   rapid?: true;
   yank?: true;
+  // The tab the page session started on, which holds the picks of a copy until the extension reads them.
+  tab_id?: number;
   // Each part of the targets as it came, until the labels are made from all of them.
   parts?: number;
   targets: Record<string, TargetRow[]>;
@@ -60,7 +62,9 @@ export type ChromeHintDeps = {
   // The `hint_key_line` setting.
   key_line: () => Promise<boolean>;
   // Reads the addresses a copy pick of the session kept in the module, then copies them as a page's links are copied: the clipboard and the register.
-  yank: (session: number) => Promise<{ ok: true } | { ok: false; error: string }>;
+  yank: (session: number, tab_id: number | undefined) => Promise<{ ok: true } | { ok: false; error: string }>;
+  // The tab in front, for a page session to read the picks of from.
+  start_tab: () => Promise<number | undefined>;
 };
 
 // Room beside a part's rows for the rest of the message.
@@ -200,7 +204,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     const result = await deps.call(kind_of(session, "pick"), { session: session.session, id });
     if (!result.ok) return deps.notify(session.window_id, result.error);
     if (!session.yank) return;
-    const copied = await deps.yank(session.session);
+    const copied = await deps.yank(session.session, session.tab_id);
     // A rapid session reads after each pick, and a read that follows a quicker one finds the list already taken, which the clipboard already holds.
     if (!copied.ok && !(session.rapid && copied.error === NOTHING_PICKED)) await deps.notify(session.window_id, copied.error);
   }
@@ -208,7 +212,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
   // Counts every start, so a start that waits before `begin` can tell that a newer one came meanwhile.
   let starts = 0;
 
-  async function begin(fields: { window_id?: number; surface?: "devtools"; rapid?: true; yank?: true }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
+  async function begin(fields: { window_id?: number; surface?: "devtools"; rapid?: true; yank?: true; tab_id?: number }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
     starts++;
     const session: ChromeHintSession = { session: deps.new_session(), ...fields, targets: {}, tokens: [], seq: 0, gen: 0 };
     const previous = await in_turn(async () => {
@@ -326,7 +330,9 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         await deps.notify(undefined, chosen.problem);
         throw new Error(chosen.problem);
       }
-      const fields = { ...(chosen.rapid && { rapid: true as const }), ...(chosen.action === "yank" && chosen.filter !== undefined && { yank: true as const }) };
+      const yank = chosen.action === "yank" && chosen.filter !== undefined;
+      const tab_id = yank ? await deps.start_tab() : undefined;
+      const fields = { ...(chosen.rapid && { rapid: true as const }), ...(yank && { yank: true as const }), ...(tab_id !== undefined && { tab_id }) };
       const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...(chosen.rapid && { rapid: 1 }) };
       const result = await begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));
       if (!result.ok && result.error !== STALE_START) await deps.notify(undefined, result.error);

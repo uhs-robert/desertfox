@@ -69,8 +69,8 @@
 //   page_hints_wanted(win)     In the sandbox: whether the state says the extension answers a page hint start, and false whenever may_act(win) is false.
 //   share_content_pages(route)  In the sandbox: the content hints feature lends its route to pages in a content process, route = { labels(browser), refuses(browser), collect(win, browser, action), links(browser, scope), excluded_host(host) }, so chrome hints and the locked page rule reach them. The first one stays.
 //   content_pages()            In the sandbox: that route, or undefined while no feature lent one.
-//   keep_picked_links(tag, pairs)  In the sandbox: a copy pick of a page hint session leaves its [address, text] pairs here, under the session's number. A later call for the same number replaces them, and one for another number drops them.
-//   take_picked_links(tag)     In the sandbox: those pairs once, for `page_links.read` with the scope `picked:<tag>`, or undefined.
+//   keep_picked_links(tag, pairs, tab)  In the sandbox: a copy pick of a page hint session leaves its [address, text] pairs here, under the session's number and the tab it was picked in. A later call replaces them.
+//   take_picked_links(tag, tab)  In the sandbox: those pairs once, for `page_links.read` with the scope `picked:<tag>`, only for the same session and tab, or undefined.
 // A feature file either lets an error in its start throw, and the core then turns the module off for the session, or undoes its own start and stays off alone. Either way no half of a feature takes keys.
 //
 // It never makes a network request and never runs code it reads from storage: a key row names a command from the fixed list the feature files define, with checked args.
@@ -1327,11 +1327,11 @@
         else content_pages = Object.freeze({ ...route });
       },
       content_pages: () => content_pages,
-      keep_picked_links(tag, pairs) {
-        picked_links = Number.isSafeInteger(tag) && Array.isArray(pairs) ? { tag, pairs: pairs.slice(0, MAX_PICKED_LINKS) } : undefined;
+      keep_picked_links(tag, pairs, tab) {
+        picked_links = Number.isSafeInteger(tag) && Array.isArray(pairs) ? { tag, tab, pairs: pairs.slice(0, MAX_PICKED_LINKS) } : undefined;
       },
-      take_picked_links(tag) {
-        if (picked_links?.tag !== tag) return undefined;
+      take_picked_links(tag, tab) {
+        if (picked_links?.tag !== tag || picked_links.tab !== tab) return undefined;
         const taken = picked_links.pairs;
         picked_links = undefined;
         return taken;

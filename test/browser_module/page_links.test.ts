@@ -173,9 +173,9 @@ test("a scope that is not page or viewport, a tab that is gone or not selected, 
 
 test("the addresses a copy hint session picked leave once, by session, with the same checks as the page links", async () => {
   const { a, b, ids, ask, show, firefox } = world();
-  const core = (firefox.Services as unknown as { desertfox_browser_module: { keep_picked_links(tag: number, pairs: unknown): void } }).desertfox_browser_module;
+  const core = (firefox.Services as unknown as { desertfox_browser_module: { keep_picked_links(tag: number, pairs: unknown, tab?: unknown): void } }).desertfox_browser_module;
   show(a, "about", content_of(page_of(link("https://one.example/", "One"))));
-  core.keep_picked_links(7, [["https://one.example/", ""], ["https://one.example/", ""], ["javascript:alert(1)", ""], ["https://two.example/", ""]]);
+  core.keep_picked_links(7, [["https://one.example/", ""], ["https://one.example/", ""], ["javascript:alert(1)", ""], ["https://two.example/", ""]], a.tab);
   assert.deepEqual(await ask({ tab_id: ids.a, scope: "picked:8" }), { ok: false, error: "Nothing was picked" });
   assert.deepEqual(await ask({ tab_id: ids.b, scope: "picked:7" }), { ok: false, error: "The tab that asked is no longer selected" });
   const read = await ask({ tab_id: ids.a, scope: "picked:7" });
@@ -183,8 +183,10 @@ test("the addresses a copy hint session picked leave once, by session, with the 
   assert.deepEqual(JSON.parse(read.value!), [["https://one.example/", ""], ["https://two.example/", ""]]);
   assert.deepEqual(parse_page_links(read.value)!.map(({ address }) => address), ["https://one.example/", "https://two.example/"]);
   assert.deepEqual(await ask({ tab_id: ids.a, scope: "picked:7" }), { ok: false, error: "Nothing was picked" }, "the picks stayed after a read");
-  core.keep_picked_links(9, [["https://three.example/", ""]]);
-  core.keep_picked_links(10, []);
+  core.keep_picked_links(9, [["https://three.example/", ""]], b.tab);
+  assert.deepEqual(await ask({ tab_id: ids.a, scope: "picked:9" }), { ok: false, error: "Nothing was picked" }, "a tab read the picks of another tab");
+  core.keep_picked_links(9, [["https://three.example/", ""]], a.tab);
+  core.keep_picked_links(10, [], a.tab);
   assert.deepEqual(await ask({ tab_id: ids.a, scope: "picked:9" }), { ok: false, error: "Nothing was picked" }, "a newer session left an older one's picks");
   assert.deepEqual(await ask({ tab_id: ids.a, scope: "picked:x" }), { ok: false, error: "The scope is page or viewport" });
   void b;

@@ -7,6 +7,7 @@ import { get_config } from "../background/config_main.ts";
 import { browser_module_call, browser_module_push, read_module_hello } from "../background/browser_module_call.ts";
 import { HELLO_FEATURES, PICKED_LINKS_SCOPE } from "../shared/browser_module_protocol.ts";
 import { copy_page_links } from "./copy.ts";
+import { refused_as } from "../shared/swallow.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { create_chrome_hints } from "../background/chrome_hints.ts";
 import { stored_keymap } from "../background/keymap_source.ts";
@@ -30,11 +31,12 @@ export const chrome_hints = create_chrome_hints({
   },
   new_session: () => 1 + Math.floor(Math.random() * 0x7ffffffe),
   page_action: async (keys) => page_hint_action_of(await stored_keymap(browser.storage.local), keys, (await read_module_hello())?.f?.split(" ").includes(HELLO_FEATURES.hint_links) === true),
-  // The picks stay in the module until this read, and then the page's own copy path runs on them. The tab is the one in front, which the module checks again.
-  yank: async (session) => {
-    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+  // The picks stay in the module until this read, and then the page's own copy path runs on them. The tab is the one the session started on, and the module hands the picks only to that tab.
+  start_tab: async () => (await browser.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id,
+  yank: async (session, tab_id) => {
+    const tab = tab_id === undefined ? undefined : await refused_as(browser.tabs.get(tab_id), undefined);
     try {
-      await copy_page_links({ tab_id: tab?.id, window_id: tab?.windowId, frame_id: 0, mode: "normal" }, { scope: `${PICKED_LINKS_SCOPE}${session}`, format: "plain" });
+      await copy_page_links({ tab_id, window_id: tab?.windowId, frame_id: 0, mode: "normal" }, { scope: `${PICKED_LINKS_SCOPE}${session}`, format: "plain" });
       return { ok: true };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : "Could not copy" };

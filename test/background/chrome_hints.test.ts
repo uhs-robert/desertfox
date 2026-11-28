@@ -16,6 +16,7 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
   const called: Sent[] = [];
   const notes: string[] = [];
   const yanks: number[] = [];
+  const tabs_read: (number | undefined)[] = [];
   let next = 100;
   const deps: ChromeHintDeps = {
     storage: {
@@ -38,13 +39,14 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
     new_session: () => next++,
     page_action,
     key_line: async () => key_line,
-    yank: async (session) => (yanks.push(session), yank_result),
+    start_tab: async () => 55,
+    yank: async (session, tab_id) => (yanks.push(session), tabs_read.push(tab_id), yank_result),
   };
   const hints = create_chrome_hints(deps);
   const session = () => bucket.get(CHROME_HINTS_STORAGE_KEY) as { session: number; labels?: LabelRow[]; tokens: string[] } | undefined;
   const draws = () => pushed.filter((sent) => sent.kind === "chrome_hints.draw");
   const shown = (gen: number) => draws().filter((draw) => draw.args.gen === gen).flatMap((draw) => JSON.parse(draw.args.labels as string) as LabelRow[]);
-  return { hints, deps, bucket, pushed, called, notes, yanks, session, draws, shown };
+  return { hints, deps, bucket, pushed, called, notes, yanks, tabs_read, session, draws, shown };
 }
 
 const row = (id: number, left: number, top: number): TargetRow => [id, left, top, 24, 24];
@@ -491,7 +493,16 @@ test("a rapid session keeps its session after a pick, draws every label again an
   assert.ok(session()!.tokens.length === 1 || called.filter((call) => call.kind === "chrome_hints.pick").length === 2, "the next key did nothing");
 });
 
-test("a rapid session stays quiet when a quicker read took the list, and a single copy still tells the user", async () => {
+test("a copy session reads the picks from the tab it started on, and a rapid session stays quiet when a quicker read took the list", async () => {
+  const run = make();
+  await run.hints.handlers["page_hints.want"]({ start: 93, keys: "; y I", count: 0 });
+  assert.equal((run.session() as { tab_id?: number }).tab_id, 55);
+  const number = run.session()!.session;
+  await run.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0)]));
+  await run.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: run.session()!.labels![0]![1] });
+  await flush();
+  assert.deepEqual(run.tabs_read, [55]);
+
   for (const [keys, quiet] of [["; Y", true], ["; y I", false]] as const) {
     const lost = make({ yank_result: { ok: false, error: "Nothing was picked" } });
     await lost.hints.handlers["page_hints.want"]({ start: 94, keys, count: 0 });

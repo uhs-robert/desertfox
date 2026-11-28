@@ -135,8 +135,8 @@
       // A late request never reads a page the user switched to.
       if (win.gBrowser.selectedTab !== tab) return refuse("The tab that asked is no longer selected");
       if (picked) {
-        // The picks leave with this read, so a second read of the same session finds nothing.
-        const pairs = core.take_picked_links(Number(picked[1]));
+        // The picks leave with this read, so a second read of the same session finds nothing. Only the tab they were picked in gets them.
+        const pairs = core.take_picked_links(Number(picked[1]), tab);
         return pairs === undefined ? refuse("Nothing was picked") : { ok: true, value: value_of(pairs) };
       }
       const browser = tab.linkedBrowser;
