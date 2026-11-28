@@ -83,7 +83,7 @@ export async function run_cases(context) {
     await press_keys("w");
     await explain(poll_until("w to reopen the tab in the container", async () => {
       const now = await strip();
-      return now.in_container[1] === true && now.count === 3;
+      return now.in_container[1] === true && now.count === 3 && now.urls[1] !== "about:blank";
     }, { timeout_ms: 5000 }));
   });
 
@@ -99,19 +99,20 @@ export async function run_cases(context) {
 
   await run_case("a range reopens its tabs in the container in order, keeps the active tab active and leaves a tab outside the range", async () => {
     await fresh();
+    await poll_until("the source tabs to hold real addresses", async () => (await strip()).urls.every((url) => url !== "about:blank"));
     const before = await strip();
     await press_keys("v");
     await press_keys("j");
     await explain(poll_until("the range to hold two tabs", async () => (await chrome(`(async () => ${W}.gBrowser.selectedTabs.length)()`)) === 2));
     await press_keys("c", "w");
-    await explain(poll_until("the range to reopen in the container", async () => {
+    // A reopened background tab reports about:blank until its load commits, so the wait covers the addresses too.
+    await explain(poll_until(`the range to reopen in the container with the addresses in order ${JSON.stringify(before.urls)}`, async () => {
       const now = await strip();
-      return now.count === before.count && now.in_container[0] && now.in_container[1];
+      return now.count === before.count && now.in_container[0] && now.in_container[1] && JSON.stringify(now.urls) === JSON.stringify(before.urls);
     }, { timeout_ms: 8000 }));
     const after = await strip();
     expect(!after.in_container[2], `the tab outside the range moved: ${JSON.stringify(after)}`);
     expect(after.active === 0, `the active tab changed: ${JSON.stringify(after)}`);
-    expect(JSON.stringify(after.urls) === JSON.stringify(before.urls), `the order changed: ${JSON.stringify({ before: before.urls, after: after.urls })}`);
   });
 
   // Removing a container closes the tabs in it, so the strip leaves it first.
