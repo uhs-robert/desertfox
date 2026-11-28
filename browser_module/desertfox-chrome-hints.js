@@ -95,11 +95,12 @@
     const PRINT_URL = "chrome://global/content/print.html";
     const SANITIZE_URL = "chrome://browser/content/sanitize_v2.xhtml";
     const BOOKMARK_PROPERTIES_URL = "chrome://browser/content/places/bookmarkProperties.xhtml";
-    // What a pick of a control in these dialogs waits on (`grants`). Anything else in them clicks at once.
+    // What a pick of a control in these dialogs waits on (`grants`).
     // Print: Print sends the page to a printer or opens a save picker. Clear recent history: its accept button deletes data for good. The file window: its accept button runs the file with an app or saves it, and Remember stores the choice for good.
     // Each row lists what clicks at once, as the PANELS rows do. Any other control waits, so a control a later Firefox adds waits too. Bookmark properties changes nothing that is lost, so nothing there waits.
+    const PRINT_AT_ONCE_INPUTS = new Set(["text", "number", "radio", "checkbox"]);
     const DIALOG_WAITS = new Map([
-      [PRINT_URL, (element) => !(["select", "summary", "input", "moz-segmented-control-item"].includes(element.localName) || element.id === "cancel-button")],
+      [PRINT_URL, (element) => !(["select", "summary", "moz-segmented-control-item"].includes(element.localName) || (element.localName === "input" && PRINT_AT_ONCE_INPUTS.has(element.getAttribute("type") ?? "text")) || element.id === "cancel-button")],
       [SANITIZE_URL, (element) => !(["checkbox", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "sanitizeDialogClose")],
       [FILE_HANDLER_URL, (element) => !(["radio", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "chooseButton")],
       [BOOKMARK_PROPERTIES_URL, () => false],

@@ -895,6 +895,7 @@ const PRINT_SPECS: Spec[] = [
   ["landscape", "moz-segmented-control-item"],
   ["headers-footers", "input", { type: "checkbox" }],
   ["a-future-moz-button", "moz-button"],
+  ["a-submit-input", "input", { type: "submit" }],
 ];
 const SANITIZE_SPECS: Spec[] = [
   ["cookiesAndStorage", "checkbox"],
@@ -913,6 +914,7 @@ const DIALOG_CASES: [string, Spec[], string, boolean][] = [
   [PRINT_URL, PRINT_SPECS, "print-button", true],
   [PRINT_URL, PRINT_SPECS, "a-future-button", true],
   [PRINT_URL, PRINT_SPECS, "a-future-moz-button", true],
+  [PRINT_URL, PRINT_SPECS, "a-submit-input", true],
   [PRINT_URL, PRINT_SPECS, "cancel-button", false],
   [PRINT_URL, PRINT_SPECS, "printer-picker", false],
   [PRINT_URL, PRINT_SPECS, "copies", false],
@@ -940,7 +942,8 @@ for (const [url, specs, id, waits] of DIALOG_CASES) {
     assert.equal(marked(chrome), waits);
     if (!waits) return;
     chrome.press("Enter");
-    assert.equal(element.clicks, 1, "the user's Enter did not run the control");
+    // A submit input counts as a field to the core, so the user's Enter focuses it instead of clicking.
+    assert.equal(acted(element), 1, "the user's Enter did not run the control");
   });
 }
 
