@@ -69,7 +69,7 @@ import { create_register_read, create_run_without_page, read_module_headings } f
 import { create_page_position } from "./browser_module_positions.ts";
 import { NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
 import { chrome_hints } from "../commands/hint_browser.ts";
-import { arm_sidebar_once, create_browser_module, read_bar_config, module_setting_on, stored_setting_on } from "./browser_module.ts";
+import { arm_sidebar_once, create_browser_module, take_held_keys, read_bar_config, module_setting_on, stored_setting_on } from "./browser_module.ts";
 import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
@@ -385,7 +385,12 @@ const browser_module = create_browser_module({
   find_command: (id) => registry.get(id),
   handlers: { ...browser_module_rpc.handlers, page_position: page_position_handler, "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), run: create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
     const tab = await router_deps.active_tab();
-    if (tab) await router_deps.open_cmdline(tab.tab_id, 0, text);
+    // Keys typed fast behind a one-shot line key in the sidebar: the module held them, and the line in the page never saw them.
+    const held = tab && (await has_content_script(tab.tab_id)) ? await take_held_keys((kind, args) => browser_module_call.call(kind, args)) : "";
+    if (tab) await router_deps.open_cmdline(tab.tab_id, 0, text + held);
+  }, take_held: async () => {
+    const tab = await router_deps.active_tab();
+    if (tab && (await has_content_script(tab.tab_id))) await take_held_keys((kind, args) => browser_module_call.call(kind, args));
   }, active_url: async () => (await router_deps.active_tab())?.url, active_page: async () => { const tab = await router_deps.active_tab(); return tab && { tab_id: tab.tab_id, url: tab.url, incognito: tab.incognito !== false }; }, pages_on: () => pages_setting_on(browser.storage.local) }), ...create_tab_range_run({
     read_keymap: () => stored_keymap(browser.storage.local),
     run: router.run,

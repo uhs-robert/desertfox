@@ -24,6 +24,7 @@ import {
   EXTENSION_TO_MODULE_KINDS,
   MAX_HELLO_BYTES,
   HELLO_FEATURES,
+  module_toggles_rapid,
   MAX_INSERT_KEY_ROWS,
   insert_keys_of,
   tab_range_keys_of,
@@ -153,7 +154,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "page_hints.want", "visual.report", "tab_range.start", "tab_range.key", "register.read", "page_position"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -664,6 +665,7 @@ test("selection.read takes a tab id only and answers with text, so no address or
 test("the hello's f keeps the known codes once each, skips unknown ones and drops a value that is not short lowercase codes", () => {
   const f_of = (f: unknown) => { const checked = validate_module_hello({ v: V, module_version: "1", f }); assert.ok(checked.ok, JSON.stringify(f)); return checked.value.f; };
   assert.equal(f_of("hk"), "hk");
+  assert.equal(f_of("hk hb hf hx"), "hk hb hf hx", "the hello lost a code");
   assert.equal(f_of("zz hk q hk"), "hk", "an unknown code or a repeat was kept");
   assert.equal(f_of("zz q"), undefined, "a list of unknown codes left an empty f");
   for (const bad of ["HK", "hkx", " hk", "hk ", "hk  zz", "hk,zz", "h\u202ek", "", ["hk"], 1, true, `hk ${"zz ".repeat(30)}zz`]) assert.equal(f_of(bad), undefined, JSON.stringify(bad));
@@ -796,4 +798,12 @@ test("the range table takes key rows of a known kind, and a bad row, a kind it d
   assert.deepEqual(kept.ok && kept.value.tab_range_keys, rows);
   const without = validate_module_state(state({ tab_range_keys: [{ keys: ["j"], kind: "jump" }] }));
   assert.ok(without.ok && without.value.tab_range_keys === undefined, "a bad table is left out and the state stays");
+});
+
+test("the Space toggle needs both hb and rt in the hello", () => {
+  assert.equal(module_toggles_rapid({ f: "hk hb rt" }), true);
+  assert.equal(module_toggles_rapid({ f: "rt hb" }), true);
+  for (const f of ["hk hb", "hk rt", "hb", "rt", "hk"]) assert.equal(module_toggles_rapid({ f }), false, f);
+  assert.equal(module_toggles_rapid({}), false);
+  assert.equal(module_toggles_rapid(undefined), false);
 });

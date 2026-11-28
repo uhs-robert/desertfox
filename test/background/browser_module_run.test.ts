@@ -33,6 +33,8 @@ function run_setup(answer: RunResponse = { ok: true }) {
   const shown: Refusal[] = [];
   const state = { keymap: DEFAULT as CompiledKeymap | undefined, url: undefined as string | undefined, pages_on: false, incognito: false, tab_id: 7 };
   const lines: string[] = [];
+  // The number of runs before each take of the module's held keys.
+  const takes: number[] = [];
   const run = create_module_run({
     read_keymap: async () => state.keymap,
     locked_commands,
@@ -43,8 +45,9 @@ function run_setup(answer: RunResponse = { ok: true }) {
     active_page: async () => ({ tab_id: state.tab_id, url: state.url, incognito: state.incognito }),
     published_address_trees: async () => address_trees_of_keymap(state.keymap, locked_commands, real_check),
     pages_on: async () => state.pages_on,
+    take_held: async () => void takes.push(runs.length),
   });
-  return { run, runs, shown, state, lines };
+  return { run, runs, shown, state, lines, takes };
 }
 
 test("a run request runs its binding in the active tab, in normal mode, with the count", async () => {
@@ -57,6 +60,15 @@ test("a run request runs its binding in the active tab, in normal mode, with the
   await run({ keys: "H", count: 0 });
   assert.deepEqual(runs[1]!.invocations, [{ id: "page.back", args: {} }]);
   assert.deepEqual(shown, []);
+});
+
+test("a prompt or find key takes the module's held keys before it runs, so the page's line gets the focus, and a plain key does not", async () => {
+  const { run, runs, takes } = run_setup();
+  await run({ keys: "o", count: 0 });
+  await run({ keys: "/", count: 0 });
+  assert.deepEqual(takes, [0, 1]);
+  await run({ keys: "x x", count: 0 });
+  assert.deepEqual([takes, runs.length], [[0, 1], 3]);
 });
 
 test("a hint key says why hints do not run: the setting on the PDF viewer, Reader View, view-source:, the JSON viewer and a blob: page, and the page anywhere else", async () => {

@@ -20,7 +20,7 @@ const AREA_FOCUS = `const focus_area = (element) => { const doc = element.ownerD
 const FOCUS = `(async () => { const el = Services.focus.focusedElement; return String(Services.focus.focusedWindow?.location?.href) + " " + (el ? el.localName + "." + el.className : "no element"); })()`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, on_teardown, sleep } = context;
+  const { setup, expect, poll_until, press_keys, on_teardown, sleep } = context;
   const steps = module_steps(context);
   const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page } = steps;
 
@@ -28,9 +28,19 @@ export async function run_cases(context) {
 
   async function show_tool(tool) {
     on_teardown(() => chrome(`(async () => { ${DT} const w = ${W}; for (const tab of w.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); delete Services.desertfox_key_test_toolbox; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); w.focus(); w.gBrowser.selectedBrowser.focus(); })()`));
+    // DevTools saves the docked height when a toolbox moves or closes. The devtools piece leaves it so small (83 px of panel) that a click on a row of the Network panel misses, so each toolbox opens at the default height.
+    await chrome(`(async () => { Services.prefs.clearUserPref("devtools.toolbox.footer.height"); })()`);
     await chrome(`(async () => { ${DT} Services.desertfox_key_test_toolbox = gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: ${JSON.stringify(tool)} }).then(() => "open", (error) => String(error)); })()`);
     await poll_until(`the ${tool} panel to open`, () => chrome(`(async () => { ${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return tb?.currentToolId === ${JSON.stringify(tool)} && !!tb.getPanel(${JSON.stringify(tool)}); })()`), { timeout_ms: 15000 });
   }
+  // Each case ends with no toolbox open and the page focused. Left to the piece teardown, the open toolboxes of the cases before pile up: in one Firefox with the piece before this one, a later toolbox then stays on no tool (the webconsole never opens) and the next home tab never takes the focus.
+  const run_case = (name, body) => context.run_case(name, async () => {
+    try {
+      await body();
+    } finally {
+      await chrome(`(async () => { ${DT} const w = ${W}; for (const toolbox of gDevTools.getToolboxes()) await toolbox.destroy(); w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); w.focus(); w.gBrowser.selectedBrowser.focus(); })()`);
+    }
+  });
   const focus_in_devtools = async () => {
     const href = await chrome(`(async () => String(Services.focus.focusedWindow?.location?.href ?? ""))()`);
     expect(/^(about:devtools-toolbox|chrome:\/\/devtools\/)/.test(href), `the focus is not in DevTools: ${href}`);

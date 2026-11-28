@@ -37,6 +37,7 @@ export type FakeEvent = {
   stopped: boolean;
   preventDefault(): void;
   stopPropagation(): void;
+  stopImmediatePropagation(): void;
 };
 
 export function key_event(key: string, patch: Partial<FakeEvent> = {}): FakeEvent {
@@ -61,6 +62,9 @@ export function key_event(key: string, patch: Partial<FakeEvent> = {}): FakeEven
       this.defaultPrevented = true;
     },
     stopPropagation() {
+      this.stopped = true;
+    },
+    stopImmediatePropagation() {
       this.stopped = true;
     },
     ...patch,

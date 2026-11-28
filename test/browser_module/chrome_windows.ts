@@ -217,8 +217,8 @@ export function started(make: (firefox: Firefox) => ReturnType<typeof chrome_win
     send("chrome_hints.draw", { session, gen, part: 0, parts: 1, typed: "", labels: JSON.stringify(rows) });
     await settle();
   };
-  const pick = async (session: number, id: number) => {
-    const request = send("chrome_hints.pick", { session, id });
+  const pick = async (session: number, id: number, more: Record<string, unknown> = {}) => {
+    const request = send("chrome_hints.pick", { session, id, ...more });
     await settle();
     return reply(request);
   };
