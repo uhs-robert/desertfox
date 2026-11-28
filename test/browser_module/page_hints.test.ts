@@ -142,7 +142,7 @@ test("no start comes from a key a script made, from a page the module does not l
   const { build } = preferences();
   const synthetic = start_on("about:preferences", build);
   assert.equal(synthetic.hint_key("f", 0, key_event("f", { isTrusted: false })), false);
-  for (const [url, options] of [["about:support", {}], ["about:logins", {}], ["about:memory", {}], ["about:crashes", {}], ["about:profiling", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
+  for (const [url, options] of [["about:logins", {}], ["about:memory", {}], ["about:crashes", {}], ["about:profiling", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
     const run = start_on(url, preferences().build, options);
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), false, `${url} ${JSON.stringify(options)}`);
     assert.equal(run.hint_key(), false, `${url} ${JSON.stringify(options)}`);
@@ -528,6 +528,38 @@ test("the window action opens the link in a new window with a null principal and
   assert.deepEqual(two.copied, []);
 });
 
+test("a pick that says rapid keeps a copy session and a pick that says not rapid ends it and still joins its list, whatever the collect said", async () => {
+  const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20), link("https://three.test/", 20, 200)));
+  const [one, second, third] = two.chrome.page_root.children as [Node, Node, Node];
+  const session = await labelled_session(two, 7, "yank", { filter: "links", rapid: 1 });
+  const core = two.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  const take = () => plain(core.take_picked_links(7, two.chrome.tabs.selectedTab));
+  const pick_saying = async (element: Node, rapid: number) => {
+    two.chrome.clock.now += SEEN_MS;
+    two.chrome.press(session.labels.get(two.id_of(7, element)!)!);
+    return two.pick(7, two.id_of(7, element)!, { rapid });
+  };
+  assert.equal((await pick_saying(one, 1))?.ok, true);
+  assert.equal(two.page_layers().length, 1, "a pick that said rapid ended the session");
+  assert.deepEqual(take(), [["https://one.test/", ""]]);
+  assert.equal((await pick_saying(second, 0))?.ok, true);
+  assert.equal(two.page_layers().length, 0, "a pick that said not rapid kept the session");
+  assert.deepEqual(take(), [["https://one.test/", ""], ["https://two.test/", ""]], "the last pick replaced the list");
+  assert.equal((await pick_saying(third, 1))?.ok, false, "a pick after the session ended ran");
+
+  for (const [session_number, collect_rapid, first_says, stays] of [[8, 1, 0, false], [9, undefined, 1, true]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)));
+    const [a] = run.chrome.page_root.children as [Node, Node];
+    const started = await labelled_session(run, session_number, "yank", { filter: "links", ...(collect_rapid !== undefined && { rapid: collect_rapid }) });
+    run.chrome.clock.now += SEEN_MS;
+    run.chrome.press(started.labels.get(run.id_of(session_number, a)!)!);
+    assert.equal((await run.pick(session_number, run.id_of(session_number, a)!, { rapid: first_says }))?.ok, true);
+    assert.equal(run.page_layers().length, stays ? 1 : 0, `a collect that said ${collect_rapid} and a pick that said ${first_says}`);
+    const core_of_run = run.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+    assert.deepEqual(plain(core_of_run.take_picked_links(session_number, run.chrome.tabs.selectedTab)), [["https://one.test/", ""]]);
+  }
+});
+
 test("the hint key list in a rapid session shows over the labels, and the session stays rapid and picks on", async () => {
   const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)), {}, { hint_mode_keys: [{ key: "<F1>", op: "whichkey" }] });
   const [one, second] = two.chrome.page_root.children as [Node, Node];
@@ -663,7 +695,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.get(run.id_of(5, long)!), "x".repeat(protocol.CHROME_HINT_TEXT_CHARS));
   assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
-  assert.equal((run.firefox.hello() as { f?: string }).f, "hk hb hf");
+  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf rt");
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);
@@ -786,10 +818,18 @@ test("a text mode draw shows the typed text, swaps the active label's colors and
   await run.draw_text(3, [run.parts.print, run.parts.privacy], { key_line: 1 });
   assert.equal(run.layer_box().children.find((node) => node.className === "desertfox-hint-keys")!.textContent, "/: type text \u00b7 Tab: turn labels");
   assert.equal(run.layer_box().children.some((node) => node.className === "desertfox-hint-text"), false);
-  for (const [fields, why] of [[{ query: "a\u202eb" }, "a format character"], [{ query: "q".repeat(65) }, "a long query"], [{ active: 999999 }, "an active id of no target"], [{ key_line: 2 }, "a key line value"]] as const) {
+  for (const [fields, why] of [[{ query: "a\u202eb" }, "a format character"], [{ query: "q".repeat(65) }, "a long query"], [{ active: 999999 }, "an active id of no target"], [{ key_line: 2 }, "a key line value"], [{ key_line: 1, rapid: 2 }, "a rapid value"]] as const) {
     await run.draw_text(4, [run.parts.print], fields);
     assert.equal(run.layer_box().children.filter((node) => node.className === "desertfox-hint").length, 2, `a draw with ${why} showed`);
   }
+  const words = async (gen: number, fields: Record<string, unknown>) => {
+    await run.draw_text(gen, [run.parts.print, run.parts.privacy], { key_line: 1, ...fields });
+    return run.layer_box().children.find((node) => node.className === "desertfox-hint-keys")!.textContent;
+  };
+  assert.equal(await words(5, { rapid: 0 }), "/: type text \u00b7 Space: rapid \u00b7 Tab: turn labels");
+  assert.equal(await words(6, { rapid: 1 }), "/: type text \u00b7 Space: stop rapid \u00b7 Tab: turn labels");
+  assert.equal(await words(7, {}), "/: type text \u00b7 Tab: turn labels", "a draw with no rapid showed the Space words");
+  assert.equal(await words(8, { query: "pr", rapid: 1 }), "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels", "text mode showed the Space words");
 });
 
 test("Tab in label mode turns overlapping labels here, Shift-Tab back, and in text mode Tab only goes to the extension", async () => {
@@ -866,7 +906,7 @@ function view_row(top: number, href: string) {
 }
 
 test("the pages of the allowlist's later rows are labelled in the parent process and only there", () => {
-  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry"]) {
+  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:debugging#/runtime/this-firefox"]) {
     const run = start_on(url, () => {});
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), true, url);
     for (const options of [{ remote: true }, { principal: { isSystemPrincipal: false } }]) {
@@ -919,6 +959,45 @@ test("on about:unloads the Unload button waits for Enter and the rest of the all
     const session = await labelled_session(plain_run, 6);
     assert.equal((await session.pick(target))?.ok, true);
     assert.equal(target.clicks, 1, `${url}: a pick waited`);
+  }
+});
+
+test("on about:support, about:profiles, about:processes and about:debugging every pick waits for Enter, whatever the element, and another key cancels it", async () => {
+  for (const url of ["about:support", "about:profiles", "about:processes", "about:debugging#/runtime/this-firefox"]) {
+    const make = () => ({ button: el("button", 20, 20), plain_link: link("https://a.test/", 100, 20), box: el("div", 200, 20, { className: "plain" }), input: el("input", 300, 20, { type: "checkbox" }) });
+    for (const name of ["button", "plain_link", "box", "input"] as const) {
+      const parts = make();
+      const target = parts[name];
+      const run = start_on(url, (root) => root.append(...Object.values(parts)));
+      const { pick } = await labelled_session(run, 5, "follow", { filter: "every" });
+      assert.equal((await pick(target))?.ok, true, `${url} ${name}`);
+      assert.equal(target.clicks, 0, `${url}: a pick of the ${name} ran with no Enter`);
+      assert.ok(run.marked(), `${url}: no mark on the ${name}`);
+      run.chrome.clock.now += DWELL_MS;
+      assert.ok(run.chrome.press("Enter").prevented);
+      assert.equal(target.clicks, 1, `${url}: the user's Enter did not run the ${name}`);
+    }
+    const cancelled = make();
+    const run = start_on(url, (root) => root.append(...Object.values(cancelled)));
+    const { pick } = await labelled_session(run, 6, "follow", { filter: "every" });
+    assert.equal((await pick(cancelled.button))?.ok, true);
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("j");
+    assert.equal(cancelled.button.clicks, 0, `${url}: a key other than Enter ran the pick`);
+    assert.equal(run.marked(), false, `${url}: the mark stayed after another key`);
+  }
+});
+
+test("on about:processes a rewrite of the kill button's class to the same value keeps the Enter mark, and a different value ends it", async () => {
+  for (const [value, kept] of [["action-icon", true], ["action-icon close-icon", false]] as const) {
+    const kill = el("button", 20, 20, { className: "action-icon" });
+    kill.setAttribute("class", "action-icon");
+    const run = start_on("about:processes", (root) => root.append(kill));
+    const { pick } = await labelled_session(run, 5);
+    assert.equal((await pick(kill))?.ok, true);
+    assert.ok(run.marked());
+    run.chrome.mutate(kill, "class", value);
+    assert.equal(run.marked(), kept, `class written as "${value}"`);
   }
 });
 
