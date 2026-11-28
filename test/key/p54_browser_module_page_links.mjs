@@ -41,9 +41,9 @@ const links_page = (port) => `<!doctype html><html><head><meta charset="utf-8"><
 </body></html>`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, on_teardown, in_background, clear_notices } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, on_teardown, clear_notices } = context;
   const steps = module_steps(context);
-  const { chrome, open_tab, focus_page, close_selected_tab, home, selected_spec, session_value } = steps;
+  const { chrome, bar_message, open_tab, focus_page, close_selected_tab, home, selected_spec, session_value } = steps;
 
   const files_dir = make_tmp_dir("desertfox-module-links-");
   on_teardown(() => rm(files_dir, { recursive: true, force: true }));
@@ -94,7 +94,7 @@ export async function run_cases(context) {
     await poll_until(what, async () => (await chrome(clipboard_text)) !== SENTINEL, { timeout_ms: 5000 });
     return chrome(clipboard_text);
   }
-  const notices = async () => Object.values((await in_background(`browser.notifications.getAll()`)) ?? {}).map((notice) => notice.message);
+  const notices = async () => [(await bar_message()) ?? ""];
   const links_in = (text) => text.split("\n").filter(Boolean);
 
   await run_case("on a restricted host yL copies the page's links as Markdown, stripped, deduped and absolute", async () => {
