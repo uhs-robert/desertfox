@@ -136,13 +136,16 @@ test("the default keymap gives the strip's range table, and the sidebar table th
   assert.ok(sidebar_rows_of(keymap, real_check).some((row) => row.keys.join(" ") === "v" && row.id === "sidebar.visual"));
 });
 
-test("the range table leaves out a leaf with another command, a guard, a prompt or refused args, and is empty with no keymap", () => {
+test("the range table leaves out a leaf with another command, two actions, a guard, a prompt or refused args, and is empty with no keymap", () => {
   const range = (children: Record<string, TreeNode>): CompiledKeymap => ({ ...keymap({}), modes: { normal: branch({}), tab_visual: branch(children) } }) as unknown as CompiledKeymap;
   const with_args = (id: string, args: Record<string, unknown>, more: Partial<TreeLeaf> = {}): TreeLeaf => ({ kind: "leaf", steps: [{ invocation: { id, args }, runs_in: "background", count_rule: "repeat" }], ...more });
   const mixed = with_args("tab.act", { action: "pin" });
   mixed.steps.push({ invocation: { id: "tab.next" }, runs_in: "background", count_rule: "repeat" });
+  // The first close moves the focus out of the range, so a second one would close that tab.
+  const two_acts = with_args("tab.act", { action: "close" });
+  two_acts.steps.push(two_acts.steps[0]!);
   const rows = tab_range_rows_of(
-    range({ j: with_args("tab.visual", { action: "down" }), s: with_args("tab.visual", { action: "start" }), x: mixed, a: with_args("tab.act", { action: "pin" }, { when_focus: "input" }), q: with_args("mode.set", { mode: "insert" }), "<Escape>": with_args("mode.escape", {}) }),
+    range({ c: two_acts, j: with_args("tab.visual", { action: "down" }), s: with_args("tab.visual", { action: "start" }), x: mixed, a: with_args("tab.act", { action: "pin" }, { when_focus: "input" }), q: with_args("mode.set", { mode: "insert" }), "<Escape>": with_args("mode.escape", {}) }),
     any_args,
   );
   assert.deepEqual(rows, [{ keys: ["<Escape>"], kind: "end" }, { keys: ["j"], kind: "move" }]);

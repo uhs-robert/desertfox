@@ -267,7 +267,7 @@ function leaf_at(node: TreeNode | undefined, keys: readonly string[]): TreeLeaf 
 export type RangeTree = "sidebar" | "tab_visual";
 
 // What a key of the strip's range runs, or undefined for a key it does not run. In the `sidebar` tree only `sidebar.visual` counts: the module has made the focused tab the active one, so the range starts there.
-// In the `tab_visual` tree every step must move the range, act on it or leave the mode. The strip has no page mode to leave, so a leave step, and the end of an action, become the range's own end. A refused action stops before the end, so the range stays.
+// In the `tab_visual` tree every step must move the range, act on it (at most once) or leave the mode. The strip has no page mode to leave, so a leave step, and the end of an action, become the range's own end. A refused action stops before the end, so the range stays.
 export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree, keys: readonly string[]): { kind: TabRangeKeyKind; invocations: BoundInvocation[] } | undefined {
   const leaf = leaf_at((current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.[mode], keys);
   if (!leaf || keys.length === 0) return undefined;
@@ -276,7 +276,8 @@ export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree
   const moves = invocations.filter(({ id, args }) => id === "tab.visual" && RANGE_MOVES.includes(args?.["action"]));
   const acts = invocations.filter(({ id }) => id === "tab.act");
   const mode_leaves = invocations.filter(ends_mode);
-  if (moves.length + acts.length + mode_leaves.length !== invocations.length) return undefined;
+  // The range is checked once, before the first step. A close moves the focus out of the range, so a second action would act on that tab.
+  if (acts.length > 1 || moves.length + acts.length + mode_leaves.length !== invocations.length) return undefined;
   const kind = acts.length > 0 ? "act" : mode_leaves.length > 0 ? "end" : "move";
   return { kind, invocations: [...invocations.filter((invocation) => !ends_mode(invocation)), ...(kind === "move" ? [] : [END_RANGE])] };
 }
