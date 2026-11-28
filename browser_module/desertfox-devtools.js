@@ -2,7 +2,7 @@
 // The extension pushes the key table (`devtools.keys`), a one-character key and a fixed action per row. Each tree action becomes an arrow key on the focused DevTools element, so a DevTools tree (the Inspector markup, the Debugger sources, Storage, Network rows) moves, expands and collapses as its own arrows make it.
 // The `hints.start` action asks the extension for hints (`devtools_hints.ask`). The hints work as chrome hints do: this file collects targets from a fixed table and sends only ids and boxes, the extension makes the labels and names the pick, and this file draws them and runs one fixed action per target.
 // The `visual.start` action starts visual mode in the focused text area. Its keys come in a second table (`devtools.visual_keys`), each a fixed op that moves the end of the selection or copies it. The copy stays in this process.
-// The `tool.prefix` action holds a `g` for a second key of this file's own: `t` and `T` send the toolbox's Ctrl+] and Ctrl+[ chords, so DevTools selects its next and previous tool. The `tab.` actions run the module's own tab switch, so J and K switch browser tabs from DevTools.
+// The `tool.prefix` action holds a `g` for a second key of this file's own: `t` and `T` send the toolbox's Ctrl+] and Ctrl+[ chords, so DevTools selects its next and previous tool. While the `g` waits, the which-key panel lists `t` and `T` (the `devtools` panel set of the state's `which_key.modes`). A DevTools window of its own runs no which-key file, so it shows no panel there. The `tab.` actions run the module's own tab switch, so J and K switch browser tabs from DevTools.
 // The `cmdline.open` action (`:`) asks the extension for the command line panel (`devtools_cmdline.ask`) over the tab that the toolbox inspects, docked or in a toolbox tab. A DevTools window of its own maps to no tab, so it gets a notice. The panel file draws it.
 // `<A-o>` and the pane group key, docked or in a toolbox tab, run one sequence of the page's tree on the commands feature's walk (`core.key_walk`), in a field too for `<A-o>`.
 // The `search.` actions focus the Inspector's search box and press its match buttons. Escape in that box and a double Escape in the console input are fixed keys of this file, as Escape in the hints and the mode is.
@@ -195,18 +195,21 @@
       if (!ended) return;
       held = null;
       undo_all(ended);
+      if (ended.pending_keys) core.set_pending_keys(ended.win, "devtools", undefined);
     }
 
     // `on_second(token)` gets the next key's token and returns true when it took the key, or undefined to let the key go on.
-    function start(win, target, on_second) {
+    // `pending_keys` are the typed keys the which-key panel of the "devtools" set lists the second keys of, for as long as the hold lasts. A DevTools window of its own runs no which-key file, so it draws nothing there.
+    function start(win, target, on_second, pending_keys) {
       forget();
       const view = target.ownerDocument.defaultView;
-      held = { win, target, on_second, undo: [] };
+      held = { win, target, on_second, pending_keys, undo: [] };
       const timer = win.setTimeout(forget, HOLD_MS);
       held.undo.push(() => win.clearTimeout(timer));
       listen(held, target, "blur", forget);
       listen(held, view, "pagehide", forget);
       listen(held, win, "mousedown", forget);
+      if (pending_keys) core.set_pending_keys(win, "devtools", pending_keys, { held: true });
       return true;
     }
 
@@ -355,7 +358,7 @@
 
     // The target is no field or frame here: the claim checked that before it called this.
     function start(action, win, target) {
-      if (action === "tool.prefix") return prefix_hold.start(win, target, (token) => (AFTER_G.has(token) ? send_chord(AFTER_G.get(token), target) : undefined));
+      if (action === "tool.prefix") return prefix_hold.start(win, target, (token) => (AFTER_G.has(token) ? send_chord(AFTER_G.get(token), target) : undefined), ["g"]);
       const browser_window = win.gBrowser ? win : Services.wm.getMostRecentWindow("navigator:browser");
       return !!browser_window?.gBrowser && core.may_act(browser_window) && core.run_command(action, {}, { window: browser_window });
     }
