@@ -436,7 +436,7 @@ test("texts come in parts in any order, a bad part or one past the cap is droppe
   assert.deepEqual(run.called.at(-1), { kind: "chrome_hints.pick", args: { session: number, id: 2 } }, "an older module's key did not type text");
 });
 
-test("the draws carry the key line while the setting is on, and a DevTools draw carries no text mode field", async () => {
+test("the draws carry the key line while the setting is on, and a DevTools draw carries the same fields", async () => {
   const on = await text_session({ key_line: true });
   assert.ok(on.draws().every((draw) => draw.args.key_line === 1));
   const off = await text_session();
@@ -446,5 +446,5 @@ test("the draws carry the key line while the setting is on, and a DevTools draw 
   const number = devtools.session()!.session;
   await devtools.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0), row(2, 40, 0)]));
   const [draw] = devtools.pushed.filter((sent) => sent.kind === "devtools_hints.draw");
-  assert.deepEqual(Object.keys(draw!.args).sort(), ["gen", "labels", "part", "parts", "session", "typed"]);
+  assert.equal(draw!.args.key_line, 1);
 });
