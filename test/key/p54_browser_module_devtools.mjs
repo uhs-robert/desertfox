@@ -57,6 +57,8 @@ export async function run_cases(context) {
   const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
+  // Moving a toolbox saves its docked height (83 px after the window cases) and its previous host. Later pieces open toolboxes in that panel and miss their clicks.
+  on_teardown(() => chrome(`(async () => { for (const name of ["devtools.toolbox.footer.height", "devtools.toolbox.previousHost"]) Services.prefs.clearUserPref(name); })()`));
 
   // Each case opens DevTools on a data: page in a tab of its own, which the teardown closes. With DevTools on a test page's origin, no test page took the focus again after the toolbox closed (measured).
   // The first toolbox takes longer than one debugger call may run, so the call starts it and the case waits for it. The same holds for a tool's first load.
