@@ -5,6 +5,7 @@ import { MODULE_FIREFOX_PAGES } from "../../src/shared/firefox_pages.ts";
 import {
   BROWSER_MODULE_PROTOCOL_VERSION as V,
   SIDEBAR_ONCE_KIND,
+  POSITION_OPS,
   ABSENT_TAB,
   DEVTOOLS_ACTIONS,
   DEVTOOLS_TOOL_KEYS,
@@ -151,7 +152,7 @@ const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args
 const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", args: { axis: "x" }, ...patch });
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
-  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "page_hints.want", "visual.report", "tab_range.start", "tab_range.key", "register.read"]);
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "page_hints.want", "visual.report", "tab_range.start", "tab_range.key", "register.read", "page_position"]);
   assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "page_links.read", "page_headings.read", "page_heading.go"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
@@ -542,6 +543,17 @@ test("a which-key root panel rides along when it is valid, and a bad one leaves 
   }
 });
 
+test("a which-key hint panel rides along when it is valid, and a bad one leaves the whole table out", () => {
+  const hint = { title: ["keys"], rows: [{ keys: "<Tab>", command: "Next label" }] };
+  const checked = validate_module_state(state({ which_key: { ...WHICH_KEY, hint: { ...hint, extra: 1 } } }));
+  assert.ok(checked.ok);
+  assert.deepEqual(checked.value.which_key, { ...WHICH_KEY, hint });
+  for (const bad of [{ title: ["keys"], rows: [] }, { title: [], rows: [{ keys: "g", command: "a\u202eb" }] }, "x", null]) {
+    const refused = validate_module_state(state({ which_key: { ...WHICH_KEY, hint: bad } }));
+    assert.ok(refused.ok && refused.value.which_key === undefined, JSON.stringify(bad));
+  }
+});
+
 test("a which-key table with a delay of 0 is kept, for the root list alone", () => {
   const root = { title: ["keys"], rows: [{ keys: "g", command: "+Go", more: true as const }] };
   assert.deepEqual(which_key_table_of({ delay_ms: 0, border: "square", panels: {}, root }), { delay_ms: 0, border: "square", panels: {}, root });
@@ -714,6 +726,15 @@ test("register.read names a tab and a register key, and its reply fits the kind 
   const full = "\u{1F600}".repeat(REGISTER_TEXT_CHARS);
   assert.ok(reply_fits({ v: V, reply_to: "r1", ok: true, value: full }, MODULE_TO_EXTENSION_KINDS["register.read"]!), "2000 four-byte characters fit");
   assert.equal(reply_fits({ v: V, reply_to: "r1", ok: true, value: "\u0001".repeat(REGISTER_TEXT_CHARS * 2) }, MODULE_TO_EXTENSION_KINDS["register.read"]!), false, "a reply past the cap is refused");
+});
+
+test("page_position names a tab, one op of the list and whole offsets, and carries no address", () => {
+  const position = (args: Record<string, unknown>) => validate_message({ v: V, id: "p1", kind: "page_position", args, sent_at: 1 }, MODULE_TO_EXTENSION_KINDS);
+  assert.deepEqual(position({ tab_id: 3, op: "mark.set", key: "a", left: 0, top: 120, url: "https://evil.test/" }), { ok: true, value: { v: V, id: "p1", kind: "page_position", args: { tab_id: 3, op: "mark.set", key: "a", left: 0, top: 120 }, sent_at: 1 } });
+  assert.ok(position({ tab_id: 3, op: "jump.older", steps: 2, left: 0, top: 0 }).ok);
+  for (const op of POSITION_OPS) assert.ok(position({ tab_id: 3, op, left: 0, top: 0 }).ok, op);
+  for (const bad of [{ op: "mark.delete" }, { op: 3 }, { op: "mark.set", left: 1.5 }, { op: "mark.set", top: "0" }, { op: "mark.set", key: 7 }, { op: "jump.older", steps: "1" }, { op: "mark.set", tab_id: "3" }]) assert.equal(position({ tab_id: 3, left: 0, top: 0, ...bad }).ok, false, JSON.stringify(bad));
+  assert.equal(position({ tab_id: 3, op: "mark.set", key: "a".repeat(600), left: 0, top: 0 }).ok, false, "a message over the kind's cap is refused");
 });
 
 test("page_headings.read and page_heading.go name a tab and an index only", () => {

@@ -1,4 +1,4 @@
-// DesertFox browser module, the page keys: page.focus_field (]i [i), page.focus_link (]l [l), page.heading (]h [h } { ]H [H), scroll.align (zt zz zb), page.focus_input (gi ;fe) and page.blur (,b), the heading list and jump of `sh`, and the register text of `<C-r>`.
+// DesertFox browser module, the page keys: page.focus_field (]i [i), page.focus_link (]l [l), page.heading (]h [h } { ]H [H), scroll.align (zt zz zb), page.focus_input (gi ;fe) and page.blur (,b), the heading list and jump of `sh`, the register text of `<C-r>`, and the marks and jump list (m ' ]' [' <C-o> <C-i>).
 // See docs/design/browser_module.md, "Page keys on locked pages".
 // One frame script serves every page kind the module takes keys on: a parent-process about: page, a page in a content process, a restricted host. A page with DesertFox's own page code (pages on) is not served here, because the module takes no key there.
 // The commands send the frame script a typed message. The frame script holds the page logic, which mirrors the page code's (src/content/hints/focus_fields.ts, src/content/lib/headings.ts, src/content/page/align.ts, src/content/page/focus_input.ts) in plain JS, because a frame script is one stringified function.
@@ -36,6 +36,13 @@
     const FIELD_DIRECTIONS = ["next", "prev"];
     const HEADING_DIRECTIONS = ["next", "prev", "first", "last", "next_block", "prev_block"];
     const ALIGN_POSITIONS = ["top", "center", "bottom"];
+    const JUMP_DIRECTIONS = ["older", "newer"];
+    const MARK_LETTERS = [..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+    // MARK_ADD_KEY and MARK_JUMP_KEY of src/shared/mark_names.ts, and MAX_POSITION_PIXELS and MAX_POSITION_STEPS of the protocol.
+    const MARK_ADD_KEYS = MARK_LETTERS;
+    const MARK_JUMP_KEYS = [...MARK_LETTERS, "'", "`"];
+    const MAX_OFFSET = 10_000_000;
+    const MAX_POSITION_STEPS = 1000;
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
     const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
     // The arg shapes of MODULE_COMMAND_ARGS in src/shared/browser_module_protocol.ts. The extension fills every arg, so a row always holds them all.
@@ -140,6 +147,46 @@
       if (!data || shown.browser.innerWindowID !== data.inner) return refuse("The page changed");
       return data.ok === true ? { ok: true } : refuse(data.error === "gone" ? "That heading is gone" : "No such heading");
     });
+
+    // The marks and the jump list. The page's scroll offset goes to the extension, whose stores keep the marks and the places (`page_position`), and the offset they answer goes back to the page. No address crosses: the extension reads the tab's own.
+    const is_offset = (value) => Number.isInteger(value) && Math.abs(value) <= MAX_OFFSET;
+    const tab_id_of = (tab) => {
+      try {
+        return ExtensionParent.apiManager.global.tabTracker.getId(tab);
+      } catch (_) {
+        return undefined;
+      }
+    };
+    // The question to the frame script is sent before the first `await`, so it reaches the page ahead of anything a command sends after it: a scroll that follows never moves the offset first.
+    async function position_key(context, op, fields) {
+      const { window: win, browser, tab } = context;
+      const tab_id = tab_id_of(tab);
+      const inner = browser.innerWindowID;
+      const here = await ask(browser, "position", {});
+      if (!Number.isInteger(tab_id) || !here || here.inner !== inner || browser.innerWindowID !== inner || !is_offset(here.x) || !is_offset(here.y)) return;
+      core.send("page_position", { tab_id, op, ...fields, left: here.x, top: here.y }, (reply) => {
+        if (!reply.ok || typeof reply.value !== "string") return;
+        let target = null;
+        try {
+          target = JSON.parse(reply.value);
+        } catch (_) {
+          return;
+        }
+        // The answer is for the page the key was typed on: another page or tab gets nothing.
+        if (typeof target !== "object" || target === null || !is_offset(target.left) || !is_offset(target.top)) return;
+        if (browser.innerWindowID !== inner || win.gBrowser?.selectedTab !== tab || !core.may_act(win)) return;
+        void ask(browser, "scroll_to", { x: target.left, y: target.top });
+      });
+    }
+    const whole_steps = (value) => (Number.isInteger(value) ? Math.min(Math.max(value, 1), MAX_POSITION_STEPS) : 1);
+    core.define_command("mark.add", { args: { key: enum_of(MARK_ADD_KEYS) }, run: (context) => void position_key(context, "mark.set", { key: context.args.key }) });
+    core.define_command("mark.jump", { args: { key: enum_of(MARK_JUMP_KEYS) }, run: (context) => void position_key(context, "mark.jump", { key: context.args.key }) });
+    core.define_command("mark.step", { args: { direction: enum_of(FIELD_DIRECTIONS), steps: int }, run: (context) => void position_key(context, context.args.direction === "next" ? "mark.next" : "mark.prev", { steps: whole_steps(context.args.steps) }) });
+    core.define_command("page.jump", { args: { direction: enum_of(JUMP_DIRECTIONS), steps: int }, run: (context) => void position_key(context, context.args.direction === "older" ? "jump.older" : "jump.newer", { steps: whole_steps(context.args.steps) }) });
+    // The commands the module runs itself that move the view in a way the web path records as a jump (`jumps` in the registry): the place they leave goes in the jump list, so `<C-o>` comes back. A held key records once.
+    core.watch_commands((id, args, context) => {
+      if (context.repeat !== true && ((id === "scroll.to" && args.axis === "y") || id === "page.heading")) void position_key(context, "jump.push", {});
+    });
   }
 
   // Runs in each tab. It holds the page logic of the keys above and the page's answers to the chrome side.
@@ -154,6 +201,7 @@
     const MAX_STEPS = 1000;
     const MAX_FRAME_DEPTH = 4;
     const MAX_PASTE_CHARS = 2000;
+    const MAX_OFFSET = 10_000_000;
     // FORM_CONTROLS and LINKS of src/content/hints/focus_fields.ts, HEADINGS of src/content/lib/heading_match.ts.
     const FORM_CONTROLS = 'input:not([type=hidden]):not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled), [contenteditable=""], [contenteditable="true"]';
     const LINKS = "a[href]";
@@ -397,6 +445,49 @@
       focused.blur();
     }
 
+    // `can_scroll` and `scroll_box` of desertfox-tabs-scroll.js, without the cache that a held key uses: the box DesertFox's scroll keys move, which a mark keeps the offset of. test/browser_module/page_keys.test.ts checks the two copies agree.
+    const can_scroll = (node, axis) => {
+      if (!node) return false;
+      const room = axis === "y" ? node.scrollHeight - node.clientHeight : node.scrollWidth - node.clientWidth;
+      if (room <= 1) return false;
+      const doc = node.ownerDocument;
+      if (node === doc.scrollingElement) return true;
+      const overflow = content.getComputedStyle(node)[axis === "y" ? "overflowY" : "overflowX"];
+      return overflow === "auto" || overflow === "scroll";
+    };
+
+    function scroll_box(axis) {
+      const doc = content.document;
+      for (let node = deep_active(doc); node && node !== doc.body && node !== doc.documentElement; node = node.parentElement ?? node.getRootNode().host ?? null) {
+        if (can_scroll(node, axis)) return node;
+      }
+      const root = doc.scrollingElement;
+      if (can_scroll(root, axis)) return root;
+      let best = null;
+      let best_area = 0;
+      for (const node of doc.querySelectorAll("*")) {
+        if (!can_scroll(node, axis)) continue;
+        const area = node.clientWidth * node.clientHeight;
+        if (area > best_area) [best, best_area] = [node, area];
+      }
+      return best ?? root;
+    }
+
+    // The scroll offset in whole pixels for a mark, or an error when the page has no box or the offset is not a sane number.
+    function read_position() {
+      const box = scroll_box("y");
+      if (!box) return { error: "none" };
+      const [x, y] = [Math.round(box.scrollLeft), Math.round(box.scrollTop)];
+      return Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) <= MAX_OFFSET && Math.abs(y) <= MAX_OFFSET ? { x, y } : { error: "none" };
+    }
+
+    function scroll_page_to(x, y) {
+      const box = Number.isInteger(x) && Number.isInteger(y) && Math.abs(x) <= MAX_OFFSET && Math.abs(y) <= MAX_OFFSET ? scroll_box("y") : null;
+      if (!box) return { error: "none" };
+      box.scrollTo({ left: x, top: y, behavior: "instant" });
+      return { ok: true };
+    }
+
     const whole = (value) => (Number.isInteger(value) ? Math.min(Math.max(value, 1), MAX_STEPS) : 1);
     function run_key(id, args) {
       if (!is_record(args)) return;
@@ -458,7 +549,8 @@
         else if (data.name === "heading_go") {
           const error = heading_go(data.index);
           reply(error === undefined ? { ok: true } : { ok: false, error });
-        }
+        } else if (data.name === "position") reply(read_position());
+        else if (data.name === "scroll_to") reply(scroll_page_to(data.x, data.y));
       } catch (_) {
         reply({ error: "changed" });
       }
