@@ -46,7 +46,10 @@
     // A private window counts only when DesertFox may run there, as in the core's key guard.
     function focused_window() {
       const win = Services.focus?.activeWindow;
-      if (!win || win.closed || win.document?.documentElement?.getAttribute("windowtype") !== "navigator:browser") return { problem: "No Firefox window has the focus" };
+      if (!win || win.closed) return { problem: "No Firefox window has the focus" };
+      const window_type = win.document?.documentElement?.getAttribute("windowtype");
+      if (window_type === "devtools:toolbox") return { problem: "This pane command needs a browser window" };
+      if (window_type !== "navigator:browser") return { problem: "No Firefox window has the focus" };
       const private_utils = export_of("resource://gre/modules/PrivateBrowsingUtils.sys.mjs", "PrivateBrowsingUtils");
       if (typeof win.gBrowser !== "object" || win.gBrowser === null || !has_function(private_utils, "isWindowPrivate")) return { problem: NOT_SUPPORTED };
       if (private_utils.isWindowPrivate(win)) {
@@ -324,7 +327,9 @@
       const shim = export_of("chrome://devtools-startup/content/DevToolsShim.sys.mjs", "DevToolsShim");
       if (!has_function(shim, "isInitialized") || !has_function(shim, "getToolboxes")) return refuse(NOT_SUPPORTED);
       const toolbox = shim.isInitialized() ? shim.getToolboxes().find((each) => each.topWindow === win) : undefined;
-      return toolbox ? redock(win, toolbox, direction) : refuse("DevTools is not ready to move");
+      if (!toolbox) return refuse("DevTools is not ready to move");
+      // The move closes the DevTools window, and a closed window drops its timers, so redock's cap and backstop run on a browser window.
+      return redock(Services.wm.getMostRecentWindow("navigator:browser") ?? win, toolbox, direction);
     }
 
     // { toolbox } with the focus in docked DevTools, { sidebar: true } in the sidebar, {} anywhere else, which moves the selected tab's pane.

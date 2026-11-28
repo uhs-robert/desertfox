@@ -466,9 +466,9 @@ test("every pane op refuses with no focused browser window, and never reaches an
   world.split_first_two();
   for (const active of [null, { ...world.win, closed: true }, { ...world.win, document: { documentElement: { getAttribute: () => "devtools:toolbox" } } }]) {
     world.services.focus = { activeWindow: active };
-    const is_devtools_window = active !== null && "document" in active && "documentElement" in active.document;
+    const is_devtools_window = ((active as { document?: { documentElement?: unknown } } | null)?.document?.documentElement as { getAttribute?: (name?: string) => string } | undefined)?.getAttribute?.("windowtype") === "devtools:toolbox";
     // A DevTools window takes only pane.move, which moves its own toolbox.
-    for (const [kind, args] of requests.filter(([kind]) => kind !== "pane.move" || !is_devtools_window)) assert.deepEqual(await world.ask(kind, args), refused("No Firefox window has the focus"), kind);
+    for (const [kind, args] of requests.filter(([kind]) => kind !== "pane.move" || !is_devtools_window)) assert.deepEqual(await world.ask(kind, args), refused(is_devtools_window ? "This pane command needs a browser window" : "No Firefox window has the focus"), kind);
   }
   assert.deepEqual(world.calls, []);
 });
