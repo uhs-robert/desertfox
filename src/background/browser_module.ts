@@ -44,6 +44,8 @@ import {
   tab_range_keys_of,
   normal_once_keys_of,
   focus_keys_of,
+  MAX_PANE_GROUPS,
+  pane_groups_of,
   MAX_NORMAL_ONCE_KEYS,
   MAX_FOCUS_KEYS,
   insert_keys_of,
@@ -220,6 +222,23 @@ export function focus_keys_of_keymap(keymap: CompiledKeymap | undefined, tree: S
   };
   walk(tree, current_keymap(keymap)?.modes.normal, []);
   return focus_keys_of(paths.slice(0, MAX_FOCUS_KEYS)) ?? [];
+}
+
+// Modifier chords such as `<C-e>` or `<A-x>`: DevTools and the sidebar pass those on, so they never open the group.
+const is_modifier_chord = (token: string): boolean => /^<[ACMDS]*[ACMD][ACMDS]*-/.test(token);
+
+// The one-key prefixes of the compiled normal tree that are pane groups, in tree order and capped. A prefix is one when `pane.*` leaves are more than half of its children, so the default `E` counts (it also holds `Ep` and `Es`), a mixed prefix such as `g` or `,` with a stray pane leaf does not, and a partial move leaves both the old and the new key in the list. The module falls back to `E` when the list is empty.
+export function pane_groups_of_keymap(keymap: CompiledKeymap | undefined): string[] {
+  const normal = current_keymap(keymap)?.modes.normal;
+  if (normal?.kind !== "branch") return [];
+  const groups: string[] = [];
+  for (const [token, node] of Object.entries(normal.children)) {
+    if (node.kind !== "branch" || is_modifier_chord(token)) continue;
+    const children = Object.values(node.children);
+    const pane_leaves = children.filter((child) => child.kind === "leaf" && child.steps.some((step) => step.invocation.id.startsWith("pane."))).length;
+    if (pane_leaves * 2 > children.length) groups.push(token);
+  }
+  return pane_groups_of(groups.slice(0, MAX_PANE_GROUPS)) ?? [];
 }
 
 // The single keys of hint mode bound to `mode.escape` or `help.whichkey`, for the module's sessions. A key the picker takes itself (a character, Tab, Shift-Tab, Enter, Space, Backspace) never reaches the keymap in a session, and plain Escape always ends one, so neither gets a row.
@@ -676,9 +695,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
     const normal_once_keys = normal_once_keys_of_keymap(keymap);
     const focus_keys = fits ? focus_keys_of_keymap(keymap, fits) : [];
+    const pane_groups = pane_groups_of_keymap(keymap);
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }) });
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }) });
     request_hello_read();
     request_messages_read();
   };
