@@ -444,8 +444,13 @@
     const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
     // The actions of `ht`: the module copies the target's text, markup or selector itself and fills no register. Every copy, links included, needs the user's own typed label (see `pick`).
     const TEXT_ACTIONS = ["copy_text", "copy_html", "copy_selector"];
-    const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS];
+    // `copy_image` is the picture copy of `ht`: an image already loaded on the page, drawn on a canvas and put on the clipboard as a PNG. It reads no address and fetches nothing.
+    const IMAGE_ACTION = "copy_image";
+    const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS, IMAGE_ACTION];
     const MAX_COPY_BYTES = 65536;
+    // The PNG of a picture is at most 8 MB, and the picture at most 16 million pixels, so a canvas never takes more than 64 MB.
+    const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+    const MAX_IMAGE_PIXELS = 1 << 24;
     const PAGE_BUTTONS = "button, [role=button], moz-button, moz-box-button, input[type=button], input[type=submit], input[type=reset], input[type=image]";
     const PAGE_HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
     const NO_OWN_TEXT = new Set(["script", "style", "noscript", "template", "textarea", "option", "title", "meta", "link", "head", "svg", "math", "text", "tspan", "desc", "defs", "datalist", "optgroup", "select"]);
@@ -462,6 +467,8 @@
       const src = element.localName === "img" ? element.currentSrc || element.src : undefined;
       return typeof src === "string" && /^https?:\/\/\S+$/i.test(src) ? src : undefined;
     }
+    // A picture copy takes any loaded image, one with no web address too, because it reads the pixels the page already holds.
+    const image_loaded = (element) => element.localName === "img" && element.complete === true && element.naturalWidth > 0 && element.naturalHeight > 0;
     const target_address = (element, filter) => (filter === "images" ? image_address(element) : web_address(element));
 
     // Every element under `root`, its shadow roots too. `deep_all` stops at a match, which suits a control and never `*`.
@@ -499,7 +506,7 @@
     function page_targets(win, doc, action, filter) {
       const row = page_row(doc);
       let elements;
-      if (filter === "images") elements = deep_all(doc, "img").filter((element) => image_address(element) !== undefined);
+      if (filter === "images") elements = deep_all(doc, "img").filter((element) => (action === IMAGE_ACTION ? image_loaded(element) : image_address(element) !== undefined));
       else if (filter !== undefined && filter !== "links") elements = filtered_elements(doc, action, filter);
       else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
       else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
@@ -1074,6 +1081,7 @@
       if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
+      if (action === IMAGE_ACTION) return filter === "images";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     function page_collect({ session: tag, start, action, colors, filter, rapid }) {
@@ -1597,6 +1605,7 @@
         return { ok: true };
       }
       if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(element, page.action) : { ok: false, error: "Type the hint key to pick this" };
+      if (page?.action === IMAGE_ACTION) return keyed ? copy_image_of(element) : { ok: false, error: "Type the hint key to pick this" };
       // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
       if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
       // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
@@ -1659,6 +1668,7 @@
       if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
       if (TEXT_ACTIONS.includes(page.action)) return copy_string(picked.text);
+      if (page.action === IMAGE_ACTION) return copy_png(picked.png);
       return run_link(win, picked.href, page.action, keep);
     }
 
@@ -1761,6 +1771,44 @@
       try {
         Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(cut_to_copy_cap(text));
         return { ok: true };
+      } catch (_) {
+        return { ok: false, error: COPY_ERRORS.failed };
+      }
+    }
+
+    const IMAGE_ERRORS = { not_loaded: "The image is not loaded", too_large: "The image is too large to copy" };
+
+    // The PNG goes into the clipboard as an image, from a base64 text whose bytes the caller has not yet checked. Nothing of it goes to the extension.
+    function copy_png(base64) {
+      try {
+        if (typeof base64 !== "string" || base64 === "") return { ok: false, error: COPY_ERRORS.failed };
+        const bytes = ChromeUtils.base64URLDecode(base64.replace(/\+/g, "-").replace(/\//g, "_"), { padding: "ignore" });
+        if (bytes.byteLength === 0) return { ok: false, error: COPY_ERRORS.failed };
+        if (bytes.byteLength > MAX_IMAGE_BYTES) return { ok: false, error: IMAGE_ERRORS.too_large };
+        const image = Components.classes["@mozilla.org/image/tools;1"].getService(Components.interfaces.imgITools).decodeImageFromArrayBuffer(bytes, "image/png");
+        const transferable = Components.classes["@mozilla.org/widget/transferable;1"].createInstance(Components.interfaces.nsITransferable);
+        transferable.init(null);
+        transferable.addDataFlavor("image/png");
+        transferable.setTransferData("image/png", image);
+        Services.clipboard.setData(transferable, null, Components.interfaces.nsIClipboard.kGlobalClipboard);
+        return { ok: true };
+      } catch (_) {
+        return { ok: false, error: COPY_ERRORS.failed };
+      }
+    }
+
+    // A picture of a page of Firefox's own, whose document runs with the system principal, so a canvas reads any image it draws. The picture is already loaded and the page's own, and the copy goes only to the clipboard.
+    function copy_image_of(element) {
+      try {
+        if (!image_loaded(element)) return { ok: false, error: IMAGE_ERRORS.not_loaded };
+        if (element.naturalWidth * element.naturalHeight > MAX_IMAGE_PIXELS) return { ok: false, error: IMAGE_ERRORS.too_large };
+        const canvas = element.ownerDocument.createElementNS(HTML, "canvas");
+        canvas.width = element.naturalWidth;
+        canvas.height = element.naturalHeight;
+        canvas.getContext("2d").drawImage(element, 0, 0);
+        const url = canvas.toDataURL("image/png");
+        const prefix = "data:image/png;base64,";
+        return url.startsWith(prefix) ? copy_png(url.slice(prefix.length)) : { ok: false, error: COPY_ERRORS.failed };
       } catch (_) {
         return { ok: false, error: COPY_ERRORS.failed };
       }

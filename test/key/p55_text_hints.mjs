@@ -1,4 +1,4 @@
-// Text copies on pages of Firefox's own, where only the browser module runs hints: ;yt, ;yh and ;yc copy a box's text, its markup and its selector into the clipboard, and nothing of it goes to the extension.
+// Text and picture copies on pages of Firefox's own, where only the browser module runs hints: ;yt, ;yh and ;yc copy a box's text, its markup and its selector into the clipboard, ;yi copies a loaded image as an image, and nothing of it goes to the extension.
 // A page of the parent process (about:support) and a host of the restricted list (offline, a test host that network.dns.localDomains points at this piece's server). The PDF viewer and Reader View run the same keys through DesertFox's page code and are checked in p54_browser_module_page_code.
 import { createServer } from "node:http";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
@@ -27,10 +27,15 @@ const clipboard_text = `(async () => {
 })()`;
 const set_clipboard = (text) => `(async () => Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(text)}))()`;
 
+const has_image = `(async () => Services.clipboard.hasDataMatchingFlavors(["image/png"], Services.clipboard.kGlobalClipboard))()`;
+// One red pixel: a picture the page loads from its own origin, and from another one for the refused copy.
+const PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
+
 const NOTE_TEXT = "A paragraph of the listing page that a text copy takes whole, with its words kept in order";
-const LISTING = `<!doctype html><html><head><meta charset="utf-8"><title>texts</title>
+const listing_of = (far_origin) => `<!doctype html><html><head><meta charset="utf-8"><title>texts</title>
 <style>body { margin: 0; font: 16px sans-serif; } .at { position: absolute; }</style></head><body>
-<div id="listing"><p id="note" class="at" style="left: 40px; top: 60px">${NOTE_TEXT}</p><p class="at" style="left: 40px; top: 140px">another paragraph</p></div>
+<div id="listing"><p id="note" class="at" style="left: 40px; top: 60px">${NOTE_TEXT}</p><p class="at" style="left: 40px; top: 140px">another paragraph</p>
+<img id="near" class="at" style="left: 40px; top: 220px; width: 80px; height: 60px" src="/pic.png"><img id="far" class="at" style="left: 240px; top: 220px; width: 80px; height: 60px" src="${far_origin}/pic.png"></div>
 <div style="height: 4000px"></div></body></html>`;
 
 export async function run_cases(context) {
@@ -38,9 +43,15 @@ export async function run_cases(context) {
   const steps = module_steps(context);
   const { chrome, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page } = steps;
 
+  // A second server on another port is another origin: its picture is the one a copy refuses.
+  const far_server = createServer((request, response) => response.writeHead(200, { "content-type": "image/png" }).end(PIXEL_PNG));
+  await new Promise((resolve) => far_server.listen(0, "127.0.0.1", resolve));
+  on_teardown(() => new Promise((resolve) => far_server.close(resolve)));
+  const far_origin = `http://${HOST}:${far_server.address().port}`;
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://x").pathname;
-    response.writeHead(path === "/listing" ? 200 : 404, { "content-type": "text/html; charset=utf-8" }).end(path === "/listing" ? LISTING : "");
+    if (path === "/pic.png") return response.writeHead(200, { "content-type": "image/png" }).end(PIXEL_PNG);
+    response.writeHead(path === "/listing" ? 200 : 404, { "content-type": "text/html; charset=utf-8" }).end(path === "/listing" ? listing_of(far_origin) : "");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   on_teardown(() => new Promise((resolve) => server.close(resolve)));
@@ -169,5 +180,47 @@ export async function run_cases(context) {
     const panel = await panel_steps(context, steps).state();
     expect(panel.state !== "open", `;u opened the command line panel: ${JSON.stringify(panel)}`);
     expect((await chrome(page_layers)) === 0 && (await chrome(held_by)) === null, ";u left hint labels or a key hold behind");
+  });
+
+  // The picture copy reads pixels the page already holds, so it runs with the page's own images and refuses another origin's, as a page's own canvas would.
+  const pictures_loaded = `(win) => ["near", "far"].every((id) => { const image = win.document.getElementById(id); return image && image.complete && image.naturalWidth > 0; })`;
+  async function copy_picture_with(selector, what) {
+    await chrome(set_clipboard("before the copy"));
+    await start_hints([";", "y", "i"], what);
+    const label = await label_on(selector);
+    expect(label !== null, `${what}: the image got no label`);
+    await press_keys(...label.split(""));
+    await expect_ended(what);
+  }
+
+  await tab_case(";yi on a restricted host copies the page's own image as an image, and an image of another origin copies nothing", async () => {
+    await home("th_picture");
+    await open_tab(`${origin}/listing`);
+    await poll_until("the pictures to load", () => in_selected_page(pictures_loaded), { timeout_ms: 10000 });
+    await focus_page();
+    await copy_picture_with("#near", ";yi on the page's own image");
+    await poll_until(";yi: the clipboard to hold an image", () => chrome(has_image), { timeout_ms: 5000 });
+    await copy_picture_with("#far", ";yi on an image of another origin");
+    await sleep(1000);
+    expect((await chrome(clipboard_text)) === "before the copy" && !(await chrome(has_image)), "a picture of another origin reached the clipboard");
+  });
+
+  await tab_case(";yi on about:support copies an image of the page as an image", async () => {
+    await home("th_picture_about");
+    await open_tab("about:support");
+    await poll_until("about:support to load", () => in_selected_page(`(win) => win.document.readyState === "complete" && !!win.document.querySelector("h1")`), { timeout_ms: 10000 });
+    await focus_page();
+    // The page's own content security policy allows chrome: images only, so the picture is one of Firefox's own.
+    await in_selected_page(`(win) => {
+      const image = win.document.createElement("img");
+      image.id = "df_picture";
+      image.style.cssText = "position: fixed; left: 200px; top: 200px; width: 80px; height: 60px; z-index: 99999";
+      image.src = "chrome://global/skin/icons/info.svg";
+      win.document.body.append(image);
+      return true;
+    }`);
+    await poll_until("the picture to load", () => in_selected_page(`(win) => { const image = win.document.getElementById("df_picture"); return image.complete && image.naturalWidth > 0; }`), { timeout_ms: 5000 });
+    await copy_picture_with("#df_picture", ";yi on about:support");
+    await poll_until(";yi: the clipboard to hold an image", () => chrome(has_image), { timeout_ms: 5000 });
   });
 }
