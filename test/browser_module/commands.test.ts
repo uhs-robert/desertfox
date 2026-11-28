@@ -381,13 +381,97 @@ test("with no tree or a bad one, the single-key rows decide", () => {
   }
 });
 
-test("a hold Space and a register do nothing on a locked page", () => {
-  const { press, type, runs } = started();
-  type("g");
-  assert.equal(press(" ").prevented, false);
-  type("x", "x");
-  type('"', "a", "x", "x");
-  assert.deepEqual(runs(), [{ keys: "x x", count: 0 }]);
+const HOLD_TREE: ScopeTree = {
+  children: { E: { children: { x: "forward", y: "forward", j: { native: "tab.next", args: {} }, i: { native: "mode.insert", args: {} } } }, y: { children: { y: "forward" } }, o: "forward", j: { native: "tab.next", args: {} } },
+  register_keys: true,
+};
+// `module_pending` is asked with the window's own global, as the status bar does.
+const hold_world = (tree: ScopeTree = HOLD_TREE) => {
+  const world = started({ written: state({ tree }) });
+  const pending = () => world.core.module_pending(vm.runInContext("globalThis", world.window.win.context!));
+  return { ...world, pending };
+};
+
+test("Space in a group holds it: each leaf runs with its full path, a second Space ends the hold and is consumed", () => {
+  const { press, type, runs, pending, window } = hold_world();
+  type("E");
+  assert.equal(press(" ").prevented, true);
+  assert.deepEqual(plain(pending()), { keys: ["E"], held: true });
+  assert.equal(press("x").prevented, true);
+  assert.equal(press("y").prevented, true);
+  assert.deepEqual(runs(), [{ keys: "E x", count: 0 }, { keys: "E y", count: 0 }]);
+  assert.deepEqual(plain(pending()), { keys: ["E"], held: true });
+  assert.equal(press(" ").prevented, true);
+  assert.equal(pending(), undefined);
+  // The hold is over: x is no longer bound at the root, so it goes to the page.
+  assert.equal(press("x").prevented, false);
+});
+
+test("a key that breaks a prefix, or leaves a hold, runs as a first key with its own path", () => {
+  const { press, type, runs } = hold_world();
+  type("y", "o");
+  type("E", " ", "o");
+  assert.equal(press("x").prevented, false);
+  assert.deepEqual(runs(), [{ keys: "o", count: 0 }, { keys: "o", count: 0 }]);
+});
+
+test("a leaf that sets a mode inside a hold ends the hold", () => {
+  const { type, pending } = hold_world();
+  type("E", " ", "i");
+  assert.equal(pending(), undefined);
+});
+
+test("a hold ignores the auto-repeat of its opening Space, takes a native leaf and ends on a tab switch", () => {
+  const { press, type, runs, window, on_tab, second, pending } = hold_world();
+  type("E");
+  press(" ");
+  assert.equal(press(" ", { repeat: true }).prevented, true);
+  assert.deepEqual(plain(pending()), { keys: ["E"], held: true });
+  press("j");
+  assert.deepEqual(window.tab_moves, [1]);
+  on_tab(second);
+  assert.equal(pending(), undefined);
+  assert.equal(press("x").prevented, false);
+  assert.deepEqual(runs(), []);
+});
+
+test("Escape in a hold ends it and reaches the page, as on a web page", () => {
+  const { press, type, pending, window } = hold_world();
+  type("E");
+  press(" ");
+  assert.equal(press("Escape").prevented, false);
+  assert.equal(pending(), undefined);
+});
+
+test("a register before a forward leaf goes first in the keys, and the keys do nothing without the tree's flag", () => {
+  const { press, type, runs } = hold_world();
+  type('"', "a", "y", "y");
+  type("3", '"', "b", "y", "y");
+  assert.deepEqual(runs(), [{ keys: '" a y y', count: 0 }, { keys: '" b y y', count: 3 }]);
+  const { register_keys: _flag, ...older } = HOLD_TREE;
+  const without = hold_world(older);
+  assert.ok(without.type('"', "a", "y", "y").every((event) => event.prevented));
+  assert.deepEqual(without.runs(), []);
+  assert.equal(press('"').prevented, true);
+});
+
+test("a register before a native leaf runs it, and before a hint key does nothing", () => {
+  const { press, type, runs, window } = hold_world();
+  type('"', "a", "j");
+  assert.deepEqual(window.tab_moves, [1]);
+  assert.equal(press('"').prevented, true);
+  assert.equal(press("a").prevented, true);
+  assert.equal(press("Escape").prevented, false);
+  assert.deepEqual(runs(), []);
+});
+
+test("a register before a hint key on a page chrome hints label does nothing and keeps the key", () => {
+  const { type, runs, first, notices, core } = with_notices();
+  const starts: string[] = [];
+  (core as unknown as { share_page_hints(entry: unknown): void }).share_page_hints({ handles: () => true, start: ({ keys }: { keys: string }) => (starts.push(keys), true) });
+  notices.set(first.browser, "page_hints");
+  assert.ok(type('"', "a", "f").every((event) => event.prevented));
+  assert.deepEqual([starts, runs()], [[], []]);
 });
 
 test(": opens the address bar with df, unless the tree binds it", () => {
@@ -613,6 +697,91 @@ test("Escape on a remote design mode page, or after an older frame script's repo
     assert.equal(escape.prevented, false, what);
     assert.deepEqual(firefox.sent_to_frames.filter(({ name }) => name.endsWith(":blur")), [], what);
   }
+});
+
+const at_address = (tab: { browser: unknown }, spec: string) => void ((tab.browser as { currentURI?: { spec: string } }).currentURI = { spec });
+const PAGE_TREE: ScopeTree = { children: { Q: "forward" } };
+const address_state = (entries: unknown[]) => state({ address_trees: entries });
+
+test("on an about: page the module walks the tree of its address and not the global one", () => {
+  const { first, type, runs } = started({ written: address_state([{ sites: ["about:config"], tree: PAGE_TREE }]) });
+  at_address(first, "about:config#x");
+  const [q, x] = [type("Q")[0]!, type("x")[0]!];
+  assert.ok(q.prevented && q.stopped);
+  assert.equal(x.prevented, false, "a key the rule freed or never bound is left to the page");
+  assert.deepEqual(runs(), [{ keys: "Q", count: 0 }]);
+  at_address(first, "about:support");
+  type("x", "x");
+  assert.deepEqual(runs().at(-1), { keys: "x x", count: 0 });
+});
+
+test("the longest pattern that covers the address wins, and a prefix covers the longer address", () => {
+  const short: ScopeTree = { children: { a: "forward" } };
+  const long: ScopeTree = { children: { b: "forward" } };
+  const { first, type, runs } = started({ written: address_state([{ sites: ["about:conf*"], tree: short }, { sites: ["about:config*"], tree: long }]) });
+  at_address(first, "about:config?x");
+  type("a", "b");
+  at_address(first, "about:conf");
+  type("a", "b");
+  assert.deepEqual(runs(), [{ keys: "b", count: 0 }, { keys: "a", count: 0 }]);
+});
+
+test("an off entry leaves every key to the page, the single-key rows too", () => {
+  const { first, type, press, runs, window } = started({ written: address_state([{ sites: ["about:config"], tree: { children: {} }, off: true }]) });
+  at_address(first, "about:config");
+  const events = [...type("J", "x", "x", "i", "v"), press("v", { ctrlKey: true }), press("Escape", { shiftKey: true })];
+  assert.equal(events.length, 7);
+  assert.ok(events.every((event) => !event.prevented), "i, <C-v> and <S-Escape> go to the page too");
+  assert.deepEqual(window.tab_moves, []);
+  assert.deepEqual(runs(), []);
+});
+
+test("a private window keeps the global tree and an older state with no entries is unchanged", () => {
+  const entry = { sites: ["about:config"], tree: { children: {} }, off: true };
+  const { first, type, runs } = started({ written: address_state([entry]), private_window: true, private_access: true });
+  at_address(first, "about:config");
+  type("x", "x");
+  assert.deepEqual(runs(), [{ keys: "x x", count: 0 }]);
+  const plain_state = started();
+  at_address(plain_state.first, "about:config");
+  plain_state.type("x", "x");
+  assert.deepEqual(plain_state.runs(), [{ keys: "x x", count: 0 }]);
+});
+
+test("a bad entry is left out and the others stay, and a half-typed sequence ends when the entries change", () => {
+  const bad = [{ sites: ["about:*"], tree: PAGE_TREE }, { sites: ["about:config"] }, "junk", { sites: ["https://a.test/*"], tree: PAGE_TREE }];
+  const { first, firefox, type, runs } = started({ written: address_state(bad) });
+  at_address(first, "about:config");
+  type("Q", "x", "x");
+  assert.deepEqual(runs(), [{ keys: "x x", count: 0 }]);
+  const gt: ScopeTree = { children: { g: { children: { t: "forward" } } } };
+  firefox.write_state(address_state([{ sites: ["about:config"], tree: gt }]));
+  type("g");
+  firefox.write_state(address_state([{ sites: ["about:config"], tree: { children: { g: { children: { u: "forward" } } } } }]));
+  type("t");
+  assert.equal(runs().length, 1);
+});
+
+test("on an off about: page Escape in a field goes to the page, and stays the module's elsewhere", () => {
+  const escape_in_field = (entries: unknown[]) => {
+    const { first, firefox, press } = started({ written: address_state(entries) });
+    at_address(first, "about:config");
+    firefox.report(first.browser, { inner: 10, listeners: 0, field: true, text_field: true });
+    return press("Escape").prevented;
+  };
+  assert.equal(escape_in_field([]), true);
+  assert.equal(escape_in_field([{ sites: ["about:config"], tree: { children: {} }, off: true }]), false);
+});
+
+test("an exact pattern wins a tie with a prefix pattern of the same base", () => {
+  const exact: ScopeTree = { children: { a: "forward" } };
+  const prefix: ScopeTree = { children: { b: "forward" } };
+  const { first, type, runs } = started({ written: address_state([{ sites: ["about:config*"], tree: prefix }, { sites: ["about:config"], tree: exact }]) });
+  at_address(first, "about:config");
+  type("a", "b");
+  at_address(first, "about:config?x");
+  type("a", "b");
+  assert.deepEqual(runs(), [{ keys: "a", count: 0 }, { keys: "b", count: 0 }]);
 });
 
 // ---- The module's own modes: insert, ignore, pass-next, and the keys a field takes.
