@@ -4,7 +4,8 @@
 // The reply carries the key and the keys typed since the line was asked for, as JSON text. The page does the rest through the extension's own messages: the background admits it by its address, key included,
 // so no other copy of the page can act as the panel.
 // Over DevTools it opens for the tab the toolbox inspects, in the browser window of a docked toolbox or of a toolbox in a tab, anchored to the tab's whole browser container. A toolbox in a tab names the tab in its address, which the core reads (`tab_of_toolbox_address`).
-// A DevTools window of its own gets no panel: nothing in it names the tab it inspects, short of DevTools internals.
+// From a DevTools window of its own it opens over the inspected tab's page, in that tab's browser window, and the focus goes back to the DevTools window when the line closes.
+// The tab comes from DevToolsShim's public calls, by the window that has the focus, so the request still names nothing but the tab.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process.
 
 (function desertfox_browser_module_cmdline_panel(scope) {
@@ -32,6 +33,8 @@
     const PANEL_ID = "desertfox-cmdline-panel";
     // The line alone, until the page says how tall it is.
     const FIRST_HEIGHT_PX = 40;
+    // Within the extension's 2 s wait for the reply.
+    const ACTIVATE_WAIT_MS = 1000;
     const BROWSER_CONTENT_SCRIPT = "chrome://extensions/content/ext-browser-content.js";
     const RESIZED_MESSAGE = "Extension:BrowserResized";
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
@@ -50,10 +53,33 @@
       return /^(about:devtools-toolbox|chrome:\/\/devtools\/)/.test(String(core.focused_element(win)?.ownerDocument?.documentURI));
     }
 
+    // The browser window and tab whose toolbox the DevTools window `devtools_window` holds, or undefined. desertfox-devtools.js maps the `:` key's window the same way.
+    function tab_of_devtools_window(devtools_window) {
+      let shim;
+      try {
+        shim = ChromeUtils.importESModule("chrome://devtools-startup/content/DevToolsShim.sys.mjs").DevToolsShim;
+      } catch (_) {
+        return undefined;
+      }
+      if (typeof shim?.isInitialized !== "function" || typeof shim.getToolboxes !== "function" || typeof shim.getToolboxForTab !== "function" || !shim.isInitialized()) return undefined;
+      const toolbox = shim.getToolboxes().find((each) => each.topWindow === devtools_window);
+      if (!toolbox) return undefined;
+      for (const win of Services.wm.getEnumerator("navigator:browser")) {
+        for (const tab of win.gBrowser?.tabs ?? []) if (shim.getToolboxForTab(tab) === toolbox) return { win, tab };
+      }
+      return undefined;
+    }
+
     // Where the line may open for `tab_id`, or undefined. `devtools` is true when the line opens over DevTools: the focus is in a docked toolbox, or the selected tab is a toolbox for `tab_id`.
+    // `devtools_window` is the DevTools window of its own that has the focus, when the line opens over the page of the tab it inspects. The `:` key put that tab in front before it asked.
     function window_selecting(tab_id) {
       const win = Services.focus?.activeWindow;
       if (!win || win.closed) return undefined;
+      if (win.document?.documentElement?.getAttribute("windowtype") === "devtools:toolbox") {
+        const found = tab_of_devtools_window(win);
+        if (!found || tab_id_of(found.tab) !== tab_id || found.win.gBrowser.selectedTab !== found.tab) return undefined;
+        return { win: found.win, tab: found.tab, devtools: false, devtools_window: win };
+      }
       if (win.document?.documentElement?.getAttribute("windowtype") !== "navigator:browser" || !win.gBrowser?.selectedTab) return undefined;
       if (tab_id_of(win.gBrowser.selectedTab) === tab_id) return { win, devtools: docked_focus(win) };
       const inspected = core.tab_of_toolbox_address(win.gBrowser.selectedBrowser?.currentURI?.spec, win);
@@ -63,7 +89,7 @@
     // The element the line is placed against. Over DevTools it is the tab's whole browser container, so the line sits at the window's bottom below a docked toolbox.
     const anchor_of = (win, devtools) => (devtools ? win.gBrowser.getBrowserContainer?.(win.gBrowser.selectedBrowser) ?? win.gBrowser.selectedBrowser : win.gBrowser.selectedBrowser);
 
-    function open(win, extension, devtools) {
+    function open(win, extension, devtools, devtools_window) {
       const doc = win.document;
       const popup_set = doc.getElementById("mainPopupSet");
       if (load_failed) return { ok: false, error: "The command line page did not load in this session" };
@@ -73,7 +99,7 @@
       const opener_tab = win.gBrowser.selectedTab;
       const anchor = anchor_of(win, devtools);
       // Escape gives the focus back to the DevTools element that had it, not to the page.
-      const focus_before = devtools ? core.focused_element(win) : null;
+      const focus_before = devtools ? core.focused_element(win) : devtools_window ? core.focused_element(devtools_window) : null;
       const key = Services.uuid.generateUUID().toString().slice(1, -1);
       const panel = doc.createXULElement("panel");
       panel.id = PANEL_ID;
@@ -139,6 +165,13 @@
           browser.removeEventListener("DOMWindowClose", on_window_close, true);
           browser.messageManager?.removeMessageListener(RESIZED_MESSAGE, on_resized);
           panel.remove();
+          // Back to the DevTools window, after a run too, unless the focus left this window meanwhile.
+          if (devtools_window) {
+            if (devtools_window.closed || Services.focus?.activeWindow !== win) return;
+            devtools_window.focus();
+            if (focus_before) give_back_focus(devtools_window, focus_before);
+            return;
+          }
           // The focus goes back only while the tab the line opened over is still the one shown.
           if (win.gBrowser.selectedBrowser !== opener || opener_tab.closing) return;
           if (focus_before && give_back_focus(win, focus_before)) return;
@@ -182,6 +215,22 @@
       return { ok: true, value: JSON.stringify({ key, typed: core.take_held_keys(win, false) }) };
     }
 
+    // A window raised from another one turns active a moment later (measured), and the line's input takes the focus only in the active window. False when it never did.
+    function bring_forward(win) {
+      win.focus();
+      if (Services.focus?.activeWindow === win) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const settle = (active) => {
+          win.removeEventListener("activate", on_activate);
+          win.clearTimeout(timer);
+          resolve(active);
+        };
+        const on_activate = () => settle(true);
+        const timer = win.setTimeout(() => settle(false), ACTIVATE_WAIT_MS);
+        win.addEventListener("activate", on_activate);
+      });
+    }
+
     // The element that had the focus, if it is still in a live document. The window and its document come first, since a DevTools window or a toolbox tab holds the focus apart from the page.
     function give_back_focus(win, element) {
       try {
@@ -195,15 +244,21 @@
       }
     }
 
-    core.register_kind("cmdline_panel.open", ({ tab_id }) => {
+    core.register_kind("cmdline_panel.open", async ({ tab_id }) => {
       const found = window_selecting(tab_id);
       if (!found) return { ok: false, error: "The tab that asked is no longer selected" };
       // The pref, DesertFox running, private window access and the toolbar switch, as for a key.
-      const { win, devtools } = found;
+      const { win, tab, devtools, devtools_window } = found;
       if (!core.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
       const extension = ExtensionParent.GlobalManager.getExtension(EXTENSION_ID);
       if (!extension) return { ok: false, error: "DesertFox is not running" };
-      return open(win, extension, devtools);
+      if (!devtools_window) return open(win, extension, devtools);
+      const active = await bring_forward(win);
+      // The wait gave the user time to close the DevTools window, switch the tab or turn the module off.
+      const still_asked = !devtools_window.closed && !win.closed && win.gBrowser.selectedTab === tab && core.may_act(win);
+      const opened = !active ? { ok: false, error: "The browser window did not take the focus" } : still_asked ? open(win, extension, devtools, devtools_window) : { ok: false, error: "The tab that asked is no longer selected" };
+      if (!opened.ok && !devtools_window.closed) devtools_window.focus();
+      return opened;
     });
     core.on_shut_down(() => {
       for (const close of [...open_panels.values()]) close();
