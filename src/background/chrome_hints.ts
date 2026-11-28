@@ -28,6 +28,8 @@ export type ChromeHintSession = {
   // Space turns `rapid` on or off in this session. Set only for a page session of a rapid action on a module with `rt`.
   rapid_toggle?: true;
   yank?: true;
+  // The notice for a copy the module made itself (`ht`): a fixed phrase, since no text comes back.
+  copy_notice?: string;
   // The tab the page session started on, which holds the picks of a copy until the extension reads them.
   tab_id?: number;
   // Each part of the targets as it came, until the labels are made from all of them.
@@ -57,7 +59,7 @@ export type ChromeHintDeps = {
   // JSON text of the theme's colors for the labels, or "".
   colors: () => Promise<string>;
   // Tells the user in that window, or the last focused one, why a pick or a start did nothing.
-  notify: (window_id: number | undefined, message: string) => Promise<void>;
+  notify: (window_id: number | undefined, message: string, kind?: "error" | "success") => Promise<void>;
   new_session: () => number;
   // The action of the hint key the module matched on one of Firefox's own pages, from the stored keymap. `rapid_toggle` says the module runs the `rt` feature, so Space can turn rapid on or off.
   page_action: (keys: string) => Promise<PageHintChoice & { rapid_toggle?: true }>;
@@ -130,6 +132,8 @@ const PICKER_TOKENS = new Set(["<Tab>", "<S-Tab>", "<Enter>", "<Space>", "<Backs
 const OLDER_MODULE_KEYS: Record<string, string> = { Backspace: "<Backspace>", Enter: "<Enter>", Tab: "<Tab>", " ": "<Space>" };
 const MAX_TOKENS = 64;
 // The actions where Space offers rapid. The module also repeats `tab`, but a tab pick selects the new tab, and a tab switch ends a page session, so Space offers it nowhere.
+// What a text copy of the module says once it worked. The text itself never comes back.
+const COPY_NOTICES: Readonly<Record<string, string>> = { copy_text: "Copied text", copy_html: "Copied HTML", copy_selector: "Copied selector" };
 const RAPID_TOGGLE_ACTIONS: readonly string[] = ["background", "yank"];
 const is_char_token = (token: string): boolean => [...token].length === 1 && !/[\s\p{Cc}\p{Cf}]/u.test(token);
 
@@ -210,6 +214,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
   async function pick(session: ChromeHintSession, id: number): Promise<void> {
     const result = await deps.call(kind_of(session, "pick"), { session: session.session, id, ...(session.rapid_toggle && { rapid: session.rapid ? 1 : 0 }) });
     if (!result.ok) return deps.notify(session.window_id, result.error);
+    if (session.copy_notice) return deps.notify(session.window_id, session.copy_notice, "success");
     if (!session.yank) return;
     const copied = await deps.yank(session.session, session.tab_id);
     // A rapid session reads after each pick, and a read that follows a quicker one finds the list already taken, which the clipboard already holds.
@@ -219,7 +224,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
   // Counts every start, so a start that waits before `begin` can tell that a newer one came meanwhile.
   let starts = 0;
 
-  async function begin(fields: { window_id?: number; surface?: "devtools"; rapid?: true; rapid_toggle?: true; yank?: true; tab_id?: number }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
+  async function begin(fields: { window_id?: number; surface?: "devtools"; rapid?: true; rapid_toggle?: true; yank?: true; copy_notice?: string; tab_id?: number }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
     starts++;
     const session: ChromeHintSession = { session: deps.new_session(), ...fields, targets: {}, tokens: [], seq: 0, gen: 0 };
     const previous = await in_turn(async () => {
@@ -348,10 +353,11 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         throw new Error(chosen.problem);
       }
       const yank = chosen.action === "yank" && chosen.filter !== undefined;
+      const copy_notice = COPY_NOTICES[chosen.action];
       const tab_id = yank ? await deps.start_tab() : undefined;
       // The module keeps a content page's session open after a pick only when its collect said rapid, so a toggleable session asks for it and each pick then says whether it stays.
       const toggles = chosen.rapid_toggle === true && RAPID_TOGGLE_ACTIONS.includes(chosen.action);
-      const fields = { ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(tab_id !== undefined && { tab_id }) };
+      const fields = { ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(copy_notice !== undefined && { copy_notice }), ...(tab_id !== undefined && { tab_id }) };
       const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...((chosen.rapid || toggles) && { rapid: 1 }) };
       const result = await begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));
       if (!result.ok && result.error !== STALE_START) await deps.notify(undefined, result.error);

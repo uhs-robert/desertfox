@@ -671,10 +671,11 @@
       while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
       return new TextDecoder().decode(bytes.subarray(0, end));
     }
-    const holds_password = (element) => element.matches("input[type=password]") || element.querySelector("input[type=password]") != null;
+    // A template's content is no child of the template, yet the markup holds it, so the walk goes into it.
+    const holds_password = (root) => root.matches?.("input[type=password]") === true || [...root.querySelectorAll("input[type=password], template")].some((inner) => inner.localName === "input" || holds_password(inner.content));
     function copy_reply(element, action) {
       if (action !== "copy_selector" && holds_password(element)) return { ok: false, error: "password" };
-      const text = action === "copy_selector" ? selector_of(element) : action === "copy_html" ? element.outerHTML : element.textContent;
+      const text = action === "copy_selector" ? selector_of(element) : action === "copy_html" ? element.outerHTML : String(element.textContent ?? "").trim();
       return typeof text === "string" && text.trim() !== "" ? { ok: true, text: cut_to_copy_cap(text) } : { ok: false, error: "nothing_to_copy" };
     }
 
