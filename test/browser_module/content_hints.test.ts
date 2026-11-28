@@ -539,6 +539,69 @@ test("follow with the images filter is refused by the frame script and clicks no
   assert.equal(run.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)?.data.error, "not_here");
 });
 
+test("the buttons, inputs, prose and every filters label what they name, a box waits for Enter, and a focus takes a heading through a tabindex that goes on blur", async () => {
+  const { parts, build } = listing();
+  const buttons = start_on({}, build);
+  const picked = await labelled(buttons, 5, "follow", { filter: "buttons" });
+  assert.deepEqual(buttons.rows(5).map(([id]) => id).sort(), [buttons.id_of(5, parts.rating)!, buttons.id_of(5, parts.submit)!].sort(), "a link, a field or a role-only box was labelled");
+  assert.equal((await picked.pick(parts.rating))?.ok, true);
+  assert.equal(parts.rating.clicks, 0);
+
+  const inputs = start_on({}, build);
+  const typed = await labelled(inputs, 6, "follow", { filter: "inputs" });
+  assert.deepEqual(inputs.rows(6).map(([id]) => id), [inputs.id_of(6, parts.search)]);
+  assert.equal((await typed.pick(parts.search))?.ok, true);
+  assert.equal(parts.search.focused, 1);
+
+  const note = el("p", 20, 200, { text: "hello" });
+  const prose = start_on({}, (root) => (build(root), root.append(note)));
+  await labelled(prose, 7, "follow", { filter: "prose" });
+  assert.deepEqual(prose.rows(7).map(([id]) => id), [prose.id_of(7, note)], "a control or a box with no own text was labelled");
+  assert.equal((prose.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)!.data.rows as number[][])[0]![5]! & 1, 1, "a box did not wait for Enter");
+
+  const title = el("h2", 20, 300, { innerText: "Reviews" });
+  const focus = start_on({}, (root) => (build(root), root.append(title)));
+  const focused = await labelled(focus, 8, "focus", { filter: "headings" });
+  assert.deepEqual(focus.rows(8).map(([id]) => id), [focus.id_of(8, title)]);
+  assert.equal((await focused.pick(title))?.ok, true);
+  assert.equal(title.focused, 1);
+  assert.equal(title.clicks, 0);
+  assert.equal(title.getAttribute("tabindex"), "-1");
+  title.fire("blur");
+  assert.equal(title.getAttribute("tabindex"), null);
+});
+
+test("the frame script labels scroll boxes and scroll-snap boxes for a focus, and the inputs filter takes a checkbox but no hidden input", async () => {
+  const scroller = el("div", 20, 20, { scrollHeight: 500, clientHeight: 100 }, { overflow: "auto" });
+  const snap = el("div", 20, 200, {}, { snap: "x mandatory" });
+  const carousel = el("div", 20, 400, {}, { class: "swiper" });
+  const plain = el("div", 20, 600);
+  const check = el("input", 300, 20, { type: "checkbox" }, { type: "checkbox" });
+  const hidden = el("input", 300, 100, { type: "hidden" }, { type: "hidden" });
+  const world = (filter: string, action = "focus") => {
+    const run = start_on({}, (root) => root.append(scroller, snap, carousel, plain, check, hidden));
+    Object.assign(run.chrome.content, { getComputedStyle: (node: Node) => ({ overflowX: "visible", overflowY: node.getAttribute("overflow") ?? "visible", scrollSnapType: node.getAttribute("snap") ?? "none" }) });
+    return { run, labelled: labelled(run, 5, action, { filter }) };
+  };
+  for (const [filter, expected] of [["scrollable", [scroller]], ["swipeable", [scroller, snap]]] as const) {
+    const { run, labelled: started } = world(filter);
+    await started;
+    assert.deepEqual(run.rows(5).map(([id]) => id).sort(), expected.map((node) => run.id_of(5, node)!).sort(), filter);
+  }
+  const inputs = world("inputs");
+  await inputs.labelled;
+  assert.deepEqual(inputs.run.rows(5).map(([id]) => id), [inputs.run.id_of(5, check)]);
+});
+
+test("the frame script refuses a filter with an action it does not go with, whatever the extension sends", async () => {
+  const run = start_on({}, listing().build);
+  for (const [action, filter] of [["focus", "buttons"], ["focus", undefined], ["follow", "headings"], ["follow", "scrollable"], ["tab", "every"]] as const) {
+    run.child.ask("collect", { req: 99, inner: 10, kind: "restricted", action, ...(filter !== undefined && { filter }) });
+    await run.flush();
+    assert.equal(run.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)?.data.error, "not_here", `${action} ${filter}`);
+  }
+});
+
 test("a rapid session keeps its frame session and idle timer for the next pick, lists each copy once, and a copy with no filter is the module's own", async () => {
   const { parts, build } = listing();
   const run = start_on({}, build);

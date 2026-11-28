@@ -17,7 +17,7 @@ export type Firefox = ReturnType<typeof create_firefox>;
 
 // A document of chrome: its elements hang under `root`, and the hit test finds the last element whose box holds the point.
 export function chrome_document(root: Node, view: unknown, url = "chrome://test/content/window.xhtml") {
-  const holder = new Node("#root");
+  const holder = Object.assign(new Node("#root"), { nodeType: 9 });
   holder.append(root);
   let focused: Node | undefined;
   const document = {
