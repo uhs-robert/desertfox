@@ -58,6 +58,8 @@ export async function run_cases(context) {
   async function start_hints(win, what) {
     await press_keys("g", "B");
     await poll_until(`${what}: the labels to show`, async () => (await chrome(labels_in(win))).length > 0, { timeout_ms: 5000 });
+    // A pick in a prompt counts only keys typed once the labels have shown a while, as a user's first key does.
+    await sleep(450);
     return chrome(labels_in(win));
   }
   async function expect_ended(win, what) {
