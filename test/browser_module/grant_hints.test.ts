@@ -866,3 +866,174 @@ test("an Enter in a dialog counts on the dialog's own clock: one pressed before 
   chrome.press("Enter");
   assert.equal(element.clicks, 1, "an Enter typed in the dialog after the mark did not send the login");
 });
+
+// ---- Print, Clear recent history, bookmark properties and the file window.
+
+// A control of a dialog by its element name and attributes, in a grid under the dialog's own buttons' row.
+type Spec = [id: string, local_name: string, attributes?: Record<string, string>];
+const grid = (specs: Spec[]) =>
+  specs.map(([id, local_name, attributes = {}], index) => {
+    const node = new Node(local_name, { id, box: box(20 + (index % 5) * 75, 100 + Math.floor(index / 5) * 25, 70, 22) });
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    return Object.assign(node, { focuses: 0, focus() { this.focuses++; } });
+  });
+// What a pick did: a click, a menu opened or a focus.
+const acted = (element: Node) => element.clicks + ((element as Node & { focuses?: number }).focuses ?? 0) + (element.open ? 1 : 0);
+
+const PRINT_URL = "chrome://global/content/print.html";
+const SANITIZE_URL = "chrome://browser/content/sanitize_v2.xhtml";
+const BOOKMARK_PROPERTIES_URL = "chrome://browser/content/places/bookmarkProperties.xhtml";
+
+const PRINT_SPECS: Spec[] = [
+  ["print-button", "button", { type: "submit" }],
+  ["cancel-button", "button"],
+  ["a-future-button", "button"],
+  ["printer-picker", "select"],
+  ["copies", "input", { type: "number" }],
+  ["custom-range", "input", { type: "text" }],
+  ["more-settings-summary", "summary"],
+  ["landscape", "input", { type: "radio" }],
+  ["headers-footers", "input", { type: "checkbox" }],
+];
+const SANITIZE_SPECS: Spec[] = [
+  ["cookiesAndStorage", "checkbox"],
+  ["sanitizeDurationChoice", "menulist"],
+  ["a-future-button", "button"],
+];
+const BOOKMARK_SPECS: Spec[] = [
+  ["editBMPanel_foldersExpander", "button"],
+  ["editBMPanel_newFolderButton", "button"],
+  ["editBMPanel_folderMenuList", "menulist"],
+];
+
+// [dialog, control, whether its pick waits for Enter]
+const DIALOG_CASES: [string, Spec[], string, boolean][] = [
+  [PRINT_URL, PRINT_SPECS, "print-button", true],
+  [PRINT_URL, PRINT_SPECS, "a-future-button", true],
+  [PRINT_URL, PRINT_SPECS, "cancel-button", false],
+  [PRINT_URL, PRINT_SPECS, "printer-picker", false],
+  [PRINT_URL, PRINT_SPECS, "copies", false],
+  [PRINT_URL, PRINT_SPECS, "custom-range", false],
+  [PRINT_URL, PRINT_SPECS, "more-settings-summary", false],
+  [PRINT_URL, PRINT_SPECS, "landscape", false],
+  [PRINT_URL, PRINT_SPECS, "headers-footers", false],
+  [`${SANITIZE_URL}?mode=clear`, SANITIZE_SPECS, "accept", true],
+  [SANITIZE_URL, SANITIZE_SPECS, "a-future-button", true],
+  [SANITIZE_URL, SANITIZE_SPECS, "cancel", false],
+  [SANITIZE_URL, SANITIZE_SPECS, "cookiesAndStorage", false],
+  [SANITIZE_URL, SANITIZE_SPECS, "sanitizeDurationChoice", false],
+  [BOOKMARK_PROPERTIES_URL, BOOKMARK_SPECS, "accept", false],
+  [BOOKMARK_PROPERTIES_URL, BOOKMARK_SPECS, "cancel", false],
+  [BOOKMARK_PROPERTIES_URL, BOOKMARK_SPECS, "editBMPanel_foldersExpander", false],
+  [BOOKMARK_PROPERTIES_URL, BOOKMARK_SPECS, "editBMPanel_newFolderButton", false],
+  [BOOKMARK_PROPERTIES_URL, BOOKMARK_SPECS, "editBMPanel_folderMenuList", false],
+];
+
+for (const [url, specs, id, waits] of DIALOG_CASES) {
+  test(`${url.split("/").at(-1)}: ${id} ${waits ? "waits for Enter" : "acts at once"}`, async () => {
+    const { chrome, element } = await dialog_pick(url, id, { extra: grid(specs) });
+    assert.equal(acted(element), waits ? 0 : 1);
+    assert.equal(marked(chrome), waits);
+    if (!waits) return;
+    chrome.press("Enter");
+    assert.equal(element.clicks, 1, "the user's Enter did not run the control");
+  });
+}
+
+test("only the print dialog labels its text fields and selects, and no other dialog's field gets a label", async () => {
+  const labelled_lefts = async (url: string, specs: Spec[]) => {
+    const run = started((firefox) => browser_with_dialog(firefox, { url, extra: grid(specs) }));
+    run.type_binding();
+    assert.equal((await run.collect_here(5))?.ok, true, url);
+    return run.target_rows().map(([, left, top]) => `${left! - 300},${top! - 200}`);
+  };
+  const fields = (specs: Spec[]) => grid(specs).map((node) => `${node.box.left},${node.box.top}`);
+  const field_specs: Spec[] = [["name", "input", { type: "text" }], ["list", "select"], ["size", "input", { type: "number" }], ["group", "summary"]];
+  const printed = await labelled_lefts(PRINT_URL, field_specs);
+  for (const place of fields(field_specs)) assert.ok(printed.includes(place), `the print dialog left ${place} bare`);
+  for (const url of [SANITIZE_URL, BOOKMARK_PROPERTIES_URL]) {
+    const seen = await labelled_lefts(url, field_specs);
+    for (const place of fields(field_specs)) assert.equal(seen.includes(place), false, `${url} labelled a field at ${place}`);
+  }
+});
+
+// A dialog session that a start of the user's began, its labels drawn. The pick names `target` while the keys typed spell the label of `typed_for`.
+async function typed_dialog_pick(url: string, specs: Spec[], target: string, typed_for: string) {
+  const run = started((firefox) => browser_with_dialog(firefox, { url, extra: grid(specs) }));
+  const chrome = run.chrome as unknown as ReturnType<typeof browser_with_dialog>;
+  run.type_binding();
+  assert.equal((await run.collect_here(5))?.ok, true);
+  const rows = run.target_rows();
+  const row_at = (node: Node) => rows.find(([, left, top]) => left === Math.round(node.box.left + 300) && top === Math.round(node.box.top + 200))!;
+  await run.draw(5, rows.map(([id], index) => [id!, `a${String.fromCharCode(97 + index)}`]));
+  const find = (id: string) => [...chrome.dialog_doc.document.querySelectorAll("*"), chrome.accept, chrome.cancel].find((node) => node.id === id) as Node;
+  const element = find(target);
+  const typed_row = row_at(find(typed_for));
+  chrome.clock.now += LABELS_SEEN_MS;
+  for (const key of `a${String.fromCharCode(97 + rows.indexOf(typed_row))}`) chrome.press(key);
+  const reply = await run.pick(5, row_at(element)[0]!);
+  return { run, chrome, element, reply };
+}
+
+test("a pick in a grant dialog must name the label the user typed, so an extension cannot pick another control", async () => {
+  for (const [url, specs, target, other] of [[PRINT_URL, PRINT_SPECS, "print-button", "cancel-button"], [SANITIZE_URL, SANITIZE_SPECS, "accept", "cancel"]] as const) {
+    const wrong = await typed_dialog_pick(url, [...specs], target, other);
+    assert.equal(wrong.reply?.error, "The keys typed do not name this hint", url);
+    assert.equal(marked(wrong.chrome), false, `${url} marked a control the user did not type`);
+    assert.equal(acted(wrong.element), 0, url);
+    const right = await typed_dialog_pick(url, [...specs], target, target);
+    assert.equal(right.reply?.ok, true, url);
+    assert.equal(marked(right.chrome), true, url);
+  }
+});
+
+// The "what should Firefox do with this file" window: a window of its own with no windowtype, found by its address.
+const FILE_HANDLER_URL = "chrome://mozapps/content/downloads/unknownContentType.xhtml";
+async function file_window_pick(target: string, { typed_for = target } = {}) {
+  const run = started((firefox) => {
+    const shadow = new Node("#shadow");
+    const accept = Object.assign(button("accept", 300, 300, "button"), { attrs: new Map([["dlgtype", "accept"]]) });
+    const cancel = Object.assign(button("cancel", 400, 300, "button"), { attrs: new Map([["dlgtype", "cancel"]]) });
+    shadow.append(accept, cancel);
+    const dialog = new Node("dialog", { id: "unknownContentType", box: box(0, 0, 600, 400) });
+    dialog.openOrClosedShadowRoot = shadow;
+    shadow.host = dialog;
+    const radios = ["open", "save"].map((id, index) => new Node("radio", { id, box: box(20, 100 + index * 40, 80, 24) }));
+    const window = chrome_window(firefox, "", (root) => root.append(dialog, ...radios, new Node("menulist", { id: "openHandler", box: box(120, 100, 150, 24) }), button("chooseButton", 280, 100, "button"), new Node("checkbox", { id: "rememberChoice", box: box(20, 200, 150, 24) }), button("a-future-button", 280, 200, "button")));
+    (window.win as unknown as { document: { documentURI: string } }).document.documentURI = FILE_HANDLER_URL;
+    window.own();
+    window.focus(radios[0]);
+    return Object.assign(window, { accept, cancel });
+  });
+  const chrome = run.chrome as unknown as ReturnType<typeof chrome_window> & { accept: Node; cancel: Node };
+  run.type_binding();
+  assert.equal((await run.collect_here(5))?.ok, true, "the file window got no labels");
+  const rows = run.target_rows();
+  await run.draw(5, rows.map(([id], index) => [id!, `a${String.fromCharCode(97 + index)}`]));
+  const find = (id: string) => [chrome.root, ...chrome.root.descendants(), ...chrome.accept.parentNode!.descendants()].find((node) => node.id === id)!;
+  const index_of = (node: Node) => rows.findIndex(([, left, top]) => left === Math.round(node.box.left) && top === Math.round(node.box.top));
+  chrome.clock.now += LABELS_SEEN_MS;
+  for (const key of `a${String.fromCharCode(97 + index_of(find(typed_for)))}`) chrome.press(key);
+  const reply = await run.pick(5, rows[index_of(find(target))]![0]!);
+  return { run, chrome, element: find(target), reply };
+}
+
+for (const [id, waits] of [["accept", true], ["rememberChoice", true], ["a-future-button", true], ["cancel", false], ["open", false], ["save", false], ["openHandler", false], ["chooseButton", false]] as const) {
+  test(`the file window: ${id} ${waits ? "waits for Enter" : "acts at once"}`, async () => {
+    const { chrome, element, reply } = await file_window_pick(id);
+    assert.equal(reply?.ok, true);
+    assert.equal(acted(element), waits ? 0 : 1);
+    assert.equal(marked(chrome), waits);
+    if (!waits) return;
+    chrome.clock.now += DWELL_MS;
+    chrome.press("Enter");
+    assert.equal(element.clicks, 1, "the user's Enter did not run the control");
+  });
+}
+
+test("a pick in the file window must name the label the user typed", async () => {
+  const { chrome, element, reply } = await file_window_pick("accept", { typed_for: "cancel" });
+  assert.equal(reply?.error, "The keys typed do not name this hint");
+  assert.equal(marked(chrome), false);
+  assert.equal(acted(element), 0);
+});

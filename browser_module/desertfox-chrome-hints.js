@@ -70,7 +70,10 @@
     const BROWSER = "navigator:browser";
     const LIBRARY = "Places:Organizer";
     const PAGE_INFO = "Browser:page-info";
-    const WATCHED_TYPES = new Set([BROWSER, LIBRARY, PAGE_INFO]);
+    // The "what should Firefox do with this file" window has no `windowtype`, so `window_type` names it by its address.
+    const FILE_HANDLER = "file-handler";
+    const FILE_HANDLER_URL = "chrome://mozapps/content/downloads/unknownContentType.xhtml";
+    const WATCHED_TYPES = new Set([BROWSER, LIBRARY, PAGE_INFO, FILE_HANDLER]);
     // The controls of a dialog, the Library and Page Info. No text field is one: a label never types into a field.
     const CONTROLS = "button, toolbarbutton, checkbox, radio, menulist:not([editable]), menu, label.text-link, moz-button, moz-checkbox, moz-toggle, moz-radio, input[type=checkbox], input[type=radio], input[type=button], input[type=submit]";
     // The rows of the Library's downloads list and of the downloads panel.
@@ -82,13 +85,31 @@
     const CLIENT_CERT_URL = "chrome://pippki/content/clientauthask.xhtml";
     // The Exceptions dialog and the site permissions dialog (Settings for location, camera and the rest) change what sites may do.
     const PERMISSION_LIST_URLS = new Set([`${PREFERENCES_DIALOGS}permissions.xhtml`, `${PREFERENCES_DIALOGS}sitePermissions.xhtml`]);
+    const PRINT_URL = "chrome://global/content/print.html";
+    const SANITIZE_URL = "chrome://browser/content/sanitize_v2.xhtml";
+    const BOOKMARK_PROPERTIES_URL = "chrome://browser/content/places/bookmarkProperties.xhtml";
+    // What a pick of a control in these dialogs waits on (`grants`). Anything else in them clicks at once.
+    // Print: Print sends the page to a printer or opens a save picker. Clear recent history: its accept button deletes data for good. The file window: its accept button runs the file with an app or saves it, and Remember stores the choice for good.
+    // Only a button waits, so a button a later Firefox adds waits too. Bookmark properties changes nothing that is lost, so nothing there waits.
+    const DIALOG_WAITS = new Map([
+      [PRINT_URL, (element) => element.localName === "button" && element.id !== "cancel-button"],
+      [SANITIZE_URL, (element) => element.localName === "button" && element.getAttribute("dlgtype") !== "cancel"],
+      [FILE_HANDLER_URL, (element) => element.id === "rememberChoice" || (element.localName === "button" && element.getAttribute("dlgtype") !== "cancel" && element.id !== "chooseButton")],
+      [BOOKMARK_PROPERTIES_URL, () => false],
+    ]);
+    // Controls beyond CONTROLS that a dialog's labels take. A text field there still never types: its pick only focuses it, as on a page.
+    const DIALOG_CONTROLS = new Map([[PRINT_URL, "select, summary, input[type=number], input[type=text]"]]);
+    // A subdialog's address without its query, which Firefox adds to some.
+    const dialog_url = (doc) => String(doc?.documentURI ?? "").split(/[?#]/)[0];
     // The dialogs in a `dialogFrame` that get labels. Any other stays unlabelled, so a new grant dialog in a later Firefox gets no one-key pick.
     // A tab prompt names its kind on its dialog element once loaded (CommonDialog.sys.mjs). One with no kind yet gets no labels, since `grants` reads that kind.
     function labelled_dialog(doc) {
-      const url = String(doc.documentURI);
-      if (url.startsWith(PREFERENCES_DIALOGS) || url === EXTERNAL_PROTOCOL_URL || url === CLIENT_CERT_URL) return true;
+      const url = dialog_url(doc);
+      if (url.startsWith(PREFERENCES_DIALOGS) || url === EXTERNAL_PROTOCOL_URL || url === CLIENT_CERT_URL || DIALOG_WAITS.has(url)) return true;
       return url === PROMPT_URL && prompt_kind(doc).startsWith("prompt:");
     }
+    // A dialog where a pick can grant, so the user's typed label must name it. The settings sub-dialogs hold prefs only, bar the two permission lists.
+    const grant_dialog = (doc) => labelled_dialog(doc) && (!dialog_url(doc).startsWith(PREFERENCES_DIALOGS) || PERMISSION_LIST_URLS.has(dialog_url(doc)));
     const prompt_kind = (doc) => doc.getElementById("commonDialog")?.getAttribute("windowtype") ?? "";
 
     // Where the targets of the window sit. Each row is a root and what to take under it. A root missing in this Firefox is skipped.
@@ -294,7 +315,7 @@
     }
 
     // The controls of a dialog's document or of the Library or Page Info, labelled in the window's own layer.
-    const control_targets = (win, doc) => visible_targets(win, [...deep_all(doc, CONTROLS), ...doc.querySelectorAll(DOWNLOAD_ROWS)]);
+    const control_targets = (win, doc) => visible_targets(win, [...deep_all(doc, `${CONTROLS}${DIALOG_CONTROLS.has(dialog_url(doc)) ? `, ${DIALOG_CONTROLS.get(dialog_url(doc))}` : ""}`), ...doc.querySelectorAll(DOWNLOAD_ROWS)]);
 
     // Those of `elements` the user sees at their box in the window, each once.
     function visible_targets(win, elements) {
@@ -391,7 +412,7 @@
       return visible_targets(win, elements.filter((element) => !row?.never?.(element)));
     }
 
-    const window_type = (win) => win.document?.documentElement?.getAttribute("windowtype") ?? "";
+    const window_type = (win) => win.document?.documentElement?.getAttribute("windowtype") || (win.document?.documentURI === FILE_HANDLER_URL ? FILE_HANDLER : "");
     // Whether `node` sits under `root`, through the shadow roots between them: a doorhanger's focused button is inside its moz-button.
     function holds(root, node) {
       for (let at = node; at; at = at.parentNode ?? at.host) if (at === root) return true;
@@ -402,7 +423,7 @@
     // Undefined with the focus in a page, whose content script takes the keys, or anywhere else.
     function chrome_place(win) {
       const type = window_type(win);
-      if (type === LIBRARY || type === PAGE_INFO) return { doc: win.document };
+      if (type === LIBRARY || type === PAGE_INFO || type === FILE_HANDLER) return { doc: win.document };
       if (type !== BROWSER) return undefined;
       const focused = core.focused_element(win);
       const doc = focused?.ownerDocument;
@@ -671,7 +692,7 @@
       end_confirm();
       end_session(true);
       if (!core.hold_keys(win, KEY_OWNER)) throw new Error("another feature holds the window's keys");
-      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || needs_typed_label(panel), typed: "", typed_at: 0, counts_at: Infinity, labels: undefined, look: { theme, panel, frame_win, page } };
+      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || needs_typed_label(win, panel, frame_win), typed: "", typed_at: 0, counts_at: Infinity, labels: undefined, look: { theme, panel, frame_win, page } };
       session.undo.push(() => core.release_keys(win, KEY_OWNER));
       try {
         add_session_parts(win, found, theme, panel, frame_win, page);
@@ -682,8 +703,8 @@
       }
     }
 
-    // Where a pick can grant, the label the user typed must name the target, so an extension cannot pick another control: a page of Firefox's own, a doorhanger and a grant panel.
-    const needs_typed_label = (panel) => panel?.panel.id === DOORHANGER_ID || panel?.row.at_once !== undefined;
+    // Where a pick can grant, the label the user typed must name the target, so an extension cannot pick another control: a page of Firefox's own, a doorhanger, a grant panel and a grant dialog.
+    const needs_typed_label = (win, panel, frame_win) => panel?.panel.id === DOORHANGER_ID || panel?.row.at_once !== undefined || (frame_win !== undefined && grant_dialog(frame_win.document)) || window_type(win) === FILE_HANDLER;
 
     function add_session_parts(win, found, theme, panel, frame_win, page) {
       const doc = win.document;
@@ -984,12 +1005,13 @@
       if (bar) return bar_grants(bar, element);
       if (closest_of(element, (at) => at.id === "downloadsListBox" || at.id === "downloadsPanel")) return download_grants(win, element);
       if (closest_of(element, (at) => at.id === "permList")) return !(element.localName === "radio" && DENYING_STATE.test(element.id));
-      const url = String(element.ownerDocument?.documentURI ?? "");
+      const url = dialog_url(element.ownerDocument);
       const button_type = element.getAttribute("dlgtype");
       // A drop-down only opens: the user then chooses in it with the keys.
       if (url === EXTERNAL_PROTOCOL_URL || url === CLIENT_CERT_URL) return !(button_type === "cancel" || element.localName === "menulist");
       // Removing a Block entry there lets the site do more, and Save Changes applies it. So only adding a block, Cancel and a drop-down click at once.
       if (PERMISSION_LIST_URLS.has(url)) return !(element.id === "btnBlock" || button_type === "cancel" || element.localName === "menulist");
+      if (DIALOG_WAITS.has(url)) return DIALOG_WAITS.get(url)(element);
       // A tab prompt's checkbox either stops the site's prompts or, on a prompt from a background tab, lets the site take the focus to its tab. Both read alike in the DOM, so each waits.
       if (url === PROMPT_URL) return (button_type === "accept" && LOGIN_PROMPTS.has(prompt_kind(element.ownerDocument))) || element.id === "checkbox";
       return false;
