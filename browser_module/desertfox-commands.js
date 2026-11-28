@@ -718,9 +718,21 @@
       if (!element?.isConnected || win.closed || Services.focus?.activeWindow !== win || !core2.may_act(win)) return;
       const in_page = element === browser2 || element.ownerDocument?.defaultView?.browsingContext?.top?.embedderElement === browser2;
       if (in_page && (win.gBrowser.selectedBrowser !== browser2 || browser2.innerWindowID !== inner)) return;
+      if (!in_page && win.gBrowser.selectedBrowser !== browser2 && docked_in_tab(win, element, browser2)) return;
       const now = core2.focused_element(win);
       if (now === element || core2.is_field(now) || core2.ime_in_field(win) || typeof element.focus !== "function") return;
       element.focus();
+    }
+    function docked_in_tab(win, element, browser2) {
+      let frame = null;
+      let doc = element.ownerDocument;
+      for (let depth = 0; doc && depth < 8; depth++) {
+        const above = doc.defaultView?.frameElement ?? doc.defaultView?.browsingContext?.embedderElement;
+        if (!above) break;
+        frame = above;
+        doc = above.ownerDocument;
+      }
+      return frame !== null && win.gBrowser.getBrowserContainer?.(browser2)?.contains(frame) === true;
     }
     const ONCE_IDLE_MS = 3e3;
     const onces = /* @__PURE__ */ new Map();
