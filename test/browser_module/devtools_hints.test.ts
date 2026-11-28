@@ -14,7 +14,7 @@ const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 // The DevTools hints draw with the drawing chrome hints lend through the core.
 const CHROME_HINTS_FILE = "desertfox-chrome-hints.js";
-const TABLE = [...protocol.DEVTOOLS_TREE_KEYS, protocol.DEVTOOLS_HINT_KEY];
+const TABLE = [...protocol.DEVTOOLS_TREE_KEYS, protocol.DEVTOOLS_HINT_KEY, protocol.DEVTOOLS_HINT_SEMICOLON_KEY];
 const STATE = { v: 1, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }], tabs: {} };
 
 // An element of a DevTools document: it records the events dispatched on it and the focus it takes.
@@ -186,6 +186,20 @@ test("the hello says devtools_hints, so the extension may push the hint key", as
   const { firefox } = started();
   await settle();
   assert.equal((firefox.hello() as { devtools_hints?: boolean }).devtools_hints, true);
+});
+
+test("; asks for hints like f, and stays the page's key when the table has no ; row", async () => {
+  const semicolon = started();
+  await settle();
+  const event = semicolon.press(";");
+  assert.ok(event.prevented && event.stopped);
+  await settle();
+  assert.equal(semicolon.pushes("devtools_hints.ask").length, 1);
+  const without = started({ table: TABLE.filter(({ key }) => key !== ";") });
+  await settle();
+  assert.equal(without.press(";").prevented, false);
+  await settle();
+  assert.equal(without.pushes("devtools_hints.ask").length, 0);
 });
 
 test("f sends one ask and takes the key, and the letters typed before the labels show are dropped, never reaching a DevTools tree", async () => {

@@ -13,6 +13,7 @@ import {
   DEVTOOLS_FLAGGED_KEYS,
   has_hello_feature,
   DEVTOOLS_HINT_KEY,
+  DEVTOOLS_HINT_SEMICOLON_KEY,
   DEVTOOLS_SEARCH_KEYS,
   DEVTOOLS_TREE_KEYS,
   DEVTOOLS_VISUAL_KEY,
@@ -404,22 +405,22 @@ test("the DevTools key table is a push of one-character keys with actions from t
 
 test("the hint key is one more DevTools action, and the hello says devtools_hints only when it is true", () => {
   const push = (keys: unknown) => validate_message({ v: V, id: "d1", kind: "devtools.keys", args: { keys } }, EXTENSION_TO_MODULE_KINDS);
-  assert.ok(push([...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY]).ok);
+  assert.ok(push([...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY]).ok);
   // The reason for the flag: a table with an action the reader does not know fails whole, as it does in a module before hints.
   const older_actions = DEVTOOLS_ACTIONS.filter((action) => action !== "hints.start");
   const older_fit = (keys: { action: string }[]) => keys.every(({ action }) => (older_actions as readonly string[]).includes(action));
-  assert.equal(older_fit([...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY]), false);
+  assert.equal(older_fit([...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY]), false);
   assert.equal(push([...DEVTOOLS_TREE_KEYS, { key: "f", action: "hints.later" }]).ok, false);
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_hints: true }), { ok: true, value: { v: V, module_version: "1", devtools_hints: true } });
   for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_hints: flag }), { ok: true, value: { v: V, module_version: "1" } });
-  const largest = { v: V, id: "x".repeat(32), kind: "devtools.keys", args: { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY] }, sent_at: Number.MAX_SAFE_INTEGER };
+  const largest = { v: V, id: "x".repeat(32), kind: "devtools.keys", args: { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] }, sent_at: Number.MAX_SAFE_INTEGER };
   assert.ok(new TextEncoder().encode(JSON.stringify(largest)).length <= EXTENSION_TO_MODULE_KINDS["devtools.keys"]!.max_bytes!);
 });
 
 test("visual mode is one more DevTools action with a push of its own keys, and the hello says devtools_visual only when it is true", () => {
   const keys_push = (keys: unknown) => validate_message({ v: V, id: "d1", kind: "devtools.keys", args: { keys } }, EXTENSION_TO_MODULE_KINDS);
   const visual_push = (keys: unknown) => validate_message({ v: V, id: "d2", kind: "devtools.visual_keys", args: { keys } }, EXTENSION_TO_MODULE_KINDS);
-  const table = [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_VISUAL_KEY];
+  const table = [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_VISUAL_KEY];
   assert.ok(keys_push(table).ok);
   assert.equal(EXTENSION_TO_MODULE_KINDS["devtools.visual_keys"]!.reply, false);
   assert.deepEqual(visual_push([{ key: "y", op: "copy", text: "x" }]), { ok: true, value: { v: V, id: "d2", kind: "devtools.visual_keys", args: { keys: [{ key: "y", op: "copy" }] } } });
