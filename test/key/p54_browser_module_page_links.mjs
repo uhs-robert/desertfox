@@ -189,6 +189,8 @@ export async function run_cases(context) {
         await sleep(500);
         for (const keys of ["yL", "yl"]) {
           await clear_notices();
+          // yL and yl show the same refusal, which lasts 6 s, so the one before must leave the bar first.
+          await poll_until(`the refusal before ${keys} on ${page} to end`, async () => !(await notices()).includes(NO_LINKS_HERE), { timeout_ms: 8000 });
           await chrome(set_clipboard(SENTINEL));
           await focus_page();
           await press_keys(...keys.split(""));
