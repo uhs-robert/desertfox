@@ -3,13 +3,17 @@
 // On a restricted host (offline, a test host that network.dns.localDomains points at this piece's server) the frame is an iframe of the page.
 import { createServer } from "node:http";
 import { module_steps } from "./browser_module_steps.mjs";
+import { evaluate_in_browsing_context } from "./rdp.mjs";
 
 export const areas = ["hints", "keys"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const SESSION_KEY = "desertfox_chrome_hints";
 const HOST = "frames.desertfox.test";
+// Another site, so its frame runs in another process.
+const FAR_HOST = "embed.cross.test";
 const RESTRICTED_PREF = "extensions.webextensions.restrictedDomains";
+const WATCHED_EVENTS = ["mouseover", "mousemove", "pointerover", "pointermove", "click", "mousedown"];
 const TEST_PREFS = [RESTRICTED_PREF, "network.dns.localDomains", "dom.security.https_first"];
 // LABELS_SEEN_MS of the module, with a margin.
 const LABELS_SEEN_MS = 400;
@@ -42,11 +46,14 @@ const label_on_chrome_element = (id) => `(async () => {
   return best_distance <= 3 ? best : null;
 })()`;
 
-const OUTER = `<!doctype html><html><head><meta charset="utf-8"><title>frames</title>
+const outer_page = (far_origin) => `<!doctype html><html><head><meta charset="utf-8"><title>frames</title>
 <style>body { margin: 0; font: 16px sans-serif; } iframe { position: absolute; left: 40px; top: 40px; width: 300px; height: 120px; }</style></head><body>
 <iframe id="inner" src="/inner" onmouseover="document.title = 'hovered'" onclick="document.title = 'clicked'"></iframe>
+<iframe id="far" src="${far_origin}/inner" style="top: 200px"></iframe>
 <div style="height: 4000px"></div></body></html>`;
-const INNER = `<!doctype html><html><body><p>inner frame</p><input id="inner_field" type="text"></body></html>`;
+// The frame's own page notes every mouse event it sees, so a hover that reached into it shows.
+const INNER = `<!doctype html><html><body><p>inner frame</p><input id="inner_field" type="text">
+<script>for (const type of ${JSON.stringify(WATCHED_EVENTS)}) addEventListener(type, () => document.documentElement.setAttribute("data-" + type, "1"), true);</script></body></html>`;
 
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
@@ -55,7 +62,7 @@ export async function run_cases(context) {
 
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://x").pathname;
-    const body = path === "/outer" ? OUTER : path === "/inner" ? INNER : undefined;
+    const body = path === "/outer" ? outer_page(`http://${FAR_HOST}:${server.address().port}`) : path === "/inner" ? INNER : undefined;
     response.writeHead(body === undefined ? 404 : 200, { "content-type": "text/html; charset=utf-8" }).end(body ?? "");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -100,7 +107,7 @@ export async function run_cases(context) {
       })()`),
     );
     await chrome(`(async () => {
-      Services.prefs.setStringPref("network.dns.localDomains", "${HOST}");
+      Services.prefs.setStringPref("network.dns.localDomains", "${HOST},${FAR_HOST}");
       Services.prefs.setStringPref("${RESTRICTED_PREF}", Services.prefs.getStringPref("${RESTRICTED_PREF}", "") + ",${HOST}");
       Services.prefs.setBoolPref("dom.security.https_first", false);
     })()`);
@@ -114,7 +121,7 @@ export async function run_cases(context) {
       const w = ${W};
       const doc = w.gBrowser.selectedBrowser.contentDocument;
       const remote = doc.createXULElement("browser");
-      for (const [name, value] of Object.entries({ type: "content", remote: "true", id: "fh-remote", style: "position: fixed; left: 60px; top: 120px; width: 300px; height: 100px; background: white; z-index: 99999", src: "data:text/html,<body><p>remote frame</p></body>" })) remote.setAttribute(name, value);
+      for (const [name, value] of Object.entries({ type: "content", remote: "true", id: "fh-remote", style: "position: fixed; left: 60px; top: 120px; width: 300px; height: 100px; background: white; z-index: 99999", src: "data:text/html," + encodeURIComponent('<body><p>remote frame</p><input id="f"></body>') })) remote.setAttribute(name, value);
       const inline = doc.createElement("iframe");
       for (const [name, value] of Object.entries({ id: "fh-inline", src: "${FRAME_ADDRESS}", style: "position: fixed; left: 60px; top: 300px; width: 300px; height: 100px; z-index: 99999" })) inline.setAttribute(name, value);
       inline.addEventListener("mouseover", () => inline.setAttribute("data-hovered", "1"));
@@ -145,6 +152,25 @@ export async function run_cases(context) {
     await expect_ended(";ff pick");
     // A key typed in the remote frame is the module's: J switches the tab.
     await switches_one("J with a remote frame focused");
+  });
+
+  await tab_case("a j typed in a field of a focused remote frame types into the field and runs no key of the module", async () => {
+    await open_addons();
+    await start_hints([";", "f", "f"], ";ff");
+    await pick_chrome_element("fh-remote");
+    await poll_until("the remote frame to hold the focus", async () => (await addons_state()).active === "fh-remote", { timeout_ms: 3000 });
+    const remote_value = async () => {
+      const where = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser.contentDocument.getElementById("fh-remote"); return { context_id: b.browsingContext.id, pid: b.browsingContext.currentWindowGlobal?.domProcess?.osPid ?? null }; })()`);
+      return evaluate_in_browsing_context(context.rdp, where, `(win) => ({ value: win.document.getElementById("f").value, active: win.document.activeElement?.id ?? null })`);
+    };
+    const where = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser.contentDocument.getElementById("fh-remote"); return { context_id: b.browsingContext.id, pid: b.browsingContext.currentWindowGlobal?.domProcess?.osPid ?? null }; })()`);
+    await evaluate_in_browsing_context(context.rdp, where, `(win) => { win.document.getElementById("f").focus(); return true; }`);
+    await poll_until("the remote field to hold the focus", async () => (await remote_value()).active === "f", { timeout_ms: 5000 });
+    await steps.watch_switches();
+    await press_keys("j", "J");
+    await sleep(600);
+    expect((await remote_value()).value === "jJ", `the remote field holds ${JSON.stringify((await remote_value()).value)} and not "jJ": the module took the keys`);
+    expect((await steps.switch_count()) === 0, "J in the remote field switched the tab");
   });
 
   for (const keys of [["g", "F"], [";", "f", "F"]]) {
@@ -183,8 +209,8 @@ export async function run_cases(context) {
     await focus_page();
   }
   // The label over the page's frame, as p55_state_hints finds it.
-  async function pick_page_frame() {
-    const where = await in_selected_page(`(win) => { const rect = win.document.getElementById("inner").getBoundingClientRect(); return { left: rect.left, top: rect.top, dpr: win.devicePixelRatio }; }`);
+  async function pick_page_frame(id = "inner") {
+    const where = await in_selected_page(`(win) => { const rect = win.document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { left: rect.left, top: rect.top, dpr: win.devicePixelRatio }; }`);
     const label = await chrome(`(async () => {
       const w = ${W};
       const area = w.gBrowser.selectedBrowser.getBoundingClientRect();
@@ -208,8 +234,23 @@ export async function run_cases(context) {
     await pick_page_frame();
     await poll_until("the iframe to hold the focus", async () => (await frame_state()).active === "iframe", { timeout_ms: 5000 });
     await expect_ended(";ff pick");
+    await switches_one("J with the iframe focused");
+    await switches_one("K back", ["K"]);
     await press_keys("g", "F");
     await poll_until("gF to take the focus from the iframe", async () => (await frame_state()).active !== "iframe", { timeout_ms: 5000 });
+  });
+
+  await tab_case(";ff on a frame of another site focuses it, J still reaches the module, and gF takes the focus back", async () => {
+    await open_outer();
+    await start_hints([";", "f", "f"], ";ff");
+    await pick_page_frame("far");
+    await poll_until("the far iframe to hold the focus", async () => (await frame_state()).active === "iframe", { timeout_ms: 5000 });
+    await expect_ended(";ff pick");
+    expect(await in_selected_page(`(win) => win.document.getElementById("far").contentDocument === null`), "the far frame is not cross-origin");
+    await switches_one("J with the far iframe focused");
+    await switches_one("K back", ["K"]);
+    await press_keys("g", "F");
+    await poll_until("gF to take the focus from the far iframe", async () => (await frame_state()).active !== "iframe", { timeout_ms: 5000 });
   });
 
   await tab_case(";hf on a restricted host hovers the iframe element with no click, and ;yf copies its address", async () => {
@@ -218,6 +259,9 @@ export async function run_cases(context) {
     await pick_page_frame();
     await poll_until("the iframe's mouseover", async () => (await frame_state()).title === "hovered", { timeout_ms: 5000 });
     await expect_ended(";hf pick");
+    expect((await frame_state()).title === "hovered", "the click handler ran or the title changed");
+    const inner_events = await in_selected_page(`(win) => ${JSON.stringify(WATCHED_EVENTS)}.filter((type) => win.document.getElementById("inner").contentDocument.documentElement.hasAttribute("data-" + type))`);
+    expect(inner_events.length === 0, `the frame's own document saw ${inner_events.join(", ")}`);
     await chrome(`(async () => { Services.clipboard.emptyClipboard?.(Services.clipboard.kGlobalClipboard); })()`);
     await start_hints([";", "y", "f"], ";yf");
     await pick_page_frame();

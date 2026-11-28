@@ -215,10 +215,10 @@ test("a remapped key follows, and an unbound key leaves the tree", () => {
   assert.equal(node_at(to_page, ["u"]), undefined);
   // The key test's remap case binds a key to this command to keep it out of the tree. It must compile into the normal keymap (a command of another mode is skipped with a warning) and stay out of the locked tree, so a later native port fails here first.
   assert.equal(allowed.has("tab.visual_enter"), false);
-  const to_frame_exit = compile_config({ config: { ...empty_config(), keymap: { normal: { xx: { id: "tab.visual_enter" } } } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
-  assert.deepEqual(to_frame_exit.warnings, []);
-  assert.equal(node_at(scope_tree_of(to_frame_exit.compiled, allowed, real_check), ["x", "x"]), undefined);
-  const in_normal = to_frame_exit.compiled.modes.normal;
+  const to_unlocked_key = compile_config({ config: { ...empty_config(), keymap: { normal: { xx: { id: "tab.visual_enter" } } } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
+  assert.deepEqual(to_unlocked_key.warnings, []);
+  assert.equal(node_at(scope_tree_of(to_unlocked_key.compiled, allowed, real_check), ["x", "x"]), undefined);
+  const in_normal = to_unlocked_key.compiled.modes.normal;
   const bound = in_normal?.kind === "branch" ? in_normal.children.x : undefined;
   assert.equal(bound?.kind === "branch" && bound.children.x?.kind, "leaf");
   assert.deepEqual(scope_tree_of(undefined, allowed, real_check), { children: {}, register_keys: true });
@@ -633,7 +633,7 @@ test("a module with the hm feature maps ;ff, ;hf and ;yf to the frames filter, a
   assert.deepEqual(action("; y f"), { ok: true, action: "yank", filter: "frames" });
   const refused = { ok: false, problem: "This hint does not run on this page" };
   for (const keys of ["; o f", "; x f", "g I"]) assert.deepEqual(action(keys), refused, keys);
-  assert.equal(action("g R").ok, true, "a repeating copy is the older rapid rule's to refuse or take");
+  assert.deepEqual(action("g R"), refused, "a frame copy never repeats");
   // An older module has no hm, whichever other features it has.
   for (const keys of ["; f f", "; h f", "; y f"]) {
     for (const [extended, filters, states, texts] of [[false, false, false, false], [true, false, false, false], [true, true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, texts, false), refused, `${keys} ${extended} ${filters}`);

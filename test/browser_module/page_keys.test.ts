@@ -228,6 +228,17 @@ test("frame.exit blurs the frame element that holds the focus and focuses the wi
     world.key("frame.exit");
     assert.deepEqual([frame.blurred, world.content.window_focuses], [1, 1], name);
   }
+  const hosted = control("iframe", 10);
+  const host = element("div", 50);
+  const in_shadow = frame_world((page) => {
+    host.page = page;
+    page.add(host);
+    host.attach_shadow(hosted);
+  });
+  Object.defineProperty(host.shadow!, "activeElement", { get: () => hosted });
+  in_shadow.page.active = host;
+  in_shadow.key("frame.exit");
+  assert.deepEqual([hosted.blurred, in_shadow.content.window_focuses], [1, 1], "a frame in an open shadow root");
   const field = control("input", 10, { type: "text" });
   const world = frame_world((page) => page.add(field));
   world.page.active = field;

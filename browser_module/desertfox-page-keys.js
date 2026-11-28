@@ -449,7 +449,8 @@
     // Takes the focus back from a frame the page holds as focused: the page itself has it again, and the frame's content sees no key. Only a frame element is blurred, so a field the user focused in the page stays. The frame may be an `iframe` of this page or a `<browser>` of another process.
     const FRAME_ELEMENTS = ["iframe", "frame", "browser"];
     function exit_frame() {
-      const active = content.document.activeElement;
+      // A frame inside an open shadow root shows as its host on the document, so the focus is followed down.
+      const active = deep_active(content.document);
       if (!active || !FRAME_ELEMENTS.includes(active.localName)) return;
       content.focus();
       active.blur();

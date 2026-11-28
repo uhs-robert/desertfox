@@ -508,7 +508,8 @@
 
     // A page in this process is read directly. A remote page is read from its frame script's report, and the widget's input state covers a key that comes before the report: Firefox sets it when a text field takes the focus.
     function in_field(win, page, event) {
-      if (page.document) return is_field(event.originalTarget) || field_has_focus(page.document);
+      // A remote <browser> inside the page (an add-on's options in about:addons) shows as the active element, and its field is read from the widget's input state.
+      if (page.document) return is_field(event.originalTarget) || field_has_focus(page.document) || (deep_active(page.document)?.isRemoteBrowser === true && ime_in_field(win));
       const report = reports.get(page.browser);
       if (report?.inner === page.browser.innerWindowID && report.field) return true;
       return ime_in_field(win);
