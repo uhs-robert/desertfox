@@ -1,4 +1,4 @@
-// The hint keys where hints cannot run: with browser_module_pages off, the module claims them on the PDF viewer, Reader View, view-source: and the JSON viewer and DesertFox says to turn the setting on, once per document. On about:support, which the module does not label, it says hints do not run there.
+// The hint keys where hints cannot run: with browser_module_pages off, the module claims them on the PDF viewer, Reader View, view-source: and the JSON viewer and DesertFox says to turn the setting on, once per document. On about:memory, which the module does not label, it says hints do not run there.
 // Also that the setting turning on gives the keys to the page code, and that the about:preferences search box still takes f as text. p55_page_hints covers the about: pages the module labels.
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -119,17 +119,17 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("on about:support f says hints do not run there, and shows no hints", async () => {
-    await home("hn_support");
-    await open_tab("about:support");
-    await poll_until("about:support to load", () => in_selected_page(`(win) => win.document.readyState === "complete"`));
+  await run_case("on about:memory f says hints do not run there, and shows no hints", async () => {
+    await home("hn_memory");
+    await open_tab("about:memory");
+    await poll_until("about:memory to load", () => in_selected_page(`(win) => win.document.readyState === "complete"`));
     await focus_page();
     await clear_notices();
     on_teardown(clear_notices);
     await press_keys("f");
-    await poll_until("the notice on about:support", async () => (await notices()).includes(NOT_HERE_NOTICE), { timeout_ms: 5000 });
-    expect((await hint_labels()) === 0, "about:support showed hint labels");
-    expect((await chrome(`(async () => ${W}.document.querySelectorAll(".desertfox-page-hints").length)()`)) === 0, "about:support got the module's page labels");
+    await poll_until("the notice on about:memory", async () => (await notices()).includes(NOT_HERE_NOTICE), { timeout_ms: 5000 });
+    expect((await hint_labels()) === 0, "about:memory showed hint labels");
+    expect((await chrome(`(async () => ${W}.document.querySelectorAll(".desertfox-page-hints").length)()`)) === 0, "about:memory got the module's page labels");
     await clear_notices();
     await close_selected_tab();
   });

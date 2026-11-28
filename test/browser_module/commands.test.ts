@@ -607,13 +607,13 @@ test("address_bar.open refuses with no focused window, a private window DesertFo
 test("set_hello_flag puts bar in the hello, takes it out again, and refuses other names and values", () => {
   const { firefox, core } = started();
   assert.equal(core.set_hello_flag("bar", true), true);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c" });
   const checked = validate_module_hello(firefox.hello());
   assert.ok(checked.ok && checked.value.bar === true);
   for (const [name, on] of [["keys", true], ["bar", "yes"], ["bar", 1]] as const) assert.equal(core.set_hello_flag(name, on), false, `${name} ${on}`);
   assert.equal(firefox.errors.filter((line) => line.includes("refused the hello flag")).length, 2);
   core.set_hello_flag("bar", false);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, f: "c" });
 });
 
 test("a flag set while the pref is off goes in the hello when it comes on", () => {
@@ -622,7 +622,7 @@ test("a flag set while the pref is off goes in the hello when it comes on", () =
   core.set_hello_flag("bar", true);
   assert.equal(firefox.hello(), undefined);
   firefox.set_pref(true);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c" });
 });
 
 // A page in this process (about:preferences) whose search box holds the focus, and the key target that reaches it.
@@ -1299,4 +1299,45 @@ test("a tree with no mark leaves, as an older extension sends, keeps m and the q
   const children = Object.fromEntries(Object.entries(DEFAULT_TREE.children).filter(([token]) => !["m", "'", "`"].includes(token)));
   const { press } = started({ written: state({ tree: { ...DEFAULT_TREE, children } }) });
   for (const key of ["m", "'", "`"]) assert.equal(press(key).prevented, false, key);
+});
+
+// ---- The one-shot walk the core hands out (`key_walk`), as the sidebar's prefix feeds it.
+
+type Walk = { feed(event: FakeEvent): { kind: string; keys?: string; held?: boolean; forward?: boolean }; end(): void };
+const walk_of = (core: Core, win: unknown, options: { group?: string } = {}) => (core as unknown as { key_walk(win: unknown, options: object): Walk | undefined }).key_walk(win, options);
+
+test("a one-shot walk runs one sequence of the tree with its count, starts inside a group, and refuses a group the tree lacks", () => {
+  const tree: ScopeTree = { children: { g: { children: { t: "forward" } }, E: { children: { H: "forward" } }, ":": "forward" }, line_keys: [":"] };
+  const { core, window: fake, runs } = started({ written: state({ tree }) });
+  const window = { win: vm.runInContext("globalThis", fake.win.context!) };
+  const walk = walk_of(core, window.win)!;
+  assert.deepEqual(["3", "g"].map((key) => walk.feed(key_event(key)).kind), ["pending", "pending"]);
+  assert.deepEqual(plain(core.module_pending(window.win)), { keys: ["g"], count: 3 });
+  assert.deepEqual(plain(walk.feed(key_event("t"))), { kind: "ran", keys: "g t", held: false, forward: true });
+  assert.deepEqual(runs(), [{ keys: "g t", count: 3 }]);
+  walk.end();
+  assert.equal(core.module_pending(window.win), undefined);
+  const grouped = walk_of(core, window.win, { group: "E" })!;
+  assert.deepEqual(plain(grouped.feed(key_event("x"))), { kind: "none", keys: "E x" });
+  assert.equal(walk_of(core, window.win, { group: "Q" }), undefined);
+});
+
+test("after a one-shot line key the walk holds the typed text for the line, and a reset or a tab switch ends a walk under way", () => {
+  const tree: ScopeTree = { children: { g: { children: { t: "forward" } }, ":": "forward" }, line_keys: [":"] };
+  const { core, window: fake, second, press, on_tab } = started({ written: state({ tree }) });
+  const window = { win: vm.runInContext("globalThis", fake.win.context!) };
+  const walk = walk_of(core, window.win)!;
+  assert.equal(walk.feed(key_event(":")).kind, "line");
+  assert.deepEqual(["a", "b"].map((key) => walk.feed(key_event(key)).kind), ["held", "held"]);
+  walk.end();
+  assert.equal(core.take_held_keys(window.win, true), "ab", "the end of the walk dropped the line's text");
+  const reset = walk_of(core, window.win)!;
+  reset.feed(key_event("g"));
+  // A key on the page starts the page's own walk.
+  press("x");
+  assert.equal(reset.feed(key_event("t")).kind, "ended", "a page key kept the one-shot walk");
+  const switched = walk_of(core, window.win)!;
+  switched.feed(key_event("g"));
+  on_tab(second);
+  assert.equal(switched.feed(key_event("t")).kind, "ended");
 });

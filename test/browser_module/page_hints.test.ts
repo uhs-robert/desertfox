@@ -28,7 +28,7 @@ function about_page(firefox: Firefox, url: string, build: (root: Node) => void, 
   };
   const window = chrome_window(firefox, "navigator:browser", (root) => root.append(button("reload-button", 10), browser));
   Object.assign(window.win, { gBrowser: tabs });
-  const page_view = Object.assign(new Node("#pagewindow"), { browsingContext: { embedderElement: browser, fullZoom: zoom } });
+  const page_view = Object.assign(new Node("#pagewindow"), { browsingContext: { embedderElement: browser, fullZoom: zoom }, MouseEvent: PointerLike, PointerEvent: PointerLike });
   const page_root = new Node("html");
   build(page_root);
   const page = chrome_document(page_root, page_view, url);
@@ -42,8 +42,20 @@ function about_page(firefox: Firefox, url: string, build: (root: Node) => void, 
   return { ...window, browser, page_root, page_view, page: page.document, tabs, opened };
 }
 
-// An element of a page with a box in the page's own pixels.
-const el = (local_name: string, left: number, top: number, props: Partial<Node> & Record<string, unknown> = {}) => Object.assign(new Node(local_name, { box: box(left, top) }), props);
+// The pointer events the page's window builds: the class name says which constructor made one.
+class PointerLike {
+  type: string;
+  init: Record<string, unknown>;
+  constructor(type: string, init: Record<string, unknown>) {
+    this.type = type;
+    this.init = init;
+  }
+}
+// An element of a page with a box in the page's own pixels. `dispatched` lists the pointer events it was sent, as `type:detail` (the detail is the click count of a mouse event).
+const el = (local_name: string, left: number, top: number, props: Partial<Node> & Record<string, unknown> = {}) => {
+  const node = Object.assign(new Node(local_name, { box: box(left, top) }), { dispatched: [] as string[] }, props);
+  return Object.assign(node, { dispatchEvent: (event: PointerLike) => (node.dispatched.push(`${event.type}:${event.init.detail ?? 0}`), true) });
+};
 const link = (href: string, left: number, top: number) => el("a", left, top, { href });
 const field = (left: number, top: number) => {
   const node = Object.assign(el("input", left, top, { type: "search" }), { focused: 0 });
@@ -142,7 +154,7 @@ test("no start comes from a key a script made, from a page the module does not l
   const { build } = preferences();
   const synthetic = start_on("about:preferences", build);
   assert.equal(synthetic.hint_key("f", 0, key_event("f", { isTrusted: false })), false);
-  for (const [url, options] of [["about:support", {}], ["about:logins", {}], ["about:memory", {}], ["about:crashes", {}], ["about:profiling", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
+  for (const [url, options] of [["about:logins", {}], ["about:memory", {}], ["about:crashes", {}], ["about:profiling", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
     const run = start_on(url, preferences().build, options);
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), false, `${url} ${JSON.stringify(options)}`);
     assert.equal(run.hint_key(), false, `${url} ${JSON.stringify(options)}`);
@@ -528,6 +540,38 @@ test("the window action opens the link in a new window with a null principal and
   assert.deepEqual(two.copied, []);
 });
 
+test("a pick that says rapid keeps a copy session and a pick that says not rapid ends it and still joins its list, whatever the collect said", async () => {
+  const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20), link("https://three.test/", 20, 200)));
+  const [one, second, third] = two.chrome.page_root.children as [Node, Node, Node];
+  const session = await labelled_session(two, 7, "yank", { filter: "links", rapid: 1 });
+  const core = two.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  const take = () => plain(core.take_picked_links(7, two.chrome.tabs.selectedTab));
+  const pick_saying = async (element: Node, rapid: number) => {
+    two.chrome.clock.now += SEEN_MS;
+    two.chrome.press(session.labels.get(two.id_of(7, element)!)!);
+    return two.pick(7, two.id_of(7, element)!, { rapid });
+  };
+  assert.equal((await pick_saying(one, 1))?.ok, true);
+  assert.equal(two.page_layers().length, 1, "a pick that said rapid ended the session");
+  assert.deepEqual(take(), [["https://one.test/", ""]]);
+  assert.equal((await pick_saying(second, 0))?.ok, true);
+  assert.equal(two.page_layers().length, 0, "a pick that said not rapid kept the session");
+  assert.deepEqual(take(), [["https://one.test/", ""], ["https://two.test/", ""]], "the last pick replaced the list");
+  assert.equal((await pick_saying(third, 1))?.ok, false, "a pick after the session ended ran");
+
+  for (const [session_number, collect_rapid, first_says, stays] of [[8, 1, 0, false], [9, undefined, 1, true]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)));
+    const [a] = run.chrome.page_root.children as [Node, Node];
+    const started = await labelled_session(run, session_number, "yank", { filter: "links", ...(collect_rapid !== undefined && { rapid: collect_rapid }) });
+    run.chrome.clock.now += SEEN_MS;
+    run.chrome.press(started.labels.get(run.id_of(session_number, a)!)!);
+    assert.equal((await run.pick(session_number, run.id_of(session_number, a)!, { rapid: first_says }))?.ok, true);
+    assert.equal(run.page_layers().length, stays ? 1 : 0, `a collect that said ${collect_rapid} and a pick that said ${first_says}`);
+    const core_of_run = run.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+    assert.deepEqual(plain(core_of_run.take_picked_links(session_number, run.chrome.tabs.selectedTab)), [["https://one.test/", ""]]);
+  }
+});
+
 test("the hint key list in a rapid session shows over the labels, and the session stays rapid and picks on", async () => {
   const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)), {}, { hint_mode_keys: [{ key: "<F1>", op: "whichkey" }] });
   const [one, second] = two.chrome.page_root.children as [Node, Node];
@@ -663,7 +707,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.get(run.id_of(5, long)!), "x".repeat(protocol.CHROME_HINT_TEXT_CHARS));
   assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
-  assert.equal((run.firefox.hello() as { f?: string }).f, "hk hb hf");
+  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf hx rt");
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);
@@ -786,10 +830,18 @@ test("a text mode draw shows the typed text, swaps the active label's colors and
   await run.draw_text(3, [run.parts.print, run.parts.privacy], { key_line: 1 });
   assert.equal(run.layer_box().children.find((node) => node.className === "desertfox-hint-keys")!.textContent, "/: type text \u00b7 Tab: turn labels");
   assert.equal(run.layer_box().children.some((node) => node.className === "desertfox-hint-text"), false);
-  for (const [fields, why] of [[{ query: "a\u202eb" }, "a format character"], [{ query: "q".repeat(65) }, "a long query"], [{ active: 999999 }, "an active id of no target"], [{ key_line: 2 }, "a key line value"]] as const) {
+  for (const [fields, why] of [[{ query: "a\u202eb" }, "a format character"], [{ query: "q".repeat(65) }, "a long query"], [{ active: 999999 }, "an active id of no target"], [{ key_line: 2 }, "a key line value"], [{ key_line: 1, rapid: 2 }, "a rapid value"]] as const) {
     await run.draw_text(4, [run.parts.print], fields);
     assert.equal(run.layer_box().children.filter((node) => node.className === "desertfox-hint").length, 2, `a draw with ${why} showed`);
   }
+  const words = async (gen: number, fields: Record<string, unknown>) => {
+    await run.draw_text(gen, [run.parts.print, run.parts.privacy], { key_line: 1, ...fields });
+    return run.layer_box().children.find((node) => node.className === "desertfox-hint-keys")!.textContent;
+  };
+  assert.equal(await words(5, { rapid: 0 }), "/: type text \u00b7 Space: rapid \u00b7 Tab: turn labels");
+  assert.equal(await words(6, { rapid: 1 }), "/: type text \u00b7 Space: stop rapid \u00b7 Tab: turn labels");
+  assert.equal(await words(7, {}), "/: type text \u00b7 Tab: turn labels", "a draw with no rapid showed the Space words");
+  assert.equal(await words(8, { query: "pr", rapid: 1 }), "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels", "text mode showed the Space words");
 });
 
 test("Tab in label mode turns overlapping labels here, Shift-Tab back, and in text mode Tab only goes to the extension", async () => {
@@ -866,7 +918,7 @@ function view_row(top: number, href: string) {
 }
 
 test("the pages of the allowlist's later rows are labelled in the parent process and only there", () => {
-  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry"]) {
+  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:debugging#/runtime/this-firefox"]) {
     const run = start_on(url, () => {});
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), true, url);
     for (const options of [{ remote: true }, { principal: { isSystemPrincipal: false } }]) {
@@ -919,6 +971,45 @@ test("on about:unloads the Unload button waits for Enter and the rest of the all
     const session = await labelled_session(plain_run, 6);
     assert.equal((await session.pick(target))?.ok, true);
     assert.equal(target.clicks, 1, `${url}: a pick waited`);
+  }
+});
+
+test("on about:support, about:profiles, about:processes and about:debugging every pick waits for Enter, whatever the element, and another key cancels it", async () => {
+  for (const url of ["about:support", "about:profiles", "about:processes", "about:debugging#/runtime/this-firefox"]) {
+    const make = () => ({ button: el("button", 20, 20), plain_link: link("https://a.test/", 100, 20), box: el("div", 200, 20, { className: "plain" }), input: el("input", 300, 20, { type: "checkbox" }) });
+    for (const name of ["button", "plain_link", "box", "input"] as const) {
+      const parts = make();
+      const target = parts[name];
+      const run = start_on(url, (root) => root.append(...Object.values(parts)));
+      const { pick } = await labelled_session(run, 5, "follow", { filter: "every" });
+      assert.equal((await pick(target))?.ok, true, `${url} ${name}`);
+      assert.equal(target.clicks, 0, `${url}: a pick of the ${name} ran with no Enter`);
+      assert.ok(run.marked(), `${url}: no mark on the ${name}`);
+      run.chrome.clock.now += DWELL_MS;
+      assert.ok(run.chrome.press("Enter").prevented);
+      assert.equal(target.clicks, 1, `${url}: the user's Enter did not run the ${name}`);
+    }
+    const cancelled = make();
+    const run = start_on(url, (root) => root.append(...Object.values(cancelled)));
+    const { pick } = await labelled_session(run, 6, "follow", { filter: "every" });
+    assert.equal((await pick(cancelled.button))?.ok, true);
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("j");
+    assert.equal(cancelled.button.clicks, 0, `${url}: a key other than Enter ran the pick`);
+    assert.equal(run.marked(), false, `${url}: the mark stayed after another key`);
+  }
+});
+
+test("on about:processes a rewrite of the kill button's class to the same value keeps the Enter mark, and a different value ends it", async () => {
+  for (const [value, kept] of [["action-icon", true], ["action-icon close-icon", false]] as const) {
+    const kill = el("button", 20, 20, { className: "action-icon" });
+    kill.setAttribute("class", "action-icon");
+    const run = start_on("about:processes", (root) => root.append(kill));
+    const { pick } = await labelled_session(run, 5);
+    assert.equal((await pick(kill))?.ok, true);
+    assert.ok(run.marked());
+    run.chrome.mutate(kill, "class", value);
+    assert.equal(run.marked(), kept, `class written as "${value}"`);
   }
 });
 
@@ -1123,4 +1214,205 @@ test("a slotted box inside a grant control and a box in the shadow root of a hos
   assert.equal((await label_pick.pick(words))?.ok, true);
   assert.equal(words.clicks, 0, "a box under a label clicked with no Enter");
   assert.ok(second.marked());
+});
+
+// Hover, double click and download (`hx`).
+
+// The saves the window was asked for: `saveURL(address, original, file name, picker key, bypass cache, skip prompt, referrer, cookies, document, private, principal)`.
+const saves_of = (run: ReturnType<typeof start_on>) => {
+  const saves: unknown[][] = [];
+  Object.assign(run.chrome.win, { saveURL: (...args: unknown[]) => void saves.push(args) });
+  return saves;
+};
+
+test("a hover sends the pointer events of a mouse entering and moving, at once, with no click, no mark and no press, and hovers a control that grants too", async () => {
+  const hovered = el("button", 100, 40);
+  const permission = el("moz-toggle", 300, 40);
+  permission.setAttribute("permission-key", "history");
+  const run = start_on("about:addons", (root) => root.append(hovered, permission));
+  const { pick } = await labelled_session(run, 5, "hover", { filter: "buttons" });
+  assert.equal((await pick(hovered))?.ok, true);
+  assert.deepEqual(hovered.dispatched, ["pointerover:0", "mouseover:0", "pointerenter:0", "mouseenter:0", "pointermove:0", "mousemove:0"]);
+  assert.equal(hovered.clicks, 0);
+  assert.equal(run.marked(), false, "a hover waited for Enter");
+  assert.equal(run.held(), undefined);
+
+  const grant = start_on("about:addons", (root) => root.append(hovered, permission));
+  const grant_pick = await labelled_session(grant, 6, "hover", { filter: "every" });
+  assert.equal((await grant_pick.pick(permission))?.ok, true);
+  assert.deepEqual(permission.dispatched, ["pointerover:0", "mouseover:0", "pointerenter:0", "mouseenter:0", "pointermove:0", "mousemove:0"], "a hover on a grant control sent more than a move");
+  assert.equal(permission.clicks, 0);
+});
+
+test("a hover on links takes web links only, and a hover whose target is covered or whose keys are not typed sends nothing", async () => {
+  const web = link("https://example.test/x", 20, 20);
+  const local = link("about:preferences#privacy", 200, 20);
+  const run = start_on("about:preferences", (root) => root.append(web, local));
+  const { pick } = await labelled_session(run, 5, "hover", { filter: "links" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, web)]);
+  assert.equal((await pick(web, false))?.error, "The keys typed do not name this hint");
+  assert.equal(web.dispatched.length, 0);
+
+  const covered = link("https://example.test/y", 20, 20);
+  const again = start_on("about:preferences", (root) => root.append(covered));
+  const second = await labelled_session(again, 6, "hover", { filter: "links" });
+  covered.setAttribute("covered", "");
+  assert.equal((await second.pick(covered))?.ok, false);
+  assert.equal(covered.dispatched.length, 0, "a covered target got a hover");
+});
+
+test("a double click never runs at once: even on a plain button it marks the target, and only the user's own Enter sends the two clicks of a mouse", async () => {
+  const plain_button = el("button", 100, 40);
+  const run = start_on("about:preferences", (root) => root.append(plain_button));
+  const { pick } = await labelled_session(run, 5, "double_click", { filter: "buttons" });
+  assert.equal((await pick(plain_button))?.ok, true);
+  assert.equal(plain_button.dispatched.length, 0, "the pick double-clicked with no Enter");
+  assert.ok(run.marked(), "no mark on a plain button");
+  assert.equal(run.held(), "chrome_hints");
+  run.chrome.press("Enter", { isTrusted: false });
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter", { isTrusted: false });
+  assert.equal(plain_button.dispatched.length, 0, "a synthetic Enter double-clicked");
+  assert.ok(run.chrome.press("Enter").prevented);
+  assert.deepEqual(plain_button.dispatched, ["pointerover:0", "mouseover:0", "pointerenter:0", "mouseenter:0", "pointerdown:0", "mousedown:1", "pointerup:0", "mouseup:1", "click:1", "pointerdown:0", "mousedown:2", "pointerup:0", "mouseup:2", "click:2", "dblclick:2"]);
+  assert.equal(plain_button.clicks, 0, "a double click called click()");
+  assert.equal(run.held(), undefined);
+  assert.equal(run.marked(), false);
+});
+
+test("another key, a click in the page or an Enter before the mark's delay cancels a double click, and a pick with no typed key is refused before any mark", async () => {
+  for (const cancel of ["x", "mousedown"]) {
+    const target = el("button", 100, 40);
+    const run = start_on("about:preferences", (root) => root.append(target));
+    const { pick } = await labelled_session(run, 5, "double_click", { filter: "buttons" });
+    await pick(target);
+    assert.ok(run.marked());
+    if (cancel === "mousedown") run.chrome.page_view.fire("mousedown");
+    else run.chrome.press(cancel);
+    assert.equal(run.marked(), false, `${cancel} left the mark`);
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("Enter");
+    assert.equal(target.dispatched.length, 0, `an Enter after ${cancel} double-clicked`);
+  }
+  const target = el("button", 100, 40);
+  const run = start_on("about:preferences", (root) => root.append(target));
+  const { pick } = await labelled_session(run, 6, "double_click", { filter: "buttons" });
+  assert.equal((await pick(target, false))?.error, "The keys typed do not name this hint");
+  assert.equal(run.marked(), false);
+  assert.equal(target.dispatched.length, 0);
+});
+
+test("a double click whose target a page then covers sends no event after the Enter", async () => {
+  const target = el("button", 100, 40);
+  const run = start_on("about:preferences", (root) => root.append(target));
+  const { pick } = await labelled_session(run, 5, "double_click", { filter: "buttons" });
+  await pick(target);
+  target.setAttribute("covered", "");
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(target.dispatched.length, 0);
+});
+
+test("a download waits for the user's Enter on a plain link, then saves the link's web address to the default folder with no prompt and a null principal", async () => {
+  const web = link("https://example.test/file.zip", 20, 20);
+  const local = link("about:preferences#privacy", 200, 20);
+  const script = link("javascript:alert(1)", 300, 20);
+  const run = start_on("about:preferences", (root) => root.append(web, local, script));
+  const saves = saves_of(run);
+  const { pick } = await labelled_session(run, 5, "download", { filter: "links" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, web)], "a link that is no web address was labelled");
+  assert.equal((await pick(web))?.ok, true);
+  assert.equal(saves.length, 0, "a download saved before the Enter");
+  assert.ok(run.marked());
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(saves.length, 1);
+  const [address, original, file_name, picker_key, bypass_cache, skip_prompt, referrer, , source_document, is_private, principal] = saves[0]!;
+  assert.deepEqual([address, original, file_name, picker_key, bypass_cache, skip_prompt, referrer, source_document, is_private], ["https://example.test/file.zip", null, null, null, true, true, null, null, false]);
+  assert.deepEqual(plain(principal), { null_principal: { userContextId: 0, privateBrowsingId: 0 } });
+  assert.equal(web.clicks, 0, "a download clicked the link");
+  assert.equal(JSON.stringify(run.from_module()).includes("example.test"), false, "the address crossed to the extension");
+});
+
+test("a download of an image takes the image's own web address, and the address is checked again at the save: a link turned into a file address after the mark saves nothing", async () => {
+  const pic = image("https://example.test/a.png", 20, 20);
+  const data = image("data:image/png;base64,AAAA", 200, 20);
+  const run = start_on("about:preferences", (root) => root.append(pic, data));
+  const saves = saves_of(run);
+  const { pick } = await labelled_session(run, 5, "download", { filter: "images" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, pic)]);
+  await pick(pic);
+  assert.equal(saves.length, 0);
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.deepEqual(saves.map(([address]) => address), ["https://example.test/a.png"]);
+
+  const web = link("https://example.test/file.zip", 20, 20);
+  const swapped = start_on("about:preferences", (root) => root.append(web));
+  const swapped_saves = saves_of(swapped);
+  const second = await labelled_session(swapped, 6, "download", { filter: "links" });
+  await second.pick(web);
+  web.href = "file:///etc/passwd";
+  swapped.chrome.clock.now += DWELL_MS;
+  swapped.chrome.press("Enter");
+  assert.equal(swapped_saves.length, 0, "a file: address was saved");
+});
+
+test("a window without saveURL refuses the download and saves nothing", async () => {
+  const web = link("https://example.test/file.zip", 20, 20);
+  const run = start_on("about:preferences", (root) => root.append(web));
+  const { pick } = await labelled_session(run, 5, "download", { filter: "links" });
+  await pick(web);
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(run.chrome.opened.length, 0, "the download opened a tab");
+  assert.equal(run.held(), undefined);
+});
+
+test("each action of hx goes only with its own filters: any other pair, or no filter, is refused whole and sends nothing", async () => {
+  const pairs: [string, string | undefined][] = [["hover", undefined], ["hover", "images"], ["hover", "scrollable"], ["double_click", undefined], ["double_click", "links"], ["double_click", "images"], ["download", undefined], ["download", "buttons"], ["download", "every"], ["tab", "buttons"], ["focus", "links"]];
+  for (const [action, filter] of pairs) {
+    const target = link("https://example.test/x", 20, 20);
+    const run = start_on("about:preferences", (root) => root.append(target, el("button", 200, 20), image("https://example.test/a.png", 300, 20)));
+    const saves = saves_of(run);
+    assert.equal(run.hint_key(), true);
+    assert.equal((await run.collect(5, action, undefined, filter === undefined ? {} : { filter }))?.ok, false, `${action} ${filter}`);
+    assert.equal(run.rows(5).length, 0);
+    assert.deepEqual([target.dispatched, saves, run.chrome.opened], [[], [], []]);
+    assert.equal(run.held(), undefined);
+  }
+});
+
+test("the new actions are in the protocol's list and the hello code hx is a known feature", () => {
+  for (const action of ["hover", "double_click", "download"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
+  assert.equal(protocol.HELLO_FEATURES.hint_states, "hx");
+  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hx" } as never, "hx"));
+  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hb" } as never, "hx"), false);
+});
+
+test("a download saves nothing when the link's address changed between the mark and the Enter, even to another web address", async () => {
+  const web = link("https://example.test/file.zip", 20, 20);
+  const run = start_on("about:preferences", (root) => root.append(web));
+  const saves = saves_of(run);
+  const { pick } = await labelled_session(run, 5, "download", { filter: "links" });
+  await pick(web);
+  web.href = "https://example.test/other.zip";
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(saves.length, 0);
+});
+
+test("a download from a private window gives its null principal the private browsing id", async () => {
+  const web = link("https://example.test/file.zip", 20, 20);
+  const run = start_on("about:preferences", (root) => root.append(web));
+  Object.assign(run.chrome.win, { private_window: true });
+  Object.assign(run.firefox.extension!, { privateBrowsingAllowed: true });
+  const saves = saves_of(run);
+  const { pick } = await labelled_session(run, 5, "download", { filter: "links" });
+  await pick(web);
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0]![9], true);
+  assert.deepEqual(plain(saves[0]![10]), { null_principal: { userContextId: 0, privateBrowsingId: 1 } });
 });

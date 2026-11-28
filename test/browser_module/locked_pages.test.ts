@@ -458,8 +458,8 @@ test("the rule says page_hints only on a page chrome hints label, once the exten
   assert.equal(notice_on("about:addons"), "not_here");
   firefox.write_state({ ...STATE, page_hints: true });
   (browser as { handled?: boolean }).handled = false;
-  assert.equal(notice_on("about:support"), "not_here");
-  for (const name of ["firefoxview", "opentabs", "policies", "unloads", "telemetry"]) {
+  assert.equal(notice_on("about:memory"), "not_here");
+  for (const name of ["firefoxview", "opentabs", "policies", "unloads", "telemetry", "support", "profiles", "processes", "debugging"]) {
     (browser as { handled?: boolean }).handled = true;
     assert.equal(notice_on(`about:${name}`), "page_hints", name);
   }

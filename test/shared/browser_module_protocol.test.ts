@@ -9,7 +9,9 @@ import {
   ABSENT_TAB,
   DEVTOOLS_ACTIONS,
   DEVTOOLS_TOOL_KEYS,
+  DEVTOOLS_CMDLINE_KEY,
   DEVTOOLS_FLAGGED_KEYS,
+  has_hello_feature,
   DEVTOOLS_HINT_KEY,
   DEVTOOLS_SEARCH_KEYS,
   DEVTOOLS_TREE_KEYS,
@@ -22,7 +24,7 @@ import {
   EXTENSION_TO_MODULE_KINDS,
   MAX_HELLO_BYTES,
   HELLO_FEATURES,
-  has_hello_feature,
+  module_toggles_rapid,
   MAX_INSERT_KEY_ROWS,
   insert_keys_of,
   tab_range_keys_of,
@@ -151,8 +153,8 @@ const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args
 const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", args: { axis: "x" }, ...patch });
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
-  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "page_hints.want", "visual.report", "tab_range.start", "tab_range.key", "register.read", "page_position"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go"]);
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "page_hints.want", "visual.report", "tab_range.start", "tab_range.key", "register.read", "page_position"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -474,6 +476,27 @@ test("the tool and tab rows are behind devtools_tools, so a module that knows th
   assert.equal(table_for({ ...search_hello, devtools_tools: true }).every(({ action }) => with_search_only.includes(action)), false, "the reason for the flag");
 });
 
+test("the : row is behind the c feature of the packed hello field, and the ask takes a tab id or none", () => {
+  assert.deepEqual(DEVTOOLS_CMDLINE_KEY, { key: ":", action: "cmdline.open" });
+  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f: "c" }), { ok: true, value: { v: V, module_version: "1", f: "c" } });
+  for (const f of [false, 1, "C", "c-", "abcdefghijklmnopq"]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f }), { ok: true, value: { v: V, module_version: "1" } });
+  assert.equal(has_hello_feature({ f: "x c" }, "c"), true);
+  assert.equal(has_hello_feature({}, "c"), false);
+  assert.equal(has_hello_feature({ f: "ac cv" }, "c"), false, "whole codes only");
+  assert.equal(has_hello_feature({ f: "ac c" }, "c"), true);
+  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys }) => (hello[flag] === true ? keys : [])), ...(hello.f === "c" ? [DEVTOOLS_CMDLINE_KEY] : [])];
+  const tools_hello = { devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true };
+  assert.equal(table_for(tools_hello).some(({ action }) => action === "cmdline.open"), false, "a module without the flag gets no row it would refuse the table for");
+  assert.ok(table_for({ ...tools_hello, f: "c" }).length <= MAX_DEVTOOLS_KEY_ROWS);
+  assert.ok(validate_message({ v: V, id: "c1", kind: "devtools.keys", args: { keys: table_for({ ...tools_hello, f: "c" }) } }, EXTENSION_TO_MODULE_KINDS).ok);
+  assert.deepEqual(MODULE_TO_EXTENSION_KINDS["devtools_cmdline.ask"], { args: { tab_id: "optional_int" }, reply: true, max_bytes: 256 });
+  const ask = (args: unknown) => validate_message({ v: V, id: "a1", kind: "devtools_cmdline.ask", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS).ok;
+  assert.ok(ask({ tab_id: 3 }));
+  assert.ok(ask({}));
+  assert.equal(ask({ tab_id: "3" }), false);
+  assert.equal(ask({ tab_id: 3.5 }), false);
+});
+
 test("the DevTools hint rows match the chrome hint rows they stand beside, and the ask is a small call with a reply, as chrome_hints.want is", () => {
   for (const verb of ["draw", "pick", "clear"]) assert.deepEqual(EXTENSION_TO_MODULE_KINDS[`devtools_hints.${verb}`], EXTENSION_TO_MODULE_KINDS[`chrome_hints.${verb}`], verb);
   assert.deepEqual(EXTENSION_TO_MODULE_KINDS["devtools_hints.collect"], { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 });
@@ -642,6 +665,7 @@ test("selection.read takes a tab id only and answers with text, so no address or
 test("the hello's f keeps the known codes once each, skips unknown ones and drops a value that is not short lowercase codes", () => {
   const f_of = (f: unknown) => { const checked = validate_module_hello({ v: V, module_version: "1", f }); assert.ok(checked.ok, JSON.stringify(f)); return checked.value.f; };
   assert.equal(f_of("hk"), "hk");
+  assert.equal(f_of("hk hb hf hx"), "hk hb hf hx", "the hello lost a code");
   assert.equal(f_of("zz hk q hk"), "hk", "an unknown code or a repeat was kept");
   assert.equal(f_of("zz q"), undefined, "a list of unknown codes left an empty f");
   for (const bad of ["HK", "hkx", " hk", "hk ", "hk  zz", "hk,zz", "h\u202ek", "", ["hk"], 1, true, `hk ${"zz ".repeat(30)}zz`]) assert.equal(f_of(bad), undefined, JSON.stringify(bad));
@@ -774,4 +798,12 @@ test("the range table takes key rows of a known kind, and a bad row, a kind it d
   assert.deepEqual(kept.ok && kept.value.tab_range_keys, rows);
   const without = validate_module_state(state({ tab_range_keys: [{ keys: ["j"], kind: "jump" }] }));
   assert.ok(without.ok && without.value.tab_range_keys === undefined, "a bad table is left out and the state stays");
+});
+
+test("the Space toggle needs both hb and rt in the hello", () => {
+  assert.equal(module_toggles_rapid({ f: "hk hb rt" }), true);
+  assert.equal(module_toggles_rapid({ f: "rt hb" }), true);
+  for (const f of ["hk hb", "hk rt", "hb", "rt", "hk"]) assert.equal(module_toggles_rapid({ f }), false, f);
+  assert.equal(module_toggles_rapid({}), false);
+  assert.equal(module_toggles_rapid(undefined), false);
 });
