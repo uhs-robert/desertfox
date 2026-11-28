@@ -24,7 +24,7 @@
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(name, on)   In the sandbox: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURES below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
-//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)? }. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
+//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, walk(context, options)? }. walk backs key_walk below. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
 //                              `row_runs` whether a single-key row would run the key, `in_field` false here, `insert_keys` the state's insert table as a Map of key token to command id, or undefined. It returns true when it took the key (the core then stops it), false to leave it to the page, undefined to let the rows decide.
 //                              field_key gets the same context, with `in_field` true, for a key typed while a text field has the focus (the one predicate is in_field below). It is the one place that decides which keys a field does not give the page. It returns true to take the key and anything else to leave it to the page, and the rows never run in a field.
@@ -37,6 +37,9 @@
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
+//   key_walk(win, { group?, on_reply?, on_line_taken? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
+//                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_taken` hears the extension take a line key's held text.
+//                              The which-key panels follow it: the root list shows at once when there is no group, until the first key or the end.
 //   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
 //   tab_of_toolbox_address(address, win)  In the sandbox: the tab of `win` that a toolbox opened as a tab inspects, from its address `about:devtools-toolbox?type=tab&id=<browser id>`, or undefined. Only the parameters `type` and `id` count, so a remote target (`remoteId`) maps to nothing, and only a tab of `win` itself.
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
@@ -180,19 +183,20 @@
       "cmdline_panel.open": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
       "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "chrome_hints.collect_here": { args: { session: "int", start: "int", colors: "text" }, reply: true, max_bytes: 1024 },
-      "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: 4096 },
-      "chrome_hints.pick": { args: { session: "int", id: "int" }, reply: true, max_bytes: 256 },
+      "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int" }, reply: false, max_bytes: 4096 },
+      "chrome_hints.pick": { args: { session: "int", id: "int", rapid: "optional_int" }, reply: true, max_bytes: 256 },
       "chrome_hints.clear": { args: { session: "int" }, reply: false, max_bytes: 256 },
       "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
       "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
       "devtools_hints.collect": { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 },
-      "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: 4096 },
-      "devtools_hints.pick": { args: { session: "int", id: "int" }, reply: true, max_bytes: 256 },
+      "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int" }, reply: false, max_bytes: 4096 },
+      "devtools_hints.pick": { args: { session: "int", id: "int", rapid: "optional_int" }, reply: true, max_bytes: 256 },
       "devtools_hints.clear": { args: { session: "int" }, reply: false, max_bytes: 256 },
       "devtools.visual_keys": { args: { keys: "devtools_visual_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
       "firefox_page.open": { args: { page: "firefox_page", where: "optional_open_where", tab_id: "optional_int" }, reply: true, max_bytes: 256 },
       "selection.read": { args: { tab_id: "int" }, reply: true, max_bytes: 8192 },
       "sidebar.normal_once": { args: {}, reply: true, max_bytes: 256 },
+      "held_keys.take": { args: {}, reply: true, max_bytes: 256 },
       "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: 65536 },
       "find.search": { args: { tab_id: "int", text: "text", backwards: "int" }, reply: true, max_bytes: 2048 },
       "find.again": { args: { tab_id: "int", reverse: "int" }, reply: true, max_bytes: 256 },
@@ -413,7 +417,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
-    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx" };
+    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", rapid_toggle: "rt" };
     const hello_flags = new Set();
 
     // The hello goes once to each extension object, only while the module is on, and again when a flag changes. The extension reads it as foreign input.
@@ -1343,6 +1347,32 @@
       module_pending(win) {
         if (typeof key_taker?.pending !== "function") return undefined;
         return key_taker.pending(win);
+      },
+      key_walk(win, options) {
+        const state = state_for(win);
+        const browser = win?.gBrowser?.selectedBrowser;
+        if (!state || !browser) return undefined;
+        if (typeof key_taker?.walk !== "function") {
+          log_once("no feature walks keys, so the one-shot prefix stays off outside pages");
+          return undefined;
+        }
+        const address = address_entry(state, win, browser);
+        if (address?.off) return undefined;
+        const walk = key_taker.walk({ window: win, browser, tree: address?.tree ?? state.tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken });
+        if (!walk) return undefined;
+        // The holder stops the keydown before the which-key feature's own listener hears it, so the list closes here.
+        let root_shown = options?.group === undefined;
+        if (root_shown) tell_root_list(win, true);
+        after_pending(win);
+        const close_root = () => {
+          if (!root_shown) return;
+          root_shown = false;
+          tell_root_list(win, false);
+        };
+        return {
+          feed: (event) => (close_root(), after_pending(win, walk.feed(event))),
+          end: () => (close_root(), after_pending(win, walk.end())),
+        };
       },
       take_held_keys(win, end) {
         if (typeof key_taker?.take_held !== "function") return "";

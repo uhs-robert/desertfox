@@ -2,7 +2,7 @@
 // A run request is foreign input from chrome code. Its keys are matched again against the stored keymap, and only a leaf of the locked-page set runs, in the active tab.
 
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
-import { counted_steps, keymap_for_page, line_text_of, range_run_of, resolve_run } from "../shared/browser_module_scope.ts";
+import { counted_steps, keymap_for_page, line_text_of, prompts_or_opens_find, range_run_of, resolve_run } from "../shared/browser_module_scope.ts";
 import type { RangeTree } from "../shared/browser_module_scope.ts";
 import type { AddressTree } from "../shared/browser_module_protocol.ts";
 import type { Outcome, Refusal, RunResponse } from "../shared/messages/index.ts";
@@ -24,6 +24,8 @@ export type ModuleRunDeps = {
   // The active tab's address and whether `browser_module_pages` is on, for the reason a hint key gives.
   active_url: () => Promise<string | undefined>;
   pages_on: () => Promise<boolean>;
+  // Ends the module's hold of the keys typed after a one-shot line key from the sidebar, so the module moves the focus to the page, where the line opens. Its text is dropped: a prompt or find line opens with its own text.
+  take_held?: () => Promise<unknown>;
   // The active tab's address and privacy, for the site rules of an about: page. Without it no site rule applies.
   active_page?: () => Promise<{ tab_id: number; url: string | undefined; incognito: boolean } | undefined>;
   // The trees last written to the module's state, so the run check and the module agree on which about: pages have site rules. Without it no site rule applies.
@@ -62,6 +64,7 @@ export function create_module_run(deps: ModuleRunDeps) {
       await deps.open_line(line_text);
       return;
     }
+    if (deps.take_held && prompts_or_opens_find(resolved.leaf)) await deps.take_held();
     // The tab is the one the background found active, never one the module names, so a module cannot aim the binding at another tab. The router shows its own refusals, a count over a step's `repeat_limit` among them.
     const response = await deps.run({ invocations: counted_steps(resolved.leaf.steps, resolved.count), mode: "normal", may_prompt: true, ...(page && { sender_tab_id: page.tab_id }) });
     if (!response.ok) throw new Error(response.refusal.message);

@@ -39,6 +39,8 @@ import {
   MAX_SIDEBAR_KEY_TOKENS,
   sidebar_keys_of,
   SIDEBAR_ONCE_KIND,
+  HELD_KEYS_TAKE_KIND,
+  MAX_HELD_KEY_CHARS,
   tab_range_keys_of,
   normal_once_keys_of,
   focus_keys_of,
@@ -819,4 +821,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
 // `<A-o>` with the focus in Firefox's own sidebar, where no page hears it. Runs beside the page's own arm, which acts only in a page with the focus, so the two never both hold the keys. The reply only says whether the module armed. No hello flag gates the send: a module older than the kind refuses it, which reads as not armed.
 export async function arm_sidebar_once(call: (kind: string, args: ModuleArgs) => Promise<{ ok: boolean }>): Promise<boolean> {
   return (await call(SIDEBAR_ONCE_KIND, {})).ok;
+}
+
+// The keys typed in the sidebar while a one-shot line key opens the line in a page with DesertFox's page code, which the module held. "" when the module has none, refuses or is older than the kind. A tab with no page code gets them through the module's own line instead.
+export async function take_held_keys(call: (kind: string, args: ModuleArgs) => Promise<{ ok: boolean; value?: string }>): Promise<string> {
+  const taken = await call(HELD_KEYS_TAKE_KIND, {});
+  return taken.ok && typeof taken.value === "string" ? [...taken.value.replace(/[\p{Cc}\p{Cf}]/gu, "")].slice(0, MAX_HELD_KEY_CHARS).join("") : "";
 }

@@ -1115,8 +1115,8 @@
     // The key line sits at the right end of the window, so it clears the module's status bar by the height the bar publishes on the window.
     const KEY_LINE_STYLE = "position: fixed; right: 16px; bottom: calc(8px + var(--desertfox-statusbar-height, 0px)); padding: 4px 8px; white-space: pre; background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc); font: 14px system-ui, sans-serif; border-radius: 6px;";
     const PAGE_KEY_LINE_STYLE = "position: fixed; right: 16px; bottom: calc(8px + var(--desertfox-statusbar-height, 0px)); padding: 4px 8px; white-space: pre; background: #0c0e13; color: #f5f5dc; font: 14px system-ui, sans-serif; border-radius: 6px;";
-    // The hint view's fixed words (`label_key_line` and KEY_LINE_TEXT in src/content/hints/view.ts), less the Space words: a session here has no rapid yet.
-    const KEY_LINE_LABELS = "/: type text \u00b7 Tab: turn labels";
+    // The hint view's fixed words (`label_key_line` and KEY_LINE_TEXT in src/content/hints/view.ts). A draw says `rapid` (0 or 1) only for a session where Space turns rapid on or off, and only then do the Space words show.
+    const key_line_labels = (rapid) => ["/: type text", ...(rapid === undefined ? [] : [rapid === 1 ? "Space: stop rapid" : "Space: rapid"]), "Tab: turn labels"].join(" \u00b7 ");
     const KEY_LINE_TEXT = "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels";
     // The same look as class rules, for the DevTools layers, whose labels the draw makes in many documents. DevTools adopts them in a constructed sheet, since the toolbox ignores an inline <style>. A fixed string of this file.
     const label_rules = `.desertfox-hint { ${LABEL_STYLE} } .desertfox-hint b { ${LABEL_TYPED_STYLE} }`;
@@ -1131,19 +1131,19 @@
     }
 
     // The key line and the typed text of text mode, as nodes for the window layer. Both go first in a layer, so labels paint over them.
-    function status_nodes(doc, page, { query, key_line }) {
+    function status_nodes(doc, page, { query, key_line, rapid }) {
       const nodes = [];
-      if (key_line) nodes.push(text_node(doc, "desertfox-hint-keys", page ? PAGE_KEY_LINE_STYLE : KEY_LINE_STYLE, query === undefined ? KEY_LINE_LABELS : KEY_LINE_TEXT));
+      if (key_line) nodes.push(text_node(doc, "desertfox-hint-keys", page ? PAGE_KEY_LINE_STYLE : KEY_LINE_STYLE, query === undefined ? key_line_labels(rapid) : KEY_LINE_TEXT));
       if (query !== undefined) nodes.push(text_node(doc, "desertfox-hint-text", page ? PAGE_QUERY_STYLE : QUERY_STYLE, `text: ${query}`));
       return nodes;
     }
 
     // Replaces every label with the rows of one complete draw. Each box is read now, so a label sits where its target is at this draw, and a pick checks against that.
     // `query` and `active` are the typed text and the active match of text mode, and `key_line` whether the key line shows.
-    function apply_draw(rows, typed_length, { query, active, key_line }) {
+    function apply_draw(rows, typed_length, { query, active, key_line, rapid }) {
       const doc = session.win.document;
       const page = Boolean(session.page);
-      const by_place = { window: status_nodes(doc, page, { query, key_line }), panel: [] };
+      const by_place = { window: status_nodes(doc, page, { query, key_line, rapid }), panel: [] };
       const origin = session.layers.panel?.host.getBoundingClientRect();
       for (const [id, text] of rows) {
         const target = session.targets.get(id);
@@ -1199,19 +1199,19 @@
     // A draw comes in parts, and only a whole draw shows: a part that never comes leaves the labels before it, and the next draw replaces them. A part of an older draw is dropped.
     // `owner` is a session with `targets`, `drawn_gen` and `pending`. Returns the rows of a whole draw once its last part is in, else undefined.
     // Text mode's `query` is short text with no control or format character and `active` an id of the session, and every part of a draw carries the same.
-    function whole_draw(owner, { gen, part, parts, typed, labels, query, active, key_line }) {
+    function whole_draw(owner, { gen, part, parts, typed, labels, query, active, key_line, rapid }) {
       if (!Number.isInteger(gen) || gen <= owner.drawn_gen || !Number.isInteger(parts) || parts < 1 || parts > MAX_PARTS || !Number.isInteger(part) || part < 0 || part >= parts) return undefined;
       if (typeof typed !== "string" || [...typed].length > MAX_LABEL_CHARS) return undefined;
       if (query !== undefined && (typeof query !== "string" || [...query].length > MAX_TEXT_CHARS || /[\p{Cc}\p{Cf}]/u.test(query))) return undefined;
-      if ((active !== undefined && !owner.targets.has(active)) || (key_line !== undefined && key_line !== 1)) return undefined;
+      if ((active !== undefined && !owner.targets.has(active)) || (key_line !== undefined && key_line !== 1) || (rapid !== undefined && rapid !== 0 && rapid !== 1)) return undefined;
       const rows = label_rows(labels, owner.targets);
       if (!rows) return undefined;
       if (owner.pending?.gen !== gen) {
         if (owner.pending && owner.pending.gen > gen) return undefined;
-        owner.pending = { gen, parts, typed, query, active, key_line, got: new Map() };
+        owner.pending = { gen, parts, typed, query, active, key_line, rapid, got: new Map() };
       }
       const pending = owner.pending;
-      if (pending.parts !== parts || pending.typed !== typed || pending.query !== query || pending.active !== active || pending.key_line !== key_line) return undefined;
+      if (pending.parts !== parts || pending.typed !== typed || pending.query !== query || pending.active !== active || pending.key_line !== key_line || pending.rapid !== rapid) return undefined;
       pending.got.set(part, rows);
       if (pending.got.size < parts) return undefined;
       owner.pending = undefined;
@@ -1516,11 +1516,13 @@
 
     // A pick of a control that grants something waits for the user's Enter. Any other runs at once, after Firefox's own delay on a doorhanger button.
     // On a page of Firefox's own and on a doorhanger the pick must also name the label the user's keys spelled, and a link action opens or copies the link's web address here.
-    function pick({ session: tag, id }) {
+    function pick({ session: tag, id, rapid: stays }) {
       const { target, error } = drawn_target(session, tag, id);
       if (error) return { ok: false, error };
       const { element, drawn } = target;
       const { win, look, keyed, page } = session;
+      // The extension holds the Space toggle, so it says at each pick whether the session stays. An extension without `rt` sends none, and the session keeps what its start chose.
+      if (page && (stays === 0 || stays === 1) && RAPID_ACTIONS.includes(page.action)) page.rapid = stays === 1;
       const named_by_keys = !session.spelled_keys || spelled(session, id);
       // A rapid session stays open after a pick, with what the user typed forgotten until the extension draws every label again.
       const rapid = page?.rapid === true;
@@ -1534,7 +1536,8 @@
         if (!rapid) remote?.clear();
         return { ok: false, error: "The keys typed do not name this hint" };
       }
-      const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid ? owner : undefined, tag, address, win) : undefined;
+      // A copy after Space turned rapid off still joins the list the earlier picks made, as in content hint mode.
+      const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid || owner.picked ? owner : undefined, tag, address, win) : undefined;
       if (!element) return content_pick(win, target, look, page, remote, keep);
       if (win.closed || !element.isConnected) return { ok: false, error: "The hint's target is gone" };
       if (bar_waits(element)) return { ok: false, error: "The prompt is not ready yet" };
@@ -1836,6 +1839,7 @@
     core.set_hello_flag("hint_links", true);
     core.set_hello_flag("hint_filters", true);
     core.set_hello_flag("hint_states", true);
+    core.set_hello_flag("rapid_toggle", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });
   }
