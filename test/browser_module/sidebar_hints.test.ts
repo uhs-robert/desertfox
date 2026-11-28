@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Node } from "./chrome_dom.ts";
-import { box, chrome_document, chrome_window, started, STATE } from "./chrome_windows.ts";
+import { box, chrome_document, chrome_window, plain, settle, started, STATE } from "./chrome_windows.ts";
 import type { Firefox } from "./chrome_windows.ts";
 
 const HISTORY_URL = "chrome://browser/content/sidebar/sidebar-history.html";
@@ -27,10 +27,10 @@ const type_gb = (run: ReturnType<typeof started>) => typed_at_focus(run, ["g", "
 const with_sidebar = (make: Make, state: Record<string, unknown> = SIDEBAR_STATE) => started(make, { files: [SIDEBAR_FILE], state });
 
 // A row of the revamped panels: the main link and a delete button in the row's closed shadow root, the link filling the row as in Firefox.
-function tab_row(top: number) {
+function tab_row(top: number, href = `https://row${top}.test/`) {
   const row = new Node("sidebar-tab-row", { box: box(0, top, 290, 32) });
   const shadow = new Node("#shadow");
-  const main = new Node("a", { id: "fxview-tab-row-main", box: box(0, top, 250, 32) });
+  const main = Object.assign(new Node("a", { id: "fxview-tab-row-main", box: box(0, top, 250, 32) }), { href });
   const remove = new Node("moz-button", { id: "fxview-tab-row-secondary-button", box: box(250, top, 40, 32) });
   shadow.append(main, remove);
   row.openOrClosedShadowRoot = shadow;
@@ -166,10 +166,10 @@ test("chrome hints alone leave the keys of the panel alone, so the sidebar's gg 
 });
 
 // A browser window with the vertical strip and the sidebar's strip state, focus on the first tab.
-function strip_window(firefox: Firefox) {
+function strip_window(firefox: Firefox, { addresses = ["https://one.test/", "about:config"] } = {}) {
   const window = chrome_window(firefox, "navigator:browser", () => undefined);
   const strip = new Node("box", { id: "tabbrowser-tabs" });
-  const tabs = [0, 1].map((index) => new Node("tab", { box: box(10, 100 + index * 40, 200, 32) }));
+  const tabs = addresses.map((spec, index) => Object.assign(new Node("tab", { box: box(10, 100 + index * 40, 200, 32) }), { linkedBrowser: { currentURI: { spec } } }));
   strip.append(...tabs);
   const vertical = new Node("box", { id: "vertical-tabs" });
   vertical.append(strip);
@@ -291,4 +291,195 @@ test("the horizontal strip keeps its keys", () => {
     return window;
   });
   assert.ok(!type_gb(run).some((event) => event.prevented));
+});
+
+// ---- Page hint keys: the page tree's hint keys typed in the sidebar start the page session, and the extension names its action.
+
+const HINT_TREE = { children: {}, hint_keys: ["f", "F", "; b", "; y", "; w", "; h", "j"] };
+const PAGE_STATE = { ...SIDEBAR_STATE, page_hints: true, tree: HINT_TREE };
+type Opened = { address: string; options: { inBackground: boolean; triggeringPrincipal: unknown } };
+
+// A run whose window opens tabs, windows and copies into lists, as Firefox's own calls would.
+function page_run(make: Make = history, state: Record<string, unknown> = PAGE_STATE) {
+  const run = with_sidebar(make, state);
+  const win = run.chrome.win as unknown as { gBrowser: Record<string, unknown>; private_window?: boolean };
+  const opened: Opened[] = [];
+  const windows: unknown[][] = [];
+  const copied: string[] = [];
+  const selected = { userContextId: 0 };
+  Object.assign(win.gBrowser, { selectedTab: selected, addTab: (address: string, options: Opened["options"]) => (opened.push({ address, options }), { opened: address }) });
+  Object.assign(win, { openLinkIn: (...args: unknown[]) => void windows.push(args) });
+  run.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string) => copied.push(text) }) };
+  Object.assign(run.firefox.Components.interfaces, { nsIClipboardHelper: {} });
+  Object.assign(run.firefox.Services.scriptSecurityManager as object, { createNullPrincipal: (attrs: unknown) => ({ null_principal: attrs }) });
+  const wants = () => run.pushes("page_hints.want");
+  const collect = async (session: number, action: string, more: Record<string, unknown> = {}, start = wants().at(-1)?.start as number) => {
+    const id = run.send("page_hints.collect", { session, start, action, colors: "", ...more });
+    await settle();
+    return run.reply(id);
+  };
+  const rows = (session: number) => run.pushes("chrome_hints.targets").filter((args) => args.session === session).flatMap((args) => JSON.parse(args.targets as string) as number[][]);
+  // Labels the targets a, b, c in order and types the label of the one at `index`, once the labels have shown a while.
+  const pick_at = async (session: number, index: number, { typed = true, before_pick = () => undefined as void } = {}) => {
+    const labelled = rows(session).map(([id], at) => [id!, String.fromCharCode(97 + at)] as [number, string]);
+    await run.draw(session, labelled);
+    run.chrome.clock.now += 301;
+    if (typed) typed_at_focus(run, [labelled[index]![1]]);
+    before_pick();
+    return run.pick(session, labelled[index]![0]!);
+  };
+  const take_picked = (session: number) => {
+    const picked = (run.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown }).take_picked_links(session, selected);
+    return picked === undefined ? undefined : plain(picked);
+  };
+  return { ...run, win, opened, windows, copied, selected, wants, collect, rows, pick_at, take_picked };
+}
+
+test("F in the history list asks the extension for the key's action, holds the keys, and the new tab collect labels only the rows with a web address", async () => {
+  const run = page_run((firefox) => {
+    const window = sidebar_window(firefox);
+    Object.assign(window.rows[1]!.main, { href: "about:preferences" });
+    return window;
+  });
+  const [key] = typed_at_focus(run, ["F"]);
+  assert.ok(key!.prevented);
+  assert.deepEqual(run.wants().map(({ keys, count }) => ({ keys, count })), [{ keys: "F", count: 0 }]);
+  assert.deepEqual(run.tokens(), [], "the page key went out as a gB start");
+  assert.equal(run.held(), "chrome_hints");
+  assert.equal((await run.collect(5, "tab"))?.ok, true);
+  assert.deepEqual(run.rows(5).map((row) => row[2]), [130, 210], "the header, the about: row or a row below the view got a label");
+  assert.equal((await run.pick_at(5, 1))?.ok, true);
+  assert.deepEqual(plain(run.opened.map(({ address, options }) => [address, options.inBackground, options.triggeringPrincipal])), [["https://row110.test/", false, { null_principal: { userContextId: 0 } }]]);
+  assert.deepEqual(run.win.gBrowser.selectedTab, { opened: "https://row110.test/" });
+  const sidebar = run.chrome as unknown as ReturnType<typeof history>;
+  assert.deepEqual(sidebar.rows.map(({ main }) => main.clicks), [0, 0, 0], "a new tab pick also clicked the row");
+  assert.equal(JSON.stringify(run.from_module()).includes("row110"), false, "the address crossed to the extension");
+  assert.deepEqual(run.pushes("chrome_hints.texts"), []);
+});
+
+test("a background tab leaves the selected tab, a window pick opens a new window with the window's privacy, and both need the typed label", async () => {
+  const background = page_run();
+  typed_at_focus(background, [";", "b"]);
+  assert.equal(background.wants().at(-1)?.keys, "; b");
+  assert.equal((await background.collect(5, "background"))?.ok, true);
+  assert.equal((await background.pick_at(5, 0, { typed: false }))?.error, "The keys typed do not name this hint");
+  assert.deepEqual(background.opened, []);
+  typed_at_focus(background, [";", "b"]);
+  assert.equal((await background.collect(6, "background"))?.ok, true);
+  assert.equal((await background.pick_at(6, 2))?.ok, true);
+  assert.deepEqual((plain(background.opened) as Opened[]).map(({ address, options }) => [address, options.inBackground]), [["https://row110.test/", true]]);
+  assert.equal(background.win.gBrowser.selectedTab, background.selected);
+
+  const window = page_run();
+  typed_at_focus(window, [";", "w"]);
+  assert.equal((await window.collect(5, "window"))?.ok, true);
+  // Set only at the pick: a private window without the extension's private grant takes no key at all.
+  assert.equal((await window.pick_at(5, 0, { before_pick: () => void (window.win.private_window = true) }))?.ok, true);
+  assert.deepEqual(plain(window.windows), [["https://row30.test/", "window", { triggeringPrincipal: { null_principal: { userContextId: 0 } }, userContextId: 0, private: true }]]);
+  assert.deepEqual(window.opened, []);
+});
+
+test("a yank leaves the row's address alone with an empty text for page_links.read, and an older extension's yank is copied here", async () => {
+  const run = page_run();
+  typed_at_focus(run, [";", "y"]);
+  assert.equal((await run.collect(5, "yank", { filter: "links" }))?.ok, true);
+  assert.equal(run.take_picked(5), undefined, "the collect left a pick behind");
+  assert.equal((await run.pick_at(5, 1))?.ok, true);
+  assert.deepEqual(run.copied, [], "a copy with a filter went through the clipboard helper");
+  assert.deepEqual(run.take_picked(5), [["https://row70.test/", ""]]);
+  assert.equal(run.take_picked(5), undefined, "the pick stayed after a read");
+  assert.deepEqual(run.pushes("chrome_hints.texts"), [], "a row's text went to the extension");
+
+  const older = page_run();
+  typed_at_focus(older, [";", "y"]);
+  assert.equal((await older.collect(5, "yank"))?.ok, true);
+  assert.equal((await older.pick_at(5, 0))?.ok, true);
+  assert.deepEqual(older.copied, ["https://row30.test/"]);
+});
+
+test("a row whose link left the web between the collect and the pick opens nothing", async () => {
+  const run = page_run();
+  typed_at_focus(run, ["F"]);
+  await run.collect(5, "tab");
+  const sidebar = run.chrome as unknown as ReturnType<typeof history>;
+  Object.assign(sidebar.rows[0]!.main, { href: "javascript:alert(1)" });
+  assert.equal((await run.pick_at(5, 0))?.error, "The link has no web address");
+  assert.deepEqual(run.opened, []);
+});
+
+test("follow labels every row and the header as gB does, and a pick clicks the row's link", async () => {
+  const run = page_run();
+  typed_at_focus(run, ["f"]);
+  assert.equal((await run.collect(5, "follow", { filter: "links" }))?.ok, true);
+  assert.equal(run.rows(5).length, 1 + ROW_COUNT);
+  assert.equal((await run.pick_at(5, 2))?.ok, true);
+  const sidebar = run.chrome as unknown as ReturnType<typeof history>;
+  assert.deepEqual(sidebar.rows.map(({ main }) => main.clicks), [0, 1, 0]);
+  assert.deepEqual(run.opened, []);
+});
+
+test("a hover, a focus, a text copy, a picture copy, a download, an image or a field hint is refused in the sidebar and gives the keys back", async () => {
+  for (const [action, filter] of [["hover", "links"], ["focus", "inputs"], ["copy_text", "every"], ["download", "links"], ["double_click", "every"], ["tab", "images"], ["follow", "inputs"], ["copy_image", "images"]]) {
+    const run = page_run();
+    typed_at_focus(run, [";", "h"]);
+    assert.deepEqual(await run.collect(5, action!, { filter }), { v: 1, reply_to: "r0", ok: false, error: "This hint does not run in the sidebar" }, `${action} ${filter}`);
+    assert.deepEqual(run.rows(5), []);
+    assert.equal(run.held(), undefined, `${action} kept the window's keys`);
+  }
+});
+
+test("a page key starts nothing with page hints off, from the search box, untrusted, off the tree's list or in a panel off the list", () => {
+  const off = page_run(history, { ...PAGE_STATE, page_hints: false });
+  assert.ok(!typed_at_focus(off, ["F"])[0]!.prevented);
+  assert.deepEqual(off.wants(), []);
+  const no_list = page_run(history, { ...PAGE_STATE, tree: { children: {}, hint_keys: "F" } });
+  assert.ok(!typed_at_focus(no_list, ["F"])[0]!.prevented);
+  const search = page_run((firefox) => {
+    const window = sidebar_window(firefox);
+    window.focus(window.search);
+    return window;
+  });
+  assert.ok(!typed_at_focus(search, ["F"])[0]!.prevented);
+  assert.deepEqual(search.wants(), []);
+  const addon = page_run((firefox) => sidebar_window(firefox, { url: "chrome://browser/content/webext-panels.xhtml" }));
+  assert.ok(!typed_at_focus(addon, ["F"])[0]!.prevented);
+  assert.deepEqual(addon.wants(), []);
+  const run = page_run();
+  const lent = (run.firefox.Services.desertfox_browser_module as { page_hints(): { start_sidebar_page(args: unknown): boolean } }).page_hints();
+  const ask = (patch: Record<string, unknown> = {}) => lent.start_sidebar_page({ window: run.chrome.win, event: { isTrusted: true }, keys: "F", count: 0, ...patch });
+  assert.equal(ask({ event: { isTrusted: false } }), false);
+  assert.equal(ask({ keys: "; x" }), false, "a key path off the tree's list");
+  assert.equal(ask({ count: "1" }), false);
+  assert.deepEqual(run.wants(), []);
+  assert.equal(ask(), true);
+});
+
+test("a sidebar row on the same key as a hint key wins, and a sidebar start's token opens no chrome session", async () => {
+  const run = page_run();
+  assert.ok(typed_at_focus(run, ["j"])[0]!.prevented);
+  run.chrome.fire_timers();
+  assert.deepEqual(run.typed, ["ArrowDown"]);
+  assert.deepEqual(run.wants(), []);
+  // The typed arrow's own turn ends on a timer too.
+  run.chrome.fire_timers();
+  typed_at_focus(run, ["F"]);
+  assert.equal((await run.collect_here(5, run.wants()[0]!.start as number))?.error, "The hint key is stale");
+});
+
+test("a collect after the focus left the panel opens nothing", async () => {
+  const run = page_run();
+  typed_at_focus(run, ["F"]);
+  run.chrome.focus(new Node("browser"));
+  assert.equal((await run.collect(5, "tab"))?.error, "The sidebar changed");
+  assert.equal(run.held(), undefined);
+});
+
+test("in the vertical strip a new tab pick labels only the tabs with a web address and opens the tab's page", async () => {
+  const run = page_run((firefox) => strip_window(firefox, { addresses: ["https://one.test/", "about:config", "https://two.test/"] }));
+  typed_at_focus(run, ["F"]);
+  assert.equal(run.wants().length, 1);
+  assert.equal((await run.collect(5, "tab"))?.ok, true);
+  assert.deepEqual(run.rows(5).map((row) => row[2]), [100, 180]);
+  assert.equal((await run.pick_at(5, 1))?.ok, true);
+  assert.deepEqual(run.opened.map(({ address }) => address), ["https://two.test/"]);
 });

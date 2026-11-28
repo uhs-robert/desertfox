@@ -94,6 +94,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
   const tab_of_browser = new Map<unknown, unknown>();
   const observers = new Map<string, Set<(subject: unknown, topic: string) => void>>();
   const devtools_windows: unknown[] = [];
+  const browser_windows: unknown[] = [];
   let next_tab_id = 1;
   let next_browser_id = 100;
   // Timer.sys.mjs: a timer runs only when a test calls `run_timers`.
@@ -150,7 +151,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
         observers.get(topic)?.delete(observer);
       },
     },
-    wm: { getMostRecentWindow: () => firefox.most_recent_window, getEnumerator: (type: string | null) => (type === null || type === "devtools:toolbox" ? [...devtools_windows] : []) },
+    wm: { getMostRecentWindow: () => firefox.most_recent_window, getEnumerator: (type: string | null) => (type === null || type === "devtools:toolbox" ? [...devtools_windows] : type === "navigator:browser" ? [...browser_windows] : []) },
     prefs: {
       getBoolPref(name: string, fallback: boolean) {
         if (!prefs.has(name)) return fallback;
@@ -234,6 +235,13 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     // The parent process clock a doorhanger's `timeShown` is on. A test moves it with `firefox.chrome_now`.
     now: () => firefox.chrome_now,
     generateQI: (names: string[]) => () => names,
+    // The base64url decode of Firefox's ChromeUtils, to an ArrayBuffer.
+    base64URLDecode: (text: string) => {
+      // Like Firefox's, it refuses a character outside the base64url alphabet and a length no encoding gives.
+      if (!/^[A-Za-z0-9_-]*={0,2}$/.test(text) || text.replace(/=+$/, "").length % 4 === 1) throw new Error("invalid base64url");
+      const bytes = Buffer.from(text, "base64url");
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    },
     importESModule(url: string) {
       if (firefox.fail_import) throw new Error(`no module ${url}`);
       return {
@@ -495,6 +503,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       });
       return { browser, dispatched, toolbox_element: element(toolbox_doc, "div"), panel_element: element(panel_doc, "div") };
     };
+    if (!devtools_window) browser_windows.push(win);
     return { win, load, add_tab, select, press, close, fire, fire_tab_select, run_timers, timer_count: () => timers.size, open, open_while_loading, finish_loading, devtools_document, devtools_tab_document, tab_moves, address_bar, listener_count: (type: string) => listeners.get(type)?.size ?? 0 };
   };
 

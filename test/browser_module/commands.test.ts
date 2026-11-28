@@ -1589,7 +1589,7 @@ test("in a Space hold the late answer to a focus_keys leaf asks for no focus ret
   answer(0);
   assert.equal(world.window.timer_count(), timers, "the answer to e x, a focus key, set up a focus return");
   answer(1);
-  assert.equal(world.window.timer_count(), timers + 1, "the answer to E y sets up a focus return");
+  assert.equal(world.window.timer_count(), timers + 1, "the answer to e y sets up a focus return");
 });
 
 test("a line key's hold ends when the tab loads another document, so the new page's field keys are its own", () => {

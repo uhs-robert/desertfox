@@ -580,9 +580,9 @@ test("a copy session reads the picks from the tab it started on, and a rapid ses
   }
 });
 
-test("a worked text copy of the module shows a fixed notice for its action, a failed one shows the module's error, and no copy is read from the module", async () => {
-  const copy_action = (action: string): ChromeHintDeps["page_action"] => async () => ({ ok: true, action: action as never, filter: "every" });
-  for (const [action, notice] of [["copy_text", "Copied text"], ["copy_html", "Copied HTML"], ["copy_selector", "Copied selector"]] as const) {
+test("a worked text copy of the module shows a fixed notice for its action (the picture copy too), a failed one shows the module's error, and no copy is read from the module", async () => {
+  const copy_action = (action: string): ChromeHintDeps["page_action"] => async () => ({ ok: true, action: action as never, filter: action === "copy_image" ? "images" : "every" });
+  for (const [action, notice] of [["copy_text", "Copied text"], ["copy_html", "Copied HTML"], ["copy_selector", "Copied selector"], ["copy_image", "Copied image"]] as const) {
     const worked = make({ page_action: copy_action(action) });
     await worked.hints.handlers["page_hints.want"]({ start: 200, keys: "; y t", count: 0 });
     const number = worked.session()!.session;

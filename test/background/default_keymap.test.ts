@@ -502,7 +502,7 @@ test("which-key reads Focus left and Focus right for eh and el, with the order i
   assert.match(rows.find((row) => row.keys === "h")!.description, /^Focus the other pane, then DevTools, then the sidebar there\./);
 });
 
-test("which-key reads Move left, Move right and Dock DevTools at the bottom for EH, eL and eJ, and EK stays free", () => {
+test("which-key reads Move left, Move right and Dock DevTools at the bottom for eH, eL and eJ, and eK stays free", () => {
   const { compiled } = compile(DEFAULT_KEYMAP);
   const rows = panel_after_prefix(compiled.modes.normal, ["e"], (id) => registry.get(id) as never).rows;
   assert.equal(rows.find((row) => row.keys === "H")?.command, "Move left");

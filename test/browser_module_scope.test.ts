@@ -420,17 +420,18 @@ test("a module with the hx feature also maps hover, double click and download, a
   }
 });
 
-test("a module with the ht feature maps the three text copies to the every filter, and a module without it, a rapid copy or another filter is refused", () => {
-  const keymap = compiled({ normal: { gT: { id: "hint.run", args: { action: "copy_text", filter: "all", rapid: true } }, gB: { id: "hint.run", args: { action: "copy_html", filter: "links" } }, gX: { id: "hint.run", args: { action: "copy_image", filter: "images" } } } });
+test("a module with the ht feature maps the three text copies to the every filter and the picture copy to the images filter, and a module without it, a rapid copy or another filter is refused", () => {
+  const keymap = compiled({ normal: { gT: { id: "hint.run", args: { action: "copy_text", filter: "all", rapid: true } }, gB: { id: "hint.run", args: { action: "copy_html", filter: "links" } }, gX: { id: "hint.run", args: { action: "copy_image", filter: "links" } }, gR: { id: "hint.run", args: { action: "copy_image", filter: "images", rapid: true } } } });
   const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true);
   assert.deepEqual(action("; y t"), { ok: true, action: "copy_text", filter: "every" }, "the web's all filter maps to every");
   assert.deepEqual(action("; y h"), { ok: true, action: "copy_html", filter: "every" });
   assert.deepEqual(action("; y c"), { ok: true, action: "copy_selector", filter: "every" });
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  // Repeat and another filter refuse, and the picture copy waits for its own change.
-  for (const keys of ["g T", "g B", "g X", "; y i"]) assert.deepEqual(action(keys), refused, keys);
+  assert.deepEqual(action("; y i"), { ok: true, action: "copy_image", filter: "images" });
+  // Repeat and another filter refuse.
+  for (const keys of ["g T", "g B", "g X", "g R"]) assert.deepEqual(action(keys), refused, keys);
   // An older module has no ht, whichever other features it has.
-  for (const keys of ["; y t", "; y h", "; y c"]) {
+  for (const keys of ["; y t", "; y h", "; y c", "; y i"]) {
     for (const [extended, filters, states] of [[false, false, false], [true, false, false], [true, true, false], [true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, false), refused, `${keys} ${extended} ${filters} ${states}`);
   }
   // The link copies and the hx keys keep their own mapping.

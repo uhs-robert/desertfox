@@ -173,7 +173,7 @@ export async function run_cases(context) {
       await press_keys(...keys);
       await poll_until(`${keys.join("")} to dock DevTools ${want}`, async () => (await host()) === want, { timeout_ms: 5000 }).catch(async (error) => {
         const sent = ((await session_value("desertfox_browser_module_from_module")) ?? []).slice(-4).map(({ kind, args, ok, error: reason }) => ({ kind, args, ok, reason }));
-        const tree_keys = Object.keys((await session_value(STATE_KEY))?.tree?.children?.E?.children ?? {});
+        const tree_keys = Object.keys((await session_value(STATE_KEY))?.tree?.children?.e?.children ?? {});
         const where = await chrome(`(async () => { const w = ${W}; const core = Services.desertfox_browser_module; const el = core.focused_element(w); return { el: el ? el.localName + "#" + el.id + " " + el.ownerDocument.documentURI : null, place: core.toolbox_place(w, el) ?? null, held: core.keys_held_by(w) ?? null }; })()`);
         throw new Error(`${error.message} where ${JSON.stringify(where)} (module said ${JSON.stringify(sent)}, e group ${tree_keys.join("")}, host ${await host()})`);
       });
@@ -192,7 +192,7 @@ export async function run_cases(context) {
     await press_keys("e");
     await press_keys("x");
     await sleep(NO_EFFECT_MS);
-    expect((await host()) === "bottom", "E then x moved the toolbox");
+    expect((await host()) === "bottom", "e then x moved the toolbox");
     await clear_notices();
     await focus_in_devtools();
     const before = JSON.stringify(await markup_state());
@@ -748,8 +748,8 @@ export async function run_cases(context) {
     await poll_until("the toolbox back at the bottom", async () => (await host()) === "bottom", { timeout_ms: 5000 });
   });
 
-  // Firefox has no bare e shortcut in the Inspector markup view, so a lone e then Escape leaves the markup tree and the toolbox as they were.
-  await run_case("docked Inspector: a lone e then Escape changes nothing in the markup view", async () => {
+  // The e hold opens (its panel shows) and Escape ends it with nothing changed in the markup tree or the toolbox.
+  await run_case("docked Inspector: e opens the hold and Escape ends it, leaving the markup view and the toolbox as they were", async () => {
     await home("bm_dt_lone_e");
     await open_tab(TREE_PAGE);
     await show_tool("inspector");
