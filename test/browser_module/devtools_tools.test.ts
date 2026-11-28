@@ -539,3 +539,54 @@ test("after a DevTools one-shot leaf the focus goes back to the DevTools element
     assert.equal(focuses, switched ? 0 : 1, switched ? "a hidden toolbox took the focus" : "the focus did not come back");
   }
 });
+
+// The walk reads a repeated E as the group key again, so a held E refuses nothing.
+test("the auto-repeat of a held E in DevTools ends nothing and sends nothing", async () => {
+  const world = walk_world();
+  await settle();
+  world.key("E", E_SIDE);
+  for (let repeat = 0; repeat < 3; repeat++) assert.equal(world.key("E", { ...E_SIDE, repeat: true }).prevented, true);
+  world.key("H", E_SIDE);
+  assert.deepEqual(world.runs(), [{ keys: "E H", count: 0 }]);
+});
+
+test("a key the tree lacks typed in a DevTools field goes nowhere, though the one-shot was armed outside a field", async () => {
+  const world = walk_world();
+  await settle();
+  world.key("o", CHORD);
+  assert.equal(world.key("q", {}, world.dom.element("input")).prevented, true);
+  assert.deepEqual(world.runs(), [], "the typed character reached the extension");
+});
+
+const answer_runs_of = (world: ReturnType<typeof walk_world>) => {
+  const sent = ((world.firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string }[]).filter((message) => message.kind === "run");
+  world.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, sent.map((message) => ({ v: 1, reply_to: message.id, ok: true })));
+};
+
+test("after <A-o> : in DevTools the answer to the line key ends the hold, so the window's keys are free again", async () => {
+  const world = walk_world();
+  await settle();
+  world.key("o", CHORD);
+  world.key(":", { shiftKey: true });
+  assert.equal(world.core.keys_held_by(world.global), "devtools_once", "the hold waits for the line");
+  answer_runs_of(world);
+  await settle();
+  assert.equal(world.core.keys_held_by(world.global), undefined);
+});
+
+test("after <A-o> : in DevTools the extension's take of the held text ends the hold and gives the page the focus", async () => {
+  const world = walk_world();
+  await settle();
+  let page_focuses = 0;
+  Object.assign(world.first.browser as object, { focus: () => void page_focuses++ });
+  Object.assign(world.window.win.document, { activeElement: world.tree });
+  Object.assign(world.dom.doc, { nodePrincipal: { isSystemPrincipal: true } });
+  (world.firefox.Services.focus as { activeWindow: unknown }).activeWindow = world.global;
+  world.key("o", CHORD);
+  world.key(":", { shiftKey: true });
+  world.key("a");
+  world.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: "take1", kind: "held_keys.take", args: {}, sent_at: Date.now() }]);
+  await settle();
+  assert.equal(world.core.keys_held_by(world.global), undefined);
+  assert.equal(page_focuses, 1, "the focus stayed in DevTools");
+});

@@ -321,7 +321,7 @@
       else if (step.kind !== "held") {
         end();
         // A key the tree lacks goes out as a `run`, so the extension says why it does not run here. Not from a field: the key is a character the user typed there, and it must reach neither the extension nor a refusal message.
-        if (step.kind === "none" && !current.in_field) {
+        if (step.kind === "none" && !current.in_field && !in_editable(event.originalTarget ?? event.target)) {
           const refused = core.send("run", { keys: step.keys, count: 0 });
           if (!refused.ok) core.log_once(`a key was not sent to DesertFox: ${refused.problem}`);
         }
