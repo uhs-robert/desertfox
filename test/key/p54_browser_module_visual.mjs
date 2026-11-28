@@ -71,7 +71,19 @@ export async function run_cases(context) {
   await setup("turn the module on and the bar", async () => {
     await steps.turn_on_module();
     await run_line(":set browser_bar true");
-    on_teardown(() => run_line(":unset browser_bar"));
+    // The private window of the last case closes asynchronously and the main window may not hold the focus yet, and the command line needs both the window and its page focused.
+    on_teardown(async () => {
+      await poll_until("the private window gone and the main window and its page focused", () =>
+        chrome(`(async () => {
+          const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+          if ([...Services.wm.getEnumerator("navigator:browser")].some((w) => PrivateBrowsingUtils.isWindowPrivate(w))) return false;
+          const w = ${W};
+          w.focus();
+          w.gBrowser.selectedBrowser.focus();
+          return Services.focus.activeWindow === w && Services.focus.focusedElement === w.gBrowser.selectedBrowser;
+        })()`), { timeout_ms: 8000 });
+      await run_line(":unset browser_bar");
+    });
   });
 
   await run_case("v on about:preferences shows CARET with caret browsing on, and Escape gives the pref back", async () => {
