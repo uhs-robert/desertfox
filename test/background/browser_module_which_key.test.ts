@@ -6,6 +6,7 @@ import { create_browser_module, tree_with_hint_keys, which_key_table_of_keymap }
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -157,7 +158,7 @@ function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms
   const data = new Map<string, unknown>();
   const timers: (() => void)[] = [];
   if (hello) data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
-  const config = { keymap: { ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms } as CompiledKeymap, on, disabled, now: 0 };
+  const config = { keymap: { ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms } as CompiledKeymap, on, disabled, now: 0, recording: false };
   const module = create_browser_module({
     session: {
       get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
@@ -168,6 +169,7 @@ function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms
     read_disabled: async () => config.disabled,
     read_keymap: async () => config.keymap,
     read_tab_records: async () => ({}),
+    read_recording: async () => config.recording,
     check_args: real_check,
     locked_commands: LOCKED,
     ...(with_lookup && { find_command }),
@@ -331,4 +333,19 @@ test("the module's own hello decides whether the hover, double click and downloa
     assert.ok((await keys_in("hb hf hx", path)).includes(key), `${path} ${key} missing with hx`);
     assert.ok(!(await keys_in("hb hf", path)).includes(key), `${path} ${key} listed without hx`);
   }
+});
+
+test("a recording starting or ending rewrites the tree with the stop key in place of the record key", async () => {
+  const { module, config, state } = setup();
+  await module.sync();
+  assert.deepEqual(state()?.tree?.children["q"], { children: { "": "forward" } });
+  config.recording = true;
+  module.storage_changed({ [MACRO_RECORDING_STORAGE_KEY]: { newValue: { register: "a", steps: [] } } }, "session");
+  for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
+  assert.equal(state()?.tree?.children["q"], "forward");
+  assert.equal(state()?.which_key?.root?.rows.find((row) => row.keys === "q")?.command, "Stop recording");
+  config.recording = false;
+  module.storage_changed({ [MACRO_RECORDING_PRIVATE_STORAGE_KEY]: {} }, "session");
+  for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
+  assert.deepEqual(state()?.tree?.children["q"], { children: { "": "forward" } });
 });

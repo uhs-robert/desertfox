@@ -12,8 +12,8 @@ import { create_matcher } from "./keys/matcher.ts";
 import { COMPILED_KEYMAP_VERSION, current_keymap } from "./prefix_tree.ts";
 import type { CompiledKeymap, LeafStep, TreeBranch, TreeLeaf, TreeNode } from "./prefix_tree.ts";
 
-// Background commands that still make no sense with no DesertFox page: a mode needs a page to hold it, and `frame.exit` a frame to leave. `macro.record` stays out because a page swaps its key for `macro.stop` while a macro records, and the stored tree has no such swap.
-const DENIED_IDS: readonly string[] = ["media.act", "frame.exit", "macro.record"];
+// Background commands that still make no sense with no DesertFox page: a mode needs a page to hold it, and `frame.exit` a frame to leave.
+const DENIED_IDS: readonly string[] = ["media.act", "frame.exit"];
 // `sidebar.` commands run only in the module, in the sidebar, and refuse in the extension.
 const DENIED_GROUPS: readonly string[] = ["mode.", "sidebar."];
 

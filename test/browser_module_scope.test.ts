@@ -39,7 +39,7 @@ test("the locked-page set: background commands that need no page, minus the deny
   assert.deepEqual([...allowed].sort(), [
     "bookmark.add", "bookmark.edit_url", "bookmark.move", "bookmark.open", "bookmark.open_folder", "bookmark.remove", "bookmark.rename",
     "browser.close_all", "browser.focus_page", "browser.open_firefox_page", "command.repeat", "config.reload", "copy.page", "copy.page_links", "copy.tabs", "debug.perf", "debug.restart", "engine.show",
-    "find.page", "find.page_next", "find.page_prev", "find.page_text", "help.issue", "help.key", "help.open", "hint.browser", "history.open", "macro.play", "macro.stop", "mark.clear", "mark.delete", "mark.list",
+    "find.page", "find.page_next", "find.page_prev", "find.page_text", "help.issue", "help.key", "help.open", "hint.browser", "history.open", "macro.play", "macro.record", "macro.stop", "mark.clear", "mark.delete", "mark.list",
     "native.install", "native.update", "open.anything", "open.clipboard", "open.search", "open.url",
     "page.back", "page.forward", "page.home", "page.print", "page.reader", "page.reload", "page.save_pdf",
     "pane.close_both", "pane.equalize", "pane.focus", "pane.focus_side", "pane.move", "pane.resize", "pane.split", "pane.unsplit", "permissions.grant",
@@ -49,7 +49,7 @@ test("the locked-page set: background commands that need no page, minus the deny
     "tabgroup.add", "tabgroup.close", "tabgroup.collapse", "tabgroup.color", "tabgroup.expand", "tabgroup.name", "tabgroup.next", "tabgroup.prev", "tabgroup.remove", "tabgroup.toggle",
     "url.increment", "url.parent", "url.root", "window.close", "window.new", "window.undo_close", "zoom.by", "zoom.set",
   ]);
-  for (const id of ["media.act", "frame.exit", "macro.record", "mode.insert", "hint.run", "scroll.lines", "page.stop", "sidebar.down", "sidebar.leave"]) assert.equal(allowed.has(id), false, id);
+  for (const id of ["media.act", "frame.exit", "mode.insert", "hint.run", "scroll.lines", "page.stop", "sidebar.down", "sidebar.leave"]) assert.equal(allowed.has(id), false, id);
   assert.equal(runs_on_locked_pages({ id: "x.y", runs_in: "background", needs: ["content"] }), false);
 });
 
@@ -61,8 +61,8 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-d>"]), { native: "scroll.pages", args: { fraction: 0.5, count: 1 }, count_rule: { param: "count" } });
   // A capture key keeps its any-key child.
   assert.equal(node_at(DEFAULT_TREE, ["@", ""]), "forward");
-  // A page swaps the record key for macro.stop while a macro records, which the stored tree cannot follow, so `q` stays with the page.
-  assert.equal(node_at(DEFAULT_TREE, ["q"]), undefined);
+  // The record key takes a register name, as `@` does. While a macro records it stops it instead (see macro_stop_key.test.ts).
+  assert.equal(node_at(DEFAULT_TREE, ["q", ""]), "forward");
   // The mode keys run in the module: insert, ignore in every spelling, and pass-next. A mode that needs the page code stays out.
   assert.deepEqual(node_at(DEFAULT_TREE, ["i"]), { native: "mode.insert", args: {} });
   for (const keys of [["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "mode.set", args: { mode: "ignore" } }, keys.join(""));

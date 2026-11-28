@@ -7,7 +7,7 @@ import type { CompiledKeymap, TreeBranch, TreeNode } from "../shared/prefix_tree
 import type { CommandMeta, Mode } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
-import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
+import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import type { AddressTree, BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
@@ -79,6 +79,7 @@ import {
 } from "../shared/browser_module_protocol.ts";
 import { DEFAULT_SETTINGS, DEFAULT_TOAST_ERROR_MS, DEFAULT_TOAST_MS } from "../shared/default_settings.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
+import { keymap_while_recording } from "../shared/macro_stop_key.ts";
 import { address_trees_of_keymap, MODE_COMMAND_ID, native_allowed_by, native_leaf, page_hint_action_of, plain_leaf, range_run_of, scope_tree_of } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
@@ -357,6 +358,8 @@ export type BrowserModuleDeps = {
   // The global `blur_on_load`. Locked pages match no site rule, so the global value is the one in force there.
   read_blur_on_load?: () => Promise<boolean>;
   read_keymap: () => Promise<CompiledKeymap | undefined>;
+  // Whether a macro records in any window. The tree then holds the stop key in place of the record key. A tab of the other privacy gets the swap too, and the run check judges it by the tab's own recording.
+  read_recording?: () => Promise<boolean>;
   read_tab_records: () => Promise<Record<string, TabModeRecord>>;
   check_args: CheckCommandArgs;
   // The commands a locked page runs (`locked_page_command_ids`). With them the state carries the scope tree, so the module takes key sequences and counts too.
@@ -671,7 +674,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     for (const id of visual_modes.keys()) if (!(id in tabs) && Object.keys(tabs).length < MAX_STATE_TABS) tabs[id] = tab_with_bar(id, undefined);
     const bar_theme = bar_theme_of(await deps.read_theme?.());
     const blur_on_load = (await deps.read_blur_on_load?.()) === true;
-    const keymap = disabled ? undefined : await deps.read_keymap();
+    const keymap = disabled ? undefined : keymap_while_recording(await deps.read_keymap(), (await deps.read_recording?.()) === true);
     // A tree over its cap is left out, and the module falls back to the single keys, which stay.
     // The root list keys stay with the page until the module says it shows the list and the table carries the list.
     const locked_keys = (check_args: CheckCommandArgs) => {
@@ -825,6 +828,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
           request_hello_read();
         }
         if (BROWSER_MODULE_FROM_MODULE_STORAGE_KEY in changes) request_messages_read();
+        if (MACRO_RECORDING_STORAGE_KEY in changes || MACRO_RECORDING_PRIVATE_STORAGE_KEY in changes) void sync();
         return;
       }
       if (area !== "local") return;

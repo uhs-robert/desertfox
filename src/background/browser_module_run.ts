@@ -11,11 +11,14 @@ import type { RouteRequest } from "./router.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import { runs_page_code } from "./browser_module_rpc.ts";
 import { keep_chain, warn_and_go } from "../shared/swallow.ts";
+import { keymap_while_recording } from "../shared/macro_stop_key.ts";
 import { ACTION_WAIT_MS } from "./tab_visual.ts";
 
 export type ModuleRunDeps = {
   read_keymap: () => Promise<CompiledKeymap | undefined>;
   locked_commands: ReadonlySet<string>;
+  // Whether a macro records for the privacy of the active tab, so `q` matches the stop key as the page would. Without it no recording counts.
+  recording_in?: (incognito: boolean) => Promise<boolean>;
   run: (request: RouteRequest) => Promise<RunResponse>;
   // With no tab, a refusal shows as a desktop notification.
   show_refusal: (tab_id: undefined, refusal: Refusal) => Promise<unknown>;
@@ -55,7 +58,7 @@ export function create_module_run(deps: ModuleRunDeps) {
     const { keys, count } = args as { keys: string; count: number };
     // The tab the rules were read for runs the binding, even when the focus moves on before the router reads the active tab.
     const page = await deps.active_page?.();
-    const keymap = await deps.read_keymap();
+    const keymap = keymap_while_recording(await deps.read_keymap(), page !== undefined && (await deps.recording_in?.(page.incognito)) === true);
     const resolved = resolve_run(deps.published_address_trees ? keymap_for_page(keymap, page, await deps.published_address_trees()) : keymap, keys, count, deps.locked_commands);
     if (!resolved.ok && resolved.hint) return refuse(hint_refusal_text(await deps.active_url(), await deps.pages_on()), true);
     if (!resolved.ok) return refuse(resolved.problem, resolved.shown === true);

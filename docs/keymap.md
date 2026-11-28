@@ -259,7 +259,7 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `,fP` | `firefox processes` | Firefox processes | yes |
 | `,ff` | `firefox` (prompts) | Firefox page | yes |
 | `m` | `mark.add` | Set mark | yes |
-| `q` | `macro.record` | Record macro |  |
+| `q` | `macro.record` | Record macro | yes |
 | `@` | `macro.play` | Play macro | yes |
 | `'` | `mark.jump` | Jump to mark | yes |
 | `` ` `` | `mark.jump` | Jump to mark | yes |
