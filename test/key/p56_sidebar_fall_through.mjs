@@ -1,5 +1,5 @@
 // The keys the sidebar table does not bind fall through to the locked-page tree with the focus in Firefox's sidebar: J, gt and tn change the tab, <C-d> scrolls the page, : and tt open their lines in the page, and the focus stays in the panel.
-// A key that binds nothing there (q in history is a macro key that needs page code) and a mode key (i) stay Firefox's, and in the search box every key types text.
+// A key that binds nothing there (Y binds nothing in the test keymap) and a mode key (i) stay Firefox's, and in the search box every key types text.
 // Set DESERTFOX_SHOT_DIR to also save a screenshot of the t panel over the history list.
 import { join } from "node:path";
 import { module_steps } from "./browser_module_steps.mjs";
@@ -35,7 +35,11 @@ export async function run_cases(context) {
     })()`);
   const held = () => chrome(`(async () => Services.desertfox_browser_module.keys_held_by(${W}) ?? null)()`);
   const selected_index = () => chrome(`(async () => { const w = ${W}; return w.gBrowser.tabs.indexOf(w.gBrowser.selectedTab); })()`);
-  const select_first_tab = () => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+  // Firefox's tab switch is async and ends by focusing the page, so the sidebar takes the focus only once it is done.
+  const select_first_tab = async () => {
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+    await poll_until("the switch to the first tab to finish", () => chrome(`(async () => !${W}.gBrowser._switcher)()`), { timeout_ms: 5000 });
+  };
   const panel_now = () => chrome(PANEL_NOW);
   const explain = async (wait) => {
     try {
@@ -140,7 +144,7 @@ export async function run_cases(context) {
 
   await run_case("a key the tree lacks and the mode key i stay Firefox's, and run nothing", async () => {
     const row = await in_list();
-    for (const key of ["q", "i"]) {
+    for (const key of ["Y", "i"]) {
       await press_keys(key);
       await sleep(300);
       expect((await held()) === null, `${key} started a walk`);

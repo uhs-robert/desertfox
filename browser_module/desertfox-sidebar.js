@@ -399,7 +399,8 @@
     }
 
     // `group` is the token of a prefix the walk starts inside, with its key already typed: a pane group, which the sidebar holds itself.
-    function start_once(win, group) {
+    // `quiet` keeps the which-key root list down, for a walk the user did not ask for with a chord.
+    function start_once(win, group, quiet = false) {
       const element = core.focused_element(win);
       if (!place_of(win, element)) return { ok: false, error: "The focus is not in the sidebar" };
       const holder = core.keys_held_by(win);
@@ -408,7 +409,7 @@
       end_once(win);
       const chords = chords_in(win);
       const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined };
-      once.walk = core.key_walk(win, { group, return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
+      once.walk = core.key_walk(win, { group, ...(quiet && { root_list: false }), return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
       if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
       // A key typed before the chord is not the start of a row or a binding typed after the sequence.
       forget_held_keys(win);
@@ -466,14 +467,16 @@
     }
 
     // ---- The fall-through: a key no sidebar row binds starts the same walk, as if `<A-o>` came first. It is no chord, so it shows no root list and owes no Alt keyup.
-    // Only a key that begins a path of the tree is taken, so Tab, the function keys and Firefox's shortcuts stay Firefox's.
-    // A mode leaf is never taken: insert, pass-next, ignore, caret and visual mode would act on the page while the focus stays here, where no key could leave them.
+    // Only a key that begins a path of the tree is taken, so a key the tree does not bind (Tab, most function keys, Firefox's shortcuts) stays Firefox's.
+    // A mode leaf is never taken: insert, pass-next, ignore, caret and visual mode would act on the page while the focus stays here, where no key leaves them.
 
-    const fall_missing = once_missing || typeof core.scope_tree !== "function";
+    const fall_missing = once_missing || (typeof core.walk_tree !== "function" && typeof core.scope_tree !== "function");
+    // The tree the walk reads: the selected tab's site rule tree first. An older core lends only the state's own tree.
+    const walk_tree = (win) => (typeof core.walk_tree === "function" ? core.walk_tree(win) : core.scope_tree(win));
 
-    // The node of the state's tree at `tokens`, read as data.
+    // The node of the walk's tree at `tokens`, read as data.
     function tree_node_at(win, tokens) {
-      let node = core.scope_tree(win);
+      let node = walk_tree(win);
       for (const token of tokens) {
         const children = node?.children;
         if (typeof children !== "object" || children === null || !Object.hasOwn(children, token)) return undefined;
@@ -484,15 +487,16 @@
     const is_branch = (node) => typeof node?.children === "object" && node.children !== null;
     const is_mode_leaf = (node) => typeof node?.native === "string" && node.native.startsWith("mode.");
 
-    // `held` is the sidebar's held first key of a row (the `g` of `gg`), which the walk reads first, so `gt` and `gT` still run.
-    // A first key that is a prefix starts the walk inside it, as the pane group does, so the root list never shows and the prefix's panel follows at once. A one-key leaf starts it outside, and its own key closes the list in the same keydown.
+    // `held` is the sidebar's held first key of a row (the `g` of `gg`), which the walk reads first, so `gt` and `gT` still run. A held key that begins no path with this one drops, and the key runs alone, as on a page (`gJ` runs `J`).
+    // A first key that is a prefix starts the walk inside it, as the pane group does, so the prefix's panel follows at once.
     function fall_through(win, place, held, token, event) {
       if (fall_missing || place.field) return;
-      const tokens = held === undefined ? [token] : [held, token];
-      const node = tree_node_at(win, tokens);
+      const pair = held === undefined ? undefined : tree_node_at(win, [held, token]);
+      const tokens = pair === undefined ? [token] : [held, token];
+      const node = pair ?? tree_node_at(win, tokens);
       if (node === undefined || is_mode_leaf(node)) return;
       const group = tokens.length > 1 || is_branch(node) ? tokens[0] : undefined;
-      if (!start_once(win, group).ok) return;
+      if (!start_once(win, group, true).ok) return;
       const once = onces.get(win);
       once.fell = { typed: group === undefined ? [] : [group] };
       if (tokens.length > 1 || group === undefined) return once_key(win, once, event);
@@ -500,17 +504,17 @@
       event.stopPropagation();
     }
 
-    // Firefox gives the focus to the new tab's page once its own switch is done, which can come after the walk gave it back to the sidebar. A leaf's own switch takes it back from the page this long after the key.
-    const SWITCH_FOCUS_MS = 1000;
+    // Firefox's tab switch is async: it blurs the sidebar and focuses the new tab's page when the new page can show, which can come after the walk gave the focus back. It fires TabSwitchDone after that focus.
+    // So a leaf's own switch takes the focus back at that event, only from the page of the tab it switched to. A key, a click or a blur in between is the user's move and drops it, and so does this much time, a bound for a switch that never finishes.
+    const SWITCH_DONE_MS = 5000;
     const focus_after_switch = new Map();
-    function pull_focus_back(win, target) {
+    function switch_done(win) {
       const back = focus_after_switch.get(win);
       if (!back) return;
       focus_after_switch.delete(win);
-      if (Date.now() > back.until || !page_region_of(win, target)) return;
-      win.setTimeout(() => {
-        if (back.element.isConnected && Services.focus?.activeWindow === win && core.may_act(win) && !is_field(core.focused_element(win))) back.element.focus();
-      }, 0);
+      const browser = win.gBrowser.selectedBrowser;
+      if (Date.now() > back.until || win.gBrowser.selectedTab !== back.tab || core.focused_element(win) !== browser) return;
+      if (back.element.isConnected && Services.focus?.activeWindow === win && core.may_act(win)) back.element.focus();
     }
 
     // Every key goes nowhere but the sequence. A key that binds nothing ends it, as in a page, so it never types into a search box.
@@ -548,8 +552,6 @@
       }
       if (step.kind === "ran") {
         once.restore = undefined;
-        if (once.switched) focus_after_switch.set(win, { element: once.element, until: Date.now() + SWITCH_FOCUS_MS });
-        once.switched = false;
         if (step.held) once_timer(win, once);
         else end_once(win);
         return;
@@ -799,8 +801,9 @@
         if (ranges.has(win) && place_key(win, core.focused_element(win)) !== "strip") end_range(win, true);
         const region = page_region_of(win, event.originalTarget ?? event.target);
         if (region) last_page_focus.set(win, new WeakRef(region));
-        pull_focus_back(win, event.originalTarget ?? event.target);
       });
+      const pointer_down = (event) => event.isTrusted && focus_after_switch.delete(win);
+      const tab_switch_done = guarded(() => switch_done(win));
       const blur = guarded(() => {
         record.pending = undefined;
         record.hint_held = [];
@@ -816,7 +819,8 @@
         record.pending = undefined;
         record.hint_held = [];
         const once = onces.get(win);
-        if (once?.feeding) once.switched = true;
+        // Firefox can finish the switch inside the leaf, so the pull back is armed here, before TabSwitchDone.
+        if (once?.feeding) focus_after_switch.set(win, { element: once.element, tab: win.gBrowser.selectedTab, until: Date.now() + SWITCH_DONE_MS });
         else if (once && !once.waiting) {
           // The user's own switch stays.
           once.restore = undefined;
@@ -833,6 +837,8 @@
       const root = win.windowRoot;
       root.addEventListener("keydown", keydown, true);
       root.addEventListener("keyup", keyup, true);
+      for (const type of ["mousedown", "pointerdown"]) root.addEventListener(type, pointer_down, true);
+      win.addEventListener("TabSwitchDone", tab_switch_done);
       win.addEventListener("focus", focus, true);
       win.addEventListener("blur", blur);
       win.addEventListener("unload", unload, { once: true });
@@ -846,6 +852,8 @@
         tell_pending(win, record);
         root.removeEventListener("keydown", keydown, true);
         root.removeEventListener("keyup", keyup, true);
+        for (const type of ["mousedown", "pointerdown"]) root.removeEventListener(type, pointer_down, true);
+        win.removeEventListener("TabSwitchDone", tab_switch_done);
         win.removeEventListener("focus", focus, true);
         win.removeEventListener("blur", blur);
         win.removeEventListener("unload", unload);

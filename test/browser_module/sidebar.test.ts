@@ -95,8 +95,8 @@ function make_target() {
   };
 }
 
-function setup({ written = state() as unknown, vertical = false, panel_url = HISTORY_URL, core_patch = (source: string) => source } = {}) {
-  const firefox = create_firefox({ extra_files: { [SIDEBAR_FILE]: source_of(SIDEBAR_FILE), [COMMANDS_FILE]: source_of(COMMANDS_FILE) }, patch_source: (name, source) => (name === "desertfox-browser.js" ? core_patch(source) : source) });
+function setup({ written = state() as unknown, vertical = false, panel_url = HISTORY_URL, core_patch = (source: string) => source, sidebar_patch = (source: string) => source } = {}) {
+  const firefox = create_firefox({ extra_files: { [SIDEBAR_FILE]: sidebar_patch(source_of(SIDEBAR_FILE)), [COMMANDS_FILE]: source_of(COMMANDS_FILE) }, patch_source: (name, source) => (name === "desertfox-browser.js" ? core_patch(source) : source) });
   const watchers = new Set<{ observe(subject: unknown, topic: string): void }>();
   const typed: string[] = [];
   const timers: (() => void)[] = [];
@@ -1752,10 +1752,10 @@ test("a key no sidebar row binds runs its native leaf on the selected tab, the f
   focus(row);
   assert.ok(press("J").prevented);
   assert.equal(held(), undefined, "the hold outlived the leaf");
-  // Firefox's tab switch takes the focus from the sidebar. The walk brings it back, as its own switch does not cancel it, and so does the pull back after the switch.
+  // Firefox's tab switch takes the focus from the sidebar, and the walk brings it back: its own switch does not cancel it.
   focus(page);
   run_timers();
-  assert.equal(row.focused, 2);
+  assert.equal(row.focused, 1);
   focus(row);
   assert.ok(press("d", { ctrlKey: true }).prevented);
   assert.deepEqual([advanced, scrolls().map(({ id }) => id)], [[1], ["scroll.pages"]]);
@@ -1770,12 +1770,11 @@ test("a forwarded key goes out as a run, a prefix holds for its next key, and no
   focus(panel_row(panel_doc));
   assert.ok(press("t").prevented);
   assert.deepEqual(runs(), [{ keys: "t", count: 0 }]);
-  // A one-key leaf asks for no list: the walk's start draws it and its first key closes it in the same keydown.
-  assert.deepEqual(told, [true, false]);
+  assert.deepEqual(told, [], "a one-key leaf showed the root list");
   assert.ok(press("y").prevented);
   assert.equal(held(), "sidebar_once");
   assert.deepEqual(plain((firefox.Services.desertfox_browser_module as PendingCore).module_pending(win)), { keys: ["y"] });
-  assert.deepEqual(told, [true, false], "a prefix showed the root list");
+  assert.deepEqual(told, [], "a prefix showed the root list");
   assert.ok(press("y").prevented);
   assert.deepEqual(runs(), [{ keys: "t", count: 0 }, { keys: "y y", count: 0 }]);
   assert.equal(held(), undefined);
@@ -1875,32 +1874,95 @@ test("nothing falls through from the search box, while another feature holds the
   off.focus(panel_row(off.panel_doc));
   assert.equal(off.press("J").prevented, false);
 
-  for (const gone of ["key_walk", "scope_tree"]) {
-    const older = fall_setup({ core_patch: (source) => source.replace(`      ${gone}(win`, `      ${gone}_gone(win`).replace(`      ${gone}: (win)`, `      ${gone}_gone: (win)`) });
+  const without = (names: string[]) => (source: string) => names.reduce((text, name) => text.replace(`      ${name}(win`, `      ${name}_gone(win`).replace(`      ${name}: (win)`, `      ${name}_gone: (win)`), source);
+  for (const gone of [["key_walk"], ["walk_tree", "scope_tree"]]) {
+    const older = fall_setup({ core_patch: without(gone) });
     older.focus(panel_row(older.panel_doc));
-    assert.equal(older.press("J").prevented, false, gone);
-    assert.deepEqual(older.advanced, [], gone);
+    assert.equal(older.press("J").prevented, false, gone.join());
+    assert.deepEqual(older.advanced, [], gone.join());
   }
+  // A core with the state's tree alone still gates on it.
+  const no_walk_tree = fall_setup({ core_patch: without(["walk_tree"]) });
+  no_walk_tree.focus(panel_row(no_walk_tree.panel_doc));
+  assert.ok(no_walk_tree.press("J").prevented);
 });
 
-test("a tab switch leaf takes the focus back from Firefox's late focus on the new page, but not after the next key", () => {
-  const { page, panel_doc, focus, press, run_timers } = fall_setup();
-  const row = panel_row(panel_doc);
-  focus(row);
-  press("J");
-  run_timers();
-  // Firefox ends its switch after the walk's own return, by focusing the new tab's page.
+// Firefox's async switch focuses the new tab's page after the walk's own return, then fires TabSwitchDone.
+function late_switch_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = fall_setup(options);
+  const row = panel_row(env.panel_doc);
+  env.focus(row);
+  const switch_done = () => env.own.fire("TabSwitchDone", key_event("TabSwitchDone"));
+  // `J`, the walk's return with the focus still on the row, then Firefox's late page focus.
+  const leaf = () => {
+    env.press("J");
+    env.run_timers();
+  };
+  return { ...env, row, switch_done, leaf };
+}
+
+test("a tab switch leaf takes the focus back at TabSwitchDone from the page Firefox focused late", () => {
+  const { page, row, focus, switch_done, leaf } = late_switch_setup();
+  leaf();
   focus(page);
-  run_timers();
+  switch_done();
   assert.equal(row.focused, 1);
+  // A focus in the sidebar before the late page focus uses nothing up.
   focus(row);
-  press("J");
-  run_timers();
-  // An Escape to the page before Firefox's late focus is the user's move, which stays.
-  press("Escape");
+  leaf();
+  focus(row);
   focus(page);
-  run_timers();
-  assert.equal(row.focused, 1);
+  switch_done();
+  assert.equal(row.focused, 2);
+});
+
+test("a key, a click, a blur, the time bound, a focus off the page or another tab keep the focus where it went after a tab switch leaf", () => {
+  const cases: [string, (env: ReturnType<typeof late_switch_setup>) => void][] = [
+    ["an Escape to the page", (env) => (env.press("Escape"), env.focus(env.page))],
+    ["a click", (env) => (env.root.fire("mousedown", key_event("mousedown")), env.focus(env.page))],
+    ["a window blur", (env) => (env.own.fire("blur", key_event("blur")), env.focus(env.page))],
+    ["a focus on the toolbar", (env) => env.focus(make_node(env.main_doc, "toolbarbutton"))],
+    ["another tab selected", (env) => (env.focus(env.page), ((env.win.gBrowser as Record<string, unknown>).selectedTab = {}))],
+    ["the time bound", (env) => env.focus(env.page)],
+  ];
+  for (const [name, between] of cases) {
+    // A bound below zero has passed before any TabSwitchDone.
+    const env = late_switch_setup(name === "the time bound" ? { sidebar_patch: (source) => source.replace("SWITCH_DONE_MS = 5000", "SWITCH_DONE_MS = -1") } : {});
+    env.leaf();
+    between(env);
+    env.switch_done();
+    env.run_timers();
+    assert.equal(env.row.focused, 0, name);
+  }
+  // A TabSwitchDone with the focus off the page uses the pull back up, so a later page focus stays.
+  const env = late_switch_setup();
+  env.leaf();
+  env.focus(make_node(env.main_doc, "toolbarbutton"));
+  env.switch_done();
+  env.focus(env.page);
+  env.switch_done();
+  assert.equal(env.row.focused, 0);
+});
+
+test("a held g and a key that begins no path with it drop the g, and the key falls through alone", () => {
+  const { panel_doc, focus, press, advanced, held } = fall_setup();
+  focus(panel_row(panel_doc));
+  press("g");
+  assert.ok(press("J").prevented);
+  assert.deepEqual([advanced, held()], [[1], undefined]);
+});
+
+test("the fall-through reads the site rule tree the walk reads: its passed keys, its mode leaves and its own keys", () => {
+  const page_tree = { children: { x: { native: "mode.insert", args: {} }, Q: "forward" } };
+  const env = fall_setup({ written: state({ tree: { children: { ...FALL_TREE.children, x: "forward" }, line_keys: [":"] }, address_trees: [{ sites: ["about:config"], tree: page_tree }] }) });
+  (env.page as unknown as { currentURI: { spec: string } }).currentURI = { spec: "about:config" };
+  env.focus(panel_row(env.panel_doc));
+  for (const key of ["J", "x"]) {
+    assert.equal(env.press(key).prevented, false, key);
+    assert.equal(env.held(), undefined, key);
+  }
+  assert.ok(env.press("Q").prevented);
+  assert.deepEqual([env.runs(), env.advanced], [[{ keys: "Q", count: 0 }], []]);
 });
 
 test("in the vertical strip a key no row binds falls through too, and the strip's focus stays", () => {
