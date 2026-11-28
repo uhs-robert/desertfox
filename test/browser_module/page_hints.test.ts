@@ -472,11 +472,9 @@ test("a rapid tab pick opens one tab and ends the session, and a rapid backgroun
     const [one] = run.chrome.page_root.children as [Node];
     const { pick } = await labelled_session(run, 5, action, { filter: "links", rapid: 1 });
     assert.equal((await pick(one))?.ok, true);
-    // The real selection of the new tab fires TabSelect, which the fake tab strip leaves to the test.
-    if (action === "tab") run.chrome.win.fire("TabSelect");
     assert.deepEqual(run.chrome.opened.map(({ address }) => address), ["https://one.test/"]);
     assert.equal(run.page_layers().length, stays ? 1 : 0, `${action}: layers after the pick`);
-    assert.equal(run.held() !== undefined, !stays === false, `${action}: keys after the pick`);
+    assert.equal(run.held() !== undefined, stays, `${action}: keys after the pick`);
   }
 });
 
