@@ -681,6 +681,20 @@ test("E in a sidebar place holds the window's keys inside the E group, and a lea
   run_timers();
 });
 
+// The walk reads a repeated E as the group key again, so a held E refuses nothing.
+test("the auto-repeat of a held E in the sidebar ends nothing and sends nothing", async () => {
+  const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree: E_TREE }) });
+  focus(panel_row(panel_doc));
+  press("E", { shiftKey: true });
+  for (let repeat = 0; repeat < 3; repeat++) assert.ok(press("E", { shiftKey: true, repeat: true }).prevented);
+  assert.equal(held(), "sidebar_once");
+  press("J", { shiftKey: true });
+  assert.deepEqual(runs(), [{ keys: "E J", count: 0 }]);
+  answer_runs();
+  await settle();
+  run_timers();
+});
+
 test("a remapped pane group key holds the group in the sidebar, and E no longer does", async () => {
   const tree = { children: { Q: { children: { H: "forward", J: "forward" } }, E: { children: { H: "forward" } }, g: { children: { t: "forward" } } } };
   const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree, pane_groups: ["Q"] }) });

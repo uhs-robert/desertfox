@@ -19,10 +19,12 @@
 //   claim_devtools_keys(fn)    In the sandbox: the one feature that may take keys while the focus is in DevTools, docked or in its own window. Every other key there stays DevTools'.
 //                              fn({ window, event, token }) runs only where the module may act (the pref, DesertFox, private access, the toolbar switch) and returns true when it took the key.
 //                              From then on the core also attaches every DevTools toolbox window.
+//   claim_mode_keys(fn)        In the sandbox: the one feature that runs a mode with keys of its own on a page in this process (caret and visual mode). fn({ window, browser, document, event, token }) sees a key before the rows and the taker, and returns true when it took the key.
+//                              It runs only where the module may act, on a page document in this process (never a web page, which lives in another), with no text field focused and no feature holding the window's keys.
 //   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a flag), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
 //   log_once(text)             One line in the browser console per distinct text.
-//   set_hello_flag(name, on)   In the sandbox: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURES below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
+//   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURES below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
 //   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, walk(context, options)? }. walk backs key_walk below. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
@@ -168,7 +170,7 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"];
     const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
@@ -422,7 +424,7 @@
     const write_session = (extension, key, value) => extensionStorageSession.set(extension, { [key]: ExtensionStorage.serialize(key, key, value) });
 
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
-    const HELLO_FLAGS = ["bar", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
+    const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();
@@ -582,6 +584,23 @@
       event.stopPropagation();
     }
 
+    // A frame of another process inside the page, such as an extension's options in about:addons, may hold a field this process cannot see, so a key typed there counts as typed in a field.
+    const is_remote_frame = (node) => node?.isRemoteBrowser === true;
+
+    // A web page runs in another process and so has no `page.document` here: the claim never sees its keys.
+    function claims_mode_key(win, page, state, event) {
+      if (!mode_claim || !page.document || key_holders.has(win) || in_field(win, page, event)) return false;
+      if (is_remote_frame(event.originalTarget) || is_remote_frame(deep_active(page.document))) return false;
+      // The row path's guards, short of the tab's mode: a mode the module runs shows in the state as the tab's mode, so `left_to_module` would refuse every key of it.
+      const tab_state = state.tabs.get(String(tab_id_of(win.gBrowser.getTabForBrowser(page.browser))));
+      if (desertfox_live(page.browser, tab_state) || key_taker?.ignores?.(page.browser) === true || key_taker?.pending?.(win) !== undefined) return false;
+      if (mode_claim({ window: win, browser: page.browser, document: page.document, event, token: token_of(event) }) !== true) return false;
+      key_taker?.reset(win);
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
+
     // True while send_escape_to_page dispatches in this process: a system-principal page makes the event trusted, and the module must not take its own Escape again.
     let sending_escape = false;
 
@@ -591,7 +610,8 @@
       // A DevTools window has no tab browser, so no key there is for a page.
       const page = win.gBrowser ? page_of(win, event.target) : null;
       if (!page) {
-        key_taker?.reset(win);
+        // A feature that holds the window's keys owns the sequence under way, such as the DevTools one-shot walk, which a reset would end.
+        if (!key_holders.has(win)) key_taker?.reset(win);
         return on_devtools_key(win, event);
       }
       const state = state_for(win);
@@ -601,6 +621,7 @@
       // Site rules turned DesertFox off on this about: page: no key of the module runs there, Escape included.
       if (address?.off) return void key_taker?.reset(win);
       if (escape_blurs_field(win, page, state, event)) return;
+      if (claims_mode_key(win, page, state, event)) return;
       const row = state.keys.get(token_of(event));
       const command = row && commands.get(row.id);
       const args = command && checked_args(command, row.args);
@@ -938,6 +959,7 @@
     const kind_handlers = new Map();
     let key_taker;
     let devtools_claim = null;
+    let mode_claim = null;
     // The one storage listener: DesertFox's bucket and its listeners belong to one extension object, so a reloaded DesertFox needs it again.
     let listening = { extension: undefined, stop: () => undefined };
     // Per extension object: the ids already handled, and the module's own list as last written. An extension reload empties both lists.
@@ -1297,6 +1319,10 @@
         if (devtools_claim) return log_once("two feature files claim DevTools keys, the first one has them");
         devtools_claim = fn;
         watch_devtools_windows();
+      },
+      claim_mode_keys(fn) {
+        if (mode_claim) return log_once("two feature files claim mode keys, the first one has them");
+        mode_claim = fn;
       },
       send(kind, args = {}, on_reply = undefined) {
         const now = Date.now();

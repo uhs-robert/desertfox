@@ -1,11 +1,16 @@
 // DesertFox browser module, the status bar. It draws one bar under the page area of each browser window: the mode, the half-typed keys, the macro register, the container, the scroll place and the tab place. See docs/design/browser_module.md.
-// It runs in the window itself and never adopts into the core's sandbox, so a fault here cannot reach the key path. It reads the extension's state (src/shared/browser_module_protocol.ts) as foreign input, and the core only for "is the module on".
+// It runs in the window itself and never adopts into the core's sandbox, so a fault here cannot reach the key path. It reads the extension's state (src/shared/browser_module_protocol.ts) as foreign input, and the core for "is the module on", the hello flags it sets and the keys the module holds half typed.
 // It builds DOM with createElement and textContent. No text of the state reaches markup or a style rule except as a checked color.
 
 (function desertfox_browser_module_statusbar(scope) {
   "use strict";
   if (typeof scope.gBrowser !== "object" || scope.gBrowser === null || typeof Services.desertfox_browser_module !== "object" || Services.desertfox_browser_module === null) return;
   const LOG_PREFIX = "DesertFox status bar: ";
+  // A half-updated install has an older core. Two writers of the hello would fight, so the bar stays off and the page's corner badge stays.
+  if (["set_hello_flag", "watch_pending", "module_pending"].some((name) => typeof Services.desertfox_browser_module[name] !== "function")) {
+    Components.utils.reportError(`${LOG_PREFIX}did not start: the core lacks the hello and pending hooks`);
+    return;
+  }
   const undo = [];
   try {
     start(scope, undo);
@@ -24,7 +29,6 @@
     const doc = win.document;
     const EXTENSION_ID = "desertfox@uhs-robert";
     const STATE_KEY = "desertfox_browser_module_state";
-    const HELLO_KEY = "desertfox_browser_module_hello";
     const PROTOCOL_VERSION = 1;
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     // The kill switch of the bar alone, so a bar fault is turned off with the keys left alone. It is true unless set.
@@ -36,7 +40,9 @@
     const HTML_NS = "http://www.w3.org/1999/xhtml";
     const BAR_ID = "desertfox-statusbar";
     const HEIGHT_TOKEN = "--desertfox-statusbar-height";
-    const MAX_HELLO_VERSION_CHARS = 32;
+    // The focus edge: the place of the focus (page, devtools, sidebar or strip) on the window's root and on the one region that has it. The root's frame mark says TextFox draws a border on the sidebar and the strip.
+    const FOCUS_ATTRIBUTE = "desertfox-focus";
+    const FRAME_ATTRIBUTE = "desertfox-focus-frame";
 
     // Copies of the lists in src/shared/browser_module_protocol.ts and src/shared/settings_table.ts. A name that is not here is not drawn.
     const WIDGETS = ["mode", "pending", "recording", "container", "scroll", "tabs", "url"];
@@ -63,7 +69,7 @@
     const GAP_CHARS = 3;
 
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
-    const { ExtensionStorage, extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");
+    const { extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");
     const { Management } = ChromeUtils.importESModule("resource://gre/modules/Extension.sys.mjs");
     const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
     let identities;
@@ -171,18 +177,23 @@
         border: BORDERS.includes(raw.bar.border) ? raw.bar.border : "none",
         // Text is the default, so an extension that sends no style gets it too.
         mode_style: raw.bar.mode_style === "badge" ? "badge" : "text",
+        // On unless the extension says false, so an extension that sends no field gets the edge.
+        focus_edge: raw.bar.focus_edge !== false,
         tabs: is_record(raw.tabs) ? raw.tabs : {},
         theme: is_record(raw.bar_theme) ? raw.bar_theme : undefined,
       };
     }
+
+    const pending_of = (keys) => (Array.isArray(keys) ? keys.filter((key) => typeof key === "string").slice(-8).map((key) => clean(key, 16)) : []);
+    const count_of = (count) => (Number.isInteger(count) && count > 0 && count <= 999999 ? count : undefined);
 
     // What one tab reported, with every field checked again here.
     function tab_view(record, now) {
       const view = { mode: "normal", pending: [], count: undefined, pass: false, site: "", recording: "", toast: undefined };
       if (!is_record(record)) return view;
       if (typeof record.mode === "string" && Object.hasOwn(MODE_LABELS, record.mode)) view.mode = record.mode;
-      if (Array.isArray(record.pending)) view.pending = record.pending.filter((key) => typeof key === "string").slice(-8).map((key) => clean(key, 16));
-      if (Number.isInteger(record.count) && record.count > 0 && record.count <= 999999) view.count = record.count;
+      view.pending = pending_of(record.pending);
+      view.count = count_of(record.count);
       view.pass = record.pass === true;
       view.site = clean(record.site, 24);
       view.recording = typeof record.recording === "string" && /^[\p{L}\p{N}"]$/u.test(record.recording) ? record.recording : "";
@@ -210,7 +221,8 @@
         return false;
       }
     };
-    const core_on = () => typeof Services.desertfox_browser_module === "object" && Services.desertfox_browser_module !== null;
+    const core = () => Services.desertfox_browser_module;
+    const core_on = () => typeof core() === "object" && core() !== null;
     // One bar that fails to draw ends every bar of the process for the session, so the hello and the windows agree and the page's corner badge comes back.
     const BROKEN_FLAG = "desertfox_statusbar_broken";
     const broken = () => Services[BROKEN_FLAG] === true;
@@ -524,6 +536,20 @@
 #${BAR_ID} .dfx-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 `;
 
+    // The focus edge. It loads as a user sheet, the origin of userChrome.css, because an author rule cannot beat a user !important rule whatever its specificity. TextFox sets the border of the sidebar and the strip with !important, so with TextFox these rules win by specificity inside the same origin.
+    const EDGE_CSS = `
+:root[${FOCUS_ATTRIBUTE}] [${FOCUS_ATTRIBUTE}]:not(#_) {
+  outline: var(--tf-border-width, 2px) solid var(--tf-accent, Highlight) !important;
+  outline-offset: calc(-1 * var(--tf-border-width, 2px)) !important;
+}
+:root[${FOCUS_ATTRIBUTE}][${FRAME_ATTRIBUTE}] #sidebar-box[${FOCUS_ATTRIBUTE}]:not(#_),
+:root[${FOCUS_ATTRIBUTE}][${FRAME_ATTRIBUTE}] box#vertical-tabs[${FOCUS_ATTRIBUTE}]:not(#_) {
+  border-color: var(--tf-accent, Highlight) !important;
+  --tf-bevel-line: var(--tf-accent, Highlight) !important;
+  outline: none !important;
+}
+`;
+
     // ---- The DOM.
 
     const browser_box = doc.getElementById("browser");
@@ -583,6 +609,21 @@
       return holder === undefined ? undefined : read_state(deserialized(holder));
     }
 
+    // A locked page or chrome has no record, so the keys the module holds half typed show when DesertFox holds none. DesertFox's own keys and count win.
+    function add_module_pending(view) {
+      if (view.pending.length > 0 || view.count !== undefined) return;
+      let held;
+      try {
+        held = core().module_pending(win);
+      } catch (error) {
+        log_once(`the module's pending keys were not read: ${error}`);
+        return;
+      }
+      if (!is_record(held)) return;
+      view.pending = pending_of(held.keys);
+      view.count = count_of(held.count);
+    }
+
     function facts_of(view_state) {
       const tab = win.gBrowser.selectedTab;
       const browser = win.gBrowser.selectedBrowser;
@@ -591,6 +632,7 @@
       const scroll = scrolls.get(browser);
       const now = Date.now();
       const view = tab_view(record, now);
+      add_module_pending(view);
       // The module's own mode wins over the field inference: INSERT from `i` stays with no field, and IGNORE shows at all.
       const held = module_mode_of(browser, record);
       if (view.mode === "normal" && page_hints_shown()) view.mode = "hint";
@@ -627,6 +669,7 @@
     function apply_look(border) {
       const root_style = win.getComputedStyle(root);
       const textfox = root_style.getPropertyValue("--tf-bg").trim() !== "";
+      has_textfox = textfox;
       let corner = border;
       let cut = "12px";
       let radius = "6px";
@@ -688,12 +731,71 @@
       return node;
     }
 
+    // ---- The focus edge. It reads the chrome focus only: the focused element, its embedder chain and Firefox's own tab and sidebar state. It never reads a page.
+
+    // The element of this window's document that holds `element`, found through the frames of this process (the sidebar panel, a docked toolbox).
+    // MAX_FRAME_DEPTH only bounds the loop: a toolbox panel sits a few frames down, and a cycle must not spin.
+    const MAX_FRAME_DEPTH = 8;
+    function outer_of(element) {
+      let outer = element;
+      for (let depth = 0; outer && outer.ownerDocument !== doc && depth < MAX_FRAME_DEPTH; depth++) {
+        const view = outer.ownerDocument?.defaultView;
+        outer = view?.frameElement ?? view?.browsingContext?.embedderElement;
+      }
+      return outer?.ownerDocument === doc ? outer : undefined;
+    }
+
+    // The docked toolbox of the selected tab, if one is open.
+    const docked_toolbox = () => win.gBrowser.getBrowserContainer?.(win.gBrowser.selectedBrowser)?.querySelector(".devtools-toolbox-iframe") ?? null;
+
+    // { place, region } for the focus now, or undefined where no edge shows. The page has an edge only while the sidebar or a docked toolbox is open, so a lone page shows none. A pane of a split view has Firefox's own mark (a border on its container while it holds the focus), so it gets no second one.
+    function focus_target() {
+      const outer = outer_of(doc.commandDispatcher?.focusedElement);
+      if (!outer) return undefined;
+      // A sidebar that closed keeps the focus on its hidden browser for a moment, so the open state says whether it counts.
+      const sidebar = outer.closest?.("#sidebar-box");
+      if (sidebar) return win.SidebarController?.isOpen === true ? { place: "sidebar", region: sidebar } : undefined;
+      const strip = outer.closest?.("#vertical-tabs");
+      if (strip) return { place: "strip", region: strip };
+      if (outer.classList?.contains("devtools-toolbox-iframe")) return docked_toolbox() === outer ? { place: "devtools", region: outer } : undefined;
+      if (outer.localName === "browser" && win.gBrowser.getTabForBrowser(outer) && !win.gBrowser.activeSplitView) {
+        const others_open = win.SidebarController?.isOpen === true || docked_toolbox() !== null;
+        if (others_open) return { place: "page", region: outer };
+      }
+      return undefined;
+    }
+
+    // The elements that carry the attribute now, so a change takes it off exactly them.
+    // Whether the root has a TextFox style, as the last read of apply_look saw it. The edge reuses it so a draw reads no style of its own.
+    let has_textfox = false;
+    let edge_marks = [];
+    let edge_key = "";
+    function clear_edge() {
+      for (const node of edge_marks) node.removeAttribute(FOCUS_ATTRIBUTE);
+      root.removeAttribute(FRAME_ATTRIBUTE);
+      edge_marks = [];
+      edge_key = "";
+    }
+    function update_edge(enabled) {
+      const target = enabled ? focus_target() : undefined;
+      if (!target) return clear_edge();
+      const framed = has_textfox;
+      const key = [target.place, framed].join("|");
+      if (key === edge_key && edge_marks.includes(target.region) && edge_marks.length === 2) return;
+      clear_edge();
+      edge_key = key;
+      edge_marks = [root, target.region];
+      for (const node of edge_marks) node.setAttribute(FOCUS_ATTRIBUTE, target.place);
+      if (framed) root.setAttribute(FRAME_ATTRIBUTE, "");
+    }
+
     function render() {
       frame_pending = false;
       if (closed) return;
       try {
         state = current_state();
         if (!state) {
+          clear_edge();
           bar.removeAttribute("data-on");
           root.style.setProperty(HEIGHT_TOKEN, "0px");
           last_model = "";
@@ -701,6 +803,7 @@
         }
         apply_theme(state.theme);
         apply_look(state.border);
+        update_edge(state.focus_edge);
         bar.setAttribute("data-mode-style", state.mode_style);
         apply_ink(state.mode_style);
         const facts = facts_of(state);
@@ -726,9 +829,9 @@
         bar.removeAttribute("data-on");
         root.style.setProperty(HEIGHT_TOKEN, "0px");
         try {
-          if (extension_for_listening) say_bar_in_hello(extension_for_listening);
+          sync_hello_flags();
         } catch (_) {
-          // The hello is retracted by the next window that sees the flag.
+          // The next window that renders sees the broken flag and retracts it.
         }
       }
     }
@@ -782,25 +885,21 @@
     resizes.observe(bar);
     undo.push(() => resizes.disconnect());
 
-    // ---- The hello: the bar says it is built, so DesertFox hides its corner badge. It rewrites the core's hello and never writes one of its own.
+    // ---- The hello: the bar says it is built, so DesertFox hides its corner badge. The core writes the hello and the bar only sets its flags.
 
-    function say_bar_in_hello(extension) {
-      const capable = core_on() && pref_on(BAR_PREF, true) && !broken() && !closed;
-      const holder = extensionStorageSession.get(extension, [HELLO_KEY])[HELLO_KEY];
-      if (holder === undefined) return;
-      const hello = deserialized(holder);
-      if (!is_record(hello) || hello.v !== PROTOCOL_VERSION || typeof hello.module_version !== "string" || hello.module_version.length > MAX_HELLO_VERSION_CHARS) return;
-      if ((hello.bar === true) === capable && (hello.bar_message === true) === capable) return;
-      const next = { ...hello };
+    // The flags are process-wide and the bar is per window, so they stay on while any live window has a bar. Each window marks itself and the count is read from the windows themselves. A set shared through the core would live in the first window's realm and die with it.
+    function sync_hello_flags() {
+      if (!core_on()) return;
+      win.desertfox_statusbar_built = !closed;
+      const built = [...Services.wm.getEnumerator("navigator:browser")].some((each) => !each.closed && each.desertfox_statusbar_built === true);
+      const on = built && pref_on(BAR_PREF, true) && !broken();
       // `bar_message` tells the extension this bar draws a tab's `toast`.
-      if (capable) (next.bar = true, next.bar_message = true);
-      else (delete next.bar, delete next.bar_message);
-      extensionStorageSession.set(extension, { [HELLO_KEY]: ExtensionStorage.serialize(HELLO_KEY, HELLO_KEY, next) });
+      core().set_hello_flag("bar", on);
+      core().set_hello_flag("bar_message", on);
     }
 
     function on_storage(changes) {
       try {
-        if (Object.hasOwn(changes, HELLO_KEY)) (say_bar_in_hello(extension_for_listening), schedule());
         if (Object.hasOwn(changes, STATE_KEY)) schedule();
       } catch (error) {
         log_once(`a storage change was dropped after an error: ${error}`);
@@ -813,7 +912,6 @@
       stop_listening();
       extension_for_listening = extension;
       stop_listening = extension ? extensionStorageSession.registerListener(extension, on_storage) : () => undefined;
-      if (extension) say_bar_in_hello(extension);
     }
 
     // Everything that can change what the bar is: a switch, the extension coming or going, the module being turned off.
@@ -821,7 +919,7 @@
       try {
         if (closed) return;
         listen_to_extension();
-        if (extension_for_listening) say_bar_in_hello(extension_for_listening);
+        sync_hello_flags();
         const running = can_run();
         if (running) load_frame_script();
         // A page that scrolled while the bar was off has no report of its own to send, so the tabs are asked again.
@@ -838,6 +936,8 @@
     // ---- Wiring. Each registration is undone at unload, and a start that fails halfway undoes what it did.
 
     undo.push(() => stop_listening());
+    // Only a change in this window redraws it. module_pending gives no payload, so the draw reads it again.
+    undo.push(core().watch_pending((changed) => (changed === undefined || changed === win) && schedule()));
     Services.mm.addMessageListener(SCROLL_MESSAGE, on_scroll_message);
     undo.push(() => Services.mm.removeMessageListener(SCROLL_MESSAGE, on_scroll_message));
     Services.mm.addMessageListener(FIELD_MESSAGE, on_field_message);
@@ -853,6 +953,23 @@
       const modes = new win.MutationObserver(schedule);
       modes.observe(tab_panels, { attributes: true, subtree: true, attributeFilter: [MODULE_MODE_ATTRIBUTE, MODULE_DOCUMENT_ATTRIBUTE] });
       undo.push(() => modes.disconnect());
+    }
+    // The focus edge follows focus changes, which only ask for a draw. activate covers a window that comes back to the front.
+    const edge_sheet_uri = "data:text/css;charset=utf-8," + encodeURIComponent(EDGE_CSS);
+    win.windowUtils.loadSheetUsingURIString(edge_sheet_uri, win.windowUtils.USER_SHEET);
+    undo.push(() => win.windowUtils.removeSheetUsingURIString(edge_sheet_uri, win.windowUtils.USER_SHEET));
+    for (const type of ["focusin", "activate"]) {
+      win.addEventListener(type, schedule, true);
+      undo.push(() => win.removeEventListener(type, schedule, true));
+    }
+    undo.push(clear_edge);
+    // A sidebar or a toolbox that closes moves the focus with no focus event of its own, so the sidebar's visibility and the tab panels' children ask for a draw too.
+    if (typeof win.MutationObserver === "function") {
+      const regions = new win.MutationObserver(schedule);
+      const sidebar_box = doc.getElementById("sidebar-box");
+      if (sidebar_box) regions.observe(sidebar_box, { attributes: true, attributeFilter: ["hidden", "collapsed"] });
+      if (tab_panels) regions.observe(tab_panels, { childList: true, subtree: true });
+      undo.push(() => regions.disconnect());
     }
     const tab_events = ["TabSelect", "TabOpen", "TabClose", "TabMove", "TabAttrModified", "TabShow", "TabHide", "SSTabRestoring"];
     for (const type of tab_events) {
@@ -893,6 +1010,11 @@
     const unload = () => {
       closed = true;
       stop_listening();
+      try {
+        sync_hello_flags();
+      } catch (_) {
+        // The core is going away with the window.
+      }
       for (const step of undo.splice(0).reverse()) {
         try {
           step();

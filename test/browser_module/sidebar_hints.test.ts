@@ -418,8 +418,8 @@ test("follow labels every row and the header as gB does, and a pick clicks the r
   assert.deepEqual(run.opened, []);
 });
 
-test("a hover, a focus, a text copy, a download, an image or a field hint is refused in the sidebar and gives the keys back", async () => {
-  for (const [action, filter] of [["hover", "links"], ["focus", "inputs"], ["copy_text", "every"], ["download", "links"], ["double_click", "every"], ["tab", "images"], ["follow", "inputs"]]) {
+test("a hover, a focus, a text copy, a picture copy, a download, an image or a field hint is refused in the sidebar and gives the keys back", async () => {
+  for (const [action, filter] of [["hover", "links"], ["focus", "inputs"], ["copy_text", "every"], ["download", "links"], ["double_click", "every"], ["tab", "images"], ["follow", "inputs"], ["copy_image", "images"]]) {
     const run = page_run();
     typed_at_focus(run, [";", "h"]);
     assert.deepEqual(await run.collect(5, action!, { filter }), { v: 1, reply_to: "r0", ok: false, error: "This hint does not run in the sidebar" }, `${action} ${filter}`);
