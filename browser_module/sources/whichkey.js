@@ -268,6 +268,7 @@ function start(win, core, undo) {
       win.addEventListener("keydown", close_on_key, true);
       stop_root_close = () => win.removeEventListener("keydown", close_on_key, true);
     });
+    return true;
   };
   undo.push(core.watch_root_list(show_root));
   undo.push(close_root);

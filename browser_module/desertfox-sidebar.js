@@ -39,6 +39,9 @@
     const range_missing = ["tab_range_row", "tab_range_end", "send"].find((name) => typeof core[name] !== "function");
     if (range_missing) core.log_once(`the core has no ${range_missing}, so v starts no tab range in the strip`);
 
+    // The keys of a text field in a panel come from the insert table, as on a page. An older core lacks the calls, and the field keeps only the Escape of the sidebar table.
+    const field_keys_missing = ["insert_row", "show_root_list", "hide_root_list"].find((name) => typeof core[name] !== "function");
+
     const BROWSER = "navigator:browser";
     // The panel pages the keys act in, by the panel each belongs to. The revamped and the older pages both count. An add-on's sidebar loads webext-panels.xhtml, which is not here.
     const PANELS = new Map([
@@ -553,6 +556,23 @@
       if (record) tell_pending(win, record);
     };
 
+    // ---- Keys of a text field in a panel: the insert table's rows, as in a field on a page. <A-Escape> stays unbound, because a panel has no page to send an Escape to. <C-r> stays Firefox's reload.
+
+    // The windows where a key of this feature drew the root list.
+    const lists_up = new WeakSet();
+
+    function field_key(win, place, token) {
+      if (field_keys_missing) return false;
+      const row = core.insert_row(win, token);
+      if (row === "help.whichkey") {
+        const drawn = core.show_root_list(win) === true;
+        if (drawn) lists_up.add(win);
+        return drawn;
+      }
+      // A plain Escape is the sidebar table's row, so it still does nothing when that table is missing.
+      return row === "mode.escape" && token !== ESCAPE && leave(win, place) !== false;
+    }
+
     // ---- Windows.
 
     const attached = new Map();
@@ -584,6 +604,14 @@
         end_range(win, true);
         record.pending = undefined;
         record.hint_held = [];
+        return;
+      }
+      // The sidebar stops the keys it takes, so the which-key panel's own close on the window never hears them. A key that opens the list shows it again below.
+      if (lists_up.delete(win)) core.hide_root_list(win);
+      if (place.kind === "panel" && place.field && field_key(win, place, token)) {
+        owe_alt_up(win, event);
+        event.preventDefault();
+        event.stopPropagation();
         return;
       }
       const range = ranges.get(win);
