@@ -81,7 +81,7 @@ test("every feature at once reads back through validate_module_hello, each from 
   const { f: _codes, ...bits_only } = plain(firefox.hello()) as Record<string, unknown>;
   const checked = protocol.validate_module_hello(bits_only);
   assert.ok(checked.ok);
-  assert.equal(checked.value.b, "3ff");
+  assert.equal(checked.value.b, features.reduce((sum, name) => sum | (1 << protocol.HELLO_FEATURE_BITS[name]), 0).toString(16));
   for (const name of features) assert.ok(protocol.has_hello_feature(checked.value, name), name);
 });
 
