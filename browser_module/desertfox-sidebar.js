@@ -4,6 +4,7 @@
 // A `hint.browser` binding (`gB`) typed in the history, synced tabs and open tabs lists or the strip starts chrome hints through the start they lend. This feature alone matches it there, since it takes the `g` of `gg`.
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`E` by default) there starts the same hold inside the group, so EH, EL and EJ run from the sidebar.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
+// The first keys of a longer row, of the sidebar table, a `hint.browser` binding or the range, go to the core (`set_pending_keys`), so the which-key panel lists what can follow.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
 
 (function desertfox_browser_module_sidebar(scope) {
@@ -300,10 +301,9 @@
     // Firefox fires the shortcut for the chord's own keydown, so a `sidebar.normal_once` this soon after a chord typed here only confirms it. Else a second chord that ended the hold would start it again.
     const ONCE_CONFIRM_MS = 1000;
 
-    // Per window: the walk of the one sequence, the element that had the focus and the chords that end it. `waiting` marks the hold after a key that opens the command line, and `refocus` whether the reply to a forwarded leaf brings the focus back.
+    // Per window: the walk of the one sequence, the element that had the focus and the chords that end it. `waiting` marks the hold after a key that opens the command line.
+    // The walk brings the focus back to that element after the leaf (`return_focus_to`).
     const onces = new Map();
-    // Per window, the sequence started last, even one that has ended.
-    const latest_once = new WeakMap();
     // Per window, when a chord was last typed here.
     const chord_at = new WeakMap();
     // The windows where the module stopped a key with Alt. Firefox reads the Alt keyup after a stopped keydown as a lone Alt and opens the menu bar, so that keyup stops here too.
@@ -329,12 +329,10 @@
       once.timer = win.setTimeout(() => onces.get(win) === once && once.turn === turn && end_once(win), ONCE_IDLE_MS);
     };
 
-    // `completed` says the sequence ran its leaf, so a late reply may still bring the focus back.
-    function end_once(win, completed = false) {
+    function end_once(win) {
       const once = onces.get(win);
       if (!once) return;
       onces.delete(win);
-      once.cancelled = !completed;
       win.clearTimeout?.(once.timer);
       once.walk.end();
       core.release_keys(win, ONCE_OWNER);
@@ -344,15 +342,12 @@
     // The extension took the held text and opens the line in the page now. Its answer comes only when that line closes, so the hold ends here.
     function line_taken(win, once) {
       if (onces.get(win) !== once || !once.waiting) return;
-      end_once(win, true);
+      end_once(win);
       focus_line(win, once);
     }
 
     function after_reply(win, once) {
-      if (onces.get(win) === once && once.waiting) return end_once(win, true);
-      // A reply that comes after the sequence was cancelled, or once a newer one started, must not take the focus back. A key can start one before the timer runs.
-      const may_refocus = () => latest_once.get(win) === once && !once.cancelled;
-      if (once.refocus && may_refocus()) win.setTimeout(() => may_refocus() && focus_back(win, once.element), 0);
+      if (onces.get(win) === once && once.waiting) end_once(win);
     }
 
     // A line that opens in the page focuses itself inside the page only, and the window's focus would stay in the sidebar, so later keys would miss it. The module's own line panel takes the focus itself.
@@ -364,6 +359,15 @@
       win.gBrowser.selectedBrowser.focus();
     }
 
+    // The record of each window's listener, which holds the first key of a row and of a hint binding, and the keys last told the core.
+    const records = new Map();
+    function forget_held_keys(win) {
+      const record = records.get(win);
+      if (!record) return;
+      record.pending = undefined;
+      record.hint_held = [];
+    }
+
     // `group` is the token of a prefix the walk starts inside, with its key already typed: a pane group, which the sidebar holds itself.
     function start_once(win, group) {
       const element = core.focused_element(win);
@@ -373,13 +377,16 @@
       // A second ask starts the sequence again.
       end_once(win);
       const chords = chords_in(win);
-      const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, refocus: false, walk: undefined };
-      once.walk = core.key_walk(win, { group, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
+      const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined };
+      once.walk = core.key_walk(win, { group, return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
       if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
+      // A key typed before the chord is not the start of a row or a binding typed after the sequence.
+      forget_held_keys(win);
       core.hold_keys(win, ONCE_OWNER);
       onces.set(win, once);
-      latest_once.set(win, once);
       once_timer(win, once);
+      // The extension's ask arms the hold with no key of this feature, so the core hears here that the held keys are gone.
+      retell_pending(win);
       return { ok: true };
     }
 
@@ -432,14 +439,11 @@
       if (step.kind === "held") return;
       if (step.kind === "line") {
         once.waiting = true;
-        once.refocus = false;
         return;
       }
       if (step.kind === "ran") {
-        once.refocus = step.forward && !core.focus_keys(win).includes(step.keys);
         if (step.held) once_timer(win, once);
-        else end_once(win, true);
-        if (!step.forward) win.setTimeout(() => focus_back(win, once.element), 0);
+        else end_once(win);
         return;
       }
       end_once(win);
@@ -448,14 +452,6 @@
       if (step.kind !== "none" || is_field(once.element)) return;
       const refused = core.send("run", { keys: step.keys, count: 0 });
       if (!refused.ok) core.log_once(`a key was not sent to DesertFox: ${refused.problem}`);
-    }
-
-    // After the command the focus goes back to the sidebar element that had it, unless the command put it in a text field or the user left the window.
-    function focus_back(win, element) {
-      if (!element?.isConnected || win.closed || Services.focus?.activeWindow !== win || !core.may_act(win)) return;
-      const now = core.focused_element(win);
-      if (now === element || core.is_field(now) || core.ime_in_field(win) || !has_function(element, "focus")) return;
-      element.focus();
     }
 
     // ---- The tab range in the strip. Firefox keeps the active tab in every multiselection, so `v` first makes the focused tab the active one, and the range's anchor is that tab.
@@ -473,7 +469,10 @@
     function send_range_key(win, range, request, keys) {
       const sent = core.send(request, { keys: keys.join(" ") }, (reply) => {
         if (range === undefined || ranges.get(win) !== range) return;
-        if (reply.value === RANGE_OFF || (!reply.ok && request === RANGE_START)) ranges.delete(win);
+        if (reply.value === RANGE_OFF || (!reply.ok && request === RANGE_START)) {
+          ranges.delete(win);
+          retell_pending(win);
+        }
       });
       if (sent.ok) return;
       core.log_once(`a tab range key was not sent to DesertFox: ${sent.problem}`);
@@ -523,6 +522,36 @@
       return true;
     }
 
+    // ---- The half-typed keys, for the which-key panel. The walk after `<A-o>` and the pane group tells the core its own keys.
+
+    const pending_missing = typeof core.set_pending_keys !== "function";
+
+    function pending_now(win, record) {
+      if (onces.has(win)) return undefined;
+      const range = ranges.get(win);
+      if (range?.pending !== undefined) return { source: "range", keys: [range.pending] };
+      // The held keys of a binding such as `g x B` run longer than the sidebar's one held key, which they begin.
+      const keys = record.hint_held.length > 0 ? record.hint_held : record.pending === undefined ? [] : [record.pending];
+      return keys.length > 0 ? { source: "sidebar", keys: [...keys] } : undefined;
+    }
+
+    // The core hears only a change, so a key that holds nothing does not close a list another feature showed.
+    function tell_pending(win, record) {
+      if (pending_missing) return;
+      const now = pending_now(win, record);
+      const told = record.told;
+      if (told?.source === now?.source && told?.keys.join(" ") === now?.keys.join(" ")) return;
+      record.told = now;
+      // The core keeps one source a window, so new keys replace the old ones without a clear.
+      if (now) core.set_pending_keys(win, now.source, now.keys);
+      else if (told) core.set_pending_keys(win, told.source, undefined);
+    }
+    // For a change with no event of the window: a reply that ended the range.
+    const retell_pending = (win) => {
+      const record = records.get(win);
+      if (record) tell_pending(win, record);
+    };
+
     // ---- Keys of a text field in a panel: the insert table's rows, as in a field on a page. <A-Escape> stays unbound, because a panel has no page to send an Escape to. <C-r> stays Firefox's reload.
 
     // The windows where a key of this feature drew the root list.
@@ -549,7 +578,12 @@
     function on_key(win, record, event) {
       if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing) return;
       const once = onces.get(win);
-      if (once) return once_key(win, once, event);
+      // The hold owns every key, so a key the sidebar held before it no longer begins a row.
+      if (once) {
+        record.pending = undefined;
+        record.hint_held = [];
+        return once_key(win, once, event);
+      }
       const place = place_of(win, event.originalTarget ?? event.target);
       if (!place) {
         record.pending = undefined;
@@ -563,6 +597,8 @@
       // A held one-shot hands its keys to normal mode, so a `d` after it must not act on the range.
       if (chord_key(win, token, event)) {
         end_range(win, true);
+        record.pending = undefined;
+        record.hint_held = [];
         return;
       }
       // The sidebar stops the keys it takes, so the which-key panel's own close on the window never hears them. A key that opens the list shows it again below.
@@ -610,13 +646,19 @@
 
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
-      const record = { pending: undefined, hint_held: [] };
+      const record = { pending: undefined, hint_held: [], told: undefined };
+      records.set(win, record);
       const guarded = (handler) => (event) => {
         try {
           handler(event);
         } catch (error) {
           // A Firefox internal that changed lands here: the key goes on as if the feature were not there.
           core.log_once(`a key was left alone after an error in the sidebar keys: ${error}`);
+        }
+        try {
+          tell_pending(win, record);
+        } catch (error) {
+          core.log_once(`the sidebar's half-typed keys were not told: ${error}`);
         }
       };
       const keydown = guarded((event) => on_key(win, record, event));
@@ -632,19 +674,21 @@
         const region = page_region_of(win, event.originalTarget ?? event.target);
         if (region) last_page_focus.set(win, new WeakRef(region));
       });
-      const blur = () => {
+      const blur = guarded(() => {
         record.pending = undefined;
         record.hint_held = [];
         alt_up_owed.delete(win);
         end_once(win);
-      };
+      });
       const unload = () => detach(win);
       // A tab switch the range did not make leaves Firefox's own selection, and the range's moves would do nothing.
-      // A tab switch also ends the one-shot sequence, unless the line is opening.
-      const tab_select = () => {
+      // A tab switch also ends the one-shot sequence, unless the line is opening, and drops a held first key.
+      const tab_select = guarded(() => {
         ranges.delete(win);
+        record.pending = undefined;
+        record.hint_held = [];
         if (onces.has(win) && !onces.get(win).waiting) end_once(win);
-      };
+      });
       const strip = win.gBrowser?.tabContainer;
       const root = win.windowRoot;
       root.addEventListener("keydown", keydown, true);
@@ -654,6 +698,9 @@
       win.addEventListener("unload", unload, { once: true });
       if (has_function(strip, "addEventListener")) strip.addEventListener("TabSelect", tab_select);
       attached.set(win, () => {
+        record.pending = undefined;
+        record.hint_held = [];
+        tell_pending(win, record);
         root.removeEventListener("keydown", keydown, true);
         root.removeEventListener("keyup", keyup, true);
         win.removeEventListener("focus", focus, true);
@@ -668,6 +715,7 @@
       ranges.delete(win);
       attached.get(win)?.();
       attached.delete(win);
+      records.delete(win);
     }
 
     // A window's type is known only once its document has loaded. A window just opened shows a finished about:blank first.
@@ -723,7 +771,11 @@
         core.on_hello(() => [...onces.keys()].forEach(end_once));
       }
       // A new DesertFox knows no range of the one before.
-      if (!range_missing && typeof core.on_hello === "function") core.on_hello(() => ranges.clear());
+      if (!range_missing && typeof core.on_hello === "function")
+        core.on_hello(() => {
+          ranges.clear();
+          for (const win of records.keys()) retell_pending(win);
+        });
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(BROWSER)) attach_when_loaded(win);
     } catch (error) {

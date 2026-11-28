@@ -33,14 +33,17 @@
 //                              The core does not reset the taker for a key in a field: field_key does that itself. A taker with no field_key keeps the old rule: the core resets it, passes every key in a field, and blurs the field on a plain Escape itself.
 //                              reset(win) drops what the taker holds half typed in `win`, or in every window with no `win`: the core calls it for a key a guard refused and when the module or the toolbar switch goes off.
 //   run_command(id, args, context)  In the sandbox: run a command a feature defined, with its args checked as for a row. Returns false when no feature defines it or the args do not fit.
-//   module_pending(win)        Anywhere: the keys the taker holds half typed in that window's selected tab, as { keys, count? }, or undefined. The which-key feature reads it.
+//   module_pending(win)        Anywhere: the keys the taker holds half typed in that window's selected tab, as { keys, count?, held? }, else the keys of set_pending_keys, or undefined. The which-key feature reads it.
 //   watch_pending(fn)          Anywhere: fn(win) after each key the taker saw and each reset, with `win` undefined for a reset of every window, so a feature can follow module_pending. Returns the call that stops it.
+//   set_pending_keys(win, source, keys, { held? })  In the sandbox: the keys a feature that matches its own table holds half typed in `win`, so the which-key panel lists what can follow. `source` is one of PENDING_SOURCES below and picks the panel set, `keys` a token list, or undefined to clear that source's keys only.
+//                              Setting keys resets the taker's walk in `win`, so the newer keys win. module_pending gives them as { keys, source, held? } while the taker holds no keys there and the selected tab is the one they were set on. A key the taker sees in the window drops them. Returns false for a source or keys it refuses.
 //                              A listener that throws is logged and the key goes on.
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
-//   key_walk(win, { group?, on_reply?, on_line_taken? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
+//   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, return_focus_to? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
 //                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_taken` hears the extension take a line key's held text.
+//                              `hint_leaves: true` makes the hint keys act as they do on the tab's page, for a walk the page's own keys started. `return_focus_to` is the element that had the focus: the focus goes back to it after the leaf, by the one rule every one-shot shares.
 //                              The which-key panels follow it: the root list shows at once when there is no group, until the first key or the end.
 //   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
 //   tab_of_toolbox_address(address, win)  In the sandbox: the tab of `win` that a toolbox opened as a tab inspects, from its address `about:devtools-toolbox?type=tab&id=<browser id>`, or undefined. Only the parameters `type` and `id` count, so a remote target (`remoteId`) maps to nothing, and only a tab of `win` itself.
@@ -167,7 +170,7 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"];
     const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
@@ -423,7 +426,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
-    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", rapid_toggle: "rt" };
+    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();
 
     // The hello goes once to each extension object, only while the module is on, and again when a flag changes. The extension reads it as foreign input.
@@ -968,6 +971,11 @@
     const session_watchers = new Map();
     // Every half-typed key change goes through the taker's `key` or `reset`, so the watchers hear it after those.
     const pending_watchers = new Set();
+    // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table and the strip's tab range.
+    const PENDING_SOURCES = ["sidebar", "range"];
+    // Per window, the keys a feature set with set_pending_keys and the tab selected then.
+    let outside_pending = new WeakMap();
+    const drop_outside_pending = (win) => (win ? outside_pending.delete(win) : (outside_pending = new WeakMap()));
     const command_watchers = [];
     // Runs a command a key named. The watchers see it first, so a watcher that asks the page for something has its question in before the command's own message.
     function run_watched(id, command, context) {
@@ -1354,7 +1362,8 @@
       },
       take_keys(taker) {
         if (key_taker) log_once("two feature files take keys, the first one does");
-        else if (typeof taker?.key === "function" && typeof taker.reset === "function") key_taker = { ...taker, key: (context) => after_pending(context.window, taker.key(context)), reset: (win) => after_pending(win, taker.reset(win)), ...(typeof taker.field_key === "function" && { field_key: (context) => after_pending(context.window, taker.field_key(context)) }) };
+        // A key the taker sees went to a page, and a reset follows a refused key or the module turning off, so keys another feature set there are stale.
+        else if (typeof taker?.key === "function" && typeof taker.reset === "function") key_taker = { ...taker, key: (context) => (outside_pending.delete(context.window), after_pending(context.window, taker.key(context))), reset: (win) => (drop_outside_pending(win), after_pending(win, taker.reset(win))), ...(typeof taker.field_key === "function" && { field_key: (context) => (outside_pending.delete(context.window), after_pending(context.window, taker.field_key(context))) }) };
       },
       run_command(id, args, context) {
         const command = commands.get(id);
@@ -1376,9 +1385,30 @@
         root_list_watchers.add(fn);
         return () => void root_list_watchers.delete(fn);
       },
+      set_pending_keys(win, source, keys, options) {
+        if (!PENDING_SOURCES.includes(source) || !win) return false;
+        if (keys === undefined) {
+          if (outside_pending.get(win)?.source !== source) return true;
+          outside_pending.delete(win);
+        } else {
+          if (!Array.isArray(keys) || keys.length === 0 || keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return false;
+          // The newer keys win: a walk left half typed on the page before the focus moved (by a click, which no key resets) would hide these.
+          key_taker?.reset(win);
+          outside_pending.set(win, { source, keys: [...keys], held: options?.held === true, tab: win.gBrowser?.selectedTab });
+        }
+        after_pending(win);
+        return true;
+      },
+      // The taker's keys come first, so a feature's stale keys never hide a walk under way.
       module_pending(win) {
-        if (typeof key_taker?.pending !== "function") return undefined;
-        return key_taker.pending(win);
+        const walk = typeof key_taker?.pending === "function" ? key_taker.pending(win) : undefined;
+        const outside = outside_pending.get(win);
+        if (walk?.keys?.length > 0 || !outside) return walk;
+        if (outside.tab !== win.gBrowser?.selectedTab) {
+          outside_pending.delete(win);
+          return walk;
+        }
+        return { keys: [...outside.keys], source: outside.source, ...(outside.held && { held: true }) };
       },
       key_walk(win, options) {
         const state = state_for(win);
@@ -1390,7 +1420,7 @@
         }
         const address = address_entry(state, win, browser);
         if (address?.off) return undefined;
-        const walk = key_taker.walk({ window: win, browser, tree: address?.tree ?? state.tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken });
+        const walk = key_taker.walk({ window: win, browser, tree: address?.tree ?? state.tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to });
         if (!walk) return undefined;
         // The holder stops the keydown before the which-key feature's own listener hears it, so the list closes here.
         let root_shown = options?.group === undefined;
@@ -1501,6 +1531,7 @@
       shut_down() {
         fail_awaited("the module shut down");
         key_taker?.reset();
+        drop_outside_pending();
         pending_watchers.clear();
         root_list_watchers.clear();
         try {

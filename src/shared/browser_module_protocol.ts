@@ -7,7 +7,7 @@ import type { Mode } from "./command.ts";
 import type { ContentRequests } from "./messages/map.ts";
 import type { ToastKind } from "./messages/tab.ts";
 import { BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_KEYMAP_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY } from "./config/storage_keys.ts";
-import { BROWSER_BAR_BORDERS, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
+import { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
 import { MODULE_FIREFOX_PAGES } from "./firefox_pages.ts";
 import type { WhichKeyBorder } from "./config.ts";
 import { about_pattern_of } from "./match_pattern.ts";
@@ -61,8 +61,9 @@ export const PANE_DIRECTIONS = ["left", "right"] as const;
 // Where `pane.move` sends what has the focus. Down only docks DevTools at the bottom.
 export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // What a pick does in a hint session on one of Firefox's own pages: click or focus the target, or, for a link to a web address only, open it in a tab, a background tab or a new window, or copy it. The module reads the address itself, so none crosses the channel: a copy keeps the pick in the module, and the extension asks for it once with `page_links.read`.
-// `window` is a module with the `hb` feature (`HELLO_FEATURES`) only, `focus` a module with `hf`, and `hover`, `double_click` and `download` a module with `hx`.
-export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download"] as const;
+// `window` is a module with the `hb` feature (`HELLO_FEATURES`) only, `focus` a module with `hf`, and `hover`, `double_click` and `download` a module with `hx`, and `copy_text`, `copy_html` and `copy_selector` a module with `ht`.
+// The three copy actions of `ht` carry no text: the module copies the target's text, markup or selector into the clipboard itself, and nothing of it crosses the channel or fills a register.
+export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
 // The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`.
@@ -92,6 +93,8 @@ export const DEVTOOLS_TREE_KEYS: DevtoolsKeyRow[] = [
 ];
 // Pushed only to a module whose hello says `devtools_hints`: a module before it refuses a table with an action it does not know, and would lose the tree keys too.
 export const DEVTOOLS_HINT_KEY: DevtoolsKeyRow = { key: "f", action: "hints.start" };
+// A second key for the same action, under the same flag, since a module with `devtools_hints` takes any row for `hints.start`.
+export const DEVTOOLS_HINT_SEMICOLON_KEY: DevtoolsKeyRow = { key: ";", action: "hints.start" };
 // Pushed only to a module whose hello says `devtools_visual`, for the same reason.
 export const DEVTOOLS_VISUAL_KEY: DevtoolsKeyRow = { key: "v", action: "visual.start" };
 // Pushed only to a module whose hello says `devtools_search`, for the same reason.
@@ -110,7 +113,7 @@ export const DEVTOOLS_TOOL_KEYS: DevtoolsKeyRow[] = [
 export const DEVTOOLS_CMDLINE_KEY: DevtoolsKeyRow = { key: ":", action: "cmdline.open" };
 // The rows past the tree keys, each list behind the hello flag of its feature. A new feature adds its flag and rows here, and the background pushes them.
 export const DEVTOOLS_FLAGGED_KEYS = [
-  { flag: "devtools_hints", keys: [DEVTOOLS_HINT_KEY] },
+  { flag: "devtools_hints", keys: [DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] },
   { flag: "devtools_visual", keys: [DEVTOOLS_VISUAL_KEY] },
   { flag: "devtools_search", keys: DEVTOOLS_SEARCH_KEYS },
   { flag: "devtools_tools", keys: DEVTOOLS_TOOL_KEYS },
@@ -257,7 +260,7 @@ export type BarColors = Record<BarRole, string> & Partial<Record<(typeof BAR_OPT
 export type BarTheme = { dark: BarColors; light: BarColors };
 // What the settings say about the bar. The state carries it only while `browser_bar` is on, so its absence tells the module not to draw.
 export type BarWidget = (typeof BROWSER_BAR_WIDGETS)[number];
-export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number] };
+export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number]; mode_style?: (typeof BROWSER_BAR_MODE_STYLES)[number] };
 // `blur_on_load` is the setting of that name, so the module takes the focus out of a field a locked page focused as it loaded. Absent means off.
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
@@ -291,7 +294,11 @@ export const MAX_ADDRESS_TREE_SITES = 32;
 export type WhichKeyTableRow = { keys: string; command: string; more?: true };
 export type WhichKeyTablePanel = { title: string[]; rows: WhichKeyTableRow[] };
 // `root` is the panel of the keys with nothing typed, which `help.whichkey` shows on a locked page. An older module ignores it.
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel };
+// `modes` holds a panel set per table the module matches outside the tree, keyed by path as `panels` is: `sidebar` for the sidebar table (its rows and the `hint.browser` bindings) and `range` for the strip's tab range. A feature names its set when it tells the core its half-typed keys (`set_pending_keys`). An older module ignores the field.
+export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range"] as const;
+export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
+export const MAX_WHICH_KEY_MODE_PANELS = 16;
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>> };
 // The default table is about 13 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 64;
@@ -307,11 +314,12 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `hk`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
 // `hf`: a page session takes the `buttons`, `every`, `prose`, `inputs`, `scrollable`, `headings` and `swipeable` filters and the `focus` action.
 // `hx`: a page session takes the `hover`, `double_click` and `download` actions. The last two always wait for the user's Enter.
+// `ht`: a page session takes the `copy_text`, `copy_html` and `copy_selector` actions, each with the `every` filter. A pick copies at most 64 KB of UTF-8 to the clipboard and tells the extension only whether it worked.
 // `v`: the module runs caret and visual mode on a parent-process about: page (`mode.caret`, `mode.visual`), so it may get the `mode.set` leaves for them and sends `visual.report`.
 // `hb`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
 // `rt`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
 // `c`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
-export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", rapid_toggle: "rt" } as const;
+export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const;
 export const MAX_HELLO_FEATURE_CHARS = 64;
 const KNOWN_FEATURES: readonly string[] = Object.values(HELLO_FEATURES);
 
@@ -486,11 +494,13 @@ export function bar_theme_of(value: unknown): BarTheme | undefined {
 const widgets_of = (value: unknown): BarWidget[] | undefined =>
   Array.isArray(value) && value.length <= BROWSER_BAR_WIDGETS.length && new Set(value).size === value.length && value.every((item) => (BROWSER_BAR_WIDGETS as readonly unknown[]).includes(item)) ? (value as BarWidget[]) : undefined;
 
-// A bar config needs both lists and the border, else it is left out and the module draws nothing.
+// A bar config needs both lists and the border, else it is left out and the module draws nothing. `mode_style` is optional: a bad value is dropped and the module uses its own default.
 export function bar_config_of(value: unknown): BarConfig | undefined {
   if (!is_record(value)) return undefined;
   const [left, right] = [widgets_of(value.left), widgets_of(value.right)];
-  return left && right && (BROWSER_BAR_BORDERS as readonly unknown[]).includes(value.border) ? { left, right, border: value.border as BarConfig["border"] } : undefined;
+  if (!left || !right || !(BROWSER_BAR_BORDERS as readonly unknown[]).includes(value.border)) return undefined;
+  const mode_style = (BROWSER_BAR_MODE_STYLES as readonly unknown[]).includes(value.mode_style) ? (value.mode_style as BarConfig["mode_style"]) : undefined;
+  return { left, right, border: value.border as BarConfig["border"], ...(mode_style && { mode_style }) };
 }
 
 // The sidebar table, or undefined when any part of it is bad: then the sidebar has no keys, and the tab and scroll keys stay. A row may not begin another row, because the module would never see the longer one.
@@ -590,7 +600,7 @@ function which_key_panel_of(value: unknown): WhichKeyTablePanel | undefined {
   return { title: [...(value.title as string[])], rows };
 }
 
-// The table, or undefined when any part is bad: the panel then stays away on locked pages, and the keys stay. A path is a key path with no capture key, which the module could never match. Unknown fields are dropped.
+// The table, or undefined when any part is bad: the panel then stays away on locked pages, and the keys stay. Unknown fields and panel sets are dropped.
 export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (!is_record(value) || !is_record(value.panels)) return undefined;
   if ((json_bytes(value) ?? Number.POSITIVE_INFINITY) > MAX_WHICH_KEY_BYTES) return undefined;
@@ -598,22 +608,41 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (typeof delay_ms !== "number" || !Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > MAX_WHICH_KEY_DELAY_MS) return undefined;
   if (!(WHICH_KEY_BORDERS as readonly unknown[]).includes(border)) return undefined;
   if (skip !== undefined && !(Array.isArray(skip) && skip.length <= MAX_WHICH_KEY_SKIP && skip.every((typed) => is_shown_text(typed, MAX_KEY_CHARS * MAX_SEQUENCE_KEYS)))) return undefined;
-  const paths = Object.keys(value.panels);
-  if (paths.length > MAX_WHICH_KEY_PANELS) return undefined;
-  const panels: Record<string, WhichKeyTablePanel> = {};
-  for (const path of paths) {
-    const tokens = path.split(" ");
-    if (tokens.length > MAX_SEQUENCE_KEYS || !tokens.every(is_key_token)) return undefined;
-    const panel = which_key_panel_of(value.panels[path]);
-    if (!panel) return undefined;
-    // Defined, not assigned, so a `__proto__` path stays a key and sets no prototype.
-    Object.defineProperty(panels, path, { value: panel, enumerable: true, writable: true, configurable: true });
+  const panels = which_key_panels_of(value.panels, MAX_WHICH_KEY_PANELS);
+  if (!panels) return undefined;
+  let modes: WhichKeyTable["modes"];
+  if (value.modes !== undefined) {
+    if (!is_record(value.modes)) return undefined;
+    modes = {};
+    for (const source of WHICH_KEY_MODE_SOURCES) {
+      if (value.modes[source] === undefined) continue;
+      const set = which_key_panels_of(value.modes[source], MAX_WHICH_KEY_MODE_PANELS);
+      if (!set) return undefined;
+      modes[source] = set;
+    }
   }
   const root = value.root === undefined ? undefined : which_key_panel_of(value.root);
   if (value.root !== undefined && !root) return undefined;
   const hint = value.hint === undefined ? undefined : which_key_panel_of(value.hint);
   if (value.hint !== undefined && !hint) return undefined;
-  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }) };
+  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }), ...(modes && Object.keys(modes).length > 0 && { modes }) };
+}
+
+// Panels keyed by path, or undefined when any is bad. A path is a key path with no capture key, which the module could never match.
+function which_key_panels_of(value: unknown, max_panels: number): Record<string, WhichKeyTablePanel> | undefined {
+  if (!is_record(value)) return undefined;
+  const paths = Object.keys(value);
+  if (paths.length > max_panels) return undefined;
+  const panels: Record<string, WhichKeyTablePanel> = {};
+  for (const path of paths) {
+    const tokens = path.split(" ");
+    if (tokens.length > MAX_SEQUENCE_KEYS || !tokens.every(is_key_token)) return undefined;
+    const panel = which_key_panel_of(value[path]);
+    if (!panel) return undefined;
+    // Defined, not assigned, so a `__proto__` path stays a key and sets no prototype.
+    Object.defineProperty(panels, path, { value: panel, enumerable: true, writable: true, configurable: true });
+  }
+  return panels;
 }
 
 // Each entry that fails is left out and its pages keep the global tree, the keys the module took before site rules reached about: pages. Entries past the cap are left out too.

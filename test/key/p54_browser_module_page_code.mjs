@@ -191,6 +191,20 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  // The text copies skip registers on a page of the module's own, but here the page code runs the key as on the web, so the copy goes through the extension and fills its register.
+  // Only Reader View: the PDF viewer's text spans share a corner with their layer, so the label nearest one is not told apart by position.
+  await run_case(";yt copies a paragraph's text on Reader View through the page code", async () => {
+    await home("pc_text_reader");
+    await open_locked("Reader View");
+    await chrome(set_clipboard("before the copy"));
+    await pick_hint_at(".moz-reader-content p", "Reader View for ;yt", [";", "y", "t"]);
+    await poll_until("the text copy on Reader View", async () => (await chrome(clipboard_text)) !== "before the copy", { timeout_ms: 5000 });
+    const copied = (await chrome(clipboard_text)).trim();
+    const shown = await in_selected_page(`(win) => win.document.body.textContent.includes(${JSON.stringify(copied.slice(0, 20))})`);
+    expect(copied.length > 0 && shown, `;yt on Reader View copied ${JSON.stringify(copied)}, which the page does not show`);
+    await close_selected_tab();
+  });
+
   await run_case("keys still work on the PDF viewer after Firefox's second load event for it", async () => {
     await home("pc_pdf_late");
     await open_locked("the PDF viewer");

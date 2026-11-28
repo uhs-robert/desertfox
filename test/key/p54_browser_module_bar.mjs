@@ -105,6 +105,58 @@ export async function run_cases(context) {
     await poll_until("the badge to leave", async () => !(await badge_present()));
   });
 
+  await run_case("the mode is colored text with dashes by default and a colored box with browser_bar_mode_style badge, and its text is the same", async () => {
+    on_teardown(() => run_line(":unset browser_bar_mode_style"));
+    // The ::before content is the dash text of the text style, and the computed background is the box of the badge.
+    const mode_look = () =>
+      chrome(`(async () => {
+        const bar = ${W}.document.getElementById("desertfox-statusbar");
+        const mode = bar && bar.querySelector(".dfx-mode");
+        if (!mode) return null;
+        const style = ${W}.getComputedStyle(mode);
+        return { text: mode.textContent, before: ${W}.getComputedStyle(mode, "::before").content, box: style.backgroundColor, style: bar.getAttribute("data-mode-style") };
+      })()`);
+    const look_is = (style) => async () => {
+      const look = await mode_look();
+      return look?.style === style && look.text === "NORMAL";
+    };
+    await run_line(":unset browser_bar_mode_style");
+    await poll_until("the text style", look_is("text"), { timeout_ms: 8000 });
+    const text = await mode_look();
+    expect(text.text === "NORMAL" && text.before === '"-- "' && text.box === "rgba(0, 0, 0, 0)", `the text style looks like ${JSON.stringify(text)}`);
+    await shot("mode-text");
+    await run_line(":set browser_bar_mode_style badge");
+    await poll_until("the badge style", look_is("badge"), { timeout_ms: 8000 });
+    const badge = await mode_look();
+    expect(badge.text === "NORMAL" && badge.before === "none" && badge.box !== "rgba(0, 0, 0, 0)", `the badge style looks like ${JSON.stringify(badge)}`);
+    await shot("mode-badge");
+    await run_line(":unset browser_bar_mode_style");
+    await poll_until("the text style again", look_is("text"), { timeout_ms: 8000 });
+  });
+
+  await run_case("the text style of ignore mode reads at 4.5 against the real bar background", async () => {
+    const channels = (text) => {
+      const match = /^rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)(?:,\s*([\d.]+))?\)$/.exec(text);
+      expect(match !== null && (match[4] === undefined || Number(match[4]) === 1), `a color the check cannot read or a translucent one: ${text}`);
+      return match.slice(1, 4).map(Number);
+    };
+    const luminance = (rgb) => {
+      const [r, g, b] = rgb.map((channel) => ((channel / 255) <= 0.03928 ? channel / 255 / 12.92 : (((channel / 255) + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    await press_keys("-M", "shift", "-k", "Escape", "-m", "shift");
+    await poll_until("IGNORE in the bar", left_is("IGNORE"), { timeout_ms: 8000 });
+    const drawn = await chrome(`(async () => {
+      const bar = ${W}.document.getElementById("desertfox-statusbar");
+      return { ink: ${W}.getComputedStyle(bar.querySelector(".dfx-mode")).color, background: ${W}.getComputedStyle(bar).backgroundColor };
+    })()`);
+    const [high, low] = [luminance(channels(drawn.ink)), luminance(channels(drawn.background))].sort((a, b) => b - a);
+    const ratio = (high + 0.05) / (low + 0.05);
+    expect(ratio >= 4.5, `the ignore text ${drawn.ink} on ${drawn.background} has contrast ${ratio.toFixed(2)}`);
+    await press_keys("-M", "shift", "-k", "Escape", "-m", "shift");
+    await poll_until("NORMAL again", left_is("NORMAL"), { timeout_ms: 8000 });
+  });
+
   await run_case("the bar corner draws one shape for each border setting, with and without TextFox variables", async () => {
     const root_vars = (set) =>
       chrome(`(async () => {

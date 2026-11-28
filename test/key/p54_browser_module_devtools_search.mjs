@@ -16,7 +16,7 @@ const PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>search<
 const VIM_PREF = "devtools.editor.keymap";
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, on_teardown, sleep } = context;
+  const { setup, expect, poll_until, press_keys, on_teardown, sleep } = context;
   const steps = module_steps(context);
   const { chrome, module_status, set_pref, home, open_tab, in_selected_page } = steps;
 
@@ -27,6 +27,14 @@ export async function run_cases(context) {
     await chrome(`(async () => { ${DT} Services.desertfox_key_test_toolbox = gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: ${JSON.stringify(tool)} }).then(() => "open", (error) => String(error)); })()`);
     await poll_until(`the ${tool} panel to open`, () => chrome(`(async () => { ${TOOLBOX} return tb?.currentToolId === ${JSON.stringify(tool)} && !!tb.getPanel(${JSON.stringify(tool)}); })()`), { timeout_ms: 15000 });
   }
+  // Each case ends with no toolbox open and the page focused. Left to the piece teardown, the toolboxes of the cases before pile up: in one Firefox after the DevTools pieces, a later toolbox then stays on no tool and the inspector panel never opens.
+  const run_case = (name, body) => context.run_case(name, async () => {
+    try {
+      await body();
+    } finally {
+      await chrome(`(async () => { ${DT} const w = ${W}; for (const toolbox of gDevTools.getToolboxes()) await toolbox.destroy(); w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); w.focus(); w.gBrowser.selectedBrowser.focus(); })()`);
+    }
+  });
   const focused = () =>
     chrome(`(async () => { const el = Services.focus.focusedElement; const url = String(Services.focus.focusedWindow?.document?.documentURI ?? ""); return { url: url.replace(/^.*\\//, ""), id: el?.id ?? "", in_console_input: !!el?.closest?.(".jsterm-input-container") }; })()`);
   const where = async () => JSON.stringify(await focused());

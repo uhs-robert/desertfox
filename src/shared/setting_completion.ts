@@ -638,6 +638,17 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "browser_bar_mode_style",
+    "settable": true,
+    "is_toggle": false,
+    "is_list": false,
+    "expectation": "\"text\" or \"badge\"",
+    "values": [
+      "text",
+      "badge"
+    ]
+  },
+  {
     "name": "history_completion_max",
     "settable": true,
     "is_toggle": false,

@@ -2,4 +2,5 @@
 
 // The items either side of the browser bar can list.
 export const BROWSER_BAR_BORDERS = ["none", "auto", "square", "round", "chamfer"] as const;
+export const BROWSER_BAR_MODE_STYLES = ["text", "badge"] as const;
 export const BROWSER_BAR_WIDGETS = ["mode", "pending", "recording", "container", "scroll", "tabs", "url"] as const;

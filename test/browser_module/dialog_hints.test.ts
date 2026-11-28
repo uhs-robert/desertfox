@@ -232,6 +232,18 @@ test("a binding typed in the prompt's field starts nothing, so it types there", 
   assert.deepEqual(run.tokens(), []);
 });
 
+test("in the print dialog a focused select takes the binding, as Firefox opens it with the printer picker focused, while a text field there does not", async () => {
+  const print_url = "chrome://global/content/print.html";
+  const picker = new Node("select", { id: "printer-picker", box: box(20, 100, 200) });
+  const print = started((firefox) => browser_with_dialog(firefox, { url: print_url, extra: [picker] }));
+  print.chrome.focus(picker);
+  assert.ok(print.type_binding().some((event) => event.prevented), "gB typed with the printer select focused was not taken");
+  assert.equal(print.tokens().length, 1);
+  const text = started((firefox) => browser_with_dialog(firefox, { url: print_url }));
+  text.chrome.focus((text.chrome as unknown as { field: Node }).field);
+  assert.ok(!text.type_binding().some((event) => event.prevented), "gB typed in a text field of the print dialog was taken");
+});
+
 test("a settings sub-dialog inside about:preferences adds each frame's place to its buttons' boxes", async () => {
   const run = started((firefox) => browser_with_dialog(firefox, { nested: true }));
   run.type_binding();
