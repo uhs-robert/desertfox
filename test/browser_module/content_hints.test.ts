@@ -1756,3 +1756,13 @@ test("the frame script takes the frames filter with a focus, a hover and a copy 
   }
 });
 
+test("caret and visual start no session on a page in a content process: the mode runs only in the parent's own pages, so the pair is refused whole", async () => {
+  for (const action of ["caret", "visual"]) {
+    const run = picture_run((root) => root.append(el("p", 20, 20, { text: "words" })));
+    assert.equal(run.run.hint_key(), true);
+    assert.equal((await run.run.collect(5, action, undefined, { filter: "prose" }))?.ok, false, action);
+    assert.equal(run.run.rows(5).length, 0, `${action} labelled a content page`);
+    assert.equal(run.run.child_picks().length, 0);
+    assert.equal(run.run.held(), undefined, `${action} kept the window's keys`);
+  }
+});

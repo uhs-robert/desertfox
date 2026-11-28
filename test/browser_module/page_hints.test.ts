@@ -1724,3 +1724,77 @@ test("the frames filter goes with a focus, a hover and a copy only, and every ot
   assert.equal(remote.focused, 0);
 });
 
+// The module's own caret and visual commands, as the pick calls them. `started` records each call's args and context.
+function visual_commands(run: ReturnType<typeof start_on>) {
+  const calls: { id: string; args: Record<string, unknown>; target: unknown; tab: unknown; window: unknown }[] = [];
+  const core = run.firefox.Services.desertfox_browser_module as { define_command(id: string, command: unknown): void };
+  for (const id of ["mode.caret", "mode.visual"]) core.define_command(id, { args: id === "mode.visual" ? { line: { type: "optional_int" } } : {}, run: (context: { args: Record<string, unknown>; target: unknown; tab: unknown; window: unknown }) => calls.push({ id, args: context.args, target: context.target, tab: context.tab, window: context.window }) });
+  return { calls };
+}
+
+test("a prose pick of visual runs mode.visual with the picked element as the target and line 0, a caret pick runs mode.caret with the element as the target, and neither waits for Enter or sends text", async () => {
+  const words = el("p", 40, 40, { text: "  Some words" });
+  const plain_box = el("div", 300, 40);
+  const run = start_on("about:preferences", (root) => root.append(words, plain_box));
+  const { calls } = visual_commands(run);
+  const visual = await labelled_session(run, 5, "visual", { filter: "prose" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, words)], "a box with no text of its own got a label");
+  assert.equal((await visual.pick(words))?.ok, true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(plain([calls[0]!.id, calls[0]!.args]), ["mode.visual", { line: 0 }]);
+  assert.ok(calls[0]!.target === words && calls[0]!.tab === run.chrome.tabs.selectedTab, "the mode got another element or tab");
+  assert.equal(run.marked(), false, "a pick waited for Enter");
+  assert.equal(run.held(), undefined);
+
+  const second = start_on("about:preferences", (root) => root.append(words));
+  const seen = visual_commands(second);
+  const caret = await labelled_session(second, 6, "caret", { filter: "prose" });
+  assert.equal((await caret.pick(words))?.ok, true);
+  assert.deepEqual(plain(seen.calls.map(({ id, args }) => [id, args])), [["mode.caret", {}]]);
+  assert.ok(seen.calls[0]!.target === words);
+});
+
+test("a pick of visual does nothing when the keys typed do not name the hint, or when the page changed since the labels", async () => {
+  const words = el("p", 40, 40, { text: "Some words" });
+  const run = start_on("about:preferences", (root) => root.append(words));
+  const { calls } = visual_commands(run);
+  const untyped = await labelled_session(run, 5, "visual", { filter: "prose" });
+  assert.equal((await untyped.pick(words, false))?.error, "The keys typed do not name this hint");
+  assert.deepEqual(calls, []);
+
+  const again = start_on("about:preferences", (root) => root.append(words));
+  const seen = visual_commands(again);
+  const typed = await labelled_session(again, 6, "caret", { filter: "prose" });
+  Object.assign(again.chrome.browser, { contentDocument: {} });
+  assert.equal((await typed.pick(words))?.error, "The page changed");
+  assert.deepEqual(seen.calls, []);
+
+  // The element sits in another document than the labelled page.
+  const third = start_on("about:preferences", (root) => root.append(words));
+  const unmoved = visual_commands(third);
+  const stray = await labelled_session(third, 7, "visual", { filter: "prose" });
+  Object.assign(words, { ownerDocument: Object.create(third.chrome.page) });
+  assert.equal((await stray.pick(words))?.error, "The page changed");
+  assert.deepEqual(unmoved.calls, []);
+});
+
+test("caret and visual take the prose filter only, and any other filter or none is refused whole", async () => {
+  for (const [action, filter] of [["caret", undefined], ["caret", "every"], ["caret", "links"], ["visual", undefined], ["visual", "buttons"], ["visual", "inputs"], ["visual", "images"]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(el("p", 20, 20, { text: "words" })));
+    const { calls } = visual_commands(run);
+    assert.equal(run.hint_key(), true);
+    assert.equal((await run.collect(5, action, undefined, filter === undefined ? {} : { filter }))?.ok, false, `${action} ${filter}`);
+    assert.equal(run.rows(5).length, 0);
+    assert.deepEqual(calls, []);
+    assert.equal(run.held(), undefined, `${action} ${filter}`);
+  }
+});
+
+test("caret and visual are in the protocol's action list and have no frozen hello code", () => {
+  for (const action of ["caret", "visual"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
+  assert.ok(!Object.hasOwn(protocol.HELLO_FEATURES, "visual_hints"));
+  const bits = (...names: protocol.HelloFeature[]) => ({ b: names.reduce((sum, name) => sum | (1 << protocol.HELLO_FEATURE_BITS[name]), 0).toString(16) });
+  assert.equal(protocol.module_runs_visual_hints(bits("visual_hints", "visual_mode")), true);
+  assert.equal(protocol.module_runs_visual_hints(bits("visual_hints")), false);
+  assert.equal(protocol.module_runs_visual_hints(bits("visual_mode")), false);
+});

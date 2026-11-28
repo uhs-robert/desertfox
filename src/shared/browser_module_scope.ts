@@ -244,7 +244,7 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
 }
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.
-// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`. With `hx` (the `states` flag) it maps hover, double click and download, such as `;hb`, `;2b` and `;dl`. With `ht` (the `texts` flag) it maps the text copies `;yt`, `;yh` and `;yc` and the picture copy `;yi`. With `hint_frames` it maps the frame keys `;ff`, `;hf` and `;yf`.
+// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`. With `hx` (the `states` flag) it maps hover, double click and download, such as `;hb`, `;2b` and `;dl`. With `ht` (the `texts` flag) it maps the text copies `;yt`, `;yh` and `;yc` and the picture copy `;yi`. With `hint_frames` it maps the frame keys `;ff`, `;hf` and `;yf`. With `visuals` (a module with `visual_hints` and `visual_mode`) it maps `;v` and `;V`.
 // Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`extended`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
 export type PageHintChoice = { ok: true; action: PageHintAction; filter?: PageHintFilter; rapid?: true } | { ok: false; problem: string };
 const PAGE_HINT_REFUSAL = "This hint does not run on this page";
@@ -257,7 +257,7 @@ const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", t
 // Only these actions repeat: each pick goes on with no page of its own to change. `tab` is not one, because its pick selects the new tab and that ends the session, so a rapid `tab` is accepted and runs one pick.
 const RAPID_ACTIONS: readonly PageHintAction[] = ["background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false, frames = false): PageHintChoice {
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false, frames = false, visuals = false): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -277,7 +277,7 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   const action = given_action ?? "here";
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const choice = (frames && frame_choice(given_action, filter)) || (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
+  const choice = (visuals && visual_choice(action, filter)) || (frames && frame_choice(given_action, filter)) || (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
   const repeats = choice !== undefined && choice.filter !== "frames" && RAPID_ACTIONS.includes(choice.action);
   if (!choice || (rapid === true && !(extended && (repeats || choice.action === "tab")))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   return { ok: true, ...choice, ...(rapid === true && repeats && { rapid: true as const }) };
@@ -318,6 +318,9 @@ const frame_choice = (given_action: unknown, filter: unknown): Mapped | undefine
   const action = given_action ?? "focus";
   return filter === "frames" && typeof action === "string" && Object.hasOwn(FRAME_ACTIONS, action) ? { action: FRAME_ACTIONS[action]!, filter: "frames" } : undefined;
 };
+
+// What `visual_hints` takes: the caret and visual keys of `;v` and `;V`, on prose only. A module says it only with `visual_mode`, and `page_hint_action_of` is told so by `visuals`.
+const visual_choice = (action: unknown, filter: unknown): Mapped | undefined => ((action === "caret" || action === "visual") && filter === "prose" ? { action, filter } : undefined);
 
 const extended_choice = (action: unknown, filter: unknown): Mapped | undefined => {
   if (filter === "images") return typeof action === "string" && Object.hasOwn(IMAGE_ACTIONS, action) ? { action: IMAGE_ACTIONS[action]!, filter: "images" } : undefined;

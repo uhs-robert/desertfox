@@ -137,6 +137,17 @@
       return false;
     }
 
+    // Puts the caret at the start of the target's first text, as a hint pick asks. Gives false when the target has none.
+    function caret_at_first_text(doc, target) {
+      const walker = doc.createTreeWalker(target, SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!/\S/.test(node.data)) continue;
+        doc.defaultView.getSelection().collapse(node, node.data.search(/\S/));
+        return true;
+      }
+      return false;
+    }
+
     // Takes the line, or one character, from the caret. A collapsed selection stays collapsed where there is no text.
     function extend_here(selection, line) {
       if (line) {
@@ -531,8 +542,9 @@
         const focus_moved = () => end_on_field_focus(record);
         listen(record, top_doc.defaultView, "focusin", focus_moved, true);
         if (doc !== top_doc) listen(record, doc.defaultView, "focusin", focus_moved, true);
-        if (mode === "caret") start_caret_on_text(record);
-        else if (!select_for_visual(doc, given, mode === "visual_line")) return void leave(win);
+        if (mode === "caret") {
+          if (!(given && caret_at_first_text(doc, given))) start_caret_on_text(record);
+        } else if (!select_for_visual(doc, given, mode === "visual_line")) return void leave(win);
         report(record, mode);
       } catch (error) {
         core.log_once(`visual mode ended after an error: ${error}`);
