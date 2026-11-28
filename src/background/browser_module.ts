@@ -295,12 +295,14 @@ export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | un
 
 const shown_text = (text: string, max_chars: number): string => text.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, max_chars);
 
-// The page hint keys that run over sidebar rows: a tab, a background tab, a window or a copy of a row's address, on links. Follow stays out, and so do the actions and filters the sidebar refuses (hover, focus, download, text and picture copies, images).
+// The page hint keys that run over sidebar rows, by the module's own rule: a tab, a background tab, a window or a copy of an address on links, and a follow on links, buttons, every box or prose. The actions and filters the sidebar refuses (hover, focus, download, text and picture copies, images, inputs) stay out.
+const SIDEBAR_LINK_ACTIONS: readonly string[] = ["tab", "background", "window", "yank"];
+const SIDEBAR_FOLLOW_FILTERS: readonly (string | undefined)[] = [undefined, "links", "buttons", "every", "prose"];
 export function sidebar_page_hint_keys_of(keymap: CompiledKeymap | undefined, tree: ScopeTree, hint_links: boolean, hint_filters = false, hint_states = false, hint_texts = false): string[][] {
-  const linking: readonly (string | undefined)[] = ["tab", "background", "window", "yank"];
   return (tree.hint_keys ?? []).filter((typed) => {
     const choice = page_hint_action_of(keymap, typed, hint_links, hint_filters, hint_states, hint_texts);
-    return choice.ok && linking.includes(choice.action) && choice.filter !== "images";
+    if (!choice.ok) return false;
+    return choice.action === "follow" ? SIDEBAR_FOLLOW_FILTERS.includes(choice.filter) : SIDEBAR_LINK_ACTIONS.includes(choice.action) && choice.filter !== "images";
   }).map((typed) => typed.split(" "));
 }
 
@@ -362,7 +364,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     add_panels(panels, shown, shown, []);
     const modes_tree = current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined;
     const mode_branches: Record<WhichKeyModeSource, TreeBranch> = {
-      // The sidebar lists its own rows only: the normal keys do not run there.
+      // The sidebar lists its own rows, then the normal keys it also runs (gB and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there.
       sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["sidebar"] })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal })), ...(mode_rows?.page_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
       range: branch_of_rows((mode_rows?.tab_range_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["tab_visual"] })), [modes_tree?.["tab_visual"], normal]),
     };

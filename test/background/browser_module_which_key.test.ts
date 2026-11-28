@@ -351,15 +351,25 @@ test("the sidebar panel set lists the sidebar's own rows and the hint.browser bi
   assert.deepEqual(which_key_table_of(table), table);
 });
 
-test("the sidebar panel set lists the page hint keys that run over rows, and none of hover, focus, download or the text copies", () => {
+test("the sidebar panel set lists the page hint keys that run over rows, and the follow and link keys, and none of hover, focus, download or the text copies", () => {
   const table = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, true, mode_rows_of())!;
   const sidebar = table.modes!.sidebar!;
   assert.deepEqual(panel_rows(sidebar["w"]), ["h Click element in new window"]);
   assert.deepEqual(sidebar["; y"]!.rows.map((row) => row.keys), ["l"], "a text or picture copy is listed");
   assert.deepEqual(sidebar["; B"]!.rows.map((row) => row.keys), ["l"]);
+  const follow = sidebar[";"]!.rows.map((row) => row.keys);
+  for (const key of ["l", "b", "a", "t"]) assert.ok(follow.includes(key), `; ${key} (follow) is not listed`);
+  assert.ok(!follow.includes("i") && !follow.includes("f"), "a follow on inputs or a focus key is listed");
   const listed = Object.values(sidebar).flatMap((panel) => panel.rows.map((row) => row.command)).join("|");
-  assert.doesNotMatch(listed, /hover|focus|double|download|text|image/i);
+  assert.doesNotMatch(listed, /hover|focus|double|download|copy text|image|input/i);
   assert.ok(Object.keys(sidebar).length <= MAX_WHICH_KEY_MODE_PANELS, "the default keymap is over the mode panel cap");
+});
+
+test("a sidebar row on the path of a page hint key wins in the sidebar panel", () => {
+  const keymap = compiled({ ...empty_config(), keymap: { sidebar: { ";y": { id: "sidebar.first", label: "First row" } } } as never });
+  const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, true, true, true, mode_rows_of(keymap))!;
+  assert.equal(table.modes!.sidebar![";"]!.rows.find((row) => row.keys === "y")?.command, "First row");
+  assert.equal(table.modes!.sidebar!["; y"], undefined, "the hint's prefix panel shadows the sidebar row");
 });
 
 test("the panel sets follow the keymap: a remapped prefix moves its panel, and with no rows or which-key off there is no set", () => {

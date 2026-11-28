@@ -149,7 +149,7 @@ A page hint key typed in a sidebar place runs the session of [Hints on Firefox's
 - The labels take the theme and look of `gB`, since no page sits under them. Every pick there needs the label the user's own keys typed, as on a page. The panel and tree rows still send no text, so text mode does not narrow them.
 - `hover`, `focus`, `double_click`, `download`, the text copies, the picture copy (`copy_image`), the `images` and `inputs` filters and every other pair refuse with "This hint does not run in the sidebar".
 - A hint key after `<A-o>` in the sidebar still goes out as a `run`, and the extension refuses it: the walk starts page hints only on the selected tab.
-- The sidebar's which-key panel set lists the keys of the four link actions (`sidebar_page_hint_keys_of`: tab, background tab, window and the address copy, on links) after its own rows and the `hint.browser` bindings, so a sidebar row on the same path wins. The refused actions stay out, and so does `follow`. A one-key hint key such as `F` has no panel, as a one-key row has none.
+- The sidebar's which-key panel set lists the keys of the four link actions (`sidebar_page_hint_keys_of`: tab, background tab, window and the address copy, on links, and follow on links, buttons, every box and prose) after its own rows and the `hint.browser` bindings, so a sidebar row on the same path wins. The refused actions stay out. A one-key hint key such as `F` has no panel, as a one-key row has none.
 
 ### Hint mode keys
 
