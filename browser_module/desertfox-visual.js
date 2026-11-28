@@ -1,6 +1,6 @@
 // DesertFox browser module, the visual feature: caret and visual mode on a parent-process about: page (about:preferences, about:support, about:addons). See docs/design/browser_module.md, "Caret and visual mode on about: pages".
 // It uses Firefox's own caret browsing and selection, and the status bar shows CARET, VISUAL or V-LINE. It runs the native commands `mode.caret` and `mode.visual {line?}` that a key leaf of the tree names, and that a later hint pick can call with a `target` element in the run context.
-// Moves inside a mode stay Firefox's own (the arrow keys, and Shift with them to extend). Escape ends the mode. The motion engine is a later piece.
+// Inside a mode a fixed table of Vim keys moves Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. Firefox's own arrow keys work too. Escape ends the mode, and so does a text field taking the focus.
 // The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape, a tab switch, a page that goes away, a closing window, the window losing the focus, the user changing the setting, the module turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
 // In a window it asks the core to load it into the core sandbox, where it defines the commands once per process.
 
@@ -24,7 +24,7 @@
   }
 
   function start(core) {
-    const missing = ["may_act", "on_shut_down", "on_hello", "watch_session", "send", "deep_active", "is_field", "set_hello_flag", "define_command"].find((name) => typeof core[name] !== "function");
+    const missing = ["may_act", "on_shut_down", "on_hello", "watch_session", "send", "deep_active", "is_field", "set_hello_flag", "define_command", "claim_mode_keys"].find((name) => typeof core[name] !== "function");
     if (missing) throw new Error(`the core has no ${missing}`);
     const CARET_PREF = "accessibility.browsewithcaret";
     // "unset", "true" or "false": what the pref was before a mode took it. Empty when no mode holds it.
@@ -144,6 +144,154 @@
       return !selection.isCollapsed;
     }
 
+    // ---- Moves inside a mode. Each is a Selection.modify on the page's own window, so the page gets no key event to see or cancel.
+
+    // Key token to [direction, granularity]. `w`, `gg` and `G` are moves of their own below.
+    const MOVES = new Map([
+      ["h", ["backward", "character"]],
+      ["l", ["forward", "character"]],
+      ["j", ["forward", "line"]],
+      ["k", ["backward", "line"]],
+      ["b", ["backward", "word"]],
+      ["0", ["backward", "lineboundary"]],
+      ["$", ["forward", "lineboundary"]],
+    ]);
+    const WHOLE_DOCUMENT_MOVES = new Set(["G", "gg"]);
+    const MAX_COUNT = 99;
+    const SCROLLS = /^(auto|scroll)$/;
+    const SHOW_TEXT = 4;
+
+    const same_place = (selection, node, offset) => selection.focusNode === node && selection.focusOffset === offset;
+
+    // Vim's w goes to the start of the next word. Firefox's forward word stops at the end of a word where `layout.word_select.eat_space_to_next_word` is off (the default outside Windows, measured on Linux), so the move goes two word ends on and back one word start. A second forward move that goes nowhere means the last word, which keeps the first move.
+    function next_word_start(selection, alter) {
+      selection.modify(alter, "forward", "word");
+      const node = selection.focusNode;
+      const offset = selection.focusOffset;
+      selection.modify(alter, "forward", "word");
+      if (same_place(selection, node, offset)) return;
+      selection.modify(alter, "backward", "word");
+    }
+
+    // Firefox's Selection.modify takes no "documentboundary" (measured: the caret stays), so gg and G go to the first and last text that shows.
+    function document_end(doc, forward) {
+      const walker = doc.createTreeWalker(doc.body ?? doc.documentElement, SHOW_TEXT);
+      let found;
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!/\S/.test(node.data) || !node.parentElement?.checkVisibility()) continue;
+        found = node;
+        if (!forward) break;
+      }
+      return found && { node: found, offset: forward ? found.data.length : found.data.search(/\S/) };
+    }
+
+    function go_to_document_end(record, selection, forward) {
+      const place = document_end(record.doc, forward);
+      if (!place) return;
+      if (record.mode === "caret") selection.collapse(place.node, place.offset);
+      else selection.extend(place.node, place.offset);
+    }
+
+    // A mode with no caret yet starts on the text at a point of the view.
+    function place_caret(record, selection) {
+      if (selection.rangeCount > 0) return true;
+      const view = record.doc.defaultView;
+      for (const [x, y] of START_POINTS) {
+        const place = record.doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
+        if (!place) continue;
+        selection.collapse(place.offsetNode, place.offset);
+        return true;
+      }
+      return false;
+    }
+
+    function move(record, token, count) {
+      const selection = record.doc.defaultView.getSelection();
+      if (!place_caret(record, selection)) return;
+      const alter = record.mode === "caret" ? "move" : "extend";
+      const times = WHOLE_DOCUMENT_MOVES.has(token) ? 1 : count;
+      for (let step = 0; step < times; step++) {
+        if (WHOLE_DOCUMENT_MOVES.has(token)) go_to_document_end(record, selection, token === "G");
+        else if (token === "w") next_word_start(selection, alter);
+        else {
+          const [direction, granularity] = MOVES.get(token);
+          selection.modify(alter, direction, granularity);
+          // Line visual mode takes whole lines as it grows, though a line above the start takes in only the start's line start.
+          if (record.mode === "visual_line" && granularity === "line") selection.modify(alter, direction, "lineboundary");
+        }
+      }
+      show_focus(record.doc, selection);
+    }
+
+    // Selection.modify leaves the view where it is (measured), so the focus end is brought into view here: each box that scrolls, from the inside out, then the page. The selection's own scrollIntoView is not there for chrome code (measured).
+    function show_focus(doc, selection) {
+      const node = selection.focusNode;
+      if (!node) return;
+      const range = doc.createRange();
+      range.setStart(node, selection.focusOffset);
+      range.collapse(true);
+      const place = () => range.getClientRects()[0] ?? range.getBoundingClientRect();
+      const view = doc.defaultView;
+      for (let box = node.nodeType === ELEMENT_NODE ? node : node.parentElement; box && box !== doc.documentElement && box !== doc.body; box = box.parentElement) {
+        if (box.scrollHeight <= box.clientHeight || !SCROLLS.test(view.getComputedStyle(box).overflowY)) continue;
+        const top = box.getBoundingClientRect().top + box.clientTop;
+        const { top: focus_top, bottom: focus_bottom } = place();
+        if (focus_top < top) box.scrollTop -= top - focus_top;
+        else if (focus_bottom > top + box.clientHeight) box.scrollTop += focus_bottom - top - box.clientHeight;
+      }
+      const { top, bottom } = place();
+      if (top < 0) view.scrollBy(0, top);
+      else if (bottom > view.innerHeight) view.scrollBy(0, bottom - view.innerHeight);
+    }
+
+    function swap_ends(record) {
+      const selection = record.doc.defaultView.getSelection();
+      if (selection.rangeCount === 0) return;
+      selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset);
+    }
+
+    const is_move_key = (token) => MOVES.has(token) || token === "w" || token === "G";
+
+    // A count and a half-typed g sit on the record, so they end with the mode. A g and then another key drops the g, and the key counts on its own.
+    function claim_key({ window: win, browser, document, token }) {
+      const record = modes.get(win);
+      if (!record || record.browser !== browser || (document !== record.doc && document !== record.top_doc)) return false;
+      const typed = record.typed;
+      const after_g = typed.g;
+      typed.g = false;
+      if (after_g && token === "g") return take(() => move(record, "gg", 1));
+      if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
+        typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
+        return true;
+      }
+      if (token === "g") {
+        typed.g = true;
+        return true;
+      }
+      const count = Math.max(1, typed.count);
+      typed.count = 0;
+      if (token === "o" && record.mode !== "caret") return take(() => swap_ends(record));
+      if (!is_move_key(token)) return false;
+      return take(() => move(record, token, count));
+
+      // An error here ends the mode, so a broken move never keeps keys.
+      function take(run) {
+        try {
+          run();
+        } catch (error) {
+          core.log_once(`visual mode ended after an error: ${error}`);
+          leave(win);
+        }
+        return true;
+      }
+    }
+
+    // A text field that takes the focus ends the mode, so the field gets its keys and the bar stops saying CARET.
+    function end_on_field_focus(record) {
+      if (core.is_field(focus_of(record.top_doc).element) || (record.doc !== record.top_doc && core.is_field(core.deep_active(record.doc)))) leave(record.win);
+    }
+
     // ---- Entering and leaving.
 
     function report(record, mode) {
@@ -231,7 +379,7 @@
       // A key typed into a field is the field's.
       if (!given && core.is_field(element)) return;
       leave(win, { quiet: true });
-      const record = { win, browser, tab, mode, doc, top_doc, undo: [] };
+      const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, g: false } };
       modes.set(win, record);
       try {
         take_caret_pref(win);
@@ -253,6 +401,9 @@
         });
         listen(record, top_doc.defaultView, "pagehide", end);
         if (doc !== top_doc) listen(record, doc.defaultView, "pagehide", end);
+        const focus_moved = () => end_on_field_focus(record);
+        listen(record, top_doc.defaultView, "focusin", focus_moved, true);
+        if (doc !== top_doc) listen(record, doc.defaultView, "focusin", focus_moved, true);
         if (mode !== "caret" && !select_for_visual(doc, given, mode === "visual_line")) return void leave(win);
         report(record, mode);
       } catch (error) {
@@ -271,6 +422,7 @@
       }
     };
 
+    core.claim_mode_keys(claim_key);
     core.define_command("mode.caret", { args: {}, run: (context) => run_mode(context, "caret") });
     core.define_command("mode.visual", { args: { line: { type: "optional_int" } }, run: (context) => run_mode(context, context.args.line === 1 ? "visual_line" : "visual") });
 
