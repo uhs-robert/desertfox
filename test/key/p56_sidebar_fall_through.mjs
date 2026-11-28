@@ -1,4 +1,5 @@
 // The keys the sidebar table does not bind fall through to the locked-page tree with the focus in Firefox's sidebar: J, gt and tn change the tab, <C-d> scrolls the page, : and tt open their lines in the page, and the focus stays in the panel.
+// A count before j repeats the move, and before a key that falls through it goes into the walk.
 // A key that binds nothing there (Y binds nothing in the test keymap) and a mode key (i) stay Firefox's, and in the search box every key types text.
 // Set DESERTFOX_SHOT_DIR to also save a screenshot of the t panel over the history list.
 import { join } from "node:path";
@@ -138,6 +139,25 @@ export async function run_cases(context) {
     await in_list();
     await press_keys("t", "t");
     await explain(wait_cmdline((line) => line.open && line.ready, "the prompt of tt to open in the page"));
+    await close_cmdline();
+    await hide_panel();
+  });
+
+  await run_case("a count before j moves the list that many rows, and a count before : still opens the page's line", async () => {
+    const row = await in_list();
+    await press_keys("j");
+    const one_down = (await focus()).panel;
+    expect(one_down !== row, "j moved nothing, so the history has too few rows for this case");
+    await press_keys("j");
+    await explain(poll_until("the second j to move the list", async () => (await focus()).panel !== one_down));
+    const two_down = (await focus()).panel;
+    expect(two_down !== row, "two j moved nothing, so the history has too few rows for this case");
+    await press_keys("g", "g");
+    await explain(poll_until("gg to go back to the first row", async () => (await focus()).panel === row));
+    await press_keys("2", "j");
+    await explain(poll_until("2j to move the list by two rows", async () => (await focus()).panel === two_down));
+    await press_keys("3:");
+    await explain(wait_cmdline((line) => line.open, "the page's line to open after 3:"));
     await close_cmdline();
     await hide_panel();
   });
