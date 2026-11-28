@@ -69,11 +69,11 @@ test("a hint line with only the args a key maps works, and any other arg refuses
   assert.equal(starts.length, 4);
 });
 
-test("a run no command line submitted, another command and an older module are left to the router, and the module hears nothing", async () => {
+test("a run the panel's page did not send, another command and an older module are left to the router, and the module hears nothing", async () => {
   const hinted = typed_args("hint --links");
-  for (const from_line of [false]) {
+  for (const from_panel of [false]) {
     const { run, calls } = stubs();
-    assert.equal(await run("hint.run", hinted, 7, from_line), undefined, "a run no line submitted");
+    assert.equal(await run("hint.run", hinted, 7, from_panel), undefined, "a run the panel's page did not send");
     assert.deepEqual(calls, []);
   }
   const other = stubs();

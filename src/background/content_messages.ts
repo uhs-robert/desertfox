@@ -130,6 +130,7 @@ export const content_handlers = (deps: ContentDeps) => {
             ...(frame_id === undefined ? {} : { frame_id }),
             ...(!deps.is_own_page(sender) && { from_page: true }),
             ...(request.from_line === true && { from_line: true as const }),
+            ...(panel_tab_id !== undefined && { from_panel: true as const }),
             ...(noted_run !== undefined && { noted_run }),
           });
         });
