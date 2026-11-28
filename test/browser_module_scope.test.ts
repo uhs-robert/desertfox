@@ -283,6 +283,26 @@ test("a hint key on one of Firefox's own pages maps to the page action of its bi
   assert.equal(page_hint_action_of(undefined, "f").ok, false);
 });
 
+test("a module with the hb feature also maps links alone, images, a new window and a repeating session, and the rest stay refused", () => {
+  const keymap = compiled({ normal: { gR: { id: "hint.run", args: { action: "here", filter: "links", rapid: true } }, gT: { id: "hint.run", args: { action: "tab", filter: "links", rapid: true } }, gM: { id: "hint.run", args: { filter: "media" } } } });
+  const action = (keys: string) => page_hint_action_of(keymap, keys, true);
+  assert.deepEqual(action("; l"), { ok: true, action: "follow", filter: "links" });
+  assert.deepEqual(action("; I"), { ok: true, action: "tab", filter: "images" });
+  assert.deepEqual(action("; y I"), { ok: true, action: "yank", filter: "images" });
+  assert.deepEqual(action("; y l"), { ok: true, action: "yank", filter: "links" });
+  assert.deepEqual(action("; B I"), { ok: true, action: "background", filter: "images" });
+  assert.deepEqual(action("; n l"), { ok: true, action: "window" });
+  assert.deepEqual(action("w h"), { ok: true, action: "window" });
+  assert.deepEqual(action("; Y"), { ok: true, action: "yank", filter: "links", rapid: true });
+  assert.deepEqual(action("g T"), { ok: true, action: "tab", rapid: true });
+  assert.deepEqual(action("f"), { ok: true, action: "follow" });
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  // A rapid click, a filter that needs page code and a delete are refused still. So is every new mapping for a module without the feature.
+  for (const keys of ["g R", "g M", "; b", "; x l", "; y h"]) assert.deepEqual(action(keys), refused, keys);
+  for (const keys of ["; l", "; I", "w h", "; Y", "; y I", "; n l"]) assert.deepEqual(page_hint_action_of(keymap, keys), refused, keys);
+  assert.deepEqual(page_hint_action_of(keymap, "; y l"), { ok: true, action: "yank" });
+});
+
 const with_rules = (site_rules: unknown[]): CompiledKeymap => compile_config({ config: { ...empty_config(), settings: { site_rules } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
 const published = (keymap: CompiledKeymap) => address_trees_of_keymap(keymap, allowed, real_check);
 const address_trees = (site_rules: unknown[]) => address_trees_of_keymap(with_rules(site_rules), allowed, real_check);

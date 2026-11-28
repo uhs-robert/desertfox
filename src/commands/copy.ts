@@ -7,7 +7,6 @@ import { format_page_link } from "../shared/copy/page_link.ts";
 import { dedupe_links, format_link_list } from "../shared/copy/link_list.ts";
 import type { ListFormat as LinkFormat } from "../shared/copy/link_list.ts";
 import { parse_page_links } from "../shared/browser_module_page_links.ts";
-import type { PageLinkScope } from "../shared/browser_module_page_links.ts";
 import { browser_module_call } from "../background/browser_module_call.ts";
 import { strip_tracking } from "../shared/copy/strip_tracking.ts";
 import { show_toast_on_tab, page_of } from "../background/browser_deps.ts";
@@ -126,7 +125,7 @@ define("copy.links", {
 export type CopyPageLinksDeps = {
   page: (ctx: CommandContext) => Promise<{ url: string } | undefined>;
   // The module's read of the page's links: the reply value is foreign JSON text.
-  ask_links: (ctx: CommandContext, scope: PageLinkScope) => Promise<{ ok: true; value?: string } | { ok: false; error: string }>;
+  ask_links: (ctx: CommandContext, scope: string) => Promise<{ ok: true; value?: string } | { ok: false; error: string }>;
   is_private: (ctx: CommandContext) => Promise<boolean>;
   strip_patterns: () => Promise<(address: string) => readonly string[]>;
   write_clipboard: (text: string) => Promise<void>;
@@ -139,7 +138,7 @@ const MODULE_LACKS_LINKS = "no handler for this kind";
 
 // `copy.links` for a page with no DesertFox page code (see `LOCKED_VARIANTS` in shared/browser_module_scope.ts). The browser module reads the links, and everything after that is the page's own path: strip, dedupe, format, clipboard, registers.
 export function make_copy_page_links_handler(deps: CopyPageLinksDeps) {
-  return async (ctx: CommandContext, args: { scope: PageLinkScope; format: LinkFormat; register?: string }): Promise<void> => {
+  return async (ctx: CommandContext, args: { scope: string; format: LinkFormat; register?: string }): Promise<void> => {
     const page = await deps.page(ctx);
     if (!page) throw new RuntimeRefusal("No page to copy");
     const register = args.register ?? "";
@@ -160,7 +159,8 @@ export function make_copy_page_links_handler(deps: CopyPageLinksDeps) {
   };
 }
 
-const copy_page_links = make_copy_page_links_handler({
+// Also the copy of a hint session's picks (`scope` is `picked:<session>`, see `PICKED_LINKS_SCOPE`), which the hint key's own register arg never changes.
+export const copy_page_links = make_copy_page_links_handler({
   page: (ctx) => page_of(ctx.tab_id),
   ask_links: async (ctx, scope) => (ctx.tab_id === undefined ? { ok: false, error: "No page to copy" } : browser_module_call.call("page_links.read", { tab_id: ctx.tab_id, scope })),
   is_private: is_private_context,
