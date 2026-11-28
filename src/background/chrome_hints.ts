@@ -131,9 +131,9 @@ export type KeyStep = { view: HintView; tokens: string[] } | { pick: number } | 
 const PICKER_TOKENS = new Set(["<Tab>", "<S-Tab>", "<Enter>", "<Space>", "<Backspace>"]);
 const OLDER_MODULE_KEYS: Record<string, string> = { Backspace: "<Backspace>", Enter: "<Enter>", Tab: "<Tab>", " ": "<Space>" };
 const MAX_TOKENS = 64;
-// The actions where Space offers rapid. The module also repeats `tab`, but a tab pick selects the new tab, and a tab switch ends a page session, so Space offers it nowhere.
 // What a text copy of the module says once it worked. The text itself never comes back.
 const COPY_NOTICES: Readonly<Record<string, string>> = { copy_text: "Copied text", copy_html: "Copied HTML", copy_selector: "Copied selector" };
+// The actions where Space offers rapid. The module also repeats `tab`, but a tab pick selects the new tab, and a tab switch ends a page session, so Space offers it nowhere.
 const RAPID_TOGGLE_ACTIONS: readonly string[] = ["background", "yank"];
 const is_char_token = (token: string): boolean => [...token].length === 1 && !/[\s\p{Cc}\p{Cf}]/u.test(token);
 
