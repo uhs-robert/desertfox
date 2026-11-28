@@ -368,7 +368,8 @@ test("a module with the hb feature also maps links alone, images, a new window a
   assert.deepEqual(action("; n l"), { ok: true, action: "window" });
   assert.deepEqual(action("w h"), { ok: true, action: "window" });
   assert.deepEqual(action("; Y"), { ok: true, action: "yank", filter: "links", rapid: true });
-  assert.deepEqual(action("g T"), { ok: true, action: "tab", rapid: true });
+  // A rapid tab is accepted and runs one pick: its pick selects the new tab, which ends the session.
+  assert.deepEqual(action("g T"), { ok: true, action: "tab" });
   assert.deepEqual(action("f"), { ok: true, action: "follow" });
   const refused = { ok: false, problem: "This hint does not run on this page" };
   // A rapid click, a filter that needs page code and a delete are refused still. So is every new mapping for a module without the feature.

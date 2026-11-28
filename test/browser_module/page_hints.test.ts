@@ -466,6 +466,20 @@ test("a tab, a background tab and a copy label only links to the web, take the a
   assert.equal((await none.collect(5, "yank"))?.error, "Nothing to hint here");
 });
 
+test("a rapid tab pick opens one tab and ends the session, and a rapid background pick keeps it", async () => {
+  for (const [action, stays] of [["tab", false], ["background", true]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)));
+    const [one] = run.chrome.page_root.children as [Node];
+    const { pick } = await labelled_session(run, 5, action, { filter: "links", rapid: 1 });
+    assert.equal((await pick(one))?.ok, true);
+    // The real selection of the new tab fires TabSelect, which the fake tab strip leaves to the test.
+    if (action === "tab") run.chrome.win.fire("TabSelect");
+    assert.deepEqual(run.chrome.opened.map(({ address }) => address), ["https://one.test/"]);
+    assert.equal(run.page_layers().length, stays ? 1 : 0, `${action}: layers after the pick`);
+    assert.equal(run.held() !== undefined, !stays === false, `${action}: keys after the pick`);
+  }
+});
+
 const image = (src: string, left: number, top: number) => el("img", left, top, { currentSrc: src, src });
 
 test("the links filter labels links only and a pick clicks one, and the images filter labels images only and opens or copies their web address", async () => {
