@@ -693,12 +693,13 @@
     }
 
     // This code runs as the system, so a canvas gives up the pixels of any image. A page's own code could not read a cross-origin picture, so the copy waits for the same rule: the image comes from the page's own origin, or a CORS request let it in.
+    // A page's own canvas also taints a non-CORS image that went through a cross-origin redirect, whatever its final origin, so that case needs `hadCrossOriginRedirects` to be false. A request that does not say refuses.
     // The request's `CORSMode` takes the values of the platform's CORSMode: 0 none, 1 anonymous, 2 with credentials. Only the two CORS values count, so a value this code does not know refuses.
     const CORS_MODES_THAT_READ = [1, 2];
     function image_is_readable(element) {
       const request = element.getRequest(Components.interfaces.nsIImageLoadingContent.CURRENT_REQUEST);
       if (!request) return false;
-      return CORS_MODES_THAT_READ.includes(request.CORSMode) || element.ownerDocument.nodePrincipal.subsumes(request.imagePrincipal);
+      return CORS_MODES_THAT_READ.includes(request.CORSMode) || (request.hadCrossOriginRedirects === false && element.ownerDocument.nodePrincipal.subsumes(request.imagePrincipal));
     }
     function image_reply(element) {
       if (!image_loaded(element)) return { ok: false, error: "image_not_loaded" };

@@ -113,7 +113,7 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
     TextDecoder,
     content: chrome.content,
     Services: { prefs: firefox.Services.prefs, appinfo: { remoteType: remote_type } },
-    Components: { interfaces: { nsIImageLoadingContent: { CURRENT_REQUEST: 0 }, imgIRequest: { CORS_NONE: 1 } } },
+    Components: { interfaces: { nsIImageLoadingContent: { CURRENT_REQUEST: 0 } } },
     ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.set(next_timer, run), next_timer++), clearTimeout: (id: number) => void timers.delete(id) }) },
     addMessageListener: (name: string, listener: (message: { data: unknown }) => void) => message_listeners.set(name, [...(message_listeners.get(name) ?? []), listener]),
     addEventListener: (type: string, listener: (event: unknown) => void) => events.set(type, (events.get(type) ?? new Set()).add(listener)),
@@ -1578,8 +1578,8 @@ const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5]);
 const OWN_ORIGIN = "https://addons.mozilla.org/";
 
 // An image with the request the frame script reads its origin from. `origin` is where the pixels came from, `cors` is the CORS mode of the request (0 none, 1 anonymous, 2 with credentials).
-const picture = (left: number, top: number, { origin = OWN_ORIGIN, cors = 0, ...props }: { origin?: string; cors?: number } & Record<string, unknown> = {}) =>
-  el("img", left, top, { currentSrc: `${origin}p.png`, complete: true, naturalWidth: 40, naturalHeight: 30, getRequest: () => ({ CORSMode: cors, imagePrincipal: { spec: origin } }), ...props });
+const picture = (left: number, top: number, { origin = OWN_ORIGIN, cors = 0, redirected = false, ...props }: { origin?: string; cors?: number; redirected?: boolean } & Record<string, unknown> = {}) =>
+  el("img", left, top, { currentSrc: `${origin}p.png`, complete: true, naturalWidth: 40, naturalHeight: 30, getRequest: () => ({ CORSMode: cors, hadCrossOriginRedirects: redirected, imagePrincipal: { spec: origin } }), ...props });
 
 // A page document that makes canvases, and a parent that writes images. `drawn` lists the canvases and `written` what reached the clipboard.
 function picture_run(build: (root: Node) => void, png: () => Buffer = () => PNG_BYTES) {
@@ -1597,7 +1597,7 @@ function picture_run(build: (root: Node) => void, png: () => Buffer = () => PNG_
     },
   });
   const { classes, interfaces } = run.firefox.Components;
-  classes["@mozilla.org/image/tools;1"] = { getService: () => ({ decodeImageFromArrayBuffer: (buffer: ArrayBuffer) => (decoded.push(buffer), { decoded: true }) }) };
+  classes["@mozilla.org/image/tools;1"] = { getService: () => ({ decodeImageFromArrayBuffer: (buffer: ArrayBuffer) => (decoded.push(buffer), { decoded: true, width: 40, height: 30 }) }) };
   classes["@mozilla.org/widget/transferable;1"] = {
     createInstance: () => {
       const transferable = { init: () => undefined, addDataFlavor: () => undefined, set: undefined as unknown, setTransferData: (flavor: string, image: unknown) => void (transferable.set = { flavor, image }) };
@@ -1618,7 +1618,7 @@ test("a picture copy on a restricted host draws the page's own image in the fram
   assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, own)!, run.id_of(5, data)!].sort(), "an unloaded image or a text box was labelled");
   assert.equal((await pick(own))?.ok, true);
   assert.deepEqual(drawn.map(({ width, height, from }) => [width, height, from === own]), [[40, 30, true]]);
-  assert.deepEqual(written, [{ flavor: "image/png", image: { decoded: true } }]);
+  assert.deepEqual(written, [{ flavor: "image/png", image: { decoded: true, width: 40, height: 30 } }]);
   assert.deepEqual([...Buffer.from(decoded[0]!)], [...PNG_BYTES]);
   assert.deepEqual(run.copied, []);
   assert.equal(run.marked(), false, "a picture copy waited for Enter");
@@ -1628,7 +1628,7 @@ test("a picture copy on a restricted host draws the page's own image in the fram
 });
 
 test("a picture copy on a restricted host refuses an image of another site, lets one in that a CORS request let in, and never draws the refused one", async () => {
-  for (const [name, props, ok] of [["another site", { origin: "https://cdn.example.test/" }, false], ["CORS anonymous", { origin: "https://cdn.example.test/", cors: 1 }, true], ["CORS with credentials", { origin: "https://cdn.example.test/", cors: 2 }, true], ["a CORS mode this code does not know", { origin: "https://cdn.example.test/", cors: 3 }, false], ["the same site", {}, true]] as const) {
+  for (const [name, props, ok] of [["another site", { origin: "https://cdn.example.test/" }, false], ["CORS anonymous", { origin: "https://cdn.example.test/", cors: 1 }, true], ["CORS with credentials", { origin: "https://cdn.example.test/", cors: 2 }, true], ["a CORS mode this code does not know", { origin: "https://cdn.example.test/", cors: 3 }, false], ["the same site", {}, true], ["the same site after a cross-origin redirect", { redirected: true }, false], ["CORS after a cross-origin redirect", { cors: 1, redirected: true }, true]] as const) {
     const pic = picture(20, 20, props);
     const { run, drawn, written } = picture_run((root) => root.append(pic));
     const { pick } = await labelled(run, 5, "copy_image", { filter: "images" });

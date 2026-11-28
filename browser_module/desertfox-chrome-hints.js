@@ -1881,6 +1881,8 @@
         if (bytes.byteLength === 0) return { ok: false, error: COPY_ERRORS.failed };
         if (bytes.byteLength > MAX_IMAGE_BYTES) return { ok: false, error: IMAGE_ERRORS.too_large };
         const image = Components.classes["@mozilla.org/image/tools;1"].getService(Components.interfaces.imgITools).decodeImageFromArrayBuffer(bytes, "image/png");
+        // The size the PNG declares is only known after the decode, and a content process could send a small PNG of huge dimensions.
+        if (!(image.width * image.height <= MAX_IMAGE_PIXELS)) return { ok: false, error: IMAGE_ERRORS.too_large };
         const transferable = Components.classes["@mozilla.org/widget/transferable;1"].createInstance(Components.interfaces.nsITransferable);
         transferable.init(null);
         transferable.addDataFlavor("image/png");
@@ -1892,7 +1894,7 @@
       }
     }
 
-    // A picture of a page of Firefox's own, whose document runs with the system principal, so a canvas reads any image it draws. The picture is already loaded and the page's own, and the copy goes only to the clipboard.
+    // A picture of a page that runs in the parent process. Such a page also shows moz-extension: icons and remote images, and its canvas reads any of them. No taint check is needed: the page already shows the picture, and the pixels go only to the user's clipboard after a label the user typed.
     function copy_image_of(element) {
       try {
         if (!image_loaded(element)) return { ok: false, error: IMAGE_ERRORS.not_loaded };

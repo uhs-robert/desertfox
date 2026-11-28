@@ -203,6 +203,21 @@ export async function run_cases(context) {
     await copy_picture_with("#far", ";yi on an image of another origin");
     await sleep(1000);
     expect((await chrome(clipboard_text)) === "before the copy" && !(await chrome(has_image)), "a picture of another origin reached the clipboard");
+    await copy_picture_with("#near", ";yi again, to paste");
+    await poll_until(";yi: the clipboard to hold an image", () => chrome(has_image), { timeout_ms: 5000 });
+    // The copy must paste as an image into the page's own editable box, as a copy from Firefox's Copy Image does.
+    await in_selected_page(`(win) => {
+      const box = win.document.createElement("div");
+      box.id = "df_paste";
+      box.contentEditable = "true";
+      box.style.cssText = "position: absolute; left: 400px; top: 300px; width: 200px; height: 100px";
+      win.document.body.append(box);
+      box.focus();
+      return win.document.activeElement === box;
+    }`);
+    await press_keys("-M", "ctrl", "v", "-m", "ctrl");
+    await poll_until(";yi: the image to paste into an editable box", () => in_selected_page(`(win) => !!win.document.querySelector("#df_paste img")`), { timeout_ms: 5000 });
+    await in_selected_page(`(win) => { win.document.getElementById("df_paste").remove(); return true; }`);
   });
 
   await tab_case(";yi on about:support copies an image of the page as an image", async () => {

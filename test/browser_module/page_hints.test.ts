@@ -1555,6 +1555,8 @@ function picture_world(png: () => Buffer = () => PNG_BYTES) {
   const drawn: { width: number; height: number; from: unknown }[] = [];
   const written: { flavor: string; image: unknown }[] = [];
   const decoded: ArrayBuffer[] = [];
+  // The size the decoder reports for the PNG, which a test sets to what a forged PNG declares.
+  const decoded_size = { width: 40, height: 30 };
   const canvas = () => {
     const entry = { width: 0, height: 0, from: undefined as unknown };
     drawn.push(entry);
@@ -1565,7 +1567,7 @@ function picture_world(png: () => Buffer = () => PNG_BYTES) {
   const install = (run: ReturnType<typeof start_on>) => {
     Object.assign(run.chrome.page, { createElementNS: (_ns: string, name: string) => (name === "canvas" ? make.canvas() : new Node(name)) });
     const { classes, interfaces } = run.firefox.Components;
-    classes["@mozilla.org/image/tools;1"] = { getService: () => ({ decodeImageFromArrayBuffer: (buffer: ArrayBuffer, type: string) => (decoded.push(buffer), { decoded_as: type }) }) };
+    classes["@mozilla.org/image/tools;1"] = { getService: () => ({ decodeImageFromArrayBuffer: (buffer: ArrayBuffer, type: string) => (decoded.push(buffer), { decoded_as: type, ...decoded_size }) }) };
     classes["@mozilla.org/widget/transferable;1"] = {
       createInstance: () => {
         const transferable = { init: () => undefined, addDataFlavor: () => undefined, set: undefined as { flavor: string; image: unknown } | undefined, setTransferData: (flavor: string, image: unknown) => void (transferable.set = { flavor, image }) };
@@ -1575,7 +1577,7 @@ function picture_world(png: () => Buffer = () => PNG_BYTES) {
     Object.assign(interfaces, { nsITransferable: {}, nsIClipboard: { kGlobalClipboard: 0 }, imgITools: {} });
     Object.assign(run.firefox.Services, { clipboard: { setData: (transferable: { set?: { flavor: string; image: unknown } }) => void written.push(transferable.set!) } });
   };
-  return { drawn, written, decoded, page_image, install, make };
+  return { drawn, written, decoded, decoded_size, page_image, install, make };
 }
 
 test("a picture copy draws a loaded image on a canvas of its own size, puts the PNG on the clipboard as an image, and sends nothing of it to the extension", async () => {
@@ -1587,7 +1589,7 @@ test("a picture copy draws a loaded image on a canvas of its own size, puts the 
   assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, pic)], "only the image was labelled, and a chrome: image counts");
   assert.equal((await pick(pic))?.ok, true);
   assert.deepEqual(world.drawn.map(({ width, height, from }) => [width, height, from === pic]), [[40, 30, true]]);
-  assert.deepEqual(world.written, [{ flavor: "image/png", image: { decoded_as: "image/png" } }]);
+  assert.deepEqual(world.written, [{ flavor: "image/png", image: { decoded_as: "image/png", width: 40, height: 30 } }]);
   assert.deepEqual([...Buffer.from(world.decoded[0]!)], [...PNG_BYTES]);
   assert.deepEqual(run.copied, [], "the image went through the text clipboard helper");
   assert.equal(run.chrome.opened.length, 0);
@@ -1630,12 +1632,14 @@ test("a picture copy refuses an image that stopped being loaded, one over 16 mil
     ["too many pixels", (pic) => void Object.assign(pic, { naturalWidth: 5000, naturalHeight: 5000 }), () => PNG_BYTES, "The image is too large to copy"],
     ["PNG over 8 MB", () => undefined, () => Buffer.alloc(8 * 1024 * 1024 + 1, 7), "The image is too large to copy"],
     ["empty PNG", () => undefined, () => Buffer.alloc(0), "Could not copy"],
+    ["a PNG that declares 30000 by 30000", () => undefined, () => PNG_BYTES, "The image is too large to copy"],
   ];
   for (const [name, change, png, error] of cases) {
     const world = picture_world(png);
     const pic = world.page_image(20, 20);
     const run = start_on("about:preferences", (root) => root.append(pic));
     world.install(run);
+    if (name.startsWith("a PNG that declares")) Object.assign(world.decoded_size, { width: 30000, height: 30000 });
     const { pick } = await labelled_session(run, 5, "copy_image", { filter: "images" });
     change(pic);
     const picked = await pick(pic);

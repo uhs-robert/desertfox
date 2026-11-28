@@ -236,6 +236,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     generateQI: (names: string[]) => () => names,
     // The base64url decode of Firefox's ChromeUtils, to an ArrayBuffer.
     base64URLDecode: (text: string) => {
+      // Like Firefox's, it refuses a character outside the base64url alphabet and a length no encoding gives.
+      if (!/^[A-Za-z0-9_-]*={0,2}$/.test(text) || text.replace(/=+$/, "").length % 4 === 1) throw new Error("invalid base64url");
       const bytes = Buffer.from(text, "base64url");
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     },
