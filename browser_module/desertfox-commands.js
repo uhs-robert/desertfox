@@ -453,6 +453,7 @@
       win.addEventListener("deactivate", end);
       holds.set(win, {
         browser: browser2,
+        inner: browser2.innerWindowID,
         typed: "",
         collecting: true,
         stop: () => {
@@ -574,6 +575,20 @@
       if (row === "help.whichkey") return show_which_key(context);
       return row === "page.send_key" && core2.send_escape(context);
     }
+    function line_hold_key(win, browser2, event) {
+      const hold = holds.get(win);
+      if (!hold) return void 0;
+      if (hold.browser === browser2 && hold.inner !== browser2.innerWindowID) {
+        end_hold(win);
+        return void 0;
+      }
+      if (hold.browser === browser2 && event.key !== "Escape") {
+        hold_key(hold, event);
+        return true;
+      }
+      end_hold(win);
+      return event.key === "Escape" ? true : void 0;
+    }
     function show_which_key(context) {
       return core2.show_root_list(context.window) === true;
     }
@@ -582,25 +597,21 @@
       const token = event_to_token(event);
       if (token === null) return void 0;
       paste_armed.delete(browser2);
-      const hold = holds.get(win);
-      if (hold?.browser === browser2 && event.key !== "Escape") {
-        hold_key(hold, event);
-        return true;
+      const held = line_hold_key(win, browser2, event);
+      if (held !== void 0) return held;
+      if (is_pass_armed(browser2)) {
+        end_once(win);
+        set_flag(pass_armed, browser2, false);
+        walks.delete(win);
+        return false;
       }
-      if (hold) {
-        end_hold(win);
-        if (event.key === "Escape") return true;
-      }
+      const once = once_key(context, token);
+      if (once !== void 0) return once;
       if (is_inserted(browser2)) return insert_key(context, token);
       if (is_ignored(browser2)) {
         if (token !== IGNORE_TOGGLE_KEY) return false;
         set_flag(ignored, browser2, false);
         return true;
-      }
-      if (is_pass_armed(browser2)) {
-        set_flag(pass_armed, browser2, false);
-        walks.delete(win);
-        return false;
       }
       const text = tree === void 0 ? "" : tree_text(tree);
       const walk = text === "" ? void 0 : walk_for(win, browser2, text, hint_notice_of(browser2, win));
@@ -640,14 +651,22 @@
       if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
       return run_native(leaf, result, context, token);
     }
-    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken } = {}) {
+    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to } = {}) {
       const text = tree === void 0 ? "" : tree_text(tree);
       if (text === "") return void 0;
       reset_walk(win);
-      const walk = new_walk(win, browser2, text, void 0);
+      const walk = new_walk(win, browser2, text, hint_leaves === true ? hint_notice_of(browser2, win) : void 0);
       walk.once = true;
       const binding_tokens = [];
       let line_hold;
+      let finished = false;
+      let cancelled = false;
+      const may_return_focus = () => return_focus_to !== void 0 && latest_once_walks.get(win) === handle && !cancelled;
+      const return_focus_soon = () => win.setTimeout(() => may_return_focus() && return_focus(win, return_focus_to, browser2, walk.inner), 0);
+      const reply_for = (refocus) => (reply) => {
+        on_reply?.(reply);
+        if (refocus && may_return_focus()) return_focus_soon();
+      };
       const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser2 && browser2.innerWindowID === walk.inner;
       function feed(event) {
         if (line_hold !== void 0) {
@@ -665,18 +684,25 @@
         if (result.kind_ === "pending") return { kind: "pending" };
         if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
         const context = { window: win, browser: browser2, tab: win.gBrowser.getTabForBrowser(browser2), event };
-        if (!run_leaf(result, path, walk, context, token, on_reply)) return { kind: "ended" };
         const keys = path.join(" ");
-        if (result.leaf.scope === "forward" && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
+        const forward2 = result.leaf.scope === "forward";
+        const refocus = forward2 && !walk.line_keys.has(keys) && !core2.focus_keys(win).includes(keys);
+        if (!run_leaf(result, path, walk, context, token, reply_for(refocus))) return { kind: "ended" };
+        if (forward2 && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
           line_hold = holds.get(win);
           line_hold.on_taken = on_line_taken;
+          finished = true;
           return { kind: "line", keys };
         }
-        return { kind: "ran", keys, held: walk.held, forward: result.leaf.scope === "forward" };
+        finished = !walk.held;
+        if (!forward2 && return_focus_to !== void 0) return_focus_soon();
+        return { kind: "ran", keys, held: walk.held, forward: forward2 };
       }
       const end = () => {
+        if (!finished) cancelled = true;
         if (walks.get(win) === walk) walks.delete(win);
       };
+      const handle = { feed, end };
       if (group !== void 0) {
         binding_tokens.push(group);
         if (advance(walk, group).result.kind_ !== "pending") {
@@ -684,18 +710,107 @@
           return void 0;
         }
       }
-      return { feed, end };
+      latest_once_walks.set(win, handle);
+      return handle;
+    }
+    const latest_once_walks = /* @__PURE__ */ new WeakMap();
+    function return_focus(win, element, browser2, inner) {
+      if (!element?.isConnected || win.closed || Services.focus?.activeWindow !== win || !core2.may_act(win)) return;
+      const in_page = element === browser2 || element.ownerDocument?.defaultView?.browsingContext?.top?.embedderElement === browser2;
+      if (in_page && (win.gBrowser.selectedBrowser !== browser2 || browser2.innerWindowID !== inner)) return;
+      const now = core2.focused_element(win);
+      if (now === element || core2.is_field(now) || core2.ime_in_field(win) || typeof element.focus !== "function") return;
+      element.focus();
+    }
+    const ONCE_IDLE_MS = 3e3;
+    const onces = /* @__PURE__ */ new Map();
+    function end_once(win) {
+      const once = onces.get(win);
+      if (!once) return;
+      onces.delete(win);
+      once.stop();
+      once.walk.end();
+    }
+    function once_timer(win, once) {
+      win.clearTimeout(once.timer);
+      once.timer = win.setTimeout(() => onces.get(win) === once && end_once(win), ONCE_IDLE_MS);
+    }
+    function arm_once(context, token) {
+      const { window: win, browser: browser2, event } = context;
+      if (!event.isTrusted || event.repeat || typeof core2.key_walk !== "function" || typeof core2.normal_once_keys !== "function") return false;
+      const chords = core2.normal_once_keys(win);
+      if (!chords.includes(token) || core2.keys_held_by(win) !== void 0 || win.gBrowser.selectedBrowser !== browser2) return false;
+      const once = { browser: browser2, inner: browser2.innerWindowID, chords, in_field: context.in_field };
+      once.walk = core2.key_walk(win, { hint_leaves: true, return_focus_to: core2.focused_element?.(win) });
+      if (!once.walk) return false;
+      paste_armed.delete(browser2);
+      const end = () => onces.get(win) === once && end_once(win);
+      win.gBrowser.tabContainer.addEventListener("TabSelect", end);
+      win.addEventListener("deactivate", end);
+      once.stop = () => {
+        win.clearTimeout(once.timer);
+        win.gBrowser.tabContainer.removeEventListener("TabSelect", end);
+        win.removeEventListener("deactivate", end);
+      };
+      onces.set(win, once);
+      once_timer(win, once);
+      return true;
+    }
+    function chord_spent(event) {
+      event.preventDefault();
+      return false;
+    }
+    function once_key(context, token) {
+      const { window: win, browser: browser2, event } = context;
+      const armed = onces.get(win);
+      if (armed && (armed.browser !== browser2 || armed.inner !== browser2.innerWindowID)) end_once(win);
+      const once = onces.get(win);
+      if (!once) return arm_once(context, token) ? chord_spent(event) : void 0;
+      if (once.chords.includes(token)) {
+        if (!event.repeat) end_once(win);
+        return chord_spent(event);
+      }
+      if (token === "<Escape>") {
+        end_once(win);
+        return true;
+      }
+      const step = once.walk.feed(event);
+      if (step.kind === "pending") {
+        once_timer(win, once);
+        return true;
+      }
+      if (step.kind === "ran") {
+        if (step.held) once_timer(win, once);
+        else end_once(win);
+        return true;
+      }
+      end_once(win);
+      if (step.kind === "none" && !once.in_field && !context.in_field) {
+        const refused = core2.send("run", { keys: step.keys, count: 0 });
+        if (!refused.ok) core2.log_once(`a key was not sent to DesertFox: ${refused.problem}`);
+      }
+      return true;
     }
     function field_key(context) {
-      const { window: win, browser: browser2 } = context;
-      const token = event_to_token(context.event);
+      const { window: win, browser: browser2, event } = context;
+      const token = event_to_token(event);
       if (token === null) return void 0;
-      reset_walk(win);
-      if (core2.keys_held_by(win) !== void 0) return false;
+      if (core2.keys_held_by(win) !== void 0) {
+        reset_walk(win);
+        end_once(win);
+        return false;
+      }
+      const held = line_hold_key(win, browser2, event);
+      if (held !== void 0) return held;
       if (is_pass_armed(browser2)) {
+        reset_walk(win);
+        end_once(win);
         set_flag(pass_armed, browser2, false);
         return false;
       }
+      const once = once_key(context, token);
+      if (once !== void 0) return once;
+      reset_walk(win);
       if (is_ignored(browser2)) {
         if (token !== IGNORE_TOGGLE_KEY) return false;
         set_flag(ignored, browser2, false);
@@ -754,9 +869,16 @@
       if (tab_id !== void 0 && selected_tab_id(win) !== tab_id) return { ok: false, error: "The tab that asked is no longer selected" };
       return open_address_bar(win, OMNIBOX_PREFIX + text);
     });
+    const end_every_once = () => {
+      for (const win of [...onces.keys()]) end_once(win);
+    };
+    core2.on_hello?.(end_every_once);
+    core2.on_shut_down(end_every_once);
     core2.take_keys({
       key: take_key,
       reset: (win) => {
+        if (win) end_once(win);
+        else end_every_once();
         if (win) {
           walks.delete(win);
           paste_armed.delete(win.gBrowser?.selectedBrowser);
