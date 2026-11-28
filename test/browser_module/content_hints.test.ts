@@ -182,8 +182,8 @@ function start_on(options: Options = {}, build = listing().build, { state_hints 
     chrome.clock.now += SEEN_MS;
     return new Map(labelled);
   };
-  const pick = async (session: number, id: number) => {
-    const request = run.send("chrome_hints.pick", { session, id });
+  const pick = async (session: number, id: number, more: Record<string, unknown> = {}) => {
+    const request = run.send("chrome_hints.pick", { session, id, ...more });
     await flush();
     return run.reply(request);
   };
@@ -560,6 +560,25 @@ test("a rapid session keeps its frame session and idle timer for the next pick, 
   assert.equal((await old_pick.pick(older.chrome.page_root.children[0]!))?.ok, true);
   assert.deepEqual(older.copied, ["https://addons.mozilla.org/en-US/firefox/addon/other/"]);
   assert.equal(older.page_layers().length, 0);
+});
+
+test("on a content-process page a pick that says rapid keeps the frame session and one that says not rapid clears it, whatever the collect said", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build);
+  const { labels } = await labelled(run, 5, "yank", { filter: "links", rapid: 1 });
+  const id = run.id_of(5, parts.other)!;
+  const pick_saying = async (rapid: number) => {
+    run.chrome.clock.now += SEEN_MS;
+    run.chrome.press(labels.get(id)!);
+    return run.pick(5, id, { rapid });
+  };
+  assert.equal((await pick_saying(1))?.ok, true);
+  assert.equal(run.page_layers().length, 1, "a pick that said rapid ended the session");
+  assert.equal(run.child.listening() > 0, true, "the frame script dropped its session");
+  assert.equal((await pick_saying(0))?.ok, true);
+  assert.equal(run.page_layers().length, 0, "a pick that said not rapid kept the layer");
+  await run.flush();
+  assert.equal(run.child.listening(), 0, "the frame script kept its session after a pick that said not rapid");
 });
 
 test("the frame script checks the target again at its pick: one that moved, changed or went refuses", async () => {

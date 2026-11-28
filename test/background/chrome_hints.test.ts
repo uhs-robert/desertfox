@@ -495,7 +495,7 @@ test("a rapid session keeps its session after a pick, draws every label again an
 });
 
 const toggling_actions: ChromeHintDeps["page_action"] = async (keys) =>
-  keys === "; t" ? { ok: true, action: "tab", rapid_toggle: true } : keys === "; Y" ? { ok: true, action: "yank", filter: "links", rapid: true, rapid_toggle: true } : keys === "f" ? { ok: true, action: "follow", rapid_toggle: true } : { ok: false, problem: "no" };
+  keys === "; t" ? { ok: true, action: "background", rapid_toggle: true } : keys === "; Y" ? { ok: true, action: "yank", filter: "links", rapid: true, rapid_toggle: true } : keys === "f" ? { ok: true, action: "follow", rapid_toggle: true } : { ok: false, problem: "no" };
 
 test("Space turns rapid on in a session of a rapid action, each pick says whether the session stays, and the key line follows", async () => {
   const { hints, called, session, draws } = make({ page_action: toggling_actions, key_line: true });

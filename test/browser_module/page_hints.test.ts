@@ -528,7 +528,7 @@ test("the window action opens the link in a new window with a null principal and
   assert.deepEqual(two.copied, []);
 });
 
-test("a pick that says rapid keeps the session of a copy that did not start rapid, and a pick that says not rapid ends a rapid one and still joins its list", async () => {
+test("a pick that says rapid keeps a copy session and a pick that says not rapid ends it and still joins its list, whatever the collect said", async () => {
   const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20), link("https://three.test/", 20, 200)));
   const [one, second, third] = two.chrome.page_root.children as [Node, Node, Node];
   const session = await labelled_session(two, 7, "yank", { filter: "links", rapid: 1 });
@@ -547,17 +547,17 @@ test("a pick that says rapid keeps the session of a copy that did not start rapi
   assert.deepEqual(take(), [["https://one.test/", ""], ["https://two.test/", ""]], "the last pick replaced the list");
   assert.equal((await pick_saying(third, 1))?.ok, false, "a pick after the session ended ran");
 
-  const plain_start = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)));
-  const [a, b] = plain_start.chrome.page_root.children as [Node, Node];
-  const started = await labelled_session(plain_start, 8, "yank", { filter: "links", rapid: 1 });
-  const via = async (element: Node, rapid: number) => {
-    plain_start.chrome.clock.now += SEEN_MS;
-    plain_start.chrome.press(started.labels.get(plain_start.id_of(8, element)!)!);
-    return plain_start.pick(8, plain_start.id_of(8, element)!, { rapid });
-  };
-  assert.equal((await via(a, 0))?.ok, true);
-  assert.equal(plain_start.page_layers().length, 0, "a first pick that said not rapid kept a rapid start");
-  void b;
+  for (const [session_number, collect_rapid, first_says, stays] of [[8, 1, 0, false], [9, undefined, 1, true]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)));
+    const [a] = run.chrome.page_root.children as [Node, Node];
+    const started = await labelled_session(run, session_number, "yank", { filter: "links", ...(collect_rapid !== undefined && { rapid: collect_rapid }) });
+    run.chrome.clock.now += SEEN_MS;
+    run.chrome.press(started.labels.get(run.id_of(session_number, a)!)!);
+    assert.equal((await run.pick(session_number, run.id_of(session_number, a)!, { rapid: first_says }))?.ok, true);
+    assert.equal(run.page_layers().length, stays ? 1 : 0, `a collect that said ${collect_rapid} and a pick that said ${first_says}`);
+    const core_of_run = run.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+    assert.deepEqual(plain(core_of_run.take_picked_links(session_number, run.chrome.tabs.selectedTab)), [["https://one.test/", ""]]);
+  }
 });
 
 test("about:downloads rows only get chosen, as in the Library, and the page's other actions follow the downloads list's own rules", async () => {

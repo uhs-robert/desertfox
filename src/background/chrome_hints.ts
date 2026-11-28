@@ -129,8 +129,8 @@ export type KeyStep = { view: HintView; tokens: string[] } | { pick: number } | 
 const PICKER_TOKENS = new Set(["<Tab>", "<S-Tab>", "<Enter>", "<Space>", "<Backspace>"]);
 const OLDER_MODULE_KEYS: Record<string, string> = { Backspace: "<Backspace>", Enter: "<Enter>", Tab: "<Tab>", " ": "<Space>" };
 const MAX_TOKENS = 64;
-// The actions that repeat in a module session, the same list as the module holds. The other page actions end a session at its first pick.
-const RAPID_TOGGLE_ACTIONS: readonly string[] = ["tab", "background", "yank"];
+// The actions where Space offers rapid. The module also repeats `tab`, but a tab pick selects the new tab, and a tab switch ends a page session, so Space offers it nowhere.
+const RAPID_TOGGLE_ACTIONS: readonly string[] = ["background", "yank"];
 const is_char_token = (token: string): boolean => [...token].length === 1 && !/[\s\p{Cc}\p{Cf}]/u.test(token);
 
 // The key token of a `chrome_hints.key`: its `token`, or for an older module that sends only the event's key, the token of that key. Undefined for a key the picker never takes.
@@ -146,8 +146,9 @@ export function key_step(labels: readonly LabelRow[], texts: readonly (string | 
   const picker = create_picker(labels.map(([, label]) => label), () => texts);
   const id_of = (index: number): number => labels[index]![0];
   let before: HintView = { typed: "", ids: labels.map(([id]) => id) };
-  const view_after = (kept: string): HintView | number | undefined => {
+  const view_after = (kept: string): HintView | number | "rapid" | undefined => {
     const outcome = picker.on_token_(kept);
+    if (outcome.kind === "rapid") return "rapid";
     if (outcome.kind !== "handled") return undefined;
     if (outcome.picked !== undefined) return id_of(outcome.picked);
     const ids = outcome.still_possible_.map(id_of);
@@ -158,8 +159,8 @@ export function key_step(labels: readonly LabelRow[], texts: readonly (string | 
     if (typeof view === "object") before = view;
   }
   if (token === "/" && !picker.in_text_mode_() && !texts.some((text) => text !== undefined)) return undefined;
-  if (token === "<Space>" && !picker.in_text_mode_()) return { rapid_toggle: true, view: before };
   const after = view_after(token);
+  if (after === "rapid") return { rapid_toggle: true, view: before };
   if (typeof after === "number") return { pick: after };
   if (after === undefined || JSON.stringify(after) === JSON.stringify(before)) return undefined;
   return { view: after, tokens: kept_after(tokens, token, after.ids.length) };

@@ -21,6 +21,8 @@ import {
   EXTENSION_TO_MODULE_KINDS,
   MAX_HELLO_BYTES,
   HELLO_FEATURES,
+  has_hello_feature,
+  module_toggles_rapid,
   MAX_INSERT_KEY_ROWS,
   insert_keys_of,
   tab_range_keys_of,
@@ -149,7 +151,7 @@ const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args
 const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", args: { axis: "x" }, ...patch });
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
-  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "page_hints.want", "tab_range.start", "tab_range.key", "register.read"]);
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "page_hints.want", "visual.report", "tab_range.start", "tab_range.key", "register.read"]);
   assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "page_links.read", "page_headings.read", "page_heading.go"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
@@ -694,6 +696,16 @@ test("page_links.read names a tab and a scope only, and a full-size reply fits t
   assert.equal(reply_fits({ v: V, reply_to: "l1", ok: true, value }, row), true);
 });
 
+test("has_hello_feature matches whole codes only", () => {
+  assert.equal(has_hello_feature({ f: "v" }, "v"), true);
+  assert.equal(has_hello_feature({ f: "hk v" }, "v"), true);
+  assert.equal(has_hello_feature({ f: "v hk" }, "hk"), true);
+  for (const f of ["hv", "vx", "hk vx", "hv hk"]) assert.equal(has_hello_feature({ f }, "v"), false, f);
+  assert.equal(has_hello_feature({}, "v"), false);
+  assert.equal(has_hello_feature(undefined, "v"), false);
+  assert.equal(HELLO_FEATURES.visual_mode, "v");
+});
+
 test("register.read names a tab and a register key, and its reply fits the kind with a full text", () => {
   const read = (args: Record<string, unknown>) => validate_message({ v: V, id: "r1", kind: "register.read", args, sent_at: 1 }, MODULE_TO_EXTENSION_KINDS);
   assert.ok(read({ tab_id: 3, name: "a" }).ok);
@@ -742,4 +754,12 @@ test("the range table takes key rows of a known kind, and a bad row, a kind it d
   assert.deepEqual(kept.ok && kept.value.tab_range_keys, rows);
   const without = validate_module_state(state({ tab_range_keys: [{ keys: ["j"], kind: "jump" }] }));
   assert.ok(without.ok && without.value.tab_range_keys === undefined, "a bad table is left out and the state stays");
+});
+
+test("the Space toggle needs both hb and rt in the hello", () => {
+  assert.equal(module_toggles_rapid({ f: "hk hb rt" }), true);
+  assert.equal(module_toggles_rapid({ f: "rt hb" }), true);
+  for (const f of ["hk hb", "hk rt", "hb", "rt", "hk"]) assert.equal(module_toggles_rapid({ f }), false, f);
+  assert.equal(module_toggles_rapid({}), false);
+  assert.equal(module_toggles_rapid(undefined), false);
 });
