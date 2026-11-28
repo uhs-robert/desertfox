@@ -51,3 +51,14 @@ test("the mode label is TAB VISUAL with no count", async () => {
   const { mode_label } = await import("../../src/shared/ui/mode_label.ts");
   assert.equal(mode_label("tab_visual", false, "always", undefined), "TAB VISUAL");
 });
+
+test("with container keys, c is a branch of the range, and a user's own normal c key still ends the range and runs there", () => {
+  const config = { ...empty_config(), keymap: { container_keys: { w: "Work" }, normal: { cx: { id: "tab.next" } } } };
+  const result = compile_config({ config, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: ["Work"] } });
+  const own_leaves = leaves_of(result.compiled.modes.tab_visual);
+  assert.deepEqual(ids_of(own_leaves.get("cw")), ["tab.act"]);
+  assert.equal(own_leaves.get("cx"), undefined);
+  const taken = leaves_of(with_resolved_modes(result.compiled).modes.tab_visual);
+  assert.deepEqual(ids_of(taken.get("cx")), ["mode.set", "tab.next"]);
+  assert.deepEqual(ids_of(taken.get("cw")), ["tab.act"]);
+});

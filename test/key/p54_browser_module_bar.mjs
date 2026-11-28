@@ -31,7 +31,11 @@ export async function run_cases(context) {
   const badge_present = () => in_selected_page(`(win) => !!win.document.querySelector("[data-desertfox-mode]")`);
 
   await setup("turn the module on", () => steps.turn_on_module());
-  on_teardown(() => run_line(":unset browser_bar"));
+  // The private window the last case closes leaves the main window without the focus, and the command line needs it.
+  on_teardown(async () => {
+    await chrome(`(async () => { ${W}.focus(); ${W}.gBrowser.selectedBrowser.focus(); })()`);
+    await run_line(":unset browser_bar");
+  });
   await run_line(":set browser_bar true");
 
   await run_case("the bar says in the hello that it is built, and shows NORMAL on a DesertFox page", async () => {
@@ -177,6 +181,129 @@ export async function run_cases(context) {
       }
     }
     await root_vars(false);
+  });
+
+  // The focus edge: the module marks the window root and the one focused region with `desertfox-focus`.
+  const DEVTOOLS = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
+  const edge_now = () =>
+    chrome(`(async () => {
+      const d = ${W}.document;
+      const region = d.querySelector("[desertfox-focus]:not(:root)");
+      const look = region ? ${W}.getComputedStyle(region) : null;
+      return { place: d.documentElement.getAttribute("desertfox-focus"), frame: d.documentElement.hasAttribute("desertfox-focus-frame"), count: d.querySelectorAll("[desertfox-focus]").length, docked: !!${W}.gBrowser.getBrowserContainer(${W}.gBrowser.selectedBrowser)?.querySelector(".devtools-toolbox-iframe"), focused: String(d.commandDispatcher.focusedElement?.localName), region: region ? region.localName + "#" + region.id : null, outline: look && [look.outlineStyle, look.outlineWidth, look.outlineColor].join(" "), border_color: look && look.borderTopColor, bevel: look && look.getPropertyValue("--tf-bevel-line").trim() };
+    })()`);
+  const edge_is = (place) => async () => (await edge_now()).place === place;
+  const open_sidebar_focused = () => chrome(`(async () => { const w = ${W}; await w.SidebarController.show("viewBookmarksSidebar"); w.SidebarController.browser.focus(); })()`);
+  const hide_sidebar = () => chrome(`(async () => { const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); })()`);
+  const focus_selected_page = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
+
+  await run_case("the focus edge marks the sidebar and then the page beside it, and both leave when the sidebar closes", async () => {
+    on_teardown(hide_sidebar);
+    await focus_selected_page();
+    await poll_until("no edge on a lone page", edge_is(null));
+    await open_sidebar_focused();
+    await poll_until("the sidebar edge", edge_is("sidebar"), { timeout_ms: 8000 });
+    const sidebar = await edge_now();
+    expect(sidebar.count === 2 && sidebar.region === "vbox#sidebar-box" && /^solid /.test(sidebar.outline), `the sidebar edge is ${JSON.stringify(sidebar)}`);
+    await shot("edge-sidebar");
+    await focus_selected_page();
+    await poll_until("the page edge while the sidebar is open", edge_is("page"));
+    expect((await edge_now()).region === "browser#", `the page edge sits on ${(await edge_now()).region}`);
+    await shot("edge-sidebar-page");
+    await hide_sidebar();
+    await poll_until("the edge gone with the sidebar", async () => (await edge_now()).count === 0);
+  });
+
+  await run_case("the setting browser_focus_edge off takes the edge away, and on brings it back", async () => {
+    on_teardown(hide_sidebar);
+    // The command line opens from the page, so the teardown puts the focus there first.
+    on_teardown(async () => {
+      await hide_sidebar();
+      await focus_selected_page();
+      await run_line(":unset browser_focus_edge");
+    });
+    await open_sidebar_focused();
+    await poll_until("the sidebar edge", edge_is("sidebar"), { timeout_ms: 8000 });
+    // The command line opens from the page, so the focus leaves the sidebar for it. The page beside an open sidebar has the edge too.
+    await focus_selected_page();
+    await poll_until("the page edge", edge_is("page"), { timeout_ms: 8000 });
+    await run_line(":set browser_focus_edge false");
+    await poll_until("no edge with the setting off", async () => (await edge_now()).count === 0, { timeout_ms: 8000 });
+    await run_line(":unset browser_focus_edge");
+    await focus_selected_page();
+    await poll_until("the edge again", edge_is("page"), { timeout_ms: 8000 });
+    await hide_sidebar();
+  });
+
+  await run_case("the focus edge marks docked DevTools and the page above it, and leaves when DevTools closes", async () => {
+    on_teardown(() => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`));
+    await focus_selected_page();
+    // The first toolbox takes longer than one debugger call may run, so the call starts it and the case waits for it.
+    await chrome(`(async () => { ${DEVTOOLS} void gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: "webconsole", hostType: "bottom" }); })()`);
+    await poll_until("the docked console", () => chrome(`(async () => { ${DEVTOOLS} const toolbox = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return toolbox?.hostType === "bottom" && !!toolbox.getPanel("webconsole"); })()`), { timeout_ms: 15000 });
+    await poll_until("the DevTools edge", edge_is("devtools"), { timeout_ms: 8000 });
+    const devtools = await edge_now();
+    expect(devtools.count === 2 && /devtools-toolbox-iframe|^browser#/.test(devtools.region) && /^solid /.test(devtools.outline), `the DevTools edge is ${JSON.stringify(devtools)}`);
+    await shot("edge-devtools");
+    await focus_selected_page();
+    await poll_until("the page edge above DevTools", edge_is("page"));
+    await shot("edge-devtools-page");
+    await chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`);
+    await poll_until("the edge gone with DevTools", async () => (await edge_now()).count === 0, { timeout_ms: 8000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(await edge_now())}`);
+    });
+  });
+
+  await run_case("a pane of a split view gets no edge of ours, because Firefox marks the active pane itself", async () => {
+    on_teardown(() => chrome(`(async () => { const g = ${W}.gBrowser; for (const tab of g.tabs) tab.splitview?.unsplitTabs(); while (g.tabs.length > 1 && g.tabs.at(-1).linkedBrowser.currentURI.spec === "about:blank") g.removeTab(g.tabs.at(-1)); })()`));
+    await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs.at(-1); const first = g.selectedTab; const second = g.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); g.addTabSplitView([first, second]); g.selectedTab = first; g.selectedBrowser.focus(); })()`);
+    await poll_until("a split view", () => chrome(`(async () => ${W}.gBrowser.splitViews.length)()`).then((count) => count > 0));
+    const own_mark = () => chrome(`(async () => { const w = ${W}; const g = w.gBrowser; const color = (tab) => w.getComputedStyle(g.getBrowserContainer(tab.linkedBrowser)).borderTopColor; const [a, b] = g.selectedTab.splitview.tabs; return { selected: color(g.selectedTab), other: color(a === g.selectedTab ? b : a) }; })()`);
+    await poll_until("Firefox's mark on the focused pane", async () => {
+      const mark = await own_mark();
+      return mark.selected !== mark.other;
+    }, { timeout_ms: 8000 });
+    expect((await edge_now()).count === 0, `a split pane got our edge: ${JSON.stringify(await edge_now())}`);
+    await shot("edge-split");
+  });
+
+  await run_case("with a TextFox style the sidebar edge beats TextFox's important border, and the outline stays off", async () => {
+    // A user sheet is the origin of userChrome.css, so this is what TextFox's rule competes as.
+    const TEXTFOX = encodeURIComponent(":root { --tf-bg: #101010; --tf-accent: rgb(255, 0, 0); --tf-border: rgb(1, 2, 3); --tf-border-width: 2px; } #sidebar-box { border: var(--tf-border-width) solid var(--tf-border) !important; --tf-bevel-line: var(--tf-border) !important; } #sidebar-box:hover { border-color: var(--tf-accent) !important; --tf-bevel-line: var(--tf-accent) !important; }");
+    const sheet = `data:text/css;charset=utf-8,${TEXTFOX}`;
+    on_teardown(() => chrome(`(async () => { const w = ${W}; w.windowUtils.removeSheetUsingURIString(${JSON.stringify(sheet)}, w.windowUtils.USER_SHEET); })()`));
+    on_teardown(hide_sidebar);
+    await chrome(`(async () => { const w = ${W}; w.windowUtils.loadSheetUsingURIString(${JSON.stringify(sheet)}, w.windowUtils.USER_SHEET); })()`);
+    await open_sidebar_focused();
+    await poll_until("the framed sidebar edge", async () => {
+      const edge = await edge_now();
+      return edge.place === "sidebar" && edge.frame;
+    }, { timeout_ms: 8000 });
+    const framed = await edge_now();
+    expect(framed.border_color === "rgb(255, 0, 0)" && framed.bevel === "rgb(255, 0, 0)" && /^none /.test(framed.outline), `the framed edge is ${JSON.stringify(framed)}`);
+    await shot("edge-sidebar-textfox");
+    await focus_selected_page();
+    await poll_until("the sidebar back to TextFox's own border", () => chrome(`(async () => ${W}.getComputedStyle(${W}.document.getElementById("sidebar-box")).borderTopColor === "rgb(1, 2, 3)")()`), { timeout_ms: 8000 });
+    await hide_sidebar();
+  });
+
+  await run_case("a locked page's half-typed key shows in the bar, and Escape clears it", async () => {
+    // Registered first, so a failed poll leaves no held g and no open tab.
+    on_teardown(async () => {
+      await focus_page();
+      await press_keys("-k", "Escape");
+      if ((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`)) === "about:support") await close_selected_tab();
+    });
+    await open_tab("about:support");
+    await focus_page();
+    await poll_until("NORMAL on the locked page", left_is("NORMAL"), { timeout_ms: 8000 });
+    await press_keys("g");
+    await poll_until("the module's pending g in the bar", async () => (await bar_now())?.left.includes("g"));
+    expect((await session_value(HELLO_KEY))?.bar === true, "the hello lost bar while a key was pending");
+    await shot("locked-pending");
+    await press_keys("-k", "Escape");
+    await poll_until("the pending g to clear", async () => !(await bar_now())?.left.includes("g"));
+    await close_selected_tab();
   });
 
   await run_case("the bar in a private window with private access", async () => {

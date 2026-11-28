@@ -1,4 +1,5 @@
 // A browser window with a small DOM, so the status bar runs as it does in Firefox: the module's files load into it, the bar draws on a frame, and a test reads the bar's text.
+import vm from "node:vm";
 import { create_firefox, source_of } from "./fake_firefox.ts";
 
 export const STATUSBAR_FILE = "desertfox-statusbar.js";
@@ -67,10 +68,11 @@ export class FakeNode {
   }
 }
 
-export type BarOptions = { private_window?: boolean; scheme_dark?: boolean; root_style?: Record<string, string>; tab_count?: number };
+export type BarOptions = { firefox?: ReturnType<typeof create_firefox>; private_window?: boolean; scheme_dark?: boolean; root_style?: Record<string, string>; tab_count?: number };
 
 export function create_bar_fixture(options: BarOptions = {}) {
-  const firefox = create_firefox({ extra_files: { [STATUSBAR_FILE]: source_of(STATUSBAR_FILE) } });
+  // A second window shares the first one's Firefox, so both see one core.
+  const firefox = options.firefox ?? create_firefox({ extra_files: { [STATUSBAR_FILE]: source_of(STATUSBAR_FILE) } });
   const window = firefox.make_window({ private_window: options.private_window });
   const win = window.win as Record<string, unknown>;
   const root = new FakeNode("html");
@@ -84,6 +86,8 @@ export function create_bar_fixture(options: BarOptions = {}) {
   const frames: (() => void)[] = [];
   let frame_requests = 0;
   const sheets = new Set<string>();
+  // The origin each sheet was loaded as, by address.
+  const sheet_origins = new Map<string, number>();
   const resize_observers: { callback: (entries: unknown[]) => void; observing: unknown; disconnected: boolean }[] = [];
   const listener_counts = new Map<string, number>();
   const scheme = { matches: options.scheme_dark ?? true, listeners: new Set<() => void>() };
@@ -113,11 +117,12 @@ export function create_bar_fixture(options: BarOptions = {}) {
     removeProgressListener: (listener: unknown) => progress_listeners.delete(listener),
   }));
   Object.assign(win, {
-    document: { documentElement: root, getElementById: nodes_by_id, createElementNS: (_ns: string, tag: string) => new FakeNode(tag) },
+    document: { documentElement: root, commandDispatcher: { focusedElement: null as unknown }, getElementById: nodes_by_id, createElementNS: (_ns: string, tag: string) => new FakeNode(tag) },
     windowUtils: Object.assign(win.windowUtils as object, {
+      USER_SHEET: 1,
       AUTHOR_SHEET: 2,
-      loadSheetUsingURIString: (uri: string) => sheets.add(uri),
-      removeSheetUsingURIString: (uri: string) => sheets.delete(uri),
+      loadSheetUsingURIString: (uri: string, origin: number) => (sheet_origins.set(uri, origin), sheets.add(uri)),
+      removeSheetUsingURIString: (uri: string) => (sheet_origins.delete(uri), sheets.delete(uri)),
     }),
     requestAnimationFrame: (callback: () => void) => {
       frame_requests++;
@@ -165,6 +170,8 @@ export function create_bar_fixture(options: BarOptions = {}) {
     root,
     tabs,
     sheets,
+    sheet_origins,
+    win,
     resize_observers,
     listener_counts,
     progress_listeners,
@@ -195,6 +202,8 @@ export function create_bar_fixture(options: BarOptions = {}) {
       (bar as unknown as { getBoundingClientRect: () => { width: number } }).getBoundingClientRect = () => ({ width });
       for (const observer of resize_observers.filter((each) => !each.disconnected)) observer.callback([{ borderBoxSize: [{ blockSize: height }], contentRect: { width } }]);
     },
+    // The window as the bar's code sees it, which is what the core hands a watcher.
+    inner_win: () => vm.runInContext("globalThis", (window.win as { context: vm.Context }).context),
     state_key: STATE_KEY,
   };
 }
