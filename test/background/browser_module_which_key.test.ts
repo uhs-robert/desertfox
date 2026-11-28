@@ -25,8 +25,8 @@ const compiled = (config = empty_config()): CompiledKeymap => compile_config({ c
 const DEFAULT_KEYMAP_COMPILED = compiled();
 const DEFAULT_TREE = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check);
 // The tree the panels show: the keys the module runs, and the hint keys it starts.
-const SHOWN_TREE = tree_with_hint_keys(DEFAULT_TREE, DEFAULT_KEYMAP_COMPILED);
-const table_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = DEFAULT_TREE) => which_key_table_of_keymap(keymap, tree, find_command);
+const SHOWN_TREE = tree_with_hint_keys(DEFAULT_TREE, DEFAULT_KEYMAP_COMPILED, true);
+const table_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = DEFAULT_TREE) => which_key_table_of_keymap(keymap, tree, find_command, true);
 
 // Every branch path of the scope tree, the root left out.
 function branch_paths(tree: ScopeTree, path: string[] = []): string[] {
@@ -167,7 +167,7 @@ test("the state carries the table beside the tree, and a keymap change rewrites 
   const { module, config, state } = setup();
   await module.sync();
   // No hello yet, so the mode keys are not in the tree and not in the table.
-  assert.deepEqual(state()?.which_key, table_of(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined))));
+  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined)), find_command));
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();
   assert.equal((state()?.which_key as WhichKeyTable).border, "round");
@@ -226,4 +226,14 @@ test("a hello that gains the flag rewrites the state with the leaf, and one that
     for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
     assert.deepEqual(root_leaf_keys(state()), leaf_keys);
   }
+});
+
+test("a module without the hb feature gets panels with no link-only hint keys, and one with it gets them", () => {
+  const without = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command)!;
+  const keys = (table: WhichKeyTable, path: string) => table.panels[path]?.rows.map((row) => row.keys) ?? [];
+  // `f` and `F` run on any module, the rest of the group needs `hb`.
+  assert.ok(without.root!.rows.some((row) => row.keys === "f"));
+  assert.ok(!keys(without, "w").includes("h"), "the w panel lists wh for a module without hb");
+  for (const key of ["l", "I", "n", "r", "Y"]) assert.ok(!keys(without, ";").includes(key), key);
+  assert.ok(keys(table_of()!, ";").includes("l") && keys(table_of()!, "w").includes("h"));
 });
