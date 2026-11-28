@@ -15,14 +15,14 @@ const BODY_TOP = 40;
 const BODY_HEIGHT = 110;
 const PANEL_TOP = 100;
 
-type Row = { guid?: string; uri?: string; type?: number };
+type Row = { bookmarkGuid?: string; uri?: string; type?: number };
 const ROWS: Row[] = [
-  { guid: "folder", uri: "place:parent=folder" },
-  { guid: "a", uri: "https://a.example/" },
+  { bookmarkGuid: "folder", uri: "place:parent=folder" },
+  { bookmarkGuid: "a", uri: "https://a.example/" },
   { type: SEPARATOR },
-  { guid: "b", uri: "https://b.example/" },
-  { guid: "c", uri: "https://c.example/" },
-  { guid: "d", uri: "https://d.example/" },
+  { bookmarkGuid: "b", uri: "https://b.example/" },
+  { bookmarkGuid: "c", uri: "https://c.example/" },
+  { bookmarkGuid: "d", uri: "https://d.example/" },
 ];
 
 // A bookmarks sidebar whose tree answers what the XUL tree answers: the body rect, the text cell of a row relative to the body and the view's nodes.
@@ -34,7 +34,7 @@ function bookmarks_window(firefox: Firefox, { rows = ROWS, url = BOOKMARKS_URL }
   const panel_root = new Node("html");
   const body = new Node("treechildren", { box: box(0, BODY_TOP, 290, BODY_HEIGHT) });
   const selected: number[] = [];
-  const state = { rows, last_visible: 99 };
+  const state = { rows, last_visible: 99, first_visible: 0 };
   const view = {
     get rowCount() {
       return state.rows.length;
@@ -50,9 +50,9 @@ function bookmarks_window(firefox: Firefox, { rows = ROWS, url = BOOKMARKS_URL }
     view,
     treeBody: body,
     columns: { getFirstColumn: () => "title" },
-    getFirstVisibleRow: () => 0,
+    getFirstVisibleRow: () => state.first_visible,
     getLastVisibleRow: () => state.last_visible,
-    getCoordsForCellItem: (row: number) => ({ x: 45, y: row * ROW_PITCH, width: 200, height: TEXT_HEIGHT }),
+    getCoordsForCellItem: (row: number) => ({ x: 45, y: (row - state.first_visible) * ROW_PITCH, width: 200, height: TEXT_HEIGHT }),
     focus: () => window.focus(tree),
   });
   const search = new Node("input", { id: "search-box", box: box(0, 600, 290, 24) });
@@ -73,6 +73,15 @@ const type_gb = (run: ReturnType<typeof with_tree>) => {
   return ["g", "B"].map((key) => run.chrome.press(key, { target, originalTarget: target }));
 };
 const tree_of = (run: ReturnType<typeof with_tree>) => run.chrome as unknown as ReturnType<typeof bookmarks_window>;
+// The user's keys spelling the label of rows[index] (labels are a, b, c in order), once the labels have been seen a while.
+const type_label = (run: ReturnType<typeof with_tree>, index: number) => {
+  run.chrome.clock.now += 301;
+  run.chrome.press(String.fromCharCode(97 + index));
+};
+const pick_row = async (run: ReturnType<typeof with_tree>, rows: number[][], index: number) => {
+  type_label(run, index);
+  return run.pick(5, rows[index]![0]!);
+};
 const label_all = async (run: ReturnType<typeof with_tree>, session = 5) => {
   type_gb(run);
   assert.equal((await run.collect_here(session))?.ok, true);
@@ -105,21 +114,21 @@ test("a pick selects the row, focuses the tree and types Enter, with the window'
   const rows = await label_all(run);
   const sidebar = tree_of(run);
   sidebar.focus(sidebar.search);
-  assert.equal((await run.pick(5, rows[2]![0]!))?.ok, true);
+  assert.equal((await pick_row(run, rows, 2))?.ok, true);
   assert.deepEqual(sidebar.selected, [3]);
   assert.equal((sidebar.win as unknown as { document: { commandDispatcher: { focusedElement: unknown } } }).document.commandDispatcher.focusedElement, sidebar.tree);
   assert.deepEqual(run.typed, []);
   run.chrome.fire_timers();
   assert.deepEqual(run.typed, ["Enter"]);
-  assert.equal(run.held(), "chrome_hints", "the sidebar's own listener would read the typed Enter as its open key");
+  assert.equal(run.held(), "chrome_hints.typed", "the sidebar's own listener would read the typed Enter as its open key");
   run.chrome.fire_timers();
   assert.equal(run.held(), undefined);
 });
 
-test("a typed Enter in the panel does not run the sidebar's open row again", async () => {
+test("an Enter that reaches the panel while the pick's hold lasts is left to Firefox, not run as the sidebar's open row", async () => {
   const run = with_tree();
   const rows = await label_all(run);
-  await run.pick(5, rows[0]![0]!);
+  await pick_row(run, rows, 0);
   run.chrome.fire_timers();
   const target = tree_of(run).tree;
   const typed_enter = run.chrome.press("Enter", { target, originalTarget: target });
@@ -132,8 +141,8 @@ test("a folder toggled above the row moves its index, and the pick then refuses 
   const run = with_tree();
   const rows = await label_all(run);
   const sidebar = tree_of(run);
-  sidebar.state.rows = [ROWS[0]!, { guid: "new", uri: "https://new.example/" }, ...ROWS.slice(1)];
-  const reply = await run.pick(5, rows[2]![0]!);
+  sidebar.state.rows = [ROWS[0]!, { bookmarkGuid: "new", uri: "https://new.example/" }, ...ROWS.slice(1)];
+  const reply = await pick_row(run, rows, 2);
   assert.equal(reply?.ok, false);
   assert.match(String(reply?.error), /moved/);
   assert.deepEqual(sidebar.selected, []);
@@ -145,33 +154,101 @@ test("a folder toggled above the row moves its index, and the pick then refuses 
 test("a row that moves between the pick and the typed key types nothing", async () => {
   const run = with_tree();
   const rows = await label_all(run);
-  assert.equal((await run.pick(5, rows[1]![0]!))?.ok, true);
+  assert.equal((await pick_row(run, rows, 1))?.ok, true);
   tree_of(run).state.rows = [...ROWS.slice(1), ROWS[0]!];
   run.chrome.fire_timers();
   assert.deepEqual(run.typed, []);
   assert.equal(run.held(), undefined);
+  assert.ok(run.firefox.errors.some((line: string) => line.includes("tree row was not opened: the row moved")), "the dropped key left no log");
 });
 
 test("a tree whose view now holds other nodes, or that left the document, refuses the pick", async () => {
   const replaced = with_tree();
   const rows = await label_all(replaced);
-  tree_of(replaced).tree.view = { ...tree_of(replaced).view, nodeForTreeIndex: () => ({ guid: "x", bookmarkGuid: "other", uri: "https://other.example/" }) } as never;
-  assert.equal((await replaced.pick(5, rows[0]![0]!))?.ok, false);
+  tree_of(replaced).tree.view = { ...tree_of(replaced).view, nodeForTreeIndex: () => ({ bookmarkGuid: "other", uri: "https://other.example/" }) } as never;
+  assert.equal((await pick_row(replaced, rows, 0))?.ok, false);
   const gone = with_tree();
   const gone_rows = await label_all(gone);
   tree_of(gone).tree.remove();
-  assert.equal((await gone.pick(5, gone_rows[0]![0]!))?.ok, false);
+  assert.equal((await pick_row(gone, gone_rows, 0))?.ok, false);
   assert.deepEqual([...replaced.typed, ...gone.typed], []);
 });
 
-test("the labels follow a tree that scrolled, and the first row sticks to the top of the body", async () => {
+test("a tree that scrolled by a whole row moves the labels up and leaves the row that left the view with no label and no pick", async () => {
   const run = with_tree();
   const rows = await label_all(run);
   const sidebar = tree_of(run);
-  sidebar.tree.getCoordsForCellItem = (row: number) => ({ x: 45, y: row * ROW_PITCH - 12, width: 200, height: TEXT_HEIGHT });
-  run.send("chrome_hints.draw", { session: 5, gen: 2, part: 0, parts: 1, typed: "", labels: JSON.stringify(rows.map(([id], index) => [id, String.fromCharCode(97 + index)])) });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(run.chrome.labels().map((label) => label.top), [`${PANEL_TOP + BODY_TOP}px`, ...rows.slice(1).map((row) => `${row[2]! - 12}px`)]);
+  sidebar.state.first_visible = 1;
+  const draw_again = async (gen: number) => {
+    run.send("chrome_hints.draw", { session: 5, gen, part: 0, parts: 1, typed: "", labels: JSON.stringify(rows.map(([id], index) => [id, String.fromCharCode(97 + index)])) });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await draw_again(2);
+  const top = (row: number) => PANEL_TOP + BODY_TOP + (row - 1) * ROW_PITCH;
+  assert.deepEqual(run.chrome.labels().map((label) => label.top), [top(1), top(3), top(4)].map((value) => `${value}px`), "row 0 kept a label at its old place");
+  const reply = await pick_row(run, rows, 0);
+  assert.equal(reply?.ok, false);
+  assert.deepEqual(sidebar.selected, []);
+  run.chrome.fire_timers();
+  assert.deepEqual(run.typed, []);
+});
+
+test("a row outside the visible range is refused at the pick even when its index still names its node", async () => {
+  const run = with_tree();
+  const rows = await label_all(run);
+  const sidebar = tree_of(run);
+  type_label(run, 3);
+  sidebar.state.first_visible = 4;
+  const reply = await run.pick(5, rows[3]![0]!);
+  assert.equal(reply?.ok, true, "the last row is still in view");
+  sidebar.state.first_visible = 0;
+  const run2 = with_tree();
+  const rows2 = await label_all(run2);
+  type_label(run2, 0);
+  tree_of(run2).state.first_visible = 1;
+  assert.equal((await run2.pick(5, rows2[0]![0]!))?.ok, false);
+});
+
+test("gB in a tree scrolled down starts at the first visible row", async () => {
+  const run = with_tree();
+  tree_of(run).state.first_visible = 2;
+  type_gb(run);
+  assert.equal((await run.collect_here(5))?.ok, true);
+  const top = (row: number) => PANEL_TOP + BODY_TOP + (row - 2) * ROW_PITCH;
+  // Row 2 is the separator, rows 3 and 4 show whole, row 5 is cut by the body.
+  assert.deepEqual(run.target_rows().map((row) => row.slice(2, 3)), [[top(3)], [top(4)], [top(5)]]);
+});
+
+test("a pick with no typed label opens nothing, so an extension message alone cannot open a bookmark", async () => {
+  const run = with_tree();
+  const rows = await label_all(run);
+  const reply = await run.pick(5, rows[0]![0]!);
+  assert.equal(reply?.ok, false);
+  assert.deepEqual(tree_of(run).selected, []);
+  run.chrome.fire_timers();
+  assert.deepEqual(run.typed, []);
+});
+
+test("a bookmark of the same address with another guid taking the index refuses the pick", async () => {
+  const run = with_tree();
+  const rows = await label_all(run);
+  const sidebar = tree_of(run);
+  sidebar.state.rows = [ROWS[0]!, ROWS[1]!, ROWS[2]!, { bookmarkGuid: "copy", uri: "https://b.example/" }, ...ROWS.slice(4)];
+  const reply = await pick_row(run, rows, 2);
+  assert.equal(reply?.ok, false);
+  assert.match(String(reply?.error), /moved/);
+});
+
+test("a key-held start that began before the typed Enter keeps its hold, and the Enter is dropped", async () => {
+  const run = with_tree();
+  const rows = await label_all(run);
+  assert.equal((await pick_row(run, rows, 1))?.ok, true);
+  const core = run.firefox.Services.desertfox_browser_module as { hold_keys(win: unknown, owner: string): boolean };
+  assert.equal(core.hold_keys(run.chrome.win, "chrome_hints"), true);
+  run.chrome.fire_timers();
+  run.chrome.fire_timers();
+  assert.deepEqual(run.typed, []);
+  assert.equal(run.held(), "chrome_hints");
 });
 
 test("an empty tree, a tree with no body and a search box focus give nothing to label", async () => {

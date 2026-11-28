@@ -68,6 +68,8 @@
     const PAGE_HOST_CLASS = "desertfox-page-hints";
     // Holds the window's keys while the first keys of a binding wait for the rest, so the popup walk leaves the next key alone.
     const PREFIX_OWNER = "chrome_hints.prefix";
+    // Holds the window for the one Enter a tree pick types, apart from KEY_OWNER so its release never drops the hold of a session or start that began meanwhile.
+    const TYPED_OWNER = "chrome_hints.typed";
     // A start token lives this long. Its key holds the window's keys meanwhile, as a session does.
     const START_TOKEN_MS = 3000;
     // How long after a `hint.browser` binding typed in a page a plain collect may label a control that grants. The key goes to the content script, and its start comes back in well under this.
@@ -593,13 +595,18 @@
     // Selects the row and types Enter into the focused tree, which opens a bookmark and toggles a folder as the user's own Enter does. The key goes out after this event, so the row is checked again then.
     // The window's keys are held while it goes out, so the sidebar's listener does not read the typed Enter as its own open key.
     function pick_tree_row(win, { tree_row }) {
-      if (win.closed || !tree_row_same(tree_row)) return { ok: false, error: "The hint's target moved" };
       const { tree, row } = tree_row;
+      // A wheel scroll moves rows out of the body without changing which node sits at an index, so the row must also be in view.
+      if (win.closed || !tree_row_same(tree_row) || row < tree.getFirstVisibleRow() || row > tree.getLastVisibleRow()) return { ok: false, error: "The hint's target moved" };
       tree.view.selection.select(row);
       tree.focus();
       const sent = core.type_key(win, "Enter", () => {
-        if (!tree_row_same(tree_row) || core.focused_element(win)?.ownerDocument !== tree.ownerDocument || !core.hold_keys(win, KEY_OWNER)) return false;
-        win.setTimeout(() => core.release_keys(win, KEY_OWNER), 0);
+        const refusal = !tree_row_same(tree_row) ? "the row moved" : core.focused_element(win)?.ownerDocument !== tree.ownerDocument ? "the focus left the panel" : !core.hold_keys(win, TYPED_OWNER) ? `${core.keys_held_by(win)} holds the keys` : undefined;
+        if (refusal) {
+          core.log_once(`a picked tree row was not opened: ${refusal}`);
+          return false;
+        }
+        win.setTimeout(() => core.release_keys(win, TYPED_OWNER), 0);
         return true;
       });
       return sent ? { ok: true } : { ok: false, error: "The row could not be opened here" };
@@ -983,7 +990,7 @@
       end_session(true);
       if (!core.hold_keys(win, KEY_OWNER)) throw new Error("another feature holds the window's keys");
       // `picker_keys`: the extension runs hint mode keys, so `/` opens text mode. `query` is the typed text of the last draw, undefined in label mode.
-      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || needs_typed_label(win, panel, frame_win), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page } };
+      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || needs_typed_label(win, panel, frame_win) || found.some((target) => target.tree_row), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page } };
       session.undo.push(() => core.release_keys(win, KEY_OWNER));
       try {
         add_session_parts(win, found, theme, panel, frame_win, page);
@@ -994,7 +1001,7 @@
       }
     }
 
-    // Where a pick can grant, the label the user typed must name the target, so an extension cannot pick another control: a page of Firefox's own, a doorhanger, a grant panel and a grant dialog.
+    // Where a pick can grant, the label the user typed must name the target, so an extension cannot pick another control: a page of Firefox's own, a doorhanger, a grant panel, a grant dialog and a bookmarks tree row, whose Enter opens any bookmark, about: and javascript: ones too.
     const needs_typed_label = (win, panel, frame_win) => panel?.panel.id === DOORHANGER_ID || panel?.row.at_once !== undefined || (frame_win !== undefined && grant_dialog(frame_win.document)) || window_type(win) === FILE_HANDLER;
 
     function add_session_parts(win, found, theme, panel, frame_win, page) {
@@ -1270,7 +1277,9 @@
       for (const [id, text] of rows) {
         const target = session.targets.get(id);
         // A target in a content process has the box the route mapped, at its collect.
-        target.drawn = target.element ? window_box(session.win, target.element) : (target.tree_row && tree_row_now(session.win, target.tree_row)) || target.box;
+        // A tree row that scrolled out of view or now names another node has no place to draw, so it gets no label and no pick.
+        target.drawn = target.element ? window_box(session.win, target.element) : target.tree_row ? tree_row_now(session.win, target.tree_row) : target.box;
+        if (!target.drawn) continue;
         const node = label_node(doc, text, typed_length);
         node.style.cssText = (page ? PAGE_LABEL_STYLE : LABEL_STYLE) + (id === active ? (page ? PAGE_ACTIVE_STYLE : ACTIVE_STYLE) : "");
         node.children[0].style.cssText = LABEL_TYPED_STYLE;
