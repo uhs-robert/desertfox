@@ -4,7 +4,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, PAGE_KEYS_FILE, source_of } from "./fake_firefox.ts";
+import { create_firefox, FEATURE_FILE, PAGE_KEYS_FILE, source_of } from "./fake_firefox.ts";
 import { El, Page } from "./page_keys_dom.ts";
 import type { Box } from "./page_keys_dom.ts";
 
@@ -367,4 +367,60 @@ test("page_heading.go sends the index and turns the frame script's answer into t
   assert.equal(none.reply?.error, "No such heading");
   const far = await call("page_heading.go", { tab_id: ids.a, index: 5000 });
   assert.deepEqual([far.asked, far.reply?.error], [[], "No such heading"], "an index past the list cap never reaches the page");
+});
+
+// A page whose only scroll box is the scrolling element, with the offset a mark keeps.
+function scrolling_world(offset: { x: number; y: number } | null, options: Parameters<typeof frame_world>[1] = {}) {
+  const world = frame_world(() => {}, options);
+  const scrolled: { left: number; top: number; behavior: string }[] = [];
+  const box = {
+    scrollLeft: offset?.x ?? 0,
+    scrollTop: offset?.y ?? 0,
+    scrollHeight: 4000,
+    clientHeight: 500,
+    scrollWidth: 800,
+    clientWidth: 800,
+    ownerDocument: world.document,
+    scrollTo: (to: { left: number; top: number; behavior: string }) => void scrolled.push(to),
+  };
+  (world.document as unknown as { scrollingElement: unknown }).scrollingElement = offset === null ? null : box;
+  return { ...world, scrolled, box };
+}
+
+test("position answers the scroll box's offset in whole pixels, and nothing when the page has no box", () => {
+  const { ask, box } = scrolling_world({ x: 12.4, y: 340.6 });
+  assert.deepEqual(ask("position", {}), [{ req: 1, inner: 7, x: 12, y: 341 }]);
+  box.scrollTop = Number.NaN;
+  assert.deepEqual(ask("position", {}), [{ req: 2, inner: 7, error: "none" }]);
+  box.scrollTop = 1e9;
+  assert.deepEqual(ask("position", {}), [{ req: 3, inner: 7, error: "none" }]);
+  assert.deepEqual(scrolling_world(null).ask("position", {}), [{ req: 1, inner: 7, error: "none" }]);
+});
+
+test("scroll_to scrolls the box instantly to a whole offset, and refuses anything else", () => {
+  const { ask, scrolled } = scrolling_world({ x: 0, y: 0 });
+  assert.deepEqual(ask("scroll_to", { x: 3, y: 777 }), [{ req: 1, inner: 7, ok: true }]);
+  assert.deepEqual(plain(scrolled), [{ left: 3, top: 777, behavior: "instant" }]);
+  for (const bad of [{ x: 1.5, y: 0 }, { x: 0, y: 1e9 }, { x: "0", y: 0 }, { x: 0 }, {}]) assert.equal(ask("scroll_to", bad)[0]!["error"], "none", JSON.stringify(bad));
+  assert.equal(scrolled.length, 1);
+});
+
+test("position and scroll_to answer 'changed' for another document or with the module off", () => {
+  const other = scrolling_world({ x: 0, y: 0 });
+  assert.equal(other.ask("position", {}, 99)[0]!["error"], "changed");
+  assert.equal(other.ask("scroll_to", { x: 1, y: 1 }, 99)[0]!["error"], "changed");
+  const off = scrolling_world({ x: 0, y: 0 }, { enabled: false });
+  assert.equal(off.ask("position", {})[0]!["error"], "changed");
+  assert.deepEqual(off.scrolled, []);
+});
+
+test("the box finder is the scroll feature's, line for line, but for its key-repeat cache", () => {
+  const own = source_of(PAGE_KEYS_FILE);
+  const scroll = source_of(FEATURE_FILE);
+  const finder = (source: string) => /const can_scroll = [\s\S]*?\n    \};\n/.exec(source)![0];
+  assert.equal(finder(own), finder(scroll), "can_scroll");
+  const body = (source: string) => /function scroll_box\(axis\) \{\n([\s\S]*?)\n    \}\n/.exec(source)![1]!.split("\n");
+  const cache = (line: string) => /\bkept\b|\bnow\b|\bkeep\b/.test(line);
+  const without_cache = body(scroll).filter((line) => !cache(line));
+  assert.deepEqual(body(own), without_cache);
 });
