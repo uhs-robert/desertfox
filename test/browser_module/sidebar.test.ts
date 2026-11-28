@@ -2114,6 +2114,31 @@ test("a count before a key the tree lacks goes to Firefox and is gone, and the c
   assert.deepEqual(env.runs(), [{ keys: "t", count: 0 }]);
 });
 
+test("a digit the tree binds at its root runs its binding with no count typed, and counts once one is typed", () => {
+  const env = fall_setup({ written: state({ tree: { children: { ...FALL_TREE.children, "5": "forward" }, line_keys: [":"] } }) });
+  env.focus(panel_row(env.panel_doc));
+  assert.ok(env.press("5").prevented);
+  assert.deepEqual(env.runs(), [{ keys: "5", count: 0 }]);
+  press_all(env.press, "25t");
+  assert.deepEqual(env.runs().at(-1), { keys: "t", count: 25 });
+});
+
+test("a held g that begins no path with the next key drops its count too: 3g: runs : with count 0", () => {
+  const env = fall_setup();
+  env.focus(panel_row(env.panel_doc));
+  press_all(env.press, "3g:");
+  assert.deepEqual(env.runs(), [{ keys: ":", count: 0 }]);
+});
+
+test("a count before a native leaf reaches the leaf: 3 then a repeating scroll key scrolls three times", () => {
+  const env = fall_setup({ written: state({ tree: { children: { x: { native: "scroll.lines", args: { count: 10 }, count_rule: "repeat" } } } }) });
+  env.focus(panel_row(env.panel_doc));
+  press_all(env.press, "3x");
+  assert.deepEqual(env.scrolls().map(({ id }) => id), ["scroll.lines", "scroll.lines", "scroll.lines"]);
+  env.press("x");
+  assert.equal(env.scrolls().length, 4);
+});
+
 test("in the strip a count before j moves the strip's focus that many items, clamped to the last", () => {
   const { strip_tabs, tab_container, focus, press } = fall_setup({ vertical: true });
   focus(strip_tabs[0]!);

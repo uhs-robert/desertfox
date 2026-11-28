@@ -503,9 +503,12 @@
     // `held` is the sidebar's held first key of a row (the `g` of `gg`), which the walk reads first, so `gt` and `gT` still run. A held key that begins no path with this one drops, and the key runs alone, as on a page (`gJ` runs `J`).
     // A first key that is a prefix starts the walk inside it, as the pane group does, so the prefix's panel follows at once.
     // A count typed before it replays its digits, then the held key, into the walk, so `3gt` and `3:` run as on a page. The walk then starts outside the prefix, because a count must come before it.
-    function fall_through(win, place, held, token, event, count, held_event) {
+    function fall_through(win, place, held, token, event, counted, held_event) {
+      let count = counted;
       if (fall_missing || place.field) return;
       const pair = held === undefined ? undefined : tree_node_at(win, [held, token]);
+      // A held key that begins no path with this one ends the sequence, and its count with it, as on a page.
+      if (held !== undefined && pair === undefined) count = [];
       const tokens = pair === undefined ? [token] : [held, token];
       const node = pair ?? tree_node_at(win, tokens);
       if (node === undefined || is_mode_leaf(node)) return;
@@ -714,7 +717,9 @@
     // A digit with no sidebar row on it starts or goes on a count. A 0 starts none, so it follows the page's rule. Digits past the sixth are taken and dropped, as the matcher does.
     function count_key(win, record, place, token, event) {
       if (place.field || !/^[0-9]$/.test(token) || record.pending !== undefined || record.hint_held.length > 0 || event.repeat) return false;
-      if ((token === "0" && record.count.length === 0) || core.sidebar_row(win, [token])) return false;
+      if (core.sidebar_row(win, [token])) return false;
+      // As on a page, a digit the tree binds at its root runs its binding when no count is typed, and a 0 starts no count.
+      if (record.count.length === 0 && (token === "0" || (!fall_missing && tree_node_at(win, [token]) !== undefined))) return false;
       if (record.count.length < MAX_COUNT_DIGITS) record.count.push(snapshot(event));
       event.preventDefault();
       event.stopPropagation();

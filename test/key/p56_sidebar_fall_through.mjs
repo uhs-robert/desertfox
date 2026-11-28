@@ -145,7 +145,11 @@ export async function run_cases(context) {
 
   await run_case("a count before j moves the list that many rows, and a count before : still opens the page's line", async () => {
     const row = await in_list();
-    await press_keys("j", "j");
+    await press_keys("j");
+    const one_down = (await focus()).panel;
+    expect(one_down !== row, "j moved nothing, so the history has too few rows for this case");
+    await press_keys("j");
+    await explain(poll_until("the second j to move the list", async () => (await focus()).panel !== one_down));
     const two_down = (await focus()).panel;
     expect(two_down !== row, "two j moved nothing, so the history has too few rows for this case");
     await press_keys("g", "g");
