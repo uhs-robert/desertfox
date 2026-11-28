@@ -41,10 +41,10 @@
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
-//   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
+//   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
 //                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_taken` hears the extension take a line key's held text.
 //                              `hint_leaves: true` makes the hint keys act as they do on the tab's page, for a walk the page's own keys started. `return_focus_to` is the element that had the focus: the focus goes back to it after the leaf, by the one rule every one-shot shares.
-//                              `run_native`, `forward`, `hint_start` and `hint_paths` let a caller outside the page run the native, forward and hint leaves on its own target (see `once_walk`). The print dialog feature uses them.
+//                              `run_native`, `forward`, `hint_start` and `hint_paths` let a caller outside the page run the native, forward and hint leaves on its own target, and `modes` lets the tab's modes take a key first (see `once_walk`). The print dialog feature uses them.
 //                              The which-key panels follow it: the root list shows at once when there is no group, until the first key or the end.
 //   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
 //   tab_of_toolbox_address(address, win)  In the sandbox: the tab of `win` that a toolbox opened as a tab inspects, from its address `about:devtools-toolbox?type=tab&id=<browser id>`, or undefined. Only the parameters `type` and `id` count, so a remote target (`remoteId`) maps to nothing, and only a tab of `win` itself.
@@ -1422,8 +1422,8 @@
         }
         const address = address_entry(state, win, browser);
         if (address?.off) return undefined;
-        const { run_native, forward, hint_start, hint_paths } = options ?? {};
-        const walk = key_taker.walk({ window: win, browser, tree: address?.tree ?? state.tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths });
+        const { run_native, forward, hint_start, hint_paths, modes } = options ?? {};
+        const walk = key_taker.walk({ window: win, browser, tree: address?.tree ?? state.tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths, modes: modes === true });
         if (!walk) return undefined;
         // The holder stops the keydown before the which-key feature's own listener hears it, so the list closes here.
         let root_shown = options?.group === undefined;

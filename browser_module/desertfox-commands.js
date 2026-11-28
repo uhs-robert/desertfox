@@ -576,6 +576,18 @@
       if (row === "help.whichkey") return show_which_key(context);
       return row === "page.send_key" && core2.send_escape(context);
     }
+    function mode_key(context, token) {
+      const { browser: browser2 } = context;
+      if (is_pass_armed(browser2)) {
+        set_flag(pass_armed, browser2, false);
+        return false;
+      }
+      if (is_inserted(browser2)) return insert_key(context, token);
+      if (!is_ignored(browser2)) return void 0;
+      if (token !== IGNORE_TOGGLE_KEY) return false;
+      set_flag(ignored, browser2, false);
+      return true;
+    }
     function line_hold_key(win, browser2, event) {
       const hold = holds.get(win);
       if (!hold) return void 0;
@@ -657,7 +669,7 @@
       if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
       return run_native(leaf, result, context, token, walk.caller?.run_native);
     }
-    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths } = {}) {
+    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
       const text = tree === void 0 ? "" : tree_text(tree);
       if (text === "") return void 0;
       reset_walk(win);
@@ -691,6 +703,11 @@
         if (token === null) return { kind: "pending" };
         if (!still_on_its_page()) return { kind: "ended" };
         if (event.repeat && walk.held && token === "<Space>") return { kind: "pending" };
+        if (modes === true && walk.pending === void 0) {
+          const insert_keys = { get: (key) => core2.insert_row?.(win, key) ?? (key === "<Escape>" ? "mode.escape" : void 0) };
+          const taken = mode_key({ window: win, browser: browser2, tab: win.gBrowser.getTabForBrowser(browser2), event, in_field: false, insert_keys }, token);
+          if (taken !== void 0) return { kind: "mode", taken: taken === true };
+        }
         const { result, path } = advance(walk, token);
         if (result.kind_ !== "pending" || result.typed_.length > 0) binding_tokens.push(token);
         if (result.kind_ === "pending") return { kind: "pending" };

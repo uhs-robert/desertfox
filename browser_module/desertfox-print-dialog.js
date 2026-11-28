@@ -35,6 +35,9 @@
     const ESCAPE = "<Escape>";
     const ENTER = /^<(?:[ACMS]+-)?Enter>$/;
     const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "OS", "CapsLock", "Dead", "Unidentified", "Process"]);
+    // The commands feature marks a tab browser with its insert, ignore or pass-next mode, for the status bar, and the document the mode began in.
+    const MODE_ATTRIBUTE = "desertfox-module-mode";
+    const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
     const SCROLL_COMMANDS = new Set(["scroll.lines", "scroll.pixels", "scroll.pages", "scroll.to"]);
     // LINE_PIXELS in src/content/scroll_target.ts, as the scroll frame script uses it.
     const LINE_PIXELS = 5;
@@ -82,6 +85,11 @@
 
     // A drop-down is no field here, as for gB: the dialog opens with the printer drop-down focused. The preview's clone can hold no field this process sees, so the input state covers it.
     const in_text_field = (win, place) => (place.kind === "settings" ? core.is_field(place.focused) && place.focused.localName !== "select" : core.ime_in_field(win));
+
+    function in_tab_mode(win) {
+      const browser = win.gBrowser.selectedBrowser;
+      return typeof browser?.getAttribute(MODE_ATTRIBUTE) === "string" && browser.getAttribute(MODE_DOCUMENT_ATTRIBUTE) === String(browser.innerWindowID);
+    }
 
     // ---- Scrolling the settings pane, as the scroll frame script scrolls a page: the focused element's scrolling ancestor, else the largest box that scrolls.
 
@@ -188,6 +196,7 @@
         forward: (keys, count) => sequence.place.kind === "settings" && is_hint_binding(win, keys) && (start_hints(sequence, keys, count, sequence.event), true),
         hint_start: (keys, count, event) => start_hints(sequence, keys, count, event),
         hint_paths: core.chrome_hint_keys(win).map((binding) => binding.join(" ")),
+        modes: true,
       });
       if (!sequence.walk) {
         undo_all(sequence);
@@ -205,6 +214,19 @@
       event.preventDefault();
       event.stopImmediatePropagation();
     };
+
+    // Where the core hands out no walk (a site rule turned DesertFox off on the tab, or no tree yet), the `hint.browser` bindings still start, as chrome hints' own listener did before this file took the settings' keys.
+    // Per window, the binding's tokens typed so far.
+    const binding_keys = new WeakMap();
+    function binding_key(win, place, event) {
+      const lent = lent_starts();
+      if (place.kind !== "settings" || typeof lent?.match_binding !== "function" || typeof lent.start_print !== "function") return;
+      const step = lent.match_binding(core.chrome_hint_keys(win), binding_keys.get(win) ?? [], event);
+      binding_keys.set(win, step.held);
+      if (!step.take) return;
+      take(event);
+      if (step.done) lent.start_print({ window: win, event, keys: step.keys.join(" ") });
+    }
 
     // A key in a text field of the settings: only a leave key is this file's. The blur keeps the field's text, and the dialog stays.
     function field_key(win, place, event, token) {
@@ -228,18 +250,20 @@
         end(win);
         return field_key(win, place, event, token);
       }
-      // With no sequence under way, Escape stays Firefox's, which closes the dialog. A sequence under way ends on it.
-      if (token === ESCAPE) {
+      // With no sequence under way, Escape stays Firefox's, which closes the dialog, unless the tab's mode leaves on it. A sequence under way ends on it.
+      if (token === ESCAPE && (current || !in_tab_mode(win))) {
         if (!current) return;
         end(win);
         return take(event);
       }
       const sequence = current ?? begin(win, place, event);
-      if (!sequence) return;
+      if (!sequence) return binding_key(win, place, event);
+      binding_keys.delete(win);
       sequence.place = place;
       sequence.event = event;
       const step = sequence.walk.feed(event);
-      if (step.kind === "none") return end(win);
+      // In the tab's insert, ignore or pass-next mode the key is the mode's, and one it passes goes on to the dialog.
+      if (step.kind === "none" || (step.kind === "mode" && !step.taken)) return end(win);
       take(event);
       if (step.kind === "pending" || (step.kind === "ran" && step.held)) idle_timer(sequence);
       else if (step.kind === "line") {

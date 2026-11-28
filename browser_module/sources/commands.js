@@ -310,6 +310,20 @@ function define(core) {
     return row === "page.send_key" && core.send_escape(context);
   }
 
+  // The tab's mode for the first key of a walk whose caller asks for it (`modes`), as `take_key` reads it on a page: true when the mode took the key, false when the key passes to Firefox, undefined in normal mode.
+  function mode_key(context, token) {
+    const { browser } = context;
+    if (is_pass_armed(browser)) {
+      set_flag(pass_armed, browser, false);
+      return false;
+    }
+    if (is_inserted(browser)) return insert_key(context, token);
+    if (!is_ignored(browser)) return undefined;
+    if (token !== IGNORE_TOGGLE_KEY) return false;
+    set_flag(ignored, browser, false);
+    return true;
+  }
+
   // A key while a line key's hold is on: it goes to the line's text, and Escape ends the hold. Undefined when no hold takes the key.
   function line_hold_key(win, browser, event) {
     const hold = holds.get(win);
@@ -418,12 +432,13 @@ function define(core) {
   // With `hint_leaves` they act as on the page, for the locked page's own one-shot.
   // `on_line_taken` runs when the extension takes the text of the walk's line hold for a line it opens in the page (`held_keys.take`).
   // A caller that runs the walk outside the tab's page (the print dialog) can take over three of its leaves. `run_native(id, args, context)` runs a native leaf in place of the core's `run_command`.
+  // `modes: true` lets the tab's insert, ignore and pass-next modes take the first key, as on the page, so a feed in such a mode gives "mode" (with `taken`) and runs no leaf.
   // `forward(keys, count)` sees a forward leaf before it goes to the extension, and returns true when it ran the leaf itself. `hint_start(keys, count, event)` makes the hint keys leaves that call it, with `hint_paths` as more such key paths, and the key stays claimed.
   // `return_focus_to` is the element that had the focus as the sequence began. After the leaf the focus goes back to it (`return_focus`): a native leaf at once, a forwarded one when the extension answers.
   // A leaf on the state's `focus_keys` or one that opens the line leaves the focus where it went, and so does an answer that comes once the sequence was cancelled or a newer one started.
   // feed(event) gives { kind }: "pending" for a key that goes on, "ran" (with `keys`, `forward` for a leaf the extension runs, and `held` while a hold keeps the group open), "line" after a key that opens the command line,
   // "held" for a key typed while the line opens, which goes to the line's text, "none" (with `keys`, the binding's tokens typed) for a key that binds nothing, and "ended" once the walk is over without a leaf: a Space that ended a hold, or a reset, a tab switch or a load since.
-  function once_walk({ window: win, browser, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths } = {}) {
+  function once_walk({ window: win, browser, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
     const text = tree === undefined ? "" : tree_text(tree);
     if (text === "") return undefined;
     reset_walk(win);
@@ -461,6 +476,12 @@ function define(core) {
       if (token === null) return { kind: "pending" };
       if (!still_on_its_page()) return { kind: "ended" };
       if (event.repeat && walk.held && token === "<Space>") return { kind: "pending" };
+      if (modes === true && walk.pending === undefined) {
+        // Escape always leaves insert mode here and is spent: the page's rule passes an unbound Escape on, which in a dialog would close it.
+        const insert_keys = { get: (key) => core.insert_row?.(win, key) ?? (key === "<Escape>" ? "mode.escape" : undefined) };
+        const taken = mode_key({ window: win, browser, tab: win.gBrowser.getTabForBrowser(browser), event, in_field: false, insert_keys }, token);
+        if (taken !== undefined) return { kind: "mode", taken: taken === true };
+      }
       const { result, path } = advance(walk, token);
       if (result.kind_ !== "pending" || result.typed_.length > 0) binding_tokens.push(token);
       if (result.kind_ === "pending") return { kind: "pending" };

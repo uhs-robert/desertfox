@@ -1,6 +1,6 @@
 // DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
 // In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, gB and f still label the dialog, a text field types its keys, and Escape there leaves the field before a second one closes the dialog.
-// With the preview focused, G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows.
+// With the preview focused, G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
 // The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
 import { CTRL } from "./harness.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
@@ -14,7 +14,7 @@ const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, home } = steps;
+  const { chrome, home, page_scroll } = steps;
   const layers = () => chrome(LAYER_COUNT);
 
   // Chrome code run on the print settings document, with `deep(selector)` through shadow roots. Null while no print dialog shows.
@@ -116,8 +116,9 @@ export async function run_cases(context) {
     await poll_until("the second Escape to close the dialog", async () => !(await dialog_open()), { timeout_ms: 5000 });
   });
 
-  await run_case("with the preview focused G, gg and Ctrl+F scroll it, and Firefox's page count follows", async () => {
+  await run_case("with the preview focused G, gg and Ctrl+F scroll it, Firefox's page count follows, and the tab under the dialog stays put", async () => {
     await open_print("pd_preview", "preview");
+    const tab_scroll = await page_scroll();
     const pages = () => in_print(`({ preview }) => ({ current: Number(preview.getAttribute("current-page")), count: Number(preview.getAttribute("sheet-count")) })`);
     expect(await in_print(`({ w, preview }) => w.document.commandDispatcher.focusedElement === preview`), "the preview did not take the focus");
     await press_keys("G");
@@ -130,5 +131,6 @@ export async function run_cases(context) {
     await press_keys(...CTRL("f"));
     await poll_until("Ctrl+F to show the second sheet", async () => (await pages()).current === 2, { timeout_ms: 5000 });
     expect(await dialog_open(), "a preview key closed the dialog");
+    expect((await page_scroll()) === tab_scroll, "a preview key scrolled the tab under the dialog");
   });
 }
