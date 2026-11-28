@@ -635,8 +635,15 @@ const at = (node: Node) => `${Math.round(node.box.left)},${Math.round(node.box.t
 
 async function label_all(run: ReturnType<typeof window_with_bar>["run"]) {
   const rows = run.target_rows();
-  await run.draw(1, rows.map(([id], index) => [id!, `a${String.fromCharCode(97 + index)}`]));
-  return (node: Node) => run.pick(1, rows.find(([, left, top]) => `${left},${top}` === at(node))![0]!);
+  const label_of = (index: number) => `a${String.fromCharCode(97 + index)}`;
+  await run.draw(1, rows.map(([id], index) => [id!, label_of(index)]));
+  // A pick on a grant surface must name the label the user's own keys spelled, typed after the labels showed a while.
+  return (node: Node) => {
+    const index = rows.findIndex(([, left, top]) => `${left},${top}` === at(node));
+    run.chrome.clock.now += 300;
+    for (const key of label_of(index)) run.chrome.press(key);
+    return run.pick(1, rows[index]![0]!);
+  };
 }
 
 test("the popup-blocked bar's Options button waits for Enter like any bar button, and its close button and link click at once", async () => {
@@ -843,6 +850,30 @@ test("a toggle that flips between its mark and Enter ends the wait", async () =>
   chrome.clock.now += 500;
   chrome.press("Enter");
   assert.equal(chrome.nodes[0]!.clicks, 0, "an Enter ran a toggle that had changed state");
+});
+
+test("a toggle that flips under its mark drops the mark at once, with no Enter", async () => {
+  const { run, chrome } = window_with_panel("trustpanel-popup", [{ name: "moz-toggle", id: "trustpanel-toggle" }]);
+  await bar_collect(run);
+  const pick = await label_all(run);
+  await pick(chrome.nodes[0]!);
+  assert.equal(run.held(), "chrome_hints", "the pick did not mark the toggle");
+  chrome.mutate(chrome.nodes[0]!, "pressed", "");
+  assert.equal(run.held(), undefined, "a flipped toggle kept its mark and the window's keys");
+});
+
+test("a pick in a grant panel must name the label the user typed, so an extension cannot pick another control", async () => {
+  const { run, chrome } = window_with_panel("trustpanel-popup", [{ name: "moz-toggle", id: "trustpanel-toggle" }, { name: "toolbarbutton", id: "trustpanel-popup-connection" }]);
+  await bar_collect(run);
+  const rows = run.target_rows();
+  await run.draw(1, rows.map(([id], index) => [id!, `a${String.fromCharCode(97 + index)}`]));
+  const index_of = (node: Node) => rows.findIndex(([, left, top]) => `${left},${top}` === at(node));
+  chrome.clock.now += 300;
+  for (const key of `a${String.fromCharCode(97 + index_of(chrome.nodes[1]!))}`) chrome.press(key);
+  const reply = await run.pick(1, rows[index_of(chrome.nodes[0]!)]![0]!);
+  assert.equal(reply?.error, "The keys typed do not name this hint");
+  assert.equal(run.held(), undefined, "a refused pick marked the toggle");
+  assert.equal(chrome.nodes[0]!.clicks, 0);
 });
 
 test("the shared widget panel is labelled only while the all-tabs view shows", async () => {
