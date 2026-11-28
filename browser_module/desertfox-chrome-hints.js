@@ -18,6 +18,7 @@
 // A pick there, on a doorhanger, on a grant panel and in a grant dialog runs only when the picked label is the one the user's own keys spelled, as forwarded from here: the extension names the target, the module checks it. Those keys count only after the labels showed 300 ms.
 // In text mode the check is of the typed text: the target's own text must match it, and the last key must be Enter or a character that left that one match.
 // A page in a content process that the content hints route labels (desertfox-content-hints.js, through the core's `share_content_pages`) runs the same session. Its targets carry no element: the route's frame script holds them, and a pick goes to it.
+// A page hint key typed in a sidebar panel or the vertical strip runs the same page session over the sidebar's rows (`start_sidebar_page`, called by desertfox-sidebar.js). A link action there opens or copies the web address the row stands for, read here at the pick.
 
 (function desertfox_browser_module_chrome_hints(scope) {
   "use strict";
@@ -446,24 +447,25 @@
     const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
     // The actions of `ht`: the module copies the target's text, markup or selector itself and fills no register. Every copy, links included, needs the user's own typed label (see `pick`).
     const TEXT_ACTIONS = ["copy_text", "copy_html", "copy_selector"];
-    const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS];
+    // `copy_image` is the picture copy of `ht`: an image already loaded on the page, drawn on a canvas and put on the clipboard as a PNG. It reads no address and fetches nothing.
+    const IMAGE_ACTION = "copy_image";
+    const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS, IMAGE_ACTION];
     const MAX_COPY_BYTES = 65536;
+    // The PNG of a picture is at most 8 MB, and the picture at most 16 million pixels, so a canvas never takes more than 64 MB.
+    const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+    const MAX_IMAGE_PIXELS = 1 << 24;
     const PAGE_BUTTONS = "button, [role=button], moz-button, moz-box-button, input[type=button], input[type=submit], input[type=reset], input[type=image]";
     const PAGE_HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
     const NO_OWN_TEXT = new Set(["script", "style", "noscript", "template", "textarea", "option", "title", "meta", "link", "head", "svg", "math", "text", "tspan", "desc", "defs", "datalist", "optgroup", "select"]);
     const PAGE_ROOTS = new Set(["html", "body"]);
 
-    // The address a link goes to, only when it is on the web. A new tab or a copy takes no other, so no about:, chrome: or javascript: address leaves the page.
-    function web_address(element) {
-      const href = element.localName === "a" ? element.href : undefined;
-      return typeof href === "string" && /^https?:\/\/\S+$/i.test(href) ? href : undefined;
-    }
-
+    // A new tab or a copy takes only an address on the web, so no about:, chrome:, file:, place: or javascript: address leaves a page or a sidebar row.
+    const on_the_web = (address) => (typeof address === "string" && /^https?:\/\/\S+$/i.test(address) ? address : undefined);
+    const web_address = (element) => (element.localName === "a" ? on_the_web(element.href) : undefined);
     // An image's own web address, for the image filter of a hint session.
-    function image_address(element) {
-      const src = element.localName === "img" ? element.currentSrc || element.src : undefined;
-      return typeof src === "string" && /^https?:\/\/\S+$/i.test(src) ? src : undefined;
-    }
+    const image_address = (element) => (element.localName === "img" ? on_the_web(element.currentSrc || element.src) : undefined);
+    // A picture copy takes any loaded image, one with no web address too, because it reads the pixels the page already holds.
+    const image_loaded = (element) => element.localName === "img" && element.complete === true && element.naturalWidth > 0 && element.naturalHeight > 0;
     const target_address = (element, filter) => (filter === "images" ? image_address(element) : web_address(element));
 
     // Every element under `root`, its shadow roots too. `deep_all` stops at a match, which suits a control and never `*`.
@@ -501,7 +503,7 @@
     function page_targets(win, doc, action, filter) {
       const row = page_row(doc);
       let elements;
-      if (filter === "images") elements = deep_all(doc, "img").filter((element) => image_address(element) !== undefined);
+      if (filter === "images") elements = deep_all(doc, "img").filter((element) => (action === IMAGE_ACTION ? image_loaded(element) : image_address(element) !== undefined));
       else if (filter !== undefined && filter !== "links") elements = filtered_elements(doc, action, filter);
       else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
       else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
@@ -527,6 +529,15 @@
     // A row's link is its pick. The row's delete and close buttons are never taken, so no pick removes anything. A group header folds, which changes nothing stored.
     const row_main = (row) => shadow_of(row)?.querySelector(SIDEBAR_ROW_MAIN) ?? null;
 
+    // The web address a sidebar target stands for, read fresh at each call: a panel row's main link, a bookmarks tree row's node, a strip tab's page. A group header, a folder and the window's other controls have none.
+    // The main link is read as a DOM property: the row element's own `url` is an expando that the module's sandbox does not see.
+    function row_address({ element, tree_row }) {
+      if (tree_row) return tree_row_same(tree_row) ? on_the_web(tree_row_node(tree_row.tree.view, tree_row.row)?.uri) : undefined;
+      if (element?.localName === "sidebar-tab-row") return on_the_web(row_main(element)?.href);
+      if (element?.localName === "tab") return on_the_web(element.linkedBrowser?.currentURI?.spec);
+      return undefined;
+    }
+
     // The rows of the panel that show at their place in the panel. Rows outside its view are rendered too, and a header folds.
     function sidebar_targets(win, doc) {
       const tree_id = SIDEBAR_TREE_PAGES.get(String(doc.documentURI ?? "").replace(/[?#].*$/, ""));
@@ -542,15 +553,18 @@
     // nsINavHistoryResultNode.RESULT_TYPE_SEPARATOR. A separator has nothing to pick.
     const TREE_SEPARATOR = 12;
 
-    // What names the row's node: its bookmark guid, else its address. The row index alone moves when a folder above it opens or closes.
-    function tree_row_identity(view, row) {
+    function tree_row_node(view, row) {
       if (!Number.isInteger(row) || row < 0 || row >= view.rowCount) return undefined;
-      let node;
       try {
-        node = view.nodeForTreeIndex(row);
+        return view.nodeForTreeIndex(row) ?? undefined;
       } catch (_) {
         return undefined;
       }
+    }
+
+    // What names the row's node: its bookmark guid, else its address. The row index alone moves when a folder above it opens or closes.
+    function tree_row_identity(view, row) {
+      const node = tree_row_node(view, row);
       if (!node || node.type === TREE_SEPARATOR) return undefined;
       const identity = node.bookmarkGuid || node.uri;
       return typeof identity === "string" && identity !== "" ? identity : undefined;
@@ -596,12 +610,14 @@
       return inner && mapped_box(win, tree.ownerDocument, inner);
     }
 
+    // A wheel scroll moves rows out of the body without changing which node sits at an index, so the row must also be in view.
+    const tree_row_shown = (win, tree_row) => !win.closed && tree_row_same(tree_row) && tree_row.row >= tree_row.tree.getFirstVisibleRow() && tree_row.row <= tree_row.tree.getLastVisibleRow();
+
     // Selects the row and types Enter into the focused tree, which opens a bookmark and toggles a folder as the user's own Enter does. The key goes out after this event, so the row is checked again then.
     // The window's keys are held while it goes out, so the sidebar's listener does not read the typed Enter as its own open key.
     function pick_tree_row(win, { tree_row }) {
       const { tree, row } = tree_row;
-      // A wheel scroll moves rows out of the body without changing which node sits at an index, so the row must also be in view.
-      if (win.closed || !tree_row_same(tree_row) || row < tree.getFirstVisibleRow() || row > tree.getLastVisibleRow()) return { ok: false, error: "The hint's target moved" };
+      if (!tree_row_shown(win, tree_row)) return { ok: false, error: "The hint's target moved" };
       tree.view.selection.select(row);
       tree.focus();
       const sent = core.type_key(win, "Enter", () => {
@@ -932,6 +948,28 @@
       return starting?.win === win;
     }
 
+    // The page tree's hint keys (`hint_keys`, paths of key tokens split on spaces), as token lists for `match_binding`, or none when the extension answers no page hint start. The tree is the state's raw data.
+    const MAX_SIDEBAR_HINT_KEYS = 128;
+    const MAX_HINT_KEY_TOKENS = 8;
+    const MAX_HINT_KEY_CHARS = 256;
+    function sidebar_page_keys(win) {
+      if (typeof core.page_hints_wanted !== "function" || typeof core.scope_tree !== "function" || !core.page_hints_wanted(win)) return [];
+      const paths = core.scope_tree(win)?.hint_keys;
+      if (!Array.isArray(paths)) return [];
+      const lists = paths.slice(0, MAX_SIDEBAR_HINT_KEYS).map((path) => (typeof path === "string" && path.length <= MAX_HINT_KEY_CHARS ? path.split(" ") : []));
+      return lists.filter((tokens) => tokens.length > 0 && tokens.length <= MAX_HINT_KEY_TOKENS && tokens.every((token) => token !== ""));
+    }
+
+    // The sidebar's start for a page hint key it matched itself, in the places `start_sidebar` serves. The extension names the action, as for a page of Firefox's own, and `page_collect` labels the rows that action takes.
+    function start_sidebar_page({ window: win, event, keys, count }) {
+      if (event?.isTrusted !== true || typeof keys !== "string" || !Number.isInteger(count) || !core.may_act(win)) return false;
+      if (!sidebar_page_keys(win).some((path) => path.join(" ") === keys)) return false;
+      const place = chrome_place(win);
+      if (!(place?.sidebar || place?.strip) || field_focused(win)) return false;
+      begin_start(win, { page: { sidebar: true, doc: place.doc, keys, count } });
+      return starting?.win === win;
+    }
+
     function on_start_key(event) {
       if (!event.isTrusted || event.isComposing || MODIFIER_KEYS.has(event.key)) return;
       if (!core.may_act(starting.win)) return end_start();
@@ -1022,7 +1060,7 @@
         const text = session.picker_keys && !target.silent ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
         session.targets.set(next_target_id++, { ...target, kind, text });
       }
-      const window_layer = make_layer(doc, theme, true, page ? PAGE_HOST_CLASS : HOST_CLASS);
+      const window_layer = make_layer(doc, theme, true, page_look(page) ? PAGE_HOST_CLASS : HOST_CLASS);
       doc.documentElement.append(window_layer.host);
       session.layers.window = window_layer;
       session.undo.push(() => window_layer.host.remove());
@@ -1088,10 +1126,13 @@
       return undefined;
     }
 
+    // A page's labels take no theme, so no color the extension sent sits over a page. A sidebar session has no page under its labels, so `f` there draws as `gB` does.
+    const page_look = (page) => page !== undefined && page.sidebar !== true;
+
     function open_session(tag, win, found, colors, places) {
       if (found.length === 0) return { ok: false, error: "Nothing to hint here" };
       // The labels sit over controls that change settings, so no sheet of the extension's may move or hide them. A page's labels take no colors from it either.
-      start_session(tag, win, found.slice(0, MAX_TARGETS), places.page ? "" : theme_text(colors), places);
+      start_session(tag, win, found.slice(0, MAX_TARGETS), page_look(places.page) ? "" : theme_text(colors), places);
       const parts = target_parts(session.targets);
       parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows) }));
       const texts = text_parts(session.targets);
@@ -1166,12 +1207,14 @@
       if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
+      if (action === IMAGE_ACTION) return filter === "images";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     function page_collect({ session: tag, start, action, colors, filter, rapid }) {
       const asked = starting;
       if (!asked || asked.token !== start || asked.collecting) return { ok: false, error: "The hint key is stale" };
       const options = { filter: PAGE_FILTERS.includes(filter) ? filter : undefined, rapid: rapid === 1 && RAPID_ACTIONS.includes(action) };
+      if (asked.page?.sidebar) return sidebar_page_collect(asked, tag, action, colors, options);
       // A click on an image lands on the control around it, with no grant check on that control, so images never go with `follow`. Each other filter goes only with the action its list names.
       if (!allowed_pair(action, options.filter)) {
         end_start();
@@ -1187,6 +1230,26 @@
       if (tabs_of(win)?.selectedBrowser !== browser || browser.innerWindowID !== inner || page_document(browser) !== doc) return { ok: false, error: "The page changed" };
       core.keep_picked_links(tag, []);
       return open_session(tag, win, page_targets(win, doc, action, options.filter), colors, { page: { doc, action, ...options }, early_keys: asked.early_keys, keyed: true });
+    }
+
+    // A row is the one control there, so the follow filters that name controls all label every row, and a link action labels only the rows with a web address. Images, fields, a hover, a focus, a double click, a download and a text copy have nothing to run on in the sidebar.
+    const SIDEBAR_FOLLOW_FILTERS = [undefined, "links", "buttons", "every", "prose"];
+    const sidebar_pair = (action, filter) => (action === "follow" ? SIDEBAR_FOLLOW_FILTERS.includes(filter) : LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links"));
+
+    // The same start in a sidebar panel or the vertical strip. It opens only where the key was typed: the same panel document, or the strip, with the focus still there.
+    function sidebar_page_collect(asked, tag, action, colors, options) {
+      end_start();
+      if (!sidebar_pair(action, options.filter)) return { ok: false, error: "This hint does not run in the sidebar" };
+      const refused = asked_problem(asked);
+      if (refused) return { ok: false, error: refused };
+      const { win } = asked;
+      const { doc } = asked.page;
+      const place = chrome_place(win);
+      if (!(doc === undefined ? place?.strip : place?.sidebar && place.doc === doc)) return { ok: false, error: "The sidebar changed" };
+      const all = doc === undefined ? window_targets(win) : sidebar_targets(win, doc);
+      const found = action === "follow" ? all : all.filter((target) => row_address(target) !== undefined);
+      core.keep_picked_links(tag, []);
+      return open_session(tag, win, found, colors, { page: { sidebar: true, doc, action, ...options }, early_keys: asked.early_keys, keyed: true });
     }
 
     // The same start on a page in a content process. The start keeps the window's keys while the page answers, so a key typed meanwhile reaches neither the page nor another feature. Its token is spent at once.
@@ -1282,7 +1345,7 @@
     // `query` and `active` are the typed text and the active match of text mode, and `key_line` whether the key line shows.
     function apply_draw(rows, typed_length, { query, active, key_line, rapid }) {
       const doc = session.win.document;
-      const page = Boolean(session.page);
+      const page = page_look(session.page);
       const by_place = { window: status_nodes(doc, page, { query, key_line, rapid }), panel: [] };
       const origin = session.layers.panel?.host.getBoundingClientRect();
       for (const [id, text] of rows) {
@@ -1562,7 +1625,7 @@
     function add_confirm_parts(win, target, { panel, frame_win, page }) {
       const doc = win.document;
       const in_panel = target.place === "panel" && panel !== undefined;
-      const layer = make_layer(doc, "", !in_panel, page ? PAGE_HOST_CLASS : HOST_CLASS);
+      const layer = make_layer(doc, "", !in_panel, page_look(page) ? PAGE_HOST_CLASS : HOST_CLASS);
       if (in_panel) panel.view.prepend(layer.host);
       else doc.documentElement.append(layer.host);
       confirming.undo.push(() => layer.host.remove());
@@ -1681,6 +1744,11 @@
       }
       // A copy after Space turned rapid off still joins the list the earlier picks made, as in content hint mode.
       const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid || owner.picked ? owner : undefined, tag, address, win) : undefined;
+      if (target.tree_row && page && page.action !== "follow") {
+        // A row still in view can sit a row away from its label after a scroll.
+        const now = tree_row_shown(win, target.tree_row) ? tree_row_now(win, target.tree_row) : undefined;
+        return now && !box_moved(drawn, now) ? run_link(win, row_address(target), page.action, keep) : { ok: false, error: "The hint's target moved" };
+      }
       if (target.tree_row) return pick_tree_row(win, target);
       if (!element) return content_pick(win, target, look, page, remote, keep);
       if (win.closed || !element.isConnected) return { ok: false, error: "The hint's target is gone" };
@@ -1692,6 +1760,7 @@
         return { ok: true };
       }
       if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(element, page.action) : { ok: false, error: "Type the hint key to pick this" };
+      if (page?.action === IMAGE_ACTION) return keyed ? copy_image_of(element) : { ok: false, error: "Type the hint key to pick this" };
       // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
       if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
       // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
@@ -1704,7 +1773,7 @@
         if (!begin_confirm(win, target, look, then)) return { ok: false, error: "Another feature holds the window's keys" };
         return { ok: true };
       }
-      if (page && page.action !== "follow") return run_link(win, target_address(element, page.filter), page.action, keep);
+      if (page && page.action !== "follow") return run_link(win, page.sidebar ? row_address(target) : target_address(element, page.filter), page.action, keep);
       if (grants(win, element) || (WRAPPER_FILTERS.includes(page?.filter) && (in_grant(win, element) || holds_grant(win, element)))) {
         // A control can come to grant after the collect, as when a prompt's Remember is ticked.
         if (!keyed) return { ok: false, error: "Type the hint key to pick this" };
@@ -1754,6 +1823,7 @@
       if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
       if (TEXT_ACTIONS.includes(page.action)) return copy_string(picked.text);
+      if (page.action === IMAGE_ACTION) return copy_png(picked.png);
       return run_link(win, picked.href, page.action, keep);
     }
 
@@ -1856,6 +1926,46 @@
       try {
         Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(cut_to_copy_cap(text));
         return { ok: true };
+      } catch (_) {
+        return { ok: false, error: COPY_ERRORS.failed };
+      }
+    }
+
+    const IMAGE_ERRORS = { not_loaded: "The image is not loaded", too_large: "The image is too large to copy" };
+
+    // The PNG goes into the clipboard as an image, from a base64 text whose bytes the caller has not yet checked. Nothing of it goes to the extension.
+    function copy_png(base64) {
+      try {
+        if (typeof base64 !== "string" || base64 === "") return { ok: false, error: COPY_ERRORS.failed };
+        const bytes = ChromeUtils.base64URLDecode(base64.replace(/\+/g, "-").replace(/\//g, "_"), { padding: "ignore" });
+        if (bytes.byteLength === 0) return { ok: false, error: COPY_ERRORS.failed };
+        if (bytes.byteLength > MAX_IMAGE_BYTES) return { ok: false, error: IMAGE_ERRORS.too_large };
+        const image = Components.classes["@mozilla.org/image/tools;1"].getService(Components.interfaces.imgITools).decodeImageFromArrayBuffer(bytes, "image/png");
+        // The size the PNG declares is only known after the decode, and a content process could send a small PNG of huge dimensions.
+        if (!(image.width * image.height <= MAX_IMAGE_PIXELS)) return { ok: false, error: IMAGE_ERRORS.too_large };
+        const transferable = Components.classes["@mozilla.org/widget/transferable;1"].createInstance(Components.interfaces.nsITransferable);
+        transferable.init(null);
+        transferable.addDataFlavor("image/png");
+        transferable.setTransferData("image/png", image);
+        Services.clipboard.setData(transferable, null, Components.interfaces.nsIClipboard.kGlobalClipboard);
+        return { ok: true };
+      } catch (_) {
+        return { ok: false, error: COPY_ERRORS.failed };
+      }
+    }
+
+    // A picture of a page that runs in the parent process. Such a page also shows moz-extension: icons and remote images, and its canvas reads any of them. No taint check is needed: the page already shows the picture, and the pixels go only to the user's clipboard after a label the user typed.
+    function copy_image_of(element) {
+      try {
+        if (!image_loaded(element)) return { ok: false, error: IMAGE_ERRORS.not_loaded };
+        if (element.naturalWidth * element.naturalHeight > MAX_IMAGE_PIXELS) return { ok: false, error: IMAGE_ERRORS.too_large };
+        const canvas = element.ownerDocument.createElementNS(HTML, "canvas");
+        canvas.width = element.naturalWidth;
+        canvas.height = element.naturalHeight;
+        canvas.getContext("2d").drawImage(element, 0, 0);
+        const url = canvas.toDataURL("image/png");
+        const prefix = "data:image/png;base64,";
+        return url.startsWith(prefix) ? copy_png(url.slice(prefix.length)) : { ok: false, error: COPY_ERRORS.failed };
       } catch (_) {
         return { ok: false, error: COPY_ERRORS.failed };
       }
@@ -2053,7 +2163,7 @@
     core.register_kind("chrome_hints.pick", pick);
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
-    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, match_binding });
+    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
     core.set_hello_flag("hint_links", true);

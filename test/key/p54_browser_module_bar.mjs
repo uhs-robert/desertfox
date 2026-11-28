@@ -287,6 +287,25 @@ export async function run_cases(context) {
     await hide_sidebar();
   });
 
+  await run_case("a locked page's half-typed key shows in the bar, and Escape clears it", async () => {
+    // Registered first, so a failed poll leaves no held g and no open tab.
+    on_teardown(async () => {
+      await focus_page();
+      await press_keys("-k", "Escape");
+      if ((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`)) === "about:support") await close_selected_tab();
+    });
+    await open_tab("about:support");
+    await focus_page();
+    await poll_until("NORMAL on the locked page", left_is("NORMAL"), { timeout_ms: 8000 });
+    await press_keys("g");
+    await poll_until("the module's pending g in the bar", async () => (await bar_now())?.left.includes("g"));
+    expect((await session_value(HELLO_KEY))?.bar === true, "the hello lost bar while a key was pending");
+    await shot("locked-pending");
+    await press_keys("-k", "Escape");
+    await poll_until("the pending g to clear", async () => !(await bar_now())?.left.includes("g"));
+    await close_selected_tab();
+  });
+
   await run_case("the bar in a private window with private access", async () => {
     const EXTENSION_ID = "desertfox@uhs-robert";
     // The grant is the add-on manager's own switch. The restore is registered first, so a failure after the grant still puts it back.

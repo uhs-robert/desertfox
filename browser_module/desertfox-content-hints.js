@@ -35,6 +35,9 @@
     // The copy of `ht` comes back in a pick's reply, up to MAX_COPY_BYTES of text. JSON writes a control character in six bytes, so this bounds the reply of a pick only.
     const MAX_COPY_BYTES = 65536;
     const MAX_PICKED_REPLY_BYTES = 6 * MAX_COPY_BYTES + 1024;
+    // The picture copy of `ht` comes back as the base64 of a PNG of at most 8 MB. Base64 is one byte per character in JSON.
+    const MAX_IMAGE_BASE64_CHARS = Math.ceil((8 * 1024 * 1024) / 3) * 4;
+    const MAX_IMAGE_REPLY_BYTES = MAX_IMAGE_BASE64_CHARS + 1024;
     const MAX_ADDRESS_CHARS = 4096;
     const MAX_PIXEL_RATIO = 16;
     // The flag mask of a target row. The frame script sets the same bits.
@@ -42,7 +45,7 @@
     const ALL_BITS = 7;
     // A frame script error names one of these. The text the user reads is chrome's own.
     const COLLECT_ERRORS = { not_here: "Hints do not run on this page", login_form: "Hints do not run on this page", changed: "The page changed", nothing: "Nothing to hint here" };
-    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field" };
+    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field", image_not_loaded: "The image is not loaded", image_tainted: "The image is from another site, so it cannot be copied", image_too_large: "The image is too large to copy", image_failed: "Could not copy" };
     const PAGE_CHANGED = "The page changed";
     const LINKS_NOT_HERE = "Links cannot be read on this page";
 
@@ -182,7 +185,8 @@
       on(expects, (browser, data) => {
         const asked = awaiting.get(data.req);
         if (!asked || asked.expects !== expects || asked.browser !== browser || data.inner !== asked.inner || browser.innerWindowID !== asked.inner) return;
-        asked.settle(json_bytes(data) > (expects === "picked" ? MAX_PICKED_REPLY_BYTES : MAX_REPLY_BYTES) ? undefined : data);
+        const limit = expects !== "picked" ? MAX_REPLY_BYTES : typeof data.png === "string" ? MAX_IMAGE_REPLY_BYTES : MAX_PICKED_REPLY_BYTES;
+        asked.settle(json_bytes(data) > limit ? undefined : data);
       });
     }
 
@@ -237,6 +241,7 @@
     function checked_pick(data) {
       if (!data) return { ok: false, error: PAGE_CHANGED };
       if (data.ok !== true) return { ok: false, error: own(PICK_ERRORS, data.error) ?? "The pick failed" };
+      if (data.png !== undefined) return typeof data.png === "string" && data.png.length <= MAX_IMAGE_BASE64_CHARS && /^[A-Za-z0-9+/]+={0,2}$/.test(data.png) ? { ok: true, png: data.png } : { ok: false, error: PICK_ERRORS.image_failed };
       if (data.text !== undefined) return typeof data.text === "string" && data.text !== "" && new TextEncoder().encode(data.text).length <= MAX_COPY_BYTES ? { ok: true, text: data.text } : { ok: false, error: PICK_ERRORS.nothing_to_copy };
       if (data.href === undefined) return { ok: true };
       const href = web_address(data.href);
@@ -457,6 +462,9 @@
     // An image's own web address, for the images filter.
     const image_href = (element) => (element.localName === "img" && typeof element.currentSrc === "string" && /^https?:\/\/\S+$/i.test(element.currentSrc) ? element.currentSrc : undefined);
 
+    // A picture copy takes any loaded image, one with no web address too, because it reads the pixels the page already holds.
+    const image_loaded = (element) => element.localName === "img" && element.complete === true && element.naturalWidth > 0 && element.naturalHeight > 0;
+
     // The filters of `hf` and what each goes with (the same lists as chrome hints, which holds the other copy of this table). The request names a filter only.
     const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
     const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
@@ -469,6 +477,10 @@
     // The actions of `ht`. The frame script reads the text, markup or selector and chrome copies it, the typed label having been checked there.
     const TEXT_ACTIONS = ["copy_text", "copy_html", "copy_selector"];
     const MAX_COPY_BYTES = 65536;
+    // The picture copy of `ht`: a loaded image drawn on a canvas, sent to chrome as the base64 of a PNG. The PNG is at most 8 MB and the picture at most 16 million pixels.
+    const IMAGE_ACTION = "copy_image";
+    const MAX_IMAGE_BASE64_CHARS = Math.ceil((8 * 1024 * 1024) / 3) * 4;
+    const MAX_IMAGE_PIXELS = 1 << 24;
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     function allowed_pair(action, filter) {
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
@@ -477,6 +489,7 @@
       if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
+      if (action === IMAGE_ACTION) return filter === "images";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     const BUTTONS = "button, [role=button], input[type=button], input[type=submit], input[type=reset], input[type=image]";
@@ -516,7 +529,7 @@
       const seen = new Set();
       for (const element of deep_all(doc, images ? "img" : source ? source.selector : CANDIDATES)) {
         if (found.length >= MAX_TARGETS) break;
-        if (seen.has(element) || !(images ? image_href(element) !== undefined && element.checkVisibility() : source ? source.counts(element) : usable(element))) continue;
+        if (seen.has(element) || !(images ? (action === IMAGE_ACTION ? image_loaded(element) : image_href(element) !== undefined) && element.checkVisibility() : source ? source.counts(element) : usable(element))) continue;
         seen.add(element);
         const flags = images ? LINK_BIT : flags_of(element, page);
         if (needs_link(action, filter, images) && !(images || link_counts(element, flags, action))) continue;
@@ -679,6 +692,29 @@
       return typeof text === "string" && text.trim() !== "" ? { ok: true, text: cut_to_copy_cap(text) } : { ok: false, error: "nothing_to_copy" };
     }
 
+    // This code runs as the system, so a canvas gives up the pixels of any image. A page's own code could not read a cross-origin picture, so the copy waits for the same rule: the image comes from the page's own origin, or a CORS request let it in.
+    // A page's own canvas also taints a non-CORS image that went through a cross-origin redirect, whatever its final origin, so that case needs `hadCrossOriginRedirects` to be false. A request that does not say refuses.
+    // The request's `CORSMode` takes the values of the platform's CORSMode: 0 none, 1 anonymous, 2 with credentials. Only the two CORS values count, so a value this code does not know refuses.
+    const CORS_MODES_THAT_READ = [1, 2];
+    function image_is_readable(element) {
+      const request = element.getRequest(Components.interfaces.nsIImageLoadingContent.CURRENT_REQUEST);
+      if (!request) return false;
+      return CORS_MODES_THAT_READ.includes(request.CORSMode) || (request.hadCrossOriginRedirects === false && element.ownerDocument.nodePrincipal.subsumes(request.imagePrincipal));
+    }
+    function image_reply(element) {
+      if (!image_loaded(element)) return { ok: false, error: "image_not_loaded" };
+      if (!image_is_readable(element)) return { ok: false, error: "image_tainted" };
+      if (element.naturalWidth * element.naturalHeight > MAX_IMAGE_PIXELS) return { ok: false, error: "image_too_large" };
+      const canvas = element.ownerDocument.createElement("canvas");
+      canvas.width = element.naturalWidth;
+      canvas.height = element.naturalHeight;
+      canvas.getContext("2d").drawImage(element, 0, 0);
+      const prefix = "data:image/png;base64,";
+      const url = canvas.toDataURL("image/png");
+      if (!url.startsWith(prefix)) return { ok: false, error: "gone" };
+      return url.length - prefix.length <= MAX_IMAGE_BASE64_CHARS ? { ok: true, png: url.slice(prefix.length) } : { ok: false, error: "image_too_large" };
+    }
+
     // One pick per session. A target that waits for Enter runs only with `confirmed: true`.
     addMessageListener(MESSAGE_PREFIX + "pick", ({ data }) => {
       const { req, inner, session: tag, id, confirmed } = data ?? {};
@@ -711,6 +747,7 @@
         // The same rule as in chrome hints: a double click and a download wait for the user's Enter, whatever the target is. This end holds it too, so a pick sent without the Enter does nothing.
         if (ALWAYS_ENTER_ACTIONS.includes(owner.action) && confirmed !== true) return reply({ ok: false, error: "needs_enter" });
         if (TEXT_ACTIONS.includes(owner.action)) return reply(copy_reply(element, owner.action));
+        if (owner.action === IMAGE_ACTION) return reply(image_reply(element));
         if (owner.action === "hover") return reply(pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "gone" });
         if (owner.action === "double_click") return reply(pointer_events(element, DOUBLE_CLICK_STEPS) ? { ok: true } : { ok: false, error: "gone" });
         if (owner.action === "download") {

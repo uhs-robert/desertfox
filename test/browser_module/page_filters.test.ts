@@ -34,12 +34,20 @@ test("the filter and action lists of the protocol, the core, the command table a
   for (const name of ["HOVER_FILTERS", "DOUBLE_CLICK_FILTERS", "DOWNLOAD_FILTERS"]) assert.ok(list_named(source("desertfox-chrome-hints.js"), name).every((filter) => (PAGE_HINT_FILTERS as readonly string[]).includes(filter)), name);
   // The extension's own table, which decides what it lists and sends.
   for (const [action, name] of [["hover", "HOVER_FILTERS"], ["double_click", "DOUBLE_CLICK_FILTERS"], ["download", "DOWNLOAD_FILTERS"]] as const) assert.deepEqual([...STATE_FILTERS[action]!], list_named(source("desertfox-chrome-hints.js"), name), action);
-  // The actions of `ht`: the same list in both collectors and in the extension's table, each with the one filter `every`, and the same byte cap.
-  assert.deepEqual(list_named(source("desertfox-chrome-hints.js"), "TEXT_ACTIONS"), Object.keys(TEXT_FILTERS));
-  assert.deepEqual(list_named(source("desertfox-content-hints.js"), "TEXT_ACTIONS"), Object.keys(TEXT_FILTERS));
+  // The actions of `ht`: the same list in both collectors and in the extension's table, each with the one filter `every`, and the same byte cap. The picture copy has the one filter `images` and the same pixel and byte caps.
+  assert.deepEqual(list_named(source("desertfox-chrome-hints.js"), "TEXT_ACTIONS"), Object.keys(TEXT_FILTERS).filter((action) => action !== "copy_image"));
+  assert.deepEqual(list_named(source("desertfox-content-hints.js"), "TEXT_ACTIONS"), Object.keys(TEXT_FILTERS).filter((action) => action !== "copy_image"));
+  assert.deepEqual([...TEXT_FILTERS.copy_image!], ["images"]);
+  for (const file of ["desertfox-chrome-hints.js", "desertfox-content-hints.js"]) {
+    assert.ok(source(file).includes('const IMAGE_ACTION = "copy_image";'), file);
+    assert.ok(source(file).includes('if (action === IMAGE_ACTION) return filter === "images";'), `${file} takes a picture copy with another filter`);
+    assert.equal(/const MAX_IMAGE_PIXELS = ([^;]+);/.exec(source(file))?.[1], "1 << 24", file);
+  }
+  assert.equal(/const MAX_IMAGE_BYTES = ([^;]+);/.exec(source("desertfox-chrome-hints.js"))?.[1], "8 * 1024 * 1024");
+  for (const file of ["desertfox-chrome-hints.js", "desertfox-content-hints.js"]) assert.ok(source(file).includes("8 * 1024 * 1024"), file);
   for (const file of ["desertfox-chrome-hints.js", "desertfox-content-hints.js"]) {
     assert.equal(/const MAX_COPY_BYTES = (\d+);/.exec(source(file))?.[1], "65536", file);
     assert.ok(source(file).includes('if (TEXT_ACTIONS.includes(action)) return filter === "every";'), `${file} takes a text copy with another filter`);
   }
-  assert.ok(Object.values(TEXT_FILTERS).every((filters) => filters.includes("every")));
+  assert.ok(Object.entries(TEXT_FILTERS).every(([action, filters]) => filters.includes(action === "copy_image" ? "images" : "every")));
 });
