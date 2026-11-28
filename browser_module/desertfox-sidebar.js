@@ -5,6 +5,7 @@
 // A hint key of the page tree (`f`, `F`, `;yl` and the rest) starts the page hint session of chrome hints there, whose action the extension names: a new tab, a background tab, a new window or a copy of a row's address.
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`e` by default) there starts the same hold inside the group, so eH, eL and eJ run from the sidebar.
 // A key the sidebar table does not bind falls through to that walk when it begins a path of the tree, so `gt`, `J`, `t`, `:` and the scrolls run as on a locked page, with the focus left in the sidebar. A mode key (`i`, `V`) stays Firefox's.
+// Digits before a key are a count, read here and not by the extension: before j, k, h or l it repeats the move, up to 100 times. Before G, gg and the other rows it is dropped. Before a key that falls through, the digits go into the walk, so `3gt` and `3:` run as on a page. Digits typed in a search box stay text.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // The first keys of a longer row, of the sidebar table, a `hint.browser` binding or the range, go to the core (`set_pending_keys`), so the which-key panel lists what can follow.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
@@ -55,6 +56,10 @@
       ["chrome://browser/content/sidebar/sidebar-syncedtabs.html", "syncedtabs"],
       ["chrome://browser/content/syncedtabs/sidebar.html", "syncedtabs"],
     ]);
+    // The most a count repeats a move. The commands feature caps its native repeats at the same number.
+    const MAX_REPEAT = 100;
+    const MAX_COUNT_DIGITS = 6;
+    const REPEATED = new Set(["sidebar.down", "sidebar.up", "sidebar.expand", "sidebar.collapse"]);
     const LEAVE = "sidebar.leave";
     const VISUAL = "sidebar.visual";
     const ESCAPE = "<Escape>";
@@ -391,11 +396,19 @@
 
     // The record of each window's listener, which holds the first key of a row and of a hint binding, and the keys last told the core.
     const records = new Map();
+    // A count is the digits typed before a key, kept as plain key objects so a key that falls through can replay them into the walk. It ends with every held key, and with the key it counted.
+    // A key that waits for a second one (`g` of `gg`, a hint binding) keeps the count for that second key.
+    const snapshot = (event) => ({ key: event.key, code: event.code, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey });
+    function drop_held(record) {
+      record.pending = undefined;
+      record.hint_held = [];
+      record.count = [];
+      record.held_event = undefined;
+    }
     function forget_held_keys(win) {
       const record = records.get(win);
       if (!record) return;
-      record.pending = undefined;
-      record.hint_held = [];
+      drop_held(record);
     }
 
     // `group` is the token of a prefix the walk starts inside, with its key already typed: a pane group, which the sidebar holds itself.
@@ -489,19 +502,31 @@
 
     // `held` is the sidebar's held first key of a row (the `g` of `gg`), which the walk reads first, so `gt` and `gT` still run. A held key that begins no path with this one drops, and the key runs alone, as on a page (`gJ` runs `J`).
     // A first key that is a prefix starts the walk inside it, as the pane group does, so the prefix's panel follows at once.
-    function fall_through(win, place, held, token, event) {
+    // A count typed before it replays its digits, then the held key, into the walk, so `3gt` and `3:` run as on a page. The walk then starts outside the prefix, because a count must come before it.
+    function fall_through(win, place, held, token, event, count, held_event) {
       if (fall_missing || place.field) return;
       const pair = held === undefined ? undefined : tree_node_at(win, [held, token]);
       const tokens = pair === undefined ? [token] : [held, token];
       const node = pair ?? tree_node_at(win, tokens);
       if (node === undefined || is_mode_leaf(node)) return;
-      const group = tokens.length > 1 || is_branch(node) ? tokens[0] : undefined;
+      const group = count.length === 0 && (tokens.length > 1 || is_branch(node)) ? tokens[0] : undefined;
       if (!start_once(win, group, true).ok) return;
       const once = onces.get(win);
       once.fell = { typed: group === undefined ? [] : [group] };
+      if (count.length > 0 && !replay(win, once, pair === undefined ? count : [...count, held_event], pair === undefined ? [] : [held])) return;
       if (tokens.length > 1 || group === undefined) return once_key(win, once, event);
       event.preventDefault();
       event.stopPropagation();
+    }
+
+    // Feeds keys the sidebar already took into the walk as plain objects, which the walk reads by key and modifiers only. `typed` are the tokens among them that are no count digits.
+    // False, with the walk ended, when the walk takes any of them as more than a pending key.
+    function replay(win, once, events, typed) {
+      for (const replayed of events) {
+        if (once.walk.feed(replayed).kind !== "pending") return end_once(win), false;
+      }
+      once.fell.typed.push(...typed);
+      return true;
     }
 
     // Firefox's tab switch is async: it blurs the sidebar and focuses the new tab's page when the new page can show, which can come after the walk gave the focus back. It fires TabSwitchDone after that focus.
@@ -686,6 +711,27 @@
     const loading = new Map();
     let stopped = false;
 
+    // A digit with no sidebar row on it starts or goes on a count. A 0 starts none, so it follows the page's rule. Digits past the sixth are taken and dropped, as the matcher does.
+    function count_key(win, record, place, token, event) {
+      if (place.field || !/^[0-9]$/.test(token) || record.pending !== undefined || record.hint_held.length > 0 || event.repeat) return false;
+      if ((token === "0" && record.count.length === 0) || core.sidebar_row(win, [token])) return false;
+      if (record.count.length < MAX_COUNT_DIGITS) record.count.push(snapshot(event));
+      event.preventDefault();
+      event.stopPropagation();
+      return true;
+    }
+
+    // A count repeats the moves of a row. The others drop it: `5G` has no page meaning, and `d` must never close many tabs on one key.
+    // The first run decides whether the key is taken. A later one that refuses (the focus left) stops the repeat.
+    function run_counted(win, place, choice, count) {
+      const repeats = count.length === 0 || !REPEATED.has(choice.id) ? 1 : Math.min(Number(count.map((digit) => digit.key).join("")), MAX_REPEAT);
+      const act = ACTIONS[choice.id][place.kind];
+      for (let done = 0; done < repeats; done++) {
+        if (act(win, place, choice.keys) === false) return done > 0;
+      }
+      return true;
+    }
+
     function on_key(win, record, event) {
       if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing) return;
       // A key after the switch is the user's next move, such as an Escape to the page, which no pull back must undo.
@@ -693,14 +739,12 @@
       const once = onces.get(win);
       // The hold owns every key, so a key the sidebar held before it no longer begins a row.
       if (once) {
-        record.pending = undefined;
-        record.hint_held = [];
+        drop_held(record);
         return once_key(win, once, event);
       }
       const place = place_of(win, event.originalTarget ?? event.target);
       if (!place) {
-        record.pending = undefined;
-        record.hint_held = [];
+        drop_held(record);
         return;
       }
       // Another feature holds the window's keys (a hint session on the chrome): the sidebar claims nothing until it lets go.
@@ -710,8 +754,7 @@
       // A held one-shot hands its keys to normal mode, so a `d` after it must not act on the range.
       if (chord_key(win, token, event)) {
         end_range(win, true);
-        record.pending = undefined;
-        record.hint_held = [];
+        drop_held(record);
         return;
       }
       // The sidebar stops the keys it takes, so the which-key panel's own close on the window never hears them. A key that opens the list shows it again below.
@@ -730,8 +773,12 @@
       }
       // A held hint key goes on first, so the `e` of a hint key `;e` starts no pane group.
       if (record.pending === undefined && record.hint_held.length === 0 && group_key(win, place, token, event)) return;
+      if (count_key(win, record, place, token, event)) return;
+      const count = record.count;
+      const held_event = record.held_event;
       const choice = decide(place, token, record.pending, (keys) => core.sidebar_row(win, keys));
       record.pending = choice.pending;
+      record.held_event = choice.pending === undefined ? undefined : snapshot(event);
       const lent = place.field ? undefined : hint_lent();
       const browser_keys = lent ? core.chrome_hint_keys(win) : [];
       const held_before = record.hint_held;
@@ -741,10 +788,10 @@
       const hint_wins = hint_goes_on || choice.id === undefined;
       // Held keys stay only while no sidebar action ran on the key, so gg then B starts nothing. A key that ends the held keys is tried alone, so gg still works after a failed binding.
       record.hint_held = hint_wins ? hint.held : [];
+      if (choice.pending === undefined && record.hint_held.length === 0) record.count = [];
       // A refused start on a key that goes on with held hint keys still takes a key the sidebar binds, so the `l` of `;yl` never expands a row. An unbound key goes on to Firefox.
       if (hint.done && hint_wins && (start_hint(win, lent, browser_keys, hint.keys.join(" "), event) || (hint_goes_on && choice.take))) {
-        record.pending = undefined;
-        record.hint_held = [];
+        drop_held(record);
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
@@ -759,18 +806,18 @@
         return;
       }
       if (!choice.take) {
-        if (choice.unbound && record.hint_held.length === 0) fall_through(win, place, choice.held, token, event);
+        if (choice.unbound && record.hint_held.length === 0) fall_through(win, place, choice.held, token, event, count, held_event);
         return;
       }
       // The action runs first, so one that refuses or throws leaves the key to Firefox.
-      if (choice.id && ACTIONS[choice.id][place.kind](win, place, choice.keys) === false) return;
+      if (choice.id && !run_counted(win, place, choice, count)) return;
       event.preventDefault();
       event.stopPropagation();
     }
 
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
-      const record = { pending: undefined, hint_held: [], told: undefined };
+      const record = { pending: undefined, hint_held: [], count: [], held_event: undefined, told: undefined };
       records.set(win, record);
       const guarded = (handler) => (event) => {
         try {
@@ -788,8 +835,7 @@
       const keydown = guarded((event) => on_key(win, record, event));
       const keyup = guarded((event) => chord_key_up(win, event));
       const focus = guarded((event) => {
-        record.pending = undefined;
-        record.hint_held = [];
+        drop_held(record);
         // The focus left the place the prefix was typed in: the sequence ends there.
         const once = onces.get(win);
         const here = once && place_key(win, core.focused_element(win));
@@ -805,8 +851,7 @@
       const pointer_down = (event) => event.isTrusted && focus_after_switch.delete(win);
       const tab_switch_done = guarded(() => switch_done(win));
       const blur = guarded(() => {
-        record.pending = undefined;
-        record.hint_held = [];
+        drop_held(record);
         alt_up_owed.delete(win);
         focus_after_switch.delete(win);
         end_once(win);
@@ -816,8 +861,7 @@
       // A tab switch also ends the one-shot sequence, unless the line is opening or the sequence's own leaf made it, and drops a held first key.
       const tab_select = guarded(() => {
         ranges.delete(win);
-        record.pending = undefined;
-        record.hint_held = [];
+        drop_held(record);
         const once = onces.get(win);
         // Firefox can finish the switch inside the leaf, so the pull back is armed here, before TabSwitchDone.
         if (once?.feeding) focus_after_switch.set(win, { element: once.element, tab: win.gBrowser.selectedTab, until: Date.now() + SWITCH_DONE_MS });
@@ -847,8 +891,7 @@
         strip.addEventListener("TabClose", tab_close);
       }
       attached.set(win, () => {
-        record.pending = undefined;
-        record.hint_held = [];
+        drop_held(record);
         tell_pending(win, record);
         root.removeEventListener("keydown", keydown, true);
         root.removeEventListener("keyup", keyup, true);
