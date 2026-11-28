@@ -67,7 +67,7 @@
 //   hint_drawing()             In the sandbox: that drawing, or undefined while no feature lent one.
 //   share_locked_page_rule(rule)  In the sandbox: the locked pages feature lends its page rule, rule = { hint_notice(browser, win) }, so the key taker knows where hints cannot run now or run as page hints. The first one stays.
 //   locked_page_rule()         In the sandbox: that rule, or undefined while no feature lent one.
-//   share_page_hints(entry)    In the sandbox: chrome hints lend their start on Firefox's own pages, entry = { handles(browser), start({ window, browser, event, keys, count }) }, so the key taker can start hints there. The first one stays.
+//   share_page_hints(entry)    In the sandbox: chrome hints lend their start on Firefox's own pages, entry = { handles(browser), start({ window, browser, event, keys, count }), start_sidebar({ window, event, keys }), match_binding(bindings, held, event) }, so the key taker can start hints there and the sidebar feature can start them from its panels and the strip. The first one stays.
 //   page_hints()               In the sandbox: that entry, or undefined while no feature lent one.
 //   page_hints_wanted(win)     In the sandbox: whether the state says the extension answers a page hint start, and false whenever may_act(win) is false.
 //   share_content_pages(route)  In the sandbox: the content hints feature lends its route to pages in a content process, route = { labels(browser), refuses(browser), collect(win, browser, action), links(browser, scope), excluded_host(host) }, so chrome hints and the locked page rule reach them. The first one stays.

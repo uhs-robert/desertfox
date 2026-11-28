@@ -158,11 +158,33 @@ test("the lent sidebar start takes only a whole binding of the state, with a tru
   assert.equal(run.tokens().length, 1);
 });
 
-test("chrome hints alone leave the keys of the panel and of the strip alone, so the sidebar's gg is never split", () => {
+test("chrome hints alone leave the keys of the panel alone, so the sidebar's gg is never split", () => {
   const panel = started(history);
   assert.ok(!type_gb(panel).some((event) => event.prevented));
   assert.deepEqual(panel.tokens(), []);
   assert.equal(panel.held(), undefined);
+});
+
+// A browser window with the vertical strip and the sidebar's strip state, focus on the first tab.
+function strip_window(firefox: Firefox) {
+  const window = chrome_window(firefox, "navigator:browser", () => undefined);
+  const strip = new Node("box", { id: "tabbrowser-tabs" });
+  const tabs = [0, 1].map((index) => new Node("tab", { box: box(10, 100 + index * 40, 200, 32) }));
+  strip.append(...tabs);
+  const vertical = new Node("box", { id: "vertical-tabs" });
+  vertical.append(strip);
+  window.root.append(vertical);
+  const tab_container = { verticalMode: true, ariaFocusableItems: tabs, ariaFocusedItem: null as Node | null };
+  window.win.gBrowser = Object.assign(window.win.gBrowser as object, { tabContainer: tab_container }) as never;
+  window.own();
+  window.focus(tabs[0]!);
+  return Object.assign(window, { tabs, tab_container });
+}
+
+test("chrome hints alone leave the keys of the vertical strip alone", () => {
+  const strip = started(strip_window);
+  assert.ok(!type_gb(strip).some((event) => event.prevented));
+  assert.deepEqual(strip.tokens(), []);
 });
 
 // Both features on one window, with the keydown listeners of the window root in the order that Firefox may call them in.
@@ -192,7 +214,7 @@ for (const order of ["chrome hints first", "sidebar first"]) {
     assert.deepEqual(run.pushes("chrome_hints.key").map((args) => args.key), ["b"]);
   });
 
-  test(`${order}: gg moves to the first row, in the panel and in the strip`, () => {
+  test(`${order}: gg moves to the first row of the panel`, () => {
     const run = make();
     run.chrome.press("g", { target: (run.chrome as never as { rows: { row: Node }[] }).rows[0]!.row, originalTarget: (run.chrome as never as { rows: { row: Node }[] }).rows[0]!.row });
     const second = typed_at_focus(run, ["g"])[0]!;
@@ -203,12 +225,31 @@ for (const order of ["chrome hints first", "sidebar first"]) {
     run.chrome.fire_timers();
     assert.deepEqual(run.typed, ["Home"]);
   });
+
+  test(`${order}: in the vertical strip gg moves to the first tab and gB starts hints`, () => {
+    const run = with_sidebar(strip_window, SIDEBAR_STATE);
+    if (order === "sidebar first") {
+      const listeners = run.chrome.window_root.listeners.get("keydown")!;
+      const handlers = [...listeners].reverse();
+      listeners.clear();
+      handlers.forEach((handler) => listeners.add(handler));
+    }
+    const strip = run.chrome as unknown as ReturnType<typeof strip_window>;
+    strip.tab_container.ariaFocusedItem = strip.tabs[1]!;
+    assert.ok(typed_at_focus(run, ["g", "g"]).every((event) => event.prevented), "a g of gg reached Firefox");
+    assert.equal(strip.tab_container.ariaFocusedItem, strip.tabs[0]);
+    assert.deepEqual(run.tokens(), []);
+    assert.ok(typed_at_focus(run, ["g", "B"]).every((event) => event.prevented));
+    assert.equal(run.tokens().length, 1);
+  });
 }
 
 test("gg then B starts nothing, and a binding of three keys is kept and consumed while it matches", async () => {
-  const run = with_sidebar(history, { ...SIDEBAR_STATE, chrome_hint_keys: [["g", "x", "B"]] });
-  typed_at_focus(run, ["g", "g"]);
-  assert.ok(!typed_at_focus(run, ["x"])[0]!.prevented || true);
+  const after_gg = with_sidebar(history, { ...SIDEBAR_STATE, chrome_hint_keys: [["g", "x", "B"]] });
+  typed_at_focus(after_gg, ["g", "g"]);
+  assert.ok(!typed_at_focus(after_gg, ["x"])[0]!.prevented, "gg left a g held, so x joined a binding");
+  assert.ok(!typed_at_focus(after_gg, ["B"])[0]!.prevented);
+  assert.deepEqual(after_gg.tokens(), []);
   const run2 = with_sidebar(history);
   typed_at_focus(run2, ["g", "g"]);
   assert.ok(!typed_at_focus(run2, ["B"])[0]!.prevented, "gg then B started hints");
@@ -225,19 +266,7 @@ test("gg then B starts nothing, and a binding of three keys is kept and consumed
 });
 
 test("with vertical tabs gB in the strip labels the window's controls and a tab pick selects the tab", async () => {
-  const run = with_sidebar((firefox) => {
-    const window = chrome_window(firefox, "navigator:browser", () => undefined);
-    const strip = new Node("box", { id: "tabbrowser-tabs" });
-    const tabs = [0, 1].map((index) => new Node("tab", { box: box(10, 100 + index * 40, 200, 32) }));
-    strip.append(...tabs);
-    const vertical = new Node("box", { id: "vertical-tabs" });
-    vertical.append(strip);
-    window.root.append(vertical);
-    window.win.gBrowser = Object.assign(window.win.gBrowser as object, { tabContainer: { verticalMode: true } }) as never;
-    window.own();
-    window.focus(tabs[0]!);
-    return Object.assign(window, { tabs });
-  });
+  const run = with_sidebar(strip_window);
   const [g, b] = type_gb(run);
   assert.ok(g!.prevented && b!.prevented);
   assert.equal((await run.collect_here(5))?.ok, true);

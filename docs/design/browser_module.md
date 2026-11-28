@@ -120,7 +120,7 @@ The work splits by the thin-executor rule:
 - A row pick clicks the row's own link, so the page opens in the current tab as Enter does. A group header folds. The row's delete and close buttons are never a target, so no pick removes anything, and the panel has no row that grants.
 - With the focus in the vertical tab strip, `gB` labels the window's controls as it does from the toolbar, its tabs among them, and a tab pick selects the tab.
 - The sidebar rows send no text for text mode, because a row's text is a page title or address from the history. The labels still work by their letters.
-- A start from the search box is refused ("Leave the field first"): press Escape to reach the list.
+- gB typed in the search box types into the field and starts nothing. Escape reaches the list, where gB starts hints.
 
 ### Hint mode keys
 
