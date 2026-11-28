@@ -146,6 +146,32 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("caret mode on about:support cancels x before the page sees it, and Tab still reaches the page and moves the focus", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    // The page's own key listener writes each key it hears on the root element.
+    await in_selected_page(`(win) => {
+      const root = win.document.documentElement;
+      root.dataset.heard = "";
+      win.document.addEventListener("keydown", (event) => (root.dataset.heard += event.key + ","), true);
+      return true;
+    }`);
+    const heard = () => in_selected_page(`(win) => win.document.documentElement.dataset.heard`);
+    const focused = () => in_selected_page(`(win) => win.document.activeElement?.localName ?? null`);
+    const before = await focused();
+    await press_keys("x");
+    await press_keys("-k", "Tab");
+    await poll_until("the page heard Tab", async () => (await heard()).includes("Tab"), { timeout_ms: 3000 });
+    expect(!(await heard()).includes("x"), "the page never heard x");
+    await poll_until("Tab moved the focus", async () => (await focused()) !== before, { timeout_ms: 3000 });
+    expect((await bar_mode()) === "CARET", "the mode stays on");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case("a field that takes the focus in caret mode on about:config ends the mode, and l types into it", async () => {
     await open_tab("about:config");
     await focus_page();

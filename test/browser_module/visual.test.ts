@@ -467,13 +467,13 @@ test("a g and then another key drops the g: the key counts on its own, and gg st
   assert.deepEqual(moves_of(w, ["g", "j"]), ["extend forward line"]);
   w.calls();
   assert.equal(w.type("g"), true);
-  assert.equal(w.type("x"), false, "a key of no move goes to the page");
+  assert.equal(w.type("x"), true, "a key of no move is cancelled, as in a caret mode on a web page");
   assert.deepEqual(w.calls(), []);
   assert.deepEqual(moves_of(w, ["g", "g"]), ['extend to "  First line" 2']);
   assert.deepEqual(moves_of(w, ["2", "g", "l"]), ["extend forward character", "extend forward character"], "a count survives a dropped g");
 });
 
-test("o swaps the ends of the selection in visual mode and stays a page key in caret mode", () => {
+test("o swaps the ends of the selection in visual mode and is cancelled in caret mode", () => {
   const w = world();
   w.run("mode.visual");
   Object.assign(w.shown.selection, { anchorNode: "a", anchorOffset: 2, focusNode: "f", focusOffset: 7 });
@@ -481,7 +481,34 @@ test("o swaps the ends of the selection in visual mode and stays a page key in c
   assert.equal(w.shown.selection.anchorNode, "f");
   const caret = world();
   caret.run("mode.caret");
-  assert.equal(caret.type("o"), false);
+  caret.calls();
+  assert.equal(caret.type("o"), true);
+  assert.deepEqual(caret.calls(), []);
+});
+
+test("a key of no move is cancelled, the keys that move the focus, scroll, close or chord pass, and a field gets every key", () => {
+  const w = world();
+  w.run("mode.visual");
+  w.calls();
+  const cancelled: [string, Record<string, unknown>?][] = [["x"], ["X"], [";"], ["/"], [" "], ["Backspace"], ["Enter"], ["Delete"]];
+  for (const [key, patch] of cancelled) assert.equal(w.type(key, patch), true, `${JSON.stringify(key)} is cancelled`);
+  const passed: [string, Record<string, unknown>?][] = [["Tab"], ["Tab", { shiftKey: true }], ["F5"], ["F12"], ["PageDown"], ["PageUp"], ["Home"], ["End"], ["ArrowDown"], ["ArrowLeft", { shiftKey: true }], ["c", { ctrlKey: true }], ["x", { altKey: true }], ["a", { metaKey: true }]];
+  for (const [key, patch] of passed) assert.equal(w.type(key, patch), false, `${key} ${JSON.stringify(patch ?? {})} passes`);
+  assert.deepEqual(w.calls(), [], "no cancelled or passed key moves the selection");
+  w.shown.document.activeElement = { localName: "input", type: "text", ownerDocument: w.shown.document };
+  assert.equal(w.type("x"), false, "a key typed in a field is the field's");
+});
+
+test("the module cancels the keys a caret mode on a web page cancels, apart from the arrow keys, which are Firefox's own caret moves here", async () => {
+  const { cancels_unbound_key } = await import("../../src/content/key_flow.ts");
+  const w = world();
+  w.run("mode.caret");
+  const tokens: [string, string, Record<string, unknown>?][] = [
+    ["x", "x"], ["X", "X"], [";", ";"], ["'", "'"], ["<Space>", " "], ["<Backspace>", "Backspace"], ["<Enter>", "Enter"],
+    ["<Tab>", "Tab"], ["<S-Tab>", "Tab", { shiftKey: true }], ["<F5>", "F5"], ["<PageUp>", "PageUp"], ["<PageDown>", "PageDown"], ["<Home>", "Home"], ["<End>", "End"],
+    ["<C-c>", "c", { ctrlKey: true }], ["<A-x>", "x", { altKey: true }], ["<M-a>", "a", { metaKey: true }],
+  ];
+  for (const [token, key, patch] of tokens) assert.equal(w.type(key, patch), cancels_unbound_key("caret", token, false), token);
 });
 
 test("no key is taken outside a mode, with a modifier, untrusted, from another document or tab, or from a page of another process", () => {

@@ -251,6 +251,12 @@
       selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset);
     }
 
+    // The web page rule for unbound keys in a caret mode (`cancels_unbound_key` in src/content/key_flow.ts): a reading mode keeps site shortcuts away from the caret. This file has no build step to import it, so test/browser_module/visual.test.ts holds the two to the same answers.
+    // Focus moves, function keys, page scrolls and Escape reach the page, and so does every chord. The arrow keys are Firefox's own caret moves here, so they pass too.
+    const KEYS_PAST_READING_MODES = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)>$/;
+    const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
+    const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
+
     const is_move_key = (token) => MOVES.has(token) || token === "w" || token === "G";
 
     // A count and a half-typed g sit on the record, so they end with the mode. A g and then another key drops the g, and the key counts on its own.
@@ -275,7 +281,7 @@
       const count = Math.max(1, typed.count);
       typed.count = 0;
       if (token === "o" && record.mode !== "caret") return take(() => swap_ends(record));
-      if (!is_move_key(token)) return false;
+      if (!is_move_key(token)) return cancels_in_reading_mode(token);
       return take(() => move(record, token, count));
 
       // An error here ends the mode, so a broken move never keeps keys.
