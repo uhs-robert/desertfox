@@ -259,7 +259,7 @@ export type BarColors = Record<BarRole, string> & Partial<Record<(typeof BAR_OPT
 export type BarTheme = { dark: BarColors; light: BarColors };
 // What the settings say about the bar. The state carries it only while `browser_bar` is on, so its absence tells the module not to draw.
 export type BarWidget = (typeof BROWSER_BAR_WIDGETS)[number];
-export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number]; mode_style?: (typeof BROWSER_BAR_MODE_STYLES)[number] };
+export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number]; mode_style?: (typeof BROWSER_BAR_MODE_STYLES)[number]; focus_edge?: boolean };
 // `blur_on_load` is the setting of that name, so the module takes the focus out of a field a locked page focused as it loaded. Absent means off.
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
@@ -488,13 +488,13 @@ export function bar_theme_of(value: unknown): BarTheme | undefined {
 const widgets_of = (value: unknown): BarWidget[] | undefined =>
   Array.isArray(value) && value.length <= BROWSER_BAR_WIDGETS.length && new Set(value).size === value.length && value.every((item) => (BROWSER_BAR_WIDGETS as readonly unknown[]).includes(item)) ? (value as BarWidget[]) : undefined;
 
-// A bar config needs both lists and the border, else it is left out and the module draws nothing. `mode_style` is optional: a bad value is dropped and the module uses its own default.
+// A bar config needs both lists and the border, else it is left out and the module draws nothing. `mode_style` and `focus_edge` are optional: a bad value is dropped and the module uses its own default.
 export function bar_config_of(value: unknown): BarConfig | undefined {
   if (!is_record(value)) return undefined;
   const [left, right] = [widgets_of(value.left), widgets_of(value.right)];
   if (!left || !right || !(BROWSER_BAR_BORDERS as readonly unknown[]).includes(value.border)) return undefined;
   const mode_style = (BROWSER_BAR_MODE_STYLES as readonly unknown[]).includes(value.mode_style) ? (value.mode_style as BarConfig["mode_style"]) : undefined;
-  return { left, right, border: value.border as BarConfig["border"], ...(mode_style && { mode_style }) };
+  return { left, right, border: value.border as BarConfig["border"], ...(mode_style && { mode_style }), ...(typeof value.focus_edge === "boolean" && { focus_edge: value.focus_edge }) };
 }
 
 // The sidebar table, or undefined when any part of it is bad: then the sidebar has no keys, and the tab and scroll keys stay. A row may not begin another row, because the module would never see the longer one.

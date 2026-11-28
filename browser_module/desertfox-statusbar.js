@@ -36,6 +36,9 @@
     const HTML_NS = "http://www.w3.org/1999/xhtml";
     const BAR_ID = "desertfox-statusbar";
     const HEIGHT_TOKEN = "--desertfox-statusbar-height";
+    // The focus edge: the place of the focus (page, devtools, sidebar or strip) on the window's root and on the one region that has it. The root's frame mark says TextFox draws a border on the sidebar and the strip.
+    const FOCUS_ATTRIBUTE = "desertfox-focus";
+    const FRAME_ATTRIBUTE = "desertfox-focus-frame";
     const MAX_HELLO_VERSION_CHARS = 32;
 
     // Copies of the lists in src/shared/browser_module_protocol.ts and src/shared/settings_table.ts. A name that is not here is not drawn.
@@ -171,6 +174,8 @@
         border: BORDERS.includes(raw.bar.border) ? raw.bar.border : "none",
         // Text is the default, so an extension that sends no style gets it too.
         mode_style: raw.bar.mode_style === "badge" ? "badge" : "text",
+        // On unless the extension says false, so an extension that sends no field gets the edge.
+        focus_edge: raw.bar.focus_edge !== false,
         tabs: is_record(raw.tabs) ? raw.tabs : {},
         theme: is_record(raw.bar_theme) ? raw.bar_theme : undefined,
       };
@@ -524,6 +529,19 @@
 #${BAR_ID} .dfx-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 `;
 
+    // The focus edge. It loads as a user sheet, the origin of userChrome.css, because an author rule cannot beat a user !important rule whatever its specificity. TextFox sets the border of the sidebar and the strip with !important, so with TextFox these rules win by specificity inside the same origin.
+    const EDGE_CSS = `
+:root[${FOCUS_ATTRIBUTE}] [${FOCUS_ATTRIBUTE}]:not(#_) {
+  outline: var(--tf-border-width, 2px) solid var(--tf-accent, Highlight) !important;
+  outline-offset: calc(-1 * var(--tf-border-width, 2px)) !important;
+}
+:root[${FOCUS_ATTRIBUTE}][${FRAME_ATTRIBUTE}] #sidebar-box[${FOCUS_ATTRIBUTE}]:not(#_),
+:root[${FOCUS_ATTRIBUTE}][${FRAME_ATTRIBUTE}] box#vertical-tabs[${FOCUS_ATTRIBUTE}]:not(#_) {
+  border-color: var(--tf-accent, Highlight) !important;
+  outline: none !important;
+}
+`;
+
     // ---- The DOM.
 
     const browser_box = doc.getElementById("browser");
@@ -688,11 +706,66 @@
       return node;
     }
 
+    // ---- The focus edge. It reads the chrome focus only: the focused element, its embedder chain and Firefox's own tab and sidebar state. It never reads a page.
+
+    // The element of this window's document that holds `element`, found through the frames of this process (the sidebar panel, a docked toolbox).
+    function outer_of(element) {
+      let outer = element;
+      for (let depth = 0; outer && outer.ownerDocument !== doc && depth < 8; depth++) {
+        const view = outer.ownerDocument?.defaultView;
+        outer = view?.frameElement ?? view?.browsingContext?.embedderElement;
+      }
+      return outer?.ownerDocument === doc ? outer : undefined;
+    }
+
+    // The docked toolbox of the selected tab, if one is open.
+    const docked_toolbox = () => win.gBrowser.getBrowserContainer?.(win.gBrowser.selectedBrowser)?.querySelector(".devtools-toolbox-iframe") ?? null;
+
+    // { place, region } for the focus now, or undefined where no edge shows. The page has an edge only while the sidebar or a docked toolbox is open, so a lone page shows none. A pane of a split view has Firefox's own mark (a border on its container while it holds the focus), so it gets no second one.
+    function focus_target() {
+      const outer = outer_of(doc.commandDispatcher?.focusedElement);
+      if (!outer) return undefined;
+      // A sidebar that closed keeps the focus on its hidden browser for a moment, so the open state says whether it counts.
+      const sidebar = outer.closest?.("#sidebar-box");
+      if (sidebar) return win.SidebarController?.isOpen === true ? { place: "sidebar", region: sidebar } : undefined;
+      const strip = outer.closest?.("#vertical-tabs");
+      if (strip) return { place: "strip", region: strip };
+      if (outer.classList?.contains("devtools-toolbox-iframe")) return docked_toolbox() === outer ? { place: "devtools", region: outer } : undefined;
+      if (outer.localName === "browser" && win.gBrowser.getTabForBrowser(outer) && !win.gBrowser.activeSplitView) {
+        const others_open = win.SidebarController?.isOpen === true || docked_toolbox() !== null;
+        if (others_open) return { place: "page", region: outer };
+      }
+      return undefined;
+    }
+
+    // The elements that carry the attribute now, so a change takes it off exactly them.
+    let edge_marks = [];
+    let edge_key = "";
+    function clear_edge() {
+      for (const node of edge_marks) node.removeAttribute(FOCUS_ATTRIBUTE);
+      root.removeAttribute(FRAME_ATTRIBUTE);
+      edge_marks = [];
+      edge_key = "";
+    }
+    function update_edge(enabled) {
+      const target = enabled ? focus_target() : undefined;
+      if (!target) return clear_edge();
+      const framed = doc.documentElement && win.getComputedStyle(root).getPropertyValue("--tf-bg").trim() !== "";
+      const key = [target.place, framed].join("|");
+      if (key === edge_key && edge_marks.includes(target.region) && edge_marks.length === 2) return;
+      clear_edge();
+      edge_key = key;
+      edge_marks = [root, target.region];
+      for (const node of edge_marks) node.setAttribute(FOCUS_ATTRIBUTE, target.place);
+      if (framed) root.setAttribute(FRAME_ATTRIBUTE, "");
+    }
+
     function render() {
       frame_pending = false;
       if (closed) return;
       try {
         state = current_state();
+        update_edge(state?.focus_edge === true);
         if (!state) {
           bar.removeAttribute("data-on");
           root.style.setProperty(HEIGHT_TOKEN, "0px");
@@ -853,6 +926,23 @@
       const modes = new win.MutationObserver(schedule);
       modes.observe(tab_panels, { attributes: true, subtree: true, attributeFilter: [MODULE_MODE_ATTRIBUTE, MODULE_DOCUMENT_ATTRIBUTE] });
       undo.push(() => modes.disconnect());
+    }
+    // The focus edge follows focus changes, which only ask for a draw. activate covers a window that comes back to the front.
+    const edge_sheet_uri = "data:text/css;charset=utf-8," + encodeURIComponent(EDGE_CSS);
+    win.windowUtils.loadSheetUsingURIString(edge_sheet_uri, win.windowUtils.USER_SHEET);
+    undo.push(() => win.windowUtils.removeSheetUsingURIString(edge_sheet_uri, win.windowUtils.USER_SHEET));
+    for (const type of ["focusin", "activate"]) {
+      win.addEventListener(type, schedule, true);
+      undo.push(() => win.removeEventListener(type, schedule, true));
+    }
+    undo.push(clear_edge);
+    // A sidebar or a toolbox that closes moves the focus with no focus event of its own, so the sidebar's visibility and the tab panels' children ask for a draw too.
+    if (typeof win.MutationObserver === "function") {
+      const regions = new win.MutationObserver(schedule);
+      const sidebar_box = doc.getElementById("sidebar-box");
+      if (sidebar_box) regions.observe(sidebar_box, { attributes: true, attributeFilter: ["hidden", "collapsed"] });
+      if (tab_panels) regions.observe(tab_panels, { childList: true, subtree: true });
+      undo.push(() => regions.disconnect());
     }
     const tab_events = ["TabSelect", "TabOpen", "TabClose", "TabMove", "TabAttrModified", "TabShow", "TabHide", "SSTabRestoring"];
     for (const type of tab_events) {
