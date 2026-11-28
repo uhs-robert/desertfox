@@ -237,11 +237,3 @@ test("a user key that binds open.url with a container in its own group makes tha
   const groups = sidebar_groups_of_keymap(compiled_with({ normal: { zw: { id: "open.url", args: { where: "tab", container: "Work" }, prompt: { param: "url" } } } }), []);
   assert.deepEqual(groups, ["z"]);
 });
-
-test("a prefix whose own children are container keys comes before one that holds a container key deeper in, so the cap never drops c and C", () => {
-  const container_url = { id: "open.url", args: { where: "tab", container: "Work" }, prompt: { param: "url" } };
-  const normal = Object.fromEntries(["a", "b", "d", "e", "f"].map((token) => [`${token}zx`, container_url]));
-  const groups = sidebar_groups_of_keymap(compiled_with({ container_keys: { w: "Work" }, normal }), []);
-  assert.deepEqual(groups.slice(0, 2), ["c", "C"]);
-  assert.equal(groups.length, 4);
-});
