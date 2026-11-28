@@ -71,6 +71,14 @@ function parent_line(mode: KeymapMode, keymap: KeymapConfig): string {
   return `\n\nEvery key of ${link.parent} mode that this table does not bind also works here: it ${runs}.${filter}${blocks}`;
 }
 
+// Prose that follows a mode's table, for keys the table cannot list because the config makes them.
+const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
+  sidebar:
+    "In the vertical tab strip, the container key groups of normal mode (`c` and `C` by default, from `container_keys` and `container_prefixes`) also work. The prefix makes the focused tab the active one and opens the group's which-key panel. The key then acts on that tab. Escape or a key the group lacks puts the old active tab back. These rows depend on the user's config, so they are not in the table.",
+  tab_visual:
+    "A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
+};
+
 export function render(keymap: KeymapConfig, registry: Lookup, locked?: LockedKeys): string {
   const missing = [...MODES, "browser", ...Object.keys(keymap).filter((name) => !NOT_MODES.includes(name))].filter((mode) => !MODE_ORDER.includes(mode as KeymapMode));
   if (missing.length > 0) throw new Error(`MODE_ORDER in render.ts lacks the mode ${[...new Set(missing)].join(", ")}`);
@@ -78,7 +86,8 @@ export function render(keymap: KeymapConfig, registry: Lookup, locked?: LockedKe
   const per_mode = by_mode.map(({ mode, rows }) => `${mode} ${rows.length}`).join(", ");
   const sections = by_mode.map(({ mode, rows }) => {
     const groups = mode === "normal" && keymap.group_names ? `\n\nWhich-key group names:\n\n${groups_list(keymap.group_names)}` : "";
-    return `### ${mode}\n\n${table(rows)}${parent_line(mode, keymap)}${groups}`;
+    const note = MODE_NOTES[mode] ? `\n\n${MODE_NOTES[mode]}` : "";
+    return `### ${mode}\n\n${table(rows)}${parent_line(mode, keymap)}${note}${groups}`;
   });
   const counts = `bound: ${by_mode.reduce((sum, { rows }) => sum + rows.length, 0)} (${per_mode})`;
   return [counts, ...sections].join("\n\n");

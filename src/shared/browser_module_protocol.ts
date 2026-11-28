@@ -265,7 +265,7 @@ export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[] };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[] };
 // `tab_range_keys`: the keys of a tab range in the strip. An older module ignores the field, and its sidebar leaves the `sidebar.visual` key to Firefox.
 // `normal_once_keys`: the chords bound to `mode.normal_once`, so the module starts the one-shot prefix in the sidebar on the keydown itself, before a key typed fast behind it. An older module ignores the field and waits for `sidebar.normal_once`.
 // `focus_keys`: the key paths of the tree's forward leaves whose command moves the focus on purpose (a pane focus), so the module leaves the focus where the command put it. An older module ignores the field.
@@ -516,6 +516,13 @@ export function pane_groups_of(value: unknown): string[] | undefined {
   return [...(value as string[])];
 }
 
+// `sidebar_groups`: up to MAX_SIDEBAR_GROUPS one-key prefixes of the normal tree that hold container keys (`c` and `C` by default). The vertical tab strip makes the focused tab active on the prefix and walks the group like a pane group. An older module ignores the field, and the keys then type nothing there, as before.
+export const MAX_SIDEBAR_GROUPS = 4;
+export function sidebar_groups_of(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_SIDEBAR_GROUPS || !value.every(is_key_token)) return undefined;
+  return [...(value as string[])];
+}
+
 export function focus_keys_of(value: unknown): string[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_FOCUS_KEYS || key_paths_problem(value, "focus") !== undefined) return undefined;
   return [...(value as string[])];
@@ -698,10 +705,11 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const normal_once_keys = normal_once_keys_of(value.normal_once_keys);
   const focus_keys = focus_keys_of(value.focus_keys);
   const pane_groups = pane_groups_of(value.pane_groups);
+  const sidebar_groups = sidebar_groups_of(value.sidebar_groups);
   const insert_keys = insert_keys_of(value.insert_keys);
   const hint_mode_keys = hint_mode_keys_of(value.hint_mode_keys);
   const tab_range_keys = tab_range_keys_of(value.tab_range_keys);
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }) } };
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }) } };
 }
 
 // What the module writes. The value comes from chrome code, so the extension treats it as foreign input: a size cap first, then the fields it reads. An older or newer module may send more fields, which are ignored.

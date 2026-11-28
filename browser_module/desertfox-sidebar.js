@@ -296,6 +296,11 @@
       const list = core.pane_groups?.(win);
       return Array.isArray(list) && list.length > 0 ? list : ["E"];
     };
+    // The keys of the container groups: the extension's `sidebar_groups`, none with an older core or extension.
+    const sidebar_groups_of = (win) => {
+      const list = core.sidebar_groups?.(win);
+      return Array.isArray(list) ? list : [];
+    };
     // The hold eats every key of the window, so it must end on its own: this long after the prefix and after each key of the sequence.
     const ONCE_IDLE_MS = 3000;
     // Firefox fires the shortcut for the chord's own keydown, so a `sidebar.normal_once` this soon after a chord typed here only confirms it. Else a second chord that ended the hold would start it again.
@@ -336,6 +341,21 @@
       win.clearTimeout?.(once.timer);
       once.walk.end();
       core.release_keys(win, ONCE_OWNER);
+      undo_selection(win, once);
+    }
+
+    // A container group makes the focused tab the active one, because the commands act on the active tab. A sequence that ends with no action puts the tab that was active back, unless it is gone. An action, the command line opening, or a tab switch the user made keeps the choice: each clears `restore`.
+    function undo_selection(win, once) {
+      const previous = once.restore;
+      once.restore = undefined;
+      try {
+        if (!previous || previous === win.gBrowser.selectedTab || !previous.isConnected || previous.closing) return;
+        const in_strip = place_key(win, core.focused_element(win)) === "strip";
+        win.gBrowser.selectedTab = previous;
+        if (in_strip && has_function(once.element, "focus")) once.element.focus();
+      } catch (error) {
+        core.log_once(`the active tab was not put back after a container key: ${error}`);
+      }
     }
 
     // After a key that opens the line, the hold goes on until the extension answers or the focus leaves, so a key typed fast never runs in the sidebar.
@@ -411,10 +431,25 @@
       return true;
     }
 
-    // A pane group key in a sidebar place, with no field and no row of the sidebar table on it: the sequence starts inside the group, so EH, EL and EJ reach the extension as `<group key> <key>` and run from the tree. The same hold as `<A-o>`, so it ends the same way.
-    function pane_group_key(win, place, token, event) {
-      if (!pane_groups_of(win).includes(token) || once_missing || place.field || event.repeat || event.ctrlKey || event.altKey || event.metaKey || core.sidebar_row(win, [token])) return false;
-      if (!start_once(win, token).ok) return false;
+    // A group key in a sidebar place, with no field and no row of the sidebar table on it: the sequence starts inside the group, so EH, EL and EJ reach the extension as `<group key> <key>` and run from the tree. The same hold as `<A-o>`, so it ends the same way.
+    // A container group (`c`, `C`) works in the strip only and acts on the focused tab, which the extension knows as the active one: so the tab becomes active here, and a sequence that ends with no action puts the old one back.
+    function group_key(win, place, token, event) {
+      const pane = pane_groups_of(win).includes(token);
+      const containers = !pane && sidebar_groups_of(win).includes(token);
+      if (!(pane || containers) || once_missing || place.field || event.repeat || event.ctrlKey || event.altKey || event.metaKey || core.sidebar_row(win, [token])) return false;
+      const target = containers ? strip_items(win)?.current : undefined;
+      if (containers && (place.kind !== "strip" || !is_tab(target))) return false;
+      const previous = containers ? win.gBrowser.selectedTab : undefined;
+      if (containers && target !== previous) {
+        // Firefox moves the focus to the new tab only from the old one, as in start_range.
+        if (has_function(target, "focus")) target.focus();
+        win.gBrowser.selectedTab = target;
+      }
+      if (!start_once(win, token).ok) {
+        if (containers && target !== previous) win.gBrowser.selectedTab = previous;
+        return false;
+      }
+      if (containers && target !== previous) onces.get(win).restore = previous;
       event.preventDefault();
       event.stopPropagation();
       return true;
@@ -438,10 +473,12 @@
       // The command line opens: a key typed meanwhile runs nothing and goes to the line's text.
       if (step.kind === "held") return;
       if (step.kind === "line") {
+        once.restore = undefined;
         once.waiting = true;
         return;
       }
       if (step.kind === "ran") {
+        once.restore = undefined;
         if (step.held) once_timer(win, once);
         else end_once(win);
         return;
@@ -615,7 +652,7 @@
         event.stopPropagation();
         return;
       }
-      if (record.pending === undefined && pane_group_key(win, place, token, event)) return;
+      if (record.pending === undefined && group_key(win, place, token, event)) return;
       const choice = decide(place, token, record.pending, (keys) => core.sidebar_row(win, keys));
       record.pending = choice.pending;
       const lent = place.field ? undefined : hint_lent();
@@ -669,7 +706,11 @@
         // The focus left the place the prefix was typed in: the sequence ends there.
         const once = onces.get(win);
         const here = once && place_key(win, core.focused_element(win));
-        if (once && (here === null || here !== place_key(win, once.element))) end_once(win);
+        if (once && (here === null || here !== place_key(win, once.element))) {
+          // The user moved the focus on purpose, so the tab choice stays.
+          once.restore = undefined;
+          end_once(win);
+        }
         if (ranges.has(win) && place_key(win, core.focused_element(win)) !== "strip") end_range(win, true);
         const region = page_region_of(win, event.originalTarget ?? event.target);
         if (region) last_page_focus.set(win, new WeakRef(region));
@@ -687,7 +728,18 @@
         ranges.delete(win);
         record.pending = undefined;
         record.hint_held = [];
-        if (onces.has(win) && !onces.get(win).waiting) end_once(win);
+        const once = onces.get(win);
+        if (once && !once.waiting) {
+          // The user's own switch stays.
+          once.restore = undefined;
+          end_once(win);
+        }
+      });
+      // A closing tab ends the sequence with the choice kept: the tab to put back may be the one that closes.
+      const tab_close = guarded(() => {
+        const once = onces.get(win);
+        if (once) once.restore = undefined;
+        end_once(win);
       });
       const strip = win.gBrowser?.tabContainer;
       const root = win.windowRoot;
@@ -696,7 +748,10 @@
       win.addEventListener("focus", focus, true);
       win.addEventListener("blur", blur);
       win.addEventListener("unload", unload, { once: true });
-      if (has_function(strip, "addEventListener")) strip.addEventListener("TabSelect", tab_select);
+      if (has_function(strip, "addEventListener")) {
+        strip.addEventListener("TabSelect", tab_select);
+        strip.addEventListener("TabClose", tab_close);
+      }
       attached.set(win, () => {
         record.pending = undefined;
         record.hint_held = [];
@@ -706,7 +761,10 @@
         win.removeEventListener("focus", focus, true);
         win.removeEventListener("blur", blur);
         win.removeEventListener("unload", unload);
-        if (has_function(strip, "removeEventListener")) strip.removeEventListener("TabSelect", tab_select);
+        if (has_function(strip, "removeEventListener")) {
+          strip.removeEventListener("TabSelect", tab_select);
+          strip.removeEventListener("TabClose", tab_close);
+        }
       });
     }
 

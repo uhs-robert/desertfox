@@ -30,7 +30,9 @@ type Layer = "defaults" | "user";
 type Entry = { sequence: string; tokens: string[]; binding: KeyBinding; source_index: number; layer: Layer };
 
 // Explicit bindings win over generated ones, so generated entries go in first.
-function generated_bindings(keymap: KeymapConfig, settings: Partial<Settings>): Record<string, KeyBinding> {
+function generated_bindings(keymap: KeymapConfig, settings: Partial<Settings>, mode: KeymapMode): Record<string, KeyBinding> {
+  if (mode === "tab_visual") return range_container_bindings(keymap, settings);
+  if (mode !== "normal") return {};
   const search_prefixes = { ...DEFAULT_SETTINGS.search_prefixes, ...settings.search_prefixes };
   const container_prefixes = { ...DEFAULT_SETTINGS.container_prefixes, ...settings.container_prefixes };
   const bindings: Record<string, KeyBinding> = {};
@@ -49,6 +51,19 @@ function generated_bindings(keymap: KeymapConfig, settings: Partial<Settings>): 
   for (const [last_key, container] of Object.entries(keymap.container_keys ?? {})) {
     bindings[container_prefixes.reopen + last_key] = { id: "tab.reopen_in_container", args: { container } };
     bindings[container_prefixes.tab + last_key] = { id: "open.url", args: { where: "tab", container }, prompt: { param: "url", prefill: { from: "current_url" } } };
+  }
+  return bindings;
+}
+
+// The range's container keys: the reopen prefix and the container's last key reopen every tab of the range there, then end it. The tab prefix has no row, because its command opens a prompt, which takes one address and not a range, so `C` ends the range and runs on the focused tab.
+function range_container_bindings(keymap: KeymapConfig, settings: Partial<Settings>): Record<string, KeyBinding> {
+  const reopen_prefix = { ...DEFAULT_SETTINGS.container_prefixes, ...settings.container_prefixes }.reopen;
+  const bindings: Record<string, KeyBinding> = {};
+  for (const [last_key, container] of Object.entries(keymap.container_keys ?? {})) {
+    bindings[reopen_prefix + last_key] = [
+      { id: "tab.act", args: { action: "reopen", container } },
+      { id: "mode.set", args: { mode: "normal" } },
+    ];
   }
   return bindings;
 }
@@ -134,8 +149,8 @@ function entries_for_mode(
   warnings: string[],
   default_layer: KeymapConfig,
 ): Entry[] {
-  const sources = [mode === "normal" ? generated_bindings(keymap, settings) : {}, keymap[mode] ?? {}];
-  const default_sequences = [mode === "normal" ? generated_bindings(default_layer, settings) : {}, default_layer[mode] ?? {}];
+  const sources = [generated_bindings(keymap, settings, mode), keymap[mode] ?? {}];
+  const default_sequences = [generated_bindings(default_layer, settings, mode), default_layer[mode] ?? {}];
   const by_normalized_sequence = new Map<string, Entry>();
   const removed = new Set<string>();
   for (const [source_index, source] of sources.entries()) {

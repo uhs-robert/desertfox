@@ -471,6 +471,8 @@ Every key of item mode that this table does not bind also works here: it switche
 
 Every key of normal mode that this table does not bind also works here: it switches to normal mode first and then runs as there.
 
+A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.
+
 ### grab
 
 | Key | Command | Label |
@@ -502,6 +504,8 @@ Every key of normal mode that this table does not bind also works here: it switc
 | `/` | `sidebar_filter` | Filter the list |
 | `<Escape>` | `sidebar_leave` | Leave the sidebar |
 | `v` | `sidebar_visual` | Select a range of tabs |
+
+In the vertical tab strip, the container key groups of normal mode (`c` and `C` by default, from `container_keys` and `container_prefixes`) also work. The prefix makes the focused tab the active one and opens the group's which-key panel. The key then acts on that tab. Escape or a key the group lacks puts the old active tab back. These rows depend on the user's config, so they are not in the table.
 
 ### hint
 
