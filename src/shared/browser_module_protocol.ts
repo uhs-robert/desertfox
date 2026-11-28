@@ -81,7 +81,7 @@ export type VisualReportMode = (typeof VISUAL_REPORT_MODES)[number];
 // The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
 // A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
 // The ids alone, so a bundle that checks a message's shape (the locked page shim) carries no notice text. MODULE_NOTICES gives each its text.
-export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous"] as const;
+export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused"] as const;
 export type ModuleNoticeId = (typeof MODULE_NOTICE_IDS)[number];
 const is_notice_id = (value: unknown): value is ModuleNoticeId => (MODULE_NOTICE_IDS as readonly unknown[]).includes(value);
 // Each text is a plain function, never a call that makes one, so a bundle that leaves the table unread drops it whole.
@@ -107,6 +107,8 @@ export const MODULE_NOTICES = {
   media_failed: { kind: "warning", text: () => "The player refused" },
   media_no_next: { kind: "warning", text: () => "No next video" },
   media_no_previous: { kind: "warning", text: () => "No previous video" },
+  // The router's refusal of a count on a media key that moves by no step, word for word.
+  media_count_refused: { kind: "warning", text: () => "times needs value up, down or percent" },
 } as const satisfies Record<ModuleNoticeId, { kind: ToastKind; text: (n: number | undefined) => string | undefined }>;
 
 // The module copies at most this many characters, so a larger count is refused.

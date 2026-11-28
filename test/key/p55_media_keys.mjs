@@ -37,7 +37,7 @@ ${Array.from({ length: 12 }, (_, index) => `<p>More text ${index + 1}. It hunts 
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, url_of, run_line } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page, bar_message } = steps;
+  const { chrome, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page, bar_message, wait_main_window_focus } = steps;
   // The harness server holds the media files. The page here loads them from it.
   const media_origin = new URL(url_of("page", "x")).origin;
   const sound = `${media_origin}/tone.wav`;
@@ -60,6 +60,9 @@ export async function run_cases(context) {
         await chrome(`(async () => { const doc = ${W}.document; if (doc.fullscreenElement) await doc.exitFullscreen(); })()`);
         await press_keys("-k", "Escape");
         await close_selected_tab();
+        // The aP case's picture-in-picture window takes the focus, and the next piece types with none until the main window and its page have it back.
+        await chrome(`(async () => { for (const w of Services.wm.getEnumerator(null)) if (w.document?.documentElement?.getAttribute("windowtype") === "Toolkit:PictureInPicture") w.close(); })()`);
+        await wait_main_window_focus();
       }
     });
   const video = (id) => in_selected_page(`(win) => { const v = win.document.getElementById(${JSON.stringify(id)}) ?? win.document.querySelector(".moz-reader-content video"); return v && { paused: v.paused, muted: v.muted, rate: v.playbackRate, volume: v.volume, time: v.currentTime, ready: v.readyState, pip: win.document.pictureInPictureElement?.id ?? null, fullscreen: win.document.fullscreenElement?.id ?? null, src: v.currentSrc }; }`);

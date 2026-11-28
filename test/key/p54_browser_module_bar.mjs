@@ -31,9 +31,8 @@ export async function run_cases(context) {
   const badge_present = () => in_selected_page(`(win) => !!win.document.querySelector("[data-desertfox-mode]")`);
 
   await setup("turn the module on", () => steps.turn_on_module());
-  // The private window the last case closes leaves the main window without the focus, and the command line needs it.
   on_teardown(async () => {
-    await chrome(`(async () => { ${W}.focus(); ${W}.gBrowser.selectedBrowser.focus(); })()`);
+    await steps.wait_main_window_focus();
     await run_line(":unset browser_bar");
   });
   await run_line(":set browser_bar true");

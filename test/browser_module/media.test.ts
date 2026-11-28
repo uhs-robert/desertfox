@@ -106,12 +106,28 @@ test("a key for a tab that is not selected, or while the module may not act, ask
   assert.deepEqual([...off.asked(), ...other.asked()], []);
 });
 
+test("a number past its cap is clamped, so a real change is not told as a refusal", async () => {
+  const { key, asked, answer, notices } = world();
+  key({ action: "speed", value: "up", times: 1 });
+  answer(asked()[0]!, { result: { acted: 1, state: { ...shown_state, rate: 1e9 } } });
+  await turns();
+  assert.deepEqual(notices(), [{ tab_id: 1, notice: "media_speed", n: 1600 }]);
+});
+
+test("a count on a media key with no step word is refused as the web page refuses it, and asks nothing", async () => {
+  const { key, asked, notices } = world();
+  key({ action: "pip", times: 2 });
+  await turns();
+  assert.equal(asked().length, 0);
+  assert.deepEqual(notices(), [{ tab_id: 1, notice: "media_count_refused" }]);
+});
+
 test("a reply from another browser or document, or of a shape the frame script never sends, is no answer", async () => {
   const forged: ((each: World, sent: Sent) => void)[] = [
     (each, sent) => each.answer(sent, { result: { acted: 1, state: shown_state } }, each.b.browser),
     (each, sent) => each.answer(sent, { inner: 11, result: { acted: 1, state: shown_state } }),
-    (each, sent) => each.answer(sent, { result: { acted: 1, state: { ...shown_state, rate: 1e9 } } }),
-    (each, sent) => each.answer(sent, { result: { acted: 1, state: { ...shown_state, volume: 2 } } }),
+    (each, sent) => each.answer(sent, { result: { acted: 1, state: { ...shown_state, rate: Number.POSITIVE_INFINITY } } }),
+    (each, sent) => each.answer(sent, { result: { acted: 1, state: { ...shown_state, volume: -1 } } }),
     (each, sent) => each.answer(sent, { result: { acted: 1, state: { ...shown_state, position: Number.NaN } } }),
     (each, sent) => each.answer(sent, { result: { acted: 1, state: { ...shown_state, paused: "no" } } }),
     (each, sent) => each.answer(sent, { result: { acted: 1e6, state: shown_state } }),

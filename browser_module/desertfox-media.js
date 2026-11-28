@@ -29,6 +29,7 @@
     const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip"];
     const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
     const NOTICE_MIN_GAP_MS = 250;
+    const COUNTED_VALUES = ["up", "down", "percent"];
     const REPLY_MS = 1500;
     const MAX_PLAYERS = 1e3;
     const MAX_RATE = 16;
@@ -60,14 +61,17 @@
       });
     }
     const within = (value, max) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= max;
+    const capped = (value, max) => within(value, Infinity) ? Math.min(value, max) : void 0;
     function checked_result(value) {
       if (!is_record(value) || !Number.isInteger(value.acted) || !within(value.acted, MAX_PLAYERS)) return void 0;
       if (value.error_name !== void 0) return { acted: 0, error_name: ERROR_NAMES.includes(value.error_name) ? value.error_name : "Error" };
       if (value.state === void 0) return { acted: value.acted };
       const state = value.state;
-      if (!is_record(state) || !within(state.rate, MAX_RATE) || !within(state.volume, 1) || !within(state.position, MAX_SECONDS)) return void 0;
+      if (!is_record(state)) return void 0;
+      const [rate, volume, position] = [capped(state.rate, MAX_RATE), capped(state.volume, 1), capped(state.position, MAX_SECONDS)];
+      if (rate === void 0 || volume === void 0 || position === void 0) return void 0;
       if (![state.muted, state.paused, state.pip, state.fullscreen].every((flag) => typeof flag === "boolean")) return void 0;
-      return { acted: value.acted, state: { rate: state.rate, volume: state.volume, muted: state.muted, position: state.position, paused: state.paused, pip: state.pip, fullscreen: state.fullscreen } };
+      return { acted: value.acted, state: { rate, volume, muted: state.muted, position, paused: state.paused, pip: state.pip, fullscreen: state.fullscreen } };
     }
     const reply_listener = (message) => {
       try {
@@ -97,6 +101,7 @@
       return { notice: state.fullscreen ? "media_fullscreen_on" : "media_fullscreen_off" };
     }
     function act(browser, { action, value, times }, options) {
+      if (times !== void 0 && !COUNTED_VALUES.includes(value)) return Promise.resolve({ notice: "media_count_refused" });
       if (action === "skip") return Promise.resolve({ notice: value === "previous" ? "media_no_previous" : "media_no_next" });
       return ask_frame_script(browser, { action, value, times, gesture: options.gesture, reader_only: options.reader_only }).then((result) => notice_of(action, result));
     }
