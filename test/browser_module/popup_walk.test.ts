@@ -721,14 +721,14 @@ test("before the user moved into the results the hint keys are text, and so they
   assert.equal(composing.browser.press("g", { isComposing: true }).prevented, false, "a composing g was taken");
 });
 
-test("a held g goes back into the field ahead of a key off the binding, Escape, j, a pause or a click, and a refused start types its keys back", () => {
+test("a held g goes back into the field ahead of a key off the binding, Escape, j, a pause or a click in the field, a click elsewhere drops it, and a refused start types its keys back", () => {
   const leaves: [string, (walk: ReturnType<typeof setup>) => void, boolean][] = [
     ["x", (walk) => walk.browser.press("x"), false],
     ["Escape", (walk) => walk.browser.press("Escape"), false],
     ["Ctrl+B", (walk) => walk.browser.press("B", { ctrlKey: true }), false],
     ["j", (walk) => walk.browser.press("j"), false],
     ["a pause", (walk) => walk.run_timers(), true],
-    ["a click", (walk) => walk.browser.own.fire("mousedown", key_event("mousedown")), true],
+    ["a click in the field", (walk) => walk.browser.own.fire("mousedown", key_event("mousedown", { target: (walk.browser.win as unknown as { gURLBar: { inputField: unknown } }).gURLBar.inputField })), true],
   ];
   for (const [what, leave] of leaves) {
     const walk = setup({ state: HINT_STATE });
@@ -744,6 +744,18 @@ test("a held g goes back into the field ahead of a key off the binding, Escape, 
     assert.deepEqual(inserted(bar), ["g"], `${what}: the g went back twice`);
     assert.deepEqual(starts, [], what);
     assert.deepEqual(selections, [], `${what}: a key after the given back g walked the results`);
+  }
+  for (const target of [{ localName: "div", className: "urlbarView-row-inner" }, undefined]) {
+    const walk = setup({ state: HINT_STATE });
+    const starts = lend_starts(walk);
+    const { bar } = address_bar(walk);
+    tab_into(walk, bar);
+    walk.browser.press("g");
+    walk.browser.own.fire("mousedown", key_event("mousedown", { target, originalTarget: target }));
+    walk.run_timers();
+    walk.browser.press("x");
+    assert.deepEqual(inserted(bar), [], "a click in the view or the page gave the g back");
+    assert.deepEqual(starts, []);
   }
   const refused = setup({ state: HINT_STATE });
   lend_starts(refused, { refuse: true });

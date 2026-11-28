@@ -1068,8 +1068,14 @@
       return found;
     }
 
-    // The target still shows the result it was labelled for, in a view still open.
-    const urlbar_same = ({ element, urlbar }) => urlbar.bar.view?.isOpen === true && urlbar_row_of(element)?.result === urlbar.result;
+    // The target still shows the result it was labelled for, in a view still open. A one-off has no row and no result.
+    // A row whose result reads as nothing never matches, so a pick fails closed should a later Firefox hide the result from this realm.
+    function urlbar_same({ element, urlbar }) {
+      if (urlbar.bar.view?.isOpen !== true) return false;
+      const row = urlbar_row_of(element);
+      if (!row) return urlbar.result === undefined && has_class(element, ONE_OFF);
+      return is_record(urlbar.result) && row.result === urlbar.result;
+    }
     // The web address a row stands for, read at each call, only while the row still shows the result of its label.
     const urlbar_address = (target) => (urlbar_same(target) ? on_the_web(target.urlbar.result?.payload?.url) : undefined);
 
@@ -1086,8 +1092,8 @@
       if (has_class(element, ONE_OFF)) return has_class(element, "searchbar-engine-one-off-add-engine");
       if (has_class(element, "urlbarView-action-btn")) return !(element.getAttribute("data-provides-searchmode") === "true" || URLBAR_AT_ONCE_ACTIONS.has(element.getAttribute("data-action")));
       const row = urlbar_row_of(element);
-      if (!row || !element.hasAttribute("selectable")) return true;
-      return URLBAR_WAIT_SCHEMES.test(String(row.result?.payload?.url ?? ""));
+      if (!row || !element.hasAttribute("selectable") || !is_record(row.result?.payload)) return true;
+      return URLBAR_WAIT_SCHEMES.test(String(row.result.payload.url ?? ""));
     }
 
     // The popup walk's starts. Each runs only with the binding or page hint key the state lists, a trusted key and the results the user moved into.
@@ -2027,11 +2033,12 @@
 
     const tabs_of = (win) => win.gBrowser ?? win.wrappedJSObject?.gBrowser;
 
-    function run_target(win, { element, kind, urlbar }) {
+    function run_target(win, { element, kind }) {
       const tabs = tabs_of(win);
       if (kind === "tab" && tabs) tabs.selectedTab = element;
-      // Firefox's own mouse pick, with no modifier, so the result opens where a click opens it. A row has no click handler, and Enter needs Firefox's private selection.
-      else if (kind === "urlbar_pick") urlbar.bar.pickElement(element, new win.MouseEvent("mouseup", { button: 0 }));
+      // A left press and release at the element, with no modifier, which the view's own mouse handlers turn into its pick: the press selects what a click selects, so search mode follows the pick and not the keyboard's selection.
+      // A row has no click handler, and Enter needs Firefox's private selection.
+      else if (kind === "urlbar_pick") pointer_events(element, URLBAR_PICK_STEPS);
       else if (kind === "row") row_main(element)?.click();
       else if (kind === "field" || kind === "preview") element.focus();
       else if (kind === "menu") element.open = true;
@@ -2059,6 +2066,7 @@
     // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. On a parent-process about: page they are trusted, since the window has the system principal. A CSS :hover rule does not set either way. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
     const ENTER_STEPS = [["pointerover", 0], ["mouseover", 0], ["pointerenter", 0], ["mouseenter", 0]];
     const HOVER_STEPS = [...ENTER_STEPS, ["pointermove", 0], ["mousemove", 0]];
+    const URLBAR_PICK_STEPS = [["mousedown", 1], ["mouseup", 1]];
     const DOUBLE_CLICK_STEPS = [...ENTER_STEPS, ...[1, 2].flatMap((count) => [["pointerdown", 0], ["mousedown", count], ["pointerup", 0], ["mouseup", count], ["click", count]]), ["dblclick", 2]];
     function send_pointer_events(element, view, at, steps) {
       for (const [type, detail] of steps) {

@@ -1103,6 +1103,24 @@ test("in the address bar's results a javascript: row, restart, an unknown quick 
   }
 });
 
+test("in the address bar's results a data: row and a row with no payload wait, and a row whose result reads as nothing is refused", async () => {
+  for (const result of [{ payload: { url: "data:text/html,x" } }, undefined, { payload: undefined }]) {
+    const run = started((firefox) => browser_with_results(firefox));
+    const chrome = run.chrome as unknown as ReturnType<typeof browser_with_results>;
+    (chrome.script_main.parentNode as unknown as { result: unknown }).result = result;
+    const lent = (run.firefox.Services.desertfox_browser_module as { page_hints(): { start_urlbar(args: object): boolean } }).page_hints();
+    lent.start_urlbar({ window: chrome.win, event: { isTrusted: true, key: "B" }, keys: "g B" });
+    await run.collect_here(5);
+    const reply = await (await labelled(run, 5))(chrome.script_main);
+    const what = JSON.stringify(result);
+    if (result !== undefined) {
+      assert.equal(reply?.ok, true, what);
+      assert.ok(marked(chrome), `${what} shows no mark`);
+    } else assert.equal(reply?.error, "The hint's target moved", what);
+    assert.equal(picked(chrome, chrome.script_main), 0, `${what} acted on a pick alone`);
+  }
+});
+
 test("a waiting pick in the results ends with no action when the results change or the row shows another result", async () => {
   const changed = await results_pick((chrome) => chrome.restart);
   changed.chrome.notify("onQueryResults");

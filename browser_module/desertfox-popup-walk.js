@@ -160,7 +160,8 @@
     };
 
     // ---- Hint keys in the results. The walk owns them there as it owns j and k, so no listener order splits a binding, and chrome hints start through the starts they lend.
-    // A binding's first keys wait for the rest. Any key off the binding, a pause or a click types them back into the field at the caret, ahead of that key, so the user loses no letter.
+    // A binding's first keys wait for the rest. Any key off the binding, a pause or a click in the field types them back into the field at the caret, ahead of that key, so the user loses no letter.
+    // A click anywhere else drops them: in the results the typed text would start a new query, and the row under the pointer could change before the release picks it.
 
     const HINT_KEY_WAIT_MS = 1000;
     const hint_starts = () => {
@@ -175,6 +176,10 @@
       win.clearTimeout(record.hint_held.timer);
       record.hint_held = undefined;
       if (text !== "" && core.focused_element(win) === field) field.editor?.insertText(text);
+    }
+    function drop_held(win, record) {
+      if (record.hint_held) win.clearTimeout(record.hint_held.timer);
+      record.hint_held = undefined;
     }
     const typed_text = (event) => ([...event.key].length === 1 ? event.key : "");
 
@@ -268,9 +273,11 @@
         if (is_tracked(popup)) record.popups.add(popup);
       });
       const hidden = guarded((event) => record.popups.delete(event.originalTarget));
-      const mousedown = guarded(() => {
+      const mousedown = guarded((event) => {
         record.results_walk = false;
-        give_back(win, record);
+        const field = record.hint_held?.field;
+        if (field && (event.target === field || holds(field, event.originalTarget))) give_back(win, record);
+        else drop_held(win, record);
       });
       const unload = () => detach(win);
       // The window root hears a key before the window's own capture listeners, so the walk goes before the core, which could take the same letter as a scroll key.
@@ -290,8 +297,7 @@
         win.removeEventListener("unload", unload);
         record.popups.clear();
         record.waiting = undefined;
-        if (record.hint_held) win.clearTimeout(record.hint_held.timer);
-        record.hint_held = undefined;
+        drop_held(win, record);
       });
     }
 

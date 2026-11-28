@@ -1030,6 +1030,33 @@ test("a page hint key in the results: follow labels what gB does, a link action 
   assert.equal(unlisted.lent().start_urlbar_page({ window: unlisted.chrome.win, event: key_event("z"), keys: "z", count: 0 }), false);
 });
 
+test("a results pick presses before it releases, so the view selects the picked action and not the keyboard's row, and a row button keeps the selection", async () => {
+  for (const [name, selected] of [["settings_action", "settings_action"], ["search_mode", "search_mode"], ["bookmark_main", "bookmark_main"]] as const) {
+    const run = results_run();
+    run.chrome.bar.view.selectedElement = run.chrome.script_main;
+    run.start();
+    await run.collect_here(5);
+    assert.equal((await run.pick(5, run.chrome[name]))?.ok, true, name);
+    assert.deepEqual(run.chrome.picks.map(({ element, button, selected }) => [element, button, selected]), [[run.chrome[name], 0, run.chrome[selected]]], name);
+  }
+});
+
+test("a row whose result reads as nothing never matches: its pick is refused, it gets no link action and it waits", async () => {
+  const run = results_run();
+  (run.chrome.bookmark as unknown as { result: unknown }).result = undefined;
+  run.start();
+  await run.collect_here(5);
+  assert.equal((await run.pick(5, run.chrome.bookmark_main))?.error, "The hint's target moved");
+  assert.deepEqual(run.chrome.picks, []);
+
+  const link = results_run();
+  (link.chrome.bookmark as unknown as { result: unknown }).result = undefined;
+  link.lent().start_urlbar_page({ window: link.chrome.win, event: key_event("F"), keys: "F", count: 0 });
+  const id = link.send("page_hints.collect", { session: 6, start: link.pushes("page_hints.want")[0]!.start, action: "background", colors: "" });
+  await settle_run();
+  assert.equal(link.reply(id)?.error, "Nothing to hint here", "a row with no result got a link label");
+});
+
 test("the new search bar's results take the same starts", async () => {
   const run = results_run({ search_bar: true });
   assert.equal(run.start(), true);

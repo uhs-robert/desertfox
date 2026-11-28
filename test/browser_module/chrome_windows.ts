@@ -233,7 +233,7 @@ export function started(make: (firefox: Firefox) => ReturnType<typeof chrome_win
 
 // A browser window with the address bar's results open and the focus in its field, after the user moved into them with Tab (`behavior`).
 // Rows: a bookmark (its main part, a result menu button), a javascript: row, a tip with its button, a row of quick actions (restart, settings, an unknown one, one that enters search mode), and the one-offs (a local mode, the settings button and an add-engine button).
-// `picks` records Firefox's own mouse pick, and `listeners` the controller's listeners. `search_bar` makes it the new search bar's results, with the address bar's elsewhere.
+// `picks` records the view's own mouse pick with what its press selected, and `listeners` the controller's listeners. `search_bar` makes it the new search bar's results, with the address bar's elsewhere.
 export const URLBAR_TAKE = "[role=button], [selectable], a, button.searchbar-engine-one-off-item";
 export function browser_with_results(firefox: Firefox, { behavior = "tab" as string, search_bar = false } = {}) {
   const window = chrome_window(firefox, "navigator:browser", (root) => root.append(button("reload-button", 10)));
@@ -271,14 +271,29 @@ export function browser_with_results(firefox: Firefox, { behavior = "tab" as str
   view.append(one_off, one_off_settings, add_engine);
   view.query[URLBAR_TAKE] = [bookmark_main, script_main, bookmark_menu, tip_button, restart, settings_action, unknown_action, search_mode, disabled, one_off, one_off_settings, add_engine];
   window.root.append(field, view);
-  const picks: { element: Node; button: number }[] = [];
+  const picks: { element: Node; button: number; selected: Node | undefined }[] = [];
   const listeners = new Set<Record<string, () => void>>();
   const bar = {
     inputField: field,
-    view: { isOpen: true, panel: view },
+    // Tab selected the first row's main part.
+    view: { isOpen: true, panel: view, selectedElement: bookmark_main as Node | undefined },
     controller: { userSelectionBehavior: behavior, addListener: (listener: Record<string, () => void>) => listeners.add(listener), removeListener: (listener: Record<string, () => void>) => listeners.delete(listener) },
-    pickElement: (element: Node, event: { type: string; button: number }) => picks.push({ element, button: event.type === "mouseup" ? event.button : -1 }),
   };
+  // As the view's mouse handlers: a press selects the element unless it is a `urlbarView-button`, and the release over the pressed element picks it.
+  let pressed: Node | undefined;
+  for (const element of view.descendants())
+    Object.assign(element, {
+      dispatchEvent(event: { type: string; button: number }) {
+        if (event.type === "mousedown") {
+          pressed = element;
+          if (!element.classList.contains("urlbarView-button")) bar.view.selectedElement = element;
+        } else if (event.type === "mouseup" && pressed === element) {
+          pressed = undefined;
+          picks.push({ element, button: event.button, selected: bar.view.selectedElement });
+        }
+        return true;
+      },
+    });
   if (search_bar) {
     window.root.append(Object.assign(new Node("moz-searchbar", { id: "searchbar-new" }), bar));
     Object.assign(window.win, { gURLBar: { inputField: new Node("input"), view: { isOpen: false }, controller: {} } });
