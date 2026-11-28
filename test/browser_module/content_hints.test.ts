@@ -110,6 +110,7 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
   const tamper = { with: undefined as ((sent: Sent) => Sent | undefined) | undefined };
   const context = vm.createContext({
     TextEncoder,
+    TextDecoder,
     content: chrome.content,
     Services: { prefs: firefox.Services.prefs, appinfo: { remoteType: remote_type } },
     ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.set(next_timer, run), next_timer++), clearTimeout: (id: number) => void timers.delete(id) }) },
@@ -1474,4 +1475,98 @@ test("a download of an image saves nothing when the image swapped its source bet
   run.chrome.press("Enter");
   await run.flush();
   assert.equal(saves.length, 0);
+});
+
+// Text copies (`ht`) on a restricted host: the frame script reads the text and chrome copies it, the typed label having been checked in chrome.
+
+const TAIL = "TAIL-OF-THE-PAGE-TEXT";
+const LONG_TEXT = `${"a line of the page that is long enough ".repeat(3)}${TAIL}`;
+const prose = (left: number, top: number, text = LONG_TEXT, props: Record<string, unknown> = {}) => el("p", left, top, { text, outerHTML: `<p>${text}</p>`, ...props });
+
+test("a text copy on a restricted host reads the text, markup or selector in the frame script, copies it in chrome without Enter, and sends nothing of it to the extension", async () => {
+  for (const [action, expected] of [["copy_text", LONG_TEXT], ["copy_html", `<p>${LONG_TEXT}</p>`], ["copy_selector", "#note"]] as const) {
+    const note = prose(20, 20, LONG_TEXT, { id: "note" });
+    const run = start_on({}, (root) => root.append(note, prose(20, 80, "another box of text")));
+    const { pick } = await labelled(run, 5, action, { filter: "every" });
+    assert.equal((await pick(note))?.ok, true, action);
+    assert.deepEqual(run.copied, [expected], action);
+    assert.equal(run.marked(), false, "a copy waited for Enter");
+    assert.equal(run.chrome.opened.length, 0);
+    assert.equal(JSON.stringify(run.from_module()).includes(TAIL), false, `${action} sent the text to the extension`);
+    assert.equal(run.held(), undefined);
+  }
+});
+
+test("a text copy on a restricted host is refused in chrome without the typed label, and nothing reaches the clipboard", async () => {
+  for (const action of ["copy_text", "copy_html", "copy_selector"]) {
+    const note = prose(20, 20);
+    const run = start_on({}, (root) => root.append(note));
+    const { pick } = await labelled(run, 5, action, { filter: "every" });
+    const picked = await pick(note, false);
+    assert.equal(picked?.ok, false, action);
+    assert.equal(picked?.error, "The keys typed do not name this hint");
+    assert.deepEqual(run.copied, []);
+    assert.equal(run.child_picks().length, 0, "chrome asked the frame script for a pick nobody typed");
+  }
+});
+
+test("the frame script cuts a copy to 64 KB of UTF-8 at a whole character, and a reply a compromised content process makes too big, empty or not text copies nothing", async () => {
+  for (const [text, bytes] of [["x".repeat(100_000), 65536], ["€".repeat(30_000), 65535], ["\u0001".repeat(70_000), 65536]] as const) {
+    const big = prose(20, 20, text);
+    const run = start_on({}, (root) => root.append(big));
+    const { pick } = await labelled(run, 5, "copy_text", { filter: "every" });
+    assert.equal((await pick(big))?.ok, true, `${bytes}`);
+    assert.equal(new TextEncoder().encode(run.copied[0]!).length, bytes);
+  }
+  for (const text of ["y".repeat(65537), "", 7, { x: 1 }, ["a"]]) {
+    const note = prose(20, 20);
+    const run = start_on({}, (root) => root.append(note));
+    run.child.tamper.with = (message) => (message.name === `${PREFIX}picked` && message.data.ok === true ? { name: message.name, data: { ...message.data, text } } : message);
+    const { pick } = await labelled(run, 6, "copy_text", { filter: "every" });
+    const picked = await pick(note);
+    assert.equal(picked?.ok, false, JSON.stringify(text).slice(0, 20));
+    assert.deepEqual(run.copied, []);
+    assert.equal(JSON.stringify(picked).includes("yyyy"), false);
+  }
+});
+
+test("a box that holds a password field or has no text copies nothing on a restricted host, with a fixed reason, and a text copy goes only with every", async () => {
+  const blank = el("div", 20, 100, { text: "   ", outerHTML: "<div>   </div>" });
+  const run = start_on({}, (root) => root.append(blank, el("button", 300, 100)));
+  const { pick } = await labelled(run, 5, "copy_text", { filter: "every" });
+  assert.equal((await pick(blank))?.error, "There is nothing to copy");
+  assert.deepEqual(run.copied, []);
+  // The collect refuses a page with a password field, so this box is reached by a page that grew one after the collect.
+  const target = el("div", 20, 20, { text: "label", outerHTML: '<div><input type="password" value="hunter2"></div>' });
+  const grown = start_on({}, (root) => root.append(target));
+  const second = await labelled(grown, 6, "copy_html", { filter: "every" });
+  target.append(el("input", 20, 40, { type: "password" }, { type: "password" }));
+  assert.equal((await second.pick(target))?.error, "This target holds a password field");
+  assert.deepEqual(grown.copied, []);
+
+  for (const action of ["copy_text", "copy_html", "copy_selector"]) {
+    for (const filter of [undefined, "links", "images", "buttons", "prose", "inputs"]) {
+      const refused = start_on({}, (root) => root.append(prose(20, 20), el("button", 200, 20)));
+      assert.equal(refused.hint_key(), true);
+      assert.equal((await refused.collect(5, action, undefined, filter === undefined ? {} : { filter }))?.ok, false, `${action} ${filter}`);
+    }
+  }
+});
+
+test("on a restricted host a copy of a box with a password field in a template is refused, and the copied text is trimmed", async () => {
+  for (const action of ["copy_text", "copy_html"]) {
+    const content = new Node("#fragment");
+    content.append(el("input", 0, 0, { type: "password" }, { type: "password" }));
+    const target = el("div", 20, 20, { text: "label", outerHTML: "<div><template><input type=password></template></div>" });
+    const run = start_on({}, (root) => root.append(target));
+    const { pick } = await labelled(run, 5, action, { filter: "every" });
+    target.append(el("template", 0, 0, { content }));
+    assert.equal((await pick(target))?.error, "This target holds a password field", action);
+    assert.deepEqual(run.copied, []);
+  }
+  const padded = prose(20, 20, "  \n a padded box \n ");
+  const run = start_on({}, (root) => root.append(padded));
+  const { pick } = await labelled(run, 6, "copy_text", { filter: "every" });
+  assert.equal((await pick(padded))?.ok, true);
+  assert.deepEqual(run.copied, ["a padded box"]);
 });
