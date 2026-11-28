@@ -971,8 +971,11 @@ test("the focus action focuses a heading or a scroll box through a tabindex that
   const title = heading("Privacy", 20, 20);
   const box_part = scroll_box(20, 100);
   const plain_box = el("div", 20, 300);
-  const slider = el("div", 300, 100, { className: "swiper" });
-  const run = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider));
+  const slider = el("div", 300, 100);
+  slider.setAttribute("snap", "x mandatory");
+  // A carousel that moves by transform has no scroll for j and k, so the swipeable filter leaves it out.
+  const carousel = el("div", 300, 300, { className: "swiper" });
+  const run = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider, carousel));
   with_styles(run);
   const headings = await labelled_session(run, 5, "focus", { filter: "headings" });
   assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, title)]);
@@ -983,12 +986,12 @@ test("the focus action focuses a heading or a scroll box through a tabindex that
   title.fire("blur");
   assert.equal(title.getAttribute("tabindex"), null);
 
-  const scroll = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider));
+  const scroll = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider, carousel));
   with_styles(scroll);
   assert.equal(scroll.hint_key(), true);
   assert.equal((await scroll.collect(6, "focus", undefined, { filter: "scrollable" }))?.ok, true);
   assert.deepEqual(scroll.rows(6).map(([id]) => id), [scroll.id_of(6, box_part)]);
-  const swipe = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider));
+  const swipe = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider, carousel));
   with_styles(swipe);
   assert.equal(swipe.hint_key(), true);
   assert.equal((await swipe.collect(7, "focus", undefined, { filter: "swipeable" }))?.ok, true);

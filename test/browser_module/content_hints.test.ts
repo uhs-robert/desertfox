@@ -571,6 +571,28 @@ test("the buttons, inputs, prose and every filters label what they name, a box w
   assert.equal(title.getAttribute("tabindex"), null);
 });
 
+test("the frame script labels scroll boxes and scroll-snap boxes for a focus, and the inputs filter takes a checkbox but no hidden input", async () => {
+  const scroller = el("div", 20, 20, { scrollHeight: 500, clientHeight: 100 }, { overflow: "auto" });
+  const snap = el("div", 20, 200, {}, { snap: "x mandatory" });
+  const carousel = el("div", 20, 400, {}, { class: "swiper" });
+  const plain = el("div", 20, 600);
+  const check = el("input", 300, 20, { type: "checkbox" }, { type: "checkbox" });
+  const hidden = el("input", 300, 100, { type: "hidden" }, { type: "hidden" });
+  const world = (filter: string, action = "focus") => {
+    const run = start_on({}, (root) => root.append(scroller, snap, carousel, plain, check, hidden));
+    Object.assign(run.chrome.content, { getComputedStyle: (node: Node) => ({ overflowX: "visible", overflowY: node.getAttribute("overflow") ?? "visible", scrollSnapType: node.getAttribute("snap") ?? "none" }) });
+    return { run, labelled: labelled(run, 5, action, { filter }) };
+  };
+  for (const [filter, expected] of [["scrollable", [scroller]], ["swipeable", [scroller, snap]]] as const) {
+    const { run, labelled: started } = world(filter);
+    await started;
+    assert.deepEqual(run.rows(5).map(([id]) => id).sort(), expected.map((node) => run.id_of(5, node)!).sort(), filter);
+  }
+  const inputs = world("inputs");
+  await inputs.labelled;
+  assert.deepEqual(inputs.run.rows(5).map(([id]) => id), [inputs.run.id_of(5, check)]);
+});
+
 test("the frame script refuses a filter with an action it does not go with, whatever the extension sends", async () => {
   const run = start_on({}, listing().build);
   for (const [action, filter] of [["focus", "buttons"], ["focus", undefined], ["follow", "headings"], ["follow", "scrollable"], ["tab", "every"]] as const) {

@@ -464,7 +464,6 @@
     }
     const BUTTONS = "button, [role=button], input[type=button], input[type=submit], input[type=reset], input[type=image]";
     const HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
-    const SWIPE_BOXES = ".swiper, .splide, .embla, .glide, .slick-list, .flickity-viewport";
     const NO_OWN_TEXT = new Set(["script", "style", "noscript", "template", "textarea", "option", "title", "meta", "link", "head", "svg", "math", "text", "tspan", "desc", "defs", "datalist", "optgroup", "select"]);
     const PAGE_ROOTS = new Set(["html", "body"]);
     const has_own_text = (element) => !NO_OWN_TEXT.has(element.localName) && !element.hidden && [...element.childNodes].some((node) => node.nodeType === 3 && String(node.nodeValue).trim() !== "");
@@ -475,11 +474,8 @@
       const scrolls = (overflow) => overflow === "auto" || overflow === "scroll" || overflow === "overlay";
       return (element.scrollHeight > element.clientHeight && scrolls(style.overflowY)) || (element.scrollWidth > element.clientWidth && scrolls(style.overflowX));
     }
-    function swipe_box(element) {
-      if (element.matches(SWIPE_BOXES)) return true;
-      const style = element.ownerDocument.defaultView.getComputedStyle(element);
-      return style.scrollSnapType !== "none" || style.touchAction.includes("pan-x") !== style.touchAction.includes("pan-y");
-    }
+    // A scroll-snap box. A carousel that moves by transform has no scroll for `j` and `k` to move, so it stays out.
+    const swipe_box = (element) => element.ownerDocument.defaultView.getComputedStyle(element).scrollSnapType !== "none";
     // The candidates of a filter of `hf` and whether one counts. `every`, `prose`, `scrollable` and `swipeable` name boxes that are no control, so they take no `usable` test, only the visible one.
     function filter_source(doc, filter) {
       if (filter === "buttons") return { selector: BUTTONS, counts: usable };
