@@ -1017,7 +1017,8 @@ const HINT_KEYS = [["g", "B"]];
 const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
 
 // Lends what chrome hints lend, with a start that records its calls and answers `answer`. The matcher stands in for chrome hints' own, with its shape: the keys held, `done` and `keys` for a whole binding.
-function with_lent_start(run: ReturnType<typeof setup>, answer = true) {
+// `page_keys`: the page tree's hint keys the lent `sidebar_page_keys` answers, whose start records into `page_calls`.
+function with_lent_start(run: ReturnType<typeof setup>, answer = true, page_keys?: string[][], page_calls: Record<string, unknown>[] = []) {
   const calls: Record<string, unknown>[] = [];
   const match_binding = (bindings: string[][], held: string[], event: { key: string }) => {
     const step = (keys: string[]) => {
@@ -1027,7 +1028,7 @@ function with_lent_start(run: ReturnType<typeof setup>, answer = true) {
     };
     return step([...held, event.key]) ?? (held.length > 0 ? step([event.key]) : undefined) ?? { take: false, held: [] };
   };
-  (run.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints({ handles: () => false, start: () => false, match_binding, start_sidebar: (args: Record<string, unknown>) => (calls.push(args), answer) });
+  (run.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints({ handles: () => false, start: () => false, match_binding, start_sidebar: (args: Record<string, unknown>) => (calls.push(args), answer), ...(page_keys && { sidebar_page_keys: () => page_keys, start_sidebar_page: (args: Record<string, unknown>) => (page_calls.push(args), answer) }) });
   return calls;
 }
 
@@ -1112,6 +1113,74 @@ test("a binding that is not whole, one typed in the search box, a refused start 
   unbound.press("g");
   unbound.press("B");
   assert.deepEqual(unbound_calls, []);
+});
+
+test("a page hint key goes to the lent page start with a count of 0, a two-key one is held and shown as pending, and gB still goes to the gB start", () => {
+  const run = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
+  const page_calls: Record<string, unknown>[] = [];
+  const calls = with_lent_start(run, true, [["F"], [";", "y"]], page_calls);
+  run.focus(panel_row(run.panel_doc));
+  assert.ok(run.press("F").prevented);
+  assert.deepEqual(page_calls.map(({ keys, count, window }) => [keys, count, window === run.win]), [["F", 0, true]]);
+  assert.ok(run.press(";").prevented, "the first key of ; y reached Firefox");
+  assert.deepEqual(pending_of(run), { keys: [";"], source: "sidebar" });
+  assert.ok(run.press("y").prevented);
+  assert.deepEqual(page_calls.map(({ keys }) => keys), ["F", "; y"]);
+  assert.equal(pending_of(run), null);
+  run.press("g");
+  run.press("B");
+  assert.deepEqual([calls.length, page_calls.length], [1, 2]);
+});
+
+test("a sidebar row on the first key of a page hint key wins, a later key of a held hint key is the hint's, and a refused page start leaves the key to Firefox", () => {
+  const run = setup({ written: state() });
+  const page_calls: Record<string, unknown>[] = [];
+  with_lent_start(run, true, [["j"]], page_calls);
+  run.focus(panel_row(run.panel_doc));
+  assert.ok(run.press("j").prevented);
+  run.run_timers();
+  assert.deepEqual([run.typed, page_calls], [["ArrowDown"], []]);
+  const later = setup({ written: state() });
+  const later_calls: Record<string, unknown>[] = [];
+  with_lent_start(later, true, [[";", "y", "l"], [";", "h"]], later_calls);
+  later.focus(panel_row(later.panel_doc));
+  assert.ok([";", "y", "l"].every((key) => later.press(key).prevented));
+  later.run_timers();
+  assert.deepEqual([later.typed, later_calls.map(({ keys }) => keys)], [[], ["; y l"]], "the l of ;yl ran the sidebar's expand");
+  assert.ok(later.press(";").prevented);
+  assert.ok(later.press("j").prevented, "a key off every path after ; is tried alone");
+  later.run_timers();
+  assert.deepEqual(later.typed, ["ArrowDown"]);
+  const refused = setup({ written: state() });
+  const refused_calls: Record<string, unknown>[] = [];
+  with_lent_start(refused, false, [["F"]], refused_calls);
+  refused.focus(panel_row(refused.panel_doc));
+  assert.equal(refused.press("F").prevented, false);
+  assert.equal(refused_calls.length, 1);
+});
+
+test("a held hint key takes the pane group key as its next key, and E alone still holds the group", () => {
+  const run = once_setup({ written: state({ tree: E_TREE }) });
+  const page_calls: Record<string, unknown>[] = [];
+  with_lent_start(run, true, [[";", "E"]], page_calls);
+  run.focus(panel_row(run.panel_doc));
+  assert.ok(run.press(";").prevented);
+  assert.ok(run.press("E", { shiftKey: true }).prevented);
+  assert.equal(run.held(), undefined, "the E of ;E started the pane group");
+  assert.deepEqual(page_calls.map(({ keys }) => keys), ["; E"]);
+  assert.ok(run.press("E", { shiftKey: true }).prevented);
+  assert.equal(run.held(), "sidebar_once");
+  run.press("Escape");
+});
+
+test("a refused start on the last key of a held hint key takes the key and runs no sidebar row", () => {
+  const run = setup({ written: state() });
+  const page_calls: Record<string, unknown>[] = [];
+  with_lent_start(run, false, [[";", "y", "l"]], page_calls);
+  run.focus(panel_row(run.panel_doc));
+  assert.ok([";", "y", "l"].every((key) => run.press(key).prevented));
+  run.run_timers();
+  assert.deepEqual([run.typed, page_calls.length], [[], 1], "the l of a refused ;yl expanded the row");
 });
 
 test("the keys work in the synced tabs panel, old and new", () => {
