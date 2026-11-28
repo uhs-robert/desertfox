@@ -1,5 +1,5 @@
 // DesertFox browser module, hints over Firefox's own UI: the nav bar, the tab strip, the bookmarks toolbar, the sidebar buttons, the menu bar, the rows of an open app menu,
-// a permission prompt (doorhanger) and the downloads panel, and the controls of a tab's prompt, a settings sub-dialog, the Library and Page Info.
+// a permission prompt (doorhanger) and the downloads panel, the controls of a tab's prompt, a settings sub-dialog, the Library and Page Info, and the rows of the history, synced tabs and open tabs sidebar panels.
 // The module collects the targets and sends only ids and boxes. The extension makes the labels, narrows them as the user types and names the target to pick. The module draws what it is told and runs one fixed action per target kind.
 // Requests: chrome_hints.collect starts a session, chrome_hints.collect_here starts one where the user typed the binding, chrome_hints.draw shows labels, chrome_hints.pick runs a target, chrome_hints.clear ends it.
 // Pushes and calls back: chrome_hints.targets, chrome_hints.texts, chrome_hints.key, chrome_hints.end and chrome_hints.want.
@@ -250,9 +250,10 @@
       return text === "" ? undefined : text;
     }
 
-    // The fixed action of each target: a tab is selected, a menu, a drop-down or a bookmarks folder opens, a download row is chosen as a click on it would, a radio is chosen, a text field of a page takes the focus, a button runs its command or is clicked.
+    // The fixed action of each target: a tab is selected, a sidebar row clicks its own link (never its delete or close button), a menu, a drop-down or a bookmarks folder opens, a download row is chosen as a click on it would, a radio is chosen, a text field of a page takes the focus, a button runs its command or is clicked.
     function kind_of(element) {
       if (element.localName === "tab") return "tab";
+      if (element.localName === "sidebar-tab-row") return "row";
       if (core.is_field(element)) return "field";
       if (element.localName === "richlistitem" && element.parentNode?.id === "downloadsListBox") return "download";
       if (element.localName === "radio") return "radio";
@@ -502,6 +503,32 @@
       return visible_targets(win, elements.filter((element) => !row?.never?.(element)));
     }
 
+    // Firefox's own sidebar panels whose rows get labels, by exact address, so an add-on's sidebar (webext-panels.xhtml) and the XUL trees never do.
+    // Their rows are `sidebar-tab-row`, with the page's own button for the row's main link in the row's shadow root.
+    const SIDEBAR_HINT_PAGES = new Set(["chrome://browser/content/sidebar/sidebar-history.html", "chrome://browser/content/sidebar/sidebar-syncedtabs.html", "chrome://browser/content/sidebar/sidebar-opentabs.html"]);
+    const SIDEBAR_ROWS = "sidebar-tab-row, summary";
+    const SIDEBAR_ROW_MAIN = "a#fxview-tab-row-main";
+
+    // The open sidebar panel's document, when this file labels it.
+    function sidebar_panel_document(win) {
+      const doc = win.SidebarController?.browser?.contentDocument;
+      return doc?.nodePrincipal?.isSystemPrincipal === true && SIDEBAR_HINT_PAGES.has(String(doc.documentURI ?? "").replace(/[?#].*$/, "")) ? doc : undefined;
+    }
+
+    // A row's link is its pick. The row's delete and close buttons are never taken, so no pick removes anything. A group header folds, which changes nothing stored.
+    const row_main = (row) => shadow_of(row)?.querySelector(SIDEBAR_ROW_MAIN) ?? null;
+
+    // The rows of the panel that show at their place in the panel. Rows outside its view are rendered too, and a header folds.
+    function sidebar_targets(win, doc) {
+      const view = doc.defaultView;
+      const area = { left: 0, top: 0, width: view.innerWidth, height: view.innerHeight };
+      const rows = deep_all(doc, SIDEBAR_ROWS).filter((element) => within(box_of(element), area) && (element.localName !== "sidebar-tab-row" || row_main(element) !== null));
+      return visible_targets(win, rows).map((target) => ({ ...target, silent: true }));
+    }
+
+    // The vertical tab strip, with the focus in it: gB there labels the window's own controls, its tabs among them.
+    const in_vertical_strip = (win, element) => win.gBrowser?.tabContainer?.verticalMode === true && element.closest?.("#tabbrowser-tabs") != null;
+
     const window_type = (win) => win.document?.documentElement?.getAttribute("windowtype") || (win.document?.documentURI === FILE_HANDLER_URL ? FILE_HANDLER : "");
     // Whether `node` sits under `root`, through the shadow roots between them: a doorhanger's focused button is inside its moz-button.
     function holds(root, node) {
@@ -518,6 +545,8 @@
       const focused = core.focused_element(win);
       const doc = focused?.ownerDocument;
       if (!doc) return undefined;
+      if (doc !== win.document && doc === sidebar_panel_document(win)) return { doc, frame_win: doc.defaultView, sidebar: true };
+      if (doc === win.document && in_vertical_strip(win, focused)) return { strip: true };
       if (doc !== win.document && doc.defaultView?.browsingContext?.embedderElement?.classList?.contains("dialogFrame")) return labelled_dialog(doc) ? { doc, frame_win: doc.defaultView } : undefined;
       // A panel view that slid in, such as the blocked-download view, can leave no element focused. The keys then go to the window's own document, under the open panel.
       const nothing_focused = focused === win.document.documentElement || focused === win.document.body;
@@ -750,7 +779,7 @@
       if (held.length > 0 && token === ESCAPE) return { take: true, held: [] };
       const step = (keys) => {
         const going = bindings.filter((binding) => keys.length <= binding.length && keys.every((key, index) => binding[index] === key));
-        if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true };
+        if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true, keys };
         return going.length > 0 ? { take: true, held: keys } : undefined;
       };
       return step([...held, token]) ?? (held.length > 0 ? step([token]) : undefined) ?? { take: false, held: [] };
@@ -796,6 +825,17 @@
       return starting?.win === win;
     }
 
+    // The sidebar's start for a `hint.browser` binding it matched itself with `match_binding`. In the sidebar panels and the vertical strip the sidebar's listener alone owns the binding: `on_free_key` leaves those places alone, so no listener order splits a binding or takes the `g` of the sidebar's `gg`.
+    // Only the places `chrome_place` labels, so a panel or a strip the user left has no start, and only a binding the state lists.
+    function start_sidebar({ window: win, event, keys }) {
+      if (event?.isTrusted !== true || typeof keys !== "string" || !core.may_act(win)) return false;
+      if (!core.chrome_hint_keys(win).some((binding) => binding.join(" ") === keys)) return false;
+      const place = chrome_place(win);
+      if (!(place?.sidebar || place?.strip) || field_focused(win)) return false;
+      begin_start(win, { frame_win: place.frame_win });
+      return starting?.win === win;
+    }
+
     function on_start_key(event) {
       if (!event.isTrusted || event.isComposing || MODIFIER_KEYS.has(event.key)) return;
       if (!core.may_act(starting.win)) return end_start();
@@ -811,7 +851,8 @@
       const bindings = core.chrome_hint_keys(win);
       // The menu test reads every menu of the window, so it goes last: most keys are typed in a page, which `chrome_place` turns away cheaply.
       const place = (holder === undefined || holder === PREFIX_OWNER) && bindings.length > 0 ? chrome_place(win) : undefined;
-      const free = place && !field_focused(win) && !menu_open(win.document);
+      // The sidebar's listener owns the binding in its panels and the strip, see `start_sidebar`.
+      const free = place && !place.sidebar && !place.strip && !field_focused(win) && !menu_open(win.document);
       const step = free ? match_binding(bindings, record.held, event) : { take: false, held: [] };
       record.held = step.held;
       if (step.held.length > 0) core.hold_keys(win, PREFIX_OWNER);
@@ -882,7 +923,7 @@
       for (const target of found) {
         const kind = target.element ? kind_of(target.element) : "remote";
         // A target in a content process brings the text its frame script read, which is foreign input here too.
-        const text = session.picker_keys ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
+        const text = session.picker_keys && !target.silent ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
         session.targets.set(next_target_id++, { ...target, kind, text });
       }
       const window_layer = make_layer(doc, theme, true, page ? PAGE_HOST_CLASS : HOST_CLASS);
@@ -1014,6 +1055,8 @@
         const { found, places } = panel_place(place.opened);
         return open_session(tag, win, found, colors, { ...places, early_keys: asked.early_keys, keyed: true });
       }
+      if (place.sidebar) return open_session(tag, win, sidebar_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
+      if (place.strip) return open_session(tag, win, window_targets(win), colors, { early_keys: asked.early_keys, keyed: true });
       return open_session(tag, win, control_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
     }
 
@@ -1638,6 +1681,7 @@
     function run_target(win, { element, kind }) {
       const tabs = tabs_of(win);
       if (kind === "tab" && tabs) tabs.selectedTab = element;
+      else if (kind === "row") row_main(element)?.click();
       else if (kind === "field") element.focus();
       else if (kind === "menu") element.open = true;
       else if (kind === "download") choose_download(win, element);
@@ -1833,7 +1877,7 @@
     core.register_kind("chrome_hints.pick", pick);
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
-    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page });
+    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, match_binding });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
     core.set_hello_flag("hint_links", true);

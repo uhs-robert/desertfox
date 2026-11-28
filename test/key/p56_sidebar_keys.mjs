@@ -1,4 +1,4 @@
-// The browser module's sidebar keys with real keys: j, k, Enter, d, / and Escape in the history and open tabs panels and in the vertical tab strip.
+// The browser module's sidebar keys with real keys: j, k, Enter, d, / and Escape in the history and open tabs panels and in the vertical tab strip, and gB over the history rows.
 // The sidebar table is the one the extension builds from the default keymap's sidebar mode.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -37,6 +37,28 @@ export async function run_cases(context) {
   };
   const hide_panel = () => chrome(`(async () => { const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); w.gBrowser.selectedBrowser.focus(); })()`);
   const clear_search = () => chrome(`(async () => { ${HELPERS} const input = deep(w.SidebarController.browser.contentDocument); if (input?.localName === "input") { input.value = ""; input.dispatchEvent(new w.Event("input", { bubbles: true, composed: true })); } })()`);
+  // The chrome hint labels that sit over a history row: the label text and the row's address.
+  const row_labels = () =>
+    chrome(`(async () => { ${HELPERS}
+      const frame = w.SidebarController.browser.getBoundingClientRect();
+      const rows = [];
+      const walk = (root) => { for (const el of root.querySelectorAll("*")) { if (el.localName === "sidebar-tab-row") rows.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
+      walk(w.SidebarController.browser.contentDocument);
+      const out = [];
+      for (const host of w.document.querySelectorAll(".desertfox-chrome-hints")) {
+        for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) {
+          const box = node.getBoundingClientRect();
+          let best = null, distance = Infinity;
+          for (const row of rows) {
+            const r = row.getBoundingClientRect();
+            const off = Math.abs(r.left + frame.left - box.left) + Math.abs(r.top + frame.top - box.top);
+            if (off < distance) [best, distance] = [row, off];
+          }
+          if (distance <= 4) out.push({ text: node.textContent, url: best.url ?? null });
+        }
+      }
+      return out;
+    })()`);
   const selected_page = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`);
   const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
   const debug = async () => JSON.stringify({ focus: await focus(), status: await module_status() });
@@ -111,6 +133,27 @@ export async function run_cases(context) {
     await chrome(`(async () => { ${W}.SidebarController.browser.focus(); })()`);
     await press_keys("-k", "Escape");
     await explain(poll_until("Escape to give the focus back to the page", async () => (await focus()).page));
+    await hide_panel();
+  });
+
+  await run_case("in the history list gB labels the rows and a row's label opens that page in the tab", async () => {
+    await sidebar_table_ready();
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+    await show_panel("viewHistorySidebar");
+    await into_list();
+    on_teardown(async () => {
+      if ((await row_labels()).length > 0) await press_keys("-k", "Escape");
+    });
+    const before = await selected_page();
+    await press_keys("g", "B");
+    await explain(poll_until("gB to label the history rows", async () => (await row_labels()).length > 0, { timeout_ms: 4000 }));
+    // A pick counts the label's letters only after the labels have shown a while.
+    await sleep(450);
+    const labels = await row_labels();
+    const pick = labels.find((label) => label.url !== null && label.url !== before);
+    expect(pick !== undefined, `no row label names a page other than ${before}: ${JSON.stringify(labels)}`);
+    await press_keys(...pick.text.split(""));
+    await explain(poll_until("the row's label to open its page in the tab", async () => (await selected_page()) === pick.url, { timeout_ms: 5000 }));
     await hide_panel();
   });
 
