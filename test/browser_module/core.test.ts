@@ -65,6 +65,29 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.deepEqual(plain(vm.runInNewContext(/const TAB_RANGE_KEY_KINDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.TAB_RANGE_KEY_KINDS);
   assert.deepEqual(table_in(source, "EXTENSION_TO_MODULE_KINDS"), protocol.EXTENSION_TO_MODULE_KINDS);
   assert.deepEqual(table_in(source, "MODULE_TO_EXTENSION_KINDS"), protocol.MODULE_TO_EXTENSION_KINDS);
+  assert.deepEqual(table_in(source, "HELLO_FEATURE_BITS"), protocol.HELLO_FEATURE_BITS);
+  assert.deepEqual(table_in(source, "HELLO_FEATURES"), protocol.HELLO_FEATURES);
+});
+
+test("each feature the core says reads back through validate_module_hello as that feature alone, from b and from the frozen f", () => {
+  const firefox = create_firefox();
+  firefox.make_window().load();
+  firefox.start_extension();
+  const core = firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
+  const features = Object.keys(protocol.HELLO_FEATURE_BITS) as protocol.HelloFeature[];
+  for (const name of features) core.set_hello_flag(name, false);
+  const read_back = (hello: unknown) => {
+    const checked = protocol.validate_module_hello(hello);
+    assert.ok(checked.ok);
+    return features.filter((name) => protocol.has_hello_feature(checked.value, name));
+  };
+  for (const name of features) {
+    assert.equal(core.set_hello_flag(name, true), true, name);
+    const { f, b, ...rest } = plain(firefox.hello()) as Record<string, unknown>;
+    assert.deepEqual(read_back({ ...rest, b }), [name], `${name} from b only`);
+    assert.deepEqual(read_back({ ...rest, f }), Object.hasOwn(protocol.HELLO_FEATURES, name) ? [name] : [], `${name} from f only`);
+    core.set_hello_flag(name, false);
+  }
 });
 
 test("the feature files define every command of the protocol with the protocol's arg shapes", () => {
@@ -293,11 +316,11 @@ test("with the pref off the module loads no frame script and says no hello, and 
   assert.equal(firefox.hello(), undefined);
   firefox.set_pref(true);
   assert.equal(firefox.frame_scripts.length, 2);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c" });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
   firefox.set_pref(false);
   assert.equal(firefox.hello(), undefined, "the pref turned off takes the hello back");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c" }, "the pref turned on again says the hello again");
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" }, "the pref turned on again says the hello again");
   assert.equal(firefox.frame_scripts.length, 2);
 });
 
@@ -682,7 +705,7 @@ test("a DesertFox reload while the pref is off gets no hello, and the pref turne
   firefox.start_extension();
   assert.equal(firefox.hello(), undefined, "the module said its hello with the pref off");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c" });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
 });
 
 test("a handler's error text loses control and bidi characters", async () => {

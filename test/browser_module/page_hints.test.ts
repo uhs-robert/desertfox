@@ -1386,8 +1386,8 @@ test("each action of hx goes only with its own filters: any other pair, or no fi
 test("the new actions are in the protocol's list and the hello code hx is a known feature", () => {
   for (const action of ["hover", "double_click", "download"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
   assert.equal(protocol.HELLO_FEATURES.hint_states, "hx");
-  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hx" } as never, "hx"));
-  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hb" } as never, "hx"), false);
+  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hx" } as never, "hint_states"));
+  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hb" } as never, "hint_states"), false);
 });
 
 test("a download saves nothing when the link's address changed between the mark and the Enter, even to another web address", async () => {
@@ -1521,8 +1521,8 @@ test("the text copy actions are in the protocol's list and the hello code ht is 
   for (const action of ["copy_text", "copy_html", "copy_selector"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
   assert.ok(protocol.PAGE_HINT_ACTIONS.includes("copy_image"));
   assert.equal(protocol.HELLO_FEATURES.hint_texts, "ht");
-  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk ht" } as never, "ht"));
-  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hx" } as never, "ht"), false);
+  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk ht" } as never, "hint_texts"));
+  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hx" } as never, "hint_texts"), false);
 });
 
 test("a text or markup copy of a box with a password field in a template is refused, as the markup carries the template, and the copied text is trimmed", async () => {
