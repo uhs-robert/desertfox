@@ -104,9 +104,10 @@ export async function run_cases(context) {
     await press_keys("j");
     await explain(poll_until("the range to hold two tabs", async () => (await chrome(`(async () => ${W}.gBrowser.selectedTabs.length)()`)) === 2));
     await press_keys("c", "w");
-    await explain(poll_until("the range to reopen in the container", async () => {
+    // A reopened background tab sits on about:blank until its load starts, so the wait covers the addresses too.
+    await explain(poll_until("the range to reopen in the container with its addresses", async () => {
       const now = await strip();
-      return now.count === before.count && now.in_container[0] && now.in_container[1];
+      return now.count === before.count && now.in_container[0] && now.in_container[1] && JSON.stringify(now.urls) === JSON.stringify(before.urls);
     }, { timeout_ms: 8000 }));
     const after = await strip();
     expect(!after.in_container[2], `the tab outside the range moved: ${JSON.stringify(after)}`);
