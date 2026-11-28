@@ -382,7 +382,7 @@ test("with no tree or a bad one, the single-key rows decide", () => {
 });
 
 const HOLD_TREE: ScopeTree = {
-  children: { E: { children: { x: "forward", y: "forward", j: { native: "tab.next", args: {} }, i: { native: "mode.insert", args: {} } } }, y: { children: { y: "forward" } }, o: "forward", j: { native: "tab.next", args: {} } },
+  children: { e: { children: { x: "forward", y: "forward", j: { native: "tab.next", args: {} }, i: { native: "mode.insert", args: {} } } }, y: { children: { y: "forward" } }, o: "forward", j: { native: "tab.next", args: {} } },
   register_keys: true,
 };
 // `module_pending` is asked with the window's own global, as the status bar does.
@@ -394,13 +394,13 @@ const hold_world = (tree: ScopeTree = HOLD_TREE) => {
 
 test("Space in a group holds it: each leaf runs with its full path, a second Space ends the hold and is consumed", () => {
   const { press, type, runs, pending, window } = hold_world();
-  type("E");
+  type("e");
   assert.equal(press(" ").prevented, true);
-  assert.deepEqual(plain(pending()), { keys: ["E"], held: true });
+  assert.deepEqual(plain(pending()), { keys: ["e"], held: true });
   assert.equal(press("x").prevented, true);
   assert.equal(press("y").prevented, true);
-  assert.deepEqual(runs(), [{ keys: "E x", count: 0 }, { keys: "E y", count: 0 }]);
-  assert.deepEqual(plain(pending()), { keys: ["E"], held: true });
+  assert.deepEqual(runs(), [{ keys: "e x", count: 0 }, { keys: "e y", count: 0 }]);
+  assert.deepEqual(plain(pending()), { keys: ["e"], held: true });
   assert.equal(press(" ").prevented, true);
   assert.equal(pending(), undefined);
   // The hold is over: x is no longer bound at the root, so it goes to the page.
@@ -410,23 +410,23 @@ test("Space in a group holds it: each leaf runs with its full path, a second Spa
 test("a key that breaks a prefix, or leaves a hold, runs as a first key with its own path", () => {
   const { press, type, runs } = hold_world();
   type("y", "o");
-  type("E", " ", "o");
+  type("e", " ", "o");
   assert.equal(press("x").prevented, false);
   assert.deepEqual(runs(), [{ keys: "o", count: 0 }, { keys: "o", count: 0 }]);
 });
 
 test("a leaf that sets a mode inside a hold ends the hold", () => {
   const { type, pending } = hold_world();
-  type("E", " ", "i");
+  type("e", " ", "i");
   assert.equal(pending(), undefined);
 });
 
 test("a hold ignores the auto-repeat of its opening Space, takes a native leaf and ends on a tab switch", () => {
   const { press, type, runs, window, on_tab, second, pending } = hold_world();
-  type("E");
+  type("e");
   press(" ");
   assert.equal(press(" ", { repeat: true }).prevented, true);
-  assert.deepEqual(plain(pending()), { keys: ["E"], held: true });
+  assert.deepEqual(plain(pending()), { keys: ["e"], held: true });
   press("j");
   assert.deepEqual(window.tab_moves, [1]);
   on_tab(second);
@@ -437,7 +437,7 @@ test("a hold ignores the auto-repeat of its opening Space, takes a native leaf a
 
 test("Escape in a hold ends it and reaches the page, as on a web page", () => {
   const { press, type, pending, window } = hold_world();
-  type("E");
+  type("e");
   press(" ");
   assert.equal(press("Escape").prevented, false);
   assert.equal(pending(), undefined);
@@ -1332,7 +1332,7 @@ type Walk = { feed(event: FakeEvent): { kind: string; keys?: string; held?: bool
 const walk_of = (core: Core, win: unknown, options: { group?: string } = {}) => (core as unknown as { key_walk(win: unknown, options: object): Walk | undefined }).key_walk(win, options);
 
 test("a one-shot walk runs one sequence of the tree with its count, starts inside a group, and refuses a group the tree lacks", () => {
-  const tree: ScopeTree = { children: { g: { children: { t: "forward" } }, E: { children: { H: "forward" } }, ":": "forward" }, line_keys: [":"] };
+  const tree: ScopeTree = { children: { g: { children: { t: "forward" } }, e: { children: { H: "forward" } }, ":": "forward" }, line_keys: [":"] };
   const { core, window: fake, runs } = started({ written: state({ tree }) });
   const window = { win: vm.runInContext("globalThis", fake.win.context!) };
   const walk = walk_of(core, window.win)!;
@@ -1342,8 +1342,8 @@ test("a one-shot walk runs one sequence of the tree with its count, starts insid
   assert.deepEqual(runs(), [{ keys: "g t", count: 3 }]);
   walk.end();
   assert.equal(core.module_pending(window.win), undefined);
-  const grouped = walk_of(core, window.win, { group: "E" })!;
-  assert.deepEqual(plain(grouped.feed(key_event("x"))), { kind: "none", keys: "E x" });
+  const grouped = walk_of(core, window.win, { group: "e" })!;
+  assert.deepEqual(plain(grouped.feed(key_event("x"))), { kind: "none", keys: "e x" });
   assert.equal(walk_of(core, window.win, { group: "Q" }), undefined);
 });
 
@@ -1576,20 +1576,20 @@ test("the answer to a forwarded leaf gives no focus back to a field in a page no
 });
 
 test("in a Space hold the late answer to a focus_keys leaf asks for no focus return, though a later leaf's answer does", () => {
-  const tree: ScopeTree = { children: { E: { children: { x: "forward", y: "forward" } } } };
-  const world = armed_world({ tree, focus_keys: ["E x"] });
+  const tree: ScopeTree = { children: { e: { children: { x: "forward", y: "forward" } } } };
+  const world = armed_world({ tree, focus_keys: ["e x"] });
   with_focus(world);
   world.chord();
-  for (const key of ["E", " ", "x", "y"]) world.in_field(key, key === "E" ? { shiftKey: true } : {});
-  assert.deepEqual(world.runs(), [{ keys: "E x", count: 0 }, { keys: "E y", count: 0 }]);
+  for (const key of ["e", " ", "x", "y"]) world.in_field(key, {});
+  assert.deepEqual(world.runs(), [{ keys: "e x", count: 0 }, { keys: "e y", count: 0 }]);
   const sent = ((world.firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string }[]).filter((message) => message.kind === "run");
   const answer = (index: number) => world.firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: sent[index]!.id, ok: true }]);
   // The hold's idle timer would cancel the walk, so the test counts the focus returns the answers set up rather than running the timers.
   const timers = world.window.timer_count();
   answer(0);
-  assert.equal(world.window.timer_count(), timers, "the answer to E x, a focus key, set up a focus return");
+  assert.equal(world.window.timer_count(), timers, "the answer to e x, a focus key, set up a focus return");
   answer(1);
-  assert.equal(world.window.timer_count(), timers + 1, "the answer to E y sets up a focus return");
+  assert.equal(world.window.timer_count(), timers + 1, "the answer to e y sets up a focus return");
 });
 
 test("a line key's hold ends when the tab loads another document, so the new page's field keys are its own", () => {
