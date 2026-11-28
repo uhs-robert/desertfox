@@ -448,7 +448,7 @@ test("the E group is named Pane and binds the split commands that gp and gP also
   assert.equal(normal.EK, undefined);
 });
 
-test("the sidebar mode binds the ten keys of the browser module, and ,e focuses the sidebar through the pane command", () => {
+test("the sidebar mode binds the keys of the browser module, and ,e focuses the sidebar through the pane command", () => {
   const sidebar = DEFAULT_KEYMAP.sidebar! as Record<string, { id: string }>;
   assert.deepEqual(Object.entries(sidebar).map(([key, binding]) => `${key} ${binding.id}`), [
     "j sidebar.down",
@@ -461,6 +461,7 @@ test("the sidebar mode binds the ten keys of the browser module, and ,e focuses 
     "d sidebar.close_item",
     "/ sidebar.filter",
     "<Escape> sidebar.leave",
+    "v sidebar.visual",
   ]);
   const normal = DEFAULT_KEYMAP.normal! as Record<string, { id: string; args?: Record<string, unknown> }>;
   assert.deepEqual(normal[",e"], { id: "pane.focus", args: { region: "sidebar" }, label: "Focus the sidebar" });
@@ -485,6 +486,7 @@ test("the default keymap gives the browser module one sidebar row per sidebar ke
     "k sidebar.up",
     "l sidebar.expand",
     "/ sidebar.filter",
+    "v sidebar.visual",
   ].sort());
 });
 

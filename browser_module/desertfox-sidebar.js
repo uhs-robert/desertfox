@@ -2,6 +2,7 @@
 // The keys come from the sidebar table in the extension's state (the core's sidebar_row). They act only with the focus in one of those places, never in an add-on's sidebar and never in a text field, except the key that leaves.
 // In a panel the moves type arrow keys, so Firefox keeps its own selection and scrolling. In the strip they move the strip's own keyboard focus.
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`.
+// `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
 
 (function desertfox_browser_module_sidebar(scope) {
@@ -33,6 +34,8 @@
     // An older core lacks the calls of the one-shot prefix: the sidebar keys stay, and the prefix stays off.
     const once_missing = ["register_kind", "set_hello_flag", "on_hello", "hold_keys", "release_keys", "scope_tree", "normal_once_keys", "focus_keys", "send", "run_command", "ime_in_field"].find((name) => typeof core[name] !== "function");
     if (once_missing) core.log_once(`the core has no ${once_missing}, so <A-o> stays off in the sidebar`);
+    const range_missing = ["tab_range_row", "tab_range_end", "send"].find((name) => typeof core[name] !== "function");
+    if (range_missing) core.log_once(`the core has no ${range_missing}, so v starts no tab range in the strip`);
 
     const BROWSER = "navigator:browser";
     // The panel pages the keys act in, by the panel each belongs to. The revamped and the older pages both count. An add-on's sidebar loads webext-panels.xhtml, which is not here.
@@ -44,6 +47,7 @@
       ["chrome://browser/content/sidebar/sidebar-opentabs.html", "opentabs"],
     ]);
     const LEAVE = "sidebar.leave";
+    const VISUAL = "sidebar.visual";
     const ESCAPE = "<Escape>";
     const { is_field, deep_active } = core;
     const has_function = (object, name) => typeof object?.[name] === "function";
@@ -81,14 +85,15 @@
 
     // ---- What a key does. Pure: the place, the key, the key held from before and the table give the choice.
 
-    // Which commands work where. d closes only an open tab, never a bookmark or a history entry. The strip has no search box, so / opens the all tabs panel.
+    // Which commands work where. d closes only an open tab, never a bookmark or a history entry. The strip has no search box, so / opens the all tabs panel. A tab range lives in the strip only.
     const runs_in = (id, place) => {
       if (!Object.hasOwn(ACTIONS, id)) return false;
       if (id === "sidebar.close_item") return place.kind === "strip" || place.panel === "opentabs";
+      if (id === VISUAL) return place.kind === "strip";
       return true;
     };
 
-    // { take, id?, pending? }: take the key, run `id` if set, and hold `pending` as the first key of a two-key row.
+    // { take, id?, keys?, pending? }: take the key, run `id` if set, bound to `keys`, and hold `pending` as the first key of a two-key row.
     // A held key and Escape end the sequence. A held key and any other key try the pair, then the second key alone.
     function decide(place, token, pending, row_of) {
       if (pending !== undefined && token === ESCAPE) return { take: true };
@@ -97,7 +102,7 @@
       if (!row) return { take: false };
       if (row.prefix) return place.field ? { take: false } : { take: true, pending: token };
       if (place.field && row.id !== LEAVE) return { take: false };
-      return runs_in(row.id, place) ? { take: true, id: row.id } : { take: false };
+      return runs_in(row.id, place) ? { take: true, id: row.id, keys: pair?.id ? [pending, token] : [token] } : { take: false };
     }
 
     // ---- The actions. Each returns false when it cannot act here, and the key then goes on to Firefox.
@@ -222,6 +227,7 @@
       "sidebar.close_item": { panel: panel_close, strip: strip_close },
       "sidebar.filter": { panel: panel_filter, strip: strip_filter },
       [LEAVE]: { panel: leave, strip: leave },
+      [VISUAL]: { panel: () => false, strip: (win, place, keys) => start_range(win, keys) },
     };
 
     // ---- The way back: the page region that last had the focus in each window, the page, the split partner or a docked DevTools.
@@ -449,6 +455,69 @@
       element.focus();
     }
 
+    // ---- The tab range in the strip. Firefox keeps the active tab in every multiselection, so `v` first makes the focused tab the active one, and the range's anchor is that tab.
+    // The extension runs every key of the range with its own range commands. The module takes only the keys of the state's range table, and only with the focus in the strip, so it holds no key of the window.
+
+    // Per window while a range runs: { pending }, the first key of a two-key row.
+    const ranges = new Map();
+
+    const RANGE_START = "tab_range.start";
+    const RANGE_KEY = "tab_range.key";
+
+    // `on_reply` sees the extension's answer: a refused start leaves no range, and an action that ran ends it.
+    function send_range_key(win, range, request, keys, kind) {
+      const sent = core.send(request, { keys: keys.join(" ") }, (reply) => {
+        if (range === undefined || ranges.get(win) !== range) return;
+        if (reply.ok ? kind === "act" : request === RANGE_START) ranges.delete(win);
+      });
+      if (sent.ok) return;
+      core.log_once(`a tab range key was not sent to DesertFox: ${sent.problem}`);
+      if (range !== undefined && ranges.get(win) === range) ranges.delete(win);
+    }
+
+    function start_range(win, keys) {
+      const where = strip_items(win);
+      if (range_missing || !where || !is_tab(where.current) || !core.tab_range_end(win)) return false;
+      // Firefox moves the focus to the new tab only from the old one. From the strip's container it blurs it, and the focus would leave the strip.
+      if (has_function(where.current, "focus")) where.current.focus();
+      win.gBrowser.selectedTab = where.current;
+      const range = { pending: undefined };
+      ranges.set(win, range);
+      send_range_key(win, range, RANGE_START, keys, "move");
+      return true;
+    }
+
+    // `tell` sends the extension the range table's end, for an end the extension did not see: a key off the table, a focus move.
+    function end_range(win, tell) {
+      if (!ranges.delete(win)) return;
+      const keys = tell && !range_missing ? core.tab_range_end(win) : undefined;
+      if (keys) send_range_key(win, undefined, RANGE_KEY, keys, "end");
+    }
+
+    // True when the range took the key. A key off the table ends the range and goes on as a sidebar key.
+    function range_key(win, range, place, token) {
+      if (place.kind !== "strip") {
+        end_range(win, true);
+        return false;
+      }
+      const pending = range.pending;
+      range.pending = undefined;
+      const pair = pending === undefined ? undefined : core.tab_range_row(win, [pending, token]);
+      const keys = pair?.kind ? [pending, token] : [token];
+      const row = pair?.kind ? pair : core.tab_range_row(win, keys);
+      if (row?.prefix) {
+        range.pending = token;
+        return true;
+      }
+      if (!row?.kind) {
+        end_range(win, true);
+        return false;
+      }
+      if (row.kind === "end") ranges.delete(win);
+      send_range_key(win, row.kind === "end" ? undefined : range, RANGE_KEY, keys, row.kind);
+      return true;
+    }
+
     // ---- Windows.
 
     const attached = new Map();
@@ -469,11 +538,17 @@
       const token = core.token_of(event);
       if (!token) return;
       if (chord_key(win, token, event)) return;
+      const range = ranges.get(win);
+      if (range && range_key(win, range, place, token)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const choice = decide(place, token, record.pending, (keys) => core.sidebar_row(win, keys));
       record.pending = choice.pending;
       if (!choice.take) return;
       // The action runs first, so one that refuses or throws leaves the key to Firefox.
-      if (choice.id && ACTIONS[choice.id][place.kind](win, place) === false) return;
+      if (choice.id && ACTIONS[choice.id][place.kind](win, place, choice.keys) === false) return;
       event.preventDefault();
       event.stopPropagation();
     }
@@ -497,6 +572,7 @@
         const once = onces.get(win);
         const here = once && place_key(win, core.focused_element(win));
         if (once && (here === null || here !== place_key(win, once.element))) end_once(win);
+        if (ranges.has(win) && place_key(win, core.focused_element(win)) !== "strip") end_range(win, true);
         const region = page_region_of(win, event.originalTarget ?? event.target);
         if (region) last_page_focus.set(win, new WeakRef(region));
       });
@@ -506,23 +582,29 @@
         end_once(win);
       };
       const unload = () => detach(win);
+      // A tab switch the range did not make leaves Firefox's own selection, and the range's moves would do nothing.
+      const tab_select = () => ranges.delete(win);
+      const strip = win.gBrowser?.tabContainer;
       const root = win.windowRoot;
       root.addEventListener("keydown", keydown, true);
       root.addEventListener("keyup", keyup, true);
       win.addEventListener("focus", focus, true);
       win.addEventListener("blur", blur);
       win.addEventListener("unload", unload, { once: true });
+      if (has_function(strip, "addEventListener")) strip.addEventListener("TabSelect", tab_select);
       attached.set(win, () => {
         root.removeEventListener("keydown", keydown, true);
         root.removeEventListener("keyup", keyup, true);
         win.removeEventListener("focus", focus, true);
         win.removeEventListener("blur", blur);
         win.removeEventListener("unload", unload);
+        if (has_function(strip, "removeEventListener")) strip.removeEventListener("TabSelect", tab_select);
       });
     }
 
     function detach(win) {
       end_once(win);
+      ranges.delete(win);
       attached.get(win)?.();
       attached.delete(win);
     }
@@ -579,6 +661,8 @@
         // A new DesertFox knows nothing of a sequence typed for the one before.
         core.on_hello(() => [...onces.keys()].forEach(end_once));
       }
+      // A new DesertFox knows no range of the one before.
+      if (!range_missing && typeof core.on_hello === "function") core.on_hello(() => ranges.clear());
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(BROWSER)) attach_when_loaded(win);
     } catch (error) {

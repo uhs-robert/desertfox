@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { create_browser_module } from "../../src/background/browser_module.ts";
-import { create_module_run, with_address_bar } from "../../src/background/browser_module_run.ts";
+import { create_module_run, create_tab_range_run, with_address_bar } from "../../src/background/browser_module_run.ts";
 import { create_router } from "../../src/background/router.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
@@ -308,4 +308,50 @@ test("a prompt step handed to the address bar ends the binding, so its later ste
   assert.deepEqual(answer, { ok: true, cancelled: true });
   assert.equal(bar_texts.length, 1);
   assert.deepEqual(ran, [], "tab.close ran while the bar was still open");
+});
+
+// ---- The tab range in the vertical strip.
+
+function range_setup(answer: RunResponse = { ok: true }) {
+  const runs: RouteRequest[] = [];
+  const handlers = create_tab_range_run({ read_keymap: async () => DEFAULT, run: async (request) => (runs.push(request), answer) });
+  const start = (keys: string) => handlers["tab_range.start"]({ keys });
+  const key = (keys: string) => handlers["tab_range.key"]({ keys });
+  return { start, key, runs };
+}
+
+test("the strip's range keys run the range commands of the default keymap, and an action and Escape end the range there", async () => {
+  const { start, key, runs } = range_setup();
+  await start("v");
+  for (const keys of ["j", "g g", "y o", "d", "<Escape>"]) await key(keys);
+  // The compiled keymap fills every arg, so only the ones that tell the steps apart are compared.
+  const steps = runs.map((request) => request.invocations.map(({ id, args }) => [id, args?.["action"], args?.["format"]].filter((part) => part !== undefined).join(" ")));
+  assert.deepEqual(steps, [["tab.visual start"], ["tab.visual down"], ["tab.visual first"], ["tab.act copy org", "tab.visual end"], ["tab.act close", "tab.visual end"], ["tab.visual end"]]);
+  assert.ok(runs.every((request) => request.mode === "normal" && request.may_prompt === false));
+});
+
+test("a range key off the table refuses, and a key of another sidebar command or of normal mode never runs", async () => {
+  const { start, key, runs } = range_setup();
+  await assert.rejects(start("j"), /is not a key of the tab range/);
+  for (const keys of ["g t", "?", "x x", "v"]) await assert.rejects(key(keys), /is not a key of the tab range/, keys);
+  assert.deepEqual(runs, []);
+});
+
+test("the range keys run one at a time in the order they came, however long the keymap read takes", async () => {
+  const order: string[] = [];
+  let reads = 0;
+  const handlers = create_tab_range_run({
+    // The first read is the slowest, so without the queue the move would run before the start.
+    read_keymap: () => new Promise((resolve) => setTimeout(() => resolve(DEFAULT), reads++ === 0 ? 20 : 0)),
+    run: async (request) => (order.push(String(request.invocations[0]!.args?.["action"])), { ok: true }),
+  });
+  await Promise.all([handlers["tab_range.start"]({ keys: "v" }), handlers["tab_range.key"]({ keys: "j" }), handlers["tab_range.key"]({ keys: "k" })]);
+  assert.deepEqual(order, ["start", "down", "up"]);
+});
+
+test("a refused range key throws, so the module keeps the range, and the next key still runs", async () => {
+  const { key, runs } = range_setup({ ok: false, refusal: { id: "tab.act", message: "Refused to close 12 tabs" } } as RunResponse);
+  await assert.rejects(key("d"), /Refused to close 12 tabs/);
+  await assert.rejects(key("j"));
+  assert.equal(runs.length, 2);
 });

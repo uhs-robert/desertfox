@@ -22,6 +22,7 @@ import {
   MAX_HELLO_BYTES,
   MAX_INSERT_KEY_ROWS,
   insert_keys_of,
+  tab_range_keys_of,
   validate_scope_tree,
   MAX_KEY_ROWS,
   MAX_MESSAGE_LIST_BYTES,
@@ -146,7 +147,7 @@ const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args
 const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", args: { axis: "x" }, ...patch });
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
-  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "page_hints.want"]);
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "page_hints.want", "tab_range.start", "tab_range.key"]);
   assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "page_links.read"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
@@ -663,4 +664,26 @@ test("page_links.read names a tab and a scope only, and a full-size reply fits t
   const value = JSON.stringify(Array.from({ length: MAX_PAGE_LINKS }, (_, index) => [`https://a.com/${index}`, "x".repeat(90)]));
   assert.ok(new TextEncoder().encode(value).length <= MAX_PAGE_LINKS_BYTES);
   assert.equal(reply_fits({ v: V, reply_to: "l1", ok: true, value }, row), true);
+});
+
+// ---- The tab range in the vertical strip.
+
+test("the strip's range kinds carry key text only, and a run keeps its old shape", () => {
+  for (const kind of ["tab_range.start", "tab_range.key"]) {
+    assert.deepEqual(validate_message({ v: V, id: "r1", kind, args: { keys: "g a", later: 1 } }, MODULE_TO_EXTENSION_KINDS), { ok: true, value: { v: V, id: "r1", kind, args: { keys: "g a" } } });
+    assert.equal(validate_message({ v: V, id: "r1", kind, args: { keys: 3 } }, MODULE_TO_EXTENSION_KINDS).ok, false, kind);
+  }
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS["run"]!.args), ["keys", "count"]);
+});
+
+test("the range table takes key rows of a known kind, and a bad row, a kind it does not know or a row that begins another refuses it whole", () => {
+  const rows = [{ keys: ["j"], kind: "move" }, { keys: ["g", "a"], kind: "act" }, { keys: ["<Escape>"], kind: "end" }];
+  assert.deepEqual(tab_range_keys_of(rows), rows);
+  for (const bad of ["j", [{ keys: ["j"], kind: "jump" }], [{ keys: ["j"] }], [{ keys: [], kind: "move" }], [{ keys: ["g", "g", "g"], kind: "move" }], [{ keys: ["two words"], kind: "move" }], [{ keys: ["g"], kind: "move" }, { keys: ["g", "g"], kind: "move" }], Array.from({ length: MAX_KEY_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], kind: "move" }))]) {
+    assert.equal(tab_range_keys_of(bad), undefined, JSON.stringify(bad).slice(0, 60));
+  }
+  const kept = validate_module_state(state({ tab_range_keys: rows }));
+  assert.deepEqual(kept.ok && kept.value.tab_range_keys, rows);
+  const without = validate_module_state(state({ tab_range_keys: [{ keys: ["j"], kind: "jump" }] }));
+  assert.ok(without.ok && without.value.tab_range_keys === undefined, "a bad table is left out and the state stays");
 });

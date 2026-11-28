@@ -2,13 +2,14 @@
 // A run request is foreign input from chrome code. Its keys are matched again against the stored keymap, and only a leaf of the locked-page set runs, in the active tab.
 
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
-import { counted_steps, line_text_of, resolve_run } from "../shared/browser_module_scope.ts";
+import { counted_steps, line_text_of, range_run_of, resolve_run } from "../shared/browser_module_scope.ts";
+import type { RangeTree } from "../shared/browser_module_scope.ts";
 import type { Outcome, Refusal, RunResponse } from "../shared/messages/index.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import type { RouteRequest } from "./router.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import { runs_page_code } from "./browser_module_rpc.ts";
-import { warn_and_go } from "../shared/swallow.ts";
+import { keep_chain, warn_and_go } from "../shared/swallow.ts";
 
 export type ModuleRunDeps = {
   read_keymap: () => Promise<CompiledKeymap | undefined>;
@@ -56,6 +57,25 @@ export function create_module_run(deps: ModuleRunDeps) {
     const response = await deps.run({ invocations: counted_steps(resolved.leaf.steps, resolved.count), mode: "normal", may_prompt: true });
     if (!response.ok) throw new Error(response.refusal.message);
   };
+}
+
+// The handlers of `tab_range.start` and `tab_range.key`, the keys of a tab range in the vertical strip. Each throws for a refusal, so the module's reply says the key did not run and the module keeps or drops its range by it.
+// The keys run one at a time in the order they came, so a move typed fast behind `v` never lands before the start.
+export function create_tab_range_run(deps: Pick<ModuleRunDeps, "read_keymap" | "run">) {
+  let queue: Promise<unknown> = Promise.resolve();
+  const run_in = (tree: RangeTree) => (args: ModuleArgs): Promise<void> => {
+    // The kind row checked that `keys` is text.
+    const keys = (args as { keys: string }).keys.split(" ");
+    const turn = queue.then(async () => {
+      const run = range_run_of(await deps.read_keymap(), tree, keys);
+      if (!run) throw new Error(`${keys.join("")} is not a key of the tab range`);
+      const response = await deps.run({ invocations: run.invocations, mode: "normal", may_prompt: false });
+      if (!response.ok) throw new Error(response.refusal.message);
+    });
+    queue = keep_chain(turn);
+    return turn;
+  };
+  return { "tab_range.start": run_in("sidebar"), "tab_range.key": run_in("tab_visual") };
 }
 
 // `open_cmdline` for the router: a tab with no content script opens the command line through the module instead, with the printed command typed in.

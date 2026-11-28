@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 558 (normal 284, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 10, hint 8, cmdline 19, caret 36, visual 44, visual_line 45, insert 5, ignore 1, browser 5)
+bound: 559 (normal 284, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 11, hint 8, cmdline 19, caret 36, visual 44, visual_line 45, insert 5, ignore 1, browser 5)
 
 ### normal
 
@@ -500,6 +500,7 @@ Every key of normal mode that this table does not bind also works here: it switc
 | `d` | `sidebar_close_item` | Close the tab |
 | `/` | `sidebar_filter` | Filter the list |
 | `<Escape>` | `sidebar_leave` | Leave the sidebar |
+| `v` | `sidebar_visual` | Select a range of tabs |
 
 ### hint
 
