@@ -69,6 +69,8 @@ const MAX_ROWS = 400;
 
 // The module's refusal of a start token the user cancelled (Escape, a click, another window) or let expire. The user ended it, so no toast says why.
 const STALE_START = "The hint key is stale";
+// The module's refusal of a read of picks it no longer holds.
+const NOTHING_PICKED = "Nothing was picked";
 
 const kind_of = (session: ChromeHintSession, verb: "draw" | "pick" | "clear"): string => `${session.surface === "devtools" ? "devtools_hints" : "chrome_hints"}.${verb}`;
 
@@ -199,7 +201,8 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     if (!result.ok) return deps.notify(session.window_id, result.error);
     if (!session.yank) return;
     const copied = await deps.yank(session.session);
-    if (!copied.ok) await deps.notify(session.window_id, copied.error);
+    // A rapid session reads after each pick, and a read that follows a quicker one finds the list already taken, which the clipboard already holds.
+    if (!copied.ok && !(session.rapid && copied.error === NOTHING_PICKED)) await deps.notify(session.window_id, copied.error);
   }
 
   // Counts every start, so a start that waits before `begin` can tell that a newer one came meanwhile.

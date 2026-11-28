@@ -10,7 +10,7 @@ type Sent = { kind: string; args: Record<string, number | string> };
 
 const page_action_of: ChromeHintDeps["page_action"] = async (keys) => (keys === "; Y" ? { ok: true, action: "yank", filter: "links", rapid: true } : keys === "; y I" ? { ok: true, action: "yank", filter: "images" } : keys === "; l" ? { ok: true, action: "follow", filter: "links" } : keys === "f" ? { ok: true, action: "follow" } : keys === "; y l" ? { ok: true, action: "yank" } : { ok: false, problem: "This hint does not run on this page" });
 
-function make({ collect = { ok: true } as { ok: true } | { ok: false; error: string }, pick = { ok: true } as { ok: true } | { ok: false; error: string }, colors = async () => "", page_action = page_action_of, key_line = false } = {}) {
+function make({ collect = { ok: true } as { ok: true } | { ok: false; error: string }, pick = { ok: true } as { ok: true } | { ok: false; error: string }, colors = async () => "", page_action = page_action_of, key_line = false, yank_result = { ok: true } as { ok: true } | { ok: false; error: string } } = {}) {
   const bucket = new Map<string, unknown>();
   const pushed: Sent[] = [];
   const called: Sent[] = [];
@@ -38,7 +38,7 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
     new_session: () => next++,
     page_action,
     key_line: async () => key_line,
-    yank: async (session) => (yanks.push(session), { ok: true }),
+    yank: async (session) => (yanks.push(session), yank_result),
   };
   const hints = create_chrome_hints(deps);
   const session = () => bucket.get(CHROME_HINTS_STORAGE_KEY) as { session: number; labels?: LabelRow[]; tokens: string[] } | undefined;
@@ -489,4 +489,16 @@ test("a rapid session keeps its session after a pick, draws every label again an
   assert.equal(last.args.typed, "");
   await hints.handlers["chrome_hints.key"]({ session: number, seq: 3, key: labels[0]![1][0]! });
   assert.ok(session()!.tokens.length === 1 || called.filter((call) => call.kind === "chrome_hints.pick").length === 2, "the next key did nothing");
+});
+
+test("a rapid session stays quiet when a quicker read took the list, and a single copy still tells the user", async () => {
+  for (const [keys, quiet] of [["; Y", true], ["; y I", false]] as const) {
+    const lost = make({ yank_result: { ok: false, error: "Nothing was picked" } });
+    await lost.hints.handlers["page_hints.want"]({ start: 94, keys, count: 0 });
+    const id = lost.session()!.session;
+    await lost.hints.handlers["chrome_hints.targets"](targets(id, [row(1, 0, 0)]));
+    await lost.hints.handlers["chrome_hints.key"]({ session: id, seq: 1, key: lost.session()!.labels![0]![1] });
+    await flush();
+    assert.deepEqual(lost.notes, quiet ? [] : ["Nothing was picked"], keys);
+  }
 });
