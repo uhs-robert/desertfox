@@ -26,7 +26,6 @@ import {
   DEVTOOLS_CMDLINE_KEY,
   has_hello_feature,
   validate_module_hello,
-  HELLO_FEATURES,
   HELLO_MIN_INTERVAL_MS,
   MESSAGE_MIN_GAP_MS,
   is_sidebar_command_id,
@@ -554,7 +553,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const hello = validate_module_hello(stored_hello);
     const flags = hello.ok ? hello.value : undefined;
     if (flags?.devtools_visual === true && !(await send_now("devtools.visual_keys", { keys: DEVTOOLS_VISUAL_KEYS })).ok) return false;
-    const keys = [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys: rows }) => (flags?.[flag] === true ? rows : [])), ...(has_hello_feature(flags, HELLO_FEATURES.devtools_cmdline) ? [DEVTOOLS_CMDLINE_KEY] : [])];
+    const keys = [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys: rows }) => (flags?.[flag] === true ? rows : [])), ...(has_hello_feature(flags, "devtools_cmdline") ? [DEVTOOLS_CMDLINE_KEY] : [])];
     return (await send_now("devtools.keys", { keys })).ok;
   };
   const bar_built = (stored_hello: unknown): boolean => {
@@ -563,7 +562,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   };
   const visual_built = (stored_hello: unknown): boolean => {
     const hello = validate_module_hello(stored_hello);
-    return hello.ok && hello.value.v === BROWSER_MODULE_PROTOCOL_VERSION && has_hello_feature(hello.value, HELLO_FEATURES.visual_mode);
+    return hello.ok && hello.value.v === BROWSER_MODULE_PROTOCOL_VERSION && has_hello_feature(hello.value, "visual_mode");
   };
   const root_list_built = (stored_hello: unknown): boolean => {
     const hello = validate_module_hello(stored_hello);
@@ -717,13 +716,13 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const had_mode_keys = hello_mode_keys;
     hello_mode_keys = checked_hello.ok && checked_hello.value.mode_keys === true;
     const had_hint_links = hello_hint_links;
-    hello_hint_links = checked_hello.ok && has_hello_feature(checked_hello.value, HELLO_FEATURES.hint_links);
+    hello_hint_links = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_links");
     const had_hint_filters = hello_hint_filters;
-    hello_hint_filters = checked_hello.ok && has_hello_feature(checked_hello.value, HELLO_FEATURES.hint_filters);
+    hello_hint_filters = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_filters");
     const had_hint_states = hello_hint_states;
     const had_hint_texts = hello_hint_texts;
-    hello_hint_states = checked_hello.ok && has_hello_feature(checked_hello.value, HELLO_FEATURES.hint_states);
-    hello_hint_texts = checked_hello.ok && has_hello_feature(checked_hello.value, HELLO_FEATURES.hint_texts);
+    hello_hint_states = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_states");
+    hello_hint_texts = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_texts");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
     if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || visual_changed) await sync_now();
   };
