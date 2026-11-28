@@ -34,6 +34,7 @@
   define(core);
 
   function define(core) {
+    const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const HTML = "http://www.w3.org/1999/xhtml";
     const HOST_CLASS = "desertfox-chrome-hints";
@@ -420,6 +421,9 @@
     const PAGE_CONTROLS = `${CONTROLS}, a[href], moz-box-button, moz-box-link`;
     const PAGE_FIELDS = "input, textarea, select";
     const LINKS = "a[href]";
+    // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
+    const PAGE_FILTERS = ["links", "images"];
+    const RAPID_ACTIONS = ["tab", "background", "yank"];
 
     // The address a link goes to, only when it is on the web. A new tab or a copy takes no other, so no about:, chrome: or javascript: address leaves the page.
     function web_address(element) {
@@ -427,13 +431,21 @@
       return typeof href === "string" && /^https?:\/\/\S+$/i.test(href) ? href : undefined;
     }
 
-    // `follow` labels the controls, the links and the text fields. The other actions label only links to the web.
-    function page_targets(win, doc, action) {
+    // An image's own web address, for the image filter of a hint session.
+    function image_address(element) {
+      const src = element.localName === "img" ? element.currentSrc || element.src : undefined;
+      return typeof src === "string" && /^https?:\/\/\S+$/i.test(src) ? src : undefined;
+    }
+    const target_address = (element, filter) => (filter === "images" ? image_address(element) : web_address(element));
+
+    // `follow` labels the controls, the links and the text fields, or with the `links` filter every link. The images filter labels the images. The other actions label only links to the web.
+    function page_targets(win, doc, action, filter) {
       const row = page_row(doc);
-      const elements =
-        action === "follow"
-          ? [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)]
-          : deep_all(doc, LINKS).filter((element) => web_address(element) !== undefined);
+      let elements;
+      if (filter === "images") elements = deep_all(doc, "img").filter((element) => image_address(element) !== undefined);
+      else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
+      else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
+      else elements = deep_all(doc, LINKS).filter((element) => web_address(element) !== undefined);
       return visible_targets(win, elements.filter((element) => !row?.never?.(element)));
     }
 
@@ -937,10 +949,17 @@
     }
 
     // A start the user's hint key asked for on a page of Firefox's own. As with collect_here, the token is spent whatever the answer, and it opens only on the page it was typed on, still shown in its tab.
-    function page_collect({ session: tag, start, action, colors }) {
+    // `filter` and `rapid` come from an extension that runs the `hb` feature. An older one sends neither, and its yank is copied here (see `run_link`).
+    function page_collect({ session: tag, start, action, colors, filter, rapid }) {
       const asked = starting;
       if (!asked || asked.token !== start || asked.collecting) return { ok: false, error: "The hint key is stale" };
-      if (asked.page?.kind) return content_page_collect(asked, tag, action, colors);
+      const options = { filter: PAGE_FILTERS.includes(filter) ? filter : undefined, rapid: rapid === 1 && RAPID_ACTIONS.includes(action) };
+      // A click on an image lands on the control around it, with no grant check on that control, so images never go with `follow`.
+      if (action === "follow" && options.filter === "images") {
+        end_start();
+        return { ok: false, error: "This hint does not run on this page" };
+      }
+      if (asked.page?.kind) return content_page_collect(asked, tag, action, colors, options);
       end_start();
       if (!asked.page) return { ok: false, error: "The hint key is stale" };
       const refused = asked_problem(asked);
@@ -948,11 +967,12 @@
       const { win } = asked;
       const { browser, inner, doc } = asked.page;
       if (tabs_of(win)?.selectedBrowser !== browser || browser.innerWindowID !== inner || page_document(browser) !== doc) return { ok: false, error: "The page changed" };
-      return open_session(tag, win, page_targets(win, doc, action), colors, { page: { doc, action }, early_keys: asked.early_keys, keyed: true });
+      core.keep_picked_links(tag, []);
+      return open_session(tag, win, page_targets(win, doc, action, options.filter), colors, { page: { doc, action, ...options }, early_keys: asked.early_keys, keyed: true });
     }
 
     // The same start on a page in a content process. The start keeps the window's keys while the page answers, so a key typed meanwhile reaches neither the page nor another feature. Its token is spent at once.
-    async function content_page_collect(asked, tag, action, colors) {
+    async function content_page_collect(asked, tag, action, colors, options) {
       asked.collecting = true;
       const { win } = asked;
       const { browser, inner, kind } = asked.page;
@@ -962,7 +982,7 @@
         end_start();
         return { ok: false, error: refused };
       }
-      const collected = await core.content_pages().collect(win, browser, action);
+      const collected = await core.content_pages().collect(win, browser, action, options);
       // A click, a tab switch or the token's time ended the start meanwhile.
       const still_asked = starting === asked;
       if (still_asked) end_start();
@@ -972,7 +992,8 @@
         return { ok: false, error: problem };
       }
       try {
-        return open_session(tag, win, collected.targets, colors, { page: { action, browser, inner, remote: collected.remote }, early_keys: asked.early_keys, keyed: true });
+        core.keep_picked_links(tag, []);
+        return open_session(tag, win, collected.targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, early_keys: asked.early_keys, keyed: true });
       } catch (error) {
         collected.remote.clear();
         throw error;
@@ -1408,20 +1429,25 @@
       const { element, drawn } = target;
       const { win, look, keyed, page } = session;
       const named_by_keys = !session.spelled_keys || spelled(session, id);
-      const remote = element ? undefined : take_remote(page);
+      // A rapid session stays open after a pick, with what the user typed forgotten until the extension draws every label again.
+      const rapid = page?.rapid === true;
+      const remote = element ? undefined : rapid ? page.remote : take_remote(page);
       const picked_by_text = session.query !== undefined && session.last_token !== "<Enter>";
-      end_session(false);
-      if (picked_by_text) start_grace(win);
+      const owner = session;
+      if (rapid) forget_typed(session);
+      else end_session(false);
+      if (picked_by_text && !rapid) start_grace(win);
       if (!named_by_keys) {
-        remote?.clear();
+        if (!rapid) remote?.clear();
         return { ok: false, error: "The keys typed do not name this hint" };
       }
-      if (!element) return content_pick(win, target, look, page, remote);
+      const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid ? owner : undefined, tag, address, win) : undefined;
+      if (!element) return content_pick(win, target, look, page, remote, keep);
       if (win.closed || !element.isConnected) return { ok: false, error: "The hint's target is gone" };
       if (bar_waits(element)) return { ok: false, error: "The prompt is not ready yet" };
       if (!usable(element)) return { ok: false, error: "The hint's target is gone" };
       if (moved(win, element, drawn)) return { ok: false, error: "The hint's target moved" };
-      if (page && page.action !== "follow") return run_link(win, web_address(element), page.action);
+      if (page && page.action !== "follow") return run_link(win, target_address(element, page.filter), page.action, keep);
       if (grants(win, element)) {
         // A control can come to grant after the collect, as when a prompt's Remember is ticked.
         if (!keyed) return { ok: false, error: "Type the hint key to pick this" };
@@ -1434,7 +1460,7 @@
     }
 
     // A pick of a target in a content process: the route's frame script checks and runs it, and a link action brings back the link's address. A grant only marks it here.
-    async function content_pick(win, target, look, page, remote) {
+    async function content_pick(win, target, look, page, remote, keep) {
       if (!remote) return { ok: false, error: "The hints have ended" };
       if (target.grants && page.action === "follow") {
         if (begin_confirm(win, target, { ...look, page: { ...page, remote } })) return { ok: true };
@@ -1442,11 +1468,30 @@
         return { ok: false, error: "Another feature holds the window's keys" };
       }
       const reply = remote.pick(target.remote_id, false);
-      remote.clear();
+      if (page.rapid !== true) remote.clear();
       const picked = await reply;
       if (!picked.ok || page.action === "follow") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
-      return run_link(win, picked.href, page.action);
+      return run_link(win, picked.href, page.action, keep);
+    }
+
+    // After a rapid pick the keys typed name nothing, and the next keys count only once the labels have been drawn again.
+    function forget_typed(owner) {
+      owner.typed = "";
+      owner.text = undefined;
+      owner.query = undefined;
+      owner.active = undefined;
+      owner.counted_token = undefined;
+      owner.typed_at = 0;
+      owner.counts_at = time_now(owner.win) + LABELS_SEEN_MS;
+    }
+
+    // The addresses a copy session picked, in order, each once. The extension asks for them with `page_links.read` right after the pick, and they leave the module with that read.
+    function keep_yank(owner, tag, address, win) {
+      const picked = owner?.picked ?? [];
+      if (!picked.some(([kept]) => kept === address)) picked.push([address, ""]);
+      if (owner) owner.picked = picked;
+      core.keep_picked_links(tag, picked, tabs_of(win)?.selectedTab);
     }
 
     const box_moved = (drawn, now) => Math.abs(now.left - drawn.left) > MOVED_PX || Math.abs(now.top - drawn.top) > MOVED_PX;
@@ -1481,14 +1526,25 @@
     }
 
     // A new tab loads the address as a link the user opened would, with no principal of the page or of chrome behind it.
-    function run_link(win, address, action) {
+    // A copy with `keep` leaves the address to the extension, which copies it as a page's links are copied, into the clipboard and the register. Without `keep` the extension is an older one, and the module copies.
+    function run_link(win, address, action, keep) {
       if (address === undefined) return { ok: false, error: "The link has no web address" };
+      if (action === "yank" && keep) {
+        keep(address);
+        return { ok: true };
+      }
       if (action === "yank") {
         Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(address);
         return { ok: true };
       }
       const tabs = tabs_of(win);
       const user_context_id = tabs.selectedTab?.userContextId ?? 0;
+      if (action === "window") {
+        const open_in = win.openLinkIn ?? win.wrappedJSObject?.openLinkIn;
+        if (typeof open_in !== "function") return { ok: false, error: "This window cannot open a link in a new window" };
+        open_in.call(win, address, "window", { triggeringPrincipal: Services.scriptSecurityManager.createNullPrincipal({ userContextId: user_context_id }), userContextId: user_context_id, private: PrivateBrowsingUtils.isWindowPrivate(win) });
+        return { ok: true };
+      }
       const tab = tabs.addTab(address, { triggeringPrincipal: Services.scriptSecurityManager.createNullPrincipal({ userContextId: user_context_id }), userContextId: user_context_id, relatedToCurrent: true, inBackground: action === "background" });
       if (action === "tab") tabs.selectedTab = tab;
       return { ok: true };
@@ -1612,6 +1668,7 @@
     core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
+    core.set_hello_flag("hint_links", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });
   }
