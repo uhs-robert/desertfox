@@ -926,6 +926,11 @@
       const asked = starting;
       if (!asked || asked.token !== start || asked.collecting) return { ok: false, error: "The hint key is stale" };
       const options = { filter: PAGE_FILTERS.includes(filter) ? filter : undefined, rapid: rapid === 1 && RAPID_ACTIONS.includes(action) };
+      // A click on an image lands on the control around it, with no grant check on that control, so images never go with `follow`.
+      if (action === "follow" && options.filter === "images") {
+        end_start();
+        return { ok: false, error: "This hint does not run on this page" };
+      }
       if (asked.page?.kind) return content_page_collect(asked, tag, action, colors, options);
       end_start();
       if (!asked.page) return { ok: false, error: "The hint key is stale" };

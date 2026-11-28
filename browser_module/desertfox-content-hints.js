@@ -531,6 +531,8 @@
       if (!Number.isSafeInteger(req)) return;
       const options = { filter: data.filter === "links" || data.filter === "images" ? data.filter : undefined, rapid: data.rapid === true && (action === "tab" || action === "background" || action === "yank") };
       const reply = (fields) => sendAsyncMessage(MESSAGE_PREFIX + "targets", { req, inner, ...fields });
+      // An image's click lands on the control around it, so images never go with `follow`.
+      if (action === "follow" && options.filter === "images") return reply({ error: "not_here" });
       try {
         end_session();
         const win = content;
