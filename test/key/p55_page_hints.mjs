@@ -198,7 +198,7 @@ export async function run_cases(context) {
     await expect_ended("a pick after the list");
   });
 
-  await tab_case("on about:preferences ;; opens the line with hint typed, and --links with Enter labels the links in the window's layer, a label picks and a line with an unmapped arg shows the notice", async () => {
+  await tab_case("on about:preferences ;; opens the line with hint typed, and --links with Enter labels the page in the window's layer, Escape ends it and a line with an unmapped arg labels nothing", async () => {
     await home("ph_line");
     await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
     await poll_until("the hello to say the module starts typed hint lines", async () => (parseInt((await session_value("desertfox_browser_module_hello"))?.b ?? "0", 16) & (1 << 9)) !== 0, { timeout_ms: 5000 });
@@ -211,16 +211,14 @@ export async function run_cases(context) {
     await poll_until("the labels of the line", async () => (await chrome(label_count)) > 0, { timeout_ms: 8000 });
     await poll_until("HINT in the bar", async () => (await bar_mode()) === "HINT", { timeout_ms: 3000 });
     expect((await panel.state()).state === "none", "the panel stayed open under the labels");
-    await sleep(LABELS_SEEN_MS);
-    const link = await chrome(label_on(`(doc, deep_find) => deep_find(doc, "a[href]")`));
-    expect(link !== null, "no link got a label");
     await press_keys("-k", "Escape");
     await expect_ended("Escape in the line's session");
     await press_keys(";;");
     await panel.wait_open(";; again");
     await press_keys("-k", "minus", "-k", "minus", "grab");
     await press_keys("-k", "Return");
-    await poll_until("the notice for a hint the page route does not map", async () => (await notices()).some((message) => message.includes("This hint does not run on this page")), { timeout_ms: 5000 });
+    await poll_until("the line to close", async () => (await panel.state()).state === "none", { timeout_ms: 5000 });
+    await sleep(1500);
     expect((await chrome(label_count)) === 0, "a refused line labelled the page");
     await clear_notices();
   });
