@@ -288,6 +288,12 @@ export async function run_cases(context) {
   });
 
   await run_case("a locked page's half-typed key shows in the bar, and Escape clears it", async () => {
+    // Registered first, so a failed poll leaves no held g and no open tab.
+    on_teardown(async () => {
+      await focus_page();
+      await press_keys("-k", "Escape");
+      if ((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`)) === "about:support") await close_selected_tab();
+    });
     await open_tab("about:support");
     await focus_page();
     await poll_until("NORMAL on the locked page", left_is("NORMAL"), { timeout_ms: 8000 });

@@ -37,6 +37,35 @@ test("two windows: closing one keeps the flags, closing both takes them out", ()
   assert.deepEqual(bar_flags(second), NEITHER);
 });
 
+test("the first window closes and the second still syncs, then its close clears the flags", () => {
+  const { first, second } = two_windows();
+  first.window.close();
+  (first.window.win as { closed: boolean }).closed = true;
+  first.firefox.set_named_pref("desertfox.browser_module.statusbar", false);
+  assert.deepEqual(bar_flags(second), NEITHER);
+  first.firefox.set_named_pref("desertfox.browser_module.statusbar", undefined);
+  assert.deepEqual(bar_flags(second), BOTH);
+  second.window.close();
+  assert.deepEqual(bar_flags(second), NEITHER);
+});
+
+test("a window that is closed but never fired unload is not counted", () => {
+  const { first, second } = two_windows();
+  (first.window.win as { closed: boolean }).closed = true;
+  second.window.close();
+  assert.deepEqual(bar_flags(second), NEITHER);
+});
+
+test("with the core off, a pref change still schedules a draw and nothing throws", () => {
+  const { first } = two_windows();
+  first.firefox.Services.desertfox_browser_module = "off";
+  first.run_frames();
+  first.firefox.set_named_pref("desertfox.browser_module.statusbar", false);
+  assert.equal(first.run_frames() > 0, true);
+  assert.equal(first.firefox.errors.filter((text) => text.includes("switch change failed")).length, 0);
+  first.window.close();
+});
+
 test("a window opened after the flags went off turns them on again", () => {
   const { first, second } = two_windows();
   first.window.close();

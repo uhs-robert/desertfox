@@ -887,12 +887,12 @@
 
     // ---- The hello: the bar says it is built, so DesertFox hides its corner badge. The core writes the hello and the bar only sets its flags.
 
-    // The flags are process-wide and the bar is per window, so they stay on while any window has a bar. The set sits on the core object, which every window shares.
+    // The flags are process-wide and the bar is per window, so they stay on while any live window has a bar. Each window marks itself and the count is read from the windows themselves. A set shared through the core would live in the first window's realm and die with it.
     function sync_hello_flags() {
-      const windows = (core().statusbar_windows ??= new Set());
-      if (!closed) windows.add(win);
-      else windows.delete(win);
-      const on = windows.size > 0 && pref_on(BAR_PREF, true) && !broken();
+      if (!core_on()) return;
+      win.desertfox_statusbar_built = !closed;
+      const built = [...Services.wm.getEnumerator("navigator:browser")].some((each) => !each.closed && each.desertfox_statusbar_built === true);
+      const on = built && pref_on(BAR_PREF, true) && !broken();
       // `bar_message` tells the extension this bar draws a tab's `toast`.
       core().set_hello_flag("bar", on);
       core().set_hello_flag("bar_message", on);
