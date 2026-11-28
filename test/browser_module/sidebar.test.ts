@@ -1046,6 +1046,22 @@ test("gB in the vertical strip starts the lent hints", () => {
   assert.equal(calls.length, 1);
 });
 
+test("a g typed before the one-shot chord does not join a B typed after the sequence, and gB works again after it", async () => {
+  const run = once_setup({ written: state({ tree: ONCE_TREE, normal_once_keys: ["<A-o>"], chrome_hint_keys: HINT_KEYS }) });
+  const calls = with_lent_start(run);
+  run.focus(panel_row(run.panel_doc));
+  run.press("g");
+  assert.ok(run.press("o", { altKey: true }).prevented);
+  assert.equal(run.held(), "sidebar_once");
+  assert.ok(run.press("Escape").prevented);
+  assert.equal(run.held(), undefined);
+  run.press("B");
+  assert.deepEqual(calls, [], "the g from before the sequence started hints");
+  run.press("g");
+  run.press("B");
+  assert.equal(calls.length, 1);
+});
+
 test("a binding that is not whole, one typed in the search box, a refused start or no lent start leave the keys as they were", () => {
   const half = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const half_calls = with_lent_start(half);
