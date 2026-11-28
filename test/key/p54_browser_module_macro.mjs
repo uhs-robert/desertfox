@@ -23,6 +23,8 @@ export async function run_cases(context) {
 
   await setup("turn the module on, with the tree in its state", async () => {
     await steps.turn_on_module();
+    // An older macro in register a would pass the wait for the new one.
+    await in_background(`browser.storage.local.remove("desertfox_register_a")`);
     await poll_until("the state to hold the record key", async () => typeof (await tree_q()) === "object");
   });
 
@@ -46,7 +48,7 @@ export async function run_cases(context) {
     await poll_until("q to end the recording", async () => (await recording()) === null);
     await poll_until("the record key back in the state's tree", async () => typeof (await tree_q()) === "object");
     // The recording ends before the register is written, so wait for the macro.
-    await poll_until("the macro in register a", async () => (await macro_a()) !== null);
+    await poll_until("the macro in register a", async () => (await macro_a())?.length === 1);
     const macro = await macro_a();
     expect(Array.isArray(macro) && macro.length === 1, `the macro holds ${JSON.stringify(macro)}, not the one forwarded step`);
 
@@ -56,7 +58,8 @@ export async function run_cases(context) {
     await poll_until("@a to replay the forwarded step", async () => (await selected_index()) === 2);
     await context.sleep(500);
     expect((await selected_index()) === 2, `the replay left tab ${await selected_index()}, so it played the module's key too`);
-  
+  });
+
   await run_case("a recording started on a web page ends with q on about:preferences", async () => {
     await home("bmm_macro_web");
     await open_tab("about:preferences");
@@ -70,5 +73,4 @@ export async function run_cases(context) {
     await press_keys("q");
     await poll_until("q on the module page to end the recording", async () => (await recording()) === null);
   });
-});
 }
