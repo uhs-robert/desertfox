@@ -155,6 +155,7 @@
     const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
+    const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const EXTENSION_TO_MODULE_KINDS = {
       page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       "pane.split_new_tab": { args: {}, reply: true, max_bytes: 256 },
@@ -199,6 +200,7 @@
       "devtools_hints.ask": { args: { ask: "int" }, reply: true, max_bytes: 256 },
       "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
       "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
+      page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: 512 },
     };
     const MODULE_VERSION = "1.0.0";
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
@@ -962,6 +964,7 @@
       if (kind === "move_direction") return value === "left" || value === "right" || value === "down";
       if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.includes(value);
       if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.includes(value);
+      if (kind === "position_op") return POSITION_OPS.includes(value);
       if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.includes(value);
       if (kind === "optional_text") return value === undefined || typeof value === "string";
       if (kind === "optional_int" && value === undefined) return true;

@@ -40,12 +40,19 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `text` is any string. The kind's `max_bytes` bounds it.
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
-type ArgKind = "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "field_direction" | "heading_direction" | "align_position";
+type ArgKind = "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
 export const HEADING_DIRECTIONS = ["next", "prev", "first", "last", "next_block", "prev_block"] as const;
 export const ALIGN_POSITIONS = ["top", "center", "bottom"] as const;
+
+// What a `page_position` request asks of the extension's mark and jump stores. `mark.next` and `mark.prev` are `]'` and `['`, `jump.older` and `jump.newer` are `<C-o>` and `<C-i>`.
+export const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"] as const;
+export type PositionOp = (typeof POSITION_OPS)[number];
+// The scroll offset of a page in pixels, and the most marks or jumps one request steps. The extension refuses a request past either.
+export const MAX_POSITION_PIXELS = 10_000_000;
+export const MAX_POSITION_STEPS = 1000;
 
 export const PANE_REGIONS = ["sidebar", "page", "split", "devtools"] as const;
 export const MAX_RESIZE_STEPS = 20;
@@ -298,6 +305,7 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "field_direction") return FIELD_DIRECTIONS.some((each) => each === value) ? undefined : `must be one of ${FIELD_DIRECTIONS.join(", ")}`;
   if (kind === "heading_direction") return HEADING_DIRECTIONS.some((each) => each === value) ? undefined : `must be one of ${HEADING_DIRECTIONS.join(", ")}`;
   if (kind === "align_position") return ALIGN_POSITIONS.some((each) => each === value) ? undefined : `must be one of ${ALIGN_POSITIONS.join(", ")}`;
+  if (kind === "position_op") return POSITION_OPS.some((each) => each === value) ? undefined : `must be one of ${POSITION_OPS.join(", ")}`;
   if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? undefined : `must be one of ${MODULE_MODES.join(", ")}`;
   if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? undefined : "must be a page from the list";
   if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.some((where) => where === value) ? undefined : `must be one of ${FIREFOX_PAGE_WHERE.join(", ")}`;
@@ -633,6 +641,8 @@ const PANEL_CALL_BYTES = 256;
 // The text of a register that `register.read` carries: 2000 characters at up to 4 bytes each, with the escapes and the envelope of the reply.
 export const REGISTER_TEXT_CHARS = 2000;
 const REGISTER_REPLY_BYTES = 10240;
+// A position request carries a mark key, a count and two offsets. Its reply is the offset to scroll to.
+const POSITION_BYTES = 512;
 // The headings list (`browser_module_headings.ts`) fits this with room for escapes.
 const HEADINGS_REPLY_BYTES = 49_152;
 // The hints over Firefox's own UI. The module sends target ids and boxes in parts and the extension sends label rows in parts, each part JSON text within this. The module reads only ids it collected in the session and labels of hint letters.
@@ -664,6 +674,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: RUN_BYTES },
   // `<C-r>` in a text field: the register `name` (one key, which the extension checks again) of the tab `tab_id` (a fact chrome reads). The reply value is the register's text, cleaned and capped by the extension (`REGISTER_TEXT_CHARS`), and a refusal for a macro, an empty or an unknown register. The text goes into the field the user typed in and nowhere else.
   "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: REGISTER_REPLY_BYTES },
+  // A mark or jump key on a page with no DesertFox page code (`m`, `'`, `]'`, `<C-o>` and the rest, see `POSITION_OPS`). `tab_id` is a fact chrome reads, and the extension reads the tab's address itself, so no address crosses. `left` and `top` are the page's scroll offset in whole pixels. `key` is the mark's letter for `mark.set` and `mark.jump`, and `steps` the count for the others. The reply value is JSON text `{"left":0,"top":0}` of where to scroll, or none when the key moves nothing here. The extension checks every field again, caps the rate and refuses what the store refuses.
+  page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: POSITION_BYTES },
 };
 export const SIDEBAR_ONCE_KIND = "sidebar.normal_once";
 export const EXTENSION_TO_MODULE_KINDS: KindTable = {
