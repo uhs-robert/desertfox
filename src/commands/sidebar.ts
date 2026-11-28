@@ -15,6 +15,7 @@ const SIDEBAR_COMMANDS = {
   "sidebar.close_item": { name: "sidebar_close_item", label: "Close the tab", intent: "Close the focused tab of the open tabs panel or the strip." },
   "sidebar.filter": { name: "sidebar_filter", label: "Filter the list", intent: "Focus the panel's search box, or open the all tabs panel." },
   "sidebar.leave": { name: "sidebar_leave", label: "Leave the sidebar", intent: "Move the focus out of the sidebar, back to the page." },
+  "sidebar.visual": { name: "sidebar_visual", label: "Select a range of tabs", intent: "Start a tab range at the focused tab of vertical tabs." },
 } as const satisfies Record<SidebarCommandId, { name: string; label: string; intent: string }>;
 
 for (const [id, { name, label, intent }] of Object.entries(SIDEBAR_COMMANDS)) {
