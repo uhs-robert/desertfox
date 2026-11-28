@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
-import { chrome_hint_keys_of_keymap, create_browser_module, sidebar_rows_of, tab_range_rows_of, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
+import { chrome_hint_keys_of_keymap, create_browser_module, sidebar_page_hint_keys_of, sidebar_rows_of, tab_range_rows_of, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
-import { locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
+import { keymap_while_recording } from "../../src/shared/macro_stop_key.ts";
+import { address_trees_of_keymap, locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
@@ -29,7 +31,7 @@ const SHOWN_TREE = tree_with_hint_keys(DEFAULT_TREE, DEFAULT_KEYMAP_COMPILED, tr
 const table_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = DEFAULT_TREE) => which_key_table_of_keymap(keymap, tree, find_command, true);
 
 // The rows of the state's sidebar, hint and range tables, as the sync builds them.
-const mode_rows_of = (keymap = DEFAULT_KEYMAP_COMPILED) => ({ sidebar_keys: sidebar_rows_of(keymap, real_check), chrome_hint_keys: chrome_hint_keys_of_keymap(keymap), tab_range_keys: tab_range_rows_of(keymap, real_check) });
+const mode_rows_of = (keymap = DEFAULT_KEYMAP_COMPILED, tree = scope_tree_of(keymap, LOCKED, real_check), hello_flags = true) => ({ sidebar_keys: sidebar_rows_of(keymap, real_check), chrome_hint_keys: chrome_hint_keys_of_keymap(keymap), page_hint_keys: sidebar_page_hint_keys_of(keymap, tree, hello_flags, hello_flags, hello_flags, hello_flags), tab_range_keys: tab_range_rows_of(keymap, real_check) });
 const panel_rows = (panel: { rows: { keys: string; command: string }[] } | undefined) => panel?.rows.map((row) => `${row.keys} ${row.command}`);
 
 // Every branch path of the scope tree, the root left out.
@@ -163,7 +165,7 @@ function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms
   const data = new Map<string, unknown>();
   const timers: (() => void)[] = [];
   if (hello) data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
-  const config = { keymap: { ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms } as CompiledKeymap, on, disabled, now: 0 };
+  const config = { keymap: { ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms } as CompiledKeymap, on, disabled, now: 0, recording: false };
   const module = create_browser_module({
     session: {
       get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
@@ -174,6 +176,7 @@ function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms
     read_disabled: async () => config.disabled,
     read_keymap: async () => config.keymap,
     read_tab_records: async () => ({}),
+    read_recording: async () => config.recording,
     check_args: real_check,
     locked_commands: LOCKED,
     ...(with_lookup && { find_command }),
@@ -194,7 +197,7 @@ test("the state carries the table beside the tree, and a keymap change rewrites 
   const { module, config, state } = setup();
   await module.sync();
   // No hello yet, so the mode keys are not in the tree and not in the table.
-  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined)), find_command, false, false, false, false, mode_rows_of()));
+  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined)), find_command, false, false, false, false, mode_rows_of(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined)), false)));
   assert.ok(state()?.which_key?.modes?.sidebar?.["g"], "the state's table has no sidebar panels");
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();
@@ -342,7 +345,7 @@ test("the module's own hello decides whether the hover, double click and downloa
 
 test("the sidebar panel set lists the sidebar's own rows and the hint.browser binding, and the range set the range's prefixes", () => {
   const table = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
-  assert.deepEqual(Object.keys(table.modes!.sidebar!), ["g"]);
+  assert.deepEqual(Object.keys(table.modes!.sidebar!).sort(), [";", "; B", "; n", "; r", "; y", "g", "w"]);
   assert.deepEqual([table.modes!.sidebar!["g"]!.title, panel_rows(table.modes!.sidebar!["g"])], [["+Go"], ["B Hint browser buttons", "g First row"]]);
   assert.notDeepEqual(table.modes!.sidebar!["g"]!.rows, table.panels["g"]!.rows, "the sidebar g lists the Go group");
   assert.deepEqual(Object.keys(table.modes!.range!).sort(), ["g", "y"]);
@@ -351,10 +354,31 @@ test("the sidebar panel set lists the sidebar's own rows and the hint.browser bi
   assert.deepEqual(which_key_table_of(table), table);
 });
 
+test("the sidebar panel set lists the page hint keys that run over rows, and the follow and link keys, and none of hover, focus, download or the text copies", () => {
+  const table = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, true, mode_rows_of())!;
+  const sidebar = table.modes!.sidebar!;
+  assert.deepEqual(panel_rows(sidebar["w"]), ["h Click element in new window"]);
+  assert.deepEqual(sidebar["; y"]!.rows.map((row) => row.keys), ["l"], "a text or picture copy is listed");
+  assert.deepEqual(sidebar["; B"]!.rows.map((row) => row.keys), ["l"]);
+  const follow = sidebar[";"]!.rows.map((row) => row.keys);
+  for (const key of ["l", "b", "a", "t"]) assert.ok(follow.includes(key), `; ${key} (follow) is not listed`);
+  assert.ok(!follow.includes("i") && !follow.includes("f"), "a follow on inputs or a focus key is listed");
+  const listed = Object.values(sidebar).flatMap((panel) => panel.rows.map((row) => row.command)).join("|");
+  assert.doesNotMatch(listed, /hover|focus|double|download|copy text|image|input/i);
+  assert.ok(Object.keys(sidebar).length <= MAX_WHICH_KEY_MODE_PANELS, "the default keymap is over the mode panel cap");
+});
+
+test("a sidebar row on the path of a page hint key wins in the sidebar panel", () => {
+  const keymap = compiled({ ...empty_config(), keymap: { sidebar: { ";y": { id: "sidebar.first", label: "First row" } } } as never });
+  const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, true, true, true, mode_rows_of(keymap))!;
+  assert.equal(table.modes!.sidebar![";"]!.rows.find((row) => row.keys === "y")?.command, "First row");
+  assert.equal(table.modes!.sidebar!["; y"], undefined, "the hint's prefix panel shadows the sidebar row");
+});
+
 test("the panel sets follow the keymap: a remapped prefix moves its panel, and with no rows or which-key off there is no set", () => {
   const keymap = compiled({ ...empty_config(), keymap: { sidebar: { gg: null, zf: { id: "sidebar.first", label: "First row" } }, normal: { gB: null, ",B": { id: "hint.browser" } }, tab_visual: { yy: null, yu: null, yo: null, yt: null } } as never });
   const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, false, false, false, mode_rows_of(keymap))!;
-  assert.deepEqual(Object.keys(table.modes!.sidebar!).sort(), [",", "z"]);
+  assert.deepEqual(Object.keys(table.modes!.sidebar!).sort(), [",", "; B", "; n", "; r", "; y", ";", "w", "z"].sort());
   assert.deepEqual(table.modes!.sidebar![","]!.rows.map((row) => row.keys), ["B"]);
   assert.deepEqual(panel_rows(table.modes!.sidebar!["z"]), ["f First row"]);
   assert.deepEqual(Object.keys(table.modes!.range!), ["g"]);
@@ -399,4 +423,47 @@ test("the text copy keys are listed only for a module that says ht, in the table
   };
   assert.ok((await keys_in("hb hf hx ht")).includes("t"));
   assert.ok(!(await keys_in("hb hf hx")).includes("t"));
+});
+
+const settle = async (module: { tab_changed: (id: string, record: undefined) => Promise<void> }) => {
+  for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
+};
+
+test("a recording starting or ending rewrites the tree with the stop key in place of the record key", async () => {
+  const { module, config, state } = setup();
+  await module.sync();
+  assert.deepEqual(state()?.tree?.children["q"], { children: { "": "forward" } });
+  config.recording = true;
+  module.storage_changed({ [MACRO_RECORDING_STORAGE_KEY]: { newValue: { register: "a", steps: [] } } }, "session");
+  await settle(module);
+  assert.equal(state()?.tree?.children["q"], "forward");
+  assert.equal(state()?.which_key?.root?.rows.find((row) => row.keys === "q")?.command, "Stop recording");
+  config.recording = false;
+  module.storage_changed({ [MACRO_RECORDING_PRIVATE_STORAGE_KEY]: { oldValue: { register: "a", steps: [] } } }, "session");
+  await settle(module);
+  assert.deepEqual(state()?.tree?.children["q"], { children: { "": "forward" } });
+});
+
+test("a recorded step rewrites the recording key but not the state, so a held key does not sync at key repeat", async () => {
+  const { module, config, state } = setup();
+  await module.sync();
+  config.recording = true;
+  const started = { register: "a", steps: [] };
+  module.storage_changed({ [MACRO_RECORDING_STORAGE_KEY]: { newValue: started } }, "session");
+  await settle(module);
+  assert.equal(state()?.tree?.children["q"], "forward");
+  // A sync after this change would read recording false and swap q back, so a swap that stays proves no sync ran.
+  config.recording = false;
+  module.storage_changed({ [MACRO_RECORDING_STORAGE_KEY]: { oldValue: started, newValue: { register: "a", steps: [{ id: "tab.next" }] } } }, "session");
+  await settle(module);
+  assert.equal(state()?.tree?.children["q"], "forward", "a steps-only change synced");
+});
+
+test("a site bind under the record key leaves the stop key on the about: tree and the global tree", () => {
+  const site = compiled({ ...empty_config(), settings: { site_rules: [{ site: "about:support", bind: { qx: { id: "tab.pin" } } }] } as never });
+  const idle = address_trees_of_keymap(site, LOCKED, real_check);
+  assert.notEqual(idle[0]!.tree.children["q"], "forward", "idle, q is a prefix of qx");
+  const recording = address_trees_of_keymap(site, LOCKED, real_check, undefined, true);
+  assert.equal(recording[0]!.tree.children["q"], "forward");
+  assert.equal(scope_tree_of(keymap_while_recording(site, true), LOCKED, real_check).children["q"], "forward");
 });

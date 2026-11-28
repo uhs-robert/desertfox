@@ -666,41 +666,41 @@ test("Escape and <A-o> again end the hold and run nothing, and a key the tree la
   assert.deepEqual([runs().length, scrolls(), typed], [3, [], []]);
 });
 
-const E_TREE = { children: { E: { children: { H: "forward", L: "forward", J: "forward", S: { native: "scroll.to", args: { percent: 0, axis: "y" } } } }, g: { children: { t: "forward" } } } };
+const E_TREE = { children: { e: { children: { H: "forward", L: "forward", J: "forward", S: { native: "scroll.to", args: { percent: 0, axis: "y" } } } }, g: { children: { t: "forward" } } } };
 
-test("E in a sidebar place holds the window's keys inside the E group, and a leaf goes out as a run of E and its key", async () => {
+test("e in a sidebar place holds the window's keys inside the e group, and a leaf goes out as a run of e and its key", async () => {
   const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree: E_TREE }) });
   focus(panel_row(panel_doc));
-  assert.ok(press("E", { shiftKey: true }).prevented);
+  assert.ok(press("e").prevented);
   assert.equal(held(), "sidebar_once");
   assert.ok(press("J", { shiftKey: true }).prevented);
   assert.equal(held(), undefined);
-  assert.deepEqual(runs(), [{ keys: "E J", count: 0 }]);
+  assert.deepEqual(runs(), [{ keys: "e J", count: 0 }]);
   answer_runs();
   await settle();
   run_timers();
 });
 
-// The walk reads a repeated E as the group key again, so a held E refuses nothing.
-test("the auto-repeat of a held E in the sidebar ends nothing and sends nothing", async () => {
+// The walk reads a repeated e as the group key again, so a held e refuses nothing.
+test("the auto-repeat of a held e in the sidebar ends nothing and sends nothing", async () => {
   const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree: E_TREE }) });
   focus(panel_row(panel_doc));
-  press("E", { shiftKey: true });
-  for (let repeat = 0; repeat < 3; repeat++) assert.ok(press("E", { shiftKey: true, repeat: true }).prevented);
+  press("e");
+  for (let repeat = 0; repeat < 3; repeat++) assert.ok(press("e", { repeat: true }).prevented);
   assert.equal(held(), "sidebar_once");
   press("J", { shiftKey: true });
-  assert.deepEqual(runs(), [{ keys: "E J", count: 0 }]);
+  assert.deepEqual(runs(), [{ keys: "e J", count: 0 }]);
   answer_runs();
   await settle();
   run_timers();
 });
 
-test("a remapped pane group key holds the group in the sidebar, and E no longer does", async () => {
-  // With no E in the tree, E falls through to nothing and stays Firefox's.
+test("a remapped pane group key holds the group in the sidebar, and e no longer does", async () => {
+  // With no e in the tree, e falls through to nothing and stays Firefox's.
   const tree = { children: { Q: { children: { H: "forward", J: "forward" } }, g: { children: { t: "forward" } } } };
   const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree, pane_groups: ["Q"] }) });
   focus(panel_row(panel_doc));
-  assert.equal(press("E", { shiftKey: true }).prevented, false);
+  assert.equal(press("e").prevented, false);
   assert.ok(press("Q", { shiftKey: true }).prevented);
   assert.equal(held(), "sidebar_once");
   assert.ok(press("J", { shiftKey: true }).prevented);
@@ -710,63 +710,63 @@ test("a remapped pane group key holds the group in the sidebar, and E no longer 
   run_timers();
 });
 
-test("E in the sidebar ends on Escape, an unknown key and the idle time, and a digit after E is no count", async () => {
+test("e in the sidebar ends on Escape, an unknown key and the idle time, and a digit after e is no count", async () => {
   const { panel_doc, focus, press, runs, held, run_timers } = once_setup({ written: state({ tree: E_TREE }) });
   focus(panel_row(panel_doc));
-  press("E", { shiftKey: true });
+  press("e");
   assert.ok(press("Escape").prevented);
   assert.equal(held(), undefined);
-  press("E", { shiftKey: true });
+  press("e");
   press("x");
   assert.equal(held(), undefined);
-  assert.deepEqual(runs(), [{ keys: "E x", count: 0 }]);
-  press("E", { shiftKey: true });
+  assert.deepEqual(runs(), [{ keys: "e x", count: 0 }]);
+  press("e");
   assert.equal(held(), "sidebar_once");
   run_timers();
   assert.equal(held(), undefined, "the idle time did not end the hold");
 });
 
-test("E arms no hold in a field, in the page, with no E group in the tree, with a held window or with a modifier", async () => {
+test("e arms no hold in a field, in the page, with no e group in the tree, with a held window or with a modifier", async () => {
   const field = once_setup({ written: state({ tree: E_TREE }) });
   field.focus(make_node(field.panel_doc, "input", { type: "search" }));
-  assert.equal(field.press("E", { shiftKey: true }).prevented, false);
+  assert.equal(field.press("e").prevented, false);
   assert.equal(field.held(), undefined);
 
   const page = once_setup({ written: state({ tree: E_TREE }) });
   // The page's own walk takes it there, so the sidebar holds nothing and sends nothing.
   page.focus(page.page);
-  page.press("E", { shiftKey: true });
-  // Every sidebar walk holds the window's keys, so no hold means the sidebar's walk never saw E.
+  page.press("e");
+  // Every sidebar walk holds the window's keys, so no hold means the sidebar's walk never saw e.
   assert.equal(page.held(), undefined);
   page.run_timers();
   assert.deepEqual(page.typed, []);
 
   const bare = once_setup();
   bare.focus(panel_row(bare.panel_doc));
-  assert.equal(bare.press("E", { shiftKey: true }).prevented, false);
+  assert.equal(bare.press("e").prevented, false);
   assert.equal(bare.held(), undefined);
 
   const other = once_setup({ written: state({ tree: E_TREE }) });
   other.focus(panel_row(other.panel_doc));
   other.core.hold_keys(other.win, "hints");
-  assert.equal(other.press("E", { shiftKey: true }).prevented, false);
+  assert.equal(other.press("e").prevented, false);
   assert.equal(other.held(), "hints");
 
   const ctrl = once_setup({ written: state({ tree: E_TREE }) });
   ctrl.focus(panel_row(ctrl.panel_doc));
-  assert.equal(ctrl.press("E", { shiftKey: true, ctrlKey: true }).prevented, false);
+  assert.equal(ctrl.press("e", { ctrlKey: true }).prevented, false);
   assert.equal(ctrl.held(), undefined);
 });
 
-test("the E hold ends when the focus leaves the sidebar place or the window loses it", async () => {
+test("the e hold ends when the focus leaves the sidebar place or the window loses it", async () => {
   const moved = once_setup({ written: state({ tree: E_TREE }) });
   moved.focus(panel_row(moved.panel_doc));
-  moved.press("E", { shiftKey: true });
+  moved.press("e");
   moved.focus(moved.page);
   assert.equal(moved.held(), undefined);
   const blurred = once_setup({ written: state({ tree: E_TREE }) });
   blurred.focus(panel_row(blurred.panel_doc));
-  blurred.press("E", { shiftKey: true });
+  blurred.press("e");
   blurred.own.fire("blur", key_event("blur"));
   assert.equal(blurred.held(), undefined);
 });
@@ -1160,16 +1160,16 @@ test("a sidebar row on the first key of a page hint key wins, a later key of a h
   assert.equal(refused_calls.length, 1);
 });
 
-test("a held hint key takes the pane group key as its next key, and E alone still holds the group", () => {
+test("a held hint key takes the pane group key as its next key, and e alone still holds the group", () => {
   const run = once_setup({ written: state({ tree: E_TREE }) });
   const page_calls: Record<string, unknown>[] = [];
-  with_lent_start(run, true, [[";", "E"]], page_calls);
+  with_lent_start(run, true, [[";", "e"]], page_calls);
   run.focus(panel_row(run.panel_doc));
   assert.ok(run.press(";").prevented);
-  assert.ok(run.press("E", { shiftKey: true }).prevented);
-  assert.equal(run.held(), undefined, "the E of ;E started the pane group");
-  assert.deepEqual(page_calls.map(({ keys }) => keys), ["; E"]);
-  assert.ok(run.press("E", { shiftKey: true }).prevented);
+  assert.ok(run.press("e").prevented);
+  assert.equal(run.held(), undefined, "the e of ;e started the pane group");
+  assert.deepEqual(page_calls.map(({ keys }) => keys), ["; e"]);
+  assert.ok(run.press("e").prevented);
   assert.equal(run.held(), "sidebar_once");
   run.press("Escape");
 });
@@ -1213,23 +1213,23 @@ test("the which-key root list shows at once after <A-o> and closes on the first 
   assert.deepEqual(told, [true, false, true, false]);
 });
 
-test("E shows no root list: the group's keys are the walk's pending keys from the start", () => {
+test("e shows no root list: the group's keys are the walk's pending keys from the start", () => {
   const { firefox, win, panel_doc, focus, press } = once_setup({ written: state({ tree: E_TREE }) });
   const core = firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): void; module_pending(win: unknown): unknown };
   const told: boolean[] = [];
   core.watch_root_list((at, shown) => at === win && told.push(shown));
   focus(panel_row(panel_doc));
-  press("E", { shiftKey: true });
-  assert.deepEqual([told, plain(core.module_pending(win))], [[], { keys: ["E"] }]);
+  press("e");
+  assert.deepEqual([told, plain(core.module_pending(win))], [[], { keys: ["e"] }]);
 });
 
-test("E<Space> holds the group open, so each key runs and the hold goes on until Space ends it", async () => {
+test("e<Space> holds the group open, so each key runs and the hold goes on until Space ends it", async () => {
   const { panel_doc, focus, press, runs, held, scrolls } = once_setup({ written: state({ tree: E_TREE }) });
   focus(panel_row(panel_doc));
-  for (const key of ["E", " ", "S", "S"]) assert.ok(press(key, key === "E" ? { shiftKey: true } : {}).prevented, key);
+  for (const key of ["e", " ", "S", "S"]) assert.ok(press(key, {}).prevented, key);
   assert.equal(held(), "sidebar_once");
   press("H", { shiftKey: true });
-  assert.deepEqual([runs(), scrolls().map(({ id }) => id)], [[{ keys: "E H", count: 0 }], ["scroll.to", "scroll.to"]]);
+  assert.deepEqual([runs(), scrolls().map(({ id }) => id)], [[{ keys: "e H", count: 0 }], ["scroll.to", "scroll.to"]]);
   assert.ok(press(" ").prevented);
   assert.equal(held(), undefined);
 });
@@ -1334,8 +1334,8 @@ test("a forwarded leaf inside a Space hold that the user then cancels brings no 
   const { page, panel_doc, focus, press, answer_runs, run_timers, runs } = once_setup({ written: state({ tree: E_TREE }) });
   const row = panel_row(panel_doc);
   focus(row);
-  for (const key of ["E", " ", "H"]) press(key, { shiftKey: key !== " " });
-  assert.deepEqual(runs(), [{ keys: "E H", count: 0 }]);
+  for (const key of ["e", " ", "H"]) press(key, { shiftKey: key === "H" });
+  assert.deepEqual(runs(), [{ keys: "e H", count: 0 }]);
   press("Escape");
   focus(page);
   answer_runs();
@@ -1910,4 +1910,142 @@ test("in the vertical strip a key no row binds falls through too, and the strip'
   assert.ok(press("J").prevented);
   assert.ok(press("t").prevented);
   assert.deepEqual([advanced, runs(), tab_container.ariaFocusedItem], [[1], [{ keys: "t", count: 0 }], strip_tabs[0]]);
+});
+
+// ---- Container keys in the vertical strip, `c` and `C`.
+
+const C_TREE = { children: { c: { children: { a: "forward", b: "forward" } }, C: { children: { a: "forward" } }, g: { children: { t: "forward" } } } };
+
+// The strip holds the focus on its first tab, which is the active one, and the strip's own focus sits on `item`.
+function container_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = once_setup({ vertical: true, written: state({ tree: C_TREE, sidebar_groups: ["c", "C"] }), ...options });
+  env.win.gBrowser.selectedTab = env.strip_tabs[0];
+  env.focus(env.strip_tabs[0]!);
+  env.tab_container.ariaFocusedItem = env.strip_tabs[2]!;
+  return env;
+}
+
+test("c in the strip makes the focused tab the active one and holds the group, and c a goes out as a run of c a", async () => {
+  const { win, strip_tabs, press, runs, held, core } = container_setup();
+  assert.ok(press("c").prevented);
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[2]);
+  assert.equal(held(), "sidebar_once");
+  assert.deepEqual(plain((core as unknown as { module_pending(win: unknown): unknown }).module_pending(win)), { keys: ["c"] });
+  assert.ok(press("a").prevented);
+  assert.deepEqual(runs(), [{ keys: "c a", count: 0 }]);
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[2], "an action must keep the focused tab active, not restore the old one");
+  assert.equal(held(), undefined);
+});
+
+test("C walks its group the same way", async () => {
+  const { win, strip_tabs, press, runs } = container_setup();
+  assert.ok(press("C", { shiftKey: true }).prevented);
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[2]);
+  press("a");
+  assert.deepEqual(runs(), [{ keys: "C a", count: 0 }]);
+});
+
+test("the active tab comes back on Escape, on a key the group lacks, on the idle time and on a window blur", async () => {
+  for (const [name, end] of [
+    ["Escape", (env: ReturnType<typeof container_setup>) => env.press("Escape")],
+    ["a key the group lacks", (env: ReturnType<typeof container_setup>) => env.press("x")],
+    ["the idle time", (env: ReturnType<typeof container_setup>) => env.run_timers()],
+    ["a window blur", (env: ReturnType<typeof container_setup>) => env.own.fire("blur", key_event("blur"))],
+  ] as const) {
+    const env = container_setup();
+    env.press("c");
+    assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[2], name);
+    end(env);
+    assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[0], name);
+    assert.equal(env.held(), undefined, name);
+    assert.equal(env.strip_tabs[0]!.focused >= 1, true, name);
+  }
+});
+
+test("a failed key still goes out as a run, so the extension says why it does not run", async () => {
+  const { press, runs } = container_setup();
+  press("c");
+  press("x");
+  assert.deepEqual(runs(), [{ keys: "c x", count: 0 }]);
+});
+
+test("a tab switch the user makes and the window closing end the group without putting the old tab back", async () => {
+  for (const [name, end] of [
+    ["a tab switch", (env: ReturnType<typeof container_setup>) => env.strip_events.fire("TabSelect", key_event("TabSelect"))],
+    ["the window closing", (env: ReturnType<typeof container_setup>) => env.own.fire("unload", key_event("unload"))],
+  ] as const) {
+    const env = container_setup();
+    env.press("c");
+    end(env);
+    assert.equal(env.held(), undefined, name);
+    if (name !== "the window closing") assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[2], name);
+    assert.equal((env.core as unknown as { module_pending(win: unknown): unknown }).module_pending(env.win), undefined, name);
+  }
+});
+
+test("a tab closing ends the group: another tab closing lets the old tab come back, and the old tab closing leaves the choice", async () => {
+  const other = container_setup();
+  other.press("c");
+  other.strip_events.fire("TabClose", key_event("TabClose", { target: other.strip_tabs[1] }));
+  assert.equal(other.held(), undefined);
+  assert.equal(other.win.gBrowser.selectedTab, other.strip_tabs[0]);
+  assert.equal((other.core as unknown as { module_pending(win: unknown): unknown }).module_pending(other.win), undefined);
+  const old = container_setup();
+  old.press("c");
+  old.strip_events.fire("TabClose", key_event("TabClose", { target: old.strip_tabs[0] }));
+  assert.equal(old.held(), undefined);
+  assert.equal(old.win.gBrowser.selectedTab, old.strip_tabs[2]);
+});
+
+test("a focus move out of the strip ends the group and keeps the choice", async () => {
+  const env = container_setup();
+  env.press("c");
+  env.focus(env.page);
+  assert.equal(env.held(), undefined);
+  assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[2]);
+});
+
+test("an old tab that closed is not put back", async () => {
+  const env = container_setup();
+  env.press("c");
+  Object.assign(env.strip_tabs[0]!, { isConnected: false });
+  env.press("Escape");
+  assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[2]);
+});
+
+test("the group takes no key in a panel, in a field, with no group named, with a modifier or with a sidebar row on the key", async () => {
+  // In a panel and with no group named, c is a plain key of the tree: it falls through and acts on the active tab, as on a page.
+  const panel = once_setup({ written: state({ tree: C_TREE, sidebar_groups: ["c", "C"] }) });
+  const active = panel.win.gBrowser.selectedTab;
+  panel.focus(panel_row(panel.panel_doc));
+  panel.press("c");
+  panel.press("a");
+  assert.deepEqual([panel.runs(), panel.win.gBrowser.selectedTab === active], [[{ keys: "c a", count: 0 }], true]);
+
+  const none = container_setup({ written: state({ tree: C_TREE }) });
+  none.press("c");
+  assert.equal(none.win.gBrowser.selectedTab, none.strip_tabs[0]);
+
+  const ctrl = container_setup();
+  assert.equal(ctrl.press("c", { ctrlKey: true }).prevented, false);
+  assert.equal(ctrl.win.gBrowser.selectedTab, ctrl.strip_tabs[0]);
+
+  const row = container_setup({ written: state({ tree: C_TREE, sidebar_groups: ["c", "C"], sidebar_keys: [...SIDEBAR_KEYS, { keys: ["c"], id: "sidebar.close_item" }] }) });
+  row.press("c");
+  assert.equal(row.held(), undefined);
+});
+
+test("a group that the walk cannot start leaves the active tab alone", async () => {
+  const env = container_setup({ written: state({ tree: C_TREE, sidebar_groups: ["c", "C"] }) });
+  env.core.hold_keys(env.win, "hints");
+  assert.equal(env.press("c").prevented, false);
+  assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[0]);
+});
+
+test("c on the tab that is already active changes no selection and puts none back", async () => {
+  const env = container_setup();
+  env.tab_container.ariaFocusedItem = env.strip_tabs[0]!;
+  env.press("c");
+  env.press("Escape");
+  assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[0]);
 });

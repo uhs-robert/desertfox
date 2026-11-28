@@ -4,11 +4,13 @@ import { define } from "../shared/registry/builtin.ts";
 import { LIST_FORMATS } from "../shared/copy/link_list.ts";
 import type { ListFormat } from "../shared/copy/link_list.ts";
 import { listed_tabs } from "../shared/completion/tab_rows.ts";
-import { browser_group_deps, browser_tab_action_deps, close_tabs, group_tabs, set_muted, set_pinned } from "../background/tab_actions.ts";
+import { browser_group_deps, browser_tab_action_deps, close_tabs, group_tabs, reopen_tabs_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
 import type { GroupDeps, TabActionDeps } from "../background/tab_actions.ts";
 import { add_many_bookmarks } from "./bookmark.ts";
 import { browser_copy_tabs_deps, copy_listed_tabs } from "./copy_tabs.ts";
 import type { CopyTabsDeps } from "./copy_tabs.ts";
+import { find_container_store_id, resolve_container_store_id } from "./open_target.ts";
+import type { FindContainerStoreId } from "./open_target.ts";
 import { nearest_tab } from "./tab.ts";
 import { tab_visual } from "./tab_visual.ts";
 import { attach_many_tabs } from "./window.ts";
@@ -16,9 +18,10 @@ import { attach_many_tabs } from "./window.ts";
 // The most tabs `close` takes at once. A bigger range is refused until a way to confirm exists.
 export const CLOSE_LIMIT = 10;
 
-export type ActTab = { id: number; index: number; active: boolean; pinned: boolean; muted: boolean; hidden: boolean; group_id: number; url: string; title: string };
+export type ActTab = { id: number; index: number; active: boolean; pinned: boolean; muted: boolean; hidden: boolean; group_id: number; url: string; title: string; cookie_store_id: string | undefined; incognito: boolean };
 
-export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove"> & {
+export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab"> & {
+  find_container_store_id: FindContainerStoreId;
   // The tabs Firefox shows as selected in the window, in strip order. A window with no selection answers the active tab.
   // `tab_id` is the tab the action came from: the moves it sent before are waited for.
   selected_tabs: (window_id: number, tab_id: number | undefined) => Promise<ActTab[]>;
@@ -32,7 +35,7 @@ export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remov
   bookmark: (ctx: CommandContext, tabs: ActTab[]) => Promise<void>;
 };
 
-export type TabAction = "close" | "pin" | "mute" | "reload" | "copy" | "group" | "attach" | "bookmark";
+export type TabAction = "close" | "pin" | "mute" | "reload" | "copy" | "group" | "attach" | "bookmark" | "reopen";
 
 export function make_tab_act_handler(deps: TabActDeps) {
   // Focus moves to the nearest tab outside the range first, so Firefox does not pick its own. A tab of a collapsed group is a poor target, so it counts only when no other tab is outside, and a hidden tab never takes the focus.
@@ -51,8 +54,16 @@ export function make_tab_act_handler(deps: TabActDeps) {
     await close_tabs(deps, tabs.map((tab) => tab.id));
   }
 
+  // Each tab opens in place and its old tab closes, in strip order, so the range keeps its order. The active tab stays the active one. A tab already in the container stays, and a tab Firefox refuses to open (an about: page) stays while the rest go on.
+  async function reopen(window_id: number, tabs: ActTab[], container: string, force: boolean): Promise<void> {
+    if (tabs.some((tab) => tab.incognito)) throw new RuntimeRefusal("A private window has no containers");
+    if (!force && tabs.length > CLOSE_LIMIT) throw new RuntimeRefusal(`Refused to reopen ${tabs.length} tabs, the limit is ${CLOSE_LIMIT}. Add --force`);
+    const store_id = await resolve_container_store_id(container, deps.find_container_store_id);
+    await reopen_tabs_in_container(deps, tabs.map((tab) => ({ ...tab, window_id })), store_id, new Set(tabs.filter((tab) => tab.active).map((tab) => tab.id)));
+  }
+
   // One tab is a range of one: the keys and the typed command act on the tab itself.
-  return async (ctx: CommandContext, args: { action: TabAction; format?: ListFormat; force?: boolean }): Promise<void> => {
+  return async (ctx: CommandContext, args: { action: TabAction; format?: ListFormat; force?: boolean; container?: string }): Promise<void> => {
     if (ctx.window_id === undefined) throw new RuntimeRefusal("No window");
     const tabs = await deps.selected_tabs(ctx.window_id, ctx.tab_id);
     if (tabs.length === 0) throw new RuntimeRefusal("No tabs selected");
@@ -81,6 +92,8 @@ export function make_tab_act_handler(deps: TabActDeps) {
         return deps.attach(ctx, ids);
       case "bookmark":
         return deps.bookmark(ctx, tabs);
+      case "reopen":
+        return reopen(ctx.window_id, tabs, args.container!, args.force ?? false);
     }
   };
 }
@@ -95,6 +108,8 @@ const to_act_tab = (tab: browser.tabs.Tab): ActTab => ({
   group_id: tab.groupId ?? -1,
   url: tab.url ?? "",
   title: tab.title ?? "",
+  cookie_store_id: tab.cookieStoreId,
+  incognito: tab.incognito,
 });
 
 const by_index = (a: ActTab, b: ActTab) => a.index - b.index;
@@ -111,6 +126,7 @@ export const copy_selected_tabs =
 
 const browser_tab_act_deps: TabActDeps = {
   ...browser_tab_action_deps,
+  find_container_store_id,
   selected_tabs: async (window_id, tab_id) => {
     await tab_visual.idle(tab_id);
     const selected = (await browser.tabs.query({ windowId: window_id, highlighted: true })).map(to_act_tab);
@@ -130,14 +146,14 @@ const handler = make_tab_act_handler(browser_tab_act_deps);
 
 define("tab.act", {
   label: "Act on the selected tabs",
-  intent: `Act on the selected tabs. They are the tab range of tab visual mode, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder.`,
+  intent: `Act on the selected tabs. They are the tab range of tab visual mode, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. Reopen takes at most ${CLOSE_LIMIT} tabs unless force is on. A private window is refused.`,
   params: [
     {
       name: "action",
       type: "enum",
-      values: ["close", "pin", "mute", "reload", "copy", "group", "attach", "bookmark"],
-      value_labels: { close: "to close", pin: "to toggle the pin", mute: "to toggle the mute", reload: "to reload", copy: "to copy as a list", group: "to put in a new group", attach: "to move to another window", bookmark: "to bookmark" },
-      description: { close: "Close the tabs.", pin: "Pin the tabs, or unpin them when all are pinned.", mute: "Mute the tabs, or unmute them when all are muted.", reload: "Reload the tabs.", copy: "Copy the web tabs as a list.", group: "Put the tabs in a new group.", attach: "Move the tabs to the window used last.", bookmark: "Bookmark the web tabs." },
+      values: ["close", "pin", "mute", "reload", "copy", "group", "attach", "bookmark", "reopen"],
+      value_labels: { close: "to close", pin: "to toggle the pin", mute: "to toggle the mute", reload: "to reload", copy: "to copy as a list", group: "to put in a new group", attach: "to move to another window", bookmark: "to bookmark", reopen: "to reopen in a container" },
+      description: { close: "Close the tabs.", pin: "Pin the tabs, or unpin them when all are pinned.", mute: "Mute the tabs, or unmute them when all are muted.", reload: "Reload the tabs.", copy: "Copy the web tabs as a list.", group: "Put the tabs in a new group.", attach: "Move the tabs to the window used last.", bookmark: "Bookmark the web tabs.", reopen: "Reopen the tabs in a container." },
     },
     {
       name: "format",
@@ -149,7 +165,9 @@ define("tab.act", {
       value_labels: { plain: "as plain addresses", org: "as an Org list", title: "as page titles" },
       description: { plain: "Copy the addresses, one per line.", org: "Copy an Org list.", title: "Copy the titles, one per line." },
     },
-    { name: "force", type: "bool", default: false, when: { action: ["close"] }, description: `Close more than ${CLOSE_LIMIT} tabs.` },
+    // The one arm never holds under this param's own `when`, which is how a conditional param is required: reopen has no container to fall back on.
+    { name: "container", type: "string", short: "c", values: { from: "containers" }, default: [{ value: "default", when: { action: ["close"] } }], when: { action: ["reopen"] }, description: "Reopen in this container, or in none for default." },
+    { name: "force", type: "bool", default: false, when: { action: ["close", "reopen"] }, description: `Act on more than ${CLOSE_LIMIT} tabs.` },
   ],
   bridge: false,
   runs_in: "background",

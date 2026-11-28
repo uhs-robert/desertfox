@@ -81,14 +81,25 @@ test("a well formed state validates and keeps the args it was given", () => {
 });
 
 test("pane_groups is a list of at most four one-key tokens, kept when valid and dropped when not", () => {
-  const kept = validate_module_state(state({ pane_groups: ["E", "Q"] }));
-  assert.ok(kept.ok && JSON.stringify(kept.value.pane_groups) === '["E","Q"]');
-  for (const pane_groups of ["E", [], ["g e"], [""], [5], ["a", "b", "c", "d", "e"], null]) {
+  const kept = validate_module_state(state({ pane_groups: ["e", "Q"] }));
+  assert.ok(kept.ok && JSON.stringify(kept.value.pane_groups) === '["e","Q"]');
+  for (const pane_groups of ["e", [], ["g e"], [""], [5], ["a", "b", "c", "d", "e"], null]) {
     const checked = validate_module_state(state({ pane_groups }));
     assert.ok(checked.ok && !("pane_groups" in checked.value), JSON.stringify(pane_groups));
   }
   const absent = validate_module_state(state());
   assert.ok(absent.ok && !("pane_groups" in absent.value));
+});
+
+test("sidebar_groups is a list of at most four one-key tokens, kept when valid and dropped when not", () => {
+  const kept = validate_module_state(state({ sidebar_groups: ["c", "C"] }));
+  assert.ok(kept.ok && JSON.stringify(kept.value.sidebar_groups) === '["c","C"]');
+  for (const sidebar_groups of ["c", [], ["g c"], [""], [5], ["a", "b", "c", "d", "e"], null]) {
+    const checked = validate_module_state(state({ sidebar_groups }));
+    assert.ok(checked.ok && !("sidebar_groups" in checked.value), JSON.stringify(sidebar_groups));
+  }
+  const absent = validate_module_state(state());
+  assert.ok(absent.ok && !("sidebar_groups" in absent.value));
 });
 
 test("an absent tab is in normal mode and not live", () => {

@@ -139,8 +139,8 @@ test("nothing is taken with the toolbar switch off, another protocol version, no
   }
 });
 
-test("pane_groups(win) gives the state's one-key list and falls back to E for none or a bad one", () => {
-  const cases: [unknown, string[]][] = [[["H", "Q"], ["H", "Q"]], [undefined, ["E"]], [[], ["E"]], ["H", ["E"]], [["two words"], ["E"]], [[7], ["E"]], [["a", "b", "c", "d", "e"], ["E"]]];
+test("pane_groups(win) gives the state's one-key list and falls back to e for none or a bad one", () => {
+  const cases: [unknown, string[]][] = [[["H", "Q"], ["H", "Q"]], [undefined, ["e"]], [[], ["e"]], ["H", ["e"]], [["two words"], ["e"]], [[7], ["e"]], [["a", "b", "c", "d", "e"], ["e"]]];
   for (const [pane_groups, expected] of cases) {
     const { firefox, window } = started({ written: state({ pane_groups }) });
     const core = firefox.Services.desertfox_browser_module as { pane_groups(win: unknown): string[] };
@@ -877,4 +877,12 @@ test("the insert table reaches the taker as a Map of key to command: unknown com
   const none = with_taker(true);
   none.press("x");
   assert.equal(insert(none.firefox), undefined, "an extension that sends no table");
+});
+
+test("sidebar_groups(win) gives the state's one-key list and none for an absent or a bad one", () => {
+  for (const [sidebar_groups, expected] of [[["c", "C"], ["c", "C"]], [undefined, []], [["g c"], []], ["c", []], [[], []]] as [unknown, string[]][]) {
+    const { firefox, window } = started({ written: state({ sidebar_groups }) });
+    const core = firefox.Services.desertfox_browser_module as { sidebar_groups(win: unknown): string[] };
+    assert.deepEqual([...core.sidebar_groups(window.win)], expected, JSON.stringify(sidebar_groups));
+  }
 });

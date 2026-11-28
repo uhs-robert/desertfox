@@ -246,29 +246,29 @@ export async function run_cases(context) {
     await open_page("page", "p56_a", { new_tab: false });
   });
 
-  await run_case("in the history list E then L moves the sidebar to the right and E then H back, and E in the search box types", async () => {
+  await run_case("in the history list e then L moves the sidebar to the right and e then H back, and e in the search box types", async () => {
     await sidebar_table_ready();
     const at_start = () => chrome(`(async () => Services.prefs.getBoolPref("sidebar.position_start", true))()`);
     on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.position_start"))()`));
     await show_panel("viewHistorySidebar");
-    await press_keys("E");
-    await poll_until("E to type into the search box", async () => (await focus()).value === "E");
+    await press_keys("e");
+    await poll_until("e to type into the search box", async () => (await focus()).value === "e");
     await clear_search();
     await into_list();
     expect(await at_start(), "the sidebar does not start at the start side");
-    await press_keys("E", "L");
-    await explain(poll_until("EL to move the sidebar to the end", async () => !(await at_start()), { timeout_ms: 5000 }));
+    await press_keys("e", "L");
+    await explain(poll_until("eL to move the sidebar to the end", async () => !(await at_start()), { timeout_ms: 5000 }));
     await sleep(500);
     await chrome(`(async () => { ${W}.SidebarController.browser.focus(); })()`);
     await explain(poll_until("the focus to be in the sidebar", async () => (await focus()).in_panel));
-    await press_keys("E", "H");
-    await explain(poll_until("EH to move the sidebar back", async () => await at_start(), { timeout_ms: 5000 }));
+    await press_keys("e", "H");
+    await explain(poll_until("eH to move the sidebar back", async () => await at_start(), { timeout_ms: 5000 }));
     await hide_panel();
   });
 
   await run_case("in the history list, with the pane group moved to Q, Q then L moves the sidebar to the right and Q then H back", async () => {
     const dir = config_copy();
-    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"En" = ""\n"EN" = ""\n"Eu" = ""\n"Ex" = ""\n"E<" = ""\n"E>" = ""\n"E=" = ""\n"Eh" = ""\n"El" = ""\n"Ek" = ""\n"ES" = ""\n"ED" = ""\n"EH" = ""\n"EL" = ""\n"EJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\n');
+    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"en" = ""\n"eN" = ""\n"eu" = ""\n"ex" = ""\n"e<" = ""\n"e>" = ""\n"e=" = ""\n"eh" = ""\n"el" = ""\n"ek" = ""\n"ee" = ""\n"eD" = ""\n"eH" = ""\n"eL" = ""\n"eJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\n');
     await load_config_dir(dir);
     try {
       await poll_until("the state to name Q as the pane group", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["Q"]));
@@ -290,7 +290,7 @@ export async function run_cases(context) {
 
     } finally {
       await load_config_dir(config_dir);
-      await poll_until("the state to name E as the pane group again", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["E"]));
+      await poll_until("the state to name e as the pane group again", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["e"]));
     }
   });
 
