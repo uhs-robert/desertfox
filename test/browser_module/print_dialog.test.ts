@@ -16,7 +16,10 @@ const TREE: ScopeTree = {
     j: { native: "scroll.lines", args: { count: 10 }, count_rule: "repeat" },
     k: { native: "scroll.lines", args: { count: -10 }, count_rule: "repeat" },
     G: { native: "scroll.to", args: { percent: 100, axis: "y" } },
-    g: { children: { g: { native: "scroll.to", args: { percent: 0, axis: "y" } }, B: "forward", t: "forward" } },
+    g: { children: { g: { native: "scroll.to", args: { percent: 0, axis: "y" } }, B: "forward", t: "forward", i: { native: "page.focus_input", args: {} } } },
+    "]": { children: { i: { native: "page.focus_field", args: { direction: "next", steps: 1 } } } },
+    ",": { children: { b: { native: "page.blur", args: {} } } },
+    v: { native: "mode.caret", args: {} },
     i: { native: "mode.insert", args: {} },
     "<C-v>": { native: "mode.pass_next", args: {} },
     "<Enter>": "forward",
@@ -35,6 +38,7 @@ function make_target() {
   return {
     addEventListener: (type: string, listener: Listener) => void listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)),
     removeEventListener: (type: string, listener: Listener) => void listeners.get(type)?.delete(listener),
+    count: (type: string) => listeners.get(type)?.size ?? 0,
     fire: (type: string, event: FakeEvent) => [...(listeners.get(type) ?? [])].forEach((listener) => listener(event)),
   };
 }
@@ -111,6 +115,13 @@ function setup({ written = state() as unknown, system = true, dialog_frame = tru
   Object.assign(win, { windowRoot: root, document: main, location: { href: "chrome://browser/content/browser.xhtml" } });
   firefox.Services.wm = { getEnumerator: () => [win] };
   fake.load();
+  // The TabSelect listeners the dialog feature holds, counted through the window's tab container.
+  let tab_select_listeners = 0;
+  const tab_container = (fake.win as unknown as { gBrowser: { tabContainer: Record<string, (type: string, listener: Listener) => void> } }).gBrowser.tabContainer as Record<"addEventListener" | "removeEventListener", (type: string, listener: Listener) => void>;
+  for (const [method, change] of [["addEventListener", 1], ["removeEventListener", -1]] as const) {
+    const original = tab_container[method];
+    tab_container[method] = (type, listener) => (type === "TabSelect" && (tab_select_listeners += change), original(type, listener));
+  }
 
   const focus = (node: Node | null) => {
     (main.commandDispatcher as { focusedElement: Node | null }).focusedElement = node;
@@ -128,7 +139,9 @@ function setup({ written = state() as unknown, system = true, dialog_frame = tru
   const type = (...keys: string[]) => keys.map((key) => press(key));
   const core = firefox.Services.desertfox_browser_module as { hold_keys(win: unknown, owner: string): boolean; release_keys(win: unknown, owner: string): void; keys_held_by(win: unknown): unknown; share_page_hints(entry: object): void };
   const runs = () => ((firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { kind?: string; args?: { keys: string } }[]).filter((message) => message.kind === "run").map((message) => message.args!.keys);
-  return { firefox, fake, win, main, settings, frame, preview, pane, picker, field, body, focus, press, type, core, sent, runs, tab_browser };
+  const holder = () => core.keys_held_by(win);
+  const listeners_left = () => ({ mousedown: fake.listener_count("mousedown"), deactivate: fake.listener_count("deactivate"), pagehide: settings_events.count("pagehide"), tab_select: tab_select_listeners });
+  return { settings_events, holder, listeners_left, firefox, fake, win, main, settings, frame, preview, pane, picker, field, body, focus, press, type, core, sent, runs, tab_browser };
 }
 
 // The starts chrome hints lend, as test doubles: each call is noted, and the matcher is chrome hints' own rule for a held binding.
@@ -263,4 +276,54 @@ test("a key that opens the command line is spent and runs nothing, in the settin
   assert.deepEqual(runs(), [], "a line key went to the extension");
   assert.ok(type("g", "t").every((event) => event.prevented));
   assert.deepEqual(runs(), ["g t"]);
+});
+
+test("a native that would move the focus into the page under the dialog, or start a mode there, is spent and runs nothing", () => {
+  const { press, type, firefox, runs, pane, holder } = setup();
+  const ran: string[] = [];
+  const core = firefox.Services.desertfox_browser_module as { define_command(id: string, spec: object): void };
+  for (const [id, args] of [["page.focus_input", {}], ["page.focus_field", { direction: { type: "enum", values: ["next", "prev"] }, steps: { type: "int" } }], ["page.blur", {}], ["mode.caret", {}]] as const) core.define_command(id, { args, run: () => void ran.push(id) });
+  assert.ok(type("g", "i").every((event) => event.prevented));
+  assert.ok(type("]", "i").every((event) => event.prevented));
+  assert.ok(type(",", "b").every((event) => event.prevented));
+  assert.ok(press("v").prevented);
+  assert.deepEqual(ran, [], "a page native ran against the tab page");
+  assert.deepEqual(runs(), []);
+  assert.equal(holder(), undefined, "a spent key kept the hold");
+  press("j");
+  assert.equal(pane.scrollTop, 10 * LINE_PIXELS, "the keys stopped working after a spent native");
+});
+
+test("a line key that only a site rule's tree adds is spent too, and the base tree's own natives still run", () => {
+  const site_tree: ScopeTree = { children: { ...TREE.children, Q: "forward" }, line_keys: ["Q"] };
+  const { press, type, runs, tab_browser, holder, pane } = setup({ written: state({ tree: { ...TREE, line_keys: [] }, address_trees: [{ sites: ["about:config"], tree: site_tree }] }) });
+  (tab_browser as { currentURI?: unknown }).currentURI = { spec: "about:config" };
+  assert.ok(press("Q").prevented);
+  assert.deepEqual(runs(), [], "the site rule's line key went to the extension");
+  assert.equal(holder(), undefined, "the site rule's line key held the window's keys");
+  assert.ok(press("j").prevented);
+  assert.equal(pane.scrollTop, 10 * LINE_PIXELS);
+  assert.ok(type("g", "t").every((event) => event.prevented));
+  assert.deepEqual(runs(), ["g t"]);
+});
+
+test("pagehide, mousedown, TabSelect, deactivate, stop_all and the window's unload each release the dialog's key hold and take the listeners down", () => {
+  const ends: [string, (env: ReturnType<typeof setup>) => void][] = [
+    ["pagehide", (env) => env.settings_events.fire("pagehide", key_event("pagehide"))],
+    ["mousedown", (env) => env.fake.fire("mousedown")],
+    ["TabSelect", (env) => env.fake.fire_tab_select()],
+    ["deactivate", (env) => env.fake.fire("deactivate")],
+    ["stop_all", (env) => (env.firefox.Services.desertfox_browser_module as unknown as { shut_down(): void }).shut_down()],
+    ["unload", (env) => env.fake.close()],
+  ];
+  for (const [what, end] of ends) {
+    const env = setup();
+    env.press("g");
+    assert.equal(env.holder(), "print_dialog", `${what}: no hold to release`);
+    assert.deepEqual(env.listeners_left(), { mousedown: 1, deactivate: 1, pagehide: 1, tab_select: 1 }, `${what}: the sequence did not listen`);
+    end(env);
+    assert.equal(env.holder(), undefined, `${what} kept the key hold`);
+    assert.deepEqual(env.listeners_left(), { mousedown: 0, deactivate: 0, pagehide: 0, tab_select: 0 }, `${what} left a listener`);
+    env.fake.fire("keydown");
+  }
 });
