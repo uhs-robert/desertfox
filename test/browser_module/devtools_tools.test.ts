@@ -263,9 +263,8 @@ test("E then H, L or J sends the keys to the extension and adds no hello flag or
   assert.deepEqual(runs_of(firefox), [{ keys: "E H", count: 0 }, { keys: "E L", count: 0 }, { keys: "E J", count: 0 }]);
 });
 
-test("E ends on Escape, an unknown key, a native leaf, a modifier, a blur and its time, and sends nothing then", async () => {
+test("E ends on an unknown key, a native leaf, a modifier, a blur and its time, and sends nothing then", async () => {
   const ends: Record<string, (env: ReturnType<typeof started>) => boolean> = {
-    Escape: ({ press }) => press("Escape"),
     "an unknown key": ({ press }) => press("x"),
     "a key that is no leaf to forward": ({ press }) => press("S", E_SIDE),
     "a modifier": ({ press }) => press("H", { shiftKey: true, ctrlKey: true }),
@@ -281,6 +280,15 @@ test("E ends on Escape, an unknown key, a native leaf, a modifier, a blur and it
     assert.equal(env.press("H", E_SIDE), false, `H after ${name}`);
     assert.deepEqual(runs_of(env.firefox), [], name);
   }
+});
+
+test("Escape after E ends the hold and stays out of DevTools, and sends nothing", async () => {
+  const { firefox, press } = started({ written: E_STATE });
+  await settle();
+  assert.equal(press("E", E_SIDE), true);
+  assert.equal(press("Escape"), true);
+  assert.equal(press("H", E_SIDE), false);
+  assert.deepEqual(runs_of(firefox), []);
 });
 
 test("E in a field or a frame, with no pushed table, no E group or the pref off passes, and a held E never outlives them", async () => {

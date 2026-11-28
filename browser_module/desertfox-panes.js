@@ -337,16 +337,20 @@
       return false;
     }
 
-    // The windows whose toolbox has a switchHost still running. It leaves the set when that call settles, even after the cap gave its answer, so a second move never overlaps a switch in flight.
+    // The toolboxes with a switchHost still running. A toolbox leaves the set when that call settles, even after the cap gave its answer, so a second move never overlaps a switch in flight.
+    // DevTools' switchHost waits on a "host-changed" event that never comes when the switch fails inside DevTools, so a toolbox also leaves the set when it is destroyed and a while after the cap. A new toolbox starts clean.
     const moving = new WeakSet();
+    const BACKSTOP_MS = 10000;
 
     // DevTools gives the focus back to its tool once the host changed.
     async function redock(win, toolbox, direction) {
       const host = direction === "down" ? "bottom" : direction;
-      if (moving.has(win)) return refuse("DevTools is still moving");
+      if (moving.has(toolbox)) return refuse("DevTools is still moving");
       if (toolbox.hostType === host) return refuse(`DevTools is already docked ${SIDE_WORDS[direction]}`);
       if (!has_function(toolbox, "switchHost") || !has_function(win, "setTimeout")) return refuse(NOT_SUPPORTED);
-      moving.add(win);
+      moving.add(toolbox);
+      const release = () => moving.delete(toolbox);
+      if (has_function(toolbox, "once")) toolbox.once("destroy", release);
       const switched = (async () => {
         try {
           await toolbox.switchHost(host);
@@ -354,11 +358,16 @@
         } catch (error) {
           return { error };
         } finally {
-          moving.delete(win);
+          release();
         }
       })();
       let timer;
-      const gave_up = new Promise((resolve) => (timer = win.setTimeout(() => resolve({ gave_up: true }), SWITCH_HOST_WAIT_MS)));
+      const gave_up = new Promise((resolve) =>
+        (timer = win.setTimeout(() => {
+          win.setTimeout(release, BACKSTOP_MS);
+          resolve({ gave_up: true });
+        }, SWITCH_HOST_WAIT_MS)),
+      );
       const outcome = await Promise.race([switched, gave_up]);
       win.clearTimeout?.(timer);
       if (outcome.error) {

@@ -731,6 +731,20 @@ test("pane.move in DevTools answers done for a switch that lands after the cap a
   assert.deepEqual(await landed, OK);
 });
 
+test("pane.move in DevTools runs again after a switchHost that never settles, once the backstop time passes", async () => {
+  const world = pane_world();
+  world.focus_on("devtools");
+  world.toolbox.switchHost = () => new Promise(() => undefined);
+  const capped = world.ask("pane.move", { direction: "left" });
+  await next_turns();
+  world.window.run_timers();
+  assert.deepEqual(await capped, refused("DevTools did not finish moving"));
+  world.toolbox.switchHost = async (host: string) => void (world.toolbox.hostType = host);
+  // The cap timer is gone, so this runs the backstop.
+  world.window.run_timers();
+  assert.deepEqual(await world.ask("pane.move", { direction: "left" }), OK);
+});
+
 test("pane.move with the focus in a DevTools frame that is not docked here gives the DevTools refusal", async () => {
   const world = pane_world();
   world.focus_on("devtools");

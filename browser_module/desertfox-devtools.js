@@ -269,6 +269,8 @@
     function start(win, target) {
       if (!win.gBrowser || !core.may_act?.(win) || typeof core.send !== "function" || group_of(win) === undefined) return false;
       return prefix_hold.start(win, target, (token) => {
+        // Escape cancels the group and stays out of DevTools, which would open its split console.
+        if (token === "<Escape>") return true;
         if (!forwards(win, token)) return undefined;
         const sent = core.send("run", { keys: `${GROUP} ${token}`, count: 0 });
         if (!sent.ok) core.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
