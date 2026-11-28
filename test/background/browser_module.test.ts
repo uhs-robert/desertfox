@@ -6,7 +6,7 @@ import type { CheckCommandArgs } from "../../src/background/browser_module.ts";
 import { create_module_call } from "../../src/background/browser_module_call.ts";
 import { apply_mode_report, create_tab_modes } from "../../src/background/tab_modes.ts";
 import type { TabModeRecord } from "../../src/background/tab_modes.ts";
-import { DEVTOOLS_CMDLINE_KEY, DEVTOOLS_HINT_KEY, DEVTOOLS_SEARCH_KEYS, DEVTOOLS_TOOL_KEYS, DEVTOOLS_TREE_KEYS, DEVTOOLS_VISUAL_KEY, DEVTOOLS_VISUAL_KEYS, EXTENSION_TO_MODULE_KINDS, MESSAGE_MIN_GAP_MS, MODULE_TO_EXTENSION_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
+import { DEVTOOLS_CMDLINE_KEY, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_SEARCH_KEYS, DEVTOOLS_TOOL_KEYS, DEVTOOLS_TREE_KEYS, DEVTOOLS_VISUAL_KEY, DEVTOOLS_VISUAL_KEYS, EXTENSION_TO_MODULE_KINDS, MESSAGE_MIN_GAP_MS, MODULE_TO_EXTENSION_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS } from "../../src/shared/browser_module_protocol.ts";
 import type { KindTable } from "../../src/shared/browser_module_protocol.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
@@ -826,7 +826,7 @@ test("the hint key goes in the DevTools table only for a module whose hello says
   await hello({ v: 1, module_version: "1", devtools_hints: "yes" });
   assert.deepEqual(pushes().at(-1)!.args, { keys: DEVTOOLS_TREE_KEYS }, "a flag that is not true is no flag");
   await hello({ v: 1, module_version: "1", devtools_hints: true });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY] });
+  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] });
   assert.ok(validate_message(pushes().at(-1), EXTENSION_TO_MODULE_KINDS).ok);
 });
 
@@ -849,7 +849,7 @@ test("the v row and the mode's keys go only to a module whose hello says devtool
   const [visual, keys] = devtools_pushes().slice(-2);
   assert.equal(visual!.kind, "devtools.visual_keys");
   assert.deepEqual(visual!.args, { keys: DEVTOOLS_VISUAL_KEYS });
-  assert.deepEqual(keys!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_VISUAL_KEY] });
+  assert.deepEqual(keys!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_VISUAL_KEY] });
   for (const message of [visual, keys]) assert.ok(validate_message(message, EXTENSION_TO_MODULE_KINDS).ok);
 });
 
@@ -866,11 +866,11 @@ test("the search rows go only to a module whose hello says devtools_search, so a
   };
   await module.sync();
   await hello({ v: 1, module_version: "1", devtools_hints: true, devtools_visual: true });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_VISUAL_KEY] }, "an older module gets the 6 rows it knows");
+  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_VISUAL_KEY] }, "an older module gets the 7 rows it knows");
   await hello({ v: 1, module_version: "1", devtools_search: "yes" });
   assert.deepEqual(pushes().at(-1)!.args, { keys: DEVTOOLS_TREE_KEYS }, "a flag that is not true is no flag");
   await hello({ v: 1, module_version: "1", devtools_hints: true, devtools_visual: true, devtools_search: true });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_VISUAL_KEY, ...DEVTOOLS_SEARCH_KEYS] });
+  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_VISUAL_KEY, ...DEVTOOLS_SEARCH_KEYS] });
   assert.ok(validate_message(pushes().at(-1), EXTENSION_TO_MODULE_KINDS).ok);
 });
 

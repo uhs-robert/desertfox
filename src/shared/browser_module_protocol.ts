@@ -92,6 +92,8 @@ export const DEVTOOLS_TREE_KEYS: DevtoolsKeyRow[] = [
 ];
 // Pushed only to a module whose hello says `devtools_hints`: a module before it refuses a table with an action it does not know, and would lose the tree keys too.
 export const DEVTOOLS_HINT_KEY: DevtoolsKeyRow = { key: "f", action: "hints.start" };
+// A second key for the same action, under the same flag, since a module with `devtools_hints` takes any row for `hints.start`.
+export const DEVTOOLS_HINT_SEMICOLON_KEY: DevtoolsKeyRow = { key: ";", action: "hints.start" };
 // Pushed only to a module whose hello says `devtools_visual`, for the same reason.
 export const DEVTOOLS_VISUAL_KEY: DevtoolsKeyRow = { key: "v", action: "visual.start" };
 // Pushed only to a module whose hello says `devtools_search`, for the same reason.
@@ -110,7 +112,7 @@ export const DEVTOOLS_TOOL_KEYS: DevtoolsKeyRow[] = [
 export const DEVTOOLS_CMDLINE_KEY: DevtoolsKeyRow = { key: ":", action: "cmdline.open" };
 // The rows past the tree keys, each list behind the hello flag of its feature. A new feature adds its flag and rows here, and the background pushes them.
 export const DEVTOOLS_FLAGGED_KEYS = [
-  { flag: "devtools_hints", keys: [DEVTOOLS_HINT_KEY] },
+  { flag: "devtools_hints", keys: [DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] },
   { flag: "devtools_visual", keys: [DEVTOOLS_VISUAL_KEY] },
   { flag: "devtools_search", keys: DEVTOOLS_SEARCH_KEYS },
   { flag: "devtools_tools", keys: DEVTOOLS_TOOL_KEYS },
