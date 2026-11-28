@@ -1445,3 +1445,81 @@ test("the core's range table takes what tab_range_keys_of takes, and names its f
   const off = setup({ written: range_state({ enabled: false }) });
   assert.equal((off.firefox.Services.desertfox_browser_module as { tab_range_end(win: unknown): unknown }).tab_range_end(off.win), undefined);
 });
+
+// ---- The half-typed keys the sidebar tells the core, which the which-key panel reads through module_pending.
+
+type PendingCore = { module_pending(win: unknown): unknown };
+const pending_of = (env: { firefox: ReturnType<typeof setup>["firefox"]; win: unknown }) => plain((env.firefox.Services.desertfox_browser_module as PendingCore).module_pending(env.win) ?? null);
+
+test("a held g goes to the core as the sidebar's keys, and Escape, a completed or failed key, a focus move, a blur, a tab switch and the window closing clear it", () => {
+  const ends: [string, (env: ReturnType<typeof setup>) => void][] = [
+    ["Escape", (env) => env.press("Escape")],
+    ["gg", (env) => env.press("g")],
+    ["a key that binds nothing", (env) => env.press("x")],
+    ["a row of one key", (env) => env.press("j")],
+    ["a focus move", (env) => env.focus(env.page)],
+    ["a window blur", (env) => env.own.fire("blur", key_event("blur"))],
+    ["a tab switch", (env) => env.strip_events.fire("TabSelect", key_event("TabSelect"))],
+    ["the window closing", (env) => env.own.fire("unload", key_event("unload"))],
+  ];
+  for (const [why, end] of ends) {
+    const env = setup();
+    env.focus(panel_row(env.panel_doc));
+    env.press("g");
+    assert.deepEqual(pending_of(env), { keys: ["g"], source: "sidebar" }, why);
+    end(env);
+    assert.equal(pending_of(env), null, why);
+  }
+});
+
+test("the keys of a hint.browser binding go to the core as they are held, and a started binding clears them", () => {
+  const run = setup({ written: state({ chrome_hint_keys: [["g", "x", "B"]] }) });
+  const calls = with_lent_start(run);
+  run.focus(panel_row(run.panel_doc));
+  run.press("g");
+  assert.deepEqual(pending_of(run), { keys: ["g"], source: "sidebar" });
+  run.press("x");
+  assert.deepEqual(pending_of(run), { keys: ["g", "x"], source: "sidebar" });
+  run.press("B");
+  assert.equal(calls.length, 1);
+  assert.equal(pending_of(run), null);
+});
+
+test("no keys go to the core from the search box, and a g held before <A-o> gives way to the walk", () => {
+  const field = setup();
+  field.focus(make_node(field.panel_doc, "input", { type: "search" }));
+  field.press("g");
+  assert.equal(pending_of(field), null);
+
+  const once = once_setup({ written: chord_state() });
+  once.focus(panel_row(once.panel_doc));
+  once.press("g");
+  once.press("o", alt_o);
+  assert.equal(pending_of(once), null, "the sidebar's g showed under the root list");
+  once.press("g");
+  assert.deepEqual(pending_of(once), { keys: ["g"] }, "the walk's own g");
+  once.press("Escape");
+  assert.equal(pending_of(once), null);
+});
+
+test("a range prefix goes to the core as the range's keys, and its second key, Escape, a reply that ends the range or a tab switch clear it", async () => {
+  const ends: [string, (env: ReturnType<typeof range_setup>) => unknown][] = [
+    ["ga", (env) => env.press("a")],
+    ["Escape", (env) => env.press("Escape")],
+    ["a tab switch", (env) => env.strip_events.fire("TabSelect", key_event("TabSelect"))],
+    ["a focus move", (env) => env.focus(env.page)],
+    ["a reply that ends the range", (env) => env.answer(true, "off")],
+  ];
+  for (const [why, end] of ends) {
+    const env = range_setup();
+    await env.start();
+    if (why === "a reply that ends the range") {
+      env.press("p");
+      await settle();
+    }
+    env.press("g");
+    assert.deepEqual(pending_of(env), { keys: ["g"], source: "range" }, why);
+    await end(env);
+    assert.equal(pending_of(env), null, why);
+  }
+});

@@ -134,6 +134,8 @@
     const PROTOCOL_VERSION = 1;
     const MAX_WHICH_KEY_BYTES = 49152;
     const MAX_WHICH_KEY_PANELS = 64;
+    const MAX_WHICH_KEY_MODE_PANELS = 16;
+    const WHICH_KEY_MODE_SOURCES = ["sidebar", "range"];
     const MAX_WHICH_KEY_ROWS = 80;
     const MAX_WHICH_KEY_TITLE_PARTS = 8;
     const MAX_WHICH_KEY_LABEL_CHARS = 60;
@@ -178,25 +180,39 @@
       }
       return { title: [...value.title], rows };
     }
-    function read_table(value) {
-      if (!is_record(value) || !is_record(value.panels) || byte_size(value) > MAX_WHICH_KEY_BYTES) return void 0;
-      const { delay_ms, skip, border } = value;
-      if (!Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > MAX_WHICH_KEY_DELAY_MS || !WHICH_KEY_BORDERS.includes(border)) return void 0;
-      if (skip !== void 0 && !(Array.isArray(skip) && skip.length <= MAX_WHICH_KEY_SKIP && skip.every((typed) => is_shown_text(typed, MAX_KEY_CHARS * MAX_SEQUENCE_KEYS)))) return void 0;
-      const paths = Object.keys(value.panels);
-      if (paths.length > MAX_WHICH_KEY_PANELS) return void 0;
+    function read_panels(value, max_panels) {
+      if (!is_record(value)) return void 0;
+      const paths = Object.keys(value);
+      if (paths.length > max_panels) return void 0;
       const panels = /* @__PURE__ */ new Map();
       for (const path of paths) {
         const tokens = path.split(" ");
-        const panel = tokens.length <= MAX_SEQUENCE_KEYS && tokens.every(is_key_token) ? read_panel(value.panels[path]) : void 0;
+        const panel = tokens.length <= MAX_SEQUENCE_KEYS && tokens.every(is_key_token) ? read_panel(value[path]) : void 0;
         if (!panel) return void 0;
         panels.set(path, panel);
+      }
+      return panels;
+    }
+    function read_table(value) {
+      if (!is_record(value) || byte_size(value) > MAX_WHICH_KEY_BYTES) return void 0;
+      const { delay_ms, skip, border } = value;
+      if (!Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > MAX_WHICH_KEY_DELAY_MS || !WHICH_KEY_BORDERS.includes(border)) return void 0;
+      if (skip !== void 0 && !(Array.isArray(skip) && skip.length <= MAX_WHICH_KEY_SKIP && skip.every((typed) => is_shown_text(typed, MAX_KEY_CHARS * MAX_SEQUENCE_KEYS)))) return void 0;
+      const panels = read_panels(value.panels, MAX_WHICH_KEY_PANELS);
+      if (!panels) return void 0;
+      if (value.modes !== void 0 && !is_record(value.modes)) return void 0;
+      const modes = /* @__PURE__ */ new Map();
+      for (const source of WHICH_KEY_MODE_SOURCES) {
+        if (value.modes?.[source] === void 0) continue;
+        const set = read_panels(value.modes[source], MAX_WHICH_KEY_MODE_PANELS);
+        if (!set) return void 0;
+        modes.set(source, set);
       }
       const root = value.root === void 0 ? void 0 : read_panel(value.root);
       if (value.root !== void 0 && !root) return void 0;
       const hint = value.hint === void 0 ? void 0 : read_panel(value.hint);
       if (value.hint !== void 0 && !hint) return void 0;
-      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, root, hint };
+      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint };
     }
     let cached = { holder: void 0, table: void 0, theme: void 0 };
     function table_and_theme() {
@@ -251,13 +267,14 @@
     };
     let sequence_table;
     const same_keys = (left, right) => left.length === right.length && left.every((key, index) => key === right[index]);
+    const panels_of = (table, source) => source === void 0 ? table.panels : table.modes.get(source);
     const follow_prefix = create_which_key_timer(
       () => sequence_table?.table.delay_ms,
       (prefix, is_current, drawn) => {
         if (!prefix) return hide();
-        const panel = sequence_table?.table.panels.get(prefix.typed_.join(" "));
+        const panel = sequence_table && panels_of(sequence_table.table, prefix.source_)?.get(prefix.typed_.join(" "));
         const pending = core2.module_pending(win);
-        if (!panel || !is_current() || !pending || !same_keys(pending.keys, prefix.typed_)) return;
+        if (!panel || !is_current() || !pending || pending.source !== prefix.source_ || !same_keys(pending.keys, prefix.typed_)) return;
         draw(panel, sequence_table.table, sequence_table.theme, prefix.held_ === true);
         drawn();
       },
@@ -276,7 +293,7 @@
         sequence_table = void 0;
         return follow_prefix(void 0);
       }
-      follow_prefix({ mode: "normal", typed_: [...pending.keys], ...pending.held && { held_: true } }, pending.held === true);
+      follow_prefix({ mode: "normal", typed_: [...pending.keys], source_: pending.source, ...pending.held && { held_: true } }, pending.held === true);
     };
     const end_sequence = () => {
       sequence_table = void 0;

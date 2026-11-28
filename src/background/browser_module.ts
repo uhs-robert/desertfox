@@ -8,7 +8,7 @@ import type { CommandMeta, Mode } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { AddressTree, BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
+import type { AddressTree, BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -295,8 +295,39 @@ export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | un
 
 const shown_text = (text: string, max_chars: number): string => text.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, max_chars);
 
-// The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows. Undefined when which-key is off or the table is over a limit.
-export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false): WhichKeyTable | undefined {
+// The rows of the state's own tables, which the module matches outside the tree: the sidebar table, the `hint.browser` bindings the sidebar also takes, and the strip's tab range.
+export type ModeTableRows = { sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; tab_range_keys: TabRangeKeyRow[] };
+
+const node_at = (node: TreeNode | undefined, keys: string[]): TreeNode | undefined => keys.reduce<TreeNode | undefined>((at, token) => (at?.kind === "branch" && Object.hasOwn(at.children, token) ? at.children[token] : undefined), node);
+
+// One branch of the compiled leaves on `paths`, each read from the mode tree that binds it, so a panel lists only the rows a table holds. A group takes its label from the first of `label_trees` with a labeled branch on its path.
+function branch_of_rows(paths: { keys: string[]; tree: TreeNode | undefined }[], label_trees: (TreeNode | undefined)[]): TreeBranch {
+  const root: TreeBranch = { kind: "branch", children: {} };
+  const set = (at: TreeBranch, token: string, node: TreeNode): void => void Object.defineProperty(at.children, token, { value: node, enumerable: true, writable: true, configurable: true });
+  for (const { keys, tree } of paths) {
+    const leaf = node_at(tree, keys);
+    if (leaf?.kind !== "leaf") continue;
+    let at: TreeBranch | undefined = root;
+    for (const [index, token] of keys.slice(0, -1).entries()) {
+      const next: TreeNode | undefined = Object.hasOwn(at.children, token) ? at.children[token] : undefined;
+      if (next?.kind === "leaf") {
+        at = undefined;
+        break;
+      }
+      if (next === undefined) {
+        const label = label_trees.map((label_tree) => node_at(label_tree, keys.slice(0, index + 1))).find((node) => node?.kind === "branch" && node.label !== undefined)?.label;
+        set(at, token, { kind: "branch", children: {}, ...(label !== undefined && { label }) });
+      }
+      at = at.children[token] as TreeBranch;
+    }
+    const last = keys.at(-1)!;
+    if (at && !Object.hasOwn(at.children, last)) set(at, last, leaf);
+  }
+  return root;
+}
+
+// The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. Undefined when which-key is off or the table is over a limit.
+export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, mode_rows?: ModeTableRows): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
   if (!normal || !(delay_ms >= 0)) return undefined;
@@ -307,23 +338,37 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     const rows = panel.rows.slice(0, MAX_WHICH_KEY_ROWS).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));
     return rows.length > 0 ? { title: panel.title.slice(-MAX_WHICH_KEY_TITLE_PARTS).map((part) => shown_text(part, MAX_WHICH_KEY_LABEL_CHARS)), rows } : undefined;
   };
-  const add_panels = (branch: TreeBranch, path: string[]): void => {
+  const add_panels = (into: Record<string, WhichKeyTablePanel>, top: TreeBranch, branch: TreeBranch, path: string[]): void => {
     for (const [token, child] of Object.entries(branch.children)) {
       if (child.kind !== "branch" || token === "") continue;
       const keys = [...path, token];
-      const panel = table_panel_of(panel_after_prefix(shown, keys, find_command, border));
-      if (panel) panels[keys.join(" ")] = panel;
-      add_panels(child, keys);
+      const panel = table_panel_of(panel_after_prefix(top, keys, find_command, border));
+      if (panel) Object.defineProperty(into, keys.join(" "), { value: panel, enumerable: true, writable: true, configurable: true });
+      add_panels(into, top, child, keys);
     }
   };
+  const modes: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>> = {};
   // A delay of 0 turns the prefix panels off. The root list stays, as on a page, where the command ignores the delay.
-  if (delay_ms > 0) add_panels(shown, []);
+  if (delay_ms > 0) {
+    add_panels(panels, shown, shown, []);
+    const modes_tree = current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined;
+    const mode_branches: Record<WhichKeyModeSource, TreeBranch> = {
+      // The sidebar lists its own rows only: the normal keys do not run there.
+      sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["sidebar"] })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
+      range: branch_of_rows((mode_rows?.tab_range_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["tab_visual"] })), [modes_tree?.["tab_visual"], normal]),
+    };
+    for (const [source, branch] of Object.entries(mode_branches) as [WhichKeyModeSource, TreeBranch][]) {
+      const set: Record<string, WhichKeyTablePanel> = {};
+      add_panels(set, branch, branch, []);
+      if (Object.keys(set).length > 0) modes[source] = set;
+    }
+  }
   const skip = keymap?.which_key_skip?.slice(0, MAX_WHICH_KEY_SKIP);
   const root = table_panel_of(panel_after_prefix(shown, [], find_command, border));
   // The hint mode key list is the `hint` tree whole: the scope tree cuts the normal keys only, and a session lists all its keys.
   const hint_branch = current_keymap(keymap)?.modes.hint;
   const hint = hint_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(hint_branch, [], find_command, border)) : undefined;
-  const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }) };
+  const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }), ...(Object.keys(modes).length > 0 && { modes }) };
   const checked = which_key_table_of(table);
   if (!checked) console.warn(`DesertFox: the which-key panels of locked pages were left out, because they are over the limit of ${MAX_WHICH_KEY_PANELS} panels or ${MAX_WHICH_KEY_BYTES} bytes`);
   return checked;
@@ -672,12 +717,15 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const bar_theme = bar_theme_of(await deps.read_theme?.());
     const blur_on_load = (await deps.read_blur_on_load?.()) === true;
     const keymap = disabled ? undefined : await deps.read_keymap();
+    const sidebar_keys = sidebar_rows_of(keymap, deps.check_args);
+    const tab_range_keys = tab_range_rows_of(keymap, deps.check_args);
+    const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
     // A tree over its cap is left out, and the module falls back to the single keys, which stay.
     // The root list keys stay with the page until the module says it shows the list and the table carries the list.
     const locked_keys = (check_args: CheckCommandArgs) => {
       const scope = keymap && deps.locked_commands && scope_tree_of(keymap, deps.locked_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states) : undefined, check_args };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, { sidebar_keys, chrome_hint_keys, tab_range_keys }) : undefined, check_args };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
     const with_visual: CheckCommandArgs = hello_visual ? deps.check_args : (id, args) => {
@@ -690,9 +738,6 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const { fits, which_key } = locked;
     // The pages of site rules take the same checked leaves, so the root list leaf follows the same hello rule there.
     const address_trees = fits && deps.locked_commands ? address_trees_of_keymap(keymap, deps.locked_commands, locked.check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) })) : [];
-    const sidebar_keys = sidebar_rows_of(keymap, deps.check_args);
-    const tab_range_keys = tab_range_rows_of(keymap, deps.check_args);
-    const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
     const normal_once_keys = normal_once_keys_of_keymap(keymap);
     const focus_keys = fits ? focus_keys_of_keymap(keymap, fits) : [];
     const pane_groups = pane_groups_of_keymap(keymap);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import "../../src/background/command_modules.ts";
-import { which_key_table_of_keymap } from "../../src/background/browser_module.ts";
+import { chrome_hint_keys_of_keymap, sidebar_rows_of, tab_range_rows_of, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
@@ -13,17 +13,19 @@ import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
+import { plain } from "./chrome_windows.ts";
 import { COMMANDS_FILE, create_firefox, IME_DISABLED, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
 const WHICH_KEY_FILE = "desertfox-whichkey.js";
 const KEYMAP = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
-const TREE = scope_tree_of(KEYMAP, locked_page_command_ids(registry.list()), (id, args) => {
+const real_check = (id: string, args: Record<string, unknown> | undefined) => {
   const command = registry.get(id);
   const checked = command && check_args(command, args);
   return checked?.ok ? checked.args : undefined;
-});
-const TABLE = which_key_table_of_keymap(KEYMAP, TREE, (id) => registry.get(id))!;
+};
+const TREE = scope_tree_of(KEYMAP, locked_page_command_ids(registry.list()), real_check);
+const TABLE = which_key_table_of_keymap(KEYMAP, TREE, (id) => registry.get(id), false, false, false, { sidebar_keys: sidebar_rows_of(KEYMAP, real_check), chrome_hint_keys: chrome_hint_keys_of_keymap(KEYMAP), tab_range_keys: tab_range_rows_of(KEYMAP, real_check) })!;
 const COLORS = { bg_core: "#101010", fg_core: "#cdd6f4", primary: "#89b4fa", secondary: "#b4befe" };
 const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: TREE, which_key: TABLE, bar_theme: { dark: COLORS, light: { ...COLORS, bg_core: "#eff1f5" } }, ...patch });
 
@@ -91,7 +93,7 @@ class FakeElement {
   }
 }
 
-type Core = { show_root_list(win: unknown): void; hide_root_list(win: unknown): void; module_pending(win: unknown): unknown; shut_down(): void; watch_pending(fn: (win: unknown) => void): () => void };
+type Core = { show_root_list(win: unknown): void; hide_root_list(win: unknown): void; module_pending(win: unknown): unknown; shut_down(): void; watch_pending(fn: (win: unknown) => void): () => void; set_pending_keys(win: unknown, source: unknown, keys: unknown, options?: { held?: boolean }): boolean };
 
 function make_chrome_window(firefox: ReturnType<typeof create_firefox>, { fail_progress = false, dark = true } = {}) {
   const window = firefox.make_window();
@@ -625,6 +627,9 @@ test("the feature's copy of the names and limits equals src/shared", () => {
   assert.equal(new RegExp(`const PROTOCOL_VERSION = (\\d+);`).exec(source)?.[1], String(BROWSER_MODULE_PROTOCOL_VERSION));
   assert.match(source, new RegExp(`const STATE_STORAGE_KEY = "${protocol.BROWSER_MODULE_STATE_STORAGE_KEY}";`));
   assert.deepEqual(JSON.parse(/const WHICH_KEY_BORDERS = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_BORDERS);
+  assert.equal(constant("MAX_WHICH_KEY_MODE_PANELS"), String(protocol.MAX_WHICH_KEY_MODE_PANELS));
+  assert.deepEqual(JSON.parse(/const WHICH_KEY_MODE_SOURCES = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_MODE_SOURCES);
+  assert.deepEqual(JSON.parse(/const PENDING_SOURCES = (\[[^\]]*\]);/.exec(source_of("desertfox-browser.js"))![1]!), protocol.WHICH_KEY_MODE_SOURCES, "the core's list of sources");
   const roles = JSON.parse(/const THEME_ROLES = (\[[^\]]*\]);/.exec(source)![1]!) as string[];
   assert.ok(roles.every((role) => (protocol.BAR_ROLES as readonly string[]).includes(role)));
 });
@@ -644,4 +649,119 @@ test("watch_pending hears each key the taker saw and each reset, with the window
   firefox.set_pref(true);
   type("g");
   assert.equal(heard.length, 4);
+});
+
+// ---- Keys another feature holds half typed (`set_pending_keys`): the sidebar table and the strip's tab range.
+
+const mode_rows_of = (source: "sidebar" | "range", path: string) => TABLE.modes![source]![path]!.rows.map((row) => `${row.keys}➜${row.command}`);
+const window_of = (window: { win: { context?: unknown } }) => vm.runInContext("globalThis", window.win.context as vm.Context);
+
+test("a feature's half-typed keys show the panel of its own set after the delay, and clearing them hides it", () => {
+  const { core, window, shown } = started();
+  const win = window_of(window);
+  assert.equal(core.set_pending_keys(win, "sidebar", ["g"]), true);
+  assert.equal(shown(), undefined, "nothing before the delay");
+  window.run_timers();
+  assert.deepEqual(shown(), { title: "+Go", rows: mode_rows_of("sidebar", "g"), footer: "ESCclose", frame: "frame square" });
+  assert.notDeepEqual(shown()?.rows, rows_of("g"), "the sidebar g listed the Go group");
+  core.set_pending_keys(win, "sidebar", undefined);
+  assert.equal(shown(), undefined);
+  core.set_pending_keys(win, "range", ["y"]);
+  window.run_timers();
+  assert.deepEqual([shown()?.title, shown()?.rows], ["+Copy", mode_rows_of("range", "y")]);
+  core.set_pending_keys(win, "range", ["g"], { held: true });
+  window.run_timers();
+  assert.deepEqual([shown()?.rows, shown()?.footer], [mode_rows_of("range", "g"), "SPCleaveESCclose"]);
+  core.set_pending_keys(win, "range", undefined);
+  window.run_timers();
+  assert.equal(shown(), undefined);
+});
+
+test("set_pending_keys refuses a source off the list and bad keys, and one source's clear leaves another's keys", () => {
+  const { core, window } = started();
+  const win = window_of(window);
+  for (const [source, keys] of [["devtools", ["g"]], ["panels", ["g"]], ["sidebar", []], ["sidebar", ["g x"]], ["sidebar", "g"], ["sidebar", Array(9).fill("g")], ["sidebar", ["\u0007"]]] as const) assert.equal(core.set_pending_keys(win, source, keys), false, JSON.stringify([source, keys]));
+  assert.equal(core.module_pending(win), undefined);
+  core.set_pending_keys(win, "sidebar", ["g"]);
+  core.set_pending_keys(win, "range", undefined);
+  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"], source: "sidebar" });
+});
+
+test("a page walk wins over a stale sidebar pending, a page key drops it, and the sidebar's clear leaves the walk", () => {
+  const { core, window, shown, type } = started();
+  const win = window_of(window);
+  core.set_pending_keys(win, "sidebar", ["g"]);
+  type("g");
+  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"] });
+  window.run_timers();
+  assert.deepEqual(shown()?.rows, rows_of("g"), "the stale sidebar g drew over the page walk");
+  core.set_pending_keys(win, "sidebar", undefined);
+  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"] }, "the sidebar cleared the page walk");
+  window.run_timers();
+  assert.deepEqual(shown()?.rows, rows_of("g"));
+  type("Escape");
+  assert.equal(core.module_pending(win), undefined, "the page key left the sidebar's keys");
+  // Keys a feature sets while the walk holds keys wait behind the walk.
+  type("g");
+  core.set_pending_keys(win, "range", ["y"]);
+  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"] }, "a feature's keys hid the walk under way");
+  window.run_timers();
+  assert.deepEqual(shown()?.rows, rows_of("g"));
+  type("Escape");
+  // A page walk that ends while a feature's keys are set leaves no panel of them either: the page key dropped them.
+  core.set_pending_keys(win, "sidebar", ["g"]);
+  type("g", "g");
+  window.run_timers();
+  assert.deepEqual([core.module_pending(win), shown()], [undefined, undefined]);
+});
+
+test("a feature's keys end with a tab switch, a reset of every window and a shut down", () => {
+  const tab = started();
+  tab.core.set_pending_keys(window_of(tab.window), "sidebar", ["g"]);
+  tab.on_tab(tab.second);
+  tab.window.run_timers();
+  assert.deepEqual([tab.core.module_pending(window_of(tab.window)), tab.shown()], [undefined, undefined], "tab switch");
+  tab.on_tab(tab.first);
+  assert.equal(tab.core.module_pending(window_of(tab.window)), undefined, "the keys came back with their tab");
+
+  const off = started();
+  off.core.set_pending_keys(window_of(off.window), "range", ["y"]);
+  off.window.run_timers();
+  assert.ok(off.shown());
+  off.firefox.set_pref(false);
+  off.window.run_timers();
+  assert.deepEqual([off.core.module_pending(window_of(off.window)), off.shown()], [undefined, undefined], "module off");
+
+  const shut = started();
+  shut.core.set_pending_keys(window_of(shut.window), "sidebar", ["g"]);
+  shut.core.shut_down();
+  shut.window.run_timers();
+  assert.deepEqual([shut.core.module_pending(window_of(shut.window)), shut.shown()], [undefined, undefined], "shut down");
+});
+
+test("two windows keep separate feature keys", () => {
+  const { firefox, core, window, shown } = started();
+  const other = make_chrome_window(firefox);
+  core.set_pending_keys(window_of(window), "sidebar", ["g"]);
+  core.set_pending_keys(window_of(other.window), "range", ["y"]);
+  window.run_timers();
+  other.window.run_timers();
+  assert.deepEqual([shown()?.title, other.shown()?.title], ["+Go", "+Copy"]);
+  core.set_pending_keys(window_of(other.window), "range", undefined);
+  assert.equal(other.shown(), undefined);
+  assert.deepEqual(plain(core.module_pending(window_of(window))), { keys: ["g"], source: "sidebar" });
+  assert.ok(shown(), "the first window lost its panel");
+});
+
+test("a table with no panel set, or a hostile one, draws nothing for a feature's keys", () => {
+  const { modes: _, ...without } = TABLE;
+  const none = started({ written: state({ which_key: without }) });
+  none.core.set_pending_keys(window_of(none.window), "sidebar", ["g"]);
+  none.window.run_timers();
+  assert.equal(none.shown(), undefined);
+  const hostile = started({ written: state({ which_key: { ...TABLE, modes: { sidebar: { g: { title: ["x"], rows: [{ keys: "g", command: "\u202e" }] } } } } }) });
+  hostile.core.set_pending_keys(window_of(hostile.window), "sidebar", ["g"]);
+  hostile.type("g");
+  hostile.window.run_timers();
+  assert.equal(hostile.shown(), undefined, "a bad set must leave the whole table out");
 });

@@ -1,6 +1,6 @@
 // DesertFox browser module, the which-key feature: the panel of the keys that can follow a half-typed sequence, on pages where no DesertFox page code runs. See docs/design/browser_module.md, "Which-key on locked pages".
 // tools/build_browser_module.ts bundles this file with the page panel's own sheet, layout, element tree and timer into browser_module/desertfox-whichkey.js, so both panels look and time alike.
-// It runs in each browser window and never adopts into the core's sandbox, so a fault here cannot reach the key path. The core tells it when the half-typed keys change (`watch_pending`), and it reads them with `module_pending`.
+// It runs in each browser window and never adopts into the core's sandbox, so a fault here cannot reach the key path. The core tells it when the half-typed keys change (`watch_pending`), and it reads them with `module_pending`: the walk's keys, or the keys a feature set with `set_pending_keys`, whose `source` picks the panel set.
 // The rows come from the state's `which_key` table (src/shared/browser_module_protocol.ts), read as foreign input. It builds DOM with createElement and textContent only, and no text of the state reaches markup or a style rule except as a checked color.
 // It sends nothing and writes nothing: the half-typed keys never leave the module.
 
@@ -39,6 +39,8 @@ function start(win, core, undo) {
   const PROTOCOL_VERSION = 1;
   const MAX_WHICH_KEY_BYTES = 49152;
   const MAX_WHICH_KEY_PANELS = 64;
+  const MAX_WHICH_KEY_MODE_PANELS = 16;
+  const WHICH_KEY_MODE_SOURCES = ["sidebar", "range"];
   const MAX_WHICH_KEY_ROWS = 80;
   const MAX_WHICH_KEY_TITLE_PARTS = 8;
   const MAX_WHICH_KEY_LABEL_CHARS = 60;
@@ -91,26 +93,42 @@ function start(win, core, undo) {
     return { title: [...value.title], rows };
   }
 
-  // which_key_table_of: the whole table, or undefined when any part of it is bad. The panels go in a Map, so no path can reach a prototype.
-  function read_table(value) {
-    if (!is_record(value) || !is_record(value.panels) || byte_size(value) > MAX_WHICH_KEY_BYTES) return undefined;
-    const { delay_ms, skip, border } = value;
-    if (!Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > MAX_WHICH_KEY_DELAY_MS || !WHICH_KEY_BORDERS.includes(border)) return undefined;
-    if (skip !== undefined && !(Array.isArray(skip) && skip.length <= MAX_WHICH_KEY_SKIP && skip.every((typed) => is_shown_text(typed, MAX_KEY_CHARS * MAX_SEQUENCE_KEYS)))) return undefined;
-    const paths = Object.keys(value.panels);
-    if (paths.length > MAX_WHICH_KEY_PANELS) return undefined;
+  // Panels by path in a Map, so no path can reach a prototype, or undefined when any is bad.
+  function read_panels(value, max_panels) {
+    if (!is_record(value)) return undefined;
+    const paths = Object.keys(value);
+    if (paths.length > max_panels) return undefined;
     const panels = new Map();
     for (const path of paths) {
       const tokens = path.split(" ");
-      const panel = tokens.length <= MAX_SEQUENCE_KEYS && tokens.every(is_key_token) ? read_panel(value.panels[path]) : undefined;
+      const panel = tokens.length <= MAX_SEQUENCE_KEYS && tokens.every(is_key_token) ? read_panel(value[path]) : undefined;
       if (!panel) return undefined;
       panels.set(path, panel);
+    }
+    return panels;
+  }
+
+  // which_key_table_of: the whole table, or undefined when any part of it is bad. A panel set of a source not on the list is left out.
+  function read_table(value) {
+    if (!is_record(value) || byte_size(value) > MAX_WHICH_KEY_BYTES) return undefined;
+    const { delay_ms, skip, border } = value;
+    if (!Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > MAX_WHICH_KEY_DELAY_MS || !WHICH_KEY_BORDERS.includes(border)) return undefined;
+    if (skip !== undefined && !(Array.isArray(skip) && skip.length <= MAX_WHICH_KEY_SKIP && skip.every((typed) => is_shown_text(typed, MAX_KEY_CHARS * MAX_SEQUENCE_KEYS)))) return undefined;
+    const panels = read_panels(value.panels, MAX_WHICH_KEY_PANELS);
+    if (!panels) return undefined;
+    if (value.modes !== undefined && !is_record(value.modes)) return undefined;
+    const modes = new Map();
+    for (const source of WHICH_KEY_MODE_SOURCES) {
+      if (value.modes?.[source] === undefined) continue;
+      const set = read_panels(value.modes[source], MAX_WHICH_KEY_MODE_PANELS);
+      if (!set) return undefined;
+      modes.set(source, set);
     }
     const root = value.root === undefined ? undefined : read_panel(value.root);
     if (value.root !== undefined && !root) return undefined;
     const hint = value.hint === undefined ? undefined : read_panel(value.hint);
     if (value.hint !== undefined && !hint) return undefined;
-    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, root, hint };
+    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, modes, root, hint };
   }
 
   // The state is read when a sequence starts, not watched. The extension's bucket keeps the holder it wrote until the next write, so the same holder means the same table.
@@ -180,14 +198,16 @@ function start(win, core, undo) {
   // The table and theme of the sequence under way, read once when its first key comes.
   let sequence_table;
   const same_keys = (left, right) => left.length === right.length && left.every((key, index) => key === right[index]);
+  // The walk's keys have no source and read the tree's panels.
+  const panels_of = (table, source) => (source === undefined ? table.panels : table.modes.get(source));
   const follow_prefix = create_which_key_timer(
     () => sequence_table?.table.delay_ms,
     (prefix, is_current, drawn) => {
       if (!prefix) return hide();
-      const panel = sequence_table?.table.panels.get(prefix.typed_.join(" "));
-      // The keys may have changed with no key the core saw: a tab switch, a load.
+      const panel = sequence_table && panels_of(sequence_table.table, prefix.source_)?.get(prefix.typed_.join(" "));
+      // The keys may have changed with no key the core saw: a tab switch, a load, or the same keys from another source.
       const pending = core.module_pending(win);
-      if (!panel || !is_current() || !pending || !same_keys(pending.keys, prefix.typed_)) return;
+      if (!panel || !is_current() || !pending || pending.source !== prefix.source_ || !same_keys(pending.keys, prefix.typed_)) return;
       draw(panel, sequence_table.table, sequence_table.theme, prefix.held_ === true);
       drawn();
     },
@@ -208,7 +228,7 @@ function start(win, core, undo) {
       return follow_prefix(undefined);
     }
     // A hold shows its panel at once, since the user chose to keep the group open.
-    follow_prefix({ mode: "normal", typed_: [...pending.keys], ...(pending.held && { held_: true }) }, pending.held === true);
+    follow_prefix({ mode: "normal", typed_: [...pending.keys], source_: pending.source, ...(pending.held && { held_: true }) }, pending.held === true);
   };
   const end_sequence = () => {
     sequence_table = undefined;
