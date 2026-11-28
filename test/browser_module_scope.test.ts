@@ -670,14 +670,19 @@ test("the typed line maps to the same page action as the key of the same args, f
     }
     return found?.steps[0]?.invocation.args;
   };
+  const mapped = new Set<string>();
   for (const typed of hint_keys) {
     const raw = args_of(typed);
     const checked = real_check("hint.run", raw);
     assert.ok(checked, typed);
-    for (const flags of [[false, false, false, false], [true, false, false, false], [true, true, false, false], [true, true, true, false], [true, true, true, true]] as const) {
-      assert.deepEqual(page_hint_choice_of(checked, ...flags), page_hint_action_of(keymap, typed, ...flags), `${typed} ${flags.join(" ")}`);
+    for (const flags of [[false, false, false, false], [true, false, false, false], [true, true, false, false], [true, true, true, false], [true, true, true, true], [true, true, true, true, true, false], [true, true, true, true, false, true], [true, true, true, true, true, true]] as const) {
+      const choice = page_hint_choice_of(checked, ...flags);
+      assert.deepEqual(choice, page_hint_action_of(keymap, typed, ...flags), `${typed} ${flags.join(" ")}`);
+      if (choice.ok && choice.filter === "frames") mapped.add("frames");
+      if (choice.ok && (choice.action === "caret" || choice.action === "visual")) mapped.add(choice.action);
     }
   }
+  assert.deepEqual([...mapped].sort(), ["caret", "frames", "visual"], "the frame and visual rows were compared as mapped choices");
 });
 
 test("a typed hint line with an arg the keys never map is refused, and a plain one maps", () => {

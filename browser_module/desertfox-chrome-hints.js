@@ -997,9 +997,15 @@
     const LINE_PANEL_WAIT_MS = 1000;
     function line_panel_closed(win) {
       return new Promise((resolve) => {
-        const started = Date.now();
-        const check = () => (!win.document.getElementById(LINE_PANEL_ID) || Date.now() - started >= LINE_PANEL_WAIT_MS ? resolve() : win.setTimeout(check, 20));
-        check();
+        const panel = win.document.getElementById(LINE_PANEL_ID);
+        if (!panel || panel.state === "closed") return resolve();
+        const done = () => {
+          panel.removeEventListener("popuphidden", done);
+          win.clearTimeout(timer);
+          resolve();
+        };
+        const timer = win.setTimeout(done, LINE_PANEL_WAIT_MS);
+        panel.addEventListener("popuphidden", done);
       });
     }
 
@@ -1014,7 +1020,7 @@
       if (!win) return { ok: false, error: "The tab that asked is gone" };
       if (!core.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
       await line_panel_closed(win);
-      if (win.closed || Services.focus.activeWindow !== win || tabs_of(win).selectedTab !== tab) return { ok: false, error: "The tab that asked is no longer selected" };
+      if (win.closed || !core.may_act(win) || Services.focus.activeWindow !== win || tabs_of(win).selectedTab !== tab) return { ok: false, error: "The tab that asked is no longer selected" };
       const browser = tab.linkedBrowser;
       const doc = page_document(browser);
       const kind = doc ? undefined : content_kind(browser);
