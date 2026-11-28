@@ -314,11 +314,13 @@ test("E in a field or a frame, with no pushed table, no E group or the pref off 
   assert.deepEqual(runs_of(off.firefox), []);
 });
 
-test("E does not start in a DevTools window of its own, which has no tab for a pane command", async () => {
-  const { window, press } = started({ written: E_STATE });
+test("E starts in a DevTools window of its own, which has no tab browser, and sends the same group keys", async () => {
+  const { window, press, firefox } = started({ written: E_STATE });
   await settle();
   (window.win as { gBrowser?: unknown }).gBrowser = undefined;
-  assert.equal(press("E", E_SIDE), false);
+  assert.equal(press("E", E_SIDE), true);
+  assert.equal(press("J", E_SIDE), true);
+  assert.deepEqual(runs_of(firefox), [{ keys: "E J", count: 0 }]);
 });
 
 test("toolbox_place names a docked toolbox even under its own about:devtools-toolbox document, and a toolbox tab and the page apart", async () => {

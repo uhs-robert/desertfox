@@ -307,6 +307,8 @@
     const SIDE_WORDS = { left: "on the left", right: "on the right", down: "at the bottom" };
 
     async function move({ direction }) {
+      const active = Services.focus?.activeWindow;
+      if (!active?.closed && active?.document?.documentElement?.getAttribute("windowtype") === "devtools:toolbox") return move_from_devtools_window(active, direction);
       const where = focused_window();
       if (where.problem) return refuse(where.problem);
       const place = focus_place(where);
@@ -315,6 +317,14 @@
       if (place.sidebar) return move_sidebar(where.win, direction);
       if (direction === "down") return refuse("Focus DevTools first");
       return swap_pane(where, direction);
+    }
+
+    // A DevTools window is no browser window, so the toolbox comes from the shim's list, by the window that holds it. Only its own toolbox moves, and switchHost docks it into the window of its tab.
+    function move_from_devtools_window(win, direction) {
+      const shim = export_of("chrome://devtools-startup/content/DevToolsShim.sys.mjs", "DevToolsShim");
+      if (!has_function(shim, "isInitialized") || !has_function(shim, "getToolboxes")) return refuse(NOT_SUPPORTED);
+      const toolbox = shim.isInitialized() ? shim.getToolboxes().find((each) => each.topWindow === win) : undefined;
+      return toolbox ? redock(win, toolbox, direction) : refuse("DevTools is not ready to move");
     }
 
     // { toolbox } with the focus in docked DevTools, { sidebar: true } in the sidebar, {} anywhere else, which moves the selected tab's pane.
