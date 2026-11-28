@@ -56,7 +56,7 @@ const LAYER_COUNT = `(async () => { ${TOOLBOX} if (!tb) return 0; let count = 0;
 const TREE_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>tree</title><main><section><p>one</p><p>two</p></section><p>three</p></main><div style='height:4000px'></div>")}`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, in_background, clear_notices, config_copy, load_config_dir, config_dir } = context;
+  const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, in_background, clear_notices, config_copy, load_config_dir, config_dir, spawn_client } = context;
   const steps = module_steps(context);
   const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
 
@@ -830,24 +830,66 @@ export async function run_cases(context) {
     await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
   });
 
-  await run_case(": in a DevTools window of its own opens no line and asks the extension for a notice, since nothing there names the inspected tab", async () => {
+  await run_case(": in a DevTools window of its own opens the command line over the inspected page, with that tab put in front, and Escape gives the focus back to the DevTools window", async () => {
     await home("bm_dt_cmdline_window");
     await open_tab(TREE_PAGE);
     await show_tool("inspector");
+    const tab_id_of_selected = `ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent.apiManager.global.tabTracker.getId(${W}.gBrowser.selectedTab)`;
+    const inspected_tab_id = await chrome(`(async () => ${tab_id_of_selected})()`);
+    // The line raises another Firefox window by window.focus(). Hyprland grants that only with focus_on_activate, which the test session leaves at its default, off, so this case turns it on.
+    const focus_on_activate = (on) => new Promise((resolve) => spawn_client(["hyprctl", "eval", `hl.config({ misc = { focus_on_activate = ${on} } })`], "hyprctl.log").on("exit", resolve));
+    await focus_on_activate(true);
+    on_teardown(() => focus_on_activate(false));
     await in_devtools_window(async () => {
-      const NOTICE = "The command line cannot tell which tab this DevTools inspects, so it does not open here";
-      const notices = async () => Object.values((await in_background(`browser.notifications.getAll()`)) ?? {}).map((notice) => notice.message);
-      await clear_notices();
-      on_teardown(clear_notices);
-      const asks_before = (((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask")).length;
-      await press_keys(":");
-      await poll_until("the ask without a tab to reach the extension", async () => {
+      // The browser window shows another tab, so the line has to bring the inspected one to the front. The toolbox is kept from before the switch, as TOOLBOX reads the selected tab.
+      await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_window_toolbox = tb; })()`);
+      const WINDOW_TOOLBOX = "const tb = Services.desertfox_key_test_window_toolbox;";
+      const devtools_window_active = () => chrome(`(async () => { ${WINDOW_TOOLBOX} return !!tb && Services.focus.activeWindow === tb.topWindow; })()`);
+      const marked_element_focused = () => chrome(`(async () => { ${WINDOW_TOOLBOX} const doc = tb.getPanel("inspector").markup.doc; return !!Services.desertfox_key_test_focus && doc.activeElement === Services.desertfox_key_test_focus && Services.focus.focusedWindow === doc.defaultView; })()`);
+      on_teardown(() => chrome(`(async () => { delete Services.desertfox_key_test_focus; delete Services.desertfox_key_test_window_toolbox; for (const w of Services.wm.getEnumerator(null)) w.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); })()`));
+      try {
+        await chrome(`(async () => { ${W}.gBrowser.selectedTab = ${W}.gBrowser.tabs[0]; })()`);
+        const focus_now = () => chrome(`(async () => { const el = Services.focus.focusedElement; return String(Services.focus.activeWindow?.document?.documentElement?.getAttribute("windowtype")) + " " + String(Services.focus.focusedWindow?.location?.href) + " " + (el ? el.localName + "." + el.className : "no element"); })()`);
+        await poll_until("the DevTools window to have the focus, on a markup element", () =>
+          chrome(`(async () => {
+            ${WINDOW_TOOLBOX}
+            const inspector = tb.getPanel("inspector");
+            const node = inspector.selection.nodeFront;
+            tb.topWindow.focus();
+            inspector.markup.doc.defaultView.focus();
+            inspector.markup.getContainer(node)?.focus();
+            Services.desertfox_key_test_focus = inspector.markup.doc.activeElement;
+            return Services.focus.activeWindow === tb.topWindow && Services.focus.focusedWindow === inspector.markup.doc.defaultView;
+          })()`),
+        { timeout_ms: 5000 }).catch(async (error) => {
+          throw new Error(`${error.message} (focus ${await focus_now()})`);
+        });
+        expect((await chrome(`(async () => ${tab_id_of_selected})()`)) !== inspected_tab_id, "the inspected tab is still in front");
+        const asks_before = (((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask")).length;
+        await press_keys(":");
+        await poll_until(": in a DevTools window to open the command line panel", async () => {
+          const shown = await panel_now();
+          return shown?.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused;
+        }, { timeout_ms: 8000 }).catch(async (error) => {
+          const asked = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => /devtools_cmdline|cmdline_panel/.test(message.kind ?? "") || "reply_to" in message).slice(-4);
+          throw new Error(`${error.message} (panel ${JSON.stringify(await panel_now())}, messages ${JSON.stringify(asked)}, module ${JSON.stringify((await module_status())?.errors)})`);
+        });
+        const shown = await panel_now();
+        expect(shown.window === "navigator:browser", `the panel is in a window of type ${shown.window}`);
+        // Over the page: the panel ends near the page's bottom, as over a locked page.
+        expect(Math.abs(shown.bottom - shown.page_bottom) <= 20 * shown.scale, `the panel ends at ${shown.bottom}, the page at ${shown.page_bottom}`);
+        expect((await chrome(`(async () => ${tab_id_of_selected})()`)) === inspected_tab_id, "the inspected tab is not in front");
         const asks = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask");
-        return asks.length === asks_before + 1 && asks.at(-1).args.tab_id === undefined;
-      }, { timeout_ms: 5000 });
-      // A desktop notice, since the tab in front sits behind the DevTools window.
-      await poll_until("the notice that the line does not open from this DevTools window", async () => (await notices()).includes(NOTICE), { timeout_ms: 5000 });
-      expect((await panel_now()) === null, ": in a DevTools window opened the command line");
+        expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id}`);
+        await press_keys("-k", "Escape");
+        await panel_closed("Escape from a DevTools window's line");
+        await poll_until("the focus to return to the DevTools window's markup element", async () => (await devtools_window_active()) && (await marked_element_focused()), { timeout_ms: 3000 }).catch(async (error) => {
+          throw new Error(`${error.message} (focus ${await focus_now()})`);
+        });
+      } finally {
+        // in_devtools_window docks the toolbox of the selected tab again.
+        await chrome(`(async () => { ${DT} ${WINDOW_TOOLBOX} const tab = ${W}.gBrowser.tabs.find((each) => gDevTools.getToolboxForTab(each) === tb); if (tab) ${W}.gBrowser.selectedTab = tab; })()`);
+      }
     });
   });
   await run_case(": in a toolbox opened as a tab opens the command line in that window, for the tab the toolbox inspects", async () => {
