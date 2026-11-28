@@ -62,9 +62,9 @@ export const PANE_DIRECTIONS = ["left", "right"] as const;
 // Where `pane.move` sends what has the focus. Down only docks DevTools at the bottom.
 export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // What a pick does in a hint session on one of Firefox's own pages: click or focus the target, or, for a link to a web address only, open it in a tab, a background tab or a new window, or copy it. The module reads the address itself, so none crosses the channel: a copy keeps the pick in the module, and the extension asks for it once with `page_links.read`.
-// `window` is a module with the `hint_links` feature (`HELLO_FEATURE_BITS`) only, `focus` a module with `hint_filters`, and `hover`, `double_click` and `download` a module with `hint_states`, and `copy_text`, `copy_html`, `copy_selector` and `copy_image` a module with `hint_texts`.
+// `window` is a module with the `hint_links` feature (`HELLO_FEATURE_BITS`) only, `focus` a module with `hint_filters`, and `hover`, `double_click` and `download` a module with `hint_states`, and `copy_text`, `copy_html`, `copy_selector` and `copy_image` a module with `hint_texts`, and `caret` and `visual` a module with `visual_hints` and `visual_mode`. Those two take the `prose` filter only, and the module starts its own caret or visual mode on the picked element, so no text crosses.
 // The four copy actions of `hint_texts` carry no text or pixels: the module copies the target's text, markup, selector or picture into the clipboard itself, and nothing of it crosses the channel or fills a register.
-export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"] as const;
+export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
 // The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only.
@@ -351,11 +351,12 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `rapid_toggle`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
 // `caret_keys`: caret and visual mode on a parent-process about: page take their keys from the state's `caret_keys` tables, so the extension writes them.
 // `hint_frames`: a page session takes the `frames` filter (the page's `iframe` and `<browser>` elements) with `focus`, `hover` and `yank`, and the module runs `frame.exit`. A frame pick moves the focus into the frame, sends a pointer move to the frame element only, or copies the frame's web address.
+// `visual_hints`: a page session takes the `caret` and `visual` actions, each with the `prose` filter, on a parent-process about: page. A pick starts caret or visual mode on the picked element (`mode.caret`, `mode.visual`), so the extension sends them only to a module that also says `visual_mode`.
 // `devtools_cmdline`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
-export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9 } as const;
+export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 10 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 11 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -376,6 +377,9 @@ export function has_hello_feature(hello: Pick<ModuleHello, "f" | "b"> | undefine
 
 // Whether the module follows the Space toggle of a page hint session: `rapid_toggle` stands on `hint_links`, so a module with only one of them gets none.
 export const module_toggles_rapid = (hello: Pick<ModuleHello, "f" | "b"> | undefined): boolean => has_hello_feature(hello, "hint_links") && has_hello_feature(hello, "rapid_toggle");
+
+// Whether the module takes the caret and visual picks of `;v` and `;V`: the actions start its own modes, so it needs both features.
+export const module_runs_visual_hints = (hello: Pick<ModuleHello, "f" | "b"> | undefined): boolean => has_hello_feature(hello, "visual_hints") && has_hello_feature(hello, "visual_mode");
 
 // The known codes of a hello's `f`, joined by one space, or undefined. A value that is not codes of one or two lowercase letters is dropped whole, and a code this version does not know is skipped, so a newer module can add codes.
 function hello_features_of(value: unknown): string | undefined {

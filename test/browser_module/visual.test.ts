@@ -226,6 +226,29 @@ test("caret mode with a caret on an element at entry starts on the text at a poi
   assert.deepEqual(on_text.calls(), []);
 });
 
+test("caret mode with a target puts the caret at the start of the target's first text and keeps it, over a caret on an element, and a refused entry moves nothing", () => {
+  const w = world();
+  Object.assign(w.shown.selection, { rangeCount: 1, focusNode: { nodeType: 1 } });
+  assert.equal(w.run("mode.caret", {}, { target: w.shown.element }), true);
+  assert.deepEqual(w.calls(), ["collapse"], "the caret went to a view point or the old range was dropped");
+  assert.ok(w.shown.selection.focusNode === TEXT[1] && w.shown.selection.focusOffset === 0, "the caret is not at the target's first text");
+  assert.deepEqual(w.reported(), ["caret"]);
+
+  const refused = world();
+  refused.run("mode.caret", {}, { target: { nodeType: 3 } });
+  assert.deepEqual(refused.shown.selection.calls, []);
+  assert.deepEqual(refused.reported(), []);
+  // A refusal of the mode itself (a private window, another tab) leaves the selection alone as well.
+  const private_tab = world({ private_window: true });
+  private_tab.run("mode.caret", {}, { target: private_tab.shown.element });
+  assert.deepEqual(private_tab.shown.selection.calls, []);
+  const other_tab = world();
+  other_tab.window.select(other_tab.b.tab);
+  other_tab.run("mode.caret", {}, { target: other_tab.shown.element });
+  assert.deepEqual(other_tab.shown.selection.calls, []);
+  assert.equal(other_tab.firefox.read_pref(CARET), undefined);
+});
+
 test("a caret that lands on an element after entry stays there: later moves go on from it and never jump to a view point", () => {
   const w = world();
   Object.assign(w.shown.selection, { rangeCount: 1, focusNode: { nodeType: 3 } });

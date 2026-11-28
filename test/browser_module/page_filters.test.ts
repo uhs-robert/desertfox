@@ -49,6 +49,10 @@ test("the filter and action lists of the protocol, the core, the command table a
     assert.equal(/const MAX_COPY_BYTES = (\d+);/.exec(source(file))?.[1], "65536", file);
     assert.ok(source(file).includes('if (TEXT_ACTIONS.includes(action)) return filter === "every";'), `${file} takes a text copy with another filter`);
   }
+  // The actions of `visual_hints`: only chrome hints holds them, with the prose filter, and the frame script of a content page takes neither.
+  assert.deepEqual(list_named(source("desertfox-chrome-hints.js"), "VISUAL_ACTIONS"), ["caret", "visual"]);
+  assert.ok(source("desertfox-chrome-hints.js").includes('if (VISUAL_ACTIONS.includes(action)) return filter === "prose";'), "chrome hints take a caret or visual pick with another filter");
+  assert.ok(!source("desertfox-content-hints.js").includes("VISUAL_ACTIONS"));
   assert.ok(Object.entries(TEXT_FILTERS).every(([action, filters]) => filters.includes(action === "copy_image" ? "images" : "every")));
   // The frames filter of `hint_frames` goes with a focus, a hover and a copy in both collectors, and with no other action.
   for (const file of ["desertfox-chrome-hints.js", "desertfox-content-hints.js"]) {

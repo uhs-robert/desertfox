@@ -637,9 +637,22 @@ test("a module with the hint_frames feature maps ;ff, ;hf and ;yf to the frames 
   assert.deepEqual(action("g R"), refused, "a frame copy never repeats");
   // An older module has no hint_frames, whichever other features it has.
   for (const keys of ["; f f", "; h f", "; y f"]) {
-    for (const [extended, filters, states, texts] of [[false, false, false, false], [true, false, false, false], [true, true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, texts, false), refused, `${keys} ${extended} ${filters}`);
+    for (const [extended, filters, states, texts] of [[false, false, false, false], [true, false, false, false], [true, true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, texts, false, false), refused, `${keys} ${extended} ${filters}`);
   }
   // The keys of the other features keep their own mapping.
   assert.deepEqual(action("; f s"), { ok: true, action: "focus", filter: "scrollable" });
   assert.deepEqual(action("; y l"), { ok: true, action: "yank", filter: "links" });
+
+});
+
+test("a module with visual_hints and visual_mode maps ;v and ;V to the caret and visual actions on prose, and a module without both, a rapid pick or another filter is refused", () => {
+  const keymap = compiled({ normal: { ";v": { id: "hint.run", args: { action: "caret", filter: "prose" } }, ";V": { id: "hint.run", args: { action: "visual", filter: "prose" } }, gC: { id: "hint.run", args: { action: "caret", filter: "all" } }, gR: { id: "hint.run", args: { action: "visual", filter: "prose", rapid: true } } } });
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  const action = (keys: string, visuals = true) => page_hint_action_of(keymap, keys, true, true, true, true, false, visuals);
+  assert.deepEqual(action("; v"), { ok: true, action: "caret", filter: "prose" });
+  assert.deepEqual(action("; V"), { ok: true, action: "visual", filter: "prose" });
+  for (const keys of ["g C", "g R"]) assert.deepEqual(action(keys), refused, keys);
+  for (const keys of ["; v", "; V"]) {
+    for (const [extended, filters, states, texts] of [[false, false, false, false], [true, true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, texts, false, false), refused, `${keys} ${extended}`);
+  }
 });

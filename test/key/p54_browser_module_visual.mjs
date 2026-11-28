@@ -68,6 +68,33 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
   };
 
+  // The label over about:support's intro paragraph, matched by the paragraph's top left corner in the window's pixels as p55_page_hints does, or null.
+  const intro_label = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      const el = [...w.gBrowser.selectedBrowser.contentDocument.querySelectorAll("p, div")].find((element) => element.firstChild?.nodeType === 3 && /^\\s*This page contains/.test(element.firstChild.data));
+      if (!el) return null;
+      const quad = el.getBoxQuads({ relativeTo: w.document })[0].getBounds();
+      const x = Math.max(0, Math.round(quad.left)), y = Math.max(0, Math.round(quad.top));
+      let best = null, best_distance = Infinity;
+      for (const host of w.document.querySelectorAll(".desertfox-page-hints")) for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) {
+        const box = node.getBoundingClientRect();
+        const distance = Math.abs(box.left - x) + Math.abs(box.top - y);
+        if (distance < best_distance) [best, best_distance] = [node.textContent, distance];
+      }
+      return best_distance <= 3 ? best : null;
+    })()`);
+  // Starts hints with `keys` on about:support and types the label of the intro paragraph.
+  const pick_intro = async (keys) => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys(...keys);
+    await poll_until("the intro paragraph's label", async () => (await intro_label()) !== null, { timeout_ms: 8000 });
+    // Keys typed in the labels' first moments spell no label.
+    await sleep(500);
+    await press_keys(...(await intro_label()).split(""));
+  };
+
   await setup("turn the module on and the bar", async () => {
     await steps.turn_on_module();
     await run_line(":set browser_bar true");
@@ -123,6 +150,28 @@ export async function run_cases(context) {
     await poll_until("the pref back", async () => !(await caret_pref()));
     await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs.find((tab) => tab.linkedBrowser.currentURI.spec === "about:support"); })()`);
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 8000 });
+    await close_selected_tab();
+  });
+
+  await run_case(";V on about:support labels prose, and a pick starts VISUAL with the picked paragraph selected and no Enter", async () => {
+    await pick_intro([";", "V"]);
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await selection_settles("the paragraph selected", (now) => !now.collapsed && now.text.includes("This page contains"));
+    expect(await caret_pref(), "caret browsing is off in visual mode");
+    await press_keys("-k", "Escape");
+    await poll_until("the pref back", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await poll_until("the selection dropped", async () => (await selection()).collapsed, { timeout_ms: 3000 });
+    await close_selected_tab();
+  });
+
+  await run_case(";v on about:support: a pick starts CARET with the caret at the start of the picked paragraph, and l then moves it", async () => {
+    await pick_intro([";", "v"]);
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    const start = await selection_settles("the caret in the paragraph's text", (now) => now.collapsed && now.focus === 0 && now.after.startsWith("This pag"));
+    await press_keys("l");
+    await selection_settles("l moves the caret one character", (now) => now.collapsed && now.focus === start.focus + 1);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
 

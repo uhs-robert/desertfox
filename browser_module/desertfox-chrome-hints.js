@@ -455,6 +455,8 @@
     const TEXT_ACTIONS = ["copy_text", "copy_html", "copy_selector"];
     // `copy_image` is the picture copy of `ht`: an image already loaded on the page, drawn on a canvas and put on the clipboard as a PNG. It reads no address and fetches nothing.
     const IMAGE_ACTION = "copy_image";
+    // The actions of `visual_hints`: a pick starts the module's own caret or visual mode on the element, and copies and changes nothing.
+    const VISUAL_ACTIONS = ["caret", "visual"];
     const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS, IMAGE_ACTION];
     const MAX_COPY_BYTES = 65536;
     // The PNG of a picture is at most 8 MB, and the picture at most 16 million pixels, so a canvas never takes more than 64 MB.
@@ -1390,6 +1392,7 @@
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
       if (action === IMAGE_ACTION) return filter === "images";
       if (filter === "frames") return action === "yank";
+      if (VISUAL_ACTIONS.includes(action)) return filter === "prose";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     function page_collect({ session: tag, start, action, colors, filter, rapid }) {
@@ -1401,6 +1404,11 @@
       if (asked.page?.urlbar) return urlbar_page_collect(asked, tag, action, colors, options);
       // A click on an image lands on the control around it, with no grant check on that control, so images never go with `follow`. Each other filter goes only with the action its list names.
       if (!allowed_pair(action, options.filter)) {
+        end_start();
+        return { ok: false, error: "This hint does not run on this page" };
+      }
+      // Caret and visual mode run only on a page of this process: a page in a content process has no mode here.
+      if (asked.page?.kind && VISUAL_ACTIONS.includes(action)) {
         end_start();
         return { ok: false, error: "This hint does not run on this page" };
       }
@@ -1957,6 +1965,7 @@
         focus_target(element);
         return { ok: true };
       }
+      if (VISUAL_ACTIONS.includes(page?.action)) return start_visual(win, element, page);
       if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(element, page.action) : { ok: false, error: "Type the hint key to pick this" };
       if (page?.action === IMAGE_ACTION) return keyed ? copy_image_of(element) : { ok: false, error: "Type the hint key to pick this" };
       // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
@@ -1981,6 +1990,15 @@
       if (prompt_waits(element)) return { ok: false, error: "The prompt is not ready yet" };
       run_target(win, target);
       return { ok: true };
+    }
+
+    // Starts the module's caret or visual mode on the picked text. The mode checks that the window may act and that this tab is the selected one. Here the element must also belong to the page the session labelled, still the selected tab's page.
+    function start_visual(win, element, page) {
+      const tabs = tabs_of(win);
+      const browser = tabs?.selectedBrowser;
+      if (!browser || page_document(browser) !== page.doc || element.ownerDocument !== page.doc) return { ok: false, error: "The page changed" };
+      const started = core.run_command(page.action === "caret" ? "mode.caret" : "mode.visual", page.action === "caret" ? {} : { line: 0 }, { window: win, browser, tab: tabs.selectedTab, target: element });
+      return started ? { ok: true } : { ok: false, error: "Caret and visual mode are not here" };
     }
 
     // A box or a heading takes the focus through a tabindex of -1 that goes with the focus, so the page's own markup stays as it was. Then j and k scroll the box.
@@ -2375,6 +2393,7 @@
     core.set_hello_flag("hint_texts", true);
     core.set_hello_flag("hint_frames", true);
     core.set_hello_flag("rapid_toggle", true);
+    core.set_hello_flag("visual_hints", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });
   }
