@@ -469,7 +469,8 @@ test("the list guard fallback and the copy.url variant reach an about: page's tr
 
 test("a mode key leaf reaches an about: page's tree only where the hello allows mode keys", () => {
   const keymap = with_rules([{ site: "about:config", pass: "H" }]);
-  const has_mode_leaf = (tree: ScopeTree) => JSON.stringify(tree.children).includes('"native":"mode.');
+  // The caret and visual leaves wait for the `v` hello code through the check, not through this gate, so they do not count here.
+  const has_mode_leaf = (tree: ScopeTree) => /"native":"mode\.(?!caret"|visual")/.test(JSON.stringify(tree.children));
   for (const [hello, expected] of [[undefined, false], [{}, false], [{ mode_keys: true as const }, true]] as const) {
     const gate = native_allowed_by(hello);
     assert.equal(has_mode_leaf(scope_tree_of(keymap, allowed, real_check, gate)), expected, "global");

@@ -70,7 +70,7 @@ test("the feature files define every command of the protocol with the protocol's
   firefox.make_window().load();
   const core = firefox.Services.desertfox_browser_module as { status(): { commands: string[] } };
   assert.deepEqual(plain(core.status().commands).sort(), Object.keys(MODULE_COMMAND_ARGS).sort());
-  const source = source_of(FEATURE_FILE) + source_of(COMMANDS_FILE) + source_of("desertfox-visual.js"); + source_of(PAGE_KEYS_FILE);
+  const source = source_of(FEATURE_FILE) + source_of(COMMANDS_FILE) + source_of("desertfox-visual.js") + source_of(PAGE_KEYS_FILE);
   for (const [id, args] of Object.entries(MODULE_COMMAND_ARGS)) {
     for (const name of Object.keys(args)) assert.match(source, new RegExp(`"${id.replace(".", "\\.")}", \\{[^}]*\\b${name}:`), `${id} ${name}`);
   }
