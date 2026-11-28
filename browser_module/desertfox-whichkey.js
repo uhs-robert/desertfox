@@ -194,7 +194,9 @@
       }
       const root = value.root === void 0 ? void 0 : read_panel(value.root);
       if (value.root !== void 0 && !root) return void 0;
-      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, root };
+      const hint = value.hint === void 0 ? void 0 : read_panel(value.hint);
+      if (value.hint !== void 0 && !hint) return void 0;
+      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, root, hint };
     }
     let cached = { holder: void 0, table: void 0, theme: void 0 };
     function table_and_theme() {
@@ -285,7 +287,7 @@
       stop_root_close?.();
       stop_root_close = void 0;
     };
-    const show_root = (target, shown_now) => {
+    const show_root = (target, shown_now, which) => {
       if (target !== win) return;
       if (!shown_now) {
         if (!root_shown) return;
@@ -293,10 +295,11 @@
         return end_sequence();
       }
       const shown = table_and_theme();
-      if (!shown?.table?.root) return;
+      const panel = which === "hint" ? shown?.table?.hint : shown?.table?.root;
+      if (!panel) return;
       end_sequence();
       close_root();
-      draw(shown.table.root, shown.table, shown.theme);
+      draw(panel, shown.table, shown.theme);
       root_shown = true;
       opening_root = true;
       void Promise.resolve().then(() => {

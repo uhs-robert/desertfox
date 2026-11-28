@@ -528,6 +528,23 @@ test("the window action opens the link in a new window with a null principal and
   assert.deepEqual(two.copied, []);
 });
 
+test("the hint key list in a rapid session shows over the labels, and the session stays rapid and picks on", async () => {
+  const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)), {}, { hint_mode_keys: [{ key: "<F1>", op: "whichkey" }] });
+  const [one, second] = two.chrome.page_root.children as [Node, Node];
+  const rapid = await labelled_session(two, 6, "yank", { filter: "links", rapid: 1 });
+  const core = two.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown; watch_root_list(fn: (win: unknown, shown: boolean, which?: string) => void): () => void };
+  const calls: [boolean, string | undefined][] = [];
+  core.watch_root_list((_win, shown, which) => calls.push([shown, which]));
+  assert.equal((await rapid.pick(one))?.ok, true);
+  two.chrome.press("F1");
+  assert.deepEqual(calls, [[true, "hint"]]);
+  assert.equal(two.page_layers().length, 1, "the list ended the rapid session");
+  two.chrome.clock.now += SEEN_MS;
+  assert.equal((await rapid.pick(second))?.ok, true);
+  assert.deepEqual(plain(core.take_picked_links(6, two.chrome.tabs.selectedTab)), [["https://one.test/", ""], ["https://two.test/", ""]]);
+  assert.equal(two.page_layers().length, 1, "the session stopped being rapid");
+});
+
 test("about:downloads rows only get chosen, as in the Library, and the page's other actions follow the downloads list's own rules", async () => {
   const list = el("richlistbox", 0, 100, { id: "downloadsListBox" });
   const row = el("richlistitem", 10, 110);
@@ -814,6 +831,26 @@ test("a key the hint keymap binds to mode.escape ends the session, one bound to 
   const plain_escape = await text_mode_run({ hint_mode_keys: [] });
   assert.ok(plain_escape.chrome.press("Escape").prevented);
   assert.equal(plain_escape.page_layers().length, 0, "plain Escape left the session with no Escape row");
+});
+
+test("a key bound to help.whichkey in a page session shows the hint key list, any next key closes it with the key still handled, and the end of the session closes it too", async () => {
+  const state = { hint_mode_keys: [{ key: "<F1>", op: "whichkey" }] };
+  const run = await text_mode_run(state);
+  const core = run.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean, which?: string) => void): () => void };
+  const calls: [boolean, string | undefined][] = [];
+  core.watch_root_list((_win, shown, which) => calls.push([shown, which]));
+  run.chrome.press("F1");
+  assert.deepEqual(calls, [[true, "hint"]]);
+  assert.equal(run.page_layers().length, 1, "the labels stayed");
+  assert.deepEqual(run.pushes("chrome_hints.key"), [], "the which-key key went to the extension");
+  run.chrome.press("Tab");
+  assert.deepEqual(calls, [[true, "hint"], [false, undefined]]);
+  assert.equal(run.pushes("chrome_hints.key").length, 1, "the key that closed the list was handled");
+  calls.length = 0;
+  run.chrome.press("F1");
+  run.chrome.press("Escape");
+  assert.deepEqual(calls, [[true, "hint"], [false, undefined]]);
+  assert.equal(run.page_layers().length, 0);
 });
 
 // A row of Firefox View: its link and its buttons sit in the open shadow root of the row, and a moz-button carries its class on the host.
