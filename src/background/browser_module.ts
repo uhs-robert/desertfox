@@ -22,8 +22,6 @@ import {
   DEVTOOLS_FLAGGED_KEYS,
   DEVTOOLS_TREE_KEYS,
   DEVTOOLS_VISUAL_KEYS,
-  DEVTOOLS_CMDLINE_KEY,
-  has_hello_feature,
   validate_module_hello,
   HELLO_FEATURES,
   HELLO_MIN_INTERVAL_MS,
@@ -49,6 +47,7 @@ import {
   MAX_INSERT_KEY_ROWS,
   MODE_KEY_COMMAND_IDS,
   MAX_KEY_ROWS,
+  has_hello_feature,
   MAX_STATE_TABS,
   MAX_TOAST_CHARS,
   status_of_hello,
@@ -250,11 +249,11 @@ function branch_in_scope(branch: TreeBranch, scope: ScopeTree): TreeBranch {
 }
 
 // The scope tree with the hint keys the module starts (`hint_keys`) added as leaves, so the which-key panels list them: the tree itself leaves a hint leaf out, because the module turns it into a start. A key the page hint mapping refuses stays out, so a panel lists only hints that run.
-export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | undefined, hint_links: boolean, hint_filters = false): ScopeTree {
+export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | undefined, hint_links: boolean, hint_filters = false, hint_states = false): ScopeTree {
   const grown = structuredClone(tree);
   const set = (at: Record<string, ScopeNode>, token: string, node: ScopeNode): void => void Object.defineProperty(at, token, { value: node, enumerable: true, writable: true, configurable: true });
   for (const typed of tree.hint_keys ?? []) {
-    if (!page_hint_action_of(keymap, typed, hint_links, hint_filters).ok) continue;
+    if (!page_hint_action_of(keymap, typed, hint_links, hint_filters, hint_states).ok) continue;
     const tokens = typed.split(" ");
     const last = tokens.pop()!;
     let at: Record<string, ScopeNode> | undefined = grown.children;
@@ -275,12 +274,12 @@ export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | un
 const shown_text = (text: string, max_chars: number): string => text.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, max_chars);
 
 // The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows. Undefined when which-key is off or the table is over a limit.
-export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false): WhichKeyTable | undefined {
+export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
   if (!normal || !(delay_ms >= 0)) return undefined;
   const border = keymap?.which_key_border ?? "square";
-  const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap, hint_links, hint_filters));
+  const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap, hint_links, hint_filters, hint_states));
   const panels: Record<string, WhichKeyTablePanel> = {};
   const table_panel_of = (panel: WhichKeyPanel): WhichKeyTablePanel | undefined => {
     const rows = panel.rows.slice(0, MAX_WHICH_KEY_ROWS).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));
@@ -426,6 +425,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_hint_links = false;
   // The same for `hf`, the filters and the focus action.
   let hello_hint_filters = false;
+  // The same for `hx`, hover, double click and download.
+  let hello_hint_states = false;
   // The module keeps the DevTools key table in memory only, so each new hello gets it again.
   let devtools_keys_sent = false;
   // Counts each reset of `devtools_keys_sent`, so a send that a newer hello overtook does not mark the newer hello as served.
@@ -437,7 +438,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const hello = validate_module_hello(stored_hello);
     const flags = hello.ok ? hello.value : undefined;
     if (flags?.devtools_visual === true && !(await send_now("devtools.visual_keys", { keys: DEVTOOLS_VISUAL_KEYS })).ok) return false;
-    const keys = [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys: rows }) => (flags?.[flag] === true ? rows : [])), ...(has_hello_feature(flags, HELLO_FEATURES.devtools_cmdline) ? [DEVTOOLS_CMDLINE_KEY] : [])];
+    const keys = [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys: rows }) => (flags?.[flag] === true ? rows : []))];
     return (await send_now("devtools.keys", { keys })).ok;
   };
   const bar_built = (stored_hello: unknown): boolean => {
@@ -603,8 +604,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_hint_links = checked_hello.ok && has_hello_feature(checked_hello.value, HELLO_FEATURES.hint_links);
     const had_hint_filters = hello_hint_filters;
     hello_hint_filters = checked_hello.ok && has_hello_feature(checked_hello.value, HELLO_FEATURES.hint_filters);
+    const had_hint_states = hello_hint_states;
+    hello_hint_states = checked_hello.ok && has_hello_feature(checked_hello.value, HELLO_FEATURES.hint_states);
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -624,6 +627,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_mode_keys = false;
       hello_hint_links = false;
       hello_hint_filters = false;
+      hello_hint_states = false;
       devtools_keys_sent = false;
       hello_generation++;
       set_bar_seen(false);
@@ -651,7 +655,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const locked_keys = (check_args: CheckCommandArgs) => {
       const scope = keymap && deps.locked_commands && scope_tree_of(keymap, deps.locked_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters) : undefined, check_args };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states) : undefined, check_args };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
     const with_visual: CheckCommandArgs = hello_visual ? deps.check_args : (id, args) => {
