@@ -197,7 +197,7 @@
     if (size === void 0) return bad("the tree is not plain data");
     if (size > MAX_TREE_BYTES) return bad("the tree is too large");
     const root = value;
-    const problem = tree_problem(value, 0) ?? key_paths_problem(root.line_keys, "line") ?? key_paths_problem(root.hint_keys, "hint");
+    const problem = tree_problem(value, 0) ?? key_paths_problem(root.line_keys, "line") ?? key_paths_problem(root.hint_keys, "hint") ?? key_paths_problem(root.find_keys, "find");
     if (problem !== void 0) return bad(problem);
     const { register_keys, ...rest } = kept_tree(value);
     return { ok: true, value: { ...rest, ...register_keys === true && { register_keys } } };
@@ -367,6 +367,7 @@
     }
   }
   function define(core2) {
+    const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
     const IGNORE_TOGGLE_KEY = "<S-Escape>";
     const ADDRESS_BAR_KEY = ":";
     const OMNIBOX_PREFIX = "df ";
@@ -490,7 +491,8 @@
       const parsed = JSON.parse(text);
       const tree = notice === void 0 ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
       const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
-      const fresh = { text, notice, browser: browser2, inner: browser2.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, sends_register: tree.register_keys === true, pending: void 0, typed: [], held: false };
+      const find_keys = new Set(Array.isArray(tree.find_keys) ? tree.find_keys : []);
+      const fresh = { text, notice, browser: browser2, inner: browser2.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, find_keys, sends_register: tree.register_keys === true, pending: void 0, typed: [], held: false };
       walks.set(win, fresh);
       return fresh;
     }
@@ -616,6 +618,7 @@
       if (result.kind_ !== "match") return false;
       const leaf = result.leaf.scope;
       if (leaf === "forward") {
+        if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(win)) return false;
         if (result.register_keys_ !== void 0 && !walk.sends_register) return true;
         return forward(result, path, walk, win);
       }
