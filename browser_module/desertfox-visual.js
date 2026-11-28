@@ -312,6 +312,8 @@
     const MAX_KEY_TOKENS = 2;
     const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
     const ARROW_KEY = /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/;
+    // is_reserved_caret_key in the protocol: no row takes an arrow, and none takes Escape, which always ends the mode.
+    const is_reserved_key = (key) => ARROW_KEY.test(key) || key === "<Escape>";
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
     // The table of a module whose DesertFox sends none, the default keymap's keys.
@@ -320,7 +322,7 @@
     const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
     const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of(VISUAL_ROWS), visual_line: fixed_table_of(VISUAL_ROWS) };
 
-    // caret_keys_of in the protocol: the rows came from the extension, so each is checked again here. A bad table is undefined, and its mode keeps the fixed table. A row with an op this file does not know, or with an arrow key, is skipped.
+    // caret_keys_of in the protocol: the rows came from the extension, so each is checked again here. A bad table is undefined, and its mode keeps the fixed table. A row with an op this file does not know, or with a reserved key, is skipped.
     function table_of(rows) {
       if (!Array.isArray(rows) || rows.length > MAX_KEY_ROWS) return undefined;
       const ops = new Map();
@@ -328,7 +330,7 @@
       for (const row of rows) {
         const keys = is_record(row) && Array.isArray(row.keys) ? row.keys : [];
         if (!is_record(row) || typeof row.op !== "string" || keys.length === 0 || keys.length > MAX_KEY_TOKENS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return undefined;
-        if (!CARET_KEY_OPS.includes(row.op) || keys.some((key) => ARROW_KEY.test(key))) continue;
+        if (!CARET_KEY_OPS.includes(row.op) || keys.some(is_reserved_key)) continue;
         const joined = keys.join(" ");
         // One row that begins another would hide it.
         if (ops.has(joined) || prefixes.has(joined) || (keys.length > 1 && ops.has(keys[0]))) return undefined;

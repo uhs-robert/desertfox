@@ -858,7 +858,7 @@ test("the caret tables take rows per mode: an unknown op or an arrow key skips i
   const visual = [{ keys: ["o"], op: "swap" }, { keys: ["y"], op: "yank" }];
   assert.deepEqual(caret_keys_of({ caret, visual, later: 1 }), { caret, visual });
   assert.deepEqual(caret_keys_of({ caret: [] }), { caret: [] }, "an empty table is kept: the mode takes no move key");
-  assert.deepEqual(caret_keys_of({ caret: [...caret, { keys: ["z"], op: "page_down" }, { keys: ["<ArrowDown>"], op: "line_down" }, { keys: ["<S-ArrowLeft>"], op: "char_back" }] }), { caret });
+  assert.deepEqual(caret_keys_of({ caret: [...caret, { keys: ["z"], op: "page_down" }, { keys: ["<ArrowDown>"], op: "line_down" }, { keys: ["<S-ArrowLeft>"], op: "char_back" }, { keys: ["<Escape>"], op: "line_down" }, { keys: ["<Escape>", "j"], op: "line_down" }] }), { caret });
   const bad_tables = [
     "n",
     [{ keys: ["n"], op: 3 }],

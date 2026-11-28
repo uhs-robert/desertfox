@@ -21,7 +21,7 @@ import {
   bar_theme_of,
   CARET_KEY_MODES,
   caret_keys_of,
-  is_caret_arrow_key,
+  is_reserved_caret_key,
   DEVTOOLS_FLAGGED_KEYS,
   DEVTOOLS_TOOL_SECOND_KEYS,
   DEVTOOLS_TREE_KEYS,
@@ -225,7 +225,10 @@ function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | un
   }
 }
 
-// Each caret mode's keys of one or two tokens whose plain leaf runs one command with a module op, in key order. Arrow keys stay out, as Firefox's own moves. Undefined with no current keymap, so the module keeps its fixed tables. A mode the compiler dropped, because the user unbound all its keys, gets an empty table.
+// The modes whose cut was logged, so a sync on every tab change logs it once.
+const warned_caret_cuts = new Set<string>();
+
+// Each caret mode's keys of one or two tokens whose plain leaf runs one command with a module op, in key order. The reserved keys stay out (arrows and Escape). Undefined with no current keymap, so the module keeps its fixed tables. A mode the compiler dropped, because the user unbound all its keys, gets an empty table.
 export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): CaretKeys | undefined {
   const current = current_keymap(keymap);
   if (current === undefined) return undefined;
@@ -237,7 +240,7 @@ export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: Ch
         if (keys.length < MAX_SIDEBAR_KEY_TOKENS) for (const [key, child] of Object.entries(node.children)) walk(child, [...keys, key]);
         return;
       }
-      if (node === undefined || keys.length === 0 || keys.some(is_caret_arrow_key) || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) return;
+      if (node === undefined || keys.length === 0 || keys.some(is_reserved_caret_key) || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) return;
       const { invocation, capture } = node.steps[0]!;
       if (capture !== undefined || invocation.prompt !== undefined) return;
       const args = check_args(invocation.id, invocation.args);
@@ -245,6 +248,10 @@ export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: Ch
       if (op) rows.push({ keys, op });
     };
     walk((current.modes as Record<string, TreeNode | undefined>)[mode], []);
+    if (rows.length > MAX_KEY_ROWS && !warned_caret_cuts.has(mode)) {
+      warned_caret_cuts.add(mode);
+      console.warn(`DesertFox: locked pages take only the first ${MAX_KEY_ROWS} ${mode} mode keys in key order, and the other ${rows.length - MAX_KEY_ROWS} do nothing there`);
+    }
     tables[mode] = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_KEY_ROWS);
   }
   return caret_keys_of(tables);

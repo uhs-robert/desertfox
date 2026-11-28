@@ -894,6 +894,52 @@ test("an empty table takes no move but still cancels, an arrow row is ignored, a
   assert.deepEqual(moves_of(w, ["m"]), ["move forward line"]);
 });
 
+test("the module checks a pushed table itself: each bad table leaves the fixed one, and prototype names are plain keys", () => {
+  const bad_tables = [
+    "n",
+    null,
+    [null],
+    [{ keys: "n", op: "line_down" }],
+    [{ keys: ["n"], op: 3 }],
+    [{ keys: ["n"] }],
+    [{ keys: [], op: "line_down" }],
+    [{ keys: ["g", "g", "g"], op: "text_start" }],
+    [{ keys: ["two words"], op: "line_down" }],
+    [{ keys: ["x\u0000"], op: "line_down" }],
+    [{ keys: ["x\u202e"], op: "line_down" }],
+    [{ keys: ["y".repeat(25)], op: "line_down" }],
+    [{ keys: [7], op: "line_down" }],
+    [{ keys: ["g"], op: "text_end" }, { keys: ["g", "g"], op: "text_start" }],
+    [{ keys: ["g", "g"], op: "text_start" }, { keys: ["g"], op: "text_end" }],
+    [{ keys: ["n"], op: "line_down" }, { keys: ["n"], op: "line_up" }],
+    Array.from({ length: MAX_KEY_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], op: "line_down" })),
+  ];
+  const w = world();
+  w.run("mode.caret");
+  w.type("l");
+  for (const bad of bad_tables) {
+    push_tables(w, { caret: bad });
+    assert.deepEqual(moves_of(w, ["j"]), ["move forward line"], JSON.stringify(bad).slice(0, 60));
+  }
+  push_tables(w, JSON.parse('{"__proto__": [{"keys": ["n"], "op": "line_down"}], "constructor": [], "caret": [{"keys": ["__proto__"], "op": "line_down"}, {"keys": ["constructor"], "op": "toString"}, {"keys": ["m"], "op": "__proto__"}]}'));
+  w.calls();
+  for (const key of ["n", "m"]) assert.equal(w.type(key), true, key);
+  assert.deepEqual(w.calls(), [], "no prototype name made a row");
+  assert.deepEqual(moves_of(w, ["j"]), [], "the caret table is the pushed one, so j has no row");
+});
+
+test("an Escape row is ignored, so Escape still ends the mode", () => {
+  const w = world();
+  push_tables(w, { caret: [{ keys: ["<Escape>"], op: "line_down" }, { keys: ["n"], op: "line_down" }] });
+  w.run("mode.caret");
+  w.calls();
+  const escape = w.window.press(page_escape(w.shown));
+  assert.ok(escape.prevented && escape.stopped);
+  assert.deepEqual(w.calls().filter((call) => call.startsWith("move")), []);
+  assert.deepEqual(w.reported(), ["caret", "normal"]);
+  settled(w);
+});
+
 test("swap and yank rows run only in a visual mode, and a pushed visual table moves the selection's end", () => {
   const w = world();
   const copied = with_clipboard(w);

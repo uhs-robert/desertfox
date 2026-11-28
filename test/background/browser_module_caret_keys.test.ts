@@ -43,10 +43,10 @@ test("a remap follows: an unbound j takes no row and the key bound in its place 
   assert.ok(pairs(tables.visual).includes("j=line_down"), "the other modes keep their j");
 });
 
-test("a yank into a register, a WORD move and an arrow key bound to a move get no row", () => {
-  const tables = caret_rows_of(compiled({ visual: { y: { id: "visual.act", args: { action: "yank", register: "a" } }, x: { id: "caret.move", args: { unit: "word", big: true } }, "<S-ArrowDown>": { id: "caret.move", args: { unit: "line" } } } }), real_check)!;
+test("a yank into a register, a WORD move, and an arrow key or Escape bound to a move get no row", () => {
+  const tables = caret_rows_of(compiled({ visual: { y: { id: "visual.act", args: { action: "yank", register: "a" } }, x: { id: "caret.move", args: { unit: "word", big: true } }, "<S-ArrowDown>": { id: "caret.move", args: { unit: "line" } }, "<Escape>": { id: "caret.move", args: { unit: "line" } } } }), real_check)!;
   const visual = pairs(tables.visual);
-  assert.ok(!visual.some((row) => /^(y|x|<S-ArrowDown>)=/.test(row)), visual.join(","));
+  assert.ok(!visual.some((row) => /^(y|x|<S-ArrowDown>|<Escape>)=/.test(row)), visual.join(","));
   assert.ok(pairs(tables.visual_line).includes("y=yank"));
 });
 
@@ -62,6 +62,17 @@ test("no keymap gives no tables, and a mode whose keys are all unbound gives an 
   const tables = caret_rows_of(compiled({ caret: unbound }), real_check)!;
   assert.deepEqual(tables.caret, []);
   assert.ok(tables.visual!.length > 0);
+});
+
+test("a mode with more than 32 op keys keeps the first 32 in key order and logs the cut once, naming the mode", (t) => {
+  const warned: string[] = [];
+  t.mock.method(console, "warn", (text: string) => void warned.push(text));
+  const many = Object.fromEntries([..."ABCDEFHIJKLMNOPQRSTUVWXYZ"].map((key) => [`<A-${key}>`, { id: "caret.move", args: { unit: "line" } }]));
+  const keymap = compiled({ visual_line: many });
+  assert.equal(caret_rows_of(keymap, real_check)!.visual_line!.length, 32);
+  caret_rows_of(keymap, real_check);
+  assert.equal(warned.length, 1, warned.join("\n"));
+  assert.match(warned[0]!, /visual_line mode/);
 });
 
 function setup() {

@@ -235,8 +235,8 @@ export const CARET_KEY_MODES = ["caret", "visual", "visual_line"] as const;
 export type CaretKeyMode = (typeof CARET_KEY_MODES)[number];
 export type CaretKeyRow = { keys: string[]; op: CaretKeyOp };
 export type CaretKeys = Partial<Record<CaretKeyMode, CaretKeyRow[]>>;
-// The arrow keys, alone or with Shift, are Firefox's own caret moves on these pages, so no table takes them.
-export const is_caret_arrow_key = (token: string): boolean => /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/.test(token);
+// Keys no table takes: the arrow keys, alone or with Shift, are Firefox's own caret moves on these pages, and Escape always ends the mode.
+export const is_reserved_caret_key = (token: string): boolean => /^(?:<(?:S-)?Arrow(?:Left|Right|Up|Down)>|<Escape>)$/.test(token);
 // The command whose bindings the module takes with the focus in Firefox's own dialogs, windows and panels, where no content script hears a key. It starts the hints over that place.
 export const CHROME_HINT_COMMAND_ID = "hint.browser";
 // The one-shot normal prefix, whose `browser` chords the state carries as `normal_once_keys`.
@@ -590,13 +590,13 @@ export function tab_range_keys_of(value: unknown): TabRangeKeyRow[] | undefined 
   return rows;
 }
 
-// One mode's caret table, or undefined when it is bad: then that mode keeps the module's fixed table, and the other modes keep theirs. A row with an op this version does not know, or with an arrow key, is skipped, so a newer extension can add ops.
+// One mode's caret table, or undefined when it is bad: then that mode keeps the module's fixed table, and the other modes keep theirs. A row with an op this version does not know, or with a reserved key (`is_reserved_caret_key`), is skipped, so a newer extension can add ops.
 function caret_mode_keys_of(value: unknown): CaretKeyRow[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_KEY_ROWS) return undefined;
   const rows: CaretKeyRow[] = [];
   for (const row of value) {
     if (!is_record(row) || typeof row.op !== "string" || !Array.isArray(row.keys) || row.keys.length === 0 || row.keys.length > MAX_SIDEBAR_KEY_TOKENS || !row.keys.every(is_key_token)) return undefined;
-    if ((CARET_KEY_OPS as readonly string[]).includes(row.op) && !(row.keys as string[]).some(is_caret_arrow_key)) rows.push({ keys: [...(row.keys as string[])], op: row.op as CaretKeyOp });
+    if ((CARET_KEY_OPS as readonly string[]).includes(row.op) && !(row.keys as string[]).some(is_reserved_caret_key)) rows.push({ keys: [...(row.keys as string[])], op: row.op as CaretKeyOp });
   }
   if (one_begins_another(rows.map((row) => row.keys.join(" ")))) return undefined;
   return rows;

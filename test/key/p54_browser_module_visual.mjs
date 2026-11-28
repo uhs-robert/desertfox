@@ -249,37 +249,69 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  // The case puts the config back itself: the private window case after it leaves that window open until the teardown, and a reload pressed then misses the main window.
-  await run_case("a remapped caret key on about:support: with j unbound and n bound to a line move, n moves the caret down a line and j moves nothing", async () => {
+  // The config goes back in the case itself, pass or fail: the private window case after it leaves that window open until the teardown, and a reload pressed then misses the main window.
+  await run_case("a remapped caret key on about:support: with j unbound and n bound to a line move, n moves the caret one line down, where the default j goes, and j moves nothing", async () => {
+    // The first heading is one short line with the first table below it, so a line move lands in the table and never at a soft wrap of the same text.
+    const caret_at_first_heading = () =>
+      in_selected_page(`(win) => {
+        const node = win.document.querySelector("h2")?.firstChild;
+        if (node?.nodeType !== 3) return false;
+        win.getSelection().collapse(node, 0);
+        return true;
+      }`);
+    const where = () => in_selected_page(`(win) => { const s = win.getSelection(); return { node: s.focusNode?.textContent?.slice(0, 40) ?? null, offset: s.focusOffset }; }`);
+    let mode_tab_open = false;
+    const start_caret_mode = async () => {
+      await open_tab("about:support");
+      mode_tab_open = true;
+      await focus_page();
+      await press_keys("v");
+      await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+      expect(await caret_at_first_heading(), "about:support has a heading to start on");
+      return selection();
+    };
+    const end_caret_mode = async () => {
+      await press_keys("-k", "Escape");
+      await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+      await close_selected_tab();
+      mode_tab_open = false;
+    };
+    // The default j from the same place gives the line the remapped key must reach.
+    const default_start = await start_caret_mode();
+    await press_keys("j");
+    await selection_settles("the default j goes down a line", (now) => now.collapsed && now.line_top > default_start.line_top);
+    const default_below = await where();
+    await end_caret_mode();
+
     const dir = config_copy();
     writeFileSync(join(dir, "keymap.d", "90-browser-module-visual.toml"), '[caret]\nj = ""\nn = "caret.move --unit=line"\n');
-    let restored = false;
-    on_teardown(() => (restored ? undefined : load_config_dir(config_dir)));
-    await load_config_dir(dir);
-    await poll_until("the caret table to hold n and not j", async () => {
-      const rows = (await session_value(STATE_KEY))?.caret_keys?.caret ?? [];
-      return rows.some((row) => row.keys.join(" ") === "n" && row.op === "line_down") && !rows.some((row) => row.keys.join(" ") === "j");
-    }, { timeout_ms: 8000 });
-    await open_tab("about:support");
-    await focus_page();
-    await press_keys("v");
-    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
-    await caret_at_intro();
-    const start = await selection();
-    await press_keys("j");
-    // Nothing to wait for: an unbound key changes nothing, so give a move the time it would take.
-    await sleep(300);
-    const after_j = await selection();
-    expect(after_j.line_top === start.line_top && after_j.focus === start.focus, `j moved the caret: ${JSON.stringify(after_j)}`);
-    await press_keys("n");
-    // A collapsed caret at a soft line wrap reports the line above, so a move to the next line of the same paragraph can keep the top.
-    await selection_settles("n moves the caret to another line", (now) => now.collapsed && (now.line_top > start.line_top || now.focus > start.focus + 1));
-    expect((await bar_mode()) === "CARET", "the mode stays on");
-    await press_keys("-k", "Escape");
-    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
-    await close_selected_tab();
-    await load_config_dir(config_dir);
-    restored = true;
+    try {
+      await load_config_dir(dir);
+      await poll_until("the caret table to hold n and not j", async () => {
+        const rows = (await session_value(STATE_KEY))?.caret_keys?.caret ?? [];
+        return rows.some((row) => row.keys.join(" ") === "n" && row.op === "line_down") && !rows.some((row) => row.keys.join(" ") === "j");
+      }, { timeout_ms: 8000 });
+      const start = await start_caret_mode();
+      await press_keys("j");
+      // Nothing to wait for: an unbound key changes nothing, so give a move the time it would take.
+      await sleep(300);
+      const after_j = await selection();
+      expect(after_j.line_top === start.line_top && after_j.focus === start.focus, `j moved the caret: ${JSON.stringify(after_j)}`);
+      await press_keys("n");
+      await selection_settles("n goes down a line", (now) => now.collapsed && now.line_top > start.line_top);
+      const below = await where();
+      expect(JSON.stringify(below) === JSON.stringify(default_below), `n went to ${JSON.stringify(below)}, the default j to ${JSON.stringify(default_below)}`);
+      expect((await bar_mode()) === "CARET", "the mode stays on");
+      await end_caret_mode();
+    } finally {
+      if (mode_tab_open) {
+        await press_keys("-k", "Escape");
+        await close_selected_tab();
+      }
+      await load_config_dir(config_dir);
+      // The next case starts only once the module has the default keys back.
+      await poll_until("the caret table to hold j again", async () => ((await session_value(STATE_KEY))?.caret_keys?.caret ?? []).some((row) => row.keys.join(" ") === "j"), { timeout_ms: 8000 });
+    }
   });
 
   await run_case("y in visual mode on about:config in a private window copies the selection to the clipboard", async () => {
