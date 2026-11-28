@@ -435,7 +435,7 @@
     const LINKS = "a[href]";
     // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
     const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
-    const RAPID_ACTIONS = ["tab", "background", "yank"];
+    const RAPID_ACTIONS = ["background", "yank"];
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     // What each filter of a page session may go with. The request names a filter only, and this module holds the selectors and tests below. Every other pair is refused whole, so a compromised extension cannot click a control with a filter meant for focus.
     const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];

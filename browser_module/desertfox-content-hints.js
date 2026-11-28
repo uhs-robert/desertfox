@@ -598,7 +598,7 @@
     addMessageListener(MESSAGE_PREFIX + "collect", ({ data }) => {
       const { req, inner, kind, action } = data ?? {};
       if (!Number.isSafeInteger(req)) return;
-      const options = { filter: FILTERS.includes(data.filter) ? data.filter : undefined, rapid: data.rapid === true && (action === "tab" || action === "background" || action === "yank") };
+      const options = { filter: FILTERS.includes(data.filter) ? data.filter : undefined, rapid: data.rapid === true && (action === "background" || action === "yank") };
       const reply = (fields) => sendAsyncMessage(MESSAGE_PREFIX + "targets", { req, inner, ...fields });
       // An image's click lands on the control around it, so images never go with `follow`, and each other filter goes only with the action its list names.
       if (!allowed_pair(action, options.filter)) return reply({ error: "not_here" });

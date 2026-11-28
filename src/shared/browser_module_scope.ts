@@ -254,8 +254,8 @@ const LINK_FILTERS: readonly unknown[] = [...ANY_ELEMENT_FILTERS, "links"];
 const PLAIN_HINT_ARGS: Record<string, readonly unknown[]> = { text: [undefined, ""], register: [undefined, ""] };
 // What each action does with an image's address. `here` on images is the click of `;I`, which opens the image in a tab.
 const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", tab: "tab", background: "background", window: "window", copy: "yank" };
-// Only these actions repeat: each pick goes on with no page of its own to change.
-const RAPID_ACTIONS: readonly PageHintAction[] = ["tab", "background", "yank"];
+// Only these actions repeat: each pick goes on with no page of its own to change. `tab` is not one, because its pick selects the new tab and that ends the session, so a rapid `tab` is accepted and runs one pick.
+const RAPID_ACTIONS: readonly PageHintAction[] = ["background", "yank"];
 
 export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false): PageHintChoice {
   const keys = keys_text.split(" ");
@@ -277,8 +277,9 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
   const choice = (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
-  if (!choice || (rapid === true && !(extended && RAPID_ACTIONS.includes(choice.action)))) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  return { ok: true, ...choice, ...(rapid === true && { rapid: true as const }) };
+  const repeats = choice !== undefined && RAPID_ACTIONS.includes(choice.action);
+  if (!choice || (rapid === true && !(extended && (repeats || choice.action === "tab")))) return { ok: false, problem: PAGE_HINT_REFUSAL };
+  return { ok: true, ...choice, ...(rapid === true && repeats && { rapid: true as const }) };
 }
 
 type Mapped = { action: PageHintAction; filter?: PageHintFilter };
