@@ -263,10 +263,14 @@ export async function run_cases(context) {
       for (const host of ${W}.document.querySelectorAll(".desertfox-page-hints")) for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) texts.push(node.textContent);
       return texts;
     })()`;
+    // The module draws the Space words from the extension's own state, so the words prove Space reached the extension and came back.
+    const key_line_words = `(async () => { for (const host of ${W}.document.querySelectorAll(".desertfox-page-hints")) { const line = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-keys"); if (line) return line.textContent; } return null; })()`;
+    const wait_for_words = (words, what) => poll_until(what, async () => ((await chrome(key_line_words)) ?? "").includes(words), { timeout_ms: 5000 });
     const before = await chrome(tab_count);
     await start_hints(["F"], "F on about:preferences");
+    await wait_for_words("Space: rapid", "the key line to offer rapid");
     await press_keys("-k", "space");
-    await sleep(300);
+    await wait_for_words("Space: stop rapid", "the key line to show rapid on");
     expect((await chrome(held_by)) === "chrome_hints", "Space ended the session");
     const first = (await chrome(label_texts))[0];
     await press_keys(...first.split(""));
@@ -281,7 +285,7 @@ export async function run_cases(context) {
     await poll_until("the labels to come back again", async () => (await chrome(label_count)) >= 1, { timeout_ms: 3000 });
     await sleep(LABELS_SEEN_MS);
     await press_keys("-k", "space");
-    await sleep(300);
+    await poll_until("the key line to show rapid off", async () => ((await chrome(key_line_words)) ?? "").includes("Space: rapid"), { timeout_ms: 5000 });
     await press_keys(...(await chrome(label_texts))[0].split(""));
     await poll_until("the third tab", async () => (await chrome(tab_count)) === before + 3, { timeout_ms: 5000 });
     await expect_ended("the pick after Space turned rapid off");
