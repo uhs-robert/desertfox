@@ -284,6 +284,8 @@
 
     // Per window: the walk of the one sequence, the element that had the focus and the chords that end it. `waiting` marks the hold after a key that opens the command line, and `refocus` whether the reply to a forwarded leaf brings the focus back.
     const onces = new Map();
+    // Per window, the sequence started last, even one that has ended.
+    const latest_once = new WeakMap();
     // Per window, when a chord was last typed here.
     const chord_at = new WeakMap();
     // The windows where the module stopped a key with Alt. Firefox reads the Alt keyup after a stopped keydown as a lone Alt and opens the menu bar, so that keyup stops here too.
@@ -309,19 +311,39 @@
       once.timer = win.setTimeout(() => onces.get(win) === once && once.turn === turn && end_once(win), ONCE_IDLE_MS);
     };
 
-    function end_once(win) {
+    // `completed` says the sequence ran its leaf, so a late reply may still bring the focus back.
+    function end_once(win, completed = false) {
       const once = onces.get(win);
       if (!once) return;
       onces.delete(win);
+      once.cancelled = !completed;
       win.clearTimeout?.(once.timer);
       once.walk.end();
       core.release_keys(win, ONCE_OWNER);
     }
 
     // After a key that opens the line, the hold goes on until the extension answers or the focus leaves, so a key typed fast never runs in the sidebar.
+    // The extension took the held text and opens the line in the page now. Its answer comes only when that line closes, so the hold ends here.
+    function line_taken(win, once) {
+      if (onces.get(win) !== once || !once.waiting) return;
+      end_once(win, true);
+      focus_line(win, once);
+    }
+
     function after_reply(win, once) {
-      if (onces.get(win) === once && once.waiting) end_once(win);
-      if (once.refocus) win.setTimeout(() => focus_back(win, once.element), 0);
+      if (onces.get(win) === once && once.waiting) return end_once(win, true);
+      // A reply that comes after the sequence was cancelled, or while a newer one runs, must not take the focus back.
+      const newer = latest_once.get(win) !== once;
+      if (once.refocus && !once.cancelled && !newer) win.setTimeout(() => focus_back(win, once.element), 0);
+    }
+
+    // A line that opens in the page focuses itself inside the page only, and the window's focus would stay in the sidebar, so later keys would miss it. The module's own line panel takes the focus itself.
+    const LINE_PANEL_ID = "desertfox-cmdline-panel";
+    function focus_line(win, once) {
+      const line_panel = win.document.getElementById?.(LINE_PANEL_ID);
+      if (line_panel?.state === "open" || line_panel?.state === "showing") return;
+      if (place_key(win, core.focused_element(win)) !== place_key(win, once.element)) return;
+      win.gBrowser.selectedBrowser.focus();
     }
 
     // `group` is the token of a prefix the walk starts inside, with its key already typed: the E pane group, which the sidebar holds itself.
@@ -334,10 +356,11 @@
       end_once(win);
       const chords = chords_in(win);
       const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, refocus: false, walk: undefined };
-      once.walk = core.key_walk(win, { group, on_reply: () => after_reply(win, once) });
+      once.walk = core.key_walk(win, { group, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
       if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
       core.hold_keys(win, ONCE_OWNER);
       onces.set(win, once);
+      latest_once.set(win, once);
       once_timer(win, once);
       return { ok: true };
     }
@@ -397,7 +420,7 @@
       if (step.kind === "ran") {
         once.refocus = step.forward && !core.focus_keys(win).includes(step.keys);
         if (step.held) once_timer(win, once);
-        else end_once(win);
+        else end_once(win, true);
         if (!step.forward) win.setTimeout(() => focus_back(win, once.element), 0);
         return;
       }
@@ -552,7 +575,11 @@
       };
       const unload = () => detach(win);
       // A tab switch the range did not make leaves Firefox's own selection, and the range's moves would do nothing.
-      const tab_select = () => ranges.delete(win);
+      // A tab switch also ends the one-shot sequence, unless the line is opening.
+      const tab_select = () => {
+        ranges.delete(win);
+        if (onces.has(win) && !onces.get(win).waiting) end_once(win);
+      };
       const strip = win.gBrowser?.tabContainer;
       const root = win.windowRoot;
       root.addEventListener("keydown", keydown, true);

@@ -704,10 +704,13 @@ test("E arms no hold in a field, in the page, with no E group in the tree, with 
   assert.equal(field.held(), undefined);
 
   const page = once_setup({ written: state({ tree: E_TREE }) });
-  // The page's own walk takes it there.
+  // The page's own walk takes it there, so the sidebar holds nothing and sends nothing.
   page.focus(page.page);
   page.press("E", { shiftKey: true });
+  // Every sidebar walk holds the window's keys, so no hold means the sidebar's walk never saw E.
   assert.equal(page.held(), undefined);
+  page.run_timers();
+  assert.deepEqual(page.typed, []);
 
   const bare = once_setup();
   bare.focus(panel_row(bare.panel_doc));
@@ -753,6 +756,10 @@ test("the hold ends after the idle time, on a focus move out of the place, a win
   await moved.arm();
   moved.focus(moved.page);
   assert.equal(moved.held(), undefined, "a focus move did not end it");
+  // The page's walk takes j now: the sidebar holds nothing, and its own j moves no row.
+  moved.press("j");
+  moved.run_timers();
+  assert.deepEqual([moved.held(), moved.typed], [undefined, []]);
 
   const blurred = once_setup();
   blurred.focus(panel_row(blurred.panel_doc));
@@ -1066,6 +1073,69 @@ test("on an about: page with site rules the walk reads the tree of its address, 
   off.focus(panel_row(off.panel_doc));
   assert.equal(off.press("o", alt_o).prevented, false);
   assert.equal(off.held(), undefined);
+});
+
+test("a tab switch ends the sequence, but not while the line opens", async () => {
+  const { panel_doc, focus, press, held, strip_events, answer_runs } = once_setup({ written: chord_state() });
+  focus(panel_row(panel_doc));
+  press("o", alt_o);
+  press("g");
+  strip_events.fire("TabSelect", key_event("TabSelect"));
+  assert.equal(held(), undefined);
+  press("o", alt_o);
+  press(":");
+  strip_events.fire("TabSelect", key_event("TabSelect"));
+  assert.equal(held(), "sidebar_once");
+  answer_runs();
+  await settle();
+  assert.equal(held(), undefined);
+});
+
+test("a reply after a cancel or under a newer sequence brings no focus back, and one after the leaf does", async () => {
+  const { page, panel_doc, focus, press, answer_runs, run_timers } = once_setup({ written: chord_state() });
+  const row = panel_row(panel_doc);
+  focus(row);
+  press("o", alt_o);
+  press("g");
+  press("t");
+  focus(page);
+  focus(row);
+  press("o", alt_o);
+  focus(page);
+  answer_runs();
+  await settle();
+  run_timers();
+  assert.equal(row.focused, 0, "a reply under a newer sequence took the focus back");
+  const done = once_setup({ written: chord_state() });
+  const done_row = panel_row(done.panel_doc);
+  done.focus(done_row);
+  done.press("o", alt_o);
+  done.press("g");
+  done.press("t");
+  done.focus(done.page);
+  done.answer_runs();
+  await settle();
+  done.run_timers();
+  assert.equal(done_row.focused, 1);
+});
+
+test("after a line key a reset ends the wait at the next key, and the extension's held_keys.take ends the hold and moves the window's focus to the page line", async () => {
+  const reset = once_setup({ written: chord_state() });
+  reset.focus(panel_row(reset.panel_doc));
+  reset.press("o", alt_o);
+  reset.press(":");
+  reset.firefox.write_state(chord_state({ tree: { ...ONCE_TREE, children: { ...ONCE_TREE.children, q: "forward" } } }));
+  reset.press("x");
+  assert.equal(reset.held(), undefined, "the sidebar kept eating keys after the reset");
+  const { page, panel_doc, focus, press, write, held } = once_setup({ written: chord_state() });
+  focus(panel_row(panel_doc));
+  press("o", alt_o);
+  press(":");
+  press("a");
+  write({ id: "h1", kind: "held_keys.take", args: {} });
+  await settle();
+  assert.equal(held(), undefined, "the hold outlived the take");
+  assert.equal(page.focused, 1, "the line in the page did not get the window's focus");
 });
 
 // ---- The tab range in the vertical strip, `v`.

@@ -472,6 +472,7 @@
       if (!hold) return "";
       const typed = hold.collecting ? hold.typed : "";
       hold.collecting = false;
+      hold.taken = true;
       if (end) end_hold(win);
       return typed;
     }
@@ -635,7 +636,7 @@
       if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
       return run_native(leaf, result, context, token);
     }
-    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply } = {}) {
+    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken } = {}) {
       const text = tree === void 0 ? "" : tree_text(tree);
       if (text === "") return void 0;
       reset_walk(win);
@@ -646,7 +647,9 @@
       const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser2 && browser2.innerWindowID === walk.inner;
       function feed(event) {
         if (line_hold !== void 0) {
-          if (holds.get(win) === line_hold) hold_key(line_hold, event);
+          const holding = holds.get(win) === line_hold;
+          if (!still_on_its_page() || !holding && !line_hold.taken) return { kind: "ended" };
+          if (holding) hold_key(line_hold, event);
           return { kind: "held" };
         }
         const token = event_to_token(event);
@@ -662,6 +665,7 @@
         const keys = path.join(" ");
         if (result.leaf.scope === "forward" && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
           line_hold = holds.get(win);
+          line_hold.on_taken = on_line_taken;
           return { kind: "line", keys };
         }
         return { kind: "ran", keys, held: walk.held, forward: result.leaf.scope === "forward" };
@@ -733,7 +737,11 @@
     core2.set_hello_flag("mode_keys", true);
     core2.register_kind("held_keys.take", () => {
       const win = focused_window();
-      return { ok: true, value: win ? take_held(win, true) : "" };
+      if (!win) return { ok: true, value: "" };
+      const hold = holds.get(win);
+      const typed = take_held(win, true);
+      hold?.on_taken?.();
+      return { ok: true, value: typed };
     });
     core2.register_kind("address_bar.open", ({ text, tab_id }) => {
       const win = focused_window();

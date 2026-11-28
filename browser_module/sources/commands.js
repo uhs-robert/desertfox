@@ -174,6 +174,7 @@ function define(core) {
     if (!hold) return "";
     const typed = hold.collecting ? hold.typed : "";
     hold.collecting = false;
+    hold.taken = true;
     if (end) end_hold(win);
     return typed;
   }
@@ -384,9 +385,10 @@ function define(core) {
 
   // One key sequence of the selected tab's tree, fed from a place that holds the window's keys itself: the sidebar's one-shot prefix and its E group. The core's `key_walk` hands it out.
   // It is the page's walk, so counts, registers, Space holds and the which-key prefix panels work as on a locked page. Hint keys are no leaves here: they bind nothing, and the caller says why.
+  // `on_line_taken` runs when the extension takes the text of the walk's line hold for a line it opens in the page (`held_keys.take`).
   // feed(event) gives { kind }: "pending" for a key that goes on, "ran" (with `keys`, `forward` for a leaf the extension runs, and `held` while a hold keeps the group open), "line" after a key that opens the command line,
   // "held" for a key typed while the line opens, which goes to the line's text, "none" (with `keys`, the binding's tokens typed) for a key that binds nothing, and "ended" once the walk is over without a leaf: a Space that ended a hold, or a reset, a tab switch or a load since.
-  function once_walk({ window: win, browser, tree }, { group, on_reply } = {}) {
+  function once_walk({ window: win, browser, tree }, { group, on_reply, on_line_taken } = {}) {
     const text = tree === undefined ? "" : tree_text(tree);
     if (text === "") return undefined;
     reset_walk(win);
@@ -398,7 +400,10 @@ function define(core) {
     const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser && browser.innerWindowID === walk.inner;
     function feed(event) {
       if (line_hold !== undefined) {
-        if (holds.get(win) === line_hold) hold_key(line_hold, event);
+        // Once the line took its text, keys still wait for it. A reset, a tab switch or the hold's time ends the wait.
+        const holding = holds.get(win) === line_hold;
+        if (!still_on_its_page() || (!holding && !line_hold.taken)) return { kind: "ended" };
+        if (holding) hold_key(line_hold, event);
         return { kind: "held" };
       }
       const token = event_to_token(event);
@@ -414,6 +419,7 @@ function define(core) {
       const keys = path.join(" ");
       if (result.leaf.scope === "forward" && walk.line_keys.has(keys) && holds.get(win)?.browser === browser) {
         line_hold = holds.get(win);
+        line_hold.on_taken = on_line_taken;
         return { kind: "line", keys };
       }
       return { kind: "ran", keys, held: walk.held, forward: result.leaf.scope === "forward" };
@@ -503,9 +509,14 @@ function define(core) {
   core.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ window, browser, args }) => enter_mode(window, browser, args.mode === "insert" ? inserted : ignored) });
   core.set_hello_flag("mode_keys", true);
   // The extension asks for it after a one-shot key that opens the command line in a page with DesertFox's page code, where the line opens without the module. Only the window in front, and only the text a line key's hold kept.
+  // The line then opens in the page, so the one-shot walk that held the keys lets the window go (`on_line_taken`).
   core.register_kind("held_keys.take", () => {
     const win = focused_window();
-    return { ok: true, value: win ? take_held(win, true) : "" };
+    if (!win) return { ok: true, value: "" };
+    const hold = holds.get(win);
+    const typed = take_held(win, true);
+    hold?.on_taken?.();
+    return { ok: true, value: typed };
   });
   core.register_kind("address_bar.open", ({ text, tab_id }) => {
     const win = focused_window();

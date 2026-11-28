@@ -183,15 +183,17 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
-  await run_case("Alt+O : with keys typed fast puts them in the line, on a web page and on about:preferences", async () => {
+  await run_case("Alt+O : with keys typed fast puts them in the line, on a web page and on about:preferences, and the web page's line takes later keys", async () => {
     await select_first_tab();
     await show_history();
     await into_list();
     await press_keys(...ALT("o"));
     await press_keys(":abc");
     await explain(wait_cmdline((line) => line.open && line.value === "abc", "the page's line to hold abc"));
-    // The line opens in the page, but the window's focus stays in the sidebar.
-    await chrome(`(async () => { ${W}.gBrowser.selectedBrowser.focus(); })()`);
+    // The module moves the window's focus to the page, so a key typed once the line is open reaches it.
+    await explain(wait_cmdline((line) => line.focused, "the page's line to have the focus"));
+    await press_keys("d");
+    await explain(wait_cmdline((line) => line.value === "abcd", "d typed after the line opened to reach it"));
     await close_cmdline();
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.addTab("about:preferences", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
     on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser.currentURI.spec === "about:preferences") w.gBrowser.removeTab(tab); })()`));
