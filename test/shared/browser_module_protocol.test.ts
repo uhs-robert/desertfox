@@ -79,6 +79,17 @@ test("a well formed state validates and keeps the args it was given", () => {
   assert.deepEqual(checked.value.keys[0]!.args, { count: 10001 });
 });
 
+test("pane_group is one key token, kept when valid and dropped when not", () => {
+  const kept = validate_module_state(state({ pane_group: "<C-e>" }));
+  assert.ok(kept.ok && kept.value.pane_group === "<C-e>");
+  for (const pane_group of ["g e", "", 5, null]) {
+    const checked = validate_module_state(state({ pane_group }));
+    assert.ok(checked.ok && !("pane_group" in checked.value), String(pane_group));
+  }
+  const absent = validate_module_state(state());
+  assert.ok(absent.ok && !("pane_group" in absent.value));
+});
+
 test("an absent tab is in normal mode and not live", () => {
   const checked = validate_module_state(state({ tabs: undefined }));
   assert.ok(checked.ok);

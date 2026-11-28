@@ -139,6 +139,15 @@ test("nothing is taken with the toolbar switch off, another protocol version, no
   }
 });
 
+test("pane_group(win) gives the state's one key token and falls back to E for none or a bad one", () => {
+  const cases: [unknown, string][] = [["H", "H"], [undefined, "E"], ["two words", "E"], [7, "E"], ["", "E"]];
+  for (const [pane_group, expected] of cases) {
+    const { firefox, window } = started({ written: state({ pane_group }) });
+    const core = firefox.Services.desertfox_browser_module as { pane_group(win: unknown): string };
+    assert.equal(core.pane_group(window.win), expected, String(pane_group));
+  }
+});
+
 test("unknown fields are accepted, and a row the module cannot run is skipped without losing the others", () => {
   const keys = [
     { key: "J", id: "tab.next", args: {}, label: "new field" },

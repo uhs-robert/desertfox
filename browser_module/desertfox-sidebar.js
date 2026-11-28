@@ -275,8 +275,8 @@
     const ONCE_OWNER = "sidebar_once";
     // The chord that ends a hold armed by `sidebar.normal_once` from an extension whose state names no chord.
     const ONCE_KEY = "<A-o>";
-    // The key of the pane group in the extension's default keymap. A remap of it leaves the group to `<A-o>`.
-    const PANE_GROUP = "E";
+    // The key of the pane group: the extension's `pane_group`, `E` by default or with an older core.
+    const pane_group_of = (win) => core.pane_group?.(win) ?? "E";
     // The hold eats every key of the window, so it must end on its own: this long after the prefix and after each key of the sequence.
     const ONCE_IDLE_MS = 3000;
     // Firefox fires the shortcut for the chord's own keydown, so a `sidebar.normal_once` this soon after a chord typed here only confirms it. Else a second chord that ended the hold would start it again.
@@ -388,8 +388,8 @@
 
     // The E pane group in a sidebar place, with no field and no row of the sidebar table on E: the sequence starts inside the group, so EH, EL and EJ reach the extension as `E <key>` and run from the tree. The same hold as `<A-o>`, so it ends the same way.
     function pane_group_key(win, place, token, event) {
-      if (token !== PANE_GROUP || once_missing || place.field || event.repeat || event.ctrlKey || event.altKey || event.metaKey || core.sidebar_row(win, [token])) return false;
-      if (!start_once(win, PANE_GROUP).ok) return false;
+      if (token !== pane_group_of(win) || once_missing || place.field || event.repeat || event.ctrlKey || event.altKey || event.metaKey || core.sidebar_row(win, [token])) return false;
+      if (!start_once(win, pane_group_of(win)).ok) return false;
       event.preventDefault();
       event.stopPropagation();
       return true;

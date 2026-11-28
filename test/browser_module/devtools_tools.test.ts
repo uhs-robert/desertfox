@@ -314,6 +314,28 @@ test("E in a field or a frame, with no pushed table, no E group or the pref off 
   assert.deepEqual(runs_of(off.firefox), []);
 });
 
+const remapped_state = (group: string, extra: Record<string, unknown> = {}) => ({ ...STATE, pane_group: group, tree: { children: { [group]: { children: { H: "forward", J: "forward" } }, E: { children: { H: "forward" } } } }, ...extra });
+
+test("a remapped pane group key starts the group, and the old E is no longer the group", async () => {
+  const { firefox, press } = started({ written: remapped_state("Q") });
+  await settle();
+  assert.equal(press("Q", E_SIDE), true);
+  assert.equal(press("J", E_SIDE), true);
+  assert.deepEqual(runs_of(firefox), [{ keys: "Q J", count: 0 }]);
+  assert.equal(press("E", E_SIDE), false);
+});
+
+test("a state with no pane_group keeps E, and a table row on the remapped key wins over the group", async () => {
+  const plain = started({ written: E_STATE });
+  await settle();
+  assert.equal(plain.press("E", E_SIDE), true);
+  const row_key = protocol.DEVTOOLS_TREE_KEYS[0]!.key;
+  const clash = started({ written: remapped_state(row_key) });
+  await settle();
+  clash.press(row_key, E_SIDE);
+  assert.deepEqual(runs_of(clash.firefox), []);
+});
+
 test("E starts in a DevTools window of its own, which has no tab browser, and sends the same group keys", async () => {
   const { window, press, firefox } = started({ written: E_STATE });
   await settle();

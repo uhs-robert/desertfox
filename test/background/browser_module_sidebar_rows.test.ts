@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { arm_sidebar_once, create_browser_module, take_held_keys, focus_keys_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
+import { arm_sidebar_once, create_browser_module, take_held_keys, focus_keys_of_keymap, pane_group_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -102,6 +102,16 @@ test("<A-o> skips the page arm when the module armed the sidebar, and sends noth
   const off = module_answering({ ok: true }, "waiting");
   assert.equal(await arm_sidebar_once(off.call), false);
   assert.deepEqual(off.kinds, []);
+});
+
+test("the pane group is the key that holds the most pane command leaves, when it is one key", () => {
+  const keymap = (normal: unknown) => ({ format_version: COMPILED_KEYMAP_VERSION, modes: { normal }, mode_indicator: "always", which_key_delay_ms: 0, toast_ms: 1, toast_error_ms: 1 }) as unknown as CompiledKeymap;
+  assert.equal(pane_group_of_keymap(keymap(branch({ g: branch({ t: leaf("tab.goto") }), E: branch({ H: leaf("pane.focus") }) }))), "E");
+  assert.equal(pane_group_of_keymap(keymap(branch({ "<C-e>": branch({ H: leaf("pane.focus"), "=": leaf("pane.equalize") }) }))), "<C-e>");
+  assert.equal(pane_group_of_keymap(keymap(branch({ ",": branch({ e: leaf("pane.focus") }), "<C-e>": branch({ H: leaf("pane.move"), L: leaf("pane.move") }) }))), "<C-e>");
+  assert.equal(pane_group_of_keymap(keymap(branch({ g: branch({ e: branch({ H: leaf("pane.focus") }) }) }))), undefined);
+  assert.equal(pane_group_of_keymap(keymap(branch({ g: branch({ t: leaf("tab.goto") }) }))), undefined);
+  assert.equal(pane_group_of_keymap(undefined), undefined);
 });
 
 test("the keys the module held behind a one-shot line key come back cleaned and capped, and an older or absent module gives none", async () => {
