@@ -349,9 +349,9 @@ function define(core) {
     if (result.kind_ !== "match") return false;
     const leaf = result.leaf.scope;
     if (leaf === "forward") {
-      // Without the tree's flag the extension takes no register, so the keys do nothing as before.
       // Find is refused in private tabs, so Firefox keeps the key and its quick find works there.
       if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(win)) return false;
+      // Without the tree's flag the extension takes no register, so the keys do nothing as before.
       if (result.register_keys_ !== undefined && !walk.sends_register) return true;
       return forward(result, path, walk, win);
     }

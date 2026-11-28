@@ -125,7 +125,7 @@ export function make_find_page_handlers(deps: FindPageDeps) {
         return;
       }
       const selected = (await deps.read_selection(tab_id))?.trim().replace(/\s+/g, " ");
-      if (selected === undefined) throw new RuntimeRefusal("Only about: pages the browser module can read give a word to search for");
+      if (selected === undefined) throw new RuntimeRefusal("The browser module could not read the selection here");
       if (selected === "") throw new RuntimeRefusal("Select a word first");
       await text_search(ctx, [...selected].slice(0, MAX_FIND_CHARS).join(""), args.direction);
     },

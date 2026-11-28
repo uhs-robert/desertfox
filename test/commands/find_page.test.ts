@@ -67,7 +67,7 @@ test("* with no selection, or on a page the module cannot read, is refused with 
   const empty = make({ read_selection: async () => "" });
   await assert.rejects(empty.handlers.open(CTX, { direction: "forward", source: "word" }), /Select a word first/);
   const unreadable = make({ read_selection: async () => undefined });
-  await assert.rejects(unreadable.handlers.open(CTX, { direction: "forward", source: "word" }), /Only about: pages the browser module can read/);
+  await assert.rejects(unreadable.handlers.open(CTX, { direction: "forward", source: "word" }), /The browser module could not read the selection here/);
   assert.deepEqual([...empty.log.calls, ...unreadable.log.calls], []);
 });
 
