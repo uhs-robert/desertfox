@@ -33,11 +33,16 @@
   var HOST_ONLY_FIREFOX_PAGES = ["logins"];
   var MODULE_FIREFOX_PAGES = FIREFOX_PAGES.filter((page) => !HOST_ONLY_FIREFOX_PAGES.includes(page));
 
+  // src/shared/mark_names.ts
+  var MARK_ADD_KEY = /^[a-zA-Z]$/;
+  var MARK_JUMP_KEY = /^[a-zA-Z'`]$/;
+
   // src/shared/browser_module_protocol.ts
   var MAX_KEY_CHARS = 24;
   var FIELD_DIRECTIONS = ["next", "prev"];
   var HEADING_DIRECTIONS = ["next", "prev", "first", "last", "next_block", "prev_block"];
   var ALIGN_POSITIONS = ["top", "center", "bottom"];
+  var POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
   var PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
   var MAX_RESIZE_STEPS = 20;
   var PANE_DIRECTIONS = ["left", "right"];
@@ -88,12 +93,22 @@
     "scroll.align": { position: "align_position" },
     "page.focus_input": {},
     "page.blur": {},
+    // The marks and the jump list. The module reads the page's scroll offset and the extension's stores keep the marks and places (`page_position`), so they persist and are shared with every page DesertFox runs on. `mark.add` and `mark.jump` take the key typed after the prefix (see `CAPTURE_NATIVES`).
+    "mark.add": { key: "mark_add_key" },
+    "mark.jump": { key: "mark_jump_key" },
+    "mark.step": { direction: "field_direction", steps: "int" },
+    "page.jump": { direction: "jump_direction", steps: "int" },
     // Shows the which-key root list (`WhichKeyTable.root`). The core itself defines it, because the panel is drawn by the which-key file in each window.
     [ROOT_LIST_COMMAND_ID]: {},
     // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
     "mode.caret": {},
     "mode.visual": { line: "optional_int" }
   };
+  var CAPTURE_NATIVES = {
+    "mark.add": { param: "key", sample: "a" },
+    "mark.jump": { param: "key", sample: "a" }
+  };
+  var JUMP_DIRECTIONS = ["older", "newer"];
   var MODULE_MODES = ["ignore", "insert"];
   var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
   var MAX_SEQUENCE_KEYS = 8;
@@ -117,6 +132,10 @@
     if (kind === "field_direction") return FIELD_DIRECTIONS.some((each) => each === value) ? void 0 : `must be one of ${FIELD_DIRECTIONS.join(", ")}`;
     if (kind === "heading_direction") return HEADING_DIRECTIONS.some((each) => each === value) ? void 0 : `must be one of ${HEADING_DIRECTIONS.join(", ")}`;
     if (kind === "align_position") return ALIGN_POSITIONS.some((each) => each === value) ? void 0 : `must be one of ${ALIGN_POSITIONS.join(", ")}`;
+    if (kind === "mark_add_key") return typeof value === "string" && MARK_ADD_KEY.test(value) ? void 0 : "must be one letter";
+    if (kind === "mark_jump_key") return typeof value === "string" && MARK_JUMP_KEY.test(value) ? void 0 : "must be one letter or a previous-position key";
+    if (kind === "jump_direction") return JUMP_DIRECTIONS.some((each) => each === value) ? void 0 : `must be one of ${JUMP_DIRECTIONS.join(", ")}`;
+    if (kind === "position_op") return POSITION_OPS.some((each) => each === value) ? void 0 : `must be one of ${POSITION_OPS.join(", ")}`;
     if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${MODULE_MODES.join(", ")}`;
     if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? void 0 : "must be a page from the list";
     if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
@@ -146,7 +165,11 @@
       if (child === "forward") continue;
       if (is_record(child) && "native" in child) {
         if (typeof child.native === "string" && !is_module_command_id(child.native)) continue;
-        if (!is_module_command_id(child.native) || !check_module_args(child.native, child.args).ok) return "a native leaf names a command the module does not run";
+        const captured = child.capture === void 0 ? void 0 : CAPTURE_NATIVES[child.native];
+        if (child.capture !== void 0 && (captured === void 0 || captured.param !== child.capture || token !== "")) return "a native leaf has a bad capture";
+        if (captured !== void 0 && is_record(child.args) && Object.hasOwn(child.args, captured.param)) return "a native leaf has a bad capture";
+        const checked_args = captured === void 0 ? child.args : is_record(child.args) ? { ...child.args, [captured.param]: captured.sample } : child.args;
+        if (!is_module_command_id(child.native) || !check_module_args(child.native, checked_args).ok) return "a native leaf names a command the module does not run";
         const rule = child.count_rule;
         if (rule !== void 0 && rule !== "repeat" && !(is_record(rule) && typeof rule.param === "string" && Object.hasOwn(MODULE_COMMAND_ARGS[child.native], rule.param))) return "a native leaf has a bad count rule";
         continue;
@@ -472,8 +495,11 @@
       return fresh;
     }
     const REGISTER_PREFIX = '"';
-    function run_native(leaf, result, context) {
-      const { native, args, count_rule } = leaf;
+    const CAPTURE_KEYS = { "mark.add": MARK_ADD_KEY, "mark.jump": MARK_JUMP_KEY };
+    function run_native(leaf, result, context, typed) {
+      const { native, count_rule, capture } = leaf;
+      if (capture !== void 0 && !(Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed))) return true;
+      const args = capture === void 0 ? leaf.args : { ...leaf.args, [capture]: typed };
       const count = result.count;
       const counted = count !== void 0 && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
       const times = count !== void 0 && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1;
@@ -596,7 +622,7 @@
       if (result.register_keys_ !== void 0 && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
       if (leaf === NOTICE_LEAF) return notice_once(path, browser2);
       if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
-      return run_native(leaf, result, context);
+      return run_native(leaf, result, context, token);
     }
     function field_key(context) {
       const { window: win, browser: browser2 } = context;
