@@ -457,10 +457,19 @@
     const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
     const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
     const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable"];
+    // The actions of `hx`. A double click and a download wait for the user's Enter on every target, so `pick` forces the grant for them.
+    const HOVER_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
+    const DOUBLE_CLICK_FILTERS = ["buttons", "every", "prose", "inputs"];
+    const DOWNLOAD_FILTERS = ["links", "images"];
+    const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
+    const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     function allowed_pair(action, filter) {
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
-      return filter === undefined || filter === "links" || filter === "images";
+      if (action === "hover") return HOVER_FILTERS.includes(filter);
+      if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
+      if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
+      return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     const BUTTONS = "button, [role=button], input[type=button], input[type=submit], input[type=reset], input[type=image]";
     const HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
@@ -486,6 +495,10 @@
       return { selector: "*", counts: (element) => element.checkVisibility() && (scroll_box(element) || (filter === "swipeable" && swipe_box(element))) };
     }
 
+    const needs_link = (action, filter, images) => images || LINK_ACTIONS.includes(action) || action === "download" || filter === "links";
+    // A download and a hover take any link with a web address: the plain link rule leaves out a link that downloads, which is the point of the first.
+    const link_counts = (element, flags, action) => (action === "download" || action === "hover" ? web_href(element) !== undefined : (flags & LINK_BIT) !== 0);
+
     function collect_targets(win, doc, action, page, filter) {
       const images = filter === "images";
       const source = filter !== undefined && filter !== "links" && !images ? filter_source(doc, filter) : undefined;
@@ -498,7 +511,7 @@
         if (seen.has(element) || !(images ? image_href(element) !== undefined && element.checkVisibility() : source ? source.counts(element) : usable(element))) continue;
         seen.add(element);
         const flags = images ? LINK_BIT : flags_of(element, page);
-        if ((images || (action !== "follow" && action !== "focus") || filter === "links") && (flags & LINK_BIT) === 0) continue;
+        if (needs_link(action, filter, images) && !(images || link_counts(element, flags, action))) continue;
         const box = box_of(element);
         const center_x = box.left + box.width / 2;
         const center_y = box.top + box.height / 2;
@@ -586,6 +599,26 @@
       }
     });
 
+    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. They are synthetic, so a CSS :hover rule does not set. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
+    const ENTER_STEPS = [["pointerover", 0], ["mouseover", 0], ["pointerenter", 0], ["mouseenter", 0]];
+    const HOVER_STEPS = [...ENTER_STEPS, ["pointermove", 0], ["mousemove", 0]];
+    const DOUBLE_CLICK_STEPS = [...ENTER_STEPS, ...[1, 2].flatMap((count) => [["pointerdown", 0], ["mousedown", count], ["pointerup", 0], ["mouseup", count], ["click", count]]), ["dblclick", 2]];
+    function send_pointer_events(element, view, at, steps) {
+      for (const [type, detail] of steps) {
+        const pointer = type[0] === "p";
+        const stays_inside = /(enter|leave)$/.test(type);
+        const init = { bubbles: !stays_inside, cancelable: true, composed: !stays_inside, button: 0, buttons: type.endsWith("down") ? 1 : 0, clientX: at.x, clientY: at.y, pointerType: "mouse", isPrimary: true, ...(!pointer && { detail }) };
+        element.dispatchEvent(new (pointer || type === "click" ? view.PointerEvent : view.MouseEvent)(type, init));
+      }
+    }
+    function pointer_events(element, steps) {
+      const box = box_of(element);
+      const at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      if (!shows_at(content.document, element, at.x, at.y)) return false;
+      send_pointer_events(element, content, at, steps);
+      return true;
+    }
+
     // One pick per session. A target that waits for Enter runs only with `confirmed: true`.
     addMessageListener(MESSAGE_PREFIX + "pick", ({ data }) => {
       const { req, inner, session: tag, id, confirmed } = data ?? {};
@@ -614,6 +647,14 @@
           }
           element.focus();
           return reply({ ok: true });
+        }
+        // The same rule as in chrome hints: a double click and a download wait for the user's Enter, whatever the target is. This end holds it too, so a pick sent without the Enter does nothing.
+        if (ALWAYS_ENTER_ACTIONS.includes(owner.action) && confirmed !== true) return reply({ ok: false, error: "needs_enter" });
+        if (owner.action === "hover") return reply(pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "gone" });
+        if (owner.action === "double_click") return reply(pointer_events(element, DOUBLE_CLICK_STEPS) ? { ok: true } : { ok: false, error: "gone" });
+        if (owner.action === "download") {
+          const href = owner.filter === "images" ? image_href(element) : web_href(element);
+          return reply(href ? { ok: true, href } : { ok: false, error: "no_link" });
         }
         if (owner.action !== "follow") {
           const href = (target.flags & LINK_BIT) !== 0 ? (owner.filter === "images" ? image_href(element) : web_href(element)) : undefined;
