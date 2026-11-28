@@ -142,7 +142,7 @@ test("a table over a limit is left out with one warning", (t) => {
 });
 
 // The state the background writes, with the default keymap and the locked-page commands.
-function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms, on = true, disabled = false, with_lookup = true, hello = { v: 1, module_version: "1", which_key_root: true } as Record<string, unknown> | null } = {}) {
+function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms, on = true, disabled = false, with_lookup = true, hello = { v: 1, module_version: "1", which_key_root: true, f: "v" } as Record<string, unknown> | null } = {}) {
   const data = new Map<string, unknown>();
   const timers: (() => void)[] = [];
   if (hello) data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
@@ -235,6 +235,55 @@ test("a hello that gains the flag rewrites the state with the leaf, and one that
     module.read_hello();
     for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
     assert.deepEqual(root_leaf_keys(state()), leaf_keys);
+  }
+});
+
+// The mode leaves for caret and visual mode, `v`, `V` and `gV`, in the tree the state carries.
+const MODE_LEAF_KEYS = [["v"], ["V"], ["g", "V"]];
+const leaf_at = (tree: ScopeTree | undefined, keys: string[]) => {
+  let node: unknown = tree;
+  for (const key of keys) node = (node as ScopeTree | undefined)?.children?.[key];
+  return node;
+};
+async function mode_leaves_for(hello: Record<string, unknown> | null) {
+  const world = setup({ hello });
+  await world.module.sync();
+  return MODE_LEAF_KEYS.map((keys) => leaf_at(world.state()?.tree, keys));
+}
+
+test("the f code v turns the caret and visual leaves on", async () => {
+  const leaves = await mode_leaves_for({ v: 1, module_version: "1", f: "v" });
+  assert.deepEqual(leaves.map((node) => (node as { native: string }).native), ["mode.caret", "mode.visual", "mode.caret"]);
+  const beside = await mode_leaves_for({ v: 1, module_version: "1", f: "hk v" });
+  assert.ok(beside.every((node) => node !== undefined), "v beside another code");
+});
+
+test("a hello without the v code keeps the mode leaves off, and hv or vx does not count as v", async () => {
+  for (const hello of [{ v: 1, module_version: "1", f: "hk" }, { v: 1, module_version: "1", f: "hv" }, { v: 1, module_version: "1", f: "vx" }, { v: 1, module_version: "1", f: "hv vx" }, { v: 1, module_version: "1" }]) {
+    assert.ok((await mode_leaves_for(hello)).every((node) => node === undefined), JSON.stringify(hello));
+  }
+});
+
+test("an older module with no f, and a state with no hello yet, get no mode leaves", async () => {
+  assert.ok((await mode_leaves_for({ v: 1, module_version: "0.9", bar: true, which_key_root: true })).every((node) => node === undefined));
+  assert.ok((await mode_leaves_for(null)).every((node) => node === undefined));
+});
+
+test("a module with mode_keys but no v code gets the insert leaves and no caret or visual leaves", async () => {
+  const world = setup({ hello: { v: 1, module_version: "1", mode_keys: true } });
+  await world.module.sync();
+  assert.ok(MODE_LEAF_KEYS.every((keys) => leaf_at(world.state()?.tree, keys) === undefined));
+  assert.deepEqual(leaf_at(world.state()?.tree, ["i"]), { native: "mode.insert", args: {} });
+});
+
+test("an about: page's tree has no caret or visual leaf for a hello without the v code, and has them with it", async () => {
+  const keymap = compile_config({ config: { ...empty_config(), settings: { site_rules: [{ site: "about:config", bind: { Q: { id: "page.reload" } } }] } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+  for (const [f, expected] of [[undefined, false], ["v", true]] as const) {
+    const { module, state, config } = setup({ hello: { v: 1, module_version: "1", mode_keys: true, ...(f && { f }) } });
+    config.keymap = keymap;
+    await module.sync();
+    assert.ok(state()?.address_trees?.[0]?.tree.children["Q"], "the about: tree is there");
+    assert.deepEqual(MODE_LEAF_KEYS.map((keys) => leaf_at(state()?.address_trees?.[0]?.tree, keys) !== undefined), MODE_LEAF_KEYS.map(() => expected));
   }
 });
 
