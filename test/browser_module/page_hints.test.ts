@@ -1524,3 +1524,23 @@ test("the text copy actions are in the protocol's list and the hello code ht is 
   assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk ht" } as never, "ht"));
   assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hx" } as never, "ht"), false);
 });
+
+test("a text or markup copy of a box with a password field in a template is refused, as the markup carries the template, and the copied text is trimmed", async () => {
+  for (const action of ["copy_text", "copy_html"]) {
+    const field_in_template = el("input", 0, 0, { type: "password" });
+    field_in_template.setAttribute("type", "password");
+    const content = new Node("#fragment");
+    content.append(field_in_template);
+    const holder = el("div", 20, 20, { text: "label", outerHTML: "<div><template><input type=password value=hunter2></template></div>" });
+    holder.append(el("template", 0, 0, { content }));
+    const run = start_on("about:preferences", (root) => root.append(holder));
+    const { pick } = await labelled_session(run, 5, action, { filter: "every" });
+    assert.equal((await pick(holder))?.error, "This target holds a password field", action);
+    assert.deepEqual(run.copied, []);
+  }
+  const padded = prose(20, 20, "  \n a padded box \n ");
+  const run = start_on("about:preferences", (root) => root.append(padded));
+  const { pick } = await labelled_session(run, 6, "copy_text", { filter: "every" });
+  assert.equal((await pick(padded))?.ok, true);
+  assert.deepEqual(run.copied, ["a padded box"]);
+});

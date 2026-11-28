@@ -1804,14 +1804,14 @@
     }
     // selector_of port: end
 
-    // A password field's value is no text of the page, but its markup can carry one, so a copy of a box that holds one is refused.
-    const holds_password = (element) => element.matches?.("input[type=password]") === true || element.querySelector?.("input[type=password]") != null;
+    // A password field's value is no text of the page, but its markup can carry one, so a copy of a box that holds one is refused. A template's content is no child of the template, yet the markup holds it, so the walk goes into it.
+    const holds_password = (root) => root.matches?.("input[type=password]") === true || [...root.querySelectorAll("input[type=password], template")].some((inner) => inner.localName === "input" || holds_password(inner.content));
 
     function copy_text_of(element, action) {
       try {
         if (action === "copy_selector") return copy_string(selector_of(element));
         if (holds_password(element)) return { ok: false, error: COPY_ERRORS.password };
-        return copy_string(action === "copy_html" ? element.outerHTML : element.textContent);
+        return copy_string(action === "copy_html" ? element.outerHTML : String(element.textContent ?? "").trim());
       } catch (_) {
         return { ok: false, error: COPY_ERRORS.failed };
       }

@@ -1552,3 +1552,21 @@ test("a box that holds a password field or has no text copies nothing on a restr
     }
   }
 });
+
+test("on a restricted host a copy of a box with a password field in a template is refused, and the copied text is trimmed", async () => {
+  for (const action of ["copy_text", "copy_html"]) {
+    const content = new Node("#fragment");
+    content.append(el("input", 0, 0, { type: "password" }, { type: "password" }));
+    const target = el("div", 20, 20, { text: "label", outerHTML: "<div><template><input type=password></template></div>" });
+    const run = start_on({}, (root) => root.append(target));
+    const { pick } = await labelled(run, 5, action, { filter: "every" });
+    target.append(el("template", 0, 0, { content }));
+    assert.equal((await pick(target))?.error, "This target holds a password field", action);
+    assert.deepEqual(run.copied, []);
+  }
+  const padded = prose(20, 20, "  \n a padded box \n ");
+  const run = start_on({}, (root) => root.append(padded));
+  const { pick } = await labelled(run, 6, "copy_text", { filter: "every" });
+  assert.equal((await pick(padded))?.ok, true);
+  assert.deepEqual(run.copied, ["a padded box"]);
+});

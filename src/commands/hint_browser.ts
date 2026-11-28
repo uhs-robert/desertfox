@@ -25,9 +25,9 @@ export const chrome_hints = create_chrome_hints({
   call: (kind, args) => browser_module_call.call(kind, args),
   letters: async () => clean_letters((await get_config()).settings.hint_letters),
   colors: async () => label_colors((await browser.storage.local.get(THEME_STORAGE_KEY))[THEME_STORAGE_KEY] as StoredTheme | undefined),
-  notify: async (window_id, message) => {
+  notify: async (window_id, message, kind = "error") => {
     const [tab] = await browser.tabs.query(window_id === undefined ? { active: true, lastFocusedWindow: true } : { active: true, windowId: window_id });
-    await show_toast_on_tab({ tab_id: tab?.id }, "hint.browser", message, "error");
+    await show_toast_on_tab({ tab_id: tab?.id }, "hint.browser", message, kind);
   },
   new_session: () => 1 + Math.floor(Math.random() * 0x7ffffffe),
   page_action: async (keys) => {

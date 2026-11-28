@@ -578,3 +578,25 @@ test("a copy session reads the picks from the tab it started on, and a rapid ses
     assert.deepEqual(lost.notes, quiet ? [] : ["Nothing was picked"], keys);
   }
 });
+
+test("a worked text copy of the module shows a fixed notice for its action, a failed one shows the module's error, and no copy is read from the module", async () => {
+  const copy_action = (action: string): ChromeHintDeps["page_action"] => async () => ({ ok: true, action: action as never, filter: "every" });
+  for (const [action, notice] of [["copy_text", "Copied text"], ["copy_html", "Copied HTML"], ["copy_selector", "Copied selector"]] as const) {
+    const worked = make({ page_action: copy_action(action) });
+    await worked.hints.handlers["page_hints.want"]({ start: 200, keys: "; y t", count: 0 });
+    const number = worked.session()!.session;
+    await worked.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0)]));
+    await worked.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: worked.session()!.labels![0]![1] });
+    await flush();
+    assert.deepEqual(worked.notes, [notice], action);
+    assert.deepEqual(worked.yanks, [], `${action} asked the module for an address`);
+
+    const failed = make({ page_action: copy_action(action), pick: { ok: false, error: "There is nothing to copy" } });
+    await failed.hints.handlers["page_hints.want"]({ start: 201, keys: "; y t", count: 0 });
+    const other = failed.session()!.session;
+    await failed.hints.handlers["chrome_hints.targets"](targets(other, [row(1, 0, 0)]));
+    await failed.hints.handlers["chrome_hints.key"]({ session: other, seq: 1, key: failed.session()!.labels![0]![1] });
+    await flush();
+    assert.deepEqual(failed.notes, ["There is nothing to copy"], action);
+  }
+});
