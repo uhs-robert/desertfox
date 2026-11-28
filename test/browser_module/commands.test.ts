@@ -1075,6 +1075,7 @@ test("<C-r> in a field takes the next key as a register name, asks the extension
   const world = started({ written: state(PASTE_TABLE) });
   const page = page_with_field(world.first.browser);
   assert.deepEqual([world.press("r", { ...page.target, ctrlKey: true }).prevented, register_reads(world.firefox)], [true, []], "the key after <C-r> is waited for");
+  assert.deepEqual(world.firefox.sent_to_frames.filter(({ name }) => name.endsWith(":paste-arm")).map(({ data }) => plain(data)), [{ inner: 10 }], "the frame script is told which field the paste is for");
   const named = world.press("a", page.target);
   assert.equal(named.prevented, true, "the register name is not typed into the field");
   const [read] = register_reads(world.firefox);

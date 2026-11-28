@@ -245,6 +245,7 @@ function define(core) {
   // The same cap as REGISTER_TEXT_CHARS in the protocol: the extension cuts the text, and a longer one is dropped here.
   const MAX_REGISTER_CHARS = 2000;
   const PASTE_MESSAGE = "desertfox-browser-module:paste";
+  const PASTE_ARM_MESSAGE = "desertfox-browser-module:paste-arm";
 
   function paste_register(context, token) {
     const { window: win, browser } = context;
@@ -379,6 +380,12 @@ function define(core) {
     if (is_paste_armed(browser)) return paste_register(context, token);
     if (insert_row_of(context, token) === "register.paste") {
       paste_armed.set(browser, browser.innerWindowID);
+      // The frame script keeps the field that has the focus now, so the text lands there or nowhere.
+      try {
+        browser.messageManager.sendAsyncMessage(PASTE_ARM_MESSAGE, { inner: browser.innerWindowID });
+      } catch (_) {
+        // A page that went away has no field to remember.
+      }
       return true;
     }
     if (is_inserted(browser)) return insert_key(context, token);

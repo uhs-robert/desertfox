@@ -221,24 +221,42 @@ test("the heading list is the page's rows in order, and a pick scrolls to the sn
   assert.deepEqual(world.ask("headings", {}, 99)[0], { req: 5, inner: 99, error: "changed" }, "a request for another document is answered as changed");
 });
 
-test("a pasted text goes into the focused field through the editing command, else the field's own range, and never into a non-field", () => {
+test("a pasted text goes into the field that was armed through the editing command, else the field's own range, and never into a non-field", () => {
   const field = control("input", 10, { type: "text" }, { selectionStart: 0, selectionEnd: 0, setRangeText: (text: string) => void (field.value += text) } as Partial<El>);
   const world = frame_world((page) => page.add(field, element("div", 50)));
-  world.deliver("paste", { inner: 7, text: "hello\u0000​ world\nnext" });
-  assert.deepEqual(world.executed, [], "no field has the focus");
+  world.deliver("paste", { inner: 7, text: "hello" });
+  assert.deepEqual(world.executed, [], "nothing was armed");
   field.focus();
-  world.deliver("paste", { inner: 7, text: "hello\u0000​ world\nnext" });
+  world.deliver("paste-arm", { inner: 7 });
+  world.deliver("paste", { inner: 7, text: "hello\u0000\u200b world\nnext" });
   assert.deepEqual(world.executed, ["insertText:hello world\nnext"], "control and format characters are stripped, a newline stays");
+  world.deliver("paste", { inner: 7, text: "again" });
+  assert.equal(world.executed.length, 1, "one arm serves one paste");
   world.page.exec_result = false;
+  world.deliver("paste-arm", { inner: 7 });
   world.deliver("paste", { inner: 7, text: "more" });
   assert.equal(field.value, "more", "without the editing command the field takes the text as a range");
+  world.deliver("paste-arm", { inner: 7 });
   world.deliver("paste", { inner: 8, text: "stale" });
+  world.deliver("paste-arm", { inner: 7 });
   field.readOnly = true;
   world.deliver("paste", { inner: 7, text: "read only" });
   assert.deepEqual(world.executed.length, 2, "another document and a read-only field get nothing");
   world.page.active = world.page.body.children[1]!;
+  world.deliver("paste-arm", { inner: 7 });
   world.deliver("paste", { inner: 7, text: "div" });
   assert.equal(world.executed.length, 2);
+});
+
+test("a paste goes nowhere when the focus moved to another field after the arm", () => {
+  const first = control("input", 10, { type: "text" });
+  const second = control("input", 20, { type: "password" });
+  const world = frame_world((page) => page.add(first, second));
+  first.focus();
+  world.deliver("paste-arm", { inner: 7 });
+  second.focus();
+  world.deliver("paste", { inner: 7, text: "secret" });
+  assert.deepEqual(world.executed, []);
 });
 
 // The parent's two kinds over a tab the module may act in.

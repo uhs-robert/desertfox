@@ -148,6 +148,7 @@
     const ASK_MESSAGE = "desertfox-browser-module:page-ask";
     const REPLY_MESSAGE = "desertfox-browser-module:page-reply";
     const PASTE_MESSAGE = "desertfox-browser-module:paste";
+    const PASTE_ARM_MESSAGE = "desertfox-browser-module:paste-arm";
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     // A count rides in `steps`, and the page has no use for more than this.
     const MAX_STEPS = 1000;
@@ -462,13 +463,26 @@
       }
     });
 
-    // `<C-r>`: the text goes into the field that has the focus and nowhere else. A field that lost the focus meanwhile gets nothing.
+    // `<C-r>`: the text goes into the field that had the focus when `<C-r>` was typed, and nowhere else. A field that lost the focus meanwhile, or another field that has it now, gets nothing.
+    let armed_field = null;
+    addMessageListener(PASTE_ARM_MESSAGE, ({ data }) => {
+      armed_field = null;
+      try {
+        if (!module_on() || !is_record(data) || !content?.document || (inner_of(content) !== undefined && data.inner !== inner_of(content))) return;
+        const field = deep_active(content.document);
+        if (field) armed_field = new WeakRef(field);
+      } catch (_) {
+        armed_field = null;
+      }
+    });
     addMessageListener(PASTE_MESSAGE, ({ data }) => {
+      const armed = armed_field?.deref();
+      armed_field = null;
       try {
         if (!module_on() || !is_record(data) || typeof data.text !== "string" || !content?.document || (inner_of(content) !== undefined && data.inner !== inner_of(content))) return;
         const doc = content.document;
         const field = deep_active(doc);
-        if (!field || !takes_typing(field) || field.readOnly || field.disabled) return;
+        if (!field || field !== armed || !takes_typing(field) || field.readOnly || field.disabled) return;
         const text = [...data.text.replace(/[\p{Cc}\p{Cf}]/gu, (each) => (each === "\n" || each === "\t" ? each : ""))].slice(0, MAX_PASTE_CHARS).join("");
         if (text === "" || doc.execCommand("insertText", false, text)) return;
         field.setRangeText(text, field.selectionStart, field.selectionEnd, "end");

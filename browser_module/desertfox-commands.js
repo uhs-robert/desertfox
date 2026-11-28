@@ -498,6 +498,7 @@
     const REGISTER_NAME = /^[A-Za-z"+_/]$/;
     const MAX_REGISTER_CHARS = 2e3;
     const PASTE_MESSAGE = "desertfox-browser-module:paste";
+    const PASTE_ARM_MESSAGE = "desertfox-browser-module:paste-arm";
     function paste_register(context, token) {
       const { window: win, browser: browser2 } = context;
       paste_armed.delete(browser2);
@@ -607,6 +608,10 @@
       if (is_paste_armed(browser2)) return paste_register(context, token);
       if (insert_row_of(context, token) === "register.paste") {
         paste_armed.set(browser2, browser2.innerWindowID);
+        try {
+          browser2.messageManager.sendAsyncMessage(PASTE_ARM_MESSAGE, { inner: browser2.innerWindowID });
+        } catch (_) {
+        }
         return true;
       }
       if (is_inserted(browser2)) return insert_key(context, token);
