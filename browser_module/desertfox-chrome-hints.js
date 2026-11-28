@@ -368,6 +368,7 @@
     // about:addons: the controls that grant an add-on more (private windows, sites with restrictions, its optional permissions, enabling it) and Remove. about:config: every write to a pref, and the risk warning's button is the user's own consent.
     // about:downloads: the rules of the downloads list in `grants`.
     // about:firefoxview: the dismiss button of a row closes an open tab, forgets a closed tab for good or dismisses a synced tab. Its sync button starts tab sync, its history and chat menus' delete items remove a page or a chat for good and a device item sends a tab to another device. about:unloads: Unload discards a tab and its page state.
+    // about:support, about:profiles, about:processes and about:debugging: every control there can restart, delete or end something (Refresh Firefox, Clear startup cache, a profile's Launch, Set as default and Remove, a process's kill button, connecting a device), so every click there waits for Enter, whatever the element. A focus and a link action (a new tab, a copy) run at once.
     // Left out: about:memory (it writes files and opens file pickers), about:crashes (it sends reports to Mozilla and deletes them) and about:profiling (it restarts the browser).
     const ADDON_GRANT_INPUTS = new Set(["private-browsing", "quarantined-domains-user-allowed"]);
     // Enabling an add-on again (toggle-disabled), undoing its removal and always activating a plugin each give back what it may do, with no prompt from Firefox.
@@ -387,6 +388,10 @@
         grants: (element) => element.id === "button-unload",
       },
       telemetry: {},
+      support: { grants: () => true },
+      profiles: { grants: () => true },
+      processes: { grants: () => true },
+      debugging: { grants: () => true },
       addons: {
         grants: (element) => (element.localName === "input" && ADDON_GRANT_INPUTS.has(element.name)) || closest_of(element, (at) => at.hasAttribute?.("permission-key") || at.hasAttribute?.("permission-all-sites") || ADDON_GRANT_ACTIONS.has(at.getAttribute?.("action"))) !== null,
       },
@@ -421,7 +426,7 @@
     }
 
     // Beside the dialog controls: a page's links and its newer link and button rows. Text fields too, which a pick focuses. The custom fields (moz-input-search, moz-select) are not matched, so their own input or select inside gets the label.
-    const PAGE_CONTROLS = `${CONTROLS}, a[href], moz-box-button, moz-box-link`;
+    const PAGE_CONTROLS = `${CONTROLS}, a[href], moz-box-button, moz-box-link, [role=button]`;
     const PAGE_FIELDS = "input, textarea, select";
     const LINKS = "a[href]";
     // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
@@ -1440,18 +1445,29 @@
       const { element } = target;
       if (!element) return;
       // A download that finishes or is unblocked elsewhere changes its row, and a doorhanger reuses its element for the next prompt.
-      const observer = new win.MutationObserver(ends);
+      // about:processes rewrites a kill button's class every 2 s, mostly to the value it had, so only a value that differs from the one before the records ends the mark.
+      const observer = new win.MutationObserver((records) => {
+        if (changed_since(records)) ends();
+      });
       const row = closest_of(element, (at) => at.localName === "richlistitem");
-      if (row === element) observer.observe(element, { attributes: true, attributeFilter: ["state", "verdict", "hidden"] });
+      if (row === element) observer.observe(element, { attributes: true, attributeOldValue: true, attributeFilter: ["state", "verdict", "hidden"] });
       else {
-        observer.observe(element, { attributes: true, attributeFilter: ["class", "command", "hidden", "id", "pressed"] });
-        if (row) observer.observe(row, { attributes: true, attributeFilter: ["state", "verdict"] });
+        observer.observe(element, { attributes: true, attributeOldValue: true, attributeFilter: ["class", "command", "hidden", "id", "pressed"] });
+        if (row) observer.observe(row, { attributes: true, attributeOldValue: true, attributeFilter: ["state", "verdict"] });
       }
       const prompt = prompt_of(element);
-      if (prompt) observer.observe(prompt, { attributes: true, attributeFilter: ["popupid", "hidden"] });
+      if (prompt) observer.observe(prompt, { attributes: true, attributeOldValue: true, attributeFilter: ["popupid", "hidden"] });
       const bar = bar_of(element);
-      if (bar) observer.observe(bar, { attributes: true, attributeFilter: ["value", "hidden"] });
+      if (bar) observer.observe(bar, { attributes: true, attributeOldValue: true, attributeFilter: ["value", "hidden"] });
       confirming.undo.push(() => observer.disconnect());
+    }
+
+    // Whether an attribute in the records holds another value now than before the first record that names it. Records that are missing count as a change.
+    function changed_since(records) {
+      if (!records?.length) return true;
+      const first = [];
+      for (const { target, attributeName, oldValue } of records) if (!first.some((one) => one.target === target && one.name === attributeName)) first.push({ target, name: attributeName, oldValue });
+      return first.some((one) => one.oldValue !== one.target.getAttribute(one.name));
     }
 
     // While a grant waits, each key in its window is the confirm's: Enter confirms, any other key cancels, and none goes on to Firefox or the page.

@@ -127,7 +127,7 @@ export async function run_cases(context) {
   await run_case("the allowlist's pages run in the parent process, and the pages that keep the notice in a content process are not labelled", async () => {
     await home("ph_process");
     const where = {};
-    for (const url of ["about:preferences", "about:settings", "about:addons", "about:downloads", "about:config", "about:protections", "about:logins", "about:newtab", "about:support"]) {
+    for (const url of ["about:preferences", "about:settings", "about:addons", "about:downloads", "about:config", "about:protections", "about:logins", "about:newtab"]) {
       await open_tab(url);
       await sleep(300);
       where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, type: b.remoteType ?? null, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
@@ -135,7 +135,7 @@ export async function run_cases(context) {
     }
     console.log(`page processes: ${JSON.stringify(where)}`);
     for (const url of ["about:preferences", "about:settings", "about:addons", "about:downloads", "about:config"]) expect(where[url].remote === false && where[url].labelled === true, `${url} is not a labelled parent-process page: ${JSON.stringify(where[url])}`);
-    for (const url of ["about:protections", "about:logins", "about:support"]) expect(where[url].labelled === false, `${url} got page hints: ${JSON.stringify(where[url])}`);
+    for (const url of ["about:protections", "about:logins"]) expect(where[url].labelled === false, `${url} got page hints: ${JSON.stringify(where[url])}`);
     // The start pages run in a content process and the frame script labels them, so the parent route is not the one that does.
     expect(where["about:newtab"].remote === true && where["about:newtab"].labelled === true, `about:newtab is not a labelled content-process page: ${JSON.stringify(where["about:newtab"])}`);
   });
@@ -143,14 +143,14 @@ export async function run_cases(context) {
   await run_case("the later pages of the allowlist run in the parent process, and about:memory, about:crashes and about:profiling stay unlabelled", async () => {
     await home("ph_process_more");
     const where = {};
-    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:memory", "about:crashes", "about:profiling"]) {
+    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling"]) {
       await open_tab(url);
       await sleep(300);
       where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
       await close_selected_tab();
     }
     console.log(`more page processes: ${JSON.stringify(where)}`);
-    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry"]) expect(where[url].remote === false && where[url].labelled === true, `${url} is not a labelled parent-process page: ${JSON.stringify(where[url])}`);
+    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging"]) expect(where[url].remote === false && where[url].labelled === true, `${url} is not a labelled parent-process page: ${JSON.stringify(where[url])}`);
     for (const url of ["about:memory", "about:crashes", "about:profiling"]) expect(where[url].labelled === false, `${url} got page hints: ${JSON.stringify(where[url])}`);
   });
 
@@ -299,6 +299,50 @@ export async function run_cases(context) {
       await poll_until(`${key} to give the keys back`, async () => (await chrome(held_by)) === null, { timeout_ms: 3000 });
       expect((await in_selected_page(`(win) => (${checked})(win.document)?.value ?? null`)) === value_before, `${key} changed the private window access`);
     }
+  });
+
+  await tab_case("on about:support a pick of a button only marks it, a key other than Enter cancels, and the user's Enter clicks it", async () => {
+    await home("ph_support");
+    await open_page("about:support", `(win) => win.document.readyState === "complete" && !!win.document.getElementById("copy-raw-data-to-clipboard")?.checkVisibility()`);
+    // A capture listener counts the click and stops it, so no Enter of the test copies or refreshes anything.
+    await in_selected_page(`(win) => { win.__df_clicks = 0; win.document.addEventListener("click", (event) => { if (event.target.id === "copy-raw-data-to-clipboard") { win.__df_clicks++; event.stopImmediatePropagation(); event.preventDefault(); } }, true); return true; }`);
+    const target = `(doc) => doc.getElementById("copy-raw-data-to-clipboard")`;
+    const clicks = () => in_selected_page(`(win) => win.__df_clicks`);
+    await focus_page();
+    for (const key of ["j", "Enter"]) {
+      await start_hints("f", "about:support");
+      const label = await chrome(label_on(target));
+      expect(label !== null, "the Copy raw data button got no label");
+      await press_keys(...label.split(""));
+      await poll_until("the Enter mark", () => chrome(confirm_shown), { timeout_ms: 3000 });
+      expect((await clicks()) === 0, "the pick clicked before Enter");
+      expect((await chrome(held_by)) === "chrome_hints", "the mark does not hold the window's keys");
+      await sleep(700);
+      await press_keys(...(key === "Enter" ? ["-k", "Return"] : [key]));
+      await poll_until(`${key} to end the mark`, async () => !(await chrome(confirm_shown)), { timeout_ms: 3000 });
+      await poll_until(`${key} to give the keys back`, async () => (await chrome(held_by)) === null, { timeout_ms: 3000 });
+      expect((await clicks()) === (key === "Enter" ? 1 : 0), `${key} gave the wrong click count`);
+    }
+  });
+
+  await tab_case("on about:processes the Enter mark outlives the page's own redraw of a kill button, and the user's Enter then clicks it", async () => {
+    await home("ph_processes");
+    const target = `(doc, deep_find) => [...doc.querySelectorAll('[role="button"].action-icon')].find((node) => node.checkVisibility()) ?? null`;
+    await open_page("about:processes", `(win) => win.document.readyState === "complete" && [...win.document.querySelectorAll('[role="button"].action-icon')].some((node) => node.checkVisibility())`);
+    // A capture listener counts the click and stops it, so no process or tab ends.
+    await in_selected_page(`(win) => { win.__df_clicks = 0; win.document.addEventListener("click", (event) => { if (event.target.matches?.('[role="button"].action-icon')) { win.__df_clicks++; event.stopImmediatePropagation(); event.preventDefault(); } }, true); return true; }`);
+    await focus_page();
+    await start_hints("f", "about:processes");
+    const label = await chrome(label_on(target));
+    expect(label !== null, "a kill or close control of about:processes got no label");
+    await press_keys(...label.split(""));
+    await poll_until("the Enter mark", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    // The page redraws its controls every 2 s and writes each one's class again.
+    await sleep(2600);
+    expect(await chrome(confirm_shown), "the page's redraw ended the Enter mark");
+    expect((await in_selected_page(`(win) => win.__df_clicks`)) === 0, "the pick clicked before Enter");
+    await press_keys("-k", "Return");
+    await poll_until("Enter to click", async () => (await in_selected_page(`(win) => win.__df_clicks`)) === 1, { timeout_ms: 3000 });
   });
 
   await tab_case("on about:config a pref toggle waits for Enter, and the risk warning's button never gets a label", async () => {
