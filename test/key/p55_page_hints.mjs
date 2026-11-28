@@ -325,6 +325,26 @@ export async function run_cases(context) {
     }
   });
 
+  await tab_case("on about:processes the Enter mark outlives the page's own redraw of a kill button, and the user's Enter then clicks it", async () => {
+    await home("ph_processes");
+    const target = `(doc, deep_find) => [...doc.querySelectorAll('[role="button"].action-icon')].find((node) => node.checkVisibility()) ?? null`;
+    await open_page("about:processes", `(win) => win.document.readyState === "complete" && [...win.document.querySelectorAll('[role="button"].action-icon')].some((node) => node.checkVisibility())`);
+    // A capture listener counts the click and stops it, so no process or tab ends.
+    await in_selected_page(`(win) => { win.__df_clicks = 0; win.document.addEventListener("click", (event) => { if (event.target.matches?.('[role="button"].action-icon')) { win.__df_clicks++; event.stopImmediatePropagation(); event.preventDefault(); } }, true); return true; }`);
+    await focus_page();
+    await start_hints("f", "about:processes");
+    const label = await chrome(label_on(target));
+    expect(label !== null, "a kill or close control of about:processes got no label");
+    await press_keys(...label.split(""));
+    await poll_until("the Enter mark", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    // The page redraws its controls every 2 s and writes each one's class again.
+    await sleep(2600);
+    expect(await chrome(confirm_shown), "the page's redraw ended the Enter mark");
+    expect((await in_selected_page(`(win) => win.__df_clicks`)) === 0, "the pick clicked before Enter");
+    await press_keys("-k", "Return");
+    await poll_until("Enter to click", async () => (await in_selected_page(`(win) => win.__df_clicks`)) === 1, { timeout_ms: 3000 });
+  });
+
   await tab_case("on about:config a pref toggle waits for Enter, and the risk warning's button never gets a label", async () => {
     await home("ph_config");
     on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("${TEST_PREF}"); Services.prefs.clearUserPref("browser.aboutConfig.showWarning"); })()`));
