@@ -289,6 +289,19 @@
       selection.collapse(selection.focusNode, selection.focusOffset);
       record.mode = "caret";
       report(record, "caret");
+      notify_copied(record, text.length);
+    }
+
+    // The extension builds the toast from the id and the count, so the copied text stays here. A held y sends at most one per tab per NOTICE_MIN_GAP_MS.
+    const NOTICE_MIN_GAP_MS = 250;
+    const last_notice_at = new WeakMap();
+    function notify_copied(record, count) {
+      const tab_id = tab_id_of(record.tab);
+      const now = Date.now();
+      if (tab_id === undefined || now - (last_notice_at.get(record.tab) ?? Number.NEGATIVE_INFINITY) < NOTICE_MIN_GAP_MS) return;
+      last_notice_at.set(record.tab, now);
+      const sent = core.send("notice.show", { tab_id, notice: "copied_chars", n: count });
+      if (!sent.ok) core.log_once(`the copy notice was not sent: ${sent.problem}`);
     }
 
     function swap_ends(record) {

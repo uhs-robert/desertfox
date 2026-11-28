@@ -41,7 +41,8 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `text` is any string. The kind's `max_bytes` bounds it.
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
-type ArgKind = "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
+// `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT.
+type ArgKind = "module_notice" | "notice_count" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -76,6 +77,17 @@ export const FIREFOX_PAGE_WHERE = ["tab", "here"] as const;
 // The modes the module reports for a locked tab, for the status bar's badge. `normal` ends the report.
 export const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"] as const;
 export type VisualReportMode = (typeof VISUAL_REPORT_MODES)[number];
+// The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
+// A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
+export const MODULE_NOTICES = {
+  copied_chars: { kind: "success", text: (n: number | undefined) => (n === undefined || n < 1 ? undefined : `Copied ${n} character${n === 1 ? "" : "s"}`) },
+} as const satisfies Record<string, { kind: ToastKind; text: (n: number | undefined) => string | undefined }>;
+export type ModuleNoticeId = keyof typeof MODULE_NOTICES;
+export const MODULE_NOTICE_IDS = Object.keys(MODULE_NOTICES) as ModuleNoticeId[];
+// The module copies at most this many characters, so a larger count is refused.
+export const MAX_NOTICE_COUNT = 1_000_000;
+// Each side shows or sends at most one notice per tab in this gap, so a held key cannot flood the bar.
+export const NOTICE_MIN_GAP_MS = 250;
 
 // The keys the module takes in DevTools, as data: a one-character key and an action from a fixed list. The module turns each tree action into an arrow key on the focused DevTools element, so the table can do no more than the arrow keys do. A one-character key never carries a modifier, so no DevTools shortcut and no Escape can be claimed.
 // `hints.start` asks the extension for hints over DevTools (`devtools_hints.ask`). `visual.start` starts visual mode in the focused DevTools text area.
@@ -410,6 +422,8 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? undefined : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
   if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.some((where) => where === value) ? undefined : `must be one of ${FIREFOX_PAGE_WHERE.join(", ")}`;
   if (kind === "optional_text") return value === undefined || typeof value === "string" ? undefined : "must be text";
+  if (kind === "module_notice") return typeof value === "string" && Object.hasOwn(MODULE_NOTICES, value) ? undefined : "must be a notice from the list";
+  if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_NOTICE_COUNT) ? undefined : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
   if (kind === "optional_int" && value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isFinite(value)) return "must be a number";
   if (kind === "step") return Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_RESIZE_STEPS ? undefined : `must be a whole number of 1 to ${MAX_RESIZE_STEPS} steps, either way`;
@@ -863,6 +877,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: RUN_BYTES },
   // The module's caret or visual mode of a tab changed (`normal` when it ended). The extension shows it in the bar's badge for a tab with no DesertFox page code, and forgets it when the tab closes.
   "visual.report": { args: { tab_id: "int", mode: "visual_mode" }, reply: false, max_bytes: PANE_CALL_BYTES },
+  // An action the module ran on the tab `tab_id` (a fact chrome reads) asks for a toast there, as the same action shows on a web page. `notice` names a fixed text and `n` its count. An older extension refuses the kind and shows nothing, and the module ignores that refusal, as it waits on no reply to a push.
+  "notice.show": { args: { tab_id: "int", notice: "module_notice", n: "notice_count" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // The strip's tab range (`tab_range_keys`). `tab_range.start` carries the keys of the `sidebar.visual` row, once the module has made the focused tab the active one. `tab_range.key` carries the keys of a row of the range table. The background matches the keys again in the `sidebar` or the `tab_visual` tree and runs the range commands in the active tab. A reply, so the module learns whether the start or the action ran. An older extension refuses both kinds, but it writes no range table, so no module sends them.
   "tab_range.start": { args: { keys: "text" }, reply: true, max_bytes: RUN_BYTES },
   "tab_range.key": { args: { keys: "text" }, reply: true, max_bytes: RUN_BYTES },

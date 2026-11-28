@@ -109,10 +109,11 @@ export async function run_cases(context) {
     await clear_notices();
     on_teardown(clear_notices);
     await in_background(`(() => { globalThis.p57l_commands = []; browser.commands.onCommand.addListener((name) => globalThis.p57l_commands.push(name)); return true; })()`);
-    await press_keys(...ALT("o"), "q");
-    await typed_nothing(box, "q after Alt+O");
+    // `q` is `macro.record` in the module tree, so the unbound `c` stands for a key the tree lacks.
+    await press_keys(...ALT("o"), "c");
+    await typed_nothing(box, "c after Alt+O");
     await sleep(500);
-    expect((await notices()) === 0, "q after Alt+O reached the extension");
+    expect((await notices()) === 0, "c after Alt+O reached the extension");
     expect((await in_background(`globalThis.p57l_commands.length`)) === 0, "the Firefox shortcut fired for Alt+O too");
     await press_keys(...ALT("o"), "-k", "Escape");
     await typed_nothing(box, "Escape after Alt+O");
@@ -191,22 +192,26 @@ export async function run_cases(context) {
     const json = join(files_dir, "p57l.json");
     writeFileSync(json, JSON.stringify(Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`key_${index}`, { index, words: "desert fox" }]))));
     await open_tab(pathToFileURL(json).href, { loaded: (spec) => spec.endsWith("p57l.json") });
-    await poll_until("the JSON viewer to draw its rows", () => in_selected_page(`(win) => win.document.querySelectorAll("tr").length > 50`), { timeout_ms: 8000 });
-    const box = field(".searchBox");
-    await box.focus();
-    await poll_until("the module to have the JSON viewer, with no DesertFox page code there", async () => {
-      const tabs = (await session_value(STATE_KEY))?.tabs ?? {};
-      const id = await in_background(`browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.id)`);
-      return tabs[String(id)]?.live !== true;
-    });
-    await in_background(`(() => { globalThis.p57l_commands = []; browser.commands.onCommand.addListener((name) => globalThis.p57l_commands.push(name)); return true; })()`);
-    await scrolls_after_chord(["j"], "j after Alt+O in the JSON viewer");
-    await typed_nothing(box, "j after Alt+O in the JSON viewer");
-    await press_keys(...ALT("o"), "q");
-    await typed_nothing(box, "q after Alt+O in the JSON viewer");
-    expect((await in_background(`globalThis.p57l_commands.length`)) === 0, "the Firefox shortcut fired for Alt+O in a content process too");
-    await switches_one("J after Alt+O in the JSON viewer", [...ALT("o"), "J"]);
-    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[w.gBrowser.tabs.length - 1]; })()`);
-    await close_selected_tab();
+    try {
+      await poll_until("the JSON viewer to draw its rows", () => in_selected_page(`(win) => win.document.querySelectorAll("tr").length > 50`), { timeout_ms: 8000 });
+      const box = field(".searchBox");
+      await box.focus();
+      await poll_until("the module to have the JSON viewer, with no DesertFox page code there", async () => {
+        const tabs = (await session_value(STATE_KEY))?.tabs ?? {};
+        const id = await in_background(`browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.id)`);
+        return tabs[String(id)]?.live !== true;
+      });
+      await in_background(`(() => { globalThis.p57l_commands = []; browser.commands.onCommand.addListener((name) => globalThis.p57l_commands.push(name)); return true; })()`);
+      await scrolls_after_chord(["j"], "j after Alt+O in the JSON viewer");
+      await typed_nothing(box, "j after Alt+O in the JSON viewer");
+      await press_keys(...ALT("o"), "c");
+      await typed_nothing(box, "c after Alt+O in the JSON viewer");
+      expect((await in_background(`globalThis.p57l_commands.length`)) === 0, "the Firefox shortcut fired for Alt+O in a content process too");
+      await switches_one("J after Alt+O in the JSON viewer", [...ALT("o"), "J"]);
+    } finally {
+      // A JSON tab left selected with its filter box focused takes the teardown's `:`, so the command line never opens.
+      await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[w.gBrowser.tabs.length - 1]; })()`);
+      await close_selected_tab();
+    }
   });
 }

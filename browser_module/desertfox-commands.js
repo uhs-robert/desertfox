@@ -51,6 +51,11 @@
   var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
+  var MODULE_NOTICES = {
+    copied_chars: { kind: "success", text: (n) => n === void 0 || n < 1 ? void 0 : `Copied ${n} character${n === 1 ? "" : "s"}` }
+  };
+  var MODULE_NOTICE_IDS = Object.keys(MODULE_NOTICES);
+  var MAX_NOTICE_COUNT = 1e6;
   var DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
   var MAX_DEVTOOLS_KEY_ROWS = 16;
   var DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
@@ -143,6 +148,8 @@
     if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
     if (kind === "optional_open_where") return value === void 0 || FIREFOX_PAGE_WHERE.some((where) => where === value) ? void 0 : `must be one of ${FIREFOX_PAGE_WHERE.join(", ")}`;
     if (kind === "optional_text") return value === void 0 || typeof value === "string" ? void 0 : "must be text";
+    if (kind === "module_notice") return typeof value === "string" && Object.hasOwn(MODULE_NOTICES, value) ? void 0 : "must be a notice from the list";
+    if (kind === "notice_count") return value === void 0 || Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT ? void 0 : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
     if (kind === "optional_int" && value === void 0) return void 0;
     if (typeof value !== "number" || !Number.isFinite(value)) return "must be a number";
     if (kind === "step") return Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_RESIZE_STEPS ? void 0 : `must be a whole number of 1 to ${MAX_RESIZE_STEPS} steps, either way`;
@@ -657,7 +664,7 @@
     function run_leaf(result, path, walk, context, token, on_reply) {
       const leaf = result.leaf.scope;
       if (leaf === "forward") {
-        if (result.register_keys_ === void 0 && walk.caller?.forward?.(path.join(" "), result.count ?? 0) === true) return true;
+        if (walk.caller?.forward?.(path.join(" "), result.count ?? 0, result.register_keys_ !== void 0) === true) return true;
         if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
         if (result.register_keys_ !== void 0 && !walk.sends_register) return true;
         return forward(result, path, walk, context.window, on_reply);
