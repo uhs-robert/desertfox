@@ -974,12 +974,31 @@ test("<A-Escape> on a page in another process asks its frame script for the Esca
   assert.equal(world.firefox.sent_to_frames.filter(({ name }) => name.endsWith(":send-escape")).length, 1);
 });
 
-test("a reserved help.whichkey row takes no key yet, and a row for a command this version does not know is skipped", () => {
+test("<A-?> in a page field shows the root list, and a row for a command this version does not know is skipped", () => {
   const world = started({ written: state({ insert_keys: [{ key: "<A-?>", id: "help.whichkey" }, { key: "<C-q>", id: "future.command" }] }) });
   const page = page_with_field(world.first.browser);
-  assert.equal(world.press("?", { ...page.target, altKey: true }).prevented, false);
+  const core = world.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): () => void };
+  const shown: boolean[] = [];
+  core.watch_root_list((_win, is_shown) => shown.push(is_shown));
   assert.equal(world.press("q", { ...page.target, ctrlKey: true }).prevented, false);
+  assert.deepEqual(shown, []);
+  assert.equal(world.press("?", { ...page.target, altKey: true }).prevented, true);
+  assert.deepEqual(shown, [true]);
   assert.deepEqual(world.firefox.sent_to_frames, []);
+});
+
+test("<A-?> acts in insert mode too, and with no help.whichkey row it is the page's", () => {
+  const world = started({ written: state({ insert_keys: [{ key: "<A-?>", id: "help.whichkey" }] }) });
+  const page = page_with_field(world.first.browser);
+  world.press("i");
+  const core = world.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): () => void };
+  const shown: boolean[] = [];
+  core.watch_root_list((_win, is_shown) => shown.push(is_shown));
+  assert.equal(world.press("?", { ...page.target, altKey: true }).prevented, true);
+  assert.deepEqual(shown, [true]);
+  const bare = started({ written: state({ insert_keys: [{ key: "<Escape>", id: "mode.escape" }] }) });
+  const bare_page = page_with_field(bare.first.browser);
+  assert.equal(bare.press("?", { ...bare_page.target, altKey: true }).prevented, false);
 });
 
 test("a bad insert table is left out whole, so the plain Escape stays", () => {

@@ -295,7 +295,13 @@ function define(core) {
       set_flag(inserted, context.browser, false);
       return false;
     }
+    if (row === "help.whichkey") return show_which_key(context);
     return row === "page.send_key" && core.send_escape(context);
+  }
+
+  // The key has a modifier, so no text is lost by taking it in a field.
+  function show_which_key(context) {
+    return core.run_command("help.whichkey", {}, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat });
   }
 
   function take_key(context) {
@@ -404,6 +410,7 @@ function define(core) {
     if (is_inserted(browser)) return insert_key(context, token);
     const row = insert_row_of(context, token);
     if (row === "mode.escape") return core.blur_field(context);
+    if (row === "help.whichkey") return show_which_key(context);
     return row === "page.send_key" && core.send_escape(context);
   }
 

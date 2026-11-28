@@ -567,7 +567,11 @@
         set_flag(inserted, context.browser, false);
         return false;
       }
+      if (row === "help.whichkey") return show_which_key(context);
       return row === "page.send_key" && core2.send_escape(context);
+    }
+    function show_which_key(context) {
+      return core2.run_command("help.whichkey", {}, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat });
     }
     function take_key(context) {
       const { window: win, browser: browser2, event, tree } = context;
@@ -654,6 +658,7 @@
       if (is_inserted(browser2)) return insert_key(context, token);
       const row = insert_row_of(context, token);
       if (row === "mode.escape") return core2.blur_field(context);
+      if (row === "help.whichkey") return show_which_key(context);
       return row === "page.send_key" && core2.send_escape(context);
     }
     function pending_in(win) {
