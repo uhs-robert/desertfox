@@ -1131,6 +1131,15 @@ test("<C-r> is the page's with no register.paste row, in ignore mode and outside
   assert.deepEqual([register_reads(none.firefox), register_reads(ignoring.firefox), register_reads(outside.firefox)], [[], [], []]);
 });
 
+test("<C-r> waits no longer once a key comes outside the field", () => {
+  const world = started({ written: state(PASTE_TABLE) });
+  const page = page_with_field(world.first.browser);
+  world.press("r", { ...page.target, ctrlKey: true });
+  world.press("x", { target: world.first.browser, originalTarget: world.first.browser });
+  world.press("a", page.target);
+  assert.deepEqual(register_reads(world.firefox), [], "the letter typed later in a field is no register name");
+});
+
 test("a page key goes to the frame script with its checked args and the count in steps, and with no page keys file the key stays the page's", () => {
   const world = started();
   world.type("3", "]", "h");

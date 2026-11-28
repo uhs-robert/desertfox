@@ -52,7 +52,7 @@ function define(core) {
   const inserted = new WeakMap();
   const pass_armed = new WeakMap();
   // `<C-r>` in a field waits for the register name, per browser, in the document it was typed in.
-  const paste_armed = new WeakMap();
+  let paste_armed = new WeakMap();
   // The status bar reads the mode off the tab's <browser> element, so the module needs no message to it. The document id ends the display on a load, when no key has run yet to clear it.
   const MODE_ATTRIBUTE = "desertfox-module-mode";
   const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
@@ -293,6 +293,8 @@ function define(core) {
     const { window: win, browser, event, tree } = context;
     const token = event_to_token(event);
     if (token === null) return undefined;
+    // A key outside a field ends the wait: the user left the field.
+    paste_armed.delete(browser);
     const hold = holds.get(win);
     if (hold?.browser === browser && event.key !== "Escape") {
       hold_key(hold, event);
@@ -436,8 +438,13 @@ function define(core) {
   core.take_keys({
     key: take_key,
     reset: (win) => {
-      if (win) walks.delete(win);
-      else walks = new WeakMap();
+      if (win) {
+        walks.delete(win);
+        paste_armed.delete(win.gBrowser?.selectedBrowser);
+      } else {
+        walks = new WeakMap();
+        paste_armed = new WeakMap();
+      }
       for (const held_win of win ? [win] : [...holds.keys()]) end_hold(held_win);
     },
     pending: pending_in,

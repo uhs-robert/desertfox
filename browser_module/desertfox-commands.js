@@ -348,7 +348,7 @@
     const ignored = /* @__PURE__ */ new WeakMap();
     const inserted = /* @__PURE__ */ new WeakMap();
     const pass_armed = /* @__PURE__ */ new WeakMap();
-    const paste_armed = /* @__PURE__ */ new WeakMap();
+    let paste_armed = /* @__PURE__ */ new WeakMap();
     const MODE_ATTRIBUTE = "desertfox-module-mode";
     const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
     const holds = /* @__PURE__ */ new Map();
@@ -538,6 +538,7 @@
       const { window: win, browser: browser2, event, tree } = context;
       const token = event_to_token(event);
       if (token === null) return void 0;
+      paste_armed.delete(browser2);
       const hold = holds.get(win);
       if (hold?.browser === browser2 && event.key !== "Escape") {
         hold_key(hold, event);
@@ -652,8 +653,13 @@
     core2.take_keys({
       key: take_key,
       reset: (win) => {
-        if (win) walks.delete(win);
-        else walks = /* @__PURE__ */ new WeakMap();
+        if (win) {
+          walks.delete(win);
+          paste_armed.delete(win.gBrowser?.selectedBrowser);
+        } else {
+          walks = /* @__PURE__ */ new WeakMap();
+          paste_armed = /* @__PURE__ */ new WeakMap();
+        }
         for (const held_win of win ? [win] : [...holds.keys()]) end_hold(held_win);
       },
       pending: pending_in,
