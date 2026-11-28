@@ -242,6 +242,8 @@ export async function run_cases(context) {
     await press_keys(...folder.text.split(""));
     await explain(poll_until("the folder's label to open the folder", async () => (await folder_open()) === true, { timeout_ms: 5000 }));
     await hide_panel();
+    // The bookmark's page has no DesertFox page code, so the keys of the cases after this one need the test page back.
+    await open_page("page", "p56_a", { new_tab: false });
   });
 
   await run_case("in the history list E then L moves the sidebar to the right and E then H back, and E in the search box types", async () => {
