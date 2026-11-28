@@ -4,7 +4,9 @@ import { clean_letters } from "../shared/hints/labels.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import type { StoredTheme } from "../shared/theme/apply.ts";
 import { get_config } from "../background/config_main.ts";
-import { browser_module_call, browser_module_push } from "../background/browser_module_call.ts";
+import { browser_module_call, browser_module_push, read_module_hello } from "../background/browser_module_call.ts";
+import { HELLO_FEATURES, PICKED_LINKS_SCOPE } from "../shared/browser_module_protocol.ts";
+import { copy_page_links } from "./copy.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { create_chrome_hints } from "../background/chrome_hints.ts";
 import { stored_keymap } from "../background/keymap_source.ts";
@@ -27,7 +29,17 @@ export const chrome_hints = create_chrome_hints({
     await show_toast_on_tab({ tab_id: tab?.id }, "hint.browser", message, "error");
   },
   new_session: () => 1 + Math.floor(Math.random() * 0x7ffffffe),
-  page_action: async (keys) => page_hint_action_of(await stored_keymap(browser.storage.local), keys),
+  page_action: async (keys) => page_hint_action_of(await stored_keymap(browser.storage.local), keys, (await read_module_hello())?.f?.split(" ").includes(HELLO_FEATURES.hint_links) === true),
+  // The picks stay in the module until this read, and then the page's own copy path runs on them. The tab is the one in front, which the module checks again.
+  yank: async (session) => {
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    try {
+      await copy_page_links({ tab_id: tab?.id, window_id: tab?.windowId, frame_id: 0, mode: "normal" }, { scope: `${PICKED_LINKS_SCOPE}${session}`, format: "plain" });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not copy" };
+    }
+  },
   key_line: async () => (await get_config()).settings.hint_key_line !== false,
 });
 

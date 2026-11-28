@@ -8,13 +8,14 @@ import { DEFAULT_HINT_LETTERS, make_labels } from "../../src/shared/hints/labels
 
 type Sent = { kind: string; args: Record<string, number | string> };
 
-const page_action_of: ChromeHintDeps["page_action"] = async (keys) => (keys === "f" ? { ok: true, action: "follow" } : keys === "; y l" ? { ok: true, action: "yank" } : { ok: false, problem: "This hint does not run on this page" });
+const page_action_of: ChromeHintDeps["page_action"] = async (keys) => (keys === "; Y" ? { ok: true, action: "yank", filter: "links", rapid: true } : keys === "; y I" ? { ok: true, action: "yank", filter: "images" } : keys === "; l" ? { ok: true, action: "follow", filter: "links" } : keys === "f" ? { ok: true, action: "follow" } : keys === "; y l" ? { ok: true, action: "yank" } : { ok: false, problem: "This hint does not run on this page" });
 
 function make({ collect = { ok: true } as { ok: true } | { ok: false; error: string }, pick = { ok: true } as { ok: true } | { ok: false; error: string }, colors = async () => "", page_action = page_action_of, key_line = false } = {}) {
   const bucket = new Map<string, unknown>();
   const pushed: Sent[] = [];
   const called: Sent[] = [];
   const notes: string[] = [];
+  const yanks: number[] = [];
   let next = 100;
   const deps: ChromeHintDeps = {
     storage: {
@@ -37,12 +38,13 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
     new_session: () => next++,
     page_action,
     key_line: async () => key_line,
+    yank: async (session) => (yanks.push(session), { ok: true }),
   };
   const hints = create_chrome_hints(deps);
   const session = () => bucket.get(CHROME_HINTS_STORAGE_KEY) as { session: number; labels?: LabelRow[]; tokens: string[] } | undefined;
   const draws = () => pushed.filter((sent) => sent.kind === "chrome_hints.draw");
   const shown = (gen: number) => draws().filter((draw) => draw.args.gen === gen).flatMap((draw) => JSON.parse(draw.args.labels as string) as LabelRow[]);
-  return { hints, deps, bucket, pushed, called, notes, session, draws, shown };
+  return { hints, deps, bucket, pushed, called, notes, yanks, session, draws, shown };
 }
 
 const row = (id: number, left: number, top: number): TargetRow => [id, left, top, 24, 24];
@@ -447,4 +449,44 @@ test("the draws carry the key line while the setting is on, and a DevTools draw 
   await devtools.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0), row(2, 40, 0)]));
   const [draw] = devtools.pushed.filter((sent) => sent.kind === "devtools_hints.draw");
   assert.deepEqual(Object.keys(draw!.args).sort(), ["gen", "labels", "part", "parts", "session", "typed"]);
+});
+
+test("a hint session with a filter and a rapid flag sends them to the module, and a copy session reads the picks once after each pick", async () => {
+  const { hints, called, session, yanks } = make();
+  await hints.handlers["page_hints.want"]({ start: 90, keys: "; l", count: 0 });
+  assert.deepEqual(called.at(-1)!.args, { session: session()!.session, start: 90, action: "follow", colors: "", filter: "links" });
+  const copy = make();
+  await copy.hints.handlers["page_hints.want"]({ start: 91, keys: "; y I", count: 0 });
+  assert.deepEqual(copy.called.at(-1)!.args, { session: copy.session()!.session, start: 91, action: "yank", colors: "", filter: "images" });
+  assert.ok(validate_message({ v: 1, id: "c2", kind: "page_hints.collect", args: copy.called.at(-1)!.args }, EXTENSION_TO_MODULE_KINDS).ok);
+  const number = copy.session()!.session;
+  await copy.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0)]));
+  await copy.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: copy.session()!.labels![0]![1] });
+  await flush();
+  assert.deepEqual(copy.yanks, [number], "the pick of a copy did not ask for its address");
+  assert.equal(copy.session(), undefined);
+  assert.deepEqual(yanks, [], "a click session asked for an address");
+});
+
+test("a rapid session keeps its session after a pick, draws every label again and reads each copy pick", async () => {
+  const { hints, called, session, yanks, draws, shown } = make();
+  await hints.handlers["page_hints.want"]({ start: 92, keys: "; Y", count: 0 });
+  assert.equal(called.at(-1)!.args.rapid, 1);
+  const number = session()!.session;
+  const ten = Array.from({ length: 10 }, (_, index) => row(index + 1, index * 30, 0));
+  await hints.handlers["chrome_hints.targets"](targets(number, ten));
+  const labels = session()!.labels!;
+  const long = labels.find(([, label]) => label.length === 2)!;
+  await hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: long[1][0]! });
+  await hints.handlers["chrome_hints.key"]({ session: number, seq: 2, key: long[1][1]! });
+  await flush();
+  assert.deepEqual(called.at(-1), { kind: "chrome_hints.pick", args: { session: number, id: long[0] } });
+  assert.ok(session(), "a rapid pick ended the session");
+  assert.deepEqual(session()!.tokens, []);
+  assert.deepEqual(yanks, [number]);
+  const last = draws().at(-1)!;
+  assert.equal(shown(last.args.gen as number).length, labels.length, "the labels did not all come back");
+  assert.equal(last.args.typed, "");
+  await hints.handlers["chrome_hints.key"]({ session: number, seq: 3, key: labels[0]![1][0]! });
+  assert.ok(session()!.tokens.length === 1 || called.filter((call) => call.kind === "chrome_hints.pick").length === 2, "the next key did nothing");
 });

@@ -23,6 +23,9 @@ export type ChromeHintSession = {
   window_id?: number;
   // `devtools`: the module's DevTools file holds the session, so draw, pick and clear go on its own kinds. Absent for a session of chrome hints.
   surface?: "devtools";
+  // `rapid`: a pick leaves the session open with all labels drawn again. `yank`: a pick copies an address, which the module keeps for the extension to ask for (`yank`) after the pick.
+  rapid?: true;
+  yank?: true;
   // Each part of the targets as it came, until the labels are made from all of them.
   parts?: number;
   targets: Record<string, TargetRow[]>;
@@ -56,6 +59,8 @@ export type ChromeHintDeps = {
   page_action: (keys: string) => Promise<PageHintChoice>;
   // The `hint_key_line` setting.
   key_line: () => Promise<boolean>;
+  // Reads the addresses a copy pick of the session kept in the module, then copies them as a page's links are copied: the clipboard and the register.
+  yank: (session: number) => Promise<{ ok: true } | { ok: false; error: string }>;
 };
 
 // Room beside a part's rows for the rest of the message.
@@ -191,13 +196,16 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
 
   async function pick(session: ChromeHintSession, id: number): Promise<void> {
     const result = await deps.call(kind_of(session, "pick"), { session: session.session, id });
-    if (!result.ok) await deps.notify(session.window_id, result.error);
+    if (!result.ok) return deps.notify(session.window_id, result.error);
+    if (!session.yank) return;
+    const copied = await deps.yank(session.session);
+    if (!copied.ok) await deps.notify(session.window_id, copied.error);
   }
 
   // Counts every start, so a start that waits before `begin` can tell that a newer one came meanwhile.
   let starts = 0;
 
-  async function begin(fields: { window_id?: number; surface?: "devtools" }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
+  async function begin(fields: { window_id?: number; surface?: "devtools"; rapid?: true; yank?: true }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
     starts++;
     const session: ChromeHintSession = { session: deps.new_session(), ...fields, targets: {}, tokens: [], seq: 0, gen: 0 };
     const previous = await in_turn(async () => {
@@ -271,6 +279,15 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         // A session stored by a build before hint mode keys has no `tokens`.
         const step = token === undefined ? undefined : key_step(session.labels, texts_by_label(session), session.tokens ?? [], token);
         if (step === undefined) return void (await write(session));
+        if ("pick" in step && session.rapid) {
+          // The pick is sent before the draw that shows every label again, so the module has taken the pick when it draws.
+          void pick(session, step.pick);
+          session.tokens = [];
+          session.gen++;
+          await write(session);
+          await send_draw(session, { typed: "", ids: session.labels.map(([label_id]) => label_id) });
+          return;
+        }
         if ("pick" in step) {
           await drop();
           // Not awaited in the turn: the next session's messages must not wait for this reply.
@@ -306,7 +323,9 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         await deps.notify(undefined, chosen.problem);
         throw new Error(chosen.problem);
       }
-      const result = await begin({}, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors }));
+      const fields = { ...(chosen.rapid && { rapid: true as const }), ...(chosen.action === "yank" && chosen.filter !== undefined && { yank: true as const }) };
+      const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...(chosen.rapid && { rapid: 1 }) };
+      const result = await begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));
       if (!result.ok && result.error !== STALE_START) await deps.notify(undefined, result.error);
     },
     // The module heard the hint key in DevTools. As with `want`, its token goes back as it came.
