@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, has_hello_feature, MAX_KEY_ROWS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 
@@ -824,4 +824,136 @@ test("a page cannot make the copy: an untrusted y, a y outside a mode, with a mo
   assert.deepEqual(copied, []);
   // The module defines no command or message that copies, so the extension cannot ask for one either.
   assert.equal(w.run("visual.copy"), false);
+});
+
+// ---- The user's keys, from the state's caret tables.
+
+const push_tables = (w: ReturnType<typeof world>, caret_keys: unknown) => w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, caret_keys });
+
+test("the module says the caret_keys feature in its hello, as bit 8 of b", () => {
+  const { firefox } = world();
+  const checked = validate_module_hello(firefox.hello());
+  assert.ok(checked.ok && has_hello_feature(checked.value, "caret_keys"));
+});
+
+test("the module's copy of the ops, the modes and the row cap matches the protocol", () => {
+  const source = source_of(FILE);
+  const list = (name: string) => JSON.parse(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`).exec(source)![1]!);
+  assert.deepEqual(list("CARET_KEY_OPS"), CARET_KEY_OPS);
+  assert.deepEqual(list("CARET_KEY_MODES"), CARET_KEY_MODES);
+  assert.equal(Number(/const MAX_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_KEY_ROWS);
+});
+
+test("a pushed table replaces the fixed one: a remapped key moves, the unbound j is cancelled, and its prefix comes from the table", () => {
+  const w = world();
+  push_tables(w, { caret: [{ keys: ["n"], op: "line_down" }, { keys: ["z", "t"], op: "text_end" }] });
+  w.run("mode.caret");
+  w.calls();
+  assert.equal(w.type("l"), true);
+  assert.deepEqual(w.calls(), [], "l has no row, so it is cancelled");
+  assert.deepEqual(moves_of(w, ["n"]).filter((call) => call !== "collapse"), ["move forward line"]);
+  assert.deepEqual(moves_of(w, ["3", "n"]).length, 3);
+  assert.equal(w.type("j"), true, "an unbound j is cancelled as a key of no move");
+  assert.deepEqual(w.calls(), []);
+  moves_of(w, ["z", "t"]);
+  assert.deepEqual([w.shown.selection.focusNode, w.shown.selection.focusOffset], [TEXT[3], 10]);
+  assert.equal(w.type("g"), true);
+  assert.equal(w.type("g"), true);
+  assert.deepEqual(w.calls(), [], "g is no prefix of this table, so gg moves nothing");
+});
+
+test("a mode the table does not name, a bad table and a new hello keep or bring back the fixed table", () => {
+  const w = world();
+  push_tables(w, { visual: [{ keys: ["n"], op: "line_down" }] });
+  w.run("mode.caret");
+  assert.deepEqual(moves_of(w, ["j"]).filter((call) => call !== "collapse"), ["move forward line"], "caret mode has no table, so it keeps the fixed one");
+  push_tables(w, { caret: [{ keys: ["g"], op: "text_end" }, { keys: ["g", "g"], op: "text_start" }] });
+  assert.deepEqual(moves_of(w, ["j"]), ["move forward line"], "a table where one row begins another is dropped");
+  push_tables(w, { caret: [{ keys: ["n"], op: "line_down" }] });
+  w.calls();
+  assert.equal(w.type("j"), true);
+  assert.deepEqual(w.calls(), []);
+  w.firefox.start_extension();
+  w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {} });
+  w.run("mode.caret");
+  w.calls();
+  assert.deepEqual(moves_of(w, ["j"]), ["move forward line"], "a new DesertFox has written no table yet");
+});
+
+test("an empty table takes no move but still cancels, an arrow row is ignored, and an op the module does not know skips its row", () => {
+  const w = world();
+  push_tables(w, { caret: [] });
+  w.run("mode.caret");
+  w.calls();
+  for (const key of ["h", "j", "w", "G"]) assert.equal(w.type(key), true, key);
+  assert.deepEqual(w.calls(), []);
+  push_tables(w, { caret: [{ keys: ["<ArrowDown>"], op: "line_up" }, { keys: ["n"], op: "fly" }, { keys: ["m"], op: "line_down" }] });
+  assert.equal(w.type("ArrowDown"), false, "the arrow stays Firefox's own move");
+  assert.equal(w.type("n"), true);
+  assert.deepEqual(w.calls(), []);
+  assert.deepEqual(moves_of(w, ["m"]), ["move forward line"]);
+});
+
+test("the module checks a pushed table itself: each bad table leaves the fixed one, and prototype names are plain keys", () => {
+  const bad_tables = [
+    "n",
+    null,
+    [null],
+    [{ keys: "n", op: "line_down" }],
+    [{ keys: ["n"], op: 3 }],
+    [{ keys: ["n"] }],
+    [{ keys: [], op: "line_down" }],
+    [{ keys: ["g", "g", "g"], op: "text_start" }],
+    [{ keys: ["two words"], op: "line_down" }],
+    [{ keys: ["x\u0000"], op: "line_down" }],
+    [{ keys: ["x\u202e"], op: "line_down" }],
+    [{ keys: ["y".repeat(25)], op: "line_down" }],
+    [{ keys: [7], op: "line_down" }],
+    [{ keys: ["g"], op: "text_end" }, { keys: ["g", "g"], op: "text_start" }],
+    [{ keys: ["g", "g"], op: "text_start" }, { keys: ["g"], op: "text_end" }],
+    [{ keys: ["n"], op: "line_down" }, { keys: ["n"], op: "line_up" }],
+    Array.from({ length: MAX_KEY_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], op: "line_down" })),
+  ];
+  const w = world();
+  w.run("mode.caret");
+  w.type("l");
+  for (const bad of bad_tables) {
+    push_tables(w, { caret: bad });
+    assert.deepEqual(moves_of(w, ["j"]), ["move forward line"], JSON.stringify(bad).slice(0, 60));
+  }
+  push_tables(w, JSON.parse('{"__proto__": [{"keys": ["n"], "op": "line_down"}], "constructor": [], "caret": [{"keys": ["__proto__"], "op": "line_down"}, {"keys": ["constructor"], "op": "toString"}, {"keys": ["m"], "op": "__proto__"}]}'));
+  w.calls();
+  for (const key of ["n", "m"]) assert.equal(w.type(key), true, key);
+  assert.deepEqual(w.calls(), [], "no prototype name made a row");
+  assert.deepEqual(moves_of(w, ["j"]), [], "the caret table is the pushed one, so j has no row");
+});
+
+test("an Escape row is ignored, so Escape still ends the mode", () => {
+  const w = world();
+  push_tables(w, { caret: [{ keys: ["<Escape>"], op: "line_down" }, { keys: ["n"], op: "line_down" }] });
+  w.run("mode.caret");
+  w.calls();
+  const escape = w.window.press(page_escape(w.shown));
+  assert.ok(escape.prevented && escape.stopped);
+  assert.deepEqual(w.calls().filter((call) => call.startsWith("move")), []);
+  assert.deepEqual(w.reported(), ["caret", "normal"]);
+  settled(w);
+});
+
+test("swap and yank rows run only in a visual mode, and a pushed visual table moves the selection's end", () => {
+  const w = world();
+  const copied = with_clipboard(w);
+  push_tables(w, { caret: [{ keys: ["s"], op: "swap" }], visual: [{ keys: ["s"], op: "swap" }, { keys: ["c"], op: "yank" }, { keys: ["n"], op: "line_down" }] });
+  w.run("mode.caret");
+  w.calls();
+  assert.equal(w.type("s"), true);
+  assert.deepEqual(w.calls(), [], "swap in caret mode is cancelled");
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: "a", anchorOffset: 2, focusNode: "f", focusOffset: 7 });
+  assert.deepEqual(moves_of(w, ["s"]), ["ends 7 2"]);
+  assert.deepEqual(moves_of(w, ["n"]), ["extend forward line"]);
+  w.shown.selection.text = "copied";
+  moves_of(w, ["c"]);
+  assert.deepEqual(copied, [["copied"]]);
+  assert.deepEqual(w.reported().slice(-1), ["caret"], "the yank row copies and goes on in caret mode");
 });
