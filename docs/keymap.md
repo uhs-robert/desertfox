@@ -471,7 +471,7 @@ Every key of item mode that this table does not bind also works here: it switche
 
 Every key of normal mode that this table does not bind also works here: it switches to normal mode first and then runs as there.
 
-A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.
+A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.
 
 ### grab
 

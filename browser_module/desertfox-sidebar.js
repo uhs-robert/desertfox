@@ -735,10 +735,10 @@
           end_once(win);
         }
       });
-      // A closing tab ends the sequence with the choice kept: the tab to put back may be the one that closes.
-      const tab_close = guarded(() => {
+      // A closing tab ends the sequence. Only the old active tab closing drops the restore: any other tab leaves the old one to come back.
+      const tab_close = guarded((event) => {
         const once = onces.get(win);
-        if (once) once.restore = undefined;
+        if (once && event.target === once.restore) once.restore = undefined;
         end_once(win);
       });
       const strip = win.gBrowser?.tabContainer;

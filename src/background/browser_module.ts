@@ -250,15 +250,17 @@ export function pane_groups_of_keymap(keymap: CompiledKeymap | undefined): strin
 }
 
 const CONTAINER_LEAF_IDS = ["tab.reopen_in_container", "open.url"];
-const holds_container_leaf = (node: TreeNode): boolean =>
-  node.kind === "branch" ? Object.values(node.children).some(holds_container_leaf) : node.steps.some(({ invocation }) => CONTAINER_LEAF_IDS.includes(invocation.id) && typeof invocation.args?.["container"] === "string");
+const is_container_leaf = (node: TreeNode): boolean => node.kind === "leaf" && node.steps.some(({ invocation }) => CONTAINER_LEAF_IDS.includes(invocation.id) && typeof invocation.args?.["container"] === "string");
+const holds_container_leaf = (node: TreeNode): boolean => (node.kind === "branch" ? Object.values(node.children).some(holds_container_leaf) : is_container_leaf(node));
 
-// The one-key prefixes of the compiled normal tree that hold container keys (`c` and `C` by default), in tree order and capped, so a remapped prefix follows. A prefix that begins a row of the sidebar table stays out: that row wins in the strip. Modifier chords stay out, as for pane groups.
+// The one-key prefixes of the compiled normal tree that hold container keys (`c` and `C` by default), capped, so a remapped prefix follows. A prefix whose own children are container leaves, as the generated ones are, comes first, so a user's group with a container leaf deeper in cannot crowd it out of the cap. A prefix that begins a row of the sidebar table stays out: that row wins in the strip. Modifier chords stay out, as for pane groups.
 export function sidebar_groups_of_keymap(keymap: CompiledKeymap | undefined, sidebar_keys: readonly SidebarKeyRow[]): string[] {
   const normal = current_keymap(keymap)?.modes.normal;
   if (normal?.kind !== "branch") return [];
   const taken = new Set(sidebar_keys.map((row) => row.keys[0]));
-  const groups = Object.entries(normal.children).filter(([token, node]) => node.kind === "branch" && !is_modifier_chord(token) && !taken.has(token) && holds_container_leaf(node)).map(([token]) => token);
+  const holders = Object.entries(normal.children).filter(([token, node]) => node.kind === "branch" && !is_modifier_chord(token) && !taken.has(token) && holds_container_leaf(node));
+  const direct = ([, node]: [string, TreeNode]) => node.kind === "branch" && Object.values(node.children).some(is_container_leaf);
+  const groups = [...holders.filter(direct), ...holders.filter((holder) => !direct(holder))].map(([token]) => token);
   return sidebar_groups_of(groups.slice(0, MAX_SIDEBAR_GROUPS)) ?? [];
 }
 

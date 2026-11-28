@@ -55,15 +55,12 @@ function generated_bindings(keymap: KeymapConfig, settings: Partial<Settings>, m
   return bindings;
 }
 
-// The range's container keys: the reopen prefix and the container's last key reopen every tab of the range there, then end it. The tab prefix has no row, because its command opens a prompt, which takes one address and not a range, so `C` ends the range and runs on the focused tab.
+// The range's container keys: the reopen prefix and the container's last key reopen every tab of the range there. The row has no end step, as `d` has none: the reopen closes the range's starting tab, which hides the page and ends the mode, and the strip ends its range after any action. The tab prefix has no row, because its command opens a prompt, which takes one address and not a range, so `C` ends the range and runs on the focused tab.
 function range_container_bindings(keymap: KeymapConfig, settings: Partial<Settings>): Record<string, KeyBinding> {
   const reopen_prefix = { ...DEFAULT_SETTINGS.container_prefixes, ...settings.container_prefixes }.reopen;
   const bindings: Record<string, KeyBinding> = {};
   for (const [last_key, container] of Object.entries(keymap.container_keys ?? {})) {
-    bindings[reopen_prefix + last_key] = [
-      { id: "tab.act", args: { action: "reopen", container } },
-      { id: "mode.set", args: { mode: "normal" } },
-    ];
+    bindings[reopen_prefix + last_key] = { id: "tab.act", args: { action: "reopen", container } };
   }
   return bindings;
 }

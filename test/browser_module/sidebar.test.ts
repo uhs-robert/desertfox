@@ -1668,7 +1668,7 @@ test("c in the strip makes the focused tab the active one and holds the group, a
   assert.deepEqual(plain((core as unknown as { module_pending(win: unknown): unknown }).module_pending(win)), { keys: ["c"] });
   assert.ok(press("a").prevented);
   assert.deepEqual(runs(), [{ keys: "c a", count: 0 }]);
-  assert.equal(win.gBrowser.selectedTab, strip_tabs[2], "an action put the old tab back");
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[2], "an action must keep the focused tab active, not restore the old one");
   assert.equal(held(), undefined);
 });
 
@@ -1704,10 +1704,9 @@ test("a failed key still goes out as a run, so the extension says why it does no
   assert.deepEqual(runs(), [{ keys: "c x", count: 0 }]);
 });
 
-test("a tab switch the user makes, a tab closing and the window closing end the group and keep or drop the choice without putting the old tab back", async () => {
+test("a tab switch the user makes and the window closing end the group without putting the old tab back", async () => {
   for (const [name, end] of [
     ["a tab switch", (env: ReturnType<typeof container_setup>) => env.strip_events.fire("TabSelect", key_event("TabSelect"))],
-    ["a tab closing", (env: ReturnType<typeof container_setup>) => env.strip_events.fire("TabClose", key_event("TabClose"))],
     ["the window closing", (env: ReturnType<typeof container_setup>) => env.own.fire("unload", key_event("unload"))],
   ] as const) {
     const env = container_setup();
@@ -1717,6 +1716,20 @@ test("a tab switch the user makes, a tab closing and the window closing end the 
     if (name !== "the window closing") assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[2], name);
     assert.equal((env.core as unknown as { module_pending(win: unknown): unknown }).module_pending(env.win), undefined, name);
   }
+});
+
+test("a tab closing ends the group: another tab closing lets the old tab come back, and the old tab closing leaves the choice", async () => {
+  const other = container_setup();
+  other.press("c");
+  other.strip_events.fire("TabClose", key_event("TabClose", { target: other.strip_tabs[1] }));
+  assert.equal(other.held(), undefined);
+  assert.equal(other.win.gBrowser.selectedTab, other.strip_tabs[0]);
+  assert.equal((other.core as unknown as { module_pending(win: unknown): unknown }).module_pending(other.win), undefined);
+  const old = container_setup();
+  old.press("c");
+  old.strip_events.fire("TabClose", key_event("TabClose", { target: old.strip_tabs[0] }));
+  assert.equal(old.held(), undefined);
+  assert.equal(old.win.gBrowser.selectedTab, old.strip_tabs[2]);
 });
 
 test("a focus move out of the strip ends the group and keeps the choice", async () => {

@@ -76,7 +76,7 @@ const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
   sidebar:
     "In the vertical tab strip, the container key groups of normal mode (`c` and `C` by default, from `container_keys` and `container_prefixes`) also work. The prefix makes the focused tab the active one and opens the group's which-key panel. The key then acts on that tab. Escape or a key the group lacks puts the old active tab back. These rows depend on the user's config, so they are not in the table.",
   tab_visual:
-    "A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
+    "A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
 };
 
 export function render(keymap: KeymapConfig, registry: Lookup, locked?: LockedKeys): string {

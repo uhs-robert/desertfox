@@ -4,7 +4,7 @@ import { define } from "../shared/registry/builtin.ts";
 import { LIST_FORMATS } from "../shared/copy/link_list.ts";
 import type { ListFormat } from "../shared/copy/link_list.ts";
 import { listed_tabs } from "../shared/completion/tab_rows.ts";
-import { browser_group_deps, browser_tab_action_deps, close_tabs, group_tabs, reopen_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
+import { browser_group_deps, browser_tab_action_deps, close_tabs, group_tabs, reopen_tabs_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
 import type { GroupDeps, TabActionDeps } from "../background/tab_actions.ts";
 import { add_many_bookmarks } from "./bookmark.ts";
 import { browser_copy_tabs_deps, copy_listed_tabs } from "./copy_tabs.ts";
@@ -54,15 +54,12 @@ export function make_tab_act_handler(deps: TabActDeps) {
     await close_tabs(deps, tabs.map((tab) => tab.id));
   }
 
-  // Each tab opens in place and its old tab closes, in strip order, so the range keeps its order. The tab that was active stays the active one, and no other tab takes the focus. A tab already in the container stays.
-  async function reopen(window_id: number, tabs: ActTab[], container: string): Promise<void> {
+  // Each tab opens in place and its old tab closes, in strip order, so the range keeps its order. The active tab stays the active one. A tab already in the container stays, and a tab Firefox refuses to open (an about: page) stays while the rest go on.
+  async function reopen(window_id: number, tabs: ActTab[], container: string, force: boolean): Promise<void> {
     if (tabs.some((tab) => tab.incognito)) throw new RuntimeRefusal("A private window has no containers");
+    if (!force && tabs.length > CLOSE_LIMIT) throw new RuntimeRefusal(`Refused to reopen ${tabs.length} tabs, the limit is ${CLOSE_LIMIT}. Add --force`);
     const store_id = await resolve_container_store_id(container, deps.find_container_store_id);
-    const moving = tabs.filter((tab, at) => tab.cookie_store_id !== store_id && tabs.findIndex((other) => other.id === tab.id) === at);
-    for (const tab of moving) {
-      const open_tab: TabActDeps["open_tab"] = (open) => deps.open_tab({ ...open, active: tab.active });
-      await reopen_in_container({ open_tab, remove: deps.remove }, window_id, [tab], store_id);
-    }
+    await reopen_tabs_in_container(deps, tabs.map((tab) => ({ ...tab, window_id })), store_id, new Set(tabs.filter((tab) => tab.active).map((tab) => tab.id)));
   }
 
   // One tab is a range of one: the keys and the typed command act on the tab itself.
@@ -96,7 +93,7 @@ export function make_tab_act_handler(deps: TabActDeps) {
       case "bookmark":
         return deps.bookmark(ctx, tabs);
       case "reopen":
-        return reopen(ctx.window_id, tabs, args.container!);
+        return reopen(ctx.window_id, tabs, args.container!, args.force ?? false);
     }
   };
 }
@@ -149,7 +146,7 @@ const handler = make_tab_act_handler(browser_tab_act_deps);
 
 define("tab.act", {
   label: "Act on the selected tabs",
-  intent: `Act on the selected tabs. They are the tab range of tab visual mode, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays. A private window is refused.`,
+  intent: `Act on the selected tabs. They are the tab range of tab visual mode, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. Reopen takes at most ${CLOSE_LIMIT} tabs unless force is on. A private window is refused.`,
   params: [
     {
       name: "action",
@@ -170,7 +167,7 @@ define("tab.act", {
     },
     // The one arm never holds under this param's own `when`, which is how a conditional param is required: reopen has no container to fall back on.
     { name: "container", type: "string", short: "c", values: { from: "containers" }, default: [{ value: "default", when: { action: ["close"] } }], when: { action: ["reopen"] }, description: "Reopen in this container, or in none for default." },
-    { name: "force", type: "bool", default: false, when: { action: ["close"] }, description: `Close more than ${CLOSE_LIMIT} tabs.` },
+    { name: "force", type: "bool", default: false, when: { action: ["close", "reopen"] }, description: `Act on more than ${CLOSE_LIMIT} tabs.` },
   ],
   bridge: false,
   runs_in: "background",

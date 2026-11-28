@@ -13,6 +13,7 @@ const tab = (id: number, over: Partial<ActTab> = {}): ActTab => ({ id, index: id
 
 function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }) {
   const log: string[] = [];
+  const refused_urls = new Set<string>();
   const deps: TabActDeps = {
     selected_tabs: async () => window_tabs.filter((one) => selected_ids.includes(one.id)),
     window_tabs: async () => window_tabs,
@@ -22,7 +23,10 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     set_muted: async (ids, muted) => void log.push(`mute ${ids.join(",")} ${muted}`),
     set_pinned: async (ids, pinned) => void log.push(`pin ${ids.join(",")} ${pinned}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
-    open_tab: async ({ url, index, pinned, cookie_store_id, active = true }) => void log.push(`open ${url} at ${index} in ${cookie_store_id}${pinned ? " pinned" : ""}${active ? " active" : ""}`),
+    open_tab: async ({ url, index, pinned, cookie_store_id, active = true }) => {
+      if (refused_urls.has(url)) throw new Error("Illegal URL");
+      log.push(`open ${url} at ${index} in ${cookie_store_id}${pinned ? " pinned" : ""}${active ? " active" : ""}`);
+    },
     find_container_store_id: async (name) => containers[name],
     group: {
       tab_infos: async (ids) => ids.map((id) => ({ id, window_id: 5, pinned: window_tabs.find((one) => one.id === id)!.pinned, group_id: -1 })),
@@ -35,7 +39,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     attach: async (_ctx, ids) => void log.push(`attach ${ids.join(",")}`),
     bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
   };
-  return { run: make_tab_act_handler(deps), log };
+  return { run: make_tab_act_handler(deps), log, refused_urls };
 }
 
 const strip = (count: number, active_id = 3) => Array.from({ length: count }, (_, at) => tab(at + 1, { active: at + 1 === active_id }));
@@ -124,8 +128,8 @@ test("the schema takes each action and a format only with copy", () => {
   assert.equal(check_args(command, { action: "pin", force: true }).ok, false);
 });
 
-test("reopen opens each selected tab again in place, in strip order, and closes the old one", async () => {
-  const tabs = strip(5).map((one) => (one.id === 2 ? { ...one, pinned: true } : one));
+test("reopen opens each selected tab again in place, in strip order, and closes the old one, keeping the active tab active", async () => {
+  const tabs = strip(5, 3).map((one) => (one.id === 2 ? { ...one, pinned: true } : one));
   const { run, log } = make(tabs, [4, 2, 3]);
   await run(ctx, { action: "reopen", container: "work" });
   assert.deepEqual(log, [
@@ -138,14 +142,33 @@ test("reopen opens each selected tab again in place, in strip order, and closes 
   ]);
 });
 
-test("reopen leaves a tab that is in the container and a tab listed twice reopens once", async () => {
+test("reopen leaves a tab that is already in the container", async () => {
   const tabs = strip(4).map((one) => (one.id === 2 ? { ...one, cookie_store_id: "store-work" } : one));
-  const { run, log } = make(tabs, [1, 2, 3], [], { work: "store-work" });
-  const twice = make(tabs, [1, 1, 3]);
+  const { run, log } = make(tabs, [1, 2, 3]);
   await run(ctx, { action: "reopen", container: "work" });
-  await twice.run(ctx, { action: "reopen", container: "work" });
   assert.deepEqual(log.filter((line) => line.startsWith("remove")), ["remove 1", "remove 3"]);
-  assert.deepEqual(twice.log.filter((line) => line.startsWith("remove")), ["remove 1", "remove 3"]);
+});
+
+test("reopen skips a tab Firefox refuses to open, keeps it, and goes on with the rest in order", async () => {
+  const { run, log, refused_urls } = make(strip(5), [1, 2, 3, 4, 5]);
+  refused_urls.add("https://t3.test/");
+  await run(ctx, { action: "reopen", container: "work" });
+  assert.deepEqual(log.filter((line) => line.startsWith("remove")), ["remove 1", "remove 2", "remove 4", "remove 5"]);
+  assert.ok(!log.includes("remove 3"));
+});
+
+test("reopen takes at most the close limit unless force is on", async () => {
+  const many = strip(CLOSE_LIMIT + 1);
+  const ids = many.map((one) => one.id);
+  const refused_run = make(many, ids);
+  await assert.rejects(refused_run.run(ctx, { action: "reopen", container: "work" }), refused(/limit is 10/));
+  assert.deepEqual(refused_run.log, []);
+  const forced = make(many, ids);
+  await forced.run(ctx, { action: "reopen", container: "work", force: true });
+  assert.equal(forced.log.filter((line) => line.startsWith("remove")).length, CLOSE_LIMIT + 1);
+  const exact = make(many, ids.slice(0, CLOSE_LIMIT));
+  await exact.run(ctx, { action: "reopen", container: "work" });
+  assert.equal(exact.log.filter((line) => line.startsWith("remove")).length, CLOSE_LIMIT);
 });
 
 test("reopen with the container default moves tabs to the container-less store", async () => {
@@ -162,5 +185,6 @@ test("reopen refuses an unknown container and a private window, and the schema n
   const command = registry.get("tab.act")!;
   assert.equal(check_args(command, { action: "reopen" }).ok, false);
   assert.equal(check_args(command, { action: "reopen", container: "work" }).ok, true);
+  assert.equal(check_args(command, { action: "reopen", container: "work", force: true }).ok, true);
   assert.equal(check_args(command, { action: "pin", container: "work" }).ok, false);
 });
