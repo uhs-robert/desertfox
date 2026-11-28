@@ -148,13 +148,14 @@ class MailCliTest(MailCliCase):
         self.assertEqual(bridge.requests, [{"verb": "attachments", "id": 42}] * 2)
 
     def test_contacts_print_name_and_email_only_inside_the_envelope(self):
-        found = [{"name": "Ann Smith", "emails": ["ann@example.org", "as@example.com"], "phone": "555", "vcard": "BEGIN:VCARD"}]
+        # The phone value holds a hyphen and letters past f so it cannot appear inside a hex nonce.
+        found = [{"name": "Ann Smith", "emails": ["ann@example.org", "as@example.com"], "phone": "tel-not-hex", "vcard": "BEGIN:VCARD"}]
         reply = {"ok": True, "contacts": found, "untrusted": True, "truncated": True, "notes": "secret"}
         bridge = self.serve(reply, dict(reply, truncated=False))
         done = self.mail("contacts", "ann", "smith", "--limit", "5")
         what, text, _ = envelope(done.stdout)
         self.assertEqual((what, text), ("contacts", "Ann Smith\tann@example.org, as@example.com"))
-        self.assertNotIn("555", done.stdout + done.stderr)
+        self.assertNotIn("tel-not-hex", done.stdout + done.stderr)
         self.assertIn("truncated", done.stderr)
         as_json = self.mail("contacts", "ann smith", "--json")
         self.assertEqual(json.loads(envelope(as_json.stdout)[1]), {"contacts": [{"name": "Ann Smith", "emails": ["ann@example.org", "as@example.com"]}], "untrusted": True, "truncated": False})
