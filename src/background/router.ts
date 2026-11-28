@@ -86,7 +86,7 @@ export type RouteRequest = {
 
 export type Router = { run: (request: RouteRequest) => Promise<RunResponse> };
 
-type Now = { active: ActiveTab | undefined; context: CommandContext };
+type Now = { active: ActiveTab | undefined; context: CommandContext; sender_gone: boolean };
 
 const done: Outcome = { ok: true };
 const cancelled: Outcome = { ok: true, cancelled: true };
@@ -131,14 +131,15 @@ export function create_router(deps: RouterDeps): Router {
   // Read at run time: an earlier step or repeat can change which tab is active. The first step is pinned to the sender, because
   // the active tab can change between the key press and this read. A sender that is gone falls back to the active tab, and so does a repeat.
   async function read_now(request: RouteRequest, pin_to_sender: boolean): Promise<Now> {
-    const sender = pin_to_sender && request.repeat !== true && request.sender_tab_id !== undefined ? await ignore_refusal(deps.get_tab(request.sender_tab_id)) : undefined;
+    const pinned = pin_to_sender && request.repeat !== true && request.sender_tab_id !== undefined;
+    const sender = pinned ? await ignore_refusal(deps.get_tab(request.sender_tab_id!)) : undefined;
     const active = sender ?? (await deps.active_tab(request.window_id));
     const tab_id = active?.tab_id ?? request.sender_tab_id;
     // The sender frame exists only in the sender tab. Another tab gets its top frame.
     const same_tab = tab_id !== undefined && tab_id === request.sender_tab_id;
     const frame_id = same_tab ? (request.frame_id ?? 0) : 0;
     const context: CommandContext = { tab_id, window_id: active?.window_id, frame_id, mode: request.mode, ...(request.from_page && { from_page: true }), ...(request.from_line && { from_line: true }), ...(request.noted_run !== undefined && { noted_run: request.noted_run }) };
-    return { active, context };
+    return { active, context, sender_gone: pinned && sender === undefined };
   }
 
   async function run_now(request: RouteRequest): Promise<RunResponse> {
@@ -152,9 +153,9 @@ export function create_router(deps: RouterDeps): Router {
     const fail_at = async (index: number, message: string): Promise<RunResponse> => {
       await record_step(request.invocations, { ok: false, message, failed_step: index }, { is_private });
       const refusal: Refusal = { id: request.invocations[index]!.id, message };
-      const { active, context } = await read_now(request, index === 0);
+      const { active, context, sender_gone } = await read_now(request, index === 0);
       // A sender that closed mid-command falls back to the active tab. Do not show a private refusal in a normal window, or the reverse.
-      if ((active?.incognito === true) !== is_private) return { ok: false, refusal };
+      if (sender_gone && (active?.incognito === true) !== is_private) return { ok: false, refusal };
       await deps.show_refusal(context.tab_id, refusal, context.frame_id);
       return { ok: false, refusal };
     };
