@@ -85,8 +85,8 @@ export async function run_cases(context) {
     await press_keys("g");
     await gone("gg");
     await shows("g", "the g panel before a key off the table", sidebar_g);
-    // z is no key of the sidebar table, and a held g with it runs nothing.
-    await press_keys("z");
+    // Y is no key of the sidebar table or the tree, so a held g with it runs nothing and Y goes on to Firefox.
+    await press_keys("Y");
     await gone("a key off the table");
     await shows("g", "the g panel before the focus moves to the page", sidebar_g);
     // The sidebar stays open: only the focus goes, as a click into the page moves it.
