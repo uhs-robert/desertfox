@@ -49,6 +49,7 @@
 //   is_field(element)          In the sandbox: whether `element` is a text field, the rule the core's own key gate uses.
 //   deep_active(doc)           In the sandbox: the element with the focus in `doc`, followed into shadow roots.
 //   focused_element(win)       In the sandbox: the element with the focus in `win`, followed into shadow roots and frames of this process.
+//   toolbox_place(win, element)  In the sandbox: where `element` sits in DevTools short of a window of its own: "docked" (under a toolbox frame, a DevTools window's too), "tab" (a toolbox opened as a tab) or undefined.
 //   blur_field(context)        In the sandbox: drop the focus from the text field a key of `context` (as the taker gets it) was typed in, as a plain Escape does. Returns whether a field was blurred: false for design mode, a field in an iframe of a remote page and a subdialog, which keep their Escape.
 //   send_escape(context)       In the sandbox: send the page an Escape keydown and keyup, from the focused element, as `page.send_key` does. They are trusted on a system page, so `on_key` skips them while the module sends. Returns whether it was sent.
 //   ime_in_field(win)          In the sandbox: whether the window's input state says a text field has the focus, which covers a field in a page of another process.
@@ -131,7 +132,7 @@
     const MAX_FOCUS_KEYS = 64;
     const MAX_SEQUENCE_KEYS = 8;
     const MAX_INSERT_KEY_ROWS = 8;
-    const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey"];
+    const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"];
     const MAX_CHROME_HINT_BINDINGS = 4;
     const MAX_CHROME_HINT_KEY_TOKENS = 4;
     const HINT_MODE_KEY_OPS = ["escape", "whichkey"];
@@ -183,6 +184,8 @@
       "selection.read": { args: { tab_id: "int" }, reply: true, max_bytes: 8192 },
       "sidebar.normal_once": { args: {}, reply: true, max_bytes: 256 },
       "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: 65536 },
+      "page_headings.read": { args: { tab_id: "int" }, reply: true, max_bytes: 49152 },
+      "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: 256 },
     };
     const MODULE_TO_EXTENSION_KINDS = {
       page_call: { args: { tab_id: "int", document_id: "int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
@@ -195,6 +198,7 @@
       "chrome_hints.want": { args: { start: "int" }, reply: true, max_bytes: 256 },
       "devtools_hints.ask": { args: { ask: "int" }, reply: true, max_bytes: 256 },
       "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
+      "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
     };
     const MODULE_VERSION = "1.0.0";
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
@@ -516,19 +520,25 @@
       }
     }
 
-    // The focus is in DevTools: a window of its own, a document under the toolbox frame that DevTools docks in a tab, or a toolbox opened as a tab (its document or a panel under it).
-    function key_in_devtools(win, target) {
-      if (win.document.documentElement?.getAttribute("windowtype") === DEVTOOLS_WINDOW_TYPE) return true;
+    // Where `target` sits in DevTools, short of a window of its own: "docked" under a toolbox frame (the one DevTools docks in a tab, and also the frame of a DevTools window, so the caller checks the window kind), "tab" in a toolbox opened as a tab (its document or a panel under it), else undefined.
+    // A docked toolbox's own document is about:devtools-toolbox too, so a toolbox document says "tab" only when no docking frame lies above it.
+    function toolbox_place(win, target) {
       let doc = target?.ownerDocument;
+      let in_toolbox_document = false;
       for (let depth = 0; doc && doc !== win.document && depth < 8; depth++) {
-        if (is_toolbox_document(doc)) return true;
+        if (is_toolbox_document(doc)) in_toolbox_document = true;
         // frameElement is null across the <browser> that holds a docked toolbox, so its embedder names that frame.
         const frame = doc.defaultView?.frameElement ?? doc.defaultView?.browsingContext?.embedderElement;
-        if (!frame) return false;
-        if (frame.classList?.contains("devtools-toolbox-iframe")) return true;
+        if (!frame) break;
+        if (frame.classList?.contains("devtools-toolbox-iframe")) return "docked";
         doc = frame.ownerDocument;
       }
-      return false;
+      return in_toolbox_document ? "tab" : undefined;
+    }
+
+    // The focus is in DevTools: a window of its own, or a place `toolbox_place` names.
+    function key_in_devtools(win, target) {
+      return win.document.documentElement?.getAttribute("windowtype") === DEVTOOLS_WINDOW_TYPE || toolbox_place(win, target) !== undefined;
     }
 
     // The DevTools guard. No key row is ever taken there. Only the feature that claimed DevTools keys sees the key.
@@ -1309,6 +1319,7 @@
       is_field,
       deep_active,
       focused_element,
+      toolbox_place,
       ime_in_field,
       blur_field: (context) => {
         const page = page_of_context(context);
