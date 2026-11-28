@@ -69,6 +69,8 @@
 //   page_hints_wanted(win)     In the sandbox: whether the state says the extension answers a page hint start, and false whenever may_act(win) is false.
 //   share_content_pages(route)  In the sandbox: the content hints feature lends its route to pages in a content process, route = { labels(browser), refuses(browser), collect(win, browser, action), links(browser, scope), excluded_host(host) }, so chrome hints and the locked page rule reach them. The first one stays.
 //   content_pages()            In the sandbox: that route, or undefined while no feature lent one.
+//   keep_picked_links(tag, pairs)  In the sandbox: a copy pick of a page hint session leaves its [address, text] pairs here, under the session's number. A later call for the same number replaces them, and one for another number drops them.
+//   take_picked_links(tag)     In the sandbox: those pairs once, for `page_links.read` with the scope `picked:<tag>`, or undefined.
 // A feature file either lets an error in its start throw, and the core then turns the module off for the session, or undoes its own start and stays off alone. Either way no half of a feature takes keys.
 //
 // It never makes a network request and never runs code it reads from storage: a key row names a command from the fixed list the feature files define, with checked args.
@@ -149,7 +151,8 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window"];
+    const PAGE_HINT_FILTERS = ["links", "images"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
     const EXTENSION_TO_MODULE_KINDS = {
@@ -170,7 +173,7 @@
       "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: 4096 },
       "chrome_hints.pick": { args: { session: "int", id: "int" }, reply: true, max_bytes: 256 },
       "chrome_hints.clear": { args: { session: "int" }, reply: false, max_bytes: 256 },
-      "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text" }, reply: true, max_bytes: 1024 },
+      "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
       "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
       "devtools_hints.collect": { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: 4096 },
@@ -357,7 +360,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
-    const HELLO_FEATURES = { hint_mode_keys: "hk" };
+    const HELLO_FEATURES = { hint_mode_keys: "hk", hint_links: "hb" };
     const hello_flags = new Set();
 
     // The hello goes once to each extension object, only while the module is on, and again when a flag changes. The extension reads it as foreign input.
@@ -918,6 +921,7 @@
       if (kind === "direction") return value === "left" || value === "right";
       if (kind === "move_direction") return value === "left" || value === "right" || value === "down";
       if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.includes(value);
+      if (kind === "page_hint_filter") return value === undefined || PAGE_HINT_FILTERS.includes(value);
       if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.includes(value);
       if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.includes(value);
       if (kind === "optional_text") return value === undefined || typeof value === "string";
@@ -1143,6 +1147,9 @@
     let locked_page_rule;
     let page_hints;
     let content_pages;
+    // The addresses a page hint session's copy picks kept, read once (`take_picked_links`). The cap is the page links feature's.
+    let picked_links;
+    const MAX_PICKED_LINKS = 500;
     const core = {
       attach(win) {
         if (shut || windows.has(win)) return;
@@ -1320,6 +1327,15 @@
         else content_pages = Object.freeze({ ...route });
       },
       content_pages: () => content_pages,
+      keep_picked_links(tag, pairs) {
+        picked_links = Number.isSafeInteger(tag) && Array.isArray(pairs) ? { tag, pairs: pairs.slice(0, MAX_PICKED_LINKS) } : undefined;
+      },
+      take_picked_links(tag) {
+        if (picked_links?.tag !== tag) return undefined;
+        const taken = picked_links.pairs;
+        picked_links = undefined;
+        return taken;
+      },
       shut_down() {
         fail_awaited("the module shut down");
         key_taker?.reset();

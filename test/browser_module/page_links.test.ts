@@ -171,6 +171,25 @@ test("a scope that is not page or viewport, a tab that is gone or not selected, 
   assert.deepEqual(await allowed.pairs("page", allowed.ids.a), [["https://one.example/", "One"]]);
 });
 
+test("the addresses a copy hint session picked leave once, by session, with the same checks as the page links", async () => {
+  const { a, b, ids, ask, show, firefox } = world();
+  const core = (firefox.Services as unknown as { desertfox_browser_module: { keep_picked_links(tag: number, pairs: unknown): void } }).desertfox_browser_module;
+  show(a, "about", content_of(page_of(link("https://one.example/", "One"))));
+  core.keep_picked_links(7, [["https://one.example/", ""], ["https://one.example/", ""], ["javascript:alert(1)", ""], ["https://two.example/", ""]]);
+  assert.deepEqual(await ask({ tab_id: ids.a, scope: "picked:8" }), { ok: false, error: "Nothing was picked" });
+  assert.deepEqual(await ask({ tab_id: ids.b, scope: "picked:7" }), { ok: false, error: "The tab that asked is no longer selected" });
+  const read = await ask({ tab_id: ids.a, scope: "picked:7" });
+  assert.equal(read.ok, true, JSON.stringify(read));
+  assert.deepEqual(JSON.parse(read.value!), [["https://one.example/", ""], ["https://two.example/", ""]]);
+  assert.deepEqual(parse_page_links(read.value)!.map(({ address }) => address), ["https://one.example/", "https://two.example/"]);
+  assert.deepEqual(await ask({ tab_id: ids.a, scope: "picked:7" }), { ok: false, error: "Nothing was picked" }, "the picks stayed after a read");
+  core.keep_picked_links(9, [["https://three.example/", ""]]);
+  core.keep_picked_links(10, []);
+  assert.deepEqual(await ask({ tab_id: ids.a, scope: "picked:9" }), { ok: false, error: "Nothing was picked" }, "a newer session left an older one's picks");
+  assert.deepEqual(await ask({ tab_id: ids.a, scope: "picked:x" }), { ok: false, error: "The scope is page or viewport" });
+  void b;
+});
+
 test("a page with no collector is refused with the notice and no links", async () => {
   const { a, ids, ask, show } = world();
   // A web page, or an about: page in a content process (about:logins, no window in the parent), has no collector here.
