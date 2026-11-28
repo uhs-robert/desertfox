@@ -111,7 +111,7 @@ const is_register_paste_branch = (node: TreeNode): boolean => {
   return step.invocation.id === "register.paste" && step.capture === "name" && step.register === undefined && step.invocation.prompt === undefined;
 };
 
-// The keymap's insert mode, as the keys the module takes in a text field: one-token keys whose leaf runs one command of the protocol's fixed list. Other rows (register paste, the external editor) stay with the page code. Undefined when there is no current keymap, so the module keeps its plain Escape.
+// The keymap's insert mode, as the keys the module takes in a text field: one-token keys whose leaf runs one command of the protocol's fixed list. Other rows (such as the external editor) stay with the page code. Undefined when there is no current keymap, so the module keeps its plain Escape.
 export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): InsertKeyRow[] | undefined {
   const current = current_keymap(keymap);
   if (current === undefined) return undefined;

@@ -2,7 +2,7 @@
 // See docs/design/browser_module.md, "Page keys on locked pages".
 // One frame script serves every page kind the module takes keys on: a parent-process about: page, a page in a content process, a restricted host. A page with DesertFox's own page code (pages on) is not served here, because the module takes no key there.
 // The commands send the frame script a typed message. The frame script holds the page logic, which mirrors the page code's (src/content/hints/focus_fields.ts, src/content/lib/headings.ts, src/content/page/align.ts, src/content/page/focus_input.ts) in plain JS, because a frame script is one stringified function.
-// A notice for an end of list or a page with nothing to focus stays silent: the module has no notice path of its own.
+// A notice for an end of list or a page with nothing to focus stays silent for now (the plan's F4): the module has no notice kind yet, and a fixed notice id kind comes later.
 // In a window it asks the core to load it into the core sandbox, where it defines the commands and answers its kinds once per process.
 
 (function desertfox_browser_module_page_keys(scope) {
@@ -29,7 +29,7 @@
     const ASK_MESSAGE = "desertfox-browser-module:page-ask";
     const REPLY_MESSAGE = "desertfox-browser-module:page-reply";
     const REPLY_MS = 3000;
-    // The caps of src/shared/browser_module_protocol.ts (MAX_HEADINGS, MAX_HEADING_CHARS) and the reply value's byte budget under the kind's cap.
+    // The caps of src/shared/browser_module_headings.ts (MAX_HEADINGS, MAX_HEADING_CHARS) and the reply value's byte budget under the kind's cap.
     const MAX_HEADINGS = 300;
     const MAX_HEADING_CHARS = 120;
     const MAX_VALUE_BYTES = 40000;
@@ -108,7 +108,7 @@
       return { ok: true, browser: found.tab.linkedBrowser };
     }
 
-    // Control and format characters go, whitespace runs become one space, then the cap. The extension keeps its own copy of this rule (`heading_rows_of` in src/shared/browser_module_headings.ts).
+    // Control and format characters go, whitespace runs become one space, then the cap. The extension keeps its own copy of this rule (`cleaned_text` in src/shared/browser_module_headings.ts).
     const cleaned_text = (text) => [...String(text).replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim()].slice(0, MAX_HEADING_CHARS).join("");
 
     core.register_kind("page_headings.read", async ({ tab_id }) => {
