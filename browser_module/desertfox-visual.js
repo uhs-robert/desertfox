@@ -33,6 +33,7 @@
     const STATE_KEY = "desertfox_browser_module_state";
     const MAX_FRAME_DEPTH = 4;
     const ELEMENT_NODE = 1;
+    const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 
     // ---- The caret-browsing pref. Windows hold it together: the first takes and saves it, the last gives it back.
@@ -194,9 +195,9 @@
       else selection.extend(place.node, place.offset);
     }
 
-    // A mode with no caret, or a caret that sits on no text, starts on the text at a point of the view. A caret on an element, as about:config leaves it in its toolbar after a search, does not move by line.
+    // A mode with no caret starts on the text at a point of the view.
     function place_caret(record, selection) {
-      if (selection.rangeCount > 0 && (record.mode !== "caret" || selection.focusNode?.nodeType === TEXT_NODE)) return true;
+      if (selection.rangeCount > 0) return true;
       const view = record.doc.defaultView;
       for (const [x, y] of START_POINTS) {
         const place = record.doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
@@ -205,6 +206,13 @@
         return true;
       }
       return false;
+    }
+
+    // Caret mode starts on text. A caret on an element, as about:config leaves it in its toolbar after a search, does not move by line. This runs once, at entry: a later move that lands on a blank line or an image leaves the caret there.
+    function start_caret_on_text(record) {
+      const selection = record.doc.defaultView.getSelection();
+      if (selection.rangeCount > 0 && selection.focusNode?.nodeType !== TEXT_NODE) selection.removeAllRanges();
+      place_caret(record, selection);
     }
 
     function move(record, token, count) {
@@ -246,6 +254,22 @@
       else if (bottom > view.innerHeight) view.scrollBy(0, bottom - view.innerHeight);
     }
 
+    // A private tab's text goes on as private data, so Firefox clears it with the private session. The clipboard helper's own document argument made the copy fail here (measured), so a private copy sets the transferable itself.
+    function copy_text(record, text) {
+      if (!PrivateBrowsingUtils.isBrowserPrivate(record.browser)) {
+        Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(text);
+        return;
+      }
+      const transfer = Components.classes["@mozilla.org/widget/transferable;1"].createInstance(Components.interfaces.nsITransferable);
+      transfer.init(record.doc.defaultView.docShell.QueryInterface(Components.interfaces.nsILoadContext));
+      transfer.isPrivateData = true;
+      transfer.addDataFlavor("text/plain");
+      const string = Components.classes["@mozilla.org/supports-string;1"].createInstance(Components.interfaces.nsISupportsString);
+      string.data = text;
+      transfer.setTransferData("text/plain", string);
+      Services.clipboard.setData(transfer, null, Services.clipboard.kGlobalClipboard);
+    }
+
     // A larger copy is refused, so a held key cannot fill the clipboard with megabytes.
     const MAX_COPY_CHARS = 1_000_000;
 
@@ -256,7 +280,12 @@
       const text = selection.toString();
       if (text.length === 0) return;
       if (text.length > MAX_COPY_CHARS) return core.log_once(`visual mode copied nothing: the selection is over ${MAX_COPY_CHARS} characters`);
-      Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(text);
+      // A refused copy keeps the mode and the selection, so the user can retry.
+      try {
+        copy_text(record, text);
+      } catch (error) {
+        return core.log_once(`visual mode copied nothing: ${error}`);
+      }
       selection.collapse(selection.focusNode, selection.focusOffset);
       record.mode = "caret";
       report(record, "caret");
@@ -434,7 +463,8 @@
         const focus_moved = () => end_on_field_focus(record);
         listen(record, top_doc.defaultView, "focusin", focus_moved, true);
         if (doc !== top_doc) listen(record, doc.defaultView, "focusin", focus_moved, true);
-        if (mode !== "caret" && !select_for_visual(doc, given, mode === "visual_line")) return void leave(win);
+        if (mode === "caret") start_caret_on_text(record);
+        else if (!select_for_visual(doc, given, mode === "visual_line")) return void leave(win);
         report(record, mode);
       } catch (error) {
         core.log_once(`visual mode ended after an error: ${error}`);

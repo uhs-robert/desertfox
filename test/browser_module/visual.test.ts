@@ -53,6 +53,10 @@ function page({ throws = false, stuck = [] as string[] } = {}) {
       this.calls.push(`ends ${anchor_offset} ${focus_offset}`);
     },
 
+    removeAllRanges() {
+      this.rangeCount = 0;
+      this.calls.push("removeAllRanges");
+    },
     text: "",
     toString() {
       return this.text;
@@ -210,15 +214,25 @@ test("visual mode with a caret that extends over nothing starts on the text at a
   assert.deepEqual(w.reported(), ["visual"]);
 });
 
-test("caret mode with a caret on an element, not on text, starts on the text at a point of the view", () => {
+test("caret mode with a caret on an element at entry starts on the text at a point of the view, and a caret on text stays", () => {
   const w = world();
   Object.assign(w.shown.selection, { rangeCount: 1, focusNode: { nodeType: 1 } });
   w.run("mode.caret");
-  assert.deepEqual(moves_of(w, ["j"]), ["collapse", "move forward line"]);
+  assert.deepEqual(w.calls(), ["removeAllRanges", "collapse"]);
   const on_text = world();
   Object.assign(on_text.shown.selection, { rangeCount: 1, focusNode: { nodeType: 3 } });
   on_text.run("mode.caret");
-  assert.deepEqual(moves_of(on_text, ["j"]), ["move forward line"]);
+  assert.deepEqual(on_text.calls(), []);
+});
+
+test("a caret that lands on an element after entry stays there: later moves go on from it and never jump to a view point", () => {
+  const w = world();
+  Object.assign(w.shown.selection, { rangeCount: 1, focusNode: { nodeType: 3 } });
+  w.run("mode.caret");
+  assert.deepEqual(moves_of(w, ["j"]), ["move forward line"]);
+  // j landed on a blank line, an image or a br.
+  w.shown.selection.focusNode = { nodeType: 1, parentElement: null, scrollHeight: 0, clientHeight: 0 };
+  assert.deepEqual(moves_of(w, ["j", "j", "l", "w"]), ["move forward line", "move forward line", "move forward character", "move forward word", "move forward word", "move backward word"]);
 });
 
 test("a second press of the same mode changes nothing, and another mode replaces the first", () => {
@@ -722,7 +736,7 @@ test("y in visual and line visual mode copies the selection's plain text and goe
     const w = world();
     const copied = with_clipboard(w);
     w.run("mode.visual", { line });
-    Object.assign(w.shown.selection, { text: "some words", focusNode: { nodeType: 3 }, focusOffset: 7 });
+    Object.assign(w.shown.selection, { text: "some words", focusNode: { nodeType: 1 }, focusOffset: 7 });
     w.calls();
     assert.equal(w.type("y"), true);
     assert.deepEqual(copied, [["some words"]], "the text alone");
@@ -737,6 +751,40 @@ test("y in visual and line visual mode copies the selection's plain text and goe
     assert.equal(w.reported().at(-1), "normal");
     settled(w);
   }
+});
+
+test("a copy in a private tab goes on the clipboard as private data, never through the clipboard helper", () => {
+  const w = world();
+  const copied = with_clipboard(w);
+  Object.assign(w.a.browser, { private_browser: true });
+  const sets: unknown[] = [];
+  const fx = w.firefox as unknown as { Components: { classes: Record<string, unknown>; interfaces: Record<string, unknown> }; Services: Record<string, unknown> };
+  const transfer = { flavors: [] as string[], data: undefined as unknown, init() {}, isPrivateData: false, addDataFlavor(flavor: string) { this.flavors.push(flavor); }, setTransferData(_flavor: string, value: unknown) { this.data = value; } };
+  fx.Components.classes["@mozilla.org/widget/transferable;1"] = { createInstance: () => transfer };
+  fx.Components.classes["@mozilla.org/supports-string;1"] = { createInstance: () => ({}) };
+  Object.assign(fx.Components.interfaces, { nsITransferable: {}, nsISupportsString: {}, nsILoadContext: {} });
+  Object.assign(w.shown.document.defaultView as object, { docShell: { QueryInterface: () => ({}) } });
+  Object.assign(fx.Services, { clipboard: { kGlobalClipboard: 1, setData: (...args: unknown[]) => void sets.push(args) } });
+  w.run("mode.visual");
+  w.shown.selection.text = "private words";
+  assert.equal(w.type("y"), true);
+  assert.deepEqual(copied, [], "not the helper");
+  assert.equal(sets.length, 1);
+  assert.equal(transfer.isPrivateData, true);
+  assert.deepEqual(transfer.flavors, ["text/plain"]);
+  assert.equal((transfer.data as { data: string }).data, "private words");
+});
+
+test("a copy that throws keeps visual mode and the selection, so y can be tried again", () => {
+  const w = world();
+  w.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: () => { throw new Error("clipboard refused"); } }) };
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { text: "some words" });
+  w.calls();
+  assert.equal(w.type("y"), true);
+  assert.deepEqual(w.calls(), [], "the selection is not collapsed");
+  assert.equal(w.reported().at(-1), "visual");
+  assert.deepEqual(moves_of(w, ["l"]), ["extend forward character"], "still in visual mode");
 });
 
 test("y copies nothing in caret mode, with an empty selection, or over the cap, and the empty and oversize cases keep the mode", () => {
