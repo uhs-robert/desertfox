@@ -254,7 +254,7 @@
       else if (bottom > view.innerHeight) view.scrollBy(0, bottom - view.innerHeight);
     }
 
-    // A private tab's text goes on as private data, so Firefox clears it with the private session. The clipboard helper's own document argument made the copy fail here (measured), so a private copy sets the transferable itself.
+    // A private tab's text goes on as private data, so Firefox clears it with the private session. The load context given to `init` makes it private (`isPrivateData` is read-only). The clipboard helper's own document argument made the copy fail here (measured), so a private copy sets the transferable itself.
     function copy_text(record, text) {
       if (!PrivateBrowsingUtils.isBrowserPrivate(record.browser)) {
         Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(text);
@@ -262,7 +262,6 @@
       }
       const transfer = Components.classes["@mozilla.org/widget/transferable;1"].createInstance(Components.interfaces.nsITransferable);
       transfer.init(record.doc.defaultView.docShell.QueryInterface(Components.interfaces.nsILoadContext));
-      transfer.isPrivateData = true;
       transfer.addDataFlavor("text/plain");
       const string = Components.classes["@mozilla.org/supports-string;1"].createInstance(Components.interfaces.nsISupportsString);
       string.data = text;

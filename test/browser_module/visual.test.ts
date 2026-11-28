@@ -759,7 +759,7 @@ test("a copy in a private tab goes on the clipboard as private data, never throu
   Object.assign(w.a.browser, { private_browser: true });
   const sets: unknown[] = [];
   const fx = w.firefox as unknown as { Components: { classes: Record<string, unknown>; interfaces: Record<string, unknown> }; Services: Record<string, unknown> };
-  const transfer = { flavors: [] as string[], data: undefined as unknown, init() {}, isPrivateData: false, addDataFlavor(flavor: string) { this.flavors.push(flavor); }, setTransferData(_flavor: string, value: unknown) { this.data = value; } };
+  const transfer = { flavors: [] as string[], data: undefined as unknown, init(context: unknown) { this.context = context; }, context: undefined as unknown, addDataFlavor(flavor: string) { this.flavors.push(flavor); }, setTransferData(_flavor: string, value: unknown) { this.data = value; } };
   fx.Components.classes["@mozilla.org/widget/transferable;1"] = { createInstance: () => transfer };
   fx.Components.classes["@mozilla.org/supports-string;1"] = { createInstance: () => ({}) };
   Object.assign(fx.Components.interfaces, { nsITransferable: {}, nsISupportsString: {}, nsILoadContext: {} });
@@ -770,7 +770,7 @@ test("a copy in a private tab goes on the clipboard as private data, never throu
   assert.equal(w.type("y"), true);
   assert.deepEqual(copied, [], "not the helper");
   assert.equal(sets.length, 1);
-  assert.equal(transfer.isPrivateData, true);
+  assert.ok(transfer.context, "the page's load context makes it private");
   assert.deepEqual(transfer.flavors, ["text/plain"]);
   assert.equal((transfer.data as { data: string }).data, "private words");
 });

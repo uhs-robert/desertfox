@@ -244,4 +244,44 @@ export async function run_cases(context) {
     await poll_until("CARET gone from the bar", async () => (await bar_mode()) !== "CARET", { timeout_ms: 5000 });
     await close_selected_tab();
   });
+
+  await run_case("y in visual mode on about:config in a private window copies the selection to the clipboard", async () => {
+    const EXTENSION_ID = "desertfox@uhs-robert";
+    // The grant is the add-on manager's own switch. The restore is registered first, so a failure after the grant still puts it back.
+    const set_access = (allowed) =>
+      chrome(`(async () => {
+        const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+        const { extension } = WebExtensionPolicy.getByID("${EXTENSION_ID}");
+        const change = { permissions: ["internal:privateBrowsingAllowed"], origins: [] };
+        await (${allowed} ? ExtensionPermissions.add("${EXTENSION_ID}", change, extension) : ExtensionPermissions.remove("${EXTENSION_ID}", change, extension));
+      })()`);
+    const access_before = await chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").privateBrowsingAllowed)()`);
+    on_teardown(() => set_access(access_before));
+    await set_access(true);
+    // Closes the private window and gives the focus back to the main one, so later cases type into it.
+    on_teardown(() =>
+      chrome(`(async () => {
+        const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+        for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close();
+        const main = [...Services.wm.getEnumerator("navigator:browser")].find((w) => !PrivateBrowsingUtils.isWindowPrivate(w));
+        main?.focus();
+      })()`),
+    );
+    await chrome(`(async () => {
+      const w = ${W}.OpenBrowserWindow({ private: true });
+      await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished"));
+    })()`);
+    await poll_until("the private window to be the newest", () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); return PrivateBrowsingUtils.isWindowPrivate(${W}); })()`), { timeout_ms: 10000 });
+    await open_tab("about:config");
+    await focus_page();
+    await show_config_rows();
+    const clipboard = () => chrome(`(async () => { ${CLIPBOARD} return read_clipboard(); })()`);
+    await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(SENTINEL)}); })()`);
+    await press_keys("V");
+    await poll_until("VISUAL in the private window's bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await press_keys("$");
+    const picked = await selection_settles("$ grows the selection to the line end", (now) => now.text.length > 1);
+    await press_keys("y");
+    await poll_until("the selection on the clipboard", async () => (await clipboard()) === picked.text, { timeout_ms: 3000 });
+  });
 }
