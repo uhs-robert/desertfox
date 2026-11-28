@@ -170,7 +170,7 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"];
     const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
@@ -610,7 +610,8 @@
       // A DevTools window has no tab browser, so no key there is for a page.
       const page = win.gBrowser ? page_of(win, event.target) : null;
       if (!page) {
-        key_taker?.reset(win);
+        // A feature that holds the window's keys owns the sequence under way, such as the DevTools one-shot walk, which a reset would end.
+        if (!key_holders.has(win)) key_taker?.reset(win);
         return on_devtools_key(win, event);
       }
       const state = state_for(win);

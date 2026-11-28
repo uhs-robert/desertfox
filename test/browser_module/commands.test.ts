@@ -1555,6 +1555,26 @@ test("the focus stays where the leaf put it in a field, and a late answer after 
   assert.equal(focus.focuses(), 0, "the answer came after a newer one-shot started and was cancelled");
 });
 
+test("the answer to a forwarded leaf gives no focus back to a field in a page no longer shown: another tab selected or another document loaded", () => {
+  const leaves: [string, (world: ReturnType<typeof armed_world>) => void][] = [
+    ["another tab selected", (world) => world.window.select(world.second)],
+    ["another document loaded", (world) => void ((world.first.browser as { innerWindowID: number }).innerWindowID = 11)],
+  ];
+  for (const [name, leave] of leaves) {
+    const world = armed_world();
+    const focus = with_focus(world);
+    world.chord();
+    world.in_field("g");
+    world.in_field("t");
+    focus.move_away();
+    // No TabSelect and no key: the one-shot ended at its leaf, so only the page check stops the return.
+    leave(world);
+    answer_runs(world.firefox);
+    world.window.run_timers();
+    assert.equal(focus.focuses(), 0, name);
+  }
+});
+
 test("in a Space hold the late answer to a focus_keys leaf asks for no focus return, though a later leaf's answer does", () => {
   const tree: ScopeTree = { children: { E: { children: { x: "forward", y: "forward" } } } };
   const world = armed_world({ tree, focus_keys: ["E x"] });

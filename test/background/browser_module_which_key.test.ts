@@ -388,11 +388,10 @@ test("the text copy keys are listed only for a module that says ht, in the table
   const rows = (table: ReturnType<typeof table_of>, path: string) => table!.panels[path]?.rows.map((row) => row.keys) ?? [];
   const with_texts = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, true);
   const without = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, false);
-  for (const key of ["t", "h", "c"]) {
+  for (const key of ["t", "h", "c", "i"]) {
     assert.ok(rows(with_texts, "; y").includes(key), `; y ${key} missing with ht`);
     assert.ok(!rows(without, "; y").includes(key), `; y ${key} listed without ht`);
   }
-  assert.ok(!rows(with_texts, "; y").includes("i"), "the picture copy is listed before it exists");
   const keys_in = async (f: string) => {
     const { module, state } = setup({ hello: { v: 1, module_version: "1", f } });
     await module.sync();
