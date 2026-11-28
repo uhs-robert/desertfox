@@ -146,7 +146,7 @@ export async function run_cases(context) {
     await close_others();
   });
 
-  await run_case("on a page of a content process / finds text and * is refused", async () => {
+  await run_case("on a page of a content process / finds text and * reads the selection", async () => {
     await open_tab("about:privatebrowsing");
     await focus_page();
     const remote = await chrome(`(async () => ${W}.gBrowser.selectedBrowser.isRemoteBrowser)()`);
@@ -156,9 +156,12 @@ export async function run_cases(context) {
     await find_with("/", word);
     await message_matches(COUNT, "the match place in a content process");
     expect((await selected()).toLowerCase() === word.toLowerCase(), `the Finder selected ${JSON.stringify(await selected())}`);
+    // The Finder's match is the page's selection, so * reads it through the frame script and searches it.
+    await clear_notices();
     await focus_page();
     await press_keys("*");
-    await message_matches(/^Only about: pages the browser module can read give a word to search for$/, "the * refusal");
+    await message_matches(COUNT, "the match place for the word the Finder selected");
+    await clear_notices();
     await close_others();
   });
 
