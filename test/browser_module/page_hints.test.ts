@@ -1031,3 +1031,19 @@ test("the every and prose filters wait for Enter when the target sits inside a g
   assert.equal(inner.clicks, 0, "the dismiss button's inner button clicked with no Enter");
   assert.ok(run.marked());
 });
+
+test("the inputs filter labels every input but a hidden one, and a focus pick takes a checkbox, a field or a select", async () => {
+  const text = el("input", 20, 20, { type: "text" });
+  text.setAttribute("type", "text");
+  const hidden = el("input", 200, 20, { type: "hidden" });
+  hidden.setAttribute("type", "hidden");
+  const check = el("input", 20, 60, { type: "checkbox", focused: 0 });
+  check.setAttribute("type", "checkbox");
+  const run = start_on("about:preferences", (root) => root.append(text, hidden, check));
+  Object.assign(check, { focus: () => void (check.focused = ((check.focused as number | undefined) ?? 0) + 1) });
+  const { pick } = await labelled_session(run, 5, "focus", { filter: "inputs" });
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, text)!, run.id_of(5, check)!].sort());
+  assert.equal((await pick(check))?.ok, true);
+  assert.equal(check.focused, 1);
+  assert.equal(check.clicks, 0, "a focus clicked");
+});

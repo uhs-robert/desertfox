@@ -333,6 +333,7 @@ test("a module with the hf feature also maps the click filters and the focus key
   assert.deepEqual(action("; i"), { ok: true, action: "follow", filter: "inputs" });
   assert.deepEqual(action("; f s"), { ok: true, action: "focus", filter: "scrollable" });
   assert.deepEqual(action("; f h"), { ok: true, action: "focus", filter: "headings" });
+  assert.deepEqual(action("; f i"), { ok: true, action: "focus", filter: "inputs" });
   assert.deepEqual(action("; s"), { ok: true, action: "focus", filter: "swipeable" });
   assert.deepEqual(action("; l"), { ok: true, action: "follow", filter: "links" });
   const refused = { ok: false, problem: "This hint does not run on this page" };

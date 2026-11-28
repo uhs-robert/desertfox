@@ -477,7 +477,7 @@
     // The elements a filter of `hf` names. `focus` never clicks, so its targets are boxes and headings besides the fields.
     function filtered_elements(doc, action, filter) {
       if (filter === "buttons") return deep_all(doc, PAGE_BUTTONS);
-      if (filter === "inputs") return deep_all(doc, PAGE_FIELDS).filter((element) => core.is_field(element));
+      if (filter === "inputs") return deep_all(doc, PAGE_FIELDS).filter((element) => !(element.localName === "input" && element.type === "hidden"));
       if (filter === "headings") return deep_all(doc, PAGE_HEADINGS).filter((element) => clean_text(element.innerText ?? element.textContent) !== undefined);
       if (filter === "prose") return every_under(doc).filter(has_own_text);
       if (filter === "every") return every_under(doc).filter(every_target);

@@ -483,7 +483,7 @@
     // The candidates of a filter of `hf` and whether one counts. `every`, `prose`, `scrollable` and `swipeable` name boxes that are no control, so they take no `usable` test, only the visible one.
     function filter_source(doc, filter) {
       if (filter === "buttons") return { selector: BUTTONS, counts: usable };
-      if (filter === "inputs") return { selector: "input, textarea, select, [contenteditable]", counts: (element) => usable(element) && text_field(element) };
+      if (filter === "inputs") return { selector: "input, textarea, select, [contenteditable]", counts: usable };
       if (filter === "headings") return { selector: HEADINGS, counts: (element) => element.checkVisibility() && String(element.innerText ?? "").trim() !== "" };
       if (filter === "prose") return { selector: "*", counts: (element) => element.checkVisibility() && has_own_text(element) };
       if (filter === "every") return { selector: "*", counts: (element) => element.checkVisibility() && every_target(element) };
