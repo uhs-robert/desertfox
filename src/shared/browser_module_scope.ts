@@ -239,6 +239,7 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
 }
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.
+// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`.
 // Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`extended`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
 export type PageHintChoice = { ok: true; action: PageHintAction; filter?: PageHintFilter; rapid?: true } | { ok: false; problem: string };
 const PAGE_HINT_REFUSAL = "This hint does not run on this page";
@@ -251,7 +252,7 @@ const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", t
 // Only these actions repeat: each pick goes on with no page of its own to change.
 const RAPID_ACTIONS: readonly PageHintAction[] = ["tab", "background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false): PageHintChoice {
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -270,7 +271,7 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   const { action = "here", filter, frames: _frames, rapid, ...rest } = step.invocation.args ?? {};
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const choice = extended ? extended_choice(action, filter) : plain_choice(action, filter);
+  const choice = (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
   if (!choice || (rapid === true && !(extended && RAPID_ACTIONS.includes(choice.action)))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   return { ok: true, ...choice, ...(rapid === true && { rapid: true as const }) };
 }
@@ -281,6 +282,16 @@ const plain_choice = (action: unknown, filter: unknown): Mapped | undefined => {
   if (action === "here" && ANY_ELEMENT_FILTERS.includes(filter)) return { action: "follow" };
   if ((action === "tab" || action === "background") && LINK_FILTERS.includes(filter)) return { action };
   if (action === "copy" && LINK_FILTERS.includes(filter)) return { action: "yank" };
+  return undefined;
+};
+
+// The filters of a module with `hf`. `;s` (`grab_swipe` on swipeable boxes) is the focus of a scroll target, the same as `;fs`. A copy of text and the media, drag and frame filters stay refused.
+const CLICK_FILTERS: readonly unknown[] = ["buttons", "every", "prose", "inputs"];
+const FOCUS_FILTERS: readonly unknown[] = ["inputs", "scrollable", "headings", "swipeable"];
+const element_choice = (action: unknown, filter: unknown): Mapped | undefined => {
+  if (action === "here" && CLICK_FILTERS.includes(filter)) return { action: "follow", filter: filter as PageHintFilter };
+  if (action === "focus" && FOCUS_FILTERS.includes(filter)) return { action: "focus", filter: filter as PageHintFilter };
+  if (action === "grab_swipe" && filter === "swipeable") return { action: "focus", filter: "swipeable" };
   return undefined;
 };
 
