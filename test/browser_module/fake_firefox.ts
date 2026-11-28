@@ -564,6 +564,11 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     read_pref: (name: string) => prefs.get(name),
     set_pref,
     start_extension,
+    // DesertFox is ready again as a new extension object over the same session storage, so the module says a new hello and the state stays as it was.
+    ready_again: () => {
+      firefox.extension = { ...firefox.extension! };
+      [...ready_listeners].forEach((listener) => listener("ready", firefox.extension!));
+    },
     write_state,
     extension_writes,
     read_holder,

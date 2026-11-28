@@ -590,6 +590,12 @@
       paste_armed.delete(browser2);
       const held = line_hold_key(win, browser2, event);
       if (held !== void 0) return held;
+      if (is_pass_armed(browser2)) {
+        end_once(win);
+        set_flag(pass_armed, browser2, false);
+        walks.delete(win);
+        return false;
+      }
       const once = once_key(context, token);
       if (once !== void 0) return once;
       if (is_inserted(browser2)) return insert_key(context, token);
@@ -597,11 +603,6 @@
         if (token !== IGNORE_TOGGLE_KEY) return false;
         set_flag(ignored, browser2, false);
         return true;
-      }
-      if (is_pass_armed(browser2)) {
-        set_flag(pass_armed, browser2, false);
-        walks.delete(win);
-        return false;
       }
       const text = tree === void 0 ? "" : tree_text(tree);
       const walk = text === "" ? void 0 : walk_for(win, browser2, text, hint_notice_of(browser2, win));
@@ -641,7 +642,7 @@
       if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
       return run_native(leaf, result, context, token);
     }
-    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves } = {}) {
+    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to } = {}) {
       const text = tree === void 0 ? "" : tree_text(tree);
       if (text === "") return void 0;
       reset_walk(win);
@@ -649,6 +650,15 @@
       walk.once = true;
       const binding_tokens = [];
       let line_hold;
+      let refocus_on_reply = false;
+      let finished = false;
+      let cancelled = false;
+      const may_return_focus = () => return_focus_to !== void 0 && latest_once_walks.get(win) === handle && !cancelled;
+      const return_focus_soon = () => win.setTimeout(() => may_return_focus() && return_focus(win, return_focus_to, browser2, walk.inner), 0);
+      const on_forward_reply = (reply) => {
+        on_reply?.(reply);
+        if (refocus_on_reply && may_return_focus()) return_focus_soon();
+      };
       const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser2 && browser2.innerWindowID === walk.inner;
       function feed(event) {
         if (line_hold !== void 0) {
@@ -666,18 +676,26 @@
         if (result.kind_ === "pending") return { kind: "pending" };
         if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
         const context = { window: win, browser: browser2, tab: win.gBrowser.getTabForBrowser(browser2), event };
-        if (!run_leaf(result, path, walk, context, token, on_reply)) return { kind: "ended" };
+        if (!run_leaf(result, path, walk, context, token, on_forward_reply)) return { kind: "ended" };
         const keys = path.join(" ");
-        if (result.leaf.scope === "forward" && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
+        const forward2 = result.leaf.scope === "forward";
+        if (forward2 && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
           line_hold = holds.get(win);
           line_hold.on_taken = on_line_taken;
+          finished = true;
+          refocus_on_reply = false;
           return { kind: "line", keys };
         }
-        return { kind: "ran", keys, held: walk.held, forward: result.leaf.scope === "forward" };
+        finished = !walk.held;
+        if (forward2) refocus_on_reply = !core2.focus_keys(win).includes(keys);
+        else if (return_focus_to !== void 0) return_focus_soon();
+        return { kind: "ran", keys, held: walk.held, forward: forward2 };
       }
       const end = () => {
+        if (!finished) cancelled = true;
         if (walks.get(win) === walk) walks.delete(win);
       };
+      const handle = { feed, end };
       if (group !== void 0) {
         binding_tokens.push(group);
         if (advance(walk, group).result.kind_ !== "pending") {
@@ -685,7 +703,17 @@
           return void 0;
         }
       }
-      return { feed, end };
+      latest_once_walks.set(win, handle);
+      return handle;
+    }
+    const latest_once_walks = /* @__PURE__ */ new WeakMap();
+    function return_focus(win, element, browser2, inner) {
+      if (!element?.isConnected || win.closed || Services.focus?.activeWindow !== win || !core2.may_act(win)) return;
+      const in_page = element === browser2 || element.ownerDocument?.defaultView?.browsingContext?.top?.embedderElement === browser2;
+      if (in_page && (win.gBrowser.selectedBrowser !== browser2 || browser2.innerWindowID !== inner)) return;
+      const now = core2.focused_element(win);
+      if (now === element || core2.is_field(now) || core2.ime_in_field(win) || typeof element.focus !== "function") return;
+      element.focus();
     }
     const ONCE_IDLE_MS = 3e3;
     const onces = /* @__PURE__ */ new Map();
@@ -705,8 +733,8 @@
       if (!event.isTrusted || event.repeat || typeof core2.key_walk !== "function" || typeof core2.normal_once_keys !== "function") return false;
       const chords = core2.normal_once_keys(win);
       if (!chords.includes(token) || core2.keys_held_by(win) !== void 0 || win.gBrowser.selectedBrowser !== browser2) return false;
-      const once = { browser: browser2, inner: browser2.innerWindowID, chords, in_field: context.in_field, element: core2.focused_element?.(win), refocus: false };
-      once.walk = core2.key_walk(win, { hint_leaves: true, on_reply: () => once.refocus && win.setTimeout(() => focus_back(win, once), 0) });
+      const once = { browser: browser2, inner: browser2.innerWindowID, chords, in_field: context.in_field };
+      once.walk = core2.key_walk(win, { hint_leaves: true, return_focus_to: core2.focused_element?.(win) });
       if (!once.walk) return false;
       paste_armed.delete(browser2);
       const end = () => onces.get(win) === once && end_once(win);
@@ -724,14 +752,6 @@
     function chord_spent(event) {
       event.preventDefault();
       return false;
-    }
-    function focus_back(win, once) {
-      const { element, browser: browser2 } = once;
-      if ((onces.get(win) ?? once) !== once || !element?.isConnected || win.closed || Services.focus?.activeWindow !== win) return;
-      if (win.gBrowser.selectedBrowser !== browser2 || browser2.innerWindowID !== once.inner) return;
-      const now = core2.focused_element(win);
-      if (now === element || core2.is_field(now) || core2.ime_in_field(win) || typeof element.focus !== "function") return;
-      element.focus();
     }
     function once_key(context, token) {
       const { window: win, browser: browser2, event } = context;
@@ -755,8 +775,6 @@
       if (step.kind === "ran") {
         if (step.held) once_timer(win, once);
         else end_once(win);
-        if (step.forward) once.refocus = !core2.focus_keys(win).includes(step.keys);
-        else win.setTimeout(() => focus_back(win, once), 0);
         return true;
       }
       end_once(win);
@@ -777,13 +795,15 @@
       }
       const held = line_hold_key(win, browser2, event);
       if (held !== void 0) return held;
-      const once = once_key(context, token);
-      if (once !== void 0) return once;
-      reset_walk(win);
       if (is_pass_armed(browser2)) {
+        reset_walk(win);
+        end_once(win);
         set_flag(pass_armed, browser2, false);
         return false;
       }
+      const once = once_key(context, token);
+      if (once !== void 0) return once;
+      reset_walk(win);
       if (is_ignored(browser2)) {
         if (token !== IGNORE_TOGGLE_KEY) return false;
         set_flag(ignored, browser2, false);

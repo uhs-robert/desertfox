@@ -1,6 +1,6 @@
 // The one-shot normal prefix <A-o> on pages the browser module handles (browser_module/sources/commands.js): the chord arms one sequence of the locked-page tree, in a text field too.
 // In the about:preferences search box and the JSON viewer's filter box, j, 3j and gt run and type nothing, and the field keeps the focus. A key the tree lacks goes nowhere, Escape, a second chord and the idle time end the arm, and the menu bar stays shut.
-// In the module's insert and ignore modes the prefix runs one command and the mode stays.
+// In the module's insert and ignore modes the prefix runs one command and the mode stays. After <C-v> the chord goes to the page, as on a web page.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -164,6 +164,22 @@ export async function run_cases(context) {
       await close_selected_tab();
     });
   }
+
+  await run_case("after <C-v> Alt+O goes to the page and arms nothing, pass-next ends, and j then scrolls as a plain key", async () => {
+    await preferences("p57l_pass");
+    await watch_page_keys();
+    await press_keys("-M", "ctrl", "v", "-m", "ctrl");
+    await poll_until("pass-next", async () => (await module_mode()) === "pass");
+    await press_keys(...ALT("o"));
+    await poll_until("the page to see the chord", async () => (await seen_keys()).includes("o:true"));
+    await poll_until("pass-next to end", async () => (await module_mode()) === null);
+    await sleep(300);
+    expect((await chrome(PANEL_NOW)) === null, "the chord after <C-v> showed the root list");
+    const before = await page_scroll();
+    await press_keys("j");
+    await poll_until("j to scroll as a plain key", async () => (await page_scroll()) > before, { timeout_ms: 3000 });
+    await close_selected_tab();
+  });
 
   await run_case("in the JSON viewer's filter box with browser_module_pages off, a page in a content process, Alt+O then j scrolls and J switches the tab, typing nothing", async () => {
     await home("p57l_json");

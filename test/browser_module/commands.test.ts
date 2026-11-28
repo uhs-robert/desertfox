@@ -1401,14 +1401,14 @@ test("Escape and the chord again end the one-shot and type nothing, and the chor
   assert.equal(chord({ repeat: true }).prevented, false, "a repeat arms nothing");
 });
 
-test("the one-shot ends after its idle time, on a tab switch, when the window loses the focus, on a load, a reset and a new DesertFox", () => {
+test("the one-shot ends after its idle time, on a tab switch, when the window loses the focus, on a load, a reset and a new hello", () => {
   const enders: [string, (world: ReturnType<typeof armed_world>) => void][] = [
     ["the idle time", (world) => world.window.run_timers()],
     ["a tab switch", (world) => world.window.fire_tab_select()],
     ["a blur of the window", (world) => world.window.fire("deactivate")],
     ["a load", (world) => void ((world.first.browser as { innerWindowID: number }).innerWindowID = 11)],
     ["a reset", (world) => world.firefox.write_state(state({ normal_once_keys: ["<A-o>"], tree: { children: { J: DEFAULT_TREE.children["J"]! } } }))],
-    ["a new DesertFox", (world) => (world.firefox.start_extension(), world.firefox.write_state(state({ normal_once_keys: ["<A-o>"] })))],
+    ["a new hello with the state unchanged", (world) => world.firefox.ready_again()],
   ];
   for (const [name, end] of enders) {
     const world = armed_world();
@@ -1462,4 +1462,70 @@ test("the hint keys act as on the page: where hints cannot run the first one say
   world.chord();
   assert.equal(world.in_field("f").prevented, true);
   assert.deepEqual(world.runs(), [{ keys: "f", count: 0 }]);
+});
+
+test("after <C-v> the chord goes to the page and arms nothing, in a field and outside one, as on a web page", () => {
+  const { press, chord, in_field, window, first } = armed_world();
+  press("v", { ctrlKey: true });
+  assert.equal(mode_of(first.browser), "pass");
+  assert.equal(press("o", ONCE_CHORD).prevented, false, "the chord passed to the page");
+  assert.equal(mode_of(first.browser), null, "the passed chord ended pass-next");
+  assert.equal(press("J").prevented, true, "J runs as a plain key, not as the one-shot's");
+  press("v", { ctrlKey: true });
+  assert.equal(chord().prevented, false);
+  assert.equal(in_field("J").prevented, false, "the field types J: no one-shot is armed");
+  assert.deepEqual(window.tab_moves, [1]);
+});
+
+// The window's focus as the core reads it, and the field that had it. Moving it elsewhere stands for a leaf that took the focus away.
+function with_focus(world: ReturnType<typeof armed_world>) {
+  const doc = world.window.win.document as Record<string, unknown>;
+  const field = world.page.field as Record<string, unknown>;
+  let focuses = 0;
+  Object.assign(field, { isConnected: true, focus: () => void (focuses++, (doc["activeElement"] = field)) });
+  doc["activeElement"] = field;
+  (world.firefox.Services.focus as { activeWindow: unknown }).activeWindow = vm.runInContext("globalThis", world.window.win.context!);
+  const move_away = () => void (doc["activeElement"] = { localName: "button", ownerDocument: world.page.page_document });
+  return { focuses: () => focuses, move_away, back_to_field: () => void (doc["activeElement"] = field) };
+}
+const answer_runs = (firefox: ReturnType<typeof started>["firefox"]) =>
+  firefox.extension_writes("desertfox_browser_module_from_extension", ((firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string }[]).filter((message) => message.kind === "run").map((message) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: message.id, ok: true })));
+
+test("after the one-shot's leaf the focus goes back to the field: at once for a native leaf, at the answer for a forwarded one", () => {
+  const world = armed_world();
+  const focus = with_focus(world);
+  world.chord();
+  world.in_field("J");
+  focus.move_away();
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 1, "a native leaf gives the focus back");
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  focus.move_away();
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 1, "a forwarded leaf waits for the answer");
+  answer_runs(world.firefox);
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 2, "the answer gives the focus back");
+});
+
+test("the focus stays where the leaf put it in a field, and a late answer after a newer one-shot was cancelled moves no focus", () => {
+  const world = armed_world();
+  const focus = with_focus(world);
+  world.chord();
+  world.in_field("J");
+  (world.window.win.document as Record<string, unknown>)["activeElement"] = { localName: "input", type: "text", ownerDocument: world.page.page_document };
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 0, "a leaf that focused another field keeps it there");
+  focus.back_to_field();
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  focus.move_away();
+  world.chord();
+  world.in_field("Escape");
+  answer_runs(world.firefox);
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 0, "the answer came after a newer one-shot started and was cancelled");
 });

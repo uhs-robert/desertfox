@@ -325,7 +325,14 @@ function define(core) {
     paste_armed.delete(browser);
     const held = line_hold_key(win, browser, event);
     if (held !== undefined) return held;
-    // Ahead of the mode branches, so the one-shot runs from insert, ignore and pass-next too, and the mode stays.
+    // <C-v>: the next key goes to the page, and a count or half-typed sequence before it is dropped. The one-shot chord too, as on a web page.
+    if (is_pass_armed(browser)) {
+      end_once(win);
+      set_flag(pass_armed, browser, false);
+      walks.delete(win);
+      return false;
+    }
+    // Ahead of the other mode branches, so the one-shot runs from insert and ignore mode too, and the mode stays.
     const once = once_key(context, token);
     if (once !== undefined) return once;
     if (is_inserted(browser)) return insert_key(context, token);
@@ -333,12 +340,6 @@ function define(core) {
       if (token !== IGNORE_TOGGLE_KEY) return false;
       set_flag(ignored, browser, false);
       return true;
-    }
-    // <C-v>: the next key goes to the page, and a count or half-typed sequence before it is dropped.
-    if (is_pass_armed(browser)) {
-      set_flag(pass_armed, browser, false);
-      walks.delete(win);
-      return false;
     }
     const text = tree === undefined ? "" : tree_text(tree);
     const walk = text === "" ? undefined : walk_for(win, browser, text, hint_notice_of(browser, win));
@@ -396,9 +397,11 @@ function define(core) {
   // It is the page's walk, so counts, registers, Space holds and the which-key prefix panels work as on a locked page. Hint keys are no leaves here unless `hint_leaves` asks: they bind nothing, and the caller says why.
   // With `hint_leaves` they act as on the page, for the locked page's own one-shot.
   // `on_line_taken` runs when the extension takes the text of the walk's line hold for a line it opens in the page (`held_keys.take`).
+  // `return_focus_to` is the element that had the focus as the sequence began. After the leaf the focus goes back to it (`return_focus`): a native leaf at once, a forwarded one when the extension answers.
+  // A leaf on the state's `focus_keys` or one that opens the line leaves the focus where it went, and so does an answer that comes once the sequence was cancelled or a newer one started.
   // feed(event) gives { kind }: "pending" for a key that goes on, "ran" (with `keys`, `forward` for a leaf the extension runs, and `held` while a hold keeps the group open), "line" after a key that opens the command line,
   // "held" for a key typed while the line opens, which goes to the line's text, "none" (with `keys`, the binding's tokens typed) for a key that binds nothing, and "ended" once the walk is over without a leaf: a Space that ended a hold, or a reset, a tab switch or a load since.
-  function once_walk({ window: win, browser, tree }, { group, on_reply, on_line_taken, hint_leaves } = {}) {
+  function once_walk({ window: win, browser, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to } = {}) {
     const text = tree === undefined ? "" : tree_text(tree);
     if (text === "") return undefined;
     reset_walk(win);
@@ -407,6 +410,16 @@ function define(core) {
     // The binding's own tokens, for the refusal: a count or register prefix leaves no tokens in the matcher's group.
     const binding_tokens = [];
     let line_hold;
+    // `finished`: the leaf ran and no hold keeps the group open. An end before that cancels the sequence.
+    let refocus_on_reply = false;
+    let finished = false;
+    let cancelled = false;
+    const may_return_focus = () => return_focus_to !== undefined && latest_once_walks.get(win) === handle && !cancelled;
+    const return_focus_soon = () => win.setTimeout(() => may_return_focus() && return_focus(win, return_focus_to, browser, walk.inner), 0);
+    const on_forward_reply = (reply) => {
+      on_reply?.(reply);
+      if (refocus_on_reply && may_return_focus()) return_focus_soon();
+    };
     const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser && browser.innerWindowID === walk.inner;
     function feed(event) {
       if (line_hold !== undefined) {
@@ -425,19 +438,27 @@ function define(core) {
       if (result.kind_ === "pending") return { kind: "pending" };
       if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
       const context = { window: win, browser, tab: win.gBrowser.getTabForBrowser(browser), event };
-      if (!run_leaf(result, path, walk, context, token, on_reply)) return { kind: "ended" };
+      if (!run_leaf(result, path, walk, context, token, on_forward_reply)) return { kind: "ended" };
       const keys = path.join(" ");
-      if (result.leaf.scope === "forward" && walk.line_keys.has(keys) && holds.get(win)?.browser === browser) {
+      const forward = result.leaf.scope === "forward";
+      if (forward && walk.line_keys.has(keys) && holds.get(win)?.browser === browser) {
         line_hold = holds.get(win);
         line_hold.on_taken = on_line_taken;
+        finished = true;
+        refocus_on_reply = false;
         return { kind: "line", keys };
       }
-      return { kind: "ran", keys, held: walk.held, forward: result.leaf.scope === "forward" };
+      finished = !walk.held;
+      if (forward) refocus_on_reply = !core.focus_keys(win).includes(keys);
+      else if (return_focus_to !== undefined) return_focus_soon();
+      return { kind: "ran", keys, held: walk.held, forward };
     }
     // The line's hold outlives the walk: the line takes its text when it opens.
     const end = () => {
+      if (!finished) cancelled = true;
       if (walks.get(win) === walk) walks.delete(win);
     };
+    const handle = { feed, end };
     if (group !== undefined) {
       binding_tokens.push(group);
       if (advance(walk, group).result.kind_ !== "pending") {
@@ -445,13 +466,27 @@ function define(core) {
         return undefined;
       }
     }
-    return { feed, end };
+    latest_once_walks.set(win, handle);
+    return handle;
+  }
+
+  // Per window, the one-shot walk started last, even one that has ended.
+  const latest_once_walks = new WeakMap();
+
+  // The focus goes back to `element`, unless the leaf put it in a text field, the user left the window, the module may no longer act there, or `element` is in a page that is no longer shown.
+  function return_focus(win, element, browser, inner) {
+    if (!element?.isConnected || win.closed || Services.focus?.activeWindow !== win || !core.may_act(win)) return;
+    const in_page = element === browser || element.ownerDocument?.defaultView?.browsingContext?.top?.embedderElement === browser;
+    if (in_page && (win.gBrowser.selectedBrowser !== browser || browser.innerWindowID !== inner)) return;
+    const now = core.focused_element(win);
+    if (now === element || core.is_field(now) || core.ime_in_field(win) || typeof element.focus !== "function") return;
+    element.focus();
   }
 
   // ---- The one-shot normal command on a locked page. Its chord (`mode.normal_once`, the state's `normal_once_keys`) arms one key sequence of the page's walk, from `core.key_walk`, in a text field too.
   // Only the user's own keydown arms it, never a request, so nothing else can make a field give up its keys. The arm is bound to the window, the tab and its document, and it ends on its own, so a key typed much later is the page's again.
   const ONCE_IDLE_MS = 3000;
-  // Per window: the walk, the tab browser and document it was armed on, the chords that end it, whether a field had the focus, and the element that had it.
+  // Per window: the walk, the tab browser and document it was armed on, the chords that end it, and whether a field had the focus.
   const onces = new Map();
 
   function end_once(win) {
@@ -473,8 +508,8 @@ function define(core) {
     if (!event.isTrusted || event.repeat || typeof core.key_walk !== "function" || typeof core.normal_once_keys !== "function") return false;
     const chords = core.normal_once_keys(win);
     if (!chords.includes(token) || core.keys_held_by(win) !== undefined || win.gBrowser.selectedBrowser !== browser) return false;
-    const once = { browser, inner: browser.innerWindowID, chords, in_field: context.in_field, element: core.focused_element?.(win), refocus: false };
-    once.walk = core.key_walk(win, { hint_leaves: true, on_reply: () => once.refocus && win.setTimeout(() => focus_back(win, once), 0) });
+    const once = { browser, inner: browser.innerWindowID, chords, in_field: context.in_field };
+    once.walk = core.key_walk(win, { hint_leaves: true, return_focus_to: core.focused_element?.(win) });
     if (!once.walk) return false;
     paste_armed.delete(browser);
     const end = () => onces.get(win) === once && end_once(win);
@@ -494,16 +529,6 @@ function define(core) {
   function chord_spent(event) {
     event.preventDefault();
     return false;
-  }
-
-  // After the command the focus goes back to the element that had it at the chord, a text field among them, unless the command moved it into a field, the user left the tab or the window, or a newer one-shot runs.
-  function focus_back(win, once) {
-    const { element, browser } = once;
-    if ((onces.get(win) ?? once) !== once || !element?.isConnected || win.closed || Services.focus?.activeWindow !== win) return;
-    if (win.gBrowser.selectedBrowser !== browser || browser.innerWindowID !== once.inner) return;
-    const now = core.focused_element(win);
-    if (now === element || core.is_field(now) || core.ime_in_field(win) || typeof element.focus !== "function") return;
-    element.focus();
   }
 
   // The chord arms the one-shot, and while it is armed every key goes to its walk and none to the page. Undefined for a key that neither arms nor meets an arm.
@@ -530,8 +555,6 @@ function define(core) {
     if (step.kind === "ran") {
       if (step.held) once_timer(win, once);
       else end_once(win);
-      if (step.forward) once.refocus = !core.focus_keys(win).includes(step.keys);
-      else win.setTimeout(() => focus_back(win, once), 0);
       return true;
     }
     // After a line key the line's own hold goes on and takes the keys typed until the line opens.
@@ -558,14 +581,16 @@ function define(core) {
     }
     const held = line_hold_key(win, browser, event);
     if (held !== undefined) return held;
-    const once = once_key(context, token);
-    if (once !== undefined) return once;
-    reset_walk(win);
-    // The key that ends pass-next goes to the page, as every key does here.
+    // The key that ends pass-next goes to the page, as every key does here, the one-shot chord too.
     if (is_pass_armed(browser)) {
+      reset_walk(win);
+      end_once(win);
       set_flag(pass_armed, browser, false);
       return false;
     }
+    const once = once_key(context, token);
+    if (once !== undefined) return once;
+    reset_walk(win);
     if (is_ignored(browser)) {
       // As on a web page, the ignore leave key ends the mode in a field too.
       if (token !== IGNORE_TOGGLE_KEY) return false;
