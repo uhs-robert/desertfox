@@ -212,9 +212,9 @@ export async function run_cases(context) {
     await page_ready("about:addons");
     await in_selected_page(`(win) => { win.document.documentElement.dataset.seen = ""; win.addEventListener("keydown", (event) => { win.document.documentElement.dataset.seen += event.key; }); return true; }`);
     const before = (await session_value("desertfox_browser_module_from_module")) ?? [];
-    // `/` is a find key now, so the module takes it. `q` is `macro.record`, on the deny list of the locked-page set, so it stays out of the tree for good.
-    await press_keys("q");
-    await poll_until("q to reach about:addons", async () => (await in_selected_page(`(win) => win.document.documentElement.dataset.seen`)) === "q");
+    // `/` is a find key now, so the module takes it. `c` is bound to nothing, so the tree has no key for it.
+    await press_keys("c");
+    await poll_until("c to reach about:addons", async () => (await in_selected_page(`(win) => win.document.documentElement.dataset.seen`)) === "c");
     await sleep(NO_EFFECT_MS);
     const after = (await session_value("desertfox_browser_module_from_module")) ?? [];
     const runs = after.filter((message) => message.kind === "run" && !before.some((old) => old.id === message.id));

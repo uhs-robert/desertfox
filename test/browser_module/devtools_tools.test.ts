@@ -248,7 +248,7 @@ test("J and K in a DevTools window act on the newest browser window, and not on 
   assert.equal(in_devtools_window("J"), false);
 });
 
-const E_STATE = { ...STATE, tree: { children: { E: { children: { H: "forward", L: "forward", J: "forward", S: { native: "scroll.to", args: { percent: 0, axis: "y" } } } }, g: { children: { t: "forward" } } } } };
+const E_STATE = { ...STATE, tree: { children: { e: { children: { H: "forward", L: "forward", J: "forward", S: { native: "scroll.to", args: { percent: 0, axis: "y" } } } }, g: { children: { t: "forward" } } } } };
 const E_SIDE = { shiftKey: true };
 
 function runs_of(firefox: ReturnType<typeof create_firefox>) {
@@ -256,18 +256,18 @@ function runs_of(firefox: ReturnType<typeof create_firefox>) {
   return JSON.parse(JSON.stringify(sent.filter((message) => message.kind === "run").map((message) => message.args)));
 }
 
-test("E then H, L or J sends the keys to the extension and adds no hello flag or table row", async () => {
+test("e then H, L or J sends the keys to the extension and adds no hello flag or table row", async () => {
   const { firefox, press } = started({ written: E_STATE });
   await settle();
-  assert.equal(protocol.DEVTOOLS_FLAGGED_KEYS.flatMap(({ keys }) => keys).concat(protocol.DEVTOOLS_TREE_KEYS).some(({ key }) => key === "E"), false);
+  assert.equal(protocol.DEVTOOLS_FLAGGED_KEYS.flatMap(({ keys }) => keys).concat(protocol.DEVTOOLS_TREE_KEYS).some(({ key }) => key === "e"), false);
   for (const second of ["H", "L", "J"]) {
-    assert.equal(press("E", E_SIDE), true);
+    assert.equal(press("e", {}), true);
     assert.equal(press(second, E_SIDE), true, second);
   }
-  assert.deepEqual(runs_of(firefox), [{ keys: "E H", count: 0 }, { keys: "E L", count: 0 }, { keys: "E J", count: 0 }]);
+  assert.deepEqual(runs_of(firefox), [{ keys: "e H", count: 0 }, { keys: "e L", count: 0 }, { keys: "e J", count: 0 }]);
 });
 
-test("E ends on an unknown key, a native leaf, a modifier, a blur and its time, and sends nothing then", async () => {
+test("e ends on an unknown key, a native leaf, a modifier, a blur and its time, and sends nothing then", async () => {
   const ends: Record<string, (env: ReturnType<typeof started>) => boolean> = {
     "an unknown key": ({ press }) => press("x"),
     "a key that is no leaf to forward": ({ press }) => press("S", E_SIDE),
@@ -279,70 +279,70 @@ test("E ends on an unknown key, a native leaf, a modifier, a blur and its time, 
     const env = started({ written: E_STATE });
     await settle();
     env.tree.focus();
-    assert.equal(env.press("E", E_SIDE), true, name);
+    assert.equal(env.press("e", {}), true, name);
     assert.equal(end(env), false, name);
     assert.equal(env.press("H", E_SIDE), false, `H after ${name}`);
     assert.deepEqual(runs_of(env.firefox), [], name);
   }
 });
 
-test("Escape after E ends the hold and stays out of DevTools, and sends nothing", async () => {
+test("Escape after e ends the hold and stays out of DevTools, and sends nothing", async () => {
   const { firefox, press } = started({ written: E_STATE });
   await settle();
-  assert.equal(press("E", E_SIDE), true);
+  assert.equal(press("e", {}), true);
   assert.equal(press("Escape"), true);
   assert.equal(press("H", E_SIDE), false);
   assert.deepEqual(runs_of(firefox), []);
 });
 
-test("E in a field or a frame, with no pushed table, no E group or the pref off passes, and a held E never outlives them", async () => {
+test("e in a field or a frame, with no pushed table, no e group or the pref off passes, and a held e never outlives them", async () => {
   const field = started({ written: E_STATE });
   await settle();
   for (const target of [field.dom.element("input"), field.dom.element("iframe")]) {
-    assert.equal(field.press("E", E_SIDE, target), false, target.localName);
+    assert.equal(field.press("e", {}, target), false, target.localName);
     assert.equal(field.press("H", E_SIDE, target), false, target.localName);
   }
   const no_table = started({ written: E_STATE, table: null });
   await settle();
-  assert.equal(no_table.press("E", E_SIDE), false);
+  assert.equal(no_table.press("e", {}), false);
   const no_group = started();
   await settle();
-  assert.equal(no_group.press("E", E_SIDE), false);
+  assert.equal(no_group.press("e", {}), false);
   assert.equal(no_group.press("H", E_SIDE), false);
   assert.deepEqual(runs_of(no_group.firefox), []);
   const off = started({ written: E_STATE });
   await settle();
-  off.press("E", E_SIDE);
+  off.press("e", {});
   off.firefox.set_pref(false);
   assert.equal(off.press("H", E_SIDE), false);
   assert.deepEqual(runs_of(off.firefox), []);
 });
 
-const remapped_state = (group: string, extra: Record<string, unknown> = {}) => ({ ...STATE, pane_groups: [group], tree: { children: { [group]: { children: { H: "forward", J: "forward" } }, E: { children: { H: "forward" } } } }, ...extra });
+const remapped_state = (group: string, extra: Record<string, unknown> = {}) => ({ ...STATE, pane_groups: [group], tree: { children: { [group]: { children: { H: "forward", J: "forward" } }, e: { children: { H: "forward" } } } }, ...extra });
 
 test("a partial move leaves both keys as groups", async () => {
-  const { firefox, press } = started({ written: { ...remapped_state("Q"), pane_groups: ["E", "Q"] } });
+  const { firefox, press } = started({ written: { ...remapped_state("Q"), pane_groups: ["e", "Q"] } });
   await settle();
   assert.equal(press("Q", E_SIDE), true);
   assert.equal(press("J", E_SIDE), true);
-  assert.equal(press("E", E_SIDE), true);
+  assert.equal(press("e", {}), true);
   assert.equal(press("H", E_SIDE), true);
-  assert.deepEqual(runs_of(firefox), [{ keys: "Q J", count: 0 }, { keys: "E H", count: 0 }]);
+  assert.deepEqual(runs_of(firefox), [{ keys: "Q J", count: 0 }, { keys: "e H", count: 0 }]);
 });
 
-test("a remapped pane group key starts the group, and the old E is no longer the group", async () => {
+test("a remapped pane group key starts the group, and the old e is no longer the group", async () => {
   const { firefox, press } = started({ written: remapped_state("Q") });
   await settle();
   assert.equal(press("Q", E_SIDE), true);
   assert.equal(press("J", E_SIDE), true);
   assert.deepEqual(runs_of(firefox), [{ keys: "Q J", count: 0 }]);
-  assert.equal(press("E", E_SIDE), false);
+  assert.equal(press("e", {}), false);
 });
 
-test("a state with no pane_groups keeps E, and a table row on the remapped key wins over the group", async () => {
+test("a state with no pane_groups keeps e, and a table row on the remapped key wins over the group", async () => {
   const plain = started({ written: E_STATE });
   await settle();
-  assert.equal(plain.press("E", E_SIDE), true);
+  assert.equal(plain.press("e", {}), true);
   const row_key = protocol.DEVTOOLS_TREE_KEYS[0]!.key;
   const clash = started({ written: remapped_state(row_key) });
   await settle();
@@ -351,13 +351,13 @@ test("a state with no pane_groups keeps E, and a table row on the remapped key w
   assert.equal(runs_of(clash.firefox).some((run: { keys: string }) => run.keys === `${row_key} H`), false);
 });
 
-test("E starts in a DevTools window of its own, which has no tab browser, and sends the same group keys", async () => {
+test("e starts in a DevTools window of its own, which has no tab browser, and sends the same group keys", async () => {
   const { window, press, firefox } = started({ written: E_STATE });
   await settle();
   (window.win as { gBrowser?: unknown }).gBrowser = undefined;
-  assert.equal(press("E", E_SIDE), true);
+  assert.equal(press("e", {}), true);
   assert.equal(press("J", E_SIDE), true);
-  assert.deepEqual(runs_of(firefox), [{ keys: "E J", count: 0 }]);
+  assert.deepEqual(runs_of(firefox), [{ keys: "e J", count: 0 }]);
 });
 
 test("toolbox_place names a docked toolbox even under its own about:devtools-toolbox document, and a toolbox tab and the page apart", async () => {
@@ -374,7 +374,7 @@ test("toolbox_place names a docked toolbox even under its own about:devtools-too
 
 // ---- The one-shot walk from DevTools: <A-o> and the pane group key, with a tab browser, docked or in a toolbox tab.
 
-const ONCE_TREE = { children: { J: { native: "tab.next", args: {} }, g: { children: { t: "forward" } }, E: { children: { H: "forward", L: "forward", S: { native: "scroll.to", args: { percent: 0, axis: "y" } } } }, ":": "forward" }, line_keys: [":"] };
+const ONCE_TREE = { children: { J: { native: "tab.next", args: {} }, g: { children: { t: "forward" } }, e: { children: { H: "forward", L: "forward", S: { native: "scroll.to", args: { percent: 0, axis: "y" } } } }, ":": "forward" }, line_keys: [":"] };
 const ONCE_STATE = { ...STATE, normal_once_keys: ["<A-o>"], tree: ONCE_TREE };
 const CHORD = { altKey: true };
 
@@ -497,23 +497,23 @@ test("after <A-o> : in DevTools the keys typed while the line opens go to the li
   assert.equal(world.core.take_held_keys(world.global, true), "ab");
 });
 
-test("E in docked DevTools starts the walk inside the group: E H forwards, E S runs the module's own leaf, E<Space> holds the group, and a key it lacks is refused", async () => {
+test("e in docked DevTools starts the walk inside the group: e H forwards, e S runs the module's own leaf, e<Space> holds the group, and a key it lacks is refused", async () => {
   const world = walk_world();
   await settle();
-  world.key("E", E_SIDE);
+  world.key("e", {});
   assert.deepEqual(world.root_lists, [], "a group shows its panel, not the root list");
-  assert.deepEqual(JSON.parse(JSON.stringify(world.core.module_pending(world.global))), { keys: ["E"] });
+  assert.deepEqual(JSON.parse(JSON.stringify(world.core.module_pending(world.global))), { keys: ["e"] });
   world.key("H", E_SIDE);
-  world.key("E", E_SIDE);
+  world.key("e", {});
   assert.equal(world.key("S", E_SIDE).prevented, true, "a native leaf of the group runs");
-  assert.deepEqual(world.runs(), [{ keys: "E H", count: 0 }]);
-  world.key("E", E_SIDE);
+  assert.deepEqual(world.runs(), [{ keys: "e H", count: 0 }]);
+  world.key("e", {});
   for (const name of [" ", "H", "L"]) assert.equal(world.key(name, name === " " ? {} : E_SIDE).prevented, true, name);
-  assert.deepEqual(JSON.parse(JSON.stringify(world.core.module_pending(world.global))), { keys: ["E"], held: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(world.core.module_pending(world.global))), { keys: ["e"], held: true });
   world.key("Escape");
-  world.key("E", E_SIDE);
+  world.key("e", {});
   assert.equal(world.key("x").prevented, true);
-  assert.deepEqual(world.runs(), [{ keys: "E H", count: 0 }, { keys: "E H", count: 0 }, { keys: "E L", count: 0 }, { keys: "E x", count: 0 }]);
+  assert.deepEqual(world.runs(), [{ keys: "e H", count: 0 }, { keys: "e H", count: 0 }, { keys: "e L", count: 0 }, { keys: "e x", count: 0 }]);
   assert.equal(world.key("x").prevented, false);
 });
 
@@ -540,14 +540,14 @@ test("after a DevTools one-shot leaf the focus goes back to the DevTools element
   }
 });
 
-// The walk reads a repeated E as the group key again, so a held E refuses nothing.
-test("the auto-repeat of a held E in DevTools ends nothing and sends nothing", async () => {
+// The walk reads a repeated e as the group key again, so a held e refuses nothing.
+test("the auto-repeat of a held e in DevTools ends nothing and sends nothing", async () => {
   const world = walk_world();
   await settle();
-  world.key("E", E_SIDE);
-  for (let repeat = 0; repeat < 3; repeat++) assert.equal(world.key("E", { ...E_SIDE, repeat: true }).prevented, true);
+  world.key("e", {});
+  for (let repeat = 0; repeat < 3; repeat++) assert.equal(world.key("e", { repeat: true }).prevented, true);
   world.key("H", E_SIDE);
-  assert.deepEqual(world.runs(), [{ keys: "E H", count: 0 }]);
+  assert.deepEqual(world.runs(), [{ keys: "e H", count: 0 }]);
 });
 
 test("a key the tree lacks typed in a DevTools field goes nowhere, though the one-shot was armed outside a field", async () => {

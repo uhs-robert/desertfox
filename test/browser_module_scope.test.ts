@@ -39,7 +39,7 @@ test("the locked-page set: background commands that need no page, minus the deny
   assert.deepEqual([...allowed].sort(), [
     "bookmark.add", "bookmark.edit_url", "bookmark.move", "bookmark.open", "bookmark.open_folder", "bookmark.remove", "bookmark.rename",
     "browser.close_all", "browser.focus_page", "browser.open_firefox_page", "command.repeat", "config.reload", "copy.page", "copy.page_links", "copy.tabs", "debug.perf", "debug.restart", "engine.show",
-    "find.page", "find.page_next", "find.page_prev", "find.page_text", "help.issue", "help.key", "help.open", "hint.browser", "history.open", "macro.play", "macro.stop", "mark.clear", "mark.delete", "mark.list",
+    "find.page", "find.page_next", "find.page_prev", "find.page_text", "help.issue", "help.key", "help.open", "hint.browser", "history.open", "macro.play", "macro.record", "macro.stop", "mark.clear", "mark.delete", "mark.list",
     "native.install", "native.update", "open.anything", "open.clipboard", "open.search", "open.url",
     "page.back", "page.forward", "page.home", "page.print", "page.reader", "page.reload", "page.save_pdf",
     "pane.close_both", "pane.equalize", "pane.focus", "pane.focus_side", "pane.move", "pane.resize", "pane.split", "pane.unsplit", "permissions.grant",
@@ -49,7 +49,7 @@ test("the locked-page set: background commands that need no page, minus the deny
     "tabgroup.add", "tabgroup.close", "tabgroup.collapse", "tabgroup.color", "tabgroup.expand", "tabgroup.name", "tabgroup.next", "tabgroup.prev", "tabgroup.remove", "tabgroup.toggle",
     "url.increment", "url.parent", "url.root", "window.close", "window.new", "window.undo_close", "zoom.by", "zoom.set",
   ]);
-  for (const id of ["media.act", "frame.exit", "macro.record", "mode.insert", "hint.run", "scroll.lines", "page.stop", "sidebar.down", "sidebar.leave"]) assert.equal(allowed.has(id), false, id);
+  for (const id of ["media.act", "frame.exit", "mode.insert", "hint.run", "scroll.lines", "page.stop", "sidebar.down", "sidebar.leave"]) assert.equal(allowed.has(id), false, id);
   assert.equal(runs_on_locked_pages({ id: "x.y", runs_in: "background", needs: ["content"] }), false);
 });
 
@@ -61,8 +61,8 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-d>"]), { native: "scroll.pages", args: { fraction: 0.5, count: 1 }, count_rule: { param: "count" } });
   // A capture key keeps its any-key child.
   assert.equal(node_at(DEFAULT_TREE, ["@", ""]), "forward");
-  // A page swaps the record key for macro.stop while a macro records, which the stored tree cannot follow, so `q` stays with the page.
-  assert.equal(node_at(DEFAULT_TREE, ["q"]), undefined);
+  // The record key takes a register name, as `@` does. While a macro records it stops it instead (see macro_stop_key.test.ts).
+  assert.equal(node_at(DEFAULT_TREE, ["q", ""]), "forward");
   // The mode keys run in the module: insert, ignore in every spelling, and pass-next. A mode that needs the page code stays out.
   assert.deepEqual(node_at(DEFAULT_TREE, ["i"]), { native: "mode.insert", args: {} });
   for (const keys of [["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "mode.set", args: { mode: "ignore" } }, keys.join(""));
@@ -345,10 +345,10 @@ test("the mode keys of the keymap become the module's own commands: v and gV car
   assert.deepEqual(node_at(DEFAULT_TREE, ["V"]), { native: "mode.visual", args: { line: 0 } });
   assert.equal(node_at(DEFAULT_TREE, ["I"]), undefined, "I is item mode");
   assert.equal(node_at(DEFAULT_TREE, ["g", "v"]), undefined, "gv belongs to the tab range mode");
-  const line = compiled({ normal: { W: { id: "mode.set", args: { mode: "visual_line" } }, E: { id: "mode.set", args: { mode: "item" } }, Q: { id: "mode.set", args: { mode: "insert" } } } } as KeymapConfig);
+  const line = compiled({ normal: { W: { id: "mode.set", args: { mode: "visual_line" } }, X: { id: "mode.set", args: { mode: "item" } }, Q: { id: "mode.set", args: { mode: "insert" } } } } as KeymapConfig);
   const tree = scope_tree_of(line, allowed, real_check);
   assert.deepEqual(node_at(tree, ["W"]), { native: "mode.visual", args: { line: 1 } });
-  assert.equal(node_at(tree, ["E"]), undefined);
+  assert.equal(node_at(tree, ["X"]), undefined);
   assert.deepEqual(node_at(tree, ["Q"]), { native: "mode.set", args: { mode: "insert" } }, "insert mode is the module's older leaf");
   assert.equal(validate_scope_tree(DEFAULT_TREE).ok, true);
 });
@@ -459,10 +459,10 @@ test("an about: rule gives its pages a tree: a bind, a freed key and the other l
 });
 
 test("a bind with a focus or element guard is dropped, and a site mode and another keymap mode do not reach the tree", () => {
-  const entry = tree_of_site([{ site: "about:config", bind: { Q: [{ run: "page.reload", when_present: "#a" }], R: { id: "page.reload" } }, keymap: { visual: { c: { id: "tab.next" } } }, modes: { m: { label: "M", bind: { e: { id: "tab.next" } } } } }], "about:config")!;
+  const entry = tree_of_site([{ site: "about:config", bind: { Q: [{ run: "page.reload", when_present: "#a" }], R: { id: "page.reload" } }, keymap: { visual: { c: { id: "tab.next" } } }, modes: { m: { label: "M", bind: { X: { id: "tab.next" } } } } }], "about:config")!;
   assert.equal(node_at(entry.tree, ["Q"]), undefined);
   assert.equal(node_at(entry.tree, ["R"]), "forward");
-  assert.equal(node_at(entry.tree, ["e"]), undefined);
+  assert.equal(node_at(entry.tree, ["X"]), undefined);
   assert.equal(node_at(entry.tree, ["c"]), undefined);
 });
 
@@ -617,7 +617,7 @@ test("a mode key leaf reaches an about: page's tree only where the hello allows 
 
 test("the run check follows the trees published to the module: eight mode-key rules and a ninth that binds Q still run Q", () => {
   const gate = native_allowed_by({});
-  const rules = [...Array.from({ length: MAX_ADDRESS_TREES }, (_, index) => ({ site: `about:a${index}`, bind: { [`${"abcdefgh"[index]}`]: { id: "mode.pass_next" } } })), { site: "about:zz", bind: { Q: { id: "page.reload" } } }];
+  const rules = [...Array.from({ length: MAX_ADDRESS_TREES }, (_, index) => ({ site: `about:a${index}`, bind: { [`${"abcdfghi"[index]}`]: { id: "mode.pass_next" } } })), { site: "about:zz", bind: { Q: { id: "page.reload" } } }];
   const keymap = with_rules(rules);
   const published_gated = address_trees_of_keymap(keymap, allowed, real_check, gate);
   assert.equal(address_entry_of(address_trees_of_keymap(keymap, allowed, real_check), "about:zz"), undefined, "an ungated list would cut about:zz at the cap");
