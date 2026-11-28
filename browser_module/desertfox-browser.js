@@ -38,6 +38,7 @@
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
 //   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
+//   tab_of_toolbox_address(address, win)  In the sandbox: the tab of `win` that a toolbox opened as a tab inspects, from its address `about:devtools-toolbox?type=tab&id=<browser id>`, or undefined. Only the parameters `type` and `id` count, so a remote target (`remoteId`) maps to nothing, and only a tab of `win` itself.
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
 //   on_shut_down(fn)           In the sandbox: run `fn` when the module turns off for the session, so a feature takes its own listeners down.
 //   sidebar_row(win, keys)     In the sandbox: the sidebar table's row for `keys` (one or two key tokens) as { id }, { prefix: true } when they begin a longer row, else undefined. Undefined too whenever may_act(win) is false.
@@ -153,7 +154,7 @@
     const MESSAGE_ENVELOPE_BYTES = 512;
     const MAX_RESIZE_STEPS = 20;
     const PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
-    const DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev"];
+    const DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
@@ -208,6 +209,7 @@
       "chrome_hints.end": { args: { session: "int" }, reply: false, max_bytes: 256 },
       "chrome_hints.want": { args: { start: "int" }, reply: true, max_bytes: 256 },
       "devtools_hints.ask": { args: { ask: "int" }, reply: true, max_bytes: 256 },
+      "devtools_cmdline.ask": { args: { tab_id: "optional_int" }, reply: true, max_bytes: 256 },
       "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
       "visual.report": { args: { tab_id: "int", mode: "visual_mode" }, reply: false, max_bytes: 256 },
       "tab_range.start": { args: { keys: "text" }, reply: true, max_bytes: 512 },
@@ -411,7 +413,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
-    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", hint_filters: "hf" };
+    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf" };
     const hello_flags = new Set();
 
     // The hello goes once to each extension object, only while the module is on, and again when a flag changes. The extension reads it as foreign input.
@@ -1345,6 +1347,19 @@
       take_held_keys(win, end) {
         if (typeof key_taker?.take_held !== "function") return "";
         return key_taker.take_held(win, end === true);
+      },
+      tab_of_toolbox_address(address, win) {
+        const match = /^about:devtools-toolbox\?([^#]*)(?:#.*)?$/.exec(String(address));
+        if (!match) return undefined;
+        const params = new Map();
+        for (const pair of match[1].split("&")) {
+          const [name, value = ""] = pair.split("=");
+          if ((name !== "type" && name !== "id") || params.has(name)) return undefined;
+          params.set(name, value);
+        }
+        if (params.get("type") !== "tab" || !/^\d{1,15}$/.test(params.get("id") ?? "")) return undefined;
+        const id = Number(params.get("id"));
+        return [...(win?.gBrowser?.tabs ?? [])].find((tab) => (tab.linkedBrowser?.browsingContext?.browserId ?? tab.linkedBrowser?.browserId) === id);
       },
       may_act: (win) => state_for(win) !== undefined,
       sidebar_row: (win, keys) => state_for(win)?.sidebar_keys.get(keys.join(" ")),
