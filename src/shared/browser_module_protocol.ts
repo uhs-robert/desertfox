@@ -61,8 +61,9 @@ export const PANE_DIRECTIONS = ["left", "right"] as const;
 // Where `pane.move` sends what has the focus. Down only docks DevTools at the bottom.
 export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // What a pick does in a hint session on one of Firefox's own pages: click or focus the target, or, for a link to a web address only, open it in a tab, a background tab or a new window, or copy it. The module reads the address itself, so none crosses the channel: a copy keeps the pick in the module, and the extension asks for it once with `page_links.read`.
-// `window` is a module with the `hb` feature (`HELLO_FEATURES`) only, `focus` a module with `hf`, and `hover`, `double_click` and `download` a module with `hx`.
-export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download"] as const;
+// `window` is a module with the `hb` feature (`HELLO_FEATURES`) only, `focus` a module with `hf`, and `hover`, `double_click` and `download` a module with `hx`, and `copy_text`, `copy_html` and `copy_selector` a module with `ht`.
+// The three copy actions of `ht` carry no text: the module copies the target's text, markup or selector into the clipboard itself, and nothing of it crosses the channel or fills a register.
+export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
 // The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`.
@@ -309,11 +310,12 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `hk`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
 // `hf`: a page session takes the `buttons`, `every`, `prose`, `inputs`, `scrollable`, `headings` and `swipeable` filters and the `focus` action.
 // `hx`: a page session takes the `hover`, `double_click` and `download` actions. The last two always wait for the user's Enter.
+// `ht`: a page session takes the `copy_text`, `copy_html` and `copy_selector` actions, each with the `every` filter. A pick copies at most 64 KB of UTF-8 to the clipboard and tells the extension only whether it worked.
 // `v`: the module runs caret and visual mode on a parent-process about: page (`mode.caret`, `mode.visual`), so it may get the `mode.set` leaves for them and sends `visual.report`.
 // `hb`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
 // `rt`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
 // `c`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
-export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", rapid_toggle: "rt" } as const;
+export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const;
 export const MAX_HELLO_FEATURE_CHARS = 64;
 const KNOWN_FEATURES: readonly string[] = Object.values(HELLO_FEATURES);
 

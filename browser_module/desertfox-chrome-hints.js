@@ -442,6 +442,10 @@
     const DOUBLE_CLICK_FILTERS = ["buttons", "every", "prose", "inputs"];
     const DOWNLOAD_FILTERS = ["links", "images"];
     const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
+    // The actions of `ht`: the module copies the target's text, markup or selector itself and fills no register. Every copy, links included, needs the user's own typed label (see `pick`).
+    const TEXT_ACTIONS = ["copy_text", "copy_html", "copy_selector"];
+    const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS];
+    const MAX_COPY_BYTES = 65536;
     const PAGE_BUTTONS = "button, [role=button], moz-button, moz-box-button, input[type=button], input[type=submit], input[type=reset], input[type=image]";
     const PAGE_HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
     const NO_OWN_TEXT = new Set(["script", "style", "noscript", "template", "textarea", "option", "title", "meta", "link", "head", "svg", "math", "text", "tspan", "desc", "defs", "datalist", "optgroup", "select"]);
@@ -1069,6 +1073,7 @@
       if (action === "hover") return HOVER_FILTERS.includes(filter);
       if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
+      if (TEXT_ACTIONS.includes(action)) return filter === "every";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     function page_collect({ session: tag, start, action, colors, filter, rapid }) {
@@ -1566,7 +1571,8 @@
       const { win, look, keyed, page } = session;
       // The extension holds the Space toggle, so it says at each pick whether the session stays. An extension without `rt` sends none, and the session keeps what its start chose.
       if (page && (stays === 0 || stays === 1) && RAPID_ACTIONS.includes(page.action)) page.rapid = stays === 1;
-      const named_by_keys = !session.spelled_keys || spelled(session, id);
+      // A copy always needs the spelled label, whatever kind of session it runs in: a copy puts a page's text on the clipboard, so a request alone never makes one.
+      const named_by_keys = !(session.spelled_keys || COPY_ACTIONS.includes(page?.action)) || spelled(session, id);
       // A rapid session stays open after a pick, with what the user typed forgotten until the extension draws every label again.
       const rapid = page?.rapid === true;
       const remote = element ? undefined : rapid ? page.remote : take_remote(page);
@@ -1590,6 +1596,7 @@
         focus_target(element);
         return { ok: true };
       }
+      if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(element, page.action) : { ok: false, error: "Type the hint key to pick this" };
       // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
       if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
       // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
@@ -1651,6 +1658,7 @@
       const picked = await reply;
       if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
+      if (TEXT_ACTIONS.includes(page.action)) return copy_string(picked.text);
       return run_link(win, picked.href, page.action, keep);
     }
 
@@ -1734,6 +1742,79 @@
       const principal = Services.scriptSecurityManager.createNullPrincipal({ userContextId: tabs_of(win)?.selectedTab?.userContextId ?? 0, privateBrowsingId: is_private ? 1 : 0 });
       save.call(win, address, null, null, null, true, true, null, null, null, is_private, principal);
       return { ok: true };
+    }
+
+    // ---- The copies of `ht`. The text goes from the page to the clipboard inside this process and never to the extension, so a failure names a fixed reason and no text.
+    const COPY_ERRORS = { nothing: "There is nothing to copy", password: "This target holds a password field", failed: "Could not copy" };
+
+    // At most `MAX_COPY_BYTES` of UTF-8, cut at a whole character.
+    function cut_to_copy_cap(text) {
+      const bytes = new TextEncoder().encode(text.slice(0, MAX_COPY_BYTES));
+      if (bytes.length <= MAX_COPY_BYTES) return text.slice(0, MAX_COPY_BYTES);
+      let end = MAX_COPY_BYTES;
+      while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+      return new TextDecoder().decode(bytes.subarray(0, end));
+    }
+
+    function copy_string(text) {
+      if (typeof text !== "string" || text.trim() === "") return { ok: false, error: COPY_ERRORS.nothing };
+      try {
+        Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(cut_to_copy_cap(text));
+        return { ok: true };
+      } catch (_) {
+        return { ok: false, error: COPY_ERRORS.failed };
+      }
+    }
+
+    // The shortest CSS selector that matches only this element in its own root. A port of src/content/lib/selector_of.ts: test/browser_module/selector_of_parity.test.ts runs both on one fixture.
+    // An id or class a build tool made up would change on the next deploy, and a name that needs CSS escaping is unusable.
+    // selector_of port: begin
+    const GENERATED_NAME = /\d{4,}|[0-9a-f]{8,}|^(css|sc|jsx)-/i;
+    const PLAIN_NAME = /^[A-Za-z_][\w-]*$/;
+    const usable_name = (name) => PLAIN_NAME.test(name) && !GENERATED_NAME.test(name);
+    function selector_step(node, siblings) {
+      const same_tag = Array.from(siblings).filter((sibling) => sibling.localName === node.localName);
+      if (same_tag.length <= 1) return node.localName;
+      const classes = Array.from(node.classList).filter(usable_name);
+      if (classes.length > 0) {
+        const shared = same_tag.filter((sibling) => {
+          const own = new Set(Array.from(sibling.classList));
+          return classes.every((name) => own.has(name));
+        });
+        if (shared.length === 1) return node.localName + classes.map((name) => `.${name}`).join("");
+      }
+      return `${node.localName}:nth-of-type(${same_tag.indexOf(node) + 1})`;
+    }
+    function selector_of(element) {
+      const root = element.getRootNode();
+      const count_matches = (selector) => root.querySelectorAll(selector).length;
+      const steps = [];
+      for (let node = element; node; node = node.parentElement) {
+        if (usable_name(node.id) && count_matches(`#${node.id}`) === 1) {
+          steps.push(`#${node.id}`);
+          break;
+        }
+        steps.push(selector_step(node, node.parentNode?.children ?? [node]));
+      }
+      for (let length = 1; length < steps.length; length++) {
+        const selector = steps.slice(0, length).reverse().join(" > ");
+        if (count_matches(selector) === 1) return selector;
+      }
+      return steps.reverse().join(" > ");
+    }
+    // selector_of port: end
+
+    // A password field's value is no text of the page, but its markup can carry one, so a copy of a box that holds one is refused.
+    const holds_password = (element) => element.matches?.("input[type=password]") === true || element.querySelector?.("input[type=password]") != null;
+
+    function copy_text_of(element, action) {
+      try {
+        if (action === "copy_selector") return copy_string(selector_of(element));
+        if (holds_password(element)) return { ok: false, error: COPY_ERRORS.password };
+        return copy_string(action === "copy_html" ? element.outerHTML : element.textContent);
+      } catch (_) {
+        return { ok: false, error: COPY_ERRORS.failed };
+      }
     }
 
     // A new tab loads the address as a link the user opened would, with no principal of the page or of chrome behind it.
@@ -1883,6 +1964,7 @@
     core.set_hello_flag("hint_links", true);
     core.set_hello_flag("hint_filters", true);
     core.set_hello_flag("hint_states", true);
+    core.set_hello_flag("hint_texts", true);
     core.set_hello_flag("rapid_toggle", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });
