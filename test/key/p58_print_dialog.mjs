@@ -1,5 +1,5 @@
 // DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
-// In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, gB and f still label the dialog, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line.
+// In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, gB and f still label the dialog, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line. gi, ]i and v move no focus into the tab page under the dialog.
 // With the preview focused, G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
 // The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
 import { CTRL } from "./harness.mjs";
@@ -14,7 +14,7 @@ const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, home, page_scroll } = steps;
+  const { chrome, home, page_scroll, in_selected_page } = steps;
   const layers = () => chrome(LAYER_COUNT);
 
   // Chrome code run on the print settings document, with `deep(selector)` through shadow roots. Null while no print dialog shows.
@@ -125,6 +125,33 @@ export async function run_cases(context) {
     expect(!line.open, `a command line opened under the dialog: ${JSON.stringify({ open: line.open, value: line.value })}`);
     expect(await in_print(`({ doc }) => doc.activeElement?.id === "printer-picker"`), "a line key moved the focus");
     expect(await dialog_open(), "a line key closed the dialog");
+  });
+
+  await run_case("in the print settings gi, ]i and v move no focus into the tab page under the dialog", async () => {
+    await open_print("pd_gi");
+    await in_selected_page(`(win) => { const input = win.document.createElement("input"); input.id = "pd_hidden_field"; win.document.body.prepend(input); return true; }`);
+    // The window's system group hears each key after the dialog's own listener ran, so `defaultPrevented` there says whether the dialog took it. A lost key never shows in the log.
+    await chrome(`(async () => {
+      Services.desertfox_key_test_unseen?.();
+      const w = ${W};
+      const log = [];
+      const after_dialog = (event) => log.push(event.key + (event.defaultPrevented ? ":taken" : ":left"));
+      w.addEventListener("keydown", after_dialog, { mozSystemGroup: true });
+      Services.desertfox_key_test_seen = () => log.slice();
+      Services.desertfox_key_test_unseen = () => w.removeEventListener("keydown", after_dialog, { mozSystemGroup: true });
+    })()`);
+    on_teardown(() => chrome(`(async () => Services.desertfox_key_test_unseen?.())()`));
+    const key_log = () => chrome(`(async () => Services.desertfox_key_test_seen())()`);
+    for (const keys of [["g", "i"], ["]", "i"], ["v"]]) {
+      const before = (await key_log()).length;
+      await press_keys(...keys);
+      await sleep(600);
+      const heard = (await key_log()).slice(before);
+      expect(JSON.stringify(heard) === JSON.stringify(keys.map((key) => `${key}:taken`)), `${keys.join("")}: the dialog did not take every key: ${JSON.stringify(heard)}`);
+      expect(await in_selected_page(`(win) => win.document.activeElement?.id !== "pd_hidden_field"`), `${keys.join("")} focused the field of the tab page under the dialog`);
+      expect(await in_print(`({ doc }) => doc.activeElement?.id === "printer-picker"`), `${keys.join("")} moved the dialog's focus`);
+      expect(await dialog_open(), `${keys.join("")} closed the dialog`);
+    }
   });
 
   await run_case("with the preview focused G, gg and Ctrl+F scroll it, Firefox's page count follows, and the tab under the dialog stays put", async () => {

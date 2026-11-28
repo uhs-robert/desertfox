@@ -662,7 +662,7 @@
     function run_leaf(result, path, walk, context, token, on_reply) {
       const leaf = result.leaf.scope;
       if (leaf === "forward") {
-        if (result.register_keys_ === void 0 && walk.caller?.forward?.(path.join(" "), result.count ?? 0) === true) return true;
+        if (walk.caller?.forward?.(path.join(" "), result.count ?? 0, result.register_keys_ !== void 0) === true) return true;
         if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
         if (result.register_keys_ !== void 0 && !walk.sends_register) return true;
         return forward(result, path, walk, context.window, on_reply);
