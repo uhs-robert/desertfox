@@ -757,6 +757,12 @@ test("a content command that finds no page runs through the module's stand-in wh
   const served = make_fake(commands, { ...gone, run_without_page: async (id, _args, tab_id) => (asked.push([id, tab_id]), { ok: true }) });
   assert.equal((await create_router(served.deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 })).ok, true);
   assert.deepEqual(asked, [["scroll.lines", 1]]);
+  // The stand-in also hears the frame, so a stand-in that serves only the command line panel can tell its line from a page's.
+  const frames: (number | undefined)[] = [];
+  const framed = make_fake(commands, { ...gone, run_without_page: async (_id, _args, _tab_id, frame_id) => (frames.push(frame_id), { ok: true }) });
+  await create_router(framed.deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1, frame_id: -1 });
+  await create_router(framed.deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 });
+  assert.deepEqual(frames, [-1, 0]);
   const refused = make_fake(commands, { ...gone, run_without_page: async () => ({ ok: false, message: "The headings of this page cannot be read" }) });
   const refusal = await create_router(refused.deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 });
   assert.deepEqual(refusal.ok === false && refusal.refusal.message, "The headings of this page cannot be read");

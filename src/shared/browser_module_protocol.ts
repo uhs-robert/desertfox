@@ -905,6 +905,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "chrome_hints.clear": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // Starts a session on the page where the user typed the hint key, for a `page_hints.want`. The module takes its own `start` token once, while fresh, and only with that page still shown in that window. `action` comes from the fixed list. `filter` and `rapid` go only to a module with `hb`. Draw, pick and clear go on the chrome_hints rows.
   "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
+  // Asks for the start token of a typed `hint` line (only to a module with `cmdline_hints`). The module mints it, once and while fresh, only when the tab is the selected one of the window in front and its page is one the hints label. The reply value is the token as a number in text, which `page_hints.collect` takes as its `start`.
+  "page_hints.start_line": { args: { tab_id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The DevTools key table, pushed after each matched hello, since the module keeps it in memory only. A module without DevTools code refuses the kind, and one that never got it claims no key in DevTools.
   // A day to be read, not the default 2 s: the push sets a table rather than pressing a key, so a late one does no harm, and a dropped one leaves DevTools keys off until the next hello.
   "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86_400_000 },

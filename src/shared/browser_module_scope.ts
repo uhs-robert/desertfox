@@ -46,9 +46,11 @@ const runs_without_page = (step: LeafStep, allowed: ReadonlySet<string>): boolea
 export const forwards_leaf = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => !has_guard(leaf) && leaf.steps.length > 0 && leaf.steps.every((step) => step.leave !== true && runs_without_page(step, allowed));
 
 // A key that opens the command line: the bare `:`, or one with text typed in whose first word is a command of the locked-page set (`tM` types `tab.move --offset=`). The background opens the line over the locked page as a panel, else the address bar (`background/cmdline_panel.ts`).
-// Text for any other command is left out, because that command needs a page. That keeps `;;` and `A` on the page.
+// Text for any other command is left out, because that command needs a page. That keeps `A` on the page.
 // `heading` is the one word that runs in the page yet opens the line here: the module lists the headings (`page_headings.read`) and the background runs the pick through it (`page_heading.go`).
 export const MODULE_LINE_WORDS: readonly string[] = ["heading"];
+// The word of `;;`. It opens the line only for a module that says `cmdline_hints`, so the background adds it to the allowed words for such a module alone.
+export const HINT_LINE_WORD = "hint";
 export const opens_line_leaf = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => line_text_of(leaf, allowed) !== undefined;
 
 // The text a line key types, or undefined when the leaf opens no line on a locked page.
@@ -273,7 +275,12 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   }
   const step = leaf && !has_guard(leaf) && leaf.steps.length === 1 ? leaf.steps[0] : undefined;
   if (!step || step.invocation.id !== "hint.run" || step.capture !== undefined || step.invocation.prompt !== undefined) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const { action = "here", filter, frames: _frames, rapid, ...rest } = step.invocation.args ?? {};
+  return page_hint_choice_of(step.invocation.args, extended, filters, states, texts);
+}
+
+// The same mapping for the args of a typed `hint` line, after the registry checked them (every default filled in). A key binding and a typed line with the same args get the same choice, and any arg the page route does not map refuses.
+export function page_hint_choice_of(args: Record<string, unknown> | undefined, extended = false, filters = false, states = false, texts = false): PageHintChoice {
+  const { action = "here", filter, frames: _frames, rapid, ...rest } = args ?? {};
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
   const choice = (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));

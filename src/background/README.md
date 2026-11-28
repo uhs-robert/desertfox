@@ -109,6 +109,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `browser_module.ts`: the state writer and hello reader for the optional browser module, kept in `storage.session`. It builds the which-key table of locked pages with `list_keys.ts`.
 - `browser_module_rpc.ts`: the background end of DesertFox's page code on a locked page: page calls through the message table, pushes in place of `tabs.sendMessage`, the snapshots.
 - `browser_module_page_keys.ts`: the page keys on a locked page: the heading list and pick that `sh` runs through the module (`heading.go` with no page), and the `register.read` reply for `<C-r>`.
+- `browser_module_line_hints.ts`: the typed `hint` line on a locked page (`;;`): asks the module for a start token and starts the page session.
 - `browser_module_positions.ts`: the `page_position` reply: the module's mark and jump keys on a page with no page code, run on the mark and jump stores from the tab's own address, rate capped.
 - `browser_module_run.ts`: the module's `run` requests on locked pages, checked against the stored keymap, and the panel or address bar standing in for the command line.
 - `native_client.ts`: the client for the native host.

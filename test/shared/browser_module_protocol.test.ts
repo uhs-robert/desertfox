@@ -182,7 +182,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "page_hints.want", "visual.report", "tab_range.start", "tab_range.key", "register.read", "page_position"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -895,4 +895,12 @@ test("the Space toggle needs both hb and rt in the hello", () => {
   for (const f of ["hk hb", "hk rt", "hb", "rt", "hk"]) assert.equal(module_toggles_rapid({ f }), false, f);
   assert.equal(module_toggles_rapid({}), false);
   assert.equal(module_toggles_rapid(undefined), false);
+});
+
+test("page_hints.start_line names a tab and nothing else, and only the extension may send it", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "l1", kind: "page_hints.start_line", args, sent_at: 1 }, EXTENSION_TO_MODULE_KINDS);
+  assert.ok(ask({ tab_id: 3 }).ok);
+  for (const bad of [{}, { tab_id: "3" }, { tab_id: 1.5 }, { tab: 3 }]) assert.equal(ask(bad).ok, false, JSON.stringify(bad));
+  assert.equal(validate_message({ v: V, id: "l2", kind: "page_hints.start_line", args: { tab_id: 3 }, sent_at: 1 }, MODULE_TO_EXTENSION_KINDS).ok, false, "the module cannot send it to the extension");
+  assert.equal(EXTENSION_TO_MODULE_KINDS["page_hints.start_line"]!.reply, true);
 });

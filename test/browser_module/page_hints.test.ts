@@ -1673,3 +1673,76 @@ test("a picture copy refuses an image that stopped being loaded, one over 16 mil
   assert.deepEqual(world.written, []);
   assert.equal(JSON.stringify(run.from_module()).includes("x.png"), false);
 });
+
+// ---- The start of a typed `hint` line (`page_hints.start_line`).
+
+// A line start for a tab, the reply, and the token as a number.
+function line_start(run: ReturnType<typeof start_on>, tab_id: number | undefined = undefined) {
+  const tabs = run.chrome.tabs as unknown as { selectedTab: object; selectedBrowser: unknown; getTabForBrowser?: (browser: unknown) => unknown };
+  const tab = tabs.selectedTab;
+  Object.assign(tab, { linkedBrowser: run.chrome.browser });
+  tabs.getTabForBrowser = (browser) => (browser === run.chrome.browser ? tab : null);
+  const selected_id = run.firefox.tab_id_of(tab);
+  return async () => {
+    const id = run.send("page_hints.start_line", { tab_id: tab_id ?? selected_id });
+    await settle();
+    const reply = run.reply(id) as { ok?: boolean; error?: string; value?: string } | undefined;
+    return { reply, token: reply?.ok === true ? Number(reply.value) : undefined, selected_id };
+  };
+}
+
+test("a line start mints a token for the selected tab with no key and no push, and the one collect for it labels the page", async () => {
+  const { build } = preferences();
+  const run = start_on("about:preferences", build);
+  const { reply, token } = await line_start(run)();
+  assert.equal(reply?.ok, true);
+  assert.ok(Number.isSafeInteger(token) && token! > 0 && token! <= 0x7ffffffe, String(reply?.value));
+  assert.deepEqual(run.wants(), [], "the module asked the extension nothing");
+  assert.equal(run.held(), "chrome_hints", "the window's keys are held until the session");
+  assert.equal((await run.collect(5, "follow", token))?.ok, true);
+  assert.ok(run.rows(5).length > 0);
+  assert.equal((await run.collect(6, "follow", token))?.error, "The hint key is stale", "the token works once");
+});
+
+test("a line start refuses a tab that is gone or not selected, a window not in front, a page the hints do not label and a window the module may not act in", async () => {
+  const gone = start_on("about:preferences", preferences().build);
+  const gone_start = line_start(gone, 987_654);
+  const wrong = await gone_start();
+  assert.equal(wrong.reply?.error, "The tab that asked is gone");
+  assert.equal(gone.held(), undefined);
+
+  const behind = start_on("about:preferences", preferences().build);
+  const behind_start = line_start(behind);
+  (behind.firefox.Services.focus as { activeWindow: unknown }).activeWindow = {};
+  assert.equal((await behind_start()).reply?.error, "The tab that asked is no longer selected");
+  assert.equal(behind.held(), undefined);
+
+  const another = start_on("about:preferences", preferences().build);
+  const another_start = line_start(another);
+  (another.chrome.tabs as { selectedTab: unknown }).selectedTab = { userContextId: 0 };
+  assert.equal((await another_start()).reply?.error, "The tab that asked is no longer selected");
+  assert.equal(another.held(), undefined);
+
+  for (const url of ["about:logins", "about:memory"]) {
+    const unlabeled = start_on(url, preferences().build);
+    assert.equal((await line_start(unlabeled)()).reply?.error, "Hints do not run on this page", url);
+    assert.equal(unlabeled.held(), undefined, url);
+  }
+
+  const off = start_on("about:preferences", preferences().build, {}, { enabled: false });
+  assert.equal((await line_start(off)()).reply?.ok, false);
+  assert.equal(off.held(), undefined);
+});
+
+test("a line start token is spent by time too: after its few seconds the collect finds it stale", async () => {
+  const run = start_on("about:preferences", preferences().build);
+  const { token } = await line_start(run)();
+  run.chrome.fire_timers();
+  assert.equal(run.held(), undefined);
+  assert.equal((await run.collect(5, "follow", token))?.error, "The hint key is stale");
+});
+
+test("the hello says cmdline_hints once the chrome hints file loaded", () => {
+  const run = start_on("about:preferences", preferences().build);
+  assert.equal(protocol.has_hello_feature(protocol.validate_module_hello(run.firefox.hello()).ok ? (protocol.validate_module_hello(run.firefox.hello()) as { ok: true; value: protocol.ModuleHello }).value : undefined, "cmdline_hints"), true);
+});

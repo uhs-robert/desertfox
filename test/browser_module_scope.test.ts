@@ -8,7 +8,7 @@ import { page_keymap_of } from "../src/shared/site/page_keymap_resolve.ts";
 import { site_columns_for } from "../src/shared/site/site_columns.ts";
 import { check_module_args, MAX_ADDRESS_TREES, MAX_COUNT, MAX_SEQUENCE_KEYS, MAX_TREE_BYTES, validate_module_state, validate_scope_tree } from "../src/shared/browser_module_protocol.ts";
 import type { ScopeNode, ScopeTree } from "../src/shared/browser_module_protocol.ts";
-import { address_entry_of, address_trees_of_keymap, counted_steps, keymap_for_page, locked_page_command_ids, matcher_keymap_of, native_allowed_by, page_hint_action_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
+import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, keymap_for_page, locked_page_command_ids, matcher_keymap_of, native_allowed_by, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
 import type { MatcherLeaf } from "../src/shared/browser_module_scope.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import type { KeymapConfig } from "../src/shared/keymap.ts";
@@ -622,4 +622,51 @@ test("the run check follows the trees published to the module: eight mode-key ru
   assert.equal(address_entry_of(address_trees_of_keymap(keymap, allowed, real_check), "about:zz"), undefined, "an ungated list would cut about:zz at the cap");
   assert.ok(address_entry_of(published_gated, "about:zz"), "the module has a tree for about:zz");
   assert.equal(resolve_run(keymap_for_page(keymap, { url: "about:zz", incognito: false }, published_gated), "Q", 0, allowed).ok, true);
+});
+
+test("the typed line maps to the same page action as the key of the same args, for every hint key of the default keymap and every module feature set", () => {
+  const keymap = compiled();
+  const hint_keys = DEFAULT_TREE.hint_keys ?? [];
+  assert.ok(hint_keys.length > 30, "the default keymap has the hint rows");
+  const matcher = create_matcher(keymap);
+  const args_of = (typed: string): Record<string, unknown> | undefined => {
+    let found: TreeLeaf | undefined;
+    for (const token of typed.split(" ")) {
+      const result = matcher.feed("normal", token);
+      if (result.kind_ === "match") found = result.leaf;
+    }
+    return found?.steps[0]?.invocation.args;
+  };
+  for (const typed of hint_keys) {
+    const raw = args_of(typed);
+    const checked = real_check("hint.run", raw);
+    assert.ok(checked, typed);
+    for (const flags of [[false, false, false, false], [true, false, false, false], [true, true, false, false], [true, true, true, false], [true, true, true, true]] as const) {
+      assert.deepEqual(page_hint_choice_of(checked, ...flags), page_hint_action_of(keymap, typed, ...flags), `${typed} ${flags.join(" ")}`);
+    }
+  }
+});
+
+test("a typed hint line with an arg the keys never map is refused, and a plain one maps", () => {
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  const choice = (args: Record<string, unknown>) => page_hint_choice_of(real_check("hint.run", args), true, true, true, true);
+  assert.deepEqual(choice({}), { ok: true, action: "follow" });
+  assert.deepEqual(choice({ filter: "links" }), { ok: true, action: "follow", filter: "links" });
+  assert.deepEqual(choice({ action: "background", filter: "links", rapid: true }), { ok: true, action: "background", rapid: true });
+  for (const args of [{ action: "grab" }, { action: "prompt" }, { action: "delete" }, { action: "caret" }, { filter: "custom", selector: "a" }, { filter: "lists" }, { text: "x" }, { register: "a" }, { rapid: true }, { filter: "media" }, { filter: "frames" }]) assert.deepEqual(choice(args), refused, JSON.stringify(args));
+  assert.deepEqual(page_hint_choice_of(undefined), { ok: true, action: "follow" });
+});
+
+test("`;;` opens the line only when the word hint is allowed, and the word is no command of the locked-page set", () => {
+  assert.equal(allowed.has(HINT_LINE_WORD), false);
+  const grown = new Set([...allowed, HINT_LINE_WORD]);
+  const tree = scope_tree_of(compiled(), grown, real_check);
+  assert.equal(node_at(tree, [";", ";"]), "forward");
+  assert.ok(tree.line_keys?.includes("; ;"));
+  assert.equal(node_at(DEFAULT_TREE, [";", ";"]), undefined);
+  const keymap = compiled();
+  assert.deepEqual(resolve_run(keymap, "; ;", 0, grown).ok, true);
+  assert.equal(resolve_run(keymap, "; ;", 0, allowed).ok, false);
+  // The hint keys themselves stay page keys: only the line word joined.
+  assert.equal(node_at(tree, [";", "l"]), undefined);
 });

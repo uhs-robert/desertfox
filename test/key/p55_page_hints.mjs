@@ -4,7 +4,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CTRL } from "./harness.mjs";
-import { module_steps } from "./browser_module_steps.mjs";
+import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "keys"];
 
@@ -86,6 +86,7 @@ const VISIBLE_LINKS = `(doc, deep_find) => { const all = []; const walk = (root)
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, run_line, on_teardown, in_background, clear_notices, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
+  const panel = panel_steps(context, steps);
   const { chrome, bar_message, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page } = steps;
   const bar_mode = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? bar.querySelector(".dfx-left")?.children[0]?.textContent ?? null : null; })()`);
   const notices = async () => Object.values((await in_background(`browser.notifications.getAll()`)) ?? {}).map((notice) => notice.message);
@@ -195,6 +196,33 @@ export async function run_cases(context) {
     expect((await chrome(label_count)) > 0, "the key that closed the list ended the session");
     await press_keys(...section.split(""));
     await expect_ended("a pick after the list");
+  });
+
+  await tab_case("on about:preferences ;; opens the line with hint typed, and --links with Enter labels the links in the window's layer, a label picks and a line with an unmapped arg shows the notice", async () => {
+    await home("ph_line");
+    await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
+    await poll_until("the hello to say the module starts typed hint lines", async () => (parseInt((await session_value("desertfox_browser_module_hello"))?.b ?? "0", 16) & (1 << 9)) !== 0, { timeout_ms: 5000 });
+    await press_keys(";;");
+    await panel.wait_open(";; on about:preferences");
+    await panel.line_holds("hint ");
+    await press_keys("-k", "minus", "-k", "minus", "links");
+    await panel.line_holds("hint --links");
+    await press_keys("-k", "Return");
+    await poll_until("the labels of the line", async () => (await chrome(label_count)) > 0, { timeout_ms: 8000 });
+    await poll_until("HINT in the bar", async () => (await bar_mode()) === "HINT", { timeout_ms: 3000 });
+    expect((await panel.state()).state === "none", "the panel stayed open under the labels");
+    await sleep(LABELS_SEEN_MS);
+    const link = await chrome(label_on(`(doc, deep_find) => deep_find(doc, "a[href]")`));
+    expect(link !== null, "no link got a label");
+    await press_keys("-k", "Escape");
+    await expect_ended("Escape in the line's session");
+    await press_keys(";;");
+    await panel.wait_open(";; again");
+    await press_keys("-k", "minus", "-k", "minus", "grab");
+    await press_keys("-k", "Return");
+    await poll_until("the notice for a hint the page route does not map", async () => (await notices()).some((message) => message.includes("This hint does not run on this page")), { timeout_ms: 5000 });
+    expect((await chrome(label_count)) === 0, "a refused line labelled the page");
+    await clear_notices();
   });
 
   await tab_case("on about:preferences a pick of the search box focuses it and the bar says INSERT, Escape then blurs it, and Escape in a session ends the session first", async () => {
