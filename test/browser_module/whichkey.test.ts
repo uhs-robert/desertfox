@@ -440,7 +440,7 @@ test("show_root_list with \"hint\" draws the hint mode key list, and the same ca
   assert.deepEqual(firefox.errors, []);
 });
 
-test("a hint list with no hint panel in the table, or an unknown panel name, draws nothing", () => {
+test("a hint list with no hint panel in the table draws nothing, and an unknown panel name falls back to the root list", () => {
   const { core, window, shown, firefox } = started({ written: state({ which_key: { ...TABLE, hint: undefined } }) });
   const win = vm.runInContext("globalThis", window.win.context!);
   (core.show_root_list as (win: unknown, which?: string) => void)(win, "hint");
@@ -450,10 +450,11 @@ test("a hint list with no hint panel in the table, or an unknown panel name, dra
   (other.core.show_root_list as (win: unknown, which?: string) => void)(other_win, "panels");
   assert.deepEqual(other.shown()?.rows, TABLE.root!.rows.map((row) => `${row.keys}➜${row.command}`), "an unknown name fell back to the root list");
   assert.deepEqual(firefox.errors, []);
+  assert.deepEqual(other.firefox.errors, []);
 });
 
 test("a hostile hint panel leaves the table out", () => {
-  const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, hint: { title: ["keys"], rows: [{ keys: "a", command: "x‮y" }] } } }) });
+  const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, hint: { title: ["keys"], rows: [{ keys: "a", command: "x\u202ey" }] } } }) });
   const win = vm.runInContext("globalThis", window.win.context!);
   (core.show_root_list as (win: unknown, which?: string) => void)(win, "hint");
   assert.equal(shown(), undefined);
