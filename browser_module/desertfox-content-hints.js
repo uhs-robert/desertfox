@@ -264,11 +264,12 @@
     }
 
     // The targets of the tab's page for `action`, and the session they belong to, or an error the user reads.
-    async function collect(win, browser, action) {
+    // `options`: the filter (`links` or `images`) and whether the session stays after a pick, from the extension's `page_hints.collect`.
+    async function collect(win, browser, action, options = {}) {
       const kind = labels(browser);
       if (kind === undefined) return { error: COLLECT_ERRORS.not_here };
       const inner = browser.innerWindowID;
-      const { req, reply } = ask(browser, inner, "collect", { kind, action }, "targets");
+      const { req, reply } = ask(browser, inner, "collect", { kind, action, ...(options.filter !== undefined && { filter: options.filter }), ...(options.rapid === true && { rapid: true }) }, "targets");
       const data = await reply;
       const drop = (error) => {
         send_to(browser, "clear", { inner, session: req });
@@ -449,17 +450,21 @@
     }
 
     // The targets the user sees in the viewport, each with its box clipped to the viewport for chrome and kept whole for the pick's check.
-    function collect_targets(win, doc, action, page) {
+    // An image's own web address, for the images filter.
+    const image_href = (element) => (element.localName === "img" && typeof element.currentSrc === "string" && /^https?:\/\/\S+$/i.test(element.currentSrc) ? element.currentSrc : undefined);
+
+    function collect_targets(win, doc, action, page, filter) {
+      const images = filter === "images";
       const view_width = win.innerWidth;
       const view_height = win.innerHeight;
       const found = [];
       const seen = new Set();
-      for (const element of deep_all(doc, CANDIDATES)) {
+      for (const element of deep_all(doc, images ? "img" : CANDIDATES)) {
         if (found.length >= MAX_TARGETS) break;
-        if (seen.has(element) || !usable(element)) continue;
+        if (seen.has(element) || !(images ? image_href(element) !== undefined && element.checkVisibility() : usable(element))) continue;
         seen.add(element);
-        const flags = flags_of(element, page);
-        if (action !== "follow" && (flags & LINK_BIT) === 0) continue;
+        const flags = images ? LINK_BIT : flags_of(element, page);
+        if ((images || action !== "follow" || filter === "links") && (flags & LINK_BIT) === 0) continue;
         const box = box_of(element);
         const center_x = box.left + box.width / 2;
         const center_y = box.top + box.height / 2;
@@ -501,7 +506,7 @@
       sendAsyncMessage(MESSAGE_PREFIX + "gone", { session: owner.req, inner: owner.inner });
     }
 
-    function begin_session(req, inner, action, page, found) {
+    function begin_session(req, inner, action, page, found, options) {
       end_session();
       const targets = new Map();
       const rows = [];
@@ -516,7 +521,7 @@
         text_chars += text?.length ?? 0;
         texts.push(text_chars <= MAX_TEXTS_CHARS ? text : null);
       }
-      session = { req, inner, action, page, targets, url: content.location.href, timer: setTimeout(() => on_gone_event({ type: "idle" }), IDLE_MS) };
+      session = { req, inner, action, page, targets, filter: options.filter, rapid: options.rapid, url: content.location.href, timer: setTimeout(() => on_gone_event({ type: "idle" }), IDLE_MS) };
       for (const type of GONE_EVENTS) addEventListener(type, on_gone_event, true);
       return { rows, texts };
     }
@@ -524,7 +529,10 @@
     addMessageListener(MESSAGE_PREFIX + "collect", ({ data }) => {
       const { req, inner, kind, action } = data ?? {};
       if (!Number.isSafeInteger(req)) return;
+      const options = { filter: data.filter === "links" || data.filter === "images" ? data.filter : undefined, rapid: data.rapid === true && (action === "tab" || action === "background" || action === "yank") };
       const reply = (fields) => sendAsyncMessage(MESSAGE_PREFIX + "targets", { req, inner, ...fields });
+      // An image's click lands on the control around it, so images never go with `follow`.
+      if (action === "follow" && options.filter === "images") return reply({ error: "not_here" });
       try {
         end_session();
         const win = content;
@@ -535,9 +543,9 @@
         if (doc.visibilityState !== "visible") return reply({ error: "changed" });
         // A login form of a host that policy added, or of a listed one: hints never run where a password is typed.
         if (deep_all(doc, "input").some((element) => element.type === "password")) return reply({ error: "login_form" });
-        const found = collect_targets(win, doc, typeof action === "string" ? action : "follow", page);
+        const found = collect_targets(win, doc, typeof action === "string" ? action : "follow", page, options.filter);
         if (found.length === 0) return reply({ error: "nothing" });
-        reply({ dpr: win.devicePixelRatio, ...begin_session(req, inner, action, page, found) });
+        reply({ dpr: win.devicePixelRatio, ...begin_session(req, inner, action, page, found, options) });
       } catch (_) {
         end_session();
         reply({ error: "changed" });
@@ -553,7 +561,11 @@
       try {
         // A page that changed its route in place keeps its document, and a control alike can sit where the picked one was.
         if (!owner || owner.req !== tag || owner.inner !== inner || inner_of(content) !== inner || content.location.href !== owner.url || !module_on()) return reply({ ok: false, error: "gone" });
-        end_session();
+        // A rapid session stays for the next pick, and its idle time starts over.
+        if (owner.rapid) {
+          clearTimeout(owner.timer);
+          owner.timer = setTimeout(() => on_gone_event({ type: "idle" }), IDLE_MS);
+        } else end_session();
         const target = owner.targets.get(id);
         if (!target) return reply({ ok: false, error: "gone" });
         const { element } = target;
@@ -562,7 +574,7 @@
         if (Math.abs(now.left - target.box.left) > MOVED_PX || Math.abs(now.top - target.box.top) > MOVED_PX) return reply({ ok: false, error: "moved" });
         if (identity_of(element, owner.page) !== target.identity) return reply({ ok: false, error: "changed" });
         if (owner.action !== "follow") {
-          const href = (target.flags & LINK_BIT) !== 0 ? web_href(element) : undefined;
+          const href = (target.flags & LINK_BIT) !== 0 ? (owner.filter === "images" ? image_href(element) : web_href(element)) : undefined;
           return reply(href ? { ok: true, href } : { ok: false, error: "no_link" });
         }
         if ((target.flags & GRANTS_BIT) !== 0 && confirmed !== true) return reply({ ok: false, error: "needs_enter" });
