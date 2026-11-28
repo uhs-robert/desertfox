@@ -1,10 +1,13 @@
 // Caret and visual mode on a parent-process about: page through the browser module: v shows CARET and turns caret browsing on, V shows VISUAL and selects, Escape gives the user's pref back, and a tab switch does too.
+// y in visual mode copies the selection's plain text and goes on in caret mode, and about:config takes the modes like any parent-process about: page.
 // The moves inside a mode (h j k l w b 0 $ gg G, counts, o) move Firefox's caret or the end of the selection, and never scroll the page as normal-mode keys would. A field that takes the focus ends the mode and gets its keys.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["ui", "keys"];
 
 const CARET_PREF = "accessibility.browsewithcaret";
+const SENTINEL = "desertfox-visual-sentinel";
+const CLIPBOARD = `const read_clipboard = () => { const transfer = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable); transfer.init(null); transfer.addDataFlavor("text/plain"); Services.clipboard.getData(transfer, Services.clipboard.kGlobalClipboard, null); const data = {}; try { transfer.getTransferData("text/plain", data); } catch (_) { return ""; } return data.value.QueryInterface(Ci.nsISupportsString).data; };`;
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
@@ -27,7 +30,7 @@ export async function run_cases(context) {
     in_selected_page(`(win) => {
       const s = win.getSelection();
       const data = s.focusNode?.nodeType === 3 ? s.focusNode.data : "";
-      return { text: s.toString(), collapsed: s.isCollapsed, focus: s.focusOffset, anchor: s.anchorOffset, before: data.slice(Math.max(0, s.focusOffset - 1), s.focusOffset), after: data.slice(s.focusOffset, s.focusOffset + 8), same_node: s.focusNode === s.anchorNode };
+      return { text: s.toString(), collapsed: s.isCollapsed, focus: s.focusOffset, anchor: s.anchorOffset, before: data.slice(Math.max(0, s.focusOffset - 1), s.focusOffset), after: data.slice(s.focusOffset, s.focusOffset + 8), same_node: s.focusNode === s.anchorNode, line_top: (() => { const r = win.document.createRange(); r.setStart(s.focusNode, s.focusOffset); return Math.round((r.getClientRects()[0] ?? r.getBoundingClientRect()).top); })() };
     }`);
   // The focus end's place in the view, so a move that leaves the view shows it scrolled back in.
   const focus_in_view = () =>
@@ -46,6 +49,19 @@ export async function run_cases(context) {
       throw new Error(`${error.message}, the selection is ${JSON.stringify(last)}`);
     }
     return last;
+  };
+
+  // about:config lists no preference until a search: this fills the box with one that has many rows, so the page has text in view, and takes the focus out of the box.
+  const show_config_rows = async () => {
+    await in_selected_page(`(win) => {
+      const box = win.document.getElementById("about-config-search");
+      box.focus();
+      box.value = "browser.startup";
+      box.dispatchEvent(new win.Event("input", { bubbles: true }));
+      return true;
+    }`);
+    await poll_until("the rows show", () => in_selected_page(`(win) => win.document.body.innerText.includes("browser.startup.page")`), { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
   };
 
   await setup("turn the module on and the bar", async () => {
@@ -166,6 +182,58 @@ export async function run_cases(context) {
     await poll_until("the page heard Tab", async () => (await heard()).includes("Tab"), { timeout_ms: 3000 });
     expect(!(await heard()).includes("x"), "the page never heard x");
     await poll_until("Tab moved the focus", async () => (await focused()) !== before, { timeout_ms: 3000 });
+    expect((await bar_mode()) === "CARET", "the mode stays on");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("about:config takes caret mode: j moves the caret, and typing in the search box ends the mode", async () => {
+    await open_tab("about:config");
+    await focus_page();
+    await show_config_rows();
+    // The caret is where a click on the first preference name would put it, since the search box leaves it in the toolbar.
+    await in_selected_page(`(win) => {
+      const walker = win.document.createTreeWalker(win.document.body, 4);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.data.startsWith("browser.")) continue;
+        win.getSelection().collapse(node, 0);
+        return true;
+      }
+      return false;
+    }`);
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    const start = await selection();
+    await press_keys("j");
+    await selection_settles("j moves the caret to another line", (now) => now.collapsed && now.line_top > start.line_top);
+    await in_selected_page(`(win) => { win.document.getElementById("about-config-search").focus(); return true; }`);
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await press_keys("x");
+    await poll_until("x typed into the search box", () => in_selected_page(`(win) => win.document.getElementById("about-config-search").value.endsWith("x")`), { timeout_ms: 3000 });
+    await poll_until("CARET gone from the bar", async () => (await bar_mode()) !== "CARET", { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("y in visual mode on about:config copies the selection to the clipboard and goes on in caret mode, and y in caret mode copies nothing", async () => {
+    await open_tab("about:config");
+    await focus_page();
+    await show_config_rows();
+    const clipboard = () => chrome(`(async () => { ${CLIPBOARD} return read_clipboard(); })()`);
+    await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(SENTINEL)}); })()`);
+    await press_keys("V");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await press_keys("$");
+    const picked = await selection_settles("$ grows the selection to the line end", (now) => now.text.length > 1);
+    await press_keys("y");
+    await poll_until("the selection on the clipboard", async () => (await clipboard()) === picked.text, { timeout_ms: 3000 });
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 5000 });
+    expect((await selection()).collapsed, "the selection collapsed to a caret");
+    await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(SENTINEL)}); })()`);
+    await press_keys("y");
+    await press_keys("l");
+    await selection_settles("l after y moves the caret", (now) => now.collapsed);
+    expect((await clipboard()) === SENTINEL, "y in caret mode copied nothing");
     expect((await bar_mode()) === "CARET", "the mode stays on");
     await press_keys("-k", "Escape");
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });

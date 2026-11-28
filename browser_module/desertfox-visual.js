@@ -1,6 +1,6 @@
 // DesertFox browser module, the visual feature: caret and visual mode on a parent-process about: page (about:preferences, about:support, about:addons). See docs/design/browser_module.md, "Caret and visual mode on about: pages".
 // It uses Firefox's own caret browsing and selection, and the status bar shows CARET, VISUAL or V-LINE. It runs the native commands `mode.caret` and `mode.visual {line?}` that a key leaf of the tree names, and that a later hint pick can call with a `target` element in the run context.
-// Inside a mode a fixed table of Vim keys moves Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. Firefox's own arrow keys work too. Escape ends the mode, and so does a text field taking the focus.
+// Inside a mode a fixed table of Vim keys moves Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. Firefox's own arrow keys work too. `y` in a visual mode copies the selection and goes on in caret mode. Escape ends the mode, and so does a text field taking the focus.
 // The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape, a tab switch, a page that goes away, a closing window, the window losing the focus, the user changing the setting, the module turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
 // In a window it asks the core to load it into the core sandbox, where it defines the commands once per process.
 
@@ -123,8 +123,9 @@
         selection.selectAllChildren(target);
         return !selection.isCollapsed;
       }
-      if (selection.rangeCount > 0) return extend_here(selection, line);
-      // Nothing is selected: try a few points of the view until one has text to extend over.
+      // A caret that sits on no text (about:config leaves it in its toolbar after a search) extends over nothing, so the points below take over.
+      if (selection.rangeCount > 0 && extend_here(selection, line)) return true;
+      // No text to extend over: try a few points of the view until one has some.
       const view = doc.defaultView;
       for (const [x, y] of START_POINTS) {
         const place = doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
@@ -245,6 +246,22 @@
       else if (bottom > view.innerHeight) view.scrollBy(0, bottom - view.innerHeight);
     }
 
+    // A larger copy is refused, so a held key cannot fill the clipboard with megabytes.
+    const MAX_COPY_CHARS = 1_000_000;
+
+    // Copies the selection's plain text, then leaves visual mode for caret mode with the caret where the focus end was, as the web page's yank does. An empty or oversize selection copies nothing and keeps the mode, so the user can retry.
+    // Only the claim calls this, and it takes no argument: a page cannot make it run, and it reads no text but the selection's.
+    function yank(record) {
+      const selection = record.doc.defaultView.getSelection();
+      const text = selection.toString();
+      if (text.length === 0) return;
+      if (text.length > MAX_COPY_CHARS) return core.log_once(`visual mode copied nothing: the selection is over ${MAX_COPY_CHARS} characters`);
+      Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(text);
+      selection.collapse(selection.focusNode, selection.focusOffset);
+      record.mode = "caret";
+      report(record, "caret");
+    }
+
     function swap_ends(record) {
       const selection = record.doc.defaultView.getSelection();
       if (selection.rangeCount === 0) return;
@@ -281,6 +298,7 @@
       const count = Math.max(1, typed.count);
       typed.count = 0;
       if (token === "o" && record.mode !== "caret") return take(() => swap_ends(record));
+      if (token === "y" && record.mode !== "caret") return take(() => yank(record));
       if (!is_move_key(token)) return cancels_in_reading_mode(token);
       return take(() => move(record, token, count));
 

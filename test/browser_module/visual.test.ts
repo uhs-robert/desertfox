@@ -53,6 +53,10 @@ function page({ throws = false, stuck = [] as string[] } = {}) {
       this.calls.push(`ends ${anchor_offset} ${focus_offset}`);
     },
 
+    text: "",
+    toString() {
+      return this.text;
+    },
     selectAllChildren() {
       this.rangeCount = 1;
       this.isCollapsed = false;
@@ -189,6 +193,21 @@ test("mode.visual with no line arg runs, and a target element is selected whole"
   assert.deepEqual(other.shown.selection.calls, []);
   other.run("mode.visual", {}, { target: { nodeType: 3 } });
   assert.deepEqual(other.reported(), ["visual", "normal"].slice(0, other.reported().length));
+});
+
+test("visual mode with a caret that extends over nothing starts on the text at a point of the view", () => {
+  const w = world();
+  // A caret left on an element with no text after it, as about:config leaves it in its toolbar: the first extend selects nothing.
+  Object.assign(w.shown.selection, { rangeCount: 1 });
+  let first = true;
+  const modify = w.shown.selection.modify.bind(w.shown.selection);
+  w.shown.selection.modify = (alter: string, direction: string, granularity: string) => {
+    if (first) return void (first = false, w.shown.selection.calls.push("stuck"));
+    modify(alter, direction, granularity);
+  };
+  w.run("mode.visual");
+  assert.deepEqual(w.shown.selection.calls, ["stuck", "collapse", "extend forward character"]);
+  assert.deepEqual(w.reported(), ["visual"]);
 });
 
 test("a second press of the same mode changes nothing, and another mode replaces the first", () => {
@@ -678,4 +697,72 @@ test("the claim keeps the row path's guards: a walk the taker holds half typed, 
   taker.ignores = false;
   write(true);
   assert.equal(typed(), false, "DesertFox's own page code is live in the tab");
+});
+
+// The clipboard helper the module reaches through Components, with what it was given.
+function with_clipboard(w: ReturnType<typeof world>) {
+  const copied: unknown[][] = [];
+  w.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (...args: unknown[]) => void copied.push(args) }) };
+  return copied;
+}
+
+test("y in visual and line visual mode copies the selection's plain text and goes on in caret mode with the focus end kept", () => {
+  for (const line of [0, 1]) {
+    const w = world();
+    const copied = with_clipboard(w);
+    w.run("mode.visual", { line });
+    Object.assign(w.shown.selection, { text: "some words", focusNode: "f", focusOffset: 7 });
+    w.calls();
+    assert.equal(w.type("y"), true);
+    assert.deepEqual(copied, [["some words"]], "the text alone");
+    assert.deepEqual(w.calls(), ["collapse"], "the selection collapses");
+    assert.equal(w.shown.selection.focusOffset, 7);
+    assert.equal(w.reported().at(-1), "caret");
+    // The mode is caret now: y is cancelled and copies nothing, and l moves the caret.
+    assert.equal(w.type("y"), true);
+    assert.equal(copied.length, 1);
+    assert.deepEqual(moves_of(w, ["l"]), ["move forward character"]);
+    w.window.press(page_escape(w.shown));
+    assert.equal(w.reported().at(-1), "normal");
+    settled(w);
+  }
+});
+
+test("y copies nothing in caret mode, with an empty selection, or over the cap, and the empty and oversize cases keep the mode", () => {
+  const caret = world();
+  const copied = with_clipboard(caret);
+  caret.run("mode.caret");
+  Object.assign(caret.shown.selection, { text: "some words" });
+  assert.equal(caret.type("y"), true, "cancelled as on a web page");
+  const empty = world();
+  const empty_copied = with_clipboard(empty);
+  empty.run("mode.visual");
+  assert.equal(empty.type("y"), true);
+  const big = world();
+  const big_copied = with_clipboard(big);
+  big.run("mode.visual");
+  big.shown.selection.text = "x".repeat(1_000_001);
+  assert.equal(big.type("y"), true);
+  assert.deepEqual([copied, empty_copied, big_copied], [[], [], []]);
+  assert.equal(empty.reported().at(-1), "visual");
+  assert.equal(big.reported().at(-1), "visual");
+});
+
+test("a page cannot make the copy: an untrusted y, a y outside a mode, with a modifier, in a field or from another document copies nothing", () => {
+  const w = world();
+  const copied = with_clipboard(w);
+  w.shown.selection.text = "secret";
+  assert.equal(w.type("y"), false, "no mode");
+  w.run("mode.visual");
+  w.shown.selection.text = "secret";
+  assert.equal(w.type("y", { isTrusted: false }), false, "an event a page made");
+  assert.equal(w.type("y", { ctrlKey: true }), false, "a chord");
+  const other = page();
+  other.shown_in(w.a.browser);
+  assert.equal(w.window.press(key_event("y", { target: other.element, originalTarget: other.element } as never)).prevented, false, "a subdialog's document");
+  w.shown.document.activeElement = { localName: "input", type: "text", ownerDocument: w.shown.document };
+  assert.equal(w.type("y"), false, "a field");
+  assert.deepEqual(copied, []);
+  // The module defines no command or message that copies, so the extension cannot ask for one either.
+  assert.equal(w.run("visual.copy"), false);
 });
