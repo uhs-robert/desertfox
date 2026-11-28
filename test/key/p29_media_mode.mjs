@@ -291,7 +291,7 @@ export async function run_cases({ run_line, run_case, open_page, press_keys, wai
     const id = "p29_site_escape";
     await open_page("media_mode", id, { new_tab: true });
     let mark = events.length;
-    await press_keys("e");
+    await press_keys("X");
     await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "player", "fullscreen to start");
     await hidden(mark, id);
     await j_is_media(id, 0.95);
@@ -321,10 +321,10 @@ export async function run_cases({ run_line, run_case, open_page, press_keys, wai
   await run_case("the site's own key that leaves the fullscreen returns the mode to normal, and the key reaches the page in the mode", async () => {
     const id = "p29_site_exit";
     await open_page("media_mode", id, { new_tab: true });
-    await press_keys("e");
+    await press_keys("X");
     let mark = events.length;
     await hidden(0, id);
-    await press_keys("e");
+    await press_keys("X");
     await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "", "the page's own exit");
     await normal(mark, id);
     await j_scrolls(id);
@@ -348,10 +348,10 @@ export async function run_cases({ run_line, run_case, open_page, press_keys, wai
     const busy_mark = events.length;
     let mark = busy_mark;
     await in_active_tab('document.getElementById("slow").contentWindow.postMessage({ busy: 3000 }, "*"); 0');
-    await press_keys("e");
+    await press_keys("X");
     await wait_event(mark, (event) => event.page_id === `${id}_inner` && event.type === "media_fullscreen" && event.element === "player", "the framed player to go fullscreen");
     mark = events.length;
-    await press_keys("e");
+    await press_keys("X");
     await wait_event(mark, (event) => event.page_id === `${id}_inner` && event.type === "media_fullscreen" && event.element === "", "the framed fullscreen to end");
     await wait_event(busy_mark, (event) => event.page_id === slow_id && event.type === "busy_done", "the busy frame to run again", 8000);
     await focus_frame(id, "slow", slow_id);
