@@ -94,6 +94,8 @@
     const PERMISSION_LIST_URLS = new Set([`${PREFERENCES_DIALOGS}permissions.xhtml`, `${PREFERENCES_DIALOGS}sitePermissions.xhtml`]);
     const PRINT_URL = "chrome://global/content/print.html";
     const SANITIZE_URL = "chrome://browser/content/sanitize_v2.xhtml";
+    // Manage Data (Remove All, Remove Selected, Save Changes) and its Remove Selected confirm delete cookies and site storage for good.
+    const SITE_DATA_URLS = [`${PREFERENCES_DIALOGS}siteDataSettings.xhtml`, `${PREFERENCES_DIALOGS}siteDataRemoveSelected.xhtml`];
     const BOOKMARK_PROPERTIES_URL = "chrome://browser/content/places/bookmarkProperties.xhtml";
     // What a pick of a control in these dialogs waits on (`grants`).
     // Print: Print sends the page to a printer or opens a save picker. Clear recent history: its accept button deletes data for good. The file window: its accept button runs the file with an app or saves it, and Remember stores the choice for good.
@@ -103,6 +105,7 @@
       [PRINT_URL, (element) => !(["select", "summary", "moz-segmented-control-item"].includes(element.localName) || (element.localName === "input" && PRINT_AT_ONCE_INPUTS.has(element.getAttribute("type") ?? "text")) || element.id === "cancel-button")],
       [SANITIZE_URL, (element) => !(["checkbox", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "sanitizeDialogClose")],
       [FILE_HANDLER_URL, (element) => !(["radio", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "chooseButton")],
+      ...SITE_DATA_URLS.map((url) => [url, (element) => !(["searchBox", "sitesList"].includes(element.id) || element.getAttribute("dlgtype") === "cancel" || closest_of(element, (at) => at.id === "sitesList"))]),
       [BOOKMARK_PROPERTIES_URL, () => false],
     ]);
     // Controls beyond CONTROLS that a dialog's labels take. A text field there still never types: its pick only focuses it, as on a page.
@@ -116,8 +119,8 @@
       if (url.startsWith(PREFERENCES_DIALOGS) || url === EXTERNAL_PROTOCOL_URL || url === CLIENT_CERT_URL || DIALOG_WAITS.has(url)) return true;
       return url === PROMPT_URL && prompt_kind(doc).startsWith("prompt:");
     }
-    // A dialog where a pick can grant, so the user's typed label must name it. The settings sub-dialogs hold prefs only, bar the two permission lists.
-    const grant_dialog = (doc) => labelled_dialog(doc) && (!dialog_url(doc).startsWith(PREFERENCES_DIALOGS) || PERMISSION_LIST_URLS.has(dialog_url(doc)));
+    // A dialog where a pick can grant, so the user's typed label must name it. The settings sub-dialogs hold prefs only, bar the two permission lists and the site data dialogs.
+    const grant_dialog = (doc) => labelled_dialog(doc) && (!dialog_url(doc).startsWith(PREFERENCES_DIALOGS) || PERMISSION_LIST_URLS.has(dialog_url(doc)) || SITE_DATA_URLS.includes(dialog_url(doc)));
     const prompt_kind = (doc) => doc.getElementById("commonDialog")?.getAttribute("windowtype") ?? "";
 
     // Where the targets of the window sit. Each row is a root and what to take under it. A root missing in this Firefox is skipped.

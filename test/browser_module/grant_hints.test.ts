@@ -904,6 +904,17 @@ const SANITIZE_SPECS: Spec[] = [
   ["a-future-button", "button"],
   ["a-future-moz-button", "moz-button"],
 ];
+const SITE_DATA_URL = "chrome://browser/content/preferences/dialogs/siteDataSettings.xhtml";
+const SITE_DATA_CONFIRM_URL = "chrome://browser/content/preferences/dialogs/siteDataRemoveSelected.xhtml";
+// Stand-ins by id: the pick path reads the id and dlgtype, and a real search field or list is no label target of its own.
+const SITE_DATA_SPECS: Spec[] = [
+  ["removeSelected", "button"],
+  ["removeAll", "button"],
+  ["a-future-button", "button"],
+  ["a-future-moz-button", "moz-button"],
+  ["searchBox", "button"],
+  ["sitesList", "button"],
+];
 const BOOKMARK_SPECS: Spec[] = [
   ["editBMPanel_foldersExpander", "button"],
   ["editBMPanel_newFolderButton", "button"],
@@ -929,6 +940,17 @@ const DIALOG_CASES: [string, Spec[], string, boolean][] = [
   [SANITIZE_URL, SANITIZE_SPECS, "cancel", false],
   [SANITIZE_URL, SANITIZE_SPECS, "cookiesAndStorage", false],
   [SANITIZE_URL, SANITIZE_SPECS, "sanitizeDurationChoice", false],
+  [SITE_DATA_URL, SITE_DATA_SPECS, "removeSelected", true],
+  [SITE_DATA_URL, SITE_DATA_SPECS, "removeAll", true],
+  [SITE_DATA_URL, SITE_DATA_SPECS, "accept", true],
+  [SITE_DATA_URL, SITE_DATA_SPECS, "a-future-button", true],
+  [SITE_DATA_URL, SITE_DATA_SPECS, "a-future-moz-button", true],
+  [SITE_DATA_URL, SITE_DATA_SPECS, "cancel", false],
+  [SITE_DATA_URL, SITE_DATA_SPECS, "searchBox", false],
+  [SITE_DATA_URL, SITE_DATA_SPECS, "sitesList", false],
+  [SITE_DATA_CONFIRM_URL, SITE_DATA_SPECS, "accept", true],
+  [SITE_DATA_CONFIRM_URL, SITE_DATA_SPECS, "a-future-button", true],
+  [SITE_DATA_CONFIRM_URL, SITE_DATA_SPECS, "cancel", false],
   [BOOKMARK_PROPERTIES_URL, BOOKMARK_SPECS, "accept", false],
   [BOOKMARK_PROPERTIES_URL, BOOKMARK_SPECS, "cancel", false],
   [BOOKMARK_PROPERTIES_URL, BOOKMARK_SPECS, "editBMPanel_foldersExpander", false],
