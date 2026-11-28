@@ -102,10 +102,10 @@ export async function run_cases(context) {
   }
 
   // Types the label of the hint that sits nearest the element `selector` names.
-  async function pick_hint_at(selector, what) {
+  async function pick_hint_at(selector, what, keys = ["f"]) {
     await in_selected_page(`(win) => { win.document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "center" }); return true; }`);
     await sleep(200);
-    await press_keys("f");
+    await press_keys(...keys);
     await poll_until(`hint labels for ${what}`, async () => (await hint_labels()).length > 0, { timeout_ms: 5000 });
     const labels = await hint_labels();
     const target = await in_selected_page(`(win) => { const box = win.document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: box.left, y: box.top }; }`);
@@ -165,6 +165,31 @@ export async function run_cases(context) {
       await close_selected_tab();
     });
   }
+
+  // The probe of the locked-key batch for ;h ;2: the page code serves them as it serves every web hint key, so the module adds nothing on these two pages.
+  // The page code holds no privilege, so they run at once there, with no Enter, as on a web page. ;d goes the same way through the `image_action` route, which a locked page may use. A real download opens Firefox's downloads panel, which takes the focus from every later case, so it is not run here.
+  for (const [name, link_selector] of [
+    ["the PDF viewer", ".annotationLayer a[href]"],
+    ["Reader View", '.moz-reader-content a[href$="/target"]'],
+  ]) {
+    await run_case(`;hl hovers a link on ${name} through the page code, with no Enter`, async () => {
+      await home(`pc_states_${name.replace(/\W+/g, "_")}`);
+      await open_locked(name);
+      await in_selected_page(`(win) => { const link = win.document.querySelector(${JSON.stringify(link_selector)}); link.addEventListener("mouseover", () => win.document.documentElement.setAttribute("data-probe-hover", "yes")); return true; }`);
+      await pick_hint_at(link_selector, `${name} for ;hl`, [";", "h", "l"]);
+      await poll_until(`the mouseover on ${name}`, async () => (await in_selected_page(`(win) => win.document.documentElement.getAttribute("data-probe-hover")`)) === "yes", { timeout_ms: 5000 });
+      await close_selected_tab();
+    });
+  }
+
+  await run_case(";2t double-clicks a paragraph of Reader View through the page code", async () => {
+    await home("pc_states_dblclick");
+    await open_locked("Reader View");
+    await in_selected_page(`(win) => { const text = win.document.querySelector(".moz-reader-content p"); text.addEventListener("dblclick", () => win.document.documentElement.setAttribute("data-probe-dblclick", "yes")); text.scrollIntoView({ block: "center" }); return true; }`);
+    await pick_hint_at(".moz-reader-content p", "Reader View for ;2t", [";", "2", "t"]);
+    await poll_until("the dblclick on Reader View", async () => (await in_selected_page(`(win) => win.document.documentElement.getAttribute("data-probe-dblclick")`)) === "yes", { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
 
   await run_case("keys still work on the PDF viewer after Firefox's second load event for it", async () => {
     await home("pc_pdf_late");
