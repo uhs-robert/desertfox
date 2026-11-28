@@ -33,7 +33,7 @@
     }
 
     // An older core lacks the calls of the one-shot prefix: the sidebar keys stay, and the prefix stays off.
-    const once_missing = ["register_kind", "set_hello_flag", "on_hello", "hold_keys", "release_keys", "scope_tree", "normal_once_keys", "focus_keys", "send", "run_command", "ime_in_field"].find((name) => typeof core[name] !== "function");
+    const once_missing = ["register_kind", "on_hello", "hold_keys", "release_keys", "key_walk", "normal_once_keys", "focus_keys", "send", "ime_in_field"].find((name) => typeof core[name] !== "function");
     if (once_missing) core.log_once(`the core has no ${once_missing}, so <A-o> stays off in the sidebar`);
     const range_missing = ["tab_range_row", "tab_range_end", "send"].find((name) => typeof core[name] !== "function");
     if (range_missing) core.log_once(`the core has no ${range_missing}, so v starts no tab range in the strip`);
@@ -282,7 +282,7 @@
       return has_function(lent, "start_sidebar") && has_function(lent, "match_binding") ? lent : undefined;
     };
 
-    // ---- The one-shot normal prefix. The tree is the extension's, read here as data: a child counts only as an own key, a leaf only as "forward" or a native command, which the core checks again.
+    // ---- The one-shot normal prefix. The walk is the commands feature's (`core.key_walk`), the one a locked page runs, so the sidebar holds the keys and the walk matches them.
 
     const ONCE_OWNER = "sidebar_once";
     // The chord that ends a hold armed by `sidebar.normal_once` from an extension whose state names no chord.
@@ -293,41 +293,11 @@
     const ONCE_IDLE_MS = 3000;
     // Firefox fires the shortcut for the chord's own keydown, so a `sidebar.normal_once` this soon after a chord typed here only confirms it. Else a second chord that ended the hold would start it again.
     const ONCE_CONFIRM_MS = 1000;
-    // MAX_SEQUENCE_KEYS and MAX_TREE_BYTES of the protocol, and the count digits of the extension's matcher, which keep a count within MAX_COUNT.
-    const MAX_ONCE_KEYS = 8;
-    const MAX_TREE_BYTES = 32 * 1024;
-    const MAX_COUNT_DIGITS = 6;
-    // A count repeats a native command at most this often, as on a locked page.
-    const MAX_NATIVE_REPEAT = 100;
-    const TREE_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
-    const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-    const child_of = (node, token) => (is_record(node?.children) && Object.hasOwn(node.children, token) ? node.children[token] : undefined);
-    const is_native = (leaf) => is_record(leaf) && "native" in leaf;
 
-    // validate_scope_tree in src/shared/browser_module_protocol.ts, except that a native leaf's command and args are left to the core, which checks them against the command's own spec before it runs one. test/browser_module/sidebar.test.ts keeps the two in step.
-    function tree_fits(tree) {
-      let size;
-      try {
-        size = new TextEncoder().encode(JSON.stringify(tree)).length;
-      } catch (_) {
-        return false;
-      }
-      const is_path = (path) => typeof path === "string" && path.split(" ").length <= MAX_ONCE_KEYS && path.split(" ").every((key) => TREE_TOKEN.test(key));
-      const paths_fit = (paths) => paths === undefined || (Array.isArray(paths) && paths.every(is_path));
-      const native_fits = ({ native, args, count_rule }) => typeof native === "string" && is_record(args) && (count_rule === undefined || count_rule === "repeat" || (is_record(count_rule) && typeof count_rule.param === "string" && Object.hasOwn(args, count_rule.param)));
-      const node_fits = (node, depth) =>
-        is_record(node) && is_record(node.children) && depth < MAX_ONCE_KEYS && Object.entries(node.children).every(([token, child]) => (token === "" || TREE_TOKEN.test(token)) && (child === "forward" || (is_native(child) ? native_fits(child) : node_fits(child, depth + 1))));
-      return size !== undefined && size <= MAX_TREE_BYTES && node_fits(tree, 0) && paths_fit(tree.line_keys) && paths_fit(tree.hint_keys);
-    }
-    const tree_checks = new WeakMap();
-    const checked_tree = (tree) => {
-      if (!is_record(tree)) return undefined;
-      if (!tree_checks.has(tree)) tree_checks.set(tree, tree_fits(tree));
-      return tree_checks.get(tree) ? tree : undefined;
-    };
-
-    // Per window: the walk of the one sequence, the element that had the focus and the chords that end it. `waiting` marks the hold after a key that opens the command line.
+    // Per window: the walk of the one sequence, the element that had the focus and the chords that end it. `waiting` marks the hold after a key that opens the command line, and `refocus` whether the reply to a forwarded leaf brings the focus back.
     const onces = new Map();
+    // Per window, the sequence started last, even one that has ended.
+    const latest_once = new WeakMap();
     // Per window, when a chord was last typed here.
     const chord_at = new WeakMap();
     // The windows where the module stopped a key with Alt. Firefox reads the Alt keyup after a stopped keydown as a lone Alt and opens the menu bar, so that keyup stops here too.
@@ -346,23 +316,6 @@
       return place ? (place.doc ?? place.kind) : null;
     };
 
-    // A digit starts a count only before the first key, and 0 only after another digit, unless the tree binds it, as in the extension's matcher.
-    // { pending } for a key that goes on, else { leaf, keys, count } or {} for a key that binds nothing.
-    function once_step(once, token) {
-      if (once.keys.length === 0 && /^[0-9]$/.test(token) && once.digits.length < MAX_COUNT_DIGITS && (once.digits !== "" || (token !== "0" && child_of(once.tree, token) === undefined))) {
-        once.digits += token;
-        return { pending: true };
-      }
-      const next = child_of(once.node, token);
-      once.keys.push(token);
-      if (is_record(next) && "children" in next && once.keys.length < MAX_ONCE_KEYS) {
-        once.node = next;
-        return { pending: true };
-      }
-      if (next === "forward" || is_native(next)) return { leaf: next, keys: once.keys, count: once.digits === "" ? undefined : Number(once.digits) };
-      return {};
-    }
-
     // Each timer knows its turn, so an older one that a later key replaced ends nothing.
     const once_timer = (win, once) => {
       win.clearTimeout?.(once.timer);
@@ -370,35 +323,67 @@
       once.timer = win.setTimeout(() => onces.get(win) === once && once.turn === turn && end_once(win), ONCE_IDLE_MS);
     };
 
-    function end_once(win) {
+    // `completed` says the sequence ran its leaf, so a late reply may still bring the focus back.
+    function end_once(win, completed = false) {
       const once = onces.get(win);
       if (!once) return;
       onces.delete(win);
+      once.cancelled = !completed;
       win.clearTimeout?.(once.timer);
+      once.walk.end();
       core.release_keys(win, ONCE_OWNER);
+    }
+
+    // After a key that opens the line, the hold goes on until the extension answers or the focus leaves, so a key typed fast never runs in the sidebar.
+    // The extension took the held text and opens the line in the page now. Its answer comes only when that line closes, so the hold ends here.
+    function line_taken(win, once) {
+      if (onces.get(win) !== once || !once.waiting) return;
+      end_once(win, true);
+      focus_line(win, once);
+    }
+
+    function after_reply(win, once) {
+      if (onces.get(win) === once && once.waiting) return end_once(win, true);
+      // A reply that comes after the sequence was cancelled, or once a newer one started, must not take the focus back. A key can start one before the timer runs.
+      const may_refocus = () => latest_once.get(win) === once && !once.cancelled;
+      if (once.refocus && may_refocus()) win.setTimeout(() => may_refocus() && focus_back(win, once.element), 0);
+    }
+
+    // A line that opens in the page focuses itself inside the page only, and the window's focus would stay in the sidebar, so later keys would miss it. The module's own line panel takes the focus itself.
+    const LINE_PANEL_ID = "desertfox-cmdline-panel";
+    function focus_line(win, once) {
+      const line_panel = win.document.getElementById?.(LINE_PANEL_ID);
+      if (line_panel?.state === "open" || line_panel?.state === "showing") return;
+      if (place_key(win, core.focused_element(win)) !== place_key(win, once.element)) return;
+      win.gBrowser.selectedBrowser.focus();
     }
 
     // `group` is the token of a prefix the walk starts inside, with its key already typed: the E pane group, which the sidebar holds itself.
     function start_once(win, group) {
       const element = core.focused_element(win);
       if (!place_of(win, element)) return { ok: false, error: "The focus is not in the sidebar" };
-      const tree = checked_tree(core.scope_tree(win));
-      if (!tree) return { ok: false, error: "DesertFox sent no keys for here" };
-      const start_node = group === undefined ? tree : child_of(tree, group);
-      if (!is_record(start_node) || !("children" in start_node)) return { ok: false, error: "DesertFox has no such keys here" };
-      if (popup_owns_keys(win) || !core.hold_keys(win, ONCE_OWNER)) return { ok: false, error: "Another feature holds the keys" };
+      const holder = core.keys_held_by(win);
+      if (popup_owns_keys(win) || (holder !== undefined && holder !== ONCE_OWNER)) return { ok: false, error: "Another feature holds the keys" };
+      // A second ask starts the sequence again.
+      end_once(win);
       const chords = chords_in(win);
-      const once = { tree, node: start_node, keys: group === undefined ? [] : [group], digits: "", element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false };
+      const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, refocus: false, walk: undefined };
+      once.walk = core.key_walk(win, { group, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
+      if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
+      core.hold_keys(win, ONCE_OWNER);
       onces.set(win, once);
+      latest_once.set(win, once);
       once_timer(win, once);
       return { ok: true };
     }
 
     // The extension's ask after the shortcut fired, for an older module path or a chord the keydown did not reach.
+    // A text field takes only the chord's own keydown, so no request alone can start taking the keys typed into it.
     function arm_once() {
       const win = Services.focus?.activeWindow;
       if (!win || win.closed || !attached.has(win) || !core.may_act(win)) return { ok: false, error: "No Firefox window has the focus" };
       if (Date.now() - (chord_at.get(win) ?? Number.NEGATIVE_INFINITY) < ONCE_CONFIRM_MS) return { ok: true };
+      if (is_field(core.focused_element(win))) return { ok: false, error: "The focus is in a text field" };
       return start_once(win);
     }
 
@@ -435,42 +420,28 @@
       if (once.chords.includes(token) && event.repeat) return;
       if (once.chords.includes(token)) chord_at.set(win, Date.now());
       if (token === ESCAPE || once.chords.includes(token)) return end_once(win);
-      // The command line opens: a key typed meanwhile runs nothing.
-      if (once.waiting) return;
-      const step = once_step(once, token);
-      if (step.pending) return once_timer(win, once);
-      if (step.leaf) return run_once(win, once, step, event.repeat === true);
-      end_once(win);
-      // A key the tree lacks, a hint key or one that needs page code among them, goes out as a `run`, so the extension says why it does not run here.
-      const refused = core.send("run", { keys: once.keys.join(" "), count: 0 });
-      if (!refused.ok) core.log_once(`a key was not sent to DesertFox: ${refused.problem}`);
-    }
-
-    function run_once(win, once, { leaf, keys, count }, repeat) {
-      const path = keys.join(" ");
-      if (leaf === "forward") {
-        // After a key that opens the line, the hold goes on until the extension answers or the focus leaves, so a key typed fast never runs in the sidebar.
-        const opens_line = Array.isArray(once.tree.line_keys) && once.tree.line_keys.includes(path);
-        const moves_focus = opens_line || core.focus_keys(win).includes(path);
-        if (opens_line) once.waiting = true;
-        else end_once(win);
-        const sent = core.send("run", { keys: path, count: count ?? 0 }, () => {
-          if (onces.get(win) === once) end_once(win);
-          if (!moves_focus) win.setTimeout(() => focus_back(win, once.element), 0);
-        });
-        if (!sent.ok) {
-          core.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
-          if (onces.get(win) === once) end_once(win);
-        }
+      const step = once.walk.feed(event);
+      if (step.kind === "pending") return once_timer(win, once);
+      // The command line opens: a key typed meanwhile runs nothing and goes to the line's text.
+      if (step.kind === "held") return;
+      if (step.kind === "line") {
+        once.waiting = true;
+        once.refocus = false;
+        return;
+      }
+      if (step.kind === "ran") {
+        once.refocus = step.forward && !core.focus_keys(win).includes(step.keys);
+        if (step.held) once_timer(win, once);
+        else end_once(win, true);
+        if (!step.forward) win.setTimeout(() => focus_back(win, once.element), 0);
         return;
       }
       end_once(win);
-      const { native, args, count_rule } = leaf;
-      const counted = count !== undefined && is_record(count_rule) ? { ...args, [count_rule.param]: count } : args;
-      const times = count !== undefined && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1;
-      const context = { window: win, browser: win.gBrowser.selectedBrowser, tab: win.gBrowser.selectedTab, repeat };
-      for (let time = 0; time < times && core.run_command(native, counted, context); time++);
-      win.setTimeout(() => focus_back(win, once.element), 0);
+      // A key the tree lacks, a hint key or one that needs page code among them, goes out as a `run`, so the extension says why it does not run here.
+      // Not from a text field: the key is a character the user typed there, and it must not reach the extension or a refusal toast.
+      if (step.kind !== "none" || is_field(once.element)) return;
+      const refused = core.send("run", { keys: step.keys, count: 0 });
+      if (!refused.ok) core.log_once(`a key was not sent to DesertFox: ${refused.problem}`);
     }
 
     // After the command the focus goes back to the sidebar element that had it, unless the command put it in a text field or the user left the window.
@@ -638,7 +609,11 @@
       };
       const unload = () => detach(win);
       // A tab switch the range did not make leaves Firefox's own selection, and the range's moves would do nothing.
-      const tab_select = () => ranges.delete(win);
+      // A tab switch also ends the one-shot sequence, unless the line is opening.
+      const tab_select = () => {
+        ranges.delete(win);
+        if (onces.has(win) && !onces.get(win).waiting) end_once(win);
+      };
       const strip = win.gBrowser?.tabContainer;
       const root = win.windowRoot;
       root.addEventListener("keydown", keydown, true);

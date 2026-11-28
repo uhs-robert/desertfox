@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { arm_sidebar_once, create_browser_module, focus_keys_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
+import { arm_sidebar_once, create_browser_module, take_held_keys, focus_keys_of_keymap, normal_once_keys_of_keymap, sidebar_rows_of, tab_range_rows_of } from "../../src/background/browser_module.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -68,7 +68,7 @@ test("the state carries the sidebar table, and none while the switch is off", as
 });
 
 // A module channel that answers each request as the module core would: `answer` is the reply's ok and error.
-function module_answering(answer: { ok: boolean; error?: string }, status: ModuleStatus["result"] = "matched") {
+function module_answering(answer: { ok: boolean; error?: string; value?: string }, status: ModuleStatus["result"] = "matched") {
   const kinds: string[] = [];
   const module_call = create_module_call({
     send: async (kind, _args, on_id) => {
@@ -101,6 +101,17 @@ test("<A-o> skips the page arm when the module armed the sidebar, and sends noth
   assert.equal(await arm_sidebar_once(outside.call), false);
   const off = module_answering({ ok: true }, "waiting");
   assert.equal(await arm_sidebar_once(off.call), false);
+  assert.deepEqual(off.kinds, []);
+});
+
+test("the keys the module held behind a one-shot line key come back cleaned and capped, and an older or absent module gives none", async () => {
+  const held = module_answering({ ok: true, value: "ab\u0007c\u202e" });
+  assert.equal(await take_held_keys(held.call), "abc");
+  assert.deepEqual(held.kinds, ["held_keys.take"]);
+  assert.equal(await take_held_keys(module_answering({ ok: true, value: "x".repeat(40) }).call), "x".repeat(32));
+  assert.equal(await take_held_keys(module_answering({ ok: false, error: "the kind is not on the allow list" }).call), "");
+  const off = module_answering({ ok: true, value: "x" }, "waiting");
+  assert.equal(await take_held_keys(off.call), "");
   assert.deepEqual(off.kinds, []);
 });
 
