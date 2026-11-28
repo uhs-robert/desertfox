@@ -27,6 +27,12 @@ export class Node {
   className = "";
   text = "";
   clicks = 0;
+  nodeType = 1;
+  tabIndex = -1;
+  scrollHeight = 0;
+  clientHeight = 0;
+  scrollWidth = 0;
+  clientWidth = 0;
   commands = 0;
   ownerDocument: { getElementById(id: string): Node | null } | null = null;
   open = false;
@@ -41,6 +47,10 @@ export class Node {
     let node: Node | null = this;
     while (node?.parentNode ?? node?.host) node = node.parentNode ?? node.host;
     return node?.localName === "#root";
+  }
+  // The text nodes the feature reads own text from: this element's own text first, then its children.
+  get childNodes(): (Node | { nodeType: number; nodeValue: string })[] {
+    return [...(this.text === "" ? [] : [{ nodeType: 3, nodeValue: this.text }]), ...this.children];
   }
   get textContent(): string {
     return this.text + this.children.map((child) => child.textContent).join("");
@@ -68,6 +78,9 @@ export class Node {
   }
   setAttribute(name: string, value: string) {
     this.attrs.set(name, value);
+  }
+  removeAttribute(name: string) {
+    this.attrs.delete(name);
   }
   // A selector a test did not set: "*" gives every element below, a list of ids or tag names gives those that match one of them.
   querySelectorAll(selector: string): Node[] {
@@ -98,7 +111,7 @@ export class Node {
       if (one.startsWith(".")) return this.classList.contains(one.slice(1));
       const bare_attribute = /^\[([a-z-]+)\]$/.exec(one)?.[1];
       if (bare_attribute !== undefined) return this.attrs.has(bare_attribute);
-      const tag = /^[a-z-]+/.exec(one)?.[0];
+      const tag = /^[a-z][a-z0-9-]*/.exec(one)?.[0];
       const type = /\[type=([a-z]+)\]/.exec(one)?.[1];
       if (type !== undefined && this.getAttribute("type") !== type) return false;
       return tag === this.localName && !(one.includes(":not([editable])") && this.attrs.has("editable"));
