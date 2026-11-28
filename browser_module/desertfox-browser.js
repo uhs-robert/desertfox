@@ -41,6 +41,8 @@
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
 //   on_shut_down(fn)           In the sandbox: run `fn` when the module turns off for the session, so a feature takes its own listeners down.
 //   sidebar_row(win, keys)     In the sandbox: the sidebar table's row for `keys` (one or two key tokens) as { id }, { prefix: true } when they begin a longer row, else undefined. Undefined too whenever may_act(win) is false.
+//   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }.
+//   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
 //   scope_tree(win)            In the sandbox: the state's raw tree of the keys a locked page runs, or undefined, and undefined whenever may_act(win) is false. A feature reads it as data, never trusting its shape.
 //   normal_once_keys(win)      In the sandbox: the chords bound to the one-shot normal prefix, or [] whenever may_act(win) is false.
 //   focus_keys(win)            In the sandbox: the tree's key paths whose command moves the focus on purpose, or [] whenever may_act(win) is false.
@@ -71,6 +73,8 @@
 //   page_hints_wanted(win)     In the sandbox: whether the state says the extension answers a page hint start, and false whenever may_act(win) is false.
 //   share_content_pages(route)  In the sandbox: the content hints feature lends its route to pages in a content process, route = { labels(browser), refuses(browser), collect(win, browser, action), links(browser, scope), excluded_host(host) }, so chrome hints and the locked page rule reach them. The first one stays.
 //   content_pages()            In the sandbox: that route, or undefined while no feature lent one.
+//   keep_picked_links(tag, pairs, tab)  In the sandbox: a copy pick of a page hint session leaves its [address, text] pairs here, under the session's number and the tab it was picked in. A later call replaces them.
+//   take_picked_links(tag, tab)  In the sandbox: those pairs once, for `page_links.read` with the scope `picked:<tag>`, only for the same session and tab, or undefined.
 // A feature file either lets an error in its start throw, and the core then turns the module off for the session, or undoes its own start and stays off alone. Either way no half of a feature takes keys.
 //
 // It never makes a network request and never runs code it reads from storage: a key row names a command from the fixed list the feature files define, with checked args.
@@ -153,10 +157,12 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window"];
+    const PAGE_HINT_FILTERS = ["links", "images"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
     const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
+    const TAB_RANGE_KEY_KINDS = ["move", "act", "end"];
     const EXTENSION_TO_MODULE_KINDS = {
       page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       "pane.split_new_tab": { args: {}, reply: true, max_bytes: 256 },
@@ -175,7 +181,7 @@
       "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: 4096 },
       "chrome_hints.pick": { args: { session: "int", id: "int" }, reply: true, max_bytes: 256 },
       "chrome_hints.clear": { args: { session: "int" }, reply: false, max_bytes: 256 },
-      "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text" }, reply: true, max_bytes: 1024 },
+      "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
       "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
       "devtools_hints.collect": { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: 4096 },
@@ -200,6 +206,8 @@
       "chrome_hints.want": { args: { start: "int" }, reply: true, max_bytes: 256 },
       "devtools_hints.ask": { args: { ask: "int" }, reply: true, max_bytes: 256 },
       "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
+      "tab_range.start": { args: { keys: "text" }, reply: true, max_bytes: 512 },
+      "tab_range.key": { args: { keys: "text" }, reply: true, max_bytes: 512 },
       "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
       page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: 512 },
     };
@@ -292,7 +300,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)) };
     }
 
     // address_trees_of: an entry that fails is left out and its pages keep `tree`, as with an extension that sends none. The taker checks each tree itself.
@@ -364,16 +372,20 @@
     }
 
     // sidebar_keys_of: a bad table leaves the sidebar without keys and the rest of the state alone. Each row's key prefix maps to { prefix: true }.
-    function read_sidebar_keys(value) {
+    const read_sidebar_keys = (value) => read_key_rows(value, (row) => (typeof row.id === "string" ? { id: row.id } : undefined));
+
+    // sidebar_keys_of and tab_range_keys_of: rows of one or two key tokens, each with what `entry_of` reads of it. A bad row empties the table.
+    function read_key_rows(value, entry_of) {
       const rows = new Map();
       if (!Array.isArray(value) || value.length > MAX_KEY_ROWS) return rows;
       for (const row of value) {
         const keys = is_record(row) && Array.isArray(row.keys) ? row.keys : [];
-        if (typeof row?.id !== "string" || keys.length === 0 || keys.length > MAX_SIDEBAR_KEY_TOKENS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return new Map();
+        const entry = is_record(row) ? entry_of(row) : undefined;
+        if (!entry || keys.length === 0 || keys.length > MAX_SIDEBAR_KEY_TOKENS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return new Map();
         const joined = keys.join(" ");
-        if (rows.has(joined) || (keys.length > 1 && rows.get(keys[0])?.id)) return new Map();
+        if (rows.has(joined) || (keys.length > 1 && rows.has(keys[0]) && !rows.get(keys[0]).prefix)) return new Map();
         if (keys.length > 1) rows.set(keys[0], { prefix: true });
-        rows.set(joined, { id: row.id });
+        rows.set(joined, entry);
       }
       return rows;
     }
@@ -394,7 +406,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
-    const HELLO_FEATURES = { hint_mode_keys: "hk" };
+    const HELLO_FEATURES = { hint_mode_keys: "hk", hint_links: "hb" };
     const hello_flags = new Set();
 
     // The hello goes once to each extension object, only while the module is on, and again when a flag changes. The extension reads it as foreign input.
@@ -976,6 +988,7 @@
       if (kind === "direction") return value === "left" || value === "right";
       if (kind === "move_direction") return value === "left" || value === "right" || value === "down";
       if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.includes(value);
+      if (kind === "page_hint_filter") return value === undefined || PAGE_HINT_FILTERS.includes(value);
       if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.includes(value);
       if (kind === "position_op") return POSITION_OPS.includes(value);
       if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.includes(value);
@@ -1202,6 +1215,9 @@
     let locked_page_rule;
     let page_hints;
     let content_pages;
+    // The addresses a page hint session's copy picks kept, read once (`take_picked_links`). The cap is the page links feature's.
+    let picked_links;
+    const MAX_PICKED_LINKS = 500;
     const core = {
       attach(win) {
         if (shut || windows.has(win)) return;
@@ -1329,6 +1345,11 @@
       },
       may_act: (win) => state_for(win) !== undefined,
       sidebar_row: (win, keys) => state_for(win)?.sidebar_keys.get(keys.join(" ")),
+      tab_range_row: (win, keys) => state_for(win)?.tab_range_keys.get(keys.join(" ")),
+      tab_range_end(win) {
+        for (const [keys, row] of state_for(win)?.tab_range_keys ?? []) if (row.kind === "end") return keys.split(" ");
+        return undefined;
+      },
       scope_tree: (win) => state_for(win)?.tree,
       normal_once_keys: (win) => state_for(win)?.normal_once_keys ?? [],
       focus_keys: (win) => state_for(win)?.focus_keys ?? [],
@@ -1383,6 +1404,15 @@
         else content_pages = Object.freeze({ ...route });
       },
       content_pages: () => content_pages,
+      keep_picked_links(tag, pairs, tab) {
+        picked_links = Number.isSafeInteger(tag) && Array.isArray(pairs) ? { tag, tab, pairs: pairs.slice(0, MAX_PICKED_LINKS) } : undefined;
+      },
+      take_picked_links(tag, tab) {
+        if (picked_links?.tag !== tag || picked_links.tab !== tab) return undefined;
+        const taken = picked_links.pairs;
+        picked_links = undefined;
+        return taken;
+      },
       shut_down() {
         fail_awaited("the module shut down");
         key_taker?.reset();

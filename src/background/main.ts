@@ -73,7 +73,7 @@ import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tr
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab } from "./browser_deps.ts";
 import { create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
-import { create_module_run } from "./browser_module_run.ts";
+import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
 import { create_cmdline_panel } from "./cmdline_panel.ts";
 import { locked_page_command_ids } from "../shared/browser_module_scope.ts";
 import { list_keys } from "./list_keys.ts";
@@ -383,7 +383,14 @@ const browser_module = create_browser_module({
   handlers: { ...browser_module_rpc.handlers, page_position: page_position_handler, "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), run: create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
     const tab = await router_deps.active_tab();
     if (tab) await router_deps.open_cmdline(tab.tab_id, 0, text);
-  }, active_url: async () => (await router_deps.active_tab())?.url, active_page: async () => { const tab = await router_deps.active_tab(); return tab && { tab_id: tab.tab_id, url: tab.url, incognito: tab.incognito !== false }; }, pages_on: () => pages_setting_on(browser.storage.local) }), ...chrome_hints.handlers },
+  }, active_url: async () => (await router_deps.active_tab())?.url, active_page: async () => { const tab = await router_deps.active_tab(); return tab && { tab_id: tab.tab_id, url: tab.url, incognito: tab.incognito !== false }; }, pages_on: () => pages_setting_on(browser.storage.local) }), ...create_tab_range_run({
+    read_keymap: () => stored_keymap(browser.storage.local),
+    run: router.run,
+    range_anchor: async () => {
+      const window_id = (await router_deps.active_tab())?.window_id;
+      return window_id === undefined ? undefined : tab_visual.range_anchor(window_id);
+    },
+  }), ...chrome_hints.handlers },
   on_reply: (reply) => {
     browser_module_rpc.push_answered(reply);
     browser_module_call.hear(reply);

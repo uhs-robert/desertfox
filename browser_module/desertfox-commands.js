@@ -47,7 +47,8 @@
   var MAX_RESIZE_STEPS = 20;
   var PANE_DIRECTIONS = ["left", "right"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
-  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank"];
+  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window"];
+  var PAGE_HINT_FILTERS = ["links", "images"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev"];
   var MAX_DEVTOOLS_KEY_ROWS = 16;
@@ -108,7 +109,7 @@
   var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
   var MAX_SEQUENCE_KEYS = 8;
   var MAX_TREE_BYTES = 32 * 1024;
-  var HELLO_FEATURES = { hint_mode_keys: "hk" };
+  var HELLO_FEATURES = { hint_mode_keys: "hk", hint_links: "hb" };
   var KNOWN_FEATURES = Object.values(HELLO_FEATURES);
   var bad = (problem) => ({ ok: false, problem });
   var is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -123,6 +124,7 @@
     if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
     if (kind === "move_direction") return PANE_MOVE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_MOVE_DIRECTIONS.join(", ")}`;
     if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.some((action) => action === value) ? void 0 : `must be one of ${PAGE_HINT_ACTIONS.join(", ")}`;
+    if (kind === "page_hint_filter") return value === void 0 || PAGE_HINT_FILTERS.some((filter) => filter === value) ? void 0 : `must be one of ${PAGE_HINT_FILTERS.join(", ")}`;
     if (kind === "field_direction") return FIELD_DIRECTIONS.some((each) => each === value) ? void 0 : `must be one of ${FIELD_DIRECTIONS.join(", ")}`;
     if (kind === "heading_direction") return HEADING_DIRECTIONS.some((each) => each === value) ? void 0 : `must be one of ${HEADING_DIRECTIONS.join(", ")}`;
     if (kind === "align_position") return ALIGN_POSITIONS.some((each) => each === value) ? void 0 : `must be one of ${ALIGN_POSITIONS.join(", ")}`;
