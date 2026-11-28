@@ -125,8 +125,9 @@ test("the default table stays small beside its cap", () => {
   const with_modes = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
   assert.ok(with_modes.modes?.sidebar && with_modes.modes.range && with_modes.modes.devtools, "the sets are not measured");
   const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
-  assert.ok(bytes < 16 * 1024, `${bytes} bytes`);
-  assert.ok(bytes < MAX_WHICH_KEY_BYTES / 3);
+  // A user keymap's own rows keep at least 60% of the cap.
+  assert.ok(bytes < 17 * 1024, `${bytes} bytes`);
+  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.4);
 });
 
 test("which-key off sends only the root list, and the skip list and the border follow the settings", () => {

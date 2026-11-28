@@ -32,7 +32,7 @@ type Core = { share_locked_page_rule(rule: { hint_notice(browser: unknown): stri
 
 // One window with two tabs, the core, the tab and scroll feature and the commands feature loaded, and the state written.
 function started({ written = state() as unknown, private_window = false, private_access = false, with_visual = false } = {}) {
-  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [PAGE_KEYS_FILE]: source_of(PAGE_KEYS_FILE), ...(with_visual && { "desertfox-visual.js": source_of("desertfox-visual.js") }) } });
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [PAGE_KEYS_FILE]: source_of(PAGE_KEYS_FILE), ...(with_visual && { "desertfox-visual.js": source_of("desertfox-visual.js"), "desertfox-media.js": source_of("desertfox-media.js") }) } });
   firefox.start_extension({ private_access });
   const window = firefox.make_window({ private_window });
   window.load();

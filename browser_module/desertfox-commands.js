@@ -37,6 +37,9 @@
   var MARK_ADD_KEY = /^[a-zA-Z]$/;
   var MARK_JUMP_KEY = /^[a-zA-Z'`]$/;
 
+  // src/shared/media.ts
+  var FRAME_RULE = { step: 1 / 30, min: 0, max: Infinity, reset: 0 };
+
   // src/shared/browser_module_protocol.ts
   var MAX_KEY_CHARS = 24;
   var FIELD_DIRECTIONS = ["next", "prev"];
@@ -48,13 +51,11 @@
   var PANE_DIRECTIONS = ["left", "right"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
   var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual"];
-  var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"];
+  var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
-  var MODULE_NOTICES = {
-    copied_chars: { kind: "success", text: (n) => n === void 0 || n < 1 ? void 0 : `Copied ${n} character${n === 1 ? "" : "s"}` }
-  };
-  var MODULE_NOTICE_IDS = Object.keys(MODULE_NOTICES);
+  var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous"];
+  var is_notice_id = (value) => MODULE_NOTICE_IDS.includes(value);
   var MAX_NOTICE_COUNT = 1e6;
   var DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
   var MAX_DEVTOOLS_KEY_ROWS = 16;
@@ -109,13 +110,17 @@
     [ROOT_LIST_COMMAND_ID]: {},
     // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
     "mode.caret": {},
-    "mode.visual": { line: "optional_int" }
+    "mode.visual": { line: "optional_int" },
+    // The one-shot media keys (`ap`, `as`, `al`, `aP` and the rest), on the top frame of the selected tab. The module scans and acts with the extension's own media code (browser_module/sources/media.js) and says what it did through `notice.show`.
+    "media.act": { action: "media_action", value: "media_value", times: "optional_int" }
   };
   var CAPTURE_NATIVES = {
     "mark.add": { param: "key", sample: "a" },
     "mark.jump": { param: "key", sample: "a" }
   };
   var JUMP_DIRECTIONS = ["older", "newer"];
+  var MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip"];
+  var MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
   var MODULE_MODES = ["ignore", "insert"];
   var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
   var MAX_SEQUENCE_KEYS = 8;
@@ -148,7 +153,9 @@
     if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
     if (kind === "optional_open_where") return value === void 0 || FIREFOX_PAGE_WHERE.some((where) => where === value) ? void 0 : `must be one of ${FIREFOX_PAGE_WHERE.join(", ")}`;
     if (kind === "optional_text") return value === void 0 || typeof value === "string" ? void 0 : "must be text";
-    if (kind === "module_notice") return typeof value === "string" && Object.hasOwn(MODULE_NOTICES, value) ? void 0 : "must be a notice from the list";
+    if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? void 0 : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
+    if (kind === "media_value") return value === void 0 || MODULE_MEDIA_VALUES.some((each) => each === value) ? void 0 : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
+    if (kind === "module_notice") return is_notice_id(value) ? void 0 : "must be a notice from the list";
     if (kind === "notice_count") return value === void 0 || Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT ? void 0 : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
     if (kind === "optional_int" && value === void 0) return void 0;
     if (typeof value !== "number" || !Number.isFinite(value)) return "must be a number";

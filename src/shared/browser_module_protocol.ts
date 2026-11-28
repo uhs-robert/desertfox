@@ -12,6 +12,7 @@ import { MODULE_FIREFOX_PAGES } from "./firefox_pages.ts";
 import type { WhichKeyBorder } from "./config.ts";
 import { about_pattern_of } from "./match_pattern.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "./mark_names.ts";
+import { clock } from "./media.ts";
 
 // The major version. It moves only for a breaking change, and a different value means the module claims nothing. Anything added later is an optional field that validators ignore when they do not know it.
 export const BROWSER_MODULE_PROTOCOL_VERSION = 1;
@@ -42,7 +43,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT.
-type ArgKind = "module_notice" | "notice_count" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
+type ArgKind = "module_notice" | "notice_count" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -67,8 +68,8 @@ export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
-// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only.
-export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"] as const;
+// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only. `media` needs `hint_media` and goes with `follow` (play or pause) and `yank` only.
+export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"] as const;
 export type PageHintFilter = (typeof PAGE_HINT_FILTERS)[number];
 // `page_links.read` scope of the addresses a session of copy picks kept: this prefix and the session's number. The module hands them over once.
 export const PICKED_LINKS_SCOPE = "picked:";
@@ -79,11 +80,35 @@ export const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"] 
 export type VisualReportMode = (typeof VISUAL_REPORT_MODES)[number];
 // The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
 // A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
+// The ids alone, so a bundle that checks a message's shape (the locked page shim) carries no notice text. MODULE_NOTICES gives each its text.
+export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous"] as const;
+export type ModuleNoticeId = (typeof MODULE_NOTICE_IDS)[number];
+const is_notice_id = (value: unknown): value is ModuleNoticeId => (MODULE_NOTICE_IDS as readonly unknown[]).includes(value);
+// Each text is a plain function, never a call that makes one, so a bundle that leaves the table unread drops it whole.
+const with_players = (text: string, n: number | undefined): string => (n === undefined || n <= 1 ? text : `${text}, ${n} players`);
 export const MODULE_NOTICES = {
   copied_chars: { kind: "success", text: (n: number | undefined) => (n === undefined || n < 1 ? undefined : `Copied ${n} character${n === 1 ? "" : "s"}`) },
-} as const satisfies Record<string, { kind: ToastKind; text: (n: number | undefined) => string | undefined }>;
-export type ModuleNoticeId = keyof typeof MODULE_NOTICES;
-export const MODULE_NOTICE_IDS = Object.keys(MODULE_NOTICES) as ModuleNoticeId[];
+  // The media keys (`media.act`) say what they did in the words the web page's notice uses, from numbers only: a count of players, a speed in hundredths, a volume in percent, a position in whole seconds.
+  media_playing: { kind: "info", text: (n: number | undefined) => with_players("Playing", n) },
+  media_paused: { kind: "info", text: (n: number | undefined) => with_players("Paused", n) },
+  media_speed: { kind: "info", text: (n: number | undefined) => (n === undefined ? undefined : `Speed ${n / 100}x`) },
+  media_volume: { kind: "info", text: (n: number | undefined) => (n === undefined ? undefined : `Volume ${n}%`) },
+  media_volume_muted: { kind: "info", text: (n: number | undefined) => (n === undefined ? undefined : `Volume ${n}%, muted`) },
+  media_seek: { kind: "info", text: (n: number | undefined) => (n === undefined ? undefined : clock(n)) },
+  media_pip_on: { kind: "info", text: () => "Picture-in-picture on" },
+  media_pip_off: { kind: "info", text: () => "Picture-in-picture off" },
+  media_fullscreen_on: { kind: "info", text: () => "Fullscreen on" },
+  media_fullscreen_off: { kind: "info", text: () => "Fullscreen off" },
+  media_none: { kind: "warning", text: () => "No video or audio on this page" },
+  media_no_video: { kind: "warning", text: () => "No video on this page" },
+  media_play_blocked: { kind: "warning", text: () => "The page blocked play until you click it" },
+  media_pip_refused: { kind: "warning", text: () => "This video cannot go to picture-in-picture" },
+  media_fullscreen_refused: { kind: "warning", text: () => "This video cannot go fullscreen" },
+  media_failed: { kind: "warning", text: () => "The player refused" },
+  media_no_next: { kind: "warning", text: () => "No next video" },
+  media_no_previous: { kind: "warning", text: () => "No previous video" },
+} as const satisfies Record<ModuleNoticeId, { kind: ToastKind; text: (n: number | undefined) => string | undefined }>;
+
 // The module copies at most this many characters, so a larger count is refused.
 export const MAX_NOTICE_COUNT = 1_000_000;
 // Each side shows or sends at most one notice per tab in this gap, so a held key cannot flood the bar.
@@ -211,6 +236,8 @@ export const MODULE_COMMAND_ARGS = {
   // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
   "mode.caret": {},
   "mode.visual": { line: "optional_int" },
+  // The one-shot media keys (`ap`, `as`, `al`, `aP` and the rest), on the top frame of the selected tab. The module scans and acts with the extension's own media code (browser_module/sources/media.js) and says what it did through `notice.show`.
+  "media.act": { action: "media_action", value: "media_value", times: "optional_int" },
 } as const satisfies Record<string, Record<string, ArgKind>>;
 
 // The natives whose leaf takes one typed key as an arg (`m` then a letter). The leaf sits under the capture token (the empty one), names the arg in `capture` and leaves it out of `args`. The module fills it from the key typed and runs nothing when the key does not fit the arg. `sample` is a value that fits, so the rest of the args are checked as for any leaf.
@@ -220,6 +247,25 @@ export const CAPTURE_NATIVES: Readonly<Record<string, { param: string; sample: s
 };
 // The directions of the jump list: `<C-o>` is older and `<C-i>` newer.
 export const JUMP_DIRECTIONS = ["older", "newer"] as const;
+
+// The media keys the module runs itself on a locked page (`media.act`), on the top frame of the selected tab. The values are the step words of the default keys. A number value, and the actions of the media mode, need DesertFox's page code.
+export const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip"] as const;
+export const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"] as const;
+// The answer of `media.apply`, JSON text: a notice of MODULE_NOTICES whose id starts `media_`, and its count. Undefined for anything else.
+export type MediaNotice = { notice: ModuleNoticeId; n?: number };
+export function media_notice_of(text: unknown): MediaNotice | undefined {
+  if (typeof text !== "string" || text.length > MAX_MEDIA_NOTICE_CHARS) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!is_record(value) || typeof value.notice !== "string" || !value.notice.startsWith("media_") || !is_notice_id(value.notice)) return undefined;
+  if (arg_problem("notice_count", value.n) !== undefined) return undefined;
+  return { notice: value.notice as ModuleNoticeId, ...(value.n !== undefined && { n: value.n as number }) };
+}
+const MAX_MEDIA_NOTICE_CHARS = 64;
 
 // The commands that set a mode of the module itself, behind the hello flag `mode_keys`. An older module defines none of them, and one unknown native leaf makes it refuse the whole tree, so the extension leaves them out until the hello says the flag.
 export const MODE_KEY_COMMAND_IDS = ["mode.insert", "mode.pass_next", "mode.set"] as const;
@@ -428,7 +474,9 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? undefined : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
   if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.some((where) => where === value) ? undefined : `must be one of ${FIREFOX_PAGE_WHERE.join(", ")}`;
   if (kind === "optional_text") return value === undefined || typeof value === "string" ? undefined : "must be text";
-  if (kind === "module_notice") return typeof value === "string" && Object.hasOwn(MODULE_NOTICES, value) ? undefined : "must be a notice from the list";
+  if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? undefined : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
+  if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.some((each) => each === value) ? undefined : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
+  if (kind === "module_notice") return is_notice_id(value) ? undefined : "must be a notice from the list";
   if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_NOTICE_COUNT) ? undefined : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
   if (kind === "optional_int" && value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isFinite(value)) return "must be a number";
@@ -961,6 +1009,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "page_headings.read": { args: { tab_id: "int" }, reply: true, max_bytes: HEADINGS_REPLY_BYTES },
   // Scrolls the heading at `index` (from 0) of the snapshot the last `page_headings.read` made, as `heading` does on a page with page code. The reply refuses a missing snapshot, an index past it and a heading that left the page.
   "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // A media key in Reader View, whose page code cannot reach the video: the module runs `media.act` on the tab's top frame and refuses any page but Reader View. `gesture` is 1 for a key the user typed on the page, and only then may a play or a picture-in-picture count as user input. The reply value is a `media_` notice (`media_notice_of`).
+  "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
 };
 
 // The module core's fixed refusal of a request whose arg has the wrong shape (`checked_message` in browser_module/desertfox-browser.js). An older module that knows the kind but not a newer value of an arg answers with it.

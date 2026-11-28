@@ -721,6 +721,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
   assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf hx ht rt");
   assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_frames"));
+  assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_media"));
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);

@@ -143,8 +143,9 @@ export async function run_cases(context) {
     await home("bm_windows");
     const frame_scripts = () => chrome(`(async () => Services.mm.getDelayedFrameScripts().filter(([url]) => decodeURIComponent(url).includes("desertfox-browser-module")).length)()`);
     const scripts_before = await frame_scripts();
-    // The core's report script, and one per feature file that adds its own.
-    const expected = 1 + module_files().filter((name) => readFileSync(join(MODULE_DIR, name), "utf8").includes("core.add_frame_script(")).length;
+    // The core's report script, and one per feature file that adds its own, as a function or as text.
+    // A generated file names the core `core2`, as the bundler renames the shadowed name.
+    const expected = 1 + module_files().filter((name) => /\bcore\d*\.add_frame_script(?:_text)?\(/.test(readFileSync(join(MODULE_DIR, name), "utf8"))).length;
     expect(scripts_before === expected, `the module registered ${scripts_before} frame scripts, not ${expected}`);
     const windows_before = (await module_status()).windows;
     await chrome(`(async () => { const w = ${W}.OpenBrowserWindow(); await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished")); })()`);
