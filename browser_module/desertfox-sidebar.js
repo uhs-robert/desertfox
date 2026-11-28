@@ -332,9 +332,9 @@
 
     function after_reply(win, once) {
       if (onces.get(win) === once && once.waiting) return end_once(win, true);
-      // A reply that comes after the sequence was cancelled, or while a newer one runs, must not take the focus back.
-      const newer = latest_once.get(win) !== once;
-      if (once.refocus && !once.cancelled && !newer) win.setTimeout(() => focus_back(win, once.element), 0);
+      // A reply that comes after the sequence was cancelled, or once a newer one started, must not take the focus back. A key can start one before the timer runs.
+      const may_refocus = () => latest_once.get(win) === once && !once.cancelled;
+      if (once.refocus && may_refocus()) win.setTimeout(() => may_refocus() && focus_back(win, once.element), 0);
     }
 
     // A line that opens in the page focuses itself inside the page only, and the window's focus would stay in the sidebar, so later keys would miss it. The module's own line panel takes the focus itself.

@@ -183,6 +183,20 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
+  await run_case("Alt+O o opens the prompt in the web page with the focus there, so the keys typed next go into it", async () => {
+    await select_first_tab();
+    await show_history();
+    await into_list();
+    await press_keys(...ALT("o"));
+    await press_keys("o");
+    await explain(wait_cmdline((line) => line.open && line.ready && line.focused, "the prompt of o to open in the page with the focus"));
+    const before = (await wait_cmdline((line) => line.open, "the prompt")).value;
+    await press_keys("xyz");
+    await explain(wait_cmdline((line) => line.value === `${before}xyz`, "xyz typed after the prompt opened to reach it"));
+    await close_cmdline();
+    await hide_panel();
+  });
+
   await run_case("Alt+O : with keys typed fast puts them in the line, on a web page and on about:preferences, and the web page's line takes later keys", async () => {
     await select_first_tab();
     await show_history();

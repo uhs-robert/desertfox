@@ -388,6 +388,9 @@ const browser_module = create_browser_module({
     // Keys typed fast behind a one-shot line key in the sidebar: the module held them, and the line in the page never saw them.
     const held = tab && (await has_content_script(tab.tab_id)) ? await take_held_keys((kind, args) => browser_module_call.call(kind, args)) : "";
     if (tab) await router_deps.open_cmdline(tab.tab_id, 0, text + held);
+  }, take_held: async () => {
+    const tab = await router_deps.active_tab();
+    if (tab && (await has_content_script(tab.tab_id))) await take_held_keys((kind, args) => browser_module_call.call(kind, args));
   }, active_url: async () => (await router_deps.active_tab())?.url, active_page: async () => { const tab = await router_deps.active_tab(); return tab && { tab_id: tab.tab_id, url: tab.url, incognito: tab.incognito !== false }; }, pages_on: () => pages_setting_on(browser.storage.local) }), ...create_tab_range_run({
     read_keymap: () => stored_keymap(browser.storage.local),
     run: router.run,

@@ -1119,6 +1119,39 @@ test("a reply after a cancel or under a newer sequence brings no focus back, and
   assert.equal(done_row.focused, 1);
 });
 
+test("a forwarded leaf inside a Space hold that the user then cancels brings no focus back with its late reply", async () => {
+  const { page, panel_doc, focus, press, answer_runs, run_timers, runs } = once_setup({ written: state({ tree: E_TREE }) });
+  const row = panel_row(panel_doc);
+  focus(row);
+  for (const key of ["E", " ", "H"]) press(key, { shiftKey: key !== " " });
+  assert.deepEqual(runs(), [{ keys: "E H", count: 0 }]);
+  press("Escape");
+  focus(page);
+  answer_runs();
+  await settle();
+  run_timers();
+  assert.equal(row.focused, 0);
+});
+
+test("held_keys.take moves no focus when the focus already left the sidebar place or the module's line panel is open", async () => {
+  const left = once_setup({ written: chord_state() });
+  left.focus(panel_row(left.panel_doc));
+  left.press("o", alt_o);
+  left.press(":");
+  left.focus(make_node(left.main_doc, "toolbarbutton"));
+  left.write({ id: "h2", kind: "held_keys.take", args: {} });
+  await settle();
+  assert.equal(left.page.focused, 0, "the focus moved after it left the sidebar");
+  const panel = once_setup({ written: chord_state() });
+  panel.focus(panel_row(panel.panel_doc));
+  panel.press("o", alt_o);
+  panel.press(":");
+  panel.main_doc.getElementById = (id: string) => (id === "desertfox-cmdline-panel" ? { state: "showing" } : null);
+  panel.write({ id: "h3", kind: "held_keys.take", args: {} });
+  await settle();
+  assert.equal(panel.page.focused, 0, "the focus moved while the line panel opened");
+});
+
 test("after a line key a reset ends the wait at the next key, and the extension's held_keys.take ends the hold and moves the window's focus to the page line", async () => {
   const reset = once_setup({ written: chord_state() });
   reset.focus(panel_row(reset.panel_doc));
