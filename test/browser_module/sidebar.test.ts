@@ -1489,3 +1489,28 @@ test("the Escape the user remapped leaves the search box for the list, and <A-Es
   assert.ok(world.press("[", { ctrlKey: true }).prevented);
   assert.equal(row.focused, 1);
 });
+
+test("the Alt keyup after <A-?> in the search box stops too, so Firefox opens no menu bar, and with no list drawn it passes", () => {
+  const alt_up = (world: ReturnType<typeof field_setup>) => {
+    const event = key_event("Alt");
+    world.root.fire("keyup", event);
+    return event.prevented;
+  };
+  const world = field_setup();
+  world.focus(world.make_field());
+  assert.equal(alt_up(world), false, "a lone Alt keyup stopped");
+  world.press("?", { altKey: true });
+  assert.equal(alt_up(world), true);
+  const bare = field_setup({ draws: false });
+  bare.focus(bare.make_field());
+  bare.press("?", { altKey: true });
+  assert.equal(alt_up(bare), false, "the Alt keyup stopped though Firefox kept the key");
+});
+
+test("a key the sidebar takes while the root list is up hides the list, because the window never hears it", () => {
+  const world = field_setup();
+  world.focus(world.make_field());
+  world.press("?", { altKey: true });
+  assert.ok(world.press("[", { ctrlKey: true }).prevented);
+  assert.deepEqual(world.shown, [true, false]);
+});
