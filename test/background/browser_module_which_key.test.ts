@@ -249,6 +249,17 @@ test("a module with mode_keys but no v code gets the insert leaves and no caret 
   assert.deepEqual(leaf_at(world.state()?.tree, ["i"]), { native: "mode.insert", args: {} });
 });
 
+test("an about: page's tree has no caret or visual leaf for a hello without the v code, and has them with it", async () => {
+  const keymap = compile_config({ config: { ...empty_config(), settings: { site_rules: [{ site: "about:config", bind: { Q: { id: "page.reload" } } }] } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+  for (const [f, expected] of [[undefined, false], ["v", true]] as const) {
+    const { module, state, config } = setup({ hello: { v: 1, module_version: "1", mode_keys: true, ...(f && { f }) } });
+    config.keymap = keymap;
+    await module.sync();
+    assert.ok(state()?.address_trees?.[0]?.tree.children["Q"], "the about: tree is there");
+    assert.deepEqual(MODE_LEAF_KEYS.map((keys) => leaf_at(state()?.address_trees?.[0]?.tree, keys) !== undefined), MODE_LEAF_KEYS.map(() => expected));
+  }
+});
+
 test("the help.whichkey leaf follows the hello flag on an about: page's tree too", async () => {
   const keymap = compile_config({ config: { ...empty_config(), settings: { site_rules: [{ site: "about:config", bind: { Q: { id: "page.reload" } } }] } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
   const root_leaves = (state: ModuleState | undefined) => Object.entries(state?.address_trees?.[0]?.tree.children ?? {}).filter(([, node]) => typeof node === "object" && "native" in node && node.native === "help.whichkey").map(([token]) => token);

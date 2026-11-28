@@ -1,7 +1,7 @@
 // DesertFox browser module, the visual feature: caret and visual mode on a parent-process about: page (about:preferences, about:support, about:addons). See docs/design/browser_module.md, "Caret and visual mode on about: pages".
 // It uses Firefox's own caret browsing and selection, and the status bar shows CARET, VISUAL or V-LINE. It runs the native commands `mode.caret` and `mode.visual {line?}` that a key leaf of the tree names, and that a later hint pick can call with a `target` element in the run context.
 // Moves inside a mode stay Firefox's own (the arrow keys, and Shift with them to extend). Escape ends the mode. The motion engine is a later piece.
-// The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape, a tab switch, a page that goes away, a closing window, the module or the setting turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
+// The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape, a tab switch, a page that goes away, a closing window, the window losing the focus, the user changing the setting, the module turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
 // In a window it asks the core to load it into the core sandbox, where it defines the commands once per process.
 
 (function desertfox_browser_module_visual(scope) {
@@ -203,7 +203,7 @@
     // Escape ends the mode and goes no further. A key the core or the page already used, such as an Escape that left a field, leaves the mode as it is.
     // The key came from the mode's own page: its document, or the tab's <browser> when no document has the focus. The address bar, the find bar, DevTools, a subdialog and a menu keep their own Escape.
     // With the focus on no element of the page, the key targets the <browser> or the window's own frame.
-    const NO_FOCUS_TARGETS = new Set(["browser", "tabbrowser", "tabpanels", "body", "window"]);
+    const NO_FOCUS_TARGETS = new Set(["tabbrowser", "tabpanels", "body", "window"]);
     const from_page = (record, event) => {
       const target = event.originalTarget ?? event.target;
       if (target === record.browser || target?.ownerDocument === record.doc || target?.ownerDocument === record.top_doc) return true;

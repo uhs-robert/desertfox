@@ -255,6 +255,10 @@ test("an Escape from outside the mode's page keeps Firefox's own: the address ba
     assert.equal(event.prevented || event.stopped, false);
     assert.equal(w.firefox.read_pref(CARET), true, "the mode stays");
   }
+  const panel_browser = { ownerDocument: w.window.win.document, localName: "browser" };
+  const from_panel = w.window.press(key_event("Escape", { target: panel_browser, originalTarget: panel_browser } as never));
+  assert.equal(from_panel.prevented || from_panel.stopped, false, "a chrome browser that is not the tab, such as the command line panel, keeps its Escape");
+  assert.equal(w.firefox.read_pref(CARET), true, "the mode stays");
   const panels = { ownerDocument: w.window.win.document, localName: "tabpanels" };
   const unfocused = w.window.press(key_event("Escape", { target: panels, originalTarget: panels } as never));
   assert.ok(unfocused.prevented, "an Escape with the focus on no element is the page's");
