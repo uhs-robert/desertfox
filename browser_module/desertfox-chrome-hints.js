@@ -95,7 +95,7 @@
     const PERMISSION_LIST_URLS = new Set([`${PREFERENCES_DIALOGS}permissions.xhtml`, `${PREFERENCES_DIALOGS}sitePermissions.xhtml`]);
     const PRINT_URL = "chrome://global/content/print.html";
     const SANITIZE_URL = "chrome://browser/content/sanitize_v2.xhtml";
-    // Manage Data (Remove All, Remove Selected, Save Changes) and its Remove Selected confirm delete cookies and site storage for good.
+    // Manage Data (Remove All, Remove Selected, Save Changes) deletes cookies and site storage for good. Its Remove Selected confirm opens as a native window gB never labels, so that row is a guard only.
     const SITE_DATA_URLS = [`${PREFERENCES_DIALOGS}siteDataSettings.xhtml`, `${PREFERENCES_DIALOGS}siteDataRemoveSelected.xhtml`];
     const BOOKMARK_PROPERTIES_URL = "chrome://browser/content/places/bookmarkProperties.xhtml";
     // What a pick of a control in these dialogs waits on (`grants`).
@@ -106,7 +106,7 @@
       [PRINT_URL, (element) => !(["select", "summary", "moz-segmented-control-item"].includes(element.localName) || (element.localName === "input" && PRINT_AT_ONCE_INPUTS.has(element.getAttribute("type") ?? "text")) || element.id === "cancel-button")],
       [SANITIZE_URL, (element) => !(["checkbox", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "sanitizeDialogClose")],
       [FILE_HANDLER_URL, (element) => !(["radio", "menulist"].includes(element.localName) || element.getAttribute("dlgtype") === "cancel" || element.id === "chooseButton")],
-      ...SITE_DATA_URLS.map((url) => [url, (element) => !(["searchBox", "sitesList"].includes(element.id) || element.getAttribute("dlgtype") === "cancel" || closest_of(element, (at) => at.id === "sitesList"))]),
+      ...SITE_DATA_URLS.map((url) => [url, (element) => !(["searchBox", "sitesList"].includes(element.id) || element.getAttribute("dlgtype") === "cancel")]),
       [BOOKMARK_PROPERTIES_URL, () => false],
     ]);
     // Controls beyond CONTROLS that a dialog's labels take. A text field there still never types: its pick only focuses it, as on a page.

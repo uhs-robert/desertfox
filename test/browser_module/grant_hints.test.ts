@@ -1005,7 +1005,7 @@ async function typed_dialog_pick(url: string, specs: Spec[], target: string, typ
 }
 
 test("a pick in a grant dialog must name the label the user typed, so an extension cannot pick another control", async () => {
-  for (const [url, specs, target, other] of [[PRINT_URL, PRINT_SPECS, "print-button", "cancel-button"], [SANITIZE_URL, SANITIZE_SPECS, "accept", "cancel"]] as const) {
+  for (const [url, specs, target, other] of [[PRINT_URL, PRINT_SPECS, "print-button", "cancel-button"], [SANITIZE_URL, SANITIZE_SPECS, "accept", "cancel"], [SITE_DATA_URL, SITE_DATA_SPECS, "accept", "cancel"]] as const) {
     const wrong = await typed_dialog_pick(url, [...specs], target, other);
     assert.equal(wrong.reply?.error, "The keys typed do not name this hint", url);
     assert.equal(marked(wrong.chrome), false, `${url} marked a control the user did not type`);
