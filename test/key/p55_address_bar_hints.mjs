@@ -109,6 +109,8 @@ export async function run_cases(context) {
     expect(labels.length === 3 && [1, 2, 3].every((n) => labels.some((label) => label.target === address_of(n))), `F did not label exactly the three bookmarks: ${JSON.stringify(labels)}`);
     await press_keys(...labels.find((label) => label.target === address_of(1)).text.split(""));
     await poll_until("F to open the bookmark's address in a new tab", async () => (await opened()).includes(address_of(1)), { timeout_ms: 5000 });
+    // F opens in the background, so the stages below still read this case's tab.
+    expect((await results()).url === url_of("page", "ab_realm"), `F left another tab in front: ${(await results()).url}`);
 
     await chrome(`(async () => { const w = ${W}; w.gURLBar.value = ""; w.gURLBar.view.close(); })()`);
     await into_results();
