@@ -121,16 +121,29 @@
       const [high, low] = [luminance(first), luminance(second)].sort((a, b) => b - a);
       return (high + 0.05) / (low + 0.05);
     }
-    // The rgb of a checked hex color, or of the `rgb(...)` form that getComputedStyle gives. Alpha is ignored. Anything else is undefined.
+    // [r, g, b, alpha] of a checked hex color or of the `rgb(...)` and `rgba(...)` forms that getComputedStyle gives, or undefined for anything else.
     function rgb_of(text) {
       const value = String(text).trim();
       if (COLOR.test(value)) {
         const digits = value.slice(1);
         const full = digits.length <= 4 ? [...digits].map((digit) => digit + digit).join("") : digits;
-        return [0, 2, 4].map((at) => parseInt(full.slice(at, at + 2), 16));
+        const [r, g, b, a] = [0, 2, 4, 6].map((at) => (full.length > at ? parseInt(full.slice(at, at + 2), 16) : undefined));
+        return [r, g, b, a === undefined ? 1 : a / 255];
       }
-      const match = /^rgba?\(\s*(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)/.exec(value);
-      return match ? [match[1], match[2], match[3]].map(Number) : undefined;
+      const number = "(\\d+(?:\\.\\d+)?)";
+      const match = new RegExp(`^rgba?\\(\\s*${number}[,\\s]+${number}[,\\s]+${number}(?:\\s*[,/]\\s*${number}(%?))?\\s*\\)$`).exec(value);
+      if (!match) return undefined;
+      const alpha = match[4] === undefined ? 1 : Number(match[4]) / (match[5] === "%" ? 100 : 1);
+      return [Number(match[1]), Number(match[2]), Number(match[3]), alpha];
+    }
+    // The opaque background behind the bar: its own, else the nearest ancestor's. Undefined when none is found or one is unreadable, so the check is skipped.
+    function opaque_background_of(node) {
+      for (let at = node; at; at = at.parentElement) {
+        const color = rgb_of(win.getComputedStyle(at).backgroundColor);
+        if (!color) return undefined;
+        if (color[3] >= 1) return color;
+      }
+      return undefined;
     }
     const tabs_label = (index, count) => `[${index + 1}/${count}]`;
     // Reader View shows the page it holds, as the address bar does for a page in it.
@@ -350,7 +363,8 @@
       if (name === "mode") {
         if (!facts.enabled) return undefined;
         const label = view.pass ? "PASS" : view.site || MODE_LABELS[view.mode];
-        return { name, text: label, role: view.pass ? MODE_ROLES.pass : view.site ? MODE_ROLES.site : MODE_ROLES[view.mode] };
+        // `pad` is the columns the style adds around the label: the badge's padding, or the text style's dashes.
+        return { name, text: label, role: view.pass ? MODE_ROLES.pass : view.site ? MODE_ROLES.site : MODE_ROLES[view.mode], pad: facts.mode_style === "badge" ? 2 : 6 };
       }
       if (name === "pending") {
         const text = (view.count ?? "") + view.pending.join("");
@@ -383,7 +397,7 @@
       return out;
     }
 
-    const widget_chars = (widget) => [...widget.text].length + (widget.name === "container" ? 2 : widget.name === "mode" ? 2 : 0);
+    const widget_chars = (widget) => [...widget.text].length + (widget.name === "container" ? 2 : widget.name === "mode" ? widget.pad : 0);
 
     // While a message shows it takes the place of the pending keys and the macro register, on the side the settings give the first of them. With neither set it follows the mode badge. It never takes the mode's place.
     function names_with_message(left, right) {
@@ -585,6 +599,7 @@
       if (held === "pass") view.pass = true;
       return {
         enabled: view_state.enabled,
+        mode_style: view_state.mode_style,
         view,
         now,
         container: container_of(tab),
@@ -638,20 +653,22 @@
       bar.style.setProperty("--dfx-round", radius);
     }
 
-    // Text on the bar needs the contrast of body text, and the mode colors are made for a badge. A role that fails against the bar's real background draws in the theme's text color. Read once per change of the look, not per render.
+    // Text on the bar needs the contrast of body text, and the mode colors are made for a badge. A role that fails against the bar's real background draws in the bar's own text color. When that fails too, it draws in black or white, whichever reads better. Read once per change of the look, not per render.
     function apply_ink(mode_style) {
       const key = [mode_style, last_theme, last_look].join("|");
       if (key === last_ink) return;
       last_ink = key;
       for (const role of INK_ROLES) bar.style.removeProperty(`--dfx-ink-${role}`);
       if (mode_style === "badge") return;
-      const style = win.getComputedStyle(bar);
-      const background = rgb_of(style.backgroundColor);
+      const background = opaque_background_of(bar);
       if (!background) return;
+      const style = win.getComputedStyle(bar);
+      const toolbar_text = rgb_of(style.color);
+      const fallback = toolbar_text && contrast_of(toolbar_text, background) >= MIN_TEXT_CONTRAST ? "var(--toolbar-color, -moz-dialogtext)" : contrast_of([0, 0, 0], background) >= contrast_of([255, 255, 255], background) ? "#000" : "#fff";
       for (const role of INK_ROLES) {
         const own = style.getPropertyValue(`--desertfox-mode-${role}`);
         const color = rgb_of(own !== "" ? own : style.getPropertyValue("--desertfox-mode-normal"));
-        if (color && contrast_of(color, background) < MIN_TEXT_CONTRAST) bar.style.setProperty(`--dfx-ink-${role}`, "var(--desertfox-fg-core, var(--toolbar-color, -moz-dialogtext))");
+        if (color && contrast_of(color, background) < MIN_TEXT_CONTRAST) bar.style.setProperty(`--dfx-ink-${role}`, fallback);
       }
     }
 
