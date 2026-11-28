@@ -993,11 +993,11 @@ test("gB in a panel list starts the lent hints with the whole binding, though th
   const calls = with_lent_start(run);
   run.focus(panel_row(run.panel_doc));
   assert.ok(run.press("g").prevented, "the g of gg was not taken");
-  assert.deepEqual(calls, []);
+  assert.equal(calls.length, 0);
   const second = run.press("B");
   assert.ok(second.prevented);
   assert.equal(calls.length, 1);
-  assert.deepEqual([calls[0]!.keys, calls[0]!.count, calls[0]!.window, calls[0]!.browser], ["g B", 0, run.win, (run.win as { SidebarController: { browser: unknown } }).SidebarController.browser]);
+  assert.deepEqual([calls[0]!.keys, calls[0]!.count, calls[0]!.window, calls[0]!.browser], ["g B", 0, run.win, (run.win as unknown as { SidebarController: { browser: unknown } }).SidebarController.browser]);
   assert.equal((calls[0]!.event as { isTrusted: boolean }).isTrusted, true);
   run.run_timers();
   assert.deepEqual(run.typed, [], "the binding moved the list");
