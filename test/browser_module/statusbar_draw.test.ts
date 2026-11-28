@@ -158,8 +158,8 @@ test("a narrow bar drops the widgets of the lowest priority first and never the 
   fixture.resize(2000);
   fixture.run_frames();
   assert.deepEqual(fixture.widgets("right"), ["50%", "[1/2]", "example.com/a"]);
-  // NORMAL, g, recording @q and the tab place need about 60 columns of 8 px.
-  fixture.resize(8 * 40 + 16);
+  // NORMAL, g, recording @q and the tab place need about 64 columns of 8 px.
+  fixture.resize(8 * 44 + 16);
   fixture.run_frames();
   assert.deepEqual(fixture.widgets("right"), ["[1/2]"]);
   assert.equal(fixture.widgets("left")[0], "NORMAL");
