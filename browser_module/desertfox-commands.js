@@ -487,8 +487,9 @@
       }
       return text;
     }
-    function new_walk(win, browser2, text, notice) {
+    function new_walk(win, browser2, text, notice, more_hint_keys) {
       const parsed = JSON.parse(text);
+      if (Array.isArray(more_hint_keys)) parsed.hint_keys = [...Array.isArray(parsed.hint_keys) ? parsed.hint_keys : [], ...more_hint_keys.filter((path) => typeof path === "string" && path !== "")];
       const tree = notice === void 0 ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
       const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
       const find_keys = new Set(Array.isArray(tree.find_keys) ? tree.find_keys : []);
@@ -503,7 +504,7 @@
     }
     const REGISTER_PREFIX = '"';
     const CAPTURE_KEYS = { "mark.add": MARK_ADD_KEY, "mark.jump": MARK_JUMP_KEY };
-    function run_native(leaf, result, context, typed) {
+    function run_native(leaf, result, context, typed, run = core2.run_command) {
       const { native, count_rule, capture } = leaf;
       if (capture !== void 0 && !(Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed))) return true;
       const args = capture === void 0 ? leaf.args : { ...leaf.args, [capture]: typed };
@@ -511,7 +512,7 @@
       const counted = count !== void 0 && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
       const times = count !== void 0 && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1;
       for (let time = 0; time < times; time++) {
-        if (!core2.run_command(native, counted, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat })) return false;
+        if (!run(native, counted, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat })) return false;
       }
       return true;
     }
@@ -574,6 +575,18 @@
       }
       if (row === "help.whichkey") return show_which_key(context);
       return row === "page.send_key" && core2.send_escape(context);
+    }
+    function mode_key(context, token) {
+      const { browser: browser2 } = context;
+      if (is_pass_armed(browser2)) {
+        set_flag(pass_armed, browser2, false);
+        return false;
+      }
+      if (is_inserted(browser2)) return insert_key(context, token);
+      if (!is_ignored(browser2)) return void 0;
+      if (token !== IGNORE_TOGGLE_KEY) return false;
+      set_flag(ignored, browser2, false);
+      return true;
     }
     function line_hold_key(win, browser2, event) {
       const hold = holds.get(win);
@@ -642,21 +655,32 @@
     function run_leaf(result, path, walk, context, token, on_reply) {
       const leaf = result.leaf.scope;
       if (leaf === "forward") {
+        if (result.register_keys_ === void 0 && walk.caller?.forward?.(path.join(" "), result.count ?? 0) === true) return true;
         if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
         if (result.register_keys_ !== void 0 && !walk.sends_register) return true;
         return forward(result, path, walk, context.window, on_reply);
       }
       if (result.register_keys_ !== void 0 && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
       if (leaf === NOTICE_LEAF) return notice_once(path, context.browser);
+      if (leaf === PAGE_HINT_LEAF && walk.caller?.hint_start) {
+        walk.caller.hint_start(path.join(" "), result.count ?? 0, context.event);
+        return true;
+      }
       if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
-      return run_native(leaf, result, context, token);
+      return run_native(leaf, result, context, token, walk.caller?.run_native);
     }
-    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to } = {}) {
+    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
       const text = tree === void 0 ? "" : tree_text(tree);
       if (text === "") return void 0;
       reset_walk(win);
-      const walk = new_walk(win, browser2, text, hint_leaves === true ? hint_notice_of(browser2, win) : void 0);
+      const caller_hints = typeof hint_start === "function";
+      const walk = new_walk(win, browser2, text, caller_hints ? PAGE_HINTS : hint_leaves === true ? hint_notice_of(browser2, win) : void 0, caller_hints ? hint_paths : void 0);
       walk.once = true;
+      walk.caller = {
+        ...typeof native_runner === "function" && { run_native: native_runner },
+        ...typeof forward_hook === "function" && { forward: forward_hook },
+        ...caller_hints && { hint_start }
+      };
       const binding_tokens = [];
       let line_hold;
       let finished = false;
@@ -679,6 +703,11 @@
         if (token === null) return { kind: "pending" };
         if (!still_on_its_page()) return { kind: "ended" };
         if (event.repeat && walk.held && token === "<Space>") return { kind: "pending" };
+        if (modes === true && walk.pending === void 0) {
+          const insert_keys = { get: (key) => core2.insert_row?.(win, key) ?? (key === "<Escape>" ? "mode.escape" : void 0) };
+          const taken = mode_key({ window: win, browser: browser2, tab: win.gBrowser.getTabForBrowser(browser2), event, in_field: false, insert_keys }, token);
+          if (taken !== void 0) return { kind: "mode", taken: taken === true };
+        }
         const { result, path } = advance(walk, token);
         if (result.kind_ !== "pending" || result.typed_.length > 0) binding_tokens.push(token);
         if (result.kind_ === "pending") return { kind: "pending" };

@@ -24,7 +24,7 @@
 //   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a flag), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
 //   log_once(text)             One line in the browser console per distinct text.
-//   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURES below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
+//   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURE_BITS below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
 //   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, walk(context, options)? }. walk backs key_walk below. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
@@ -41,9 +41,10 @@
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
-//   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, return_focus_to? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
+//   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
 //                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_taken` hears the extension take a line key's held text.
 //                              `hint_leaves: true` makes the hint keys act as they do on the tab's page, for a walk the page's own keys started. `return_focus_to` is the element that had the focus: the focus goes back to it after the leaf, by the one rule every one-shot shares.
+//                              `run_native`, `forward`, `hint_start` and `hint_paths` let a caller outside the page run the native, forward and hint leaves on its own target, and `modes` lets the tab's modes take a key first (see `once_walk`). The print dialog feature uses them.
 //                              The which-key panels follow it: the root list shows at once when there is no group, until the first key or the end.
 //   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
 //   tab_of_toolbox_address(address, win)  In the sandbox: the tab of `win` that a toolbox opened as a tab inspects, from its address `about:devtools-toolbox?type=tab&id=<browser id>`, or undefined. Only the parameters `type` and `id` count, so a remote target (`remoteId`) maps to nothing, and only a tab of `win` itself.
@@ -427,19 +428,30 @@
 
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
-    // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
+    // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7 };
+    // The extension drops a longer `b` whole.
+    const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();
+
+    // Bit n sets bit n & 3 of hex digit n >> 2, counted from the right.
+    function bits_hex(indices) {
+      const digits = [];
+      for (const index of indices) digits[index >> 2] = (digits[index >> 2] ?? 0) | (1 << (index & 3));
+      return Array.from(digits, (digit) => (digit ?? 0).toString(16)).reverse().join("");
+    }
 
     // The hello goes once to each extension object, only while the module is on, and again when a flag changes. The extension reads it as foreign input.
     function say_hello(extension, again = false) {
       if (!active || !extension || (hello_for.has(extension) && !again) || !enabled_by_pref()) return;
       hello_for.add(extension);
       const flags = Object.fromEntries([...hello_flags].filter((name) => HELLO_FLAGS.includes(name)).map((name) => [name, true]));
-      const features = [...hello_flags].filter((name) => Object.hasOwn(HELLO_FEATURES, name)).map((name) => HELLO_FEATURES[name]);
+      const features = [...hello_flags].filter((name) => Object.hasOwn(HELLO_FEATURE_BITS, name));
+      const codes = features.filter((name) => Object.hasOwn(HELLO_FEATURES, name)).map((name) => HELLO_FEATURES[name]);
       // A rewrite for a flag is no new hello: the extension sends the DevTools table once per matched hello, so a feature must keep what it has.
       if (!again) for (const fn of hello_listeners) fn();
-      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(features.length > 0 && { f: features.join(" ") }) });
+      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }) });
     }
 
     function take_back_hello() {
@@ -1352,7 +1364,8 @@
       },
       log_once,
       set_hello_flag(name, on) {
-        if ((!HELLO_FLAGS.includes(name) && !Object.hasOwn(HELLO_FEATURES, name)) || typeof on !== "boolean") {
+        const is_feature = Object.hasOwn(HELLO_FEATURE_BITS, name) && HELLO_FEATURE_BITS[name] < MAX_HELLO_FEATURE_BIT_DIGITS * 4;
+        if ((!HELLO_FLAGS.includes(name) && !is_feature) || typeof on !== "boolean") {
           log_once(`refused the hello flag ${String(name)}`);
           return false;
         }
@@ -1423,7 +1436,8 @@
         }
         const address = address_entry(state, win, browser);
         if (address?.off) return undefined;
-        const walk = key_taker.walk({ window: win, browser, tree: address?.tree ?? state.tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to });
+        const { run_native, forward, hint_start, hint_paths, modes } = options ?? {};
+        const walk = key_taker.walk({ window: win, browser, tree: address?.tree ?? state.tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths, modes: modes === true });
         if (!walk) return undefined;
         // The holder stops the keydown before the which-key feature's own listener hears it, so the list closes here.
         let root_shown = options?.group === undefined;
