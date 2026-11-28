@@ -142,7 +142,7 @@ test("no start comes from a key a script made, from a page the module does not l
   const { build } = preferences();
   const synthetic = start_on("about:preferences", build);
   assert.equal(synthetic.hint_key("f", 0, key_event("f", { isTrusted: false })), false);
-  for (const [url, options] of [["about:support", {}], ["about:logins", {}], ["about:memory", {}], ["about:crashes", {}], ["about:profiling", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
+  for (const [url, options] of [["about:logins", {}], ["about:memory", {}], ["about:crashes", {}], ["about:profiling", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
     const run = start_on(url, preferences().build, options);
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), false, `${url} ${JSON.stringify(options)}`);
     assert.equal(run.hint_key(), false, `${url} ${JSON.stringify(options)}`);
@@ -906,7 +906,7 @@ function view_row(top: number, href: string) {
 }
 
 test("the pages of the allowlist's later rows are labelled in the parent process and only there", () => {
-  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry"]) {
+  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:debugging#/runtime/this-firefox"]) {
     const run = start_on(url, () => {});
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), true, url);
     for (const options of [{ remote: true }, { principal: { isSystemPrincipal: false } }]) {
@@ -959,6 +959,45 @@ test("on about:unloads the Unload button waits for Enter and the rest of the all
     const session = await labelled_session(plain_run, 6);
     assert.equal((await session.pick(target))?.ok, true);
     assert.equal(target.clicks, 1, `${url}: a pick waited`);
+  }
+});
+
+test("on about:support, about:profiles, about:processes and about:debugging every pick waits for Enter, whatever the element, and another key cancels it", async () => {
+  for (const url of ["about:support", "about:profiles", "about:processes", "about:debugging#/runtime/this-firefox"]) {
+    const make = () => ({ button: el("button", 20, 20), plain_link: link("https://a.test/", 100, 20), box: el("div", 200, 20, { className: "plain" }), input: el("input", 300, 20, { type: "checkbox" }) });
+    for (const name of ["button", "plain_link", "box", "input"] as const) {
+      const parts = make();
+      const target = parts[name];
+      const run = start_on(url, (root) => root.append(...Object.values(parts)));
+      const { pick } = await labelled_session(run, 5, "follow", { filter: "every" });
+      assert.equal((await pick(target))?.ok, true, `${url} ${name}`);
+      assert.equal(target.clicks, 0, `${url}: a pick of the ${name} ran with no Enter`);
+      assert.ok(run.marked(), `${url}: no mark on the ${name}`);
+      run.chrome.clock.now += DWELL_MS;
+      assert.ok(run.chrome.press("Enter").prevented);
+      assert.equal(target.clicks, 1, `${url}: the user's Enter did not run the ${name}`);
+    }
+    const cancelled = make();
+    const run = start_on(url, (root) => root.append(...Object.values(cancelled)));
+    const { pick } = await labelled_session(run, 6, "follow", { filter: "every" });
+    assert.equal((await pick(cancelled.button))?.ok, true);
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("j");
+    assert.equal(cancelled.button.clicks, 0, `${url}: a key other than Enter ran the pick`);
+    assert.equal(run.marked(), false, `${url}: the mark stayed after another key`);
+  }
+});
+
+test("on about:processes a rewrite of the kill button's class to the same value keeps the Enter mark, and a different value ends it", async () => {
+  for (const [value, kept] of [["action-icon", true], ["action-icon close-icon", false]] as const) {
+    const kill = el("button", 20, 20, { className: "action-icon" });
+    kill.setAttribute("class", "action-icon");
+    const run = start_on("about:processes", (root) => root.append(kill));
+    const { pick } = await labelled_session(run, 5);
+    assert.equal((await pick(kill))?.ok, true);
+    assert.ok(run.marked());
+    run.chrome.mutate(kill, "class", value);
+    assert.equal(run.marked(), kept, `class written as "${value}"`);
   }
 });
 
