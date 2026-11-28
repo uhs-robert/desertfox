@@ -587,6 +587,20 @@ export async function run_cases(context) {
     await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
   });
 
+  await run_case("E then J in a DevTools window docks the toolbox at the bottom of the browser window, and the browser works after the DevTools window is gone", async () => {
+    await home("bm_dt_pane_moves_window");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    const host = () => chrome(`(async () => { ${TOOLBOX} return tb?.hostType ?? null; })()`);
+    await in_devtools_window(async () => {
+      await press_keys("E", "J");
+      await poll_until("EJ to dock the DevTools window at the bottom", async () => (await host()) === "bottom", { timeout_ms: 5000 });
+    });
+    await chrome(`(async () => { ${TOOLBOX} await tb.destroy(); })()`);
+    await open_tab(TREE_PAGE);
+    expect((await chrome(`(async () => ${W}.gBrowser.selectedTab.linkedBrowser.currentURI.spec)()`)) === TREE_PAGE, "the browser window does not open a tab after DevTools closed");
+  });
+
   await run_case("gt, gT, J and K work in a DevTools window too", async () => {
     await home("bm_dt_tool_keys_window");
     await open_tab(TREE_PAGE);

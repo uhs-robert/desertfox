@@ -106,7 +106,8 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
       firefox.set_named_pref("sidebar.position_start", !(firefox.Services as PrefReader).prefs.getBoolPref("sidebar.position_start", true));
     }) as (() => void) | undefined,
   };
-  const toolbox: { hostType: string; currentToolId: string; focusTool: ((id: string) => number) | undefined; win: { focus(): number } | undefined; switchHost: ((host: string) => Promise<unknown> | null) | undefined } = {
+  const toolbox: { topWindow: unknown; hostType: string; currentToolId: string; focusTool: ((id: string) => number) | undefined; win: { focus(): number } | undefined; switchHost: ((host: string) => Promise<unknown> | null) | undefined } = {
+    topWindow: null,
     hostType: "bottom",
     currentToolId: "webconsole",
     focusTool: (id: string) => calls.push(`focus tool ${id}`),
@@ -117,7 +118,7 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
       toolbox.hostType = host;
     },
   };
-  const shim = { initialized: true, toolbox: toolbox as typeof toolbox | null, isInitialized: () => shim.initialized, getToolboxForTab: (tab: FakeTab) => (tab === selected ? shim.toolbox : null) };
+  const shim = { initialized: true, toolbox: toolbox as typeof toolbox | null, isInitialized: () => shim.initialized, getToolboxes: () => (shim.toolbox ? [shim.toolbox] : []), getToolboxForTab: (tab: FakeTab) => (tab === selected ? shim.toolbox : null) };
   firefox.module_exports = { DevToolsShim: shim };
 
   const win = window.win as Record<string, unknown>;
@@ -465,7 +466,9 @@ test("every pane op refuses with no focused browser window, and never reaches an
   world.split_first_two();
   for (const active of [null, { ...world.win, closed: true }, { ...world.win, document: { documentElement: { getAttribute: () => "devtools:toolbox" } } }]) {
     world.services.focus = { activeWindow: active };
-    for (const [kind, args] of requests) assert.deepEqual(await world.ask(kind, args), refused("No Firefox window has the focus"), kind);
+    const is_devtools_window = ((active as { document?: { documentElement?: unknown } } | null)?.document?.documentElement as { getAttribute?: (name?: string) => string } | undefined)?.getAttribute?.("windowtype") === "devtools:toolbox";
+    // A DevTools window takes only pane.move, which moves its own toolbox.
+    for (const [kind, args] of requests.filter(([kind]) => kind !== "pane.move" || !is_devtools_window)) assert.deepEqual(await world.ask(kind, args), refused(is_devtools_window ? "This pane command needs a browser window" : "No Firefox window has the focus"), kind);
   }
   assert.deepEqual(world.calls, []);
 });
@@ -783,4 +786,26 @@ test("the strip counts as the sidebar only while the tabs are vertical", async (
   world.focus_on("strip");
   assert.deepEqual(await world.ask("pane.move", { direction: "right" }), refused(NOT_SPLIT));
   assert.deepEqual(world.calls, []);
+});
+
+test("pane.move from a DevTools window docks its own toolbox, and refuses a window with no toolbox of its own", async () => {
+  const world = pane_world();
+  const devtools_window = { ...world.win, document: { documentElement: { getAttribute: () => "devtools:toolbox" } } };
+  world.toolbox.hostType = "window";
+  world.toolbox.topWindow = devtools_window;
+  world.services.focus = { activeWindow: devtools_window };
+  assert.deepEqual(await world.ask("pane.move", { direction: "left" }), OK);
+  assert.deepEqual(await world.ask("pane.move", { direction: "left" }), refused("DevTools is already docked on the left"));
+  assert.deepEqual(await world.ask("pane.move", { direction: "down" }), OK);
+  assert.deepEqual(world.calls, ["switch host left", "switch host bottom"]);
+  world.toolbox.hostType = "window";
+  world.toolbox.topWindow = { another: "window" };
+  assert.deepEqual(await world.ask("pane.move", { direction: "right" }), refused("DevTools is not ready to move"));
+  world.shim.toolbox = null;
+  assert.deepEqual(await world.ask("pane.move", { direction: "right" }), refused("DevTools is not ready to move"));
+  world.shim.initialized = false;
+  assert.deepEqual(await world.ask("pane.move", { direction: "right" }), refused("DevTools is not ready to move"));
+  world.firefox.module_exports = {};
+  assert.deepEqual(await world.ask("pane.move", { direction: "right" }), refused(NOT_SUPPORTED));
+  assert.equal(world.calls.length, 2);
 });
