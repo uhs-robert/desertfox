@@ -20,8 +20,11 @@ const TREE: ScopeTree = {
     i: { native: "mode.insert", args: {} },
     "<C-v>": { native: "mode.pass_next", args: {} },
     "<Enter>": "forward",
+    ":": "forward",
+    o: "forward",
   },
   hint_keys: ["f"],
+  line_keys: [":", "o"],
 };
 const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: TREE, chrome_hint_keys: [["g", "B"]], ...patch });
 
@@ -249,4 +252,15 @@ test("gB and f in the settings call the lent print starts, with a walk and with 
   assert.ok(no_tree.type("g", "B").every((event) => event.prevented));
   assert.deepEqual(fallback, [{ kind: "print", keys: "g B" }]);
   assert.equal(no_tree.press("j").prevented, false, "a key off the binding was taken with no walk");
+});
+
+test("a key that opens the command line is spent and runs nothing, in the settings and the preview, while another forward key still goes out", () => {
+  const { press, type, focus, preview, runs } = setup();
+  assert.ok(press(":").prevented);
+  assert.ok(press("o").prevented);
+  focus(preview);
+  assert.ok(press(":").prevented);
+  assert.deepEqual(runs(), [], "a line key went to the extension");
+  assert.ok(type("g", "t").every((event) => event.prevented));
+  assert.deepEqual(runs(), ["g t"]);
 });

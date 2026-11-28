@@ -168,6 +168,11 @@
       sequence.timer = sequence.win.setTimeout(() => sequences.get(sequence.win) === sequence && end(sequence.win), IDLE_MS);
     }
 
+    // The tree's `line_keys`, read as data: the keys after which the command line opens (`:`, `o`, `T` and the rest).
+    const opens_line = (win, keys) => {
+      const line_keys = typeof core.scope_tree === "function" ? core.scope_tree(win)?.line_keys : undefined;
+      return Array.isArray(line_keys) && line_keys.includes(keys);
+    };
     const is_hint_binding = (win, keys) => core.chrome_hint_keys(win).some((binding) => binding.join(" ") === keys);
     const lent_starts = () => (typeof core.page_hints === "function" ? core.page_hints() : undefined);
 
@@ -192,8 +197,9 @@
           if (sequence.place.kind === "preview") return core.run_command(id, args, { ...context, browser: sequence.place.preview });
           return scroll_settings(sequence.place, id, args, context.repeat);
         },
+        // A key that opens the command line is spent and runs nothing: the line would open in the page under the dialog, where it never gets the focus.
         // In the preview a `hint.browser` binding goes on to the extension, as from a page: chrome hints label no preview.
-        forward: (keys, count) => sequence.place.kind === "settings" && is_hint_binding(win, keys) && (start_hints(sequence, keys, count, sequence.event), true),
+        forward: (keys, count) => opens_line(win, keys) || (sequence.place.kind === "settings" && is_hint_binding(win, keys) && (start_hints(sequence, keys, count, sequence.event), true)),
         hint_start: (keys, count, event) => start_hints(sequence, keys, count, event),
         hint_paths: core.chrome_hint_keys(win).map((binding) => binding.join(" ")),
         modes: true,

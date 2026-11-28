@@ -1,5 +1,5 @@
 // DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
-// In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, gB and f still label the dialog, a text field types its keys, and Escape there leaves the field before a second one closes the dialog.
+// In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, gB and f still label the dialog, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line.
 // With the preview focused, G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
 // The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
 import { CTRL } from "./harness.mjs";
@@ -114,6 +114,17 @@ export async function run_cases(context) {
     expect(await dialog_open(), "the first Escape closed the dialog");
     await press_keys("-k", "Escape");
     await poll_until("the second Escape to close the dialog", async () => !(await dialog_open()), { timeout_ms: 5000 });
+  });
+
+  await run_case("in the print settings : and o open no command line and type nothing, and the dialog keeps the focus", async () => {
+    await open_print("pd_line");
+    await press_keys(":abc");
+    await press_keys("o");
+    await sleep(800);
+    const line = await context.read_cmdline_state();
+    expect(!line.open, `a command line opened under the dialog: ${JSON.stringify({ open: line.open, value: line.value })}`);
+    expect(await in_print(`({ doc }) => doc.activeElement?.id === "printer-picker"`), "a line key moved the focus");
+    expect(await dialog_open(), "a line key closed the dialog");
   });
 
   await run_case("with the preview focused G, gg and Ctrl+F scroll it, Firefox's page count follows, and the tab under the dialog stays put", async () => {
