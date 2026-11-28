@@ -4,6 +4,7 @@
 // The `visual.start` action starts visual mode in the focused text area. Its keys come in a second table (`devtools.visual_keys`), each a fixed op that moves the end of the selection or copies it. The copy stays in this process.
 // The `tool.prefix` action holds a `g` for a second key of this file's own: `t` and `T` send the toolbox's Ctrl+] and Ctrl+[ chords, so DevTools selects its next and previous tool. The `tab.` actions run the module's own tab switch, so J and K switch browser tabs from DevTools.
 // The `cmdline.open` action (`:`) asks the extension for the command line panel (`devtools_cmdline.ask`) over the tab that the toolbox inspects, docked or in a toolbox tab. A DevTools window of its own maps to no tab, so it gets a notice. The panel file draws it.
+// `<A-o>` and the pane group key, docked or in a toolbox tab, run one sequence of the page's tree on the commands feature's walk (`core.key_walk`), in a field too for `<A-o>`.
 // The `search.` actions focus the Inspector's search box and press its match buttons. Escape in that box and a double Escape in the console input are fixed keys of this file, as Escape in the hints and the mode is.
 // No DesertFox page code runs in DevTools: every DevTools document has the system principal, so code there runs as the browser. This file reads no DevTools internals either, only the focused element and the elements of its fixed table.
 // The core decides that the focus is in DevTools and that the module may act. This file passes a key it has no row for, a key with a modifier, a key typed in an editable field (the console input, the markup view's inline editors) and a key for a frame of another process, so DevTools keeps those.
@@ -118,6 +119,7 @@
     const tools = define_tool_keys(core, prefix_hold);
     const cmdline = define_cmdline(core);
     const pane_keys = define_pane_keys(core, prefix_hold);
+    const once_walk = define_once_walk(core, in_editable);
     const console_escape = define_console_escape(core);
     // A reloaded or older DesertFox gets a new hello. The tables, the hints and the mode of the one before go, so only a DesertFox that pushes its own table gets these keys.
     core.on_hello(() => {
@@ -127,6 +129,7 @@
       search.forget();
       console_escape.forget();
       prefix_hold.forget();
+      once_walk.end();
     });
     // The pref has its own observer in each feature. The consent setting and the toolbar switch reach the module only through the state, and then no key comes to end the hints or the mode.
     core.watch_session([MODULE_STATE_KEY], (_key, state) => {
@@ -134,6 +137,7 @@
       hints.end();
       visual.end();
       prefix_hold.forget();
+      once_walk.end();
     });
 
     // The core checked the rows against the protocol. A push may come twice, and the newest table wins.
@@ -143,6 +147,8 @@
     });
 
     core.claim_devtools_keys(({ window: win, event, token }) => {
+      const taken_by_once = once_walk.answer_key(win, event, token);
+      if (taken_by_once !== undefined) return taken_by_once;
       const taken_by_hints = hints.answer_key(win, event, token);
       if (taken_by_hints !== undefined) return taken_by_hints;
       const taken_by_visual = visual.answer_key(win, event, token);
@@ -154,10 +160,14 @@
       // Escape is no row, since a row is one character. Any pushed table turns on the console's double Escape, and the search rows turn on the search box's Escape. Both run before the field check, as both start in a field.
       if (console_escape.answer_key(event, target, actions.size > 0)) return true;
       if (search.answer_escape(event, target, [...actions.values()].some((action) => search.ACTIONS.has(action)))) return true;
+      // The one-shot chord arms in a field too, as on a page. Not on a frame of another process, where the field it would read is out of sight.
+      const armed = is_frame(target) ? undefined : once_walk.arm(win, event, token, target);
+      if (armed !== undefined) return armed;
       if (event.ctrlKey || event.altKey || event.metaKey) return false;
       const action = actions.get(token);
       // A group key has no row unless the keymap moved the group onto a table key, and then the row wins. A pushed table is the sign of a DesertFox that answers the forwarded keys.
-      if (!action) return pane_keys.groups(win).includes(token) && actions.size > 0 && !in_editable(target) && !is_frame(target) && pane_keys.start(win, target, token);
+      // With a tab browser the group starts a one-shot walk inside it. Without one, or with no walk to be had, it keeps the prefix hold.
+      if (!action) return pane_keys.groups(win).includes(token) && actions.size > 0 && !in_editable(target) && !is_frame(target) && (once_walk.start(win, target, token) || pane_keys.start(win, target, token));
       // Before the field check: a code area of the mode's own table is an editor that DevTools keeps read-only. The mode refuses every other field.
       if (action === VISUAL_START) return visual.start(win, target);
       if (in_editable(target) || is_frame(target)) return false;
@@ -218,6 +228,109 @@
     });
 
     return { start, take, forget };
+  }
+
+  // ---- One key sequence of the page's tree, from DevTools.
+  // `<A-o>` (the state's `normal_once_keys`) and the pane group key start one sequence of the walk that the commands feature hands out (`core.key_walk`): the selected tab's tree, with counts, Space holds, the module's own pane commands and the which-key panels, as in the sidebar.
+  // Only where the window has a tab browser: docked and in a toolbox tab. A DevTools window has neither a tab nor a which-key panel, so its group key keeps the prefix hold.
+  // The sequence holds the window's keys, so no other feature takes them meanwhile, and it ends on its own.
+  function define_once_walk(core, in_editable) {
+    const KEY_OWNER = "devtools_once";
+    const IDLE_MS = 3000;
+    const ESCAPE = "<Escape>";
+    let once = null;
+
+    function end() {
+      const ended = once;
+      if (!ended) return;
+      once = null;
+      undo_all(ended);
+      ended.walk?.end();
+    }
+
+    function idle_timer(current) {
+      current.win.clearTimeout(current.timer);
+      current.timer = current.win.setTimeout(() => once === current && end(), IDLE_MS);
+    }
+
+    // A line that opens in the page focuses itself there only, and the window's focus would stay in DevTools, so later keys would miss it. The module's own line panel takes the focus itself.
+    function line_taken(current) {
+      if (once !== current || !current.waiting) return;
+      end();
+      const win = current.win;
+      if (core.toolbox_place(win, core.focused_element(win)) !== undefined) win.gBrowser.selectedBrowser.focus();
+    }
+
+    // `group` is the token of a prefix the walk starts inside, with its key already typed. The claim checked that the target is no frame of another process.
+    function start(win, target, group) {
+      if (!win.gBrowser || typeof core.key_walk !== "function") return false;
+      end();
+      const started = { win, in_field: in_editable(target), waiting: false, timer: undefined, walk: undefined, undo: [] };
+      if (!hold(started, win, KEY_OWNER)) return false;
+      started.walk = core.key_walk(win, {
+        group,
+        return_focus_to: core.focused_element(win) ?? target,
+        on_reply: () => once === started && started.waiting && end(),
+        on_line_taken: () => line_taken(started),
+      });
+      if (!started.walk) {
+        undo_all(started);
+        return false;
+      }
+      once = started;
+      started.undo.push(() => win.clearTimeout(started.timer));
+      for (const type of ["mousedown", "deactivate"]) listen(started, win, type, end);
+      listen(started, win.gBrowser.tabContainer, "TabSelect", end);
+      listen(started, target.ownerDocument.defaultView, "pagehide", end);
+      idle_timer(started);
+      return true;
+    }
+
+    // The chord, from the user's own keydown: it arms the sequence. Undefined for a key that is no chord or arms nothing.
+    // The keydown goes on with its default prevented, so neither DevTools nor the Firefox shortcut acts on it. Firefox's menu bar must see a key after Alt, or it reads Alt as pressed alone and opens.
+    function arm(win, event, token, target) {
+      if (!event.isTrusted || event.repeat || typeof core.normal_once_keys !== "function" || !core.normal_once_keys(win).includes(token)) return undefined;
+      if (!start(win, target)) return undefined;
+      event.preventDefault();
+      return false;
+    }
+
+    // A key in the window of the sequence: true to take it, false to let it go on with its default prevented, undefined when no sequence holds the window.
+    function answer_key(win, event, token) {
+      const current = once;
+      if (!current || current.win !== win) return undefined;
+      // A guard the arm passed can fail later: the module or the toolbar switch went off, another feature took the keys. The key then goes on.
+      if (!core.may_act(win) || core.keys_held_by(win) !== KEY_OWNER) {
+        end();
+        return undefined;
+      }
+      if (core.normal_once_keys?.(win).includes(token)) {
+        // The auto-repeat of the chord that armed it ends nothing.
+        if (!event.repeat) end();
+        event.preventDefault();
+        return false;
+      }
+      // Escape stays out of DevTools, which would open its split console.
+      if (token === ESCAPE) {
+        end();
+        return true;
+      }
+      const step = current.walk.feed(event);
+      if (step.kind === "pending" || (step.kind === "ran" && step.held)) idle_timer(current);
+      else if (step.kind === "line") current.waiting = true;
+      else if (step.kind !== "held") {
+        end();
+        // A key the tree lacks goes out as a `run`, so the extension says why it does not run here. Not from a field: the key is a character the user typed there, and it must reach neither the extension nor a refusal message.
+        if (step.kind === "none" && !current.in_field) {
+          const refused = core.send("run", { keys: step.keys, count: 0 });
+          if (!refused.ok) core.log_once(`a key was not sent to DesertFox: ${refused.problem}`);
+        }
+      }
+      return true;
+    }
+
+    core.on_shut_down(end);
+    return { start, arm, answer_key, end };
   }
 
   // ---- The tool keys and the tab keys.

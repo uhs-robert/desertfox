@@ -589,7 +589,8 @@
       // A DevTools window has no tab browser, so no key there is for a page.
       const page = win.gBrowser ? page_of(win, event.target) : null;
       if (!page) {
-        key_taker?.reset(win);
+        // A feature that holds the window's keys owns the sequence under way, such as the DevTools one-shot walk, which a reset would end.
+        if (!key_holders.has(win)) key_taker?.reset(win);
         return on_devtools_key(win, event);
       }
       const state = state_for(win);

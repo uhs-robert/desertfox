@@ -1,10 +1,12 @@
 // The DevTools tool keys (gt, gT) and tab keys (J, K), and the prefix hold under them (browser_module/desertfox-devtools.js), against a small stand-in for a docked toolbox.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import vm from "node:vm";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { Node } from "./chrome_dom.ts";
-import { create_firefox, key_event } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
+import type { FakeEvent } from "./fake_firefox.ts";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const STATE = { v: 1, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }, { key: "K", id: "tab.prev", args: {} }], tabs: {} };
@@ -59,12 +61,14 @@ function toolbox_in(win: { document: unknown }) {
   return { doc, view, element };
 }
 
-function started({ table = TABLE as unknown, written = STATE as unknown } = {}) {
-  const firefox = create_firefox();
+// `with_walk` loads the commands feature, which hands out the one-shot walk (`key_walk`).
+function started({ table = TABLE as unknown, written = STATE as unknown, with_walk = false } = {}) {
+  const firefox = create_firefox(with_walk ? { extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE) } } : {});
   firefox.start_extension();
   const window = firefox.make_window();
   window.load();
-  window.add_tab();
+  const first = window.add_tab();
+  const second = window.add_tab();
   firefox.write_state(written);
   const dom = toolbox_in(window.win);
   const tree = dom.element("div");
@@ -76,7 +80,7 @@ function started({ table = TABLE as unknown, written = STATE as unknown } = {}) 
   if (table !== null) void push(table);
   const press = (key: string, patch = {}, target: Node = tree) => window.press(key_event(key, { target, originalTarget: target, ...patch })).prevented;
   const chords = (target: Element = tree) => target.dispatched.map(({ key, code, keyCode, ctrlKey }) => `${ctrlKey ? "C-" : ""}${key} ${code} ${keyCode}`);
-  return { firefox, window, dom, tree, press, push, chords };
+  return { firefox, window, dom, tree, press, push, chords, first, second };
 }
 
 const NEXT = "C-] BracketRight 221";
@@ -366,4 +370,172 @@ test("toolbox_place names a docked toolbox even under its own about:devtools-too
   (dom.view as { browsingContext: unknown }).browsingContext = { embedderElement: { classList: { contains: () => false }, ownerDocument: window.win.document } };
   assert.equal(core.toolbox_place(window.win, tree), "tab");
   assert.equal(core.toolbox_place(window.win, { ownerDocument: window.win.document }), undefined);
+});
+
+// ---- The one-shot walk from DevTools: <A-o> and the pane group key, with a tab browser, docked or in a toolbox tab.
+
+const ONCE_TREE = { children: { J: { native: "tab.next", args: {} }, g: { children: { t: "forward" } }, E: { children: { H: "forward", L: "forward", S: { native: "scroll.to", args: { percent: 0, axis: "y" } } } }, ":": "forward" }, line_keys: [":"] };
+const ONCE_STATE = { ...STATE, normal_once_keys: ["<A-o>"], tree: ONCE_TREE };
+const CHORD = { altKey: true };
+
+function walk_world(written: unknown = ONCE_STATE) {
+  const env = started({ written, with_walk: true });
+  const key = (name: string, patch: Partial<FakeEvent> = {}, target: Node = env.tree) => env.window.press(key_event(name, { target, originalTarget: target, ...patch }));
+  const core = env.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => boolean): void; module_pending(win: unknown): unknown; take_held_keys(win: unknown, end: boolean): string; keys_held_by(win: unknown): unknown };
+  const root_lists: boolean[] = [];
+  core.watch_root_list((_win, shown) => (root_lists.push(shown), true));
+  const global = vm.runInContext("globalThis", (env.window.win as { context: vm.Context }).context);
+  return { ...env, key, core, root_lists, global, runs: () => runs_of(env.firefox) };
+}
+
+test("<A-o> in DevTools runs one sequence of the page's tree: a count and two keys, a native leaf, and the next key is DevTools' again", async () => {
+  const world = walk_world();
+  await settle();
+  const armed = world.key("o", CHORD);
+  // The keydown goes on with its default prevented: the Firefox shortcut does not fire, and the menu bar sees a key after Alt.
+  assert.deepEqual([armed.prevented, armed.stopped], [true, false]);
+  assert.deepEqual(world.root_lists, [true], "the root list shows at once");
+  assert.equal(world.core.keys_held_by(world.global), "devtools_once");
+  assert.ok(["3", "g"].every((name) => world.key(name).prevented));
+  assert.deepEqual(JSON.parse(JSON.stringify(world.core.module_pending(world.global))), { keys: ["g"], count: 3 });
+  assert.equal(world.key("t").prevented, true);
+  assert.deepEqual(world.runs(), [{ keys: "g t", count: 3 }]);
+  assert.equal(world.key("t").prevented, false, "the one-shot is spent, so t is DevTools' again");
+  assert.equal(world.core.keys_held_by(world.global), undefined);
+  world.key("o", CHORD);
+  assert.equal(world.key("J").prevented, true);
+  assert.deepEqual(world.window.tab_moves, [1]);
+});
+
+test("Escape and the chord again end the DevTools one-shot and run nothing, and the chord's auto-repeat ends nothing", async () => {
+  const world = walk_world();
+  await settle();
+  world.key("o", CHORD);
+  assert.equal(world.key("Escape").prevented, true, "Escape stays out of DevTools");
+  assert.equal(world.key("t").prevented, false);
+  world.key("o", CHORD);
+  const again = world.key("o", CHORD);
+  assert.deepEqual([again.prevented, again.stopped], [true, false]);
+  assert.equal(world.key("t").prevented, false);
+  world.key("o", CHORD);
+  world.key("o", { ...CHORD, repeat: true });
+  world.key("g");
+  world.key("t");
+  assert.deepEqual(world.runs(), [{ keys: "g t", count: 0 }]);
+  assert.equal(world.key("o", { ...CHORD, repeat: true }).prevented, false, "a repeat arms nothing");
+});
+
+test("the DevTools one-shot ends after its idle time, on a click, a blur of the window, a tab switch, a page hide, a new hello and the module off", async () => {
+  const enders: [string, (world: ReturnType<typeof walk_world>) => void][] = [
+    ["the idle time", (world) => world.window.run_timers()],
+    ["a click", (world) => world.window.fire("mousedown")],
+    ["a blur of the window", (world) => world.window.fire("deactivate")],
+    ["a tab switch", (world) => world.window.fire_tab_select()],
+    ["a page hide", (world) => world.dom.view.fire("pagehide", {})],
+    ["a new hello", (world) => world.firefox.ready_again()],
+    ["the module off", (world) => world.firefox.write_state({ ...ONCE_STATE, enabled: false })],
+  ];
+  for (const [name, end] of enders) {
+    const world = walk_world();
+    await settle();
+    world.key("o", CHORD);
+    world.key("g");
+    end(world);
+    await settle();
+    world.key("t");
+    assert.deepEqual(world.runs(), [], name);
+    assert.equal(world.core.keys_held_by(world.global), undefined, name);
+  }
+});
+
+test("a key the tree lacks after <A-o> goes out as a refusal outside a field, and from the console input it goes nowhere", async () => {
+  const world = walk_world();
+  await settle();
+  world.key("o", CHORD);
+  assert.equal(world.key("q").prevented, true);
+  assert.deepEqual(world.runs(), [{ keys: "q", count: 0 }]);
+  const input = world.dom.element("input");
+  assert.equal(world.key("o", CHORD, input).prevented, true, "the chord arms in a field");
+  assert.equal(world.key("q", {}, input).prevented, true, "the key is not typed into the field");
+  assert.deepEqual(world.runs(), [{ keys: "q", count: 0 }], "the typed character never reaches the extension");
+  assert.equal(world.key("q", {}, input).prevented, false);
+  world.key("o", CHORD, input);
+  assert.equal(world.key("J", {}, input).prevented, true, "a leaf runs from a field");
+  assert.deepEqual(world.window.tab_moves, [1]);
+});
+
+test("<A-o> arms nothing on a frame of another process, in a DevTools window, with another feature holding the keys, untrusted or with no chord in the state", async () => {
+  const frame = walk_world();
+  await settle();
+  assert.equal(frame.key("o", CHORD, frame.dom.element("iframe")).prevented, false);
+  assert.equal(frame.core.keys_held_by(frame.global), undefined);
+  const lone = walk_world();
+  await settle();
+  (lone.window.win as { gBrowser?: unknown }).gBrowser = undefined;
+  assert.equal(lone.key("o", CHORD).prevented, false);
+  const held = walk_world();
+  await settle();
+  vm.runInContext(`Services.desertfox_browser_module.hold_keys(this, "feature")`, (held.window.win as { context: vm.Context }).context);
+  assert.equal(held.key("o", CHORD).prevented, false);
+  const untrusted = walk_world();
+  await settle();
+  assert.equal(untrusted.key("o", { ...CHORD, isTrusted: false }).prevented, false);
+  const unbound = walk_world({ ...ONCE_STATE, normal_once_keys: undefined });
+  await settle();
+  assert.equal(unbound.key("o", CHORD).prevented, false);
+  assert.equal(unbound.key("g").prevented, true, "g is the tool prefix row");
+  assert.deepEqual(unbound.runs(), []);
+});
+
+test("after <A-o> : in DevTools the keys typed while the line opens go to the line", async () => {
+  const world = walk_world();
+  await settle();
+  world.key("o", CHORD);
+  world.key(":", { shiftKey: true });
+  assert.deepEqual(world.runs(), [{ keys: ":", count: 0 }]);
+  assert.ok(["a", "b"].every((name) => world.key(name).prevented));
+  assert.equal(world.core.take_held_keys(world.global, true), "ab");
+});
+
+test("E in docked DevTools starts the walk inside the group: E H forwards, E S runs the module's own leaf, E<Space> holds the group, and a key it lacks is refused", async () => {
+  const world = walk_world();
+  await settle();
+  world.key("E", E_SIDE);
+  assert.deepEqual(world.root_lists, [], "a group shows its panel, not the root list");
+  assert.deepEqual(JSON.parse(JSON.stringify(world.core.module_pending(world.global))), { keys: ["E"] });
+  world.key("H", E_SIDE);
+  world.key("E", E_SIDE);
+  assert.equal(world.key("S", E_SIDE).prevented, true, "a native leaf of the group runs");
+  assert.deepEqual(world.runs(), [{ keys: "E H", count: 0 }]);
+  world.key("E", E_SIDE);
+  for (const name of [" ", "H", "L"]) assert.equal(world.key(name, name === " " ? {} : E_SIDE).prevented, true, name);
+  assert.deepEqual(JSON.parse(JSON.stringify(world.core.module_pending(world.global))), { keys: ["E"], held: true });
+  world.key("Escape");
+  world.key("E", E_SIDE);
+  assert.equal(world.key("x").prevented, true);
+  assert.deepEqual(world.runs(), [{ keys: "E H", count: 0 }, { keys: "E H", count: 0 }, { keys: "E L", count: 0 }, { keys: "E x", count: 0 }]);
+  assert.equal(world.key("x").prevented, false);
+});
+
+test("after a DevTools one-shot leaf the focus goes back to the DevTools element, unless the tab of the docked toolbox is no longer shown", async () => {
+  for (const switched of [false, true]) {
+    const world = walk_world();
+    await settle();
+    let focuses = 0;
+    world.tree.focus = () => void focuses++;
+    Object.defineProperty(world.tree, "isConnected", { value: true });
+    const docking_frame = (world.dom.view as unknown as { browsingContext: { embedderElement: unknown } }).browsingContext.embedderElement;
+    Object.assign(world.window.win.gBrowser, { getBrowserContainer: (browser: unknown) => ({ contains: (frame: unknown) => browser === world.first.browser && frame === docking_frame }) });
+    (world.firefox.Services.focus as { activeWindow: unknown }).activeWindow = world.global;
+    Object.assign(world.window.win.document, { activeElement: world.tree });
+    world.key("o", CHORD);
+    world.key("g");
+    world.key("t");
+    Object.assign(world.window.win.document, { activeElement: { localName: "button" } });
+    if (switched) world.window.select(world.second);
+    const sent = ((world.firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string }[]).filter((message) => message.kind === "run");
+    world.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, sent.map((message) => ({ v: 1, reply_to: message.id, ok: true })));
+    world.window.run_timers();
+    assert.equal(focuses, switched ? 0 : 1, switched ? "a hidden toolbox took the focus" : "the focus did not come back");
+  }
 });
