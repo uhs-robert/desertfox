@@ -981,10 +981,18 @@ test("a held chord's auto-repeat neither ends the hold nor starts a new one", ()
 const HINT_KEYS = [["g", "B"]];
 const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
 
-// Lends a start that records its calls, as chrome hints do, and answers `answer`.
+// Lends what chrome hints lend, with a start that records its calls and answers `answer`. The matcher stands in for chrome hints' own, with its shape: the keys held, `done` and `keys` for a whole binding.
 function with_lent_start(run: ReturnType<typeof setup>, answer = true) {
   const calls: Record<string, unknown>[] = [];
-  (run.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints({ handles: () => false, start: (args: Record<string, unknown>) => (calls.push(args), answer) });
+  const match_binding = (bindings: string[][], held: string[], event: { key: string }) => {
+    const step = (keys: string[]) => {
+      const going = bindings.filter((binding) => keys.length <= binding.length && keys.every((key, index) => binding[index] === key));
+      if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true, keys };
+      return going.length > 0 ? { take: true, held: keys } : undefined;
+    };
+    return step([...held, event.key]) ?? (held.length > 0 ? step([event.key]) : undefined) ?? { take: false, held: [] };
+  };
+  (run.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints({ handles: () => false, start: () => false, match_binding, start_sidebar: (args: Record<string, unknown>) => (calls.push(args), answer) });
   return calls;
 }
 
@@ -997,7 +1005,7 @@ test("gB in a panel list starts the lent hints with the whole binding, though th
   const second = run.press("B");
   assert.ok(second.prevented);
   assert.equal(calls.length, 1);
-  assert.deepEqual([calls[0]!.keys, calls[0]!.count, calls[0]!.window, calls[0]!.browser], ["g B", 0, run.win, (run.win as unknown as { SidebarController: { browser: unknown } }).SidebarController.browser]);
+  assert.deepEqual([calls[0]!.keys, calls[0]!.window], ["g B", run.win]);
   assert.equal((calls[0]!.event as { isTrusted: boolean }).isTrusted, true);
   run.run_timers();
   assert.deepEqual(run.typed, [], "the binding moved the list");
