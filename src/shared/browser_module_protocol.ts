@@ -274,7 +274,8 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // Each new feature says itself in the hello as a short code in `f`, the codes joined by one space, and not as a flag of its own: an extension before the 320 byte cap refuses a hello over 256 bytes, and the flags above already fill most of that.
 // `hk`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
 // `hb`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
-export const HELLO_FEATURES = { hint_mode_keys: "hk", hint_links: "hb" } as const;
+// `rt`: a page session of a `tab`, `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle.
+export const HELLO_FEATURES = { hint_mode_keys: "hk", hint_links: "hb", rapid_toggle: "rt" } as const;
 export const MAX_HELLO_FEATURE_CHARS = 64;
 const KNOWN_FEATURES: readonly string[] = Object.values(HELLO_FEATURES);
 
@@ -723,10 +724,10 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // Starts a session where the user typed the binding, for a `chrome_hints.want`. The module takes its own `start` token once, while fresh, and only in the window that made it, so this names no window.
   "chrome_hints.collect_here": { args: { session: "int", start: "int", colors: "text" }, reply: true, max_bytes: 1024 },
   // One part of the labels to show: `labels` is a list of [id, label]. Only a draw whose parts all came shows, and it replaces the one before.
-  // In text mode `query` is the typed text and `active` the id Enter picks. `key_line` is 1 when the hint key line shows (the `hint_key_line` setting). An older module ignores all three.
-  "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
-  // Runs the target's fixed action. The reply refuses an id of another session and a target that is gone or moved.
-  "chrome_hints.pick": { args: { session: "int", id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // In text mode `query` is the typed text and `active` the id Enter picks. `key_line` is 1 when the hint key line shows (the `hint_key_line` setting). An older module ignores all three. `rapid` (0 or 1, only to a module with `rt`) says whether the key line shows the Space words and which.
+  "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
+  // Runs the target's fixed action. The reply refuses an id of another session and a target that is gone or moved. `rapid` (only to a module with `rt`, on a `tab`, `background` or `yank` page session) is 1 when the session stays open after this pick and 0 when this pick ends it: the extension holds the Space toggle, so the module follows it at each pick.
+  "chrome_hints.pick": { args: { session: "int", id: "int", rapid: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // Ends the session in chrome. The extension sends it after a failed collect, whose lost reply can hide a session that started.
   "chrome_hints.clear": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // Starts a session on the page where the user typed the hint key, for a `page_hints.want`. The module takes its own `start` token once, while fresh, and only with that page still shown in that window. `action` comes from the fixed list. `filter` and `rapid` go only to a module with `hb`. Draw, pick and clear go on the chrome_hints rows.
@@ -736,8 +737,9 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86_400_000 },
   // Hints over DevTools, for a `devtools_hints.ask`: the module takes its own `ask` token once, while fresh, and only with the focus still in DevTools. Draw, pick and clear match the chrome_hints rows, apart so that the file that holds a DevTools session gets them.
   "devtools_hints.collect": { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 },
-  "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
-  "devtools_hints.pick": { args: { session: "int", id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // Same rows as chrome_hints (a test holds them equal). A DevTools session never has the rapid toggle, so the DevTools file neither sends nor reads `rapid`.
+  "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
+  "devtools_hints.pick": { args: { session: "int", id: "int", rapid: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   "devtools_hints.clear": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // The keys of visual mode in DevTools, pushed with the key table and kept the same way. Each row maps a key to an op from the closed list, so the module moves and copies only the user's own selection. No text, selector or range comes or goes.
   "devtools.visual_keys": { args: { keys: "devtools_visual_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86_400_000 },

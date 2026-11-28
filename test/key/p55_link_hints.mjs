@@ -252,4 +252,39 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await expect_ended("Escape after ;Y on about:preferences");
   });
+
+  await tab_case("on about:preferences Space turns rapid on in an F session so two picks open two tabs, and a second Space ends it after the next pick", async () => {
+    await home("lh_space_rapid");
+    await open_tab("about:preferences");
+    await poll_until("about:preferences to draw", () => in_selected_page(`(win) => win.document.readyState === "complete" && (win.document.body?.textContent?.length ?? 0) > 20`), { timeout_ms: 10000 });
+    await focus_page();
+    const label_texts = `(async () => {
+      const texts = [];
+      for (const host of ${W}.document.querySelectorAll(".desertfox-page-hints")) for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) texts.push(node.textContent);
+      return texts;
+    })()`;
+    const before = await chrome(tab_count);
+    await start_hints(["F"], "F on about:preferences");
+    await press_keys("-k", "space");
+    await sleep(300);
+    expect((await chrome(held_by)) === "chrome_hints", "Space ended the session");
+    const first = (await chrome(label_texts))[0];
+    await press_keys(...first.split(""));
+    await poll_until("the first tab", async () => (await chrome(tab_count)) === before + 1, { timeout_ms: 5000 });
+    await poll_until("the labels to come back", async () => (await chrome(label_count)) >= 1, { timeout_ms: 3000 });
+    await sleep(LABELS_SEEN_MS);
+    expect((await chrome(held_by)) === "chrome_hints", "the first pick ended a session that Space turned rapid");
+    // The page has one web link, so both picks name it.
+    const second = (await chrome(label_texts))[0];
+    await press_keys(...second.split(""));
+    await poll_until("the second tab", async () => (await chrome(tab_count)) === before + 2, { timeout_ms: 5000 });
+    await poll_until("the labels to come back again", async () => (await chrome(label_count)) >= 1, { timeout_ms: 3000 });
+    await sleep(LABELS_SEEN_MS);
+    await press_keys("-k", "space");
+    await sleep(300);
+    await press_keys(...(await chrome(label_texts))[0].split(""));
+    await poll_until("the third tab", async () => (await chrome(tab_count)) === before + 3, { timeout_ms: 5000 });
+    await expect_ended("the pick after Space turned rapid off");
+    await chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs].slice(${before})) w.gBrowser.removeTab(tab); })()`);
+  });
 }

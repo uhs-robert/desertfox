@@ -25,6 +25,8 @@ export type ChromeHintSession = {
   surface?: "devtools";
   // `rapid`: a pick leaves the session open with all labels drawn again. `yank`: a pick copies an address, which the module keeps for the extension to ask for (`yank`) after the pick.
   rapid?: true;
+  // Space turns `rapid` on or off in this session. Set only for a page session of a rapid action on a module with `rt`.
+  rapid_toggle?: true;
   yank?: true;
   // The tab the page session started on, which holds the picks of a copy until the extension reads them.
   tab_id?: number;
@@ -57,8 +59,8 @@ export type ChromeHintDeps = {
   // Tells the user in that window, or the last focused one, why a pick or a start did nothing.
   notify: (window_id: number | undefined, message: string) => Promise<void>;
   new_session: () => number;
-  // The action of the hint key the module matched on one of Firefox's own pages, from the stored keymap.
-  page_action: (keys: string) => Promise<PageHintChoice>;
+  // The action of the hint key the module matched on one of Firefox's own pages, from the stored keymap. `rapid_toggle` says the module runs the `rt` feature, so Space can turn rapid on or off.
+  page_action: (keys: string) => Promise<PageHintChoice & { rapid_toggle?: true }>;
   // The `hint_key_line` setting.
   key_line: () => Promise<boolean>;
   // Reads the addresses a copy pick of the session kept in the module, then copies them as a page's links are copied: the clipboard and the register.
@@ -120,12 +122,15 @@ export function label_parts(rows: readonly LabelRow[]): LabelRow[][] {
 
 // What the module shows: the labels that still match, and in text mode the typed text and the id Enter picks.
 export type HintView = { typed: string; ids: number[]; query?: string; active?: number };
-export type KeyStep = { view: HintView; tokens: string[] } | { pick: number } | undefined;
+// `rapid_toggle`: the user typed Space in label mode, and `view` is the draw as it stands.
+export type KeyStep = { view: HintView; tokens: string[] } | { pick: number } | { rapid_toggle: true; view: HintView } | undefined;
 
-// The keys the picker takes besides one character. Tab and Space turn labels and rapid on a page, which a session leaves to the module or to a later change, so only text mode reads them here.
+// The keys the picker takes besides one character. Tab turns labels on a page, which the module does, so only text mode reads it here. Space in label mode is the rapid toggle.
 const PICKER_TOKENS = new Set(["<Tab>", "<S-Tab>", "<Enter>", "<Space>", "<Backspace>"]);
 const OLDER_MODULE_KEYS: Record<string, string> = { Backspace: "<Backspace>", Enter: "<Enter>", Tab: "<Tab>", " ": "<Space>" };
 const MAX_TOKENS = 64;
+// The actions that repeat in a module session, the same list as the module holds. The other page actions end a session at its first pick.
+const RAPID_TOGGLE_ACTIONS: readonly string[] = ["tab", "background", "yank"];
 const is_char_token = (token: string): boolean => [...token].length === 1 && !/[\s\p{Cc}\p{Cf}]/u.test(token);
 
 // The key token of a `chrome_hints.key`: its `token`, or for an older module that sends only the event's key, the token of that key. Undefined for a key the picker never takes.
@@ -153,6 +158,7 @@ export function key_step(labels: readonly LabelRow[], texts: readonly (string | 
     if (typeof view === "object") before = view;
   }
   if (token === "/" && !picker.in_text_mode_() && !texts.some((text) => text !== undefined)) return undefined;
+  if (token === "<Space>" && !picker.in_text_mode_()) return { rapid_toggle: true, view: before };
   const after = view_after(token);
   if (typeof after === "number") return { pick: after };
   if (after === undefined || JSON.stringify(after) === JSON.stringify(before)) return undefined;
@@ -196,23 +202,23 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
   async function send_draw(session: ChromeHintSession, view: HintView): Promise<void> {
     const by_id = new Map(session.labels!);
     const parts = label_parts(view.ids.map((id) => [id, by_id.get(id)!]));
-    const text_fields = { ...(view.query !== undefined && { query: view.query }), ...(view.active !== undefined && { active: view.active }), ...(session.key_line && { key_line: 1 }) };
+    const text_fields = { ...(view.query !== undefined && { query: view.query }), ...(view.active !== undefined && { active: view.active }), ...(session.key_line && { key_line: 1 }), ...(session.rapid_toggle && { rapid: session.rapid ? 1 : 0 }) };
     for (const [part, rows] of parts.entries()) await deps.push(kind_of(session, "draw"), { session: session.session, gen: session.gen, part, parts: parts.length, typed: view.typed, labels: JSON.stringify(rows), ...text_fields });
   }
 
   async function pick(session: ChromeHintSession, id: number): Promise<void> {
-    const result = await deps.call(kind_of(session, "pick"), { session: session.session, id });
+    const result = await deps.call(kind_of(session, "pick"), { session: session.session, id, ...(session.rapid_toggle && { rapid: session.rapid ? 1 : 0 }) });
     if (!result.ok) return deps.notify(session.window_id, result.error);
     if (!session.yank) return;
     const copied = await deps.yank(session.session, session.tab_id);
     // A rapid session reads after each pick, and a read that follows a quicker one finds the list already taken, which the clipboard already holds.
-    if (!copied.ok && !(session.rapid && copied.error === NOTHING_PICKED)) await deps.notify(session.window_id, copied.error);
+    if (!copied.ok && !((session.rapid || session.rapid_toggle) && copied.error === NOTHING_PICKED)) await deps.notify(session.window_id, copied.error);
   }
 
   // Counts every start, so a start that waits before `begin` can tell that a newer one came meanwhile.
   let starts = 0;
 
-  async function begin(fields: { window_id?: number; surface?: "devtools"; rapid?: true; yank?: true; tab_id?: number }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
+  async function begin(fields: { window_id?: number; surface?: "devtools"; rapid?: true; rapid_toggle?: true; yank?: true; tab_id?: number }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
     starts++;
     const session: ChromeHintSession = { session: deps.new_session(), ...fields, targets: {}, tokens: [], seq: 0, gen: 0 };
     const previous = await in_turn(async () => {
@@ -286,6 +292,16 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         // A session stored by a build before hint mode keys has no `tokens`.
         const step = token === undefined ? undefined : key_step(session.labels, texts_by_label(session), session.tokens ?? [], token);
         if (step === undefined) return void (await write(session));
+        if ("rapid_toggle" in step) {
+          // Space does nothing where the action has no rapid form or the module cannot follow, as on a session of the DevTools or of the chrome hints.
+          if (!session.rapid_toggle) return void (await write(session));
+          if (session.rapid) delete session.rapid;
+          else session.rapid = true;
+          session.gen++;
+          await write(session);
+          await send_draw(session, step.view);
+          return;
+        }
         if ("pick" in step && session.rapid) {
           // The pick is sent before the draw that shows every label again, so the module has taken the pick when it draws.
           void pick(session, step.pick);
@@ -332,8 +348,10 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
       }
       const yank = chosen.action === "yank" && chosen.filter !== undefined;
       const tab_id = yank ? await deps.start_tab() : undefined;
-      const fields = { ...(chosen.rapid && { rapid: true as const }), ...(yank && { yank: true as const }), ...(tab_id !== undefined && { tab_id }) };
-      const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...(chosen.rapid && { rapid: 1 }) };
+      // The module keeps a content page's session open after a pick only when its collect said rapid, so a toggleable session asks for it and each pick then says whether it stays.
+      const toggles = chosen.rapid_toggle === true && RAPID_TOGGLE_ACTIONS.includes(chosen.action);
+      const fields = { ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(tab_id !== undefined && { tab_id }) };
+      const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...((chosen.rapid || toggles) && { rapid: 1 }) };
       const result = await begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));
       if (!result.ok && result.error !== STALE_START) await deps.notify(undefined, result.error);
     },

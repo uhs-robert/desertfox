@@ -82,7 +82,8 @@ test("a key narrows, drops a letter that continues no label, takes one back on B
   assert.deepEqual(key_step(labels, none, [], "a"), { pick: 11 });
   assert.equal(key_step(labels, none, ["s"], "q"), undefined);
   assert.deepEqual(key_step(labels, none, ["s"], "<Backspace>"), { view: { typed: "", ids: [11, 12, 13] }, tokens: ["s", "<Backspace>"] });
-  for (const token of ["<Backspace>", "<Enter>", "<Space>", "<Tab>", "<S-Tab>"]) assert.equal(key_step(labels, none, [], token), undefined, token);
+  for (const token of ["<Backspace>", "<Enter>", "<Tab>", "<S-Tab>"]) assert.equal(key_step(labels, none, [], token), undefined, token);
+  assert.deepEqual(key_step(labels, none, [], "<Space>"), { rapid_toggle: true, view: { typed: "", ids: labels.map(([id]) => id) } }, "Space in label mode is the rapid toggle");
   assert.equal(key_step(labels, none, [], "/"), undefined, "text mode opened with no text to type against");
 });
 
@@ -93,7 +94,7 @@ test("a long run of Tab in text mode never fills the kept keys, so Enter, Backsp
   const press = (tokens: string[], ...keys: string[]) => {
     for (const key of keys) {
       const step = key_step(labels, texts, tokens, key);
-      assert.ok(step && "view" in step, `${key} after ${tokens.length} kept keys changed nothing`);
+      assert.ok(step && "tokens" in step, `${key} after ${tokens.length} kept keys changed nothing`);
       tokens = step.tokens;
     }
     return tokens;
@@ -491,6 +492,70 @@ test("a rapid session keeps its session after a pick, draws every label again an
   assert.equal(last.args.typed, "");
   await hints.handlers["chrome_hints.key"]({ session: number, seq: 3, key: labels[0]![1][0]! });
   assert.ok(session()!.tokens.length === 1 || called.filter((call) => call.kind === "chrome_hints.pick").length === 2, "the next key did nothing");
+});
+
+const toggling_actions: ChromeHintDeps["page_action"] = async (keys) =>
+  keys === "; t" ? { ok: true, action: "tab", rapid_toggle: true } : keys === "; Y" ? { ok: true, action: "yank", filter: "links", rapid: true, rapid_toggle: true } : keys === "f" ? { ok: true, action: "follow", rapid_toggle: true } : { ok: false, problem: "no" };
+
+test("Space turns rapid on in a session of a rapid action, each pick says whether the session stays, and the key line follows", async () => {
+  const { hints, called, session, draws } = make({ page_action: toggling_actions, key_line: true });
+  await hints.handlers["page_hints.want"]({ start: 120, keys: "; t", count: 0 });
+  assert.equal(called.at(-1)!.args.rapid, 1, "the module needs rapid at the collect so a page in a content process keeps its session");
+  const number = session()!.session;
+  const four = Array.from({ length: 4 }, (_, index) => row(index + 1, index * 30, 0));
+  await hints.handlers["chrome_hints.targets"](targets(number, four));
+  assert.ok(draws().every((draw) => draw.args.rapid === 0), "the first draw shows Space: rapid");
+  const labels = session()!.labels!;
+  await hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: " ", token: "<Space>" });
+  assert.equal(draws().at(-1)!.args.rapid, 1);
+  assert.equal(draws().at(-1)!.args.typed, "");
+  await hints.handlers["chrome_hints.key"]({ session: number, seq: 2, key: labels[0]![1], token: labels[0]![1] });
+  await flush();
+  assert.deepEqual(called.at(-1), { kind: "chrome_hints.pick", args: { session: number, id: labels[0]![0], rapid: 1 } });
+  assert.ok(session(), "a pick of a rapid session ended it");
+  await hints.handlers["chrome_hints.key"]({ session: number, seq: 3, key: " ", token: "<Space>" });
+  assert.equal(draws().at(-1)!.args.rapid, 0);
+  await hints.handlers["chrome_hints.key"]({ session: number, seq: 4, key: labels[1]![1], token: labels[1]![1] });
+  await flush();
+  assert.deepEqual(called.at(-1), { kind: "chrome_hints.pick", args: { session: number, id: labels[1]![0], rapid: 0 } });
+  assert.equal(session(), undefined, "a pick after Space turned rapid off kept the session");
+});
+
+test("Space keeps what was typed, turns a rapid start off, and does nothing where the action has no rapid form", async () => {
+  const started = make({ page_action: toggling_actions });
+  await started.hints.handlers["page_hints.want"]({ start: 121, keys: "; Y", count: 0 });
+  const number = started.session()!.session;
+  await started.hints.handlers["chrome_hints.targets"](targets(number, Array.from({ length: 30 }, (_, index) => row(index + 1, index * 30, 0))));
+  const labels = started.session()!.labels!;
+  const long = labels.find(([, label]) => label.length === 2)!;
+  await started.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: long[1][0]!, token: long[1][0]! });
+  await started.hints.handlers["chrome_hints.key"]({ session: number, seq: 2, key: " ", token: "<Space>" });
+  assert.equal(started.draws().at(-1)!.args.rapid, 0, "a rapid start turned off");
+  assert.equal(started.draws().at(-1)!.args.typed, long[1][0]!.toLowerCase(), "Space dropped the typed letter");
+  await started.hints.handlers["chrome_hints.key"]({ session: number, seq: 3, key: long[1][1]!, token: long[1][1]! });
+  await flush();
+  assert.equal(started.called.at(-1)!.args.rapid, 0);
+  assert.equal(started.session(), undefined);
+
+  const click = make({ page_action: toggling_actions });
+  await click.hints.handlers["page_hints.want"]({ start: 122, keys: "f", count: 0 });
+  assert.equal(click.called.at(-1)!.args.rapid, undefined, "a click session asked for rapid");
+  const click_number = click.session()!.session;
+  await click.hints.handlers["chrome_hints.targets"](targets(click_number, [row(1, 0, 0), row(2, 30, 0)]));
+  const before = click.draws().length;
+  await click.hints.handlers["chrome_hints.key"]({ session: click_number, seq: 1, key: " ", token: "<Space>" });
+  assert.equal(click.draws().length, before, "Space drew in a session with no rapid form");
+  assert.ok(click.draws().every((draw) => draw.args.rapid === undefined));
+
+  const older = make({ page_action: async () => ({ ok: true, action: "tab" }) });
+  await older.hints.handlers["page_hints.want"]({ start: 123, keys: "; t", count: 0 });
+  assert.equal(older.called.at(-1)!.args.rapid, undefined, "a module without rt got rapid");
+  const older_number = older.session()!.session;
+  await older.hints.handlers["chrome_hints.targets"](targets(older_number, [row(1, 0, 0), row(2, 30, 0)]));
+  await older.hints.handlers["chrome_hints.key"]({ session: older_number, seq: 1, key: " ", token: "<Space>" });
+  await older.hints.handlers["chrome_hints.key"]({ session: older_number, seq: 2, key: older.session()!.labels![0]![1], token: older.session()!.labels![0]![1] });
+  await flush();
+  assert.deepEqual(older.called.at(-1)!.args, { session: older_number, id: older.called.at(-1)!.args.id }, "a module without rt got the rapid field");
 });
 
 test("a copy session reads the picks from the tab it started on, and a rapid session stays quiet when a quicker read took the list", async () => {
