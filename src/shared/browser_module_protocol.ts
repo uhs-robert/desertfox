@@ -750,6 +750,9 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: POSITION_BYTES },
 };
 export const SIDEBAR_ONCE_KIND = "sidebar.normal_once";
+export const HELD_KEYS_TAKE_KIND = "held_keys.take";
+// MAX_HELD_CHARS of browser_module/sources/commands.js: the text a line key's hold keeps.
+export const MAX_HELD_KEY_CHARS = 32;
 export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // A message of the background for the page, in place of `tabs.sendMessage`. `document_id` is the attach the tab's lock names, and the module refuses the push when another document holds the tab, so a push sent before a reload never reaches the next document. It is optional, so an older extension that sends none still reaches the tab's page.
   page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
@@ -799,6 +802,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "selection.read": { args: { tab_id: "int" }, reply: true, max_bytes: SELECTION_REPLY_BYTES },
   // `<A-o>` (`mode.normal_once`) with the focus in Firefox's own sidebar, sent whenever the module is on, with no hello flag, because the hello is near the size an older extension accepts. The module checks that the focus of the window in front is in the sidebar, then holds that window's next key sequence and runs it from the tree. It refuses anywhere else, and an older module refuses the unknown kind: either way the page's own arm acts. No arg: the module reads the focus itself.
   "sidebar.normal_once": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
+  // After a one-shot key in the sidebar that opens the command line in a page with DesertFox's page code: the reply value is the text typed while the line opened, kept by the module's line hold (at most 32 characters, control and format characters dropped), once. The extension appends it to the line's text. An older module refuses the kind, which reads as no text.
+  "held_keys.take": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   // The web links of a page where DesertFox's page code does not run, for `copy.page_links`. `scope` is "page" or "viewport", which the module checks. The reply value is JSON text of [address, text] pairs, capped by the module and checked again by the extension (browser_module_page_links.ts). The one kind whose reply carries addresses: they are only copied, and the request names no address.
   "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: MAX_KIND_BYTES },
   // The headings of a page for the command line list of `sh`: the reply value is JSON text of `[level, text]` pairs in page order, capped by the module and checked again by the extension. It also makes the module's snapshot, which `page_heading.go` indexes.

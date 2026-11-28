@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BROWSER_MODULE_PROTOCOL_VERSION, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
 const SIDEBAR_FILE = "desertfox-sidebar.js";
@@ -96,7 +96,7 @@ function make_target() {
 }
 
 function setup({ written = state() as unknown, vertical = false, panel_url = HISTORY_URL, core_patch = (source: string) => source } = {}) {
-  const firefox = create_firefox({ extra_files: { [SIDEBAR_FILE]: source_of(SIDEBAR_FILE) }, patch_source: (name, source) => (name === "desertfox-browser.js" ? core_patch(source) : source) });
+  const firefox = create_firefox({ extra_files: { [SIDEBAR_FILE]: source_of(SIDEBAR_FILE), [COMMANDS_FILE]: source_of(COMMANDS_FILE) }, patch_source: (name, source) => (name === "desertfox-browser.js" ? core_patch(source) : source) });
   const watchers = new Set<{ observe(subject: unknown, topic: string): void }>();
   const typed: string[] = [];
   const timers: (() => void)[] = [];
@@ -704,8 +704,9 @@ test("E arms no hold in a field, in the page, with no E group in the tree, with 
   assert.equal(field.held(), undefined);
 
   const page = once_setup({ written: state({ tree: E_TREE }) });
+  // The page's own walk takes it there.
   page.focus(page.page);
-  assert.equal(page.press("E", { shiftKey: true }).prevented, false);
+  page.press("E", { shiftKey: true });
   assert.equal(page.held(), undefined);
 
   const bare = once_setup();
@@ -752,7 +753,6 @@ test("the hold ends after the idle time, on a focus move out of the place, a win
   await moved.arm();
   moved.focus(moved.page);
   assert.equal(moved.held(), undefined, "a focus move did not end it");
-  assert.equal(moved.press("j").prevented, false);
 
   const blurred = once_setup();
   blurred.focus(panel_row(blurred.panel_doc));
@@ -805,7 +805,7 @@ test("a new DesertFox ends the hold", async () => {
 });
 
 test("a core without the prefix calls keeps the sidebar keys and leaves <A-o> off", () => {
-  const { firefox, panel_doc, focus, press } = setup({ core_patch: (source) => source.replace("      scope_tree: (win)", "      scope_tree_gone: (win)") });
+  const { firefox, panel_doc, focus, press } = setup({ core_patch: (source) => source.replace("      key_walk(win, options)", "      key_walk_gone(win, options)") });
   focus(panel_row(panel_doc));
   assert.ok(press("j").prevented);
   assert.ok(firefox.errors.some((line) => line.includes("<A-o> stays off")));
@@ -974,6 +974,98 @@ test("a held chord's auto-repeat neither ends the hold nor starts a new one", ()
   press("Escape");
   press("o", { ...alt_o, repeat: true });
   assert.equal(held(), undefined, "an auto-repeat started a hold");
+});
+
+test("the which-key root list shows at once after <A-o> and closes on the first key, and a prefix shows as the walk's pending keys", () => {
+  const { firefox, win, panel_doc, focus, press } = once_setup({ written: chord_state() });
+  const core = firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): void; module_pending(win: unknown): unknown };
+  const told: boolean[] = [];
+  core.watch_root_list((at, shown) => at === win && told.push(shown));
+  focus(panel_row(panel_doc));
+  press("o", alt_o);
+  assert.deepEqual(told, [true]);
+  press("g");
+  assert.deepEqual(told, [true, false]);
+  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"] });
+  press("Escape");
+  assert.equal(core.module_pending(win), undefined);
+  // An arm that ends with no key closes the list too.
+  press("o", alt_o);
+  press("Escape");
+  assert.deepEqual(told, [true, false, true, false]);
+});
+
+test("E shows no root list: the group's keys are the walk's pending keys from the start", () => {
+  const { firefox, win, panel_doc, focus, press } = once_setup({ written: state({ tree: E_TREE }) });
+  const core = firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): void; module_pending(win: unknown): unknown };
+  const told: boolean[] = [];
+  core.watch_root_list((at, shown) => at === win && told.push(shown));
+  focus(panel_row(panel_doc));
+  press("E", { shiftKey: true });
+  assert.deepEqual([told, plain(core.module_pending(win))], [[], { keys: ["E"] }]);
+});
+
+test("E<Space> holds the group open, so each key runs and the hold goes on until Space ends it", async () => {
+  const { panel_doc, focus, press, runs, held, scrolls } = once_setup({ written: state({ tree: E_TREE }) });
+  focus(panel_row(panel_doc));
+  for (const key of ["E", " ", "S", "S"]) assert.ok(press(key, key === "E" ? { shiftKey: true } : {}).prevented, key);
+  assert.equal(held(), "sidebar_once");
+  press("H", { shiftKey: true });
+  assert.deepEqual([runs(), scrolls().map(({ id }) => id)], [[{ keys: "E H", count: 0 }], ["scroll.to", "scroll.to"]]);
+  assert.ok(press(" ").prevented);
+  assert.equal(held(), undefined);
+});
+
+test("in the sidebar's search box a key that binds nothing after the chord is eaten and never sent, and the request alone arms nothing there", async () => {
+  const { panel_doc, focus, press, arm, runs, held } = once_setup({ written: chord_state() });
+  const search = make_node(panel_doc, "input", { type: "search" });
+  focus(search);
+  assert.equal((await arm())?.ok, false);
+  assert.equal(held(), undefined);
+  assert.ok(press("o", alt_o).prevented);
+  assert.ok(press("p").prevented);
+  assert.equal(held(), undefined);
+  assert.deepEqual(runs(), []);
+  // A bound key still runs.
+  press("o", alt_o);
+  press("g");
+  press("t");
+  assert.deepEqual(runs(), [{ keys: "g t", count: 0 }]);
+});
+
+test("keys typed after a line key go to the line's text once: the panel's take_held_keys, or the extension's held_keys.take", async () => {
+  const { firefox, win, panel_doc, focus, press, write, answer_runs } = once_setup({ written: chord_state() });
+  const core = firefox.Services.desertfox_browser_module as { take_held_keys(win: unknown, end?: boolean): string };
+  focus(panel_row(panel_doc));
+  press("o", alt_o);
+  press(":");
+  for (const key of ["b", "d", "Backspace", "e"]) assert.ok(press(key).prevented, key);
+  assert.equal(core.take_held_keys(win, false), "be");
+  assert.equal(core.take_held_keys(win, false), "", "the text was given twice");
+  answer_runs();
+  await settle();
+  press("o", alt_o);
+  press(":");
+  press("x");
+  write({ id: "h0", kind: "held_keys.take", args: {} });
+  await settle();
+  const from_module = plain(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY)) as { reply_to?: string; ok?: boolean; value?: string }[];
+  assert.deepEqual(from_module.find((message) => message.reply_to === "h0"), { v: 1, reply_to: "h0", ok: true, value: "x" });
+});
+
+test("on an about: page with site rules the walk reads the tree of its address, and an off page arms nothing", () => {
+  const page_tree = { children: { Q: "forward" } };
+  const ruled = once_setup({ written: chord_state({ address_trees: [{ sites: ["about:config"], tree: page_tree }] }) });
+  (ruled.page as unknown as { currentURI: { spec: string } }).currentURI = { spec: "about:config" };
+  ruled.focus(panel_row(ruled.panel_doc));
+  ruled.press("o", alt_o);
+  ruled.press("Q", { shiftKey: true });
+  assert.deepEqual(ruled.runs(), [{ keys: "Q", count: 0 }]);
+  const off = once_setup({ written: chord_state({ address_trees: [{ sites: ["about:config"], tree: { children: {} }, off: true }] }) });
+  (off.page as unknown as { currentURI: { spec: string } }).currentURI = { spec: "about:config" };
+  off.focus(panel_row(off.panel_doc));
+  assert.equal(off.press("o", alt_o).prevented, false);
+  assert.equal(off.held(), undefined);
 });
 
 // ---- The tab range in the vertical strip, `v`.

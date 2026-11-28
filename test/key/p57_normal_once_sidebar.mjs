@@ -2,7 +2,7 @@
 // A native leaf (j, 3j) scrolls the selected page and a forward leaf (gt) goes to the extension, the focus stays in the panel, and Escape, a key the tree lacks, a second chord and the idle time end the hold.
 // The module takes the chord's own keydown, so Alt+O then j typed at once still scrolls, in the panels and in the vertical strip.
 import { ALT } from "./harness.mjs";
-import { module_steps } from "./browser_module_steps.mjs";
+import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
 
@@ -14,13 +14,22 @@ const HELPERS = `
   const name = (n) => n ? n.localName + (n.id ? "#" + n.id : "") + (n.dataset?.guid ? "@" + n.dataset.guid : "") + (n.getAttribute?.("aria-label") ? "[" + n.getAttribute("aria-label") + "]" : "") : null;
   const deep = (doc) => { let a = doc?.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; };
 `;
+// The module's which-key panel in the newest window, read through its closed shadow root, or null while none is up.
+const PANEL_NOW = `(async () => {
+  const host = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
+  const root = host?.openOrClosedShadowRoot;
+  if (!root) return null;
+  return { title: root.querySelector(".chip")?.textContent ?? "", rows: [...root.querySelectorAll(".row")].length };
+})()`;
 // The idle time of the hold in desertfox-sidebar.js, and some room.
 const ONCE_IDLE_MS = 3000;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, events, wait_event, scroll_of, in_background, clear_notices } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, events, wait_event, scroll_of, in_background, clear_notices, wait_cmdline, close_cmdline } = context;
   const steps = module_steps(context);
   const { chrome, session_value, module_status } = steps;
+  const panel = panel_steps(context, steps);
+  const panel_now = () => chrome(PANEL_NOW);
 
   const focus = () =>
     chrome(`(async () => { ${HELPERS}
@@ -153,6 +162,48 @@ export async function run_cases(context) {
     expect((await held()) === null, "the hold outlived its idle time");
     await press_keys("j");
     await explain(poll_until("j after the idle end to move the list", async () => (await focus()).panel !== row));
+    await hide_panel();
+  });
+
+  await run_case("Alt+O shows the which-key root list at once, g turns it into the g panel, and Escape hides it", async () => {
+    await select_first_tab();
+    await show_history();
+    await into_list();
+    await arm();
+    await explain(poll_until("the root list after Alt+O", async () => (await panel_now())?.rows > 0, { timeout_ms: 3000 }));
+    const root = await panel_now();
+    await press_keys("g");
+    await explain(poll_until("the g panel after Alt+O g", async () => {
+      const now = await panel_now();
+      return now !== null && now.title !== root.title;
+    }, { timeout_ms: 3000 }));
+    expect(root.title === "keys", `the root list reads ${root.title}`);
+    await press_keys("-k", "Escape");
+    await explain(poll_until("Escape to hide the panel and end the hold", async () => (await panel_now()) === null && (await held()) === null));
+    await hide_panel();
+  });
+
+  await run_case("Alt+O : with keys typed fast puts them in the line, on a web page and on about:preferences", async () => {
+    await select_first_tab();
+    await show_history();
+    await into_list();
+    await press_keys(...ALT("o"));
+    await press_keys(":abc");
+    await explain(wait_cmdline((line) => line.open && line.value === "abc", "the page's line to hold abc"));
+    // The line opens in the page, but the window's focus stays in the sidebar.
+    await chrome(`(async () => { ${W}.gBrowser.selectedBrowser.focus(); })()`);
+    await close_cmdline();
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.addTab("about:preferences", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+    on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser.currentURI.spec === "about:preferences") w.gBrowser.removeTab(tab); })()`));
+    await poll_until("about:preferences to load", () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec === "about:preferences" && ${W}.gBrowser.selectedBrowser.contentDocument?.readyState === "complete")()`), { timeout_ms: 8000 });
+    await show_history();
+    await into_list();
+    await press_keys(...ALT("o"));
+    await press_keys(":abc");
+    await panel.wait_open("Alt+O :");
+    await panel.line_holds("abc");
+    await chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) w.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); })()`);
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.selectedTab); })()`);
     await hide_panel();
   });
 

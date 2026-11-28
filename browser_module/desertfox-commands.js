@@ -484,15 +484,18 @@
       }
       return text;
     }
-    function walk_for(win, browser2, text, notice) {
-      const walk = walks.get(win);
-      if (walk?.text === text && walk.notice === notice && walk.browser === browser2 && walk.inner === browser2.innerWindowID) return walk;
+    function new_walk(win, browser2, text, notice) {
       const parsed = JSON.parse(text);
       const tree = notice === void 0 ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
       const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
-      const fresh = { text, notice, browser: browser2, inner: browser2.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, sends_register: tree.register_keys === true, pending: void 0, typed: [], held: false };
+      const fresh = { text, notice, browser: browser2, inner: browser2.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, sends_register: tree.register_keys === true, pending: void 0, typed: [], held: false, once: false };
       walks.set(win, fresh);
       return fresh;
+    }
+    function walk_for(win, browser2, text, notice) {
+      const walk = walks.get(win);
+      if (!walk?.once && walk?.text === text && walk.notice === notice && walk.browser === browser2 && walk.inner === browser2.innerWindowID) return walk;
+      return new_walk(win, browser2, text, notice);
     }
     const REGISTER_PREFIX = '"';
     const CAPTURE_KEYS = { "mark.add": MARK_ADD_KEY, "mark.jump": MARK_JUMP_KEY };
@@ -508,10 +511,10 @@
       }
       return true;
     }
-    function forward(result, path, walk, win) {
+    function forward(result, path, walk, win, on_reply) {
       const keys = path.join(" ");
       const register_tokens = result.register_keys_ === void 0 ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
-      const sent = core2.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0 });
+      const sent = core2.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0 }, on_reply);
       if (!sent.ok) core2.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
       else if (walk.line_keys.has(keys)) start_hold(win, walk.browser);
       return sent.ok;
@@ -603,26 +606,74 @@
       if (idle && token === ADDRESS_BAR_KEY && !walk?.matcher.binds_after_("normal", [], token)) return open_address_bar(win, OMNIBOX_PREFIX).ok;
       if (!walk) return void 0;
       if (event.repeat && walk.held && token === "<Space>") return true;
+      const { result, path } = advance(walk, token);
+      if (result.kind_ === "pending") return true;
+      if (result.kind_ === "no_match") return result.ended_ === true;
+      if (result.kind_ !== "match") return false;
+      return run_leaf(result, path, walk, context, token);
+    }
+    function advance(walk, token) {
       const result = walk.matcher.feed("normal", token);
       const path = result.kind_ !== "match" ? [] : result.held_ !== void 0 ? [...walk.typed, token] : result.keys.slice(String(result.count ?? "").length + (result.register_keys_?.length ?? 0));
       walk.pending = void 0;
       walk.held = result.held_ !== void 0;
       walk.typed = (result.kind_ === "pending" ? result.typed_ : result.held_) ?? [];
-      if (result.kind_ === "pending" || result.kind_ === "match" && walk.held) {
-        walk.pending = { keys: [...walk.typed], ...result.count !== void 0 && { count: result.count }, ...walk.held && { held: true } };
-        if (result.kind_ === "pending") return true;
-      }
-      if (result.kind_ === "no_match") return result.ended_ === true;
-      if (result.kind_ !== "match") return false;
+      if (result.kind_ === "pending" || result.kind_ === "match" && walk.held) walk.pending = { keys: [...walk.typed], ...result.count !== void 0 && { count: result.count }, ...walk.held && { held: true } };
+      return { result, path };
+    }
+    function run_leaf(result, path, walk, context, token, on_reply) {
       const leaf = result.leaf.scope;
       if (leaf === "forward") {
         if (result.register_keys_ !== void 0 && !walk.sends_register) return true;
-        return forward(result, path, walk, win);
+        return forward(result, path, walk, context.window, on_reply);
       }
       if (result.register_keys_ !== void 0 && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
-      if (leaf === NOTICE_LEAF) return notice_once(path, browser2);
+      if (leaf === NOTICE_LEAF) return notice_once(path, context.browser);
       if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
       return run_native(leaf, result, context, token);
+    }
+    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply } = {}) {
+      const text = tree === void 0 ? "" : tree_text(tree);
+      if (text === "") return void 0;
+      reset_walk(win);
+      const walk = new_walk(win, browser2, text, void 0);
+      walk.once = true;
+      const binding_tokens = [];
+      let line_hold;
+      const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser2 && browser2.innerWindowID === walk.inner;
+      function feed(event) {
+        if (line_hold !== void 0) {
+          if (holds.get(win) === line_hold) hold_key(line_hold, event);
+          return { kind: "held" };
+        }
+        const token = event_to_token(event);
+        if (token === null) return { kind: "pending" };
+        if (!still_on_its_page()) return { kind: "ended" };
+        if (event.repeat && walk.held && token === "<Space>") return { kind: "pending" };
+        const { result, path } = advance(walk, token);
+        if (result.kind_ !== "pending" || result.typed_.length > 0) binding_tokens.push(token);
+        if (result.kind_ === "pending") return { kind: "pending" };
+        if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
+        const context = { window: win, browser: browser2, tab: win.gBrowser.getTabForBrowser(browser2), event };
+        if (!run_leaf(result, path, walk, context, token, on_reply)) return { kind: "ended" };
+        const keys = path.join(" ");
+        if (result.leaf.scope === "forward" && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
+          line_hold = holds.get(win);
+          return { kind: "line", keys };
+        }
+        return { kind: "ran", keys, held: walk.held, forward: result.leaf.scope === "forward" };
+      }
+      const end = () => {
+        if (walks.get(win) === walk) walks.delete(win);
+      };
+      if (group !== void 0) {
+        binding_tokens.push(group);
+        if (advance(walk, group).result.kind_ !== "pending") {
+          end();
+          return void 0;
+        }
+      }
+      return { feed, end };
     }
     function field_key(context) {
       const { window: win, browser: browser2 } = context;
@@ -677,6 +728,10 @@
     core2.define_command("mode.pass_next", { args: {}, run: ({ window: window2, browser: browser2 }) => enter_mode(window2, browser2, pass_armed) });
     core2.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ window: window2, browser: browser2, args }) => enter_mode(window2, browser2, args.mode === "insert" ? inserted : ignored) });
     core2.set_hello_flag("mode_keys", true);
+    core2.register_kind("held_keys.take", () => {
+      const win = focused_window();
+      return { ok: true, value: win ? take_held(win, true) : "" };
+    });
     core2.register_kind("address_bar.open", ({ text, tab_id }) => {
       const win = focused_window();
       if (!win) return { ok: false, error: "No Firefox window has the focus" };
@@ -697,6 +752,7 @@
       },
       pending: pending_in,
       take_held,
+      walk: once_walk,
       ignores: is_ignored,
       field_key
     });

@@ -4,6 +4,7 @@
 // It also holds the per-tab ignore, insert and pass-next states, defines page.stop and the mode commands, and answers address_bar.open, the command line's stand-in on a page with no DesertFox page code.
 // With the focus in a text field the core calls `field_key`, not `key`. It is the one place that decides which keys a field does not give the page, and by default none. `<C-r>` is one of its rows: it asks the extension for a register's text and the page keys frame script writes it.
 // After a forward leaf that opens the command line (the tree's `line_keys`) it holds the window's keys until the line has the focus, so a key typed meanwhile never runs on the page.
+// The same walk serves a feature that holds the window's keys itself, such as the sidebar's one-shot prefix: `once_walk`, which the core hands out as `key_walk`. `held_keys.take` gives the extension the text a line key's hold kept, for a line that opens without the module.
 // Where hints cannot run now (the locked pages feature's rule), it claims the tree's `hint_keys` too, and sends the first one per document as a `run`, which the extension refuses with the reason.
 // On a page chrome hints label themselves (the rule says "page_hints"), each hint key starts those hints instead, through the core's `page_hints`.
 
@@ -187,16 +188,20 @@ function define(core) {
     return text;
   }
 
-  // A change of the notice, such as browser_module_pages turning on, starts a fresh walk, so the hint keys go to the page at once.
-  function walk_for(win, browser, text, notice) {
-    const walk = walks.get(win);
-    if (walk?.text === text && walk.notice === notice && walk.browser === browser && walk.inner === browser.innerWindowID) return walk;
+  function new_walk(win, browser, text, notice) {
     const parsed = JSON.parse(text);
     const tree = notice === undefined ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
     const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
-    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, sends_register: tree.register_keys === true, pending: undefined, typed: [], held: false };
+    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, sends_register: tree.register_keys === true, pending: undefined, typed: [], held: false, once: false };
     walks.set(win, fresh);
     return fresh;
+  }
+
+  // A change of the notice, such as browser_module_pages turning on, starts a fresh walk, so the hint keys go to the page at once. A one-shot walk is never reused for a page key.
+  function walk_for(win, browser, text, notice) {
+    const walk = walks.get(win);
+    if (!walk?.once && walk?.text === text && walk.notice === notice && walk.browser === browser && walk.inner === browser.innerWindowID) return walk;
+    return new_walk(win, browser, text, notice);
   }
 
   // The walk keeps the typed keys of the binding itself (`walk.typed`, the group's keys while a hold is on), because on a match inside a hold the matcher's `keys` leave out the leaf. The count and the register go in the request apart from them.
@@ -220,10 +225,10 @@ function define(core) {
   }
 
   // The register tokens go first in `keys`: the extension matches the whole text again and fills the register into the steps that take one.
-  function forward(result, path, walk, win) {
+  function forward(result, path, walk, win, on_reply) {
     const keys = path.join(" ");
     const register_tokens = result.register_keys_ === undefined ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
-    const sent = core.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0 });
+    const sent = core.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0 }, on_reply);
     if (!sent.ok) core.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
     else if (walk.line_keys.has(keys)) start_hold(win, walk.browser);
     return sent.ok;
@@ -338,31 +343,89 @@ function define(core) {
 
     // The key that opened a hold repeats while it is down, and the matcher would take the repeat as the Space that ends the hold.
     if (event.repeat && walk.held && token === "<Space>") return true;
+    const { result, path } = advance(walk, token);
+    if (result.kind_ === "pending") return true;
+    // The Space that ends a hold is spent, so it does not scroll the page.
+    if (result.kind_ === "no_match") return result.ended_ === true;
+    if (result.kind_ !== "match") return false;
+    return run_leaf(result, path, walk, context, token);
+  }
+
+  // One key of a walk. Inside a hold the matcher's `keys` drop the leaf, so the walk's typed group is used. Elsewhere the keys of the binding alone come from the matcher, which drops a broken prefix when it retries the key as a first key.
+  function advance(walk, token) {
     const result = walk.matcher.feed("normal", token);
-    // Inside a hold the matcher's `keys` drop the leaf, so the walk's typed group is used. Elsewhere the keys of the binding alone come from the matcher, which drops a broken prefix when it retries the key as a first key.
     const path = result.kind_ !== "match" ? [] : result.held_ !== undefined ? [...walk.typed, token] : result.keys.slice(String(result.count ?? "").length + (result.register_keys_?.length ?? 0));
     walk.pending = undefined;
     walk.held = result.held_ !== undefined;
     walk.typed = (result.kind_ === "pending" ? result.typed_ : result.held_) ?? [];
-    if (result.kind_ === "pending" || (result.kind_ === "match" && walk.held)) {
-      // In a hold the group stays after each leaf, so its panel stays up.
-      walk.pending = { keys: [...walk.typed], ...(result.count !== undefined && { count: result.count }), ...(walk.held && { held: true }) };
-      if (result.kind_ === "pending") return true;
-    }
-    // The Space that ends a hold is spent, so it does not scroll the page.
-    if (result.kind_ === "no_match") return result.ended_ === true;
-    if (result.kind_ !== "match") return false;
+    // In a hold the group stays after each leaf, so its panel stays up.
+    if (result.kind_ === "pending" || (result.kind_ === "match" && walk.held)) walk.pending = { keys: [...walk.typed], ...(result.count !== undefined && { count: result.count }), ...(walk.held && { held: true }) };
+    return { result, path };
+  }
+
+  // Returns whether the leaf ran, or was spent on purpose.
+  function run_leaf(result, path, walk, context, token, on_reply) {
     const leaf = result.leaf.scope;
     if (leaf === "forward") {
       // Without the tree's flag the extension takes no register, so the keys do nothing as before.
       if (result.register_keys_ !== undefined && !walk.sends_register) return true;
-      return forward(result, path, walk, win);
+      return forward(result, path, walk, context.window, on_reply);
     }
     // A hint key with a register does nothing, as before: a hint yank takes no register on a locked page.
     if (result.register_keys_ !== undefined && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
-    if (leaf === NOTICE_LEAF) return notice_once(path, browser);
+    if (leaf === NOTICE_LEAF) return notice_once(path, context.browser);
     if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
     return run_native(leaf, result, context, token);
+  }
+
+  // One key sequence of the selected tab's tree, fed from a place that holds the window's keys itself: the sidebar's one-shot prefix and its E group. The core's `key_walk` hands it out.
+  // It is the page's walk, so counts, registers, Space holds and the which-key prefix panels work as on a locked page. Hint keys are no leaves here: they bind nothing, and the caller says why.
+  // feed(event) gives { kind }: "pending" for a key that goes on, "ran" (with `keys`, `forward` for a leaf the extension runs, and `held` while a hold keeps the group open), "line" after a key that opens the command line,
+  // "held" for a key typed while the line opens, which goes to the line's text, "none" (with `keys`, the binding's tokens typed) for a key that binds nothing, and "ended" once the walk is over without a leaf: a Space that ended a hold, or a reset, a tab switch or a load since.
+  function once_walk({ window: win, browser, tree }, { group, on_reply } = {}) {
+    const text = tree === undefined ? "" : tree_text(tree);
+    if (text === "") return undefined;
+    reset_walk(win);
+    const walk = new_walk(win, browser, text, undefined);
+    walk.once = true;
+    // The binding's own tokens, for the refusal: a count or register prefix leaves no tokens in the matcher's group.
+    const binding_tokens = [];
+    let line_hold;
+    const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser && browser.innerWindowID === walk.inner;
+    function feed(event) {
+      if (line_hold !== undefined) {
+        if (holds.get(win) === line_hold) hold_key(line_hold, event);
+        return { kind: "held" };
+      }
+      const token = event_to_token(event);
+      if (token === null) return { kind: "pending" };
+      if (!still_on_its_page()) return { kind: "ended" };
+      if (event.repeat && walk.held && token === "<Space>") return { kind: "pending" };
+      const { result, path } = advance(walk, token);
+      if (result.kind_ !== "pending" || result.typed_.length > 0) binding_tokens.push(token);
+      if (result.kind_ === "pending") return { kind: "pending" };
+      if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
+      const context = { window: win, browser, tab: win.gBrowser.getTabForBrowser(browser), event };
+      if (!run_leaf(result, path, walk, context, token, on_reply)) return { kind: "ended" };
+      const keys = path.join(" ");
+      if (result.leaf.scope === "forward" && walk.line_keys.has(keys) && holds.get(win)?.browser === browser) {
+        line_hold = holds.get(win);
+        return { kind: "line", keys };
+      }
+      return { kind: "ran", keys, held: walk.held, forward: result.leaf.scope === "forward" };
+    }
+    // The line's hold outlives the walk: the line takes its text when it opens.
+    const end = () => {
+      if (walks.get(win) === walk) walks.delete(win);
+    };
+    if (group !== undefined) {
+      binding_tokens.push(group);
+      if (advance(walk, group).result.kind_ !== "pending") {
+        end();
+        return undefined;
+      }
+    }
+    return { feed, end };
   }
 
   // Keys in a field. The core calls this, not `key`, while a text field has the focus, because the page types there. It returns true for a key it took, and false to leave the key to the page, which is the default for every key.
@@ -435,6 +498,11 @@ function define(core) {
   core.define_command("mode.pass_next", { args: {}, run: ({ window, browser }) => enter_mode(window, browser, pass_armed) });
   core.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ window, browser, args }) => enter_mode(window, browser, args.mode === "insert" ? inserted : ignored) });
   core.set_hello_flag("mode_keys", true);
+  // The extension asks for it after a one-shot key that opens the command line in a page with DesertFox's page code, where the line opens without the module. Only the window in front, and only the text a line key's hold kept.
+  core.register_kind("held_keys.take", () => {
+    const win = focused_window();
+    return { ok: true, value: win ? take_held(win, true) : "" };
+  });
   core.register_kind("address_bar.open", ({ text, tab_id }) => {
     const win = focused_window();
     if (!win) return { ok: false, error: "No Firefox window has the focus" };
@@ -456,6 +524,7 @@ function define(core) {
     },
     pending: pending_in,
     take_held,
+    walk: once_walk,
     ignores: is_ignored,
     field_key,
   });
