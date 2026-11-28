@@ -875,6 +875,7 @@ const grid = (specs: Spec[]) =>
   specs.map(([id, local_name, attributes = {}], index) => {
     const node = new Node(local_name, { id, box: box(20 + (index % 5) * 75, 100 + Math.floor(index / 5) * 25, 70, 22) });
     for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    if (attributes.type) Object.assign(node, { type: attributes.type });
     return Object.assign(node, { focuses: 0, focus() { this.focuses++; } });
   });
 // What a pick did: a click, a menu opened or a focus.
@@ -942,8 +943,7 @@ for (const [url, specs, id, waits] of DIALOG_CASES) {
     assert.equal(marked(chrome), waits);
     if (!waits) return;
     chrome.press("Enter");
-    // A submit input counts as a field to the core, so the user's Enter focuses it instead of clicking.
-    assert.equal(acted(element), 1, "the user's Enter did not run the control");
+    assert.equal(element.clicks, 1, "the user's Enter did not run the control");
   });
 }
 
