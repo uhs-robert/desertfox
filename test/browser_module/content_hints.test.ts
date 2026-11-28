@@ -168,8 +168,8 @@ function start_on(options: Options = {}, build = listing().build, { state_hints 
   };
   const hint_key = (keys = "f", event: FakeEvent = key_event("f")) => core.page_hints().start({ window: chrome.win, browser: chrome.browser, event, keys, count: 0 });
   const wants = () => run.pushes("page_hints.want");
-  const collect = async (session: number, action = "follow", start = wants().at(-1)?.start as number) => {
-    const id = run.send("page_hints.collect", { session, start, action, colors: "" });
+  const collect = async (session: number, action = "follow", start = wants().at(-1)?.start as number, more: Record<string, unknown> = {}) => {
+    const id = run.send("page_hints.collect", { session, start, action, colors: "", ...more });
     await flush();
     return run.reply(id);
   };
@@ -197,9 +197,9 @@ function start_on(options: Options = {}, build = listing().build, { state_hints 
 type Run = ReturnType<typeof start_on>;
 
 // A session of `action`, labelled, and a pick that types the label of `element` first.
-async function labelled(run: Run, session: number, action = "follow") {
+async function labelled(run: Run, session: number, action = "follow", more: Record<string, unknown> = {}) {
   assert.equal(run.hint_key(), true);
-  assert.equal((await run.collect(session, action))?.ok, true);
+  assert.equal((await run.collect(session, action, undefined, more))?.ok, true);
   const labels = await run.label_all(session);
   const pick = async (element: Node, typed = true) => {
     const id = run.id_of(session, element);
@@ -500,6 +500,66 @@ test("a link action takes only a checked web address from the frame script, and 
   assert.equal(run.id_of(6, parts.rating), undefined, "a link action labelled a button");
   assert.equal((await pick(parts.other))?.ok, true);
   assert.deepEqual(run.copied, ["https://addons.mozilla.org/en-US/firefox/addon/other/"]);
+});
+
+test("the links filter labels plain links only and a pick clicks one, and the images filter labels web images only, for a tab, a copy and a window", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build);
+  const { pick } = await labelled(run, 5, "follow", { filter: "links" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, parts.other)], "the links filter labelled an install link or a control");
+  assert.equal((await pick(parts.other))?.ok, true);
+  assert.equal(parts.other.clicks, 1);
+
+  const pic = el("img", 20, 20, { currentSrc: "https://addons.mozilla.org/p.png" });
+  const data = el("img", 200, 20, { currentSrc: "data:image/png;base64,AAAA" });
+  const images = start_on({}, (root) => root.append(...Object.values(listing().parts), pic, data));
+  const picked = await labelled(images, 6, "tab", { filter: "images" });
+  assert.deepEqual(images.rows(6).map(([id]) => id), [images.id_of(6, pic)], "a link, a control or a data: image was labelled");
+  assert.equal((await picked.pick(pic))?.ok, true);
+  assert.deepEqual(images.chrome.opened.map(({ address }) => address), ["https://addons.mozilla.org/p.png"]);
+
+  const window_run = start_on({}, (root) => root.append(listing().parts.other));
+  const opened_in: unknown[][] = [];
+  Object.assign(window_run.chrome.win, { openLinkIn: (...args: unknown[]) => void opened_in.push(args) });
+  const in_window = await labelled(window_run, 7, "window");
+  assert.equal((await in_window.pick(window_run.chrome.page_root.children[0]!))?.ok, true);
+  assert.deepEqual(plain(opened_in), [["https://addons.mozilla.org/en-US/firefox/addon/other/", "window", { triggeringPrincipal: { null_principal: { userContextId: 0 } }, userContextId: 0, private: false }]]);
+});
+
+test("follow with the images filter is refused by the frame script and clicks nothing, whatever the extension sends", async () => {
+  const { parts, build } = listing();
+  const pic = el("img", 600, 20, { currentSrc: "https://addons.mozilla.org/p.png" });
+  const run = start_on({}, (root) => (build(root), root.append(pic)));
+  assert.equal(run.hint_key(), true);
+  assert.equal((await run.collect(5, "follow", undefined, { filter: "images" }))?.ok, false);
+  assert.equal(run.rows(5).length, 0);
+  assert.equal(parts.rating.clicks + parts.other.clicks, 0);
+  run.child.ask("collect", { req: 99, inner: 10, kind: "restricted", action: "follow", filter: "images" });
+  await run.flush();
+  assert.equal(run.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)?.data.error, "not_here");
+});
+
+test("a rapid session keeps its frame session and idle timer for the next pick, lists each copy once, and a copy with no filter is the module's own", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build);
+  const { pick } = await labelled(run, 5, "yank", { filter: "links", rapid: 1 });
+  const timers_before = [...run.child.timers.keys()];
+  assert.equal((await pick(parts.other))?.ok, true);
+  assert.equal(run.page_layers().length, 1, "a rapid pick ended the session");
+  assert.notDeepEqual([...run.child.timers.keys()], timers_before, "the idle timer was not restarted");
+  assert.equal(run.child.listening() > 0, true, "the frame script dropped its listeners");
+  run.chrome.clock.now += SEEN_MS;
+  assert.equal((await pick(parts.other))?.ok, true);
+  const core = run.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  assert.deepEqual(plain(core.take_picked_links(5, run.chrome.tabs.selectedTab)), [["https://addons.mozilla.org/en-US/firefox/addon/other/", ""]]);
+  assert.deepEqual(run.copied, [], "a copy with a filter went through the clipboard helper");
+  assert.equal(run.child_picks().length, 2);
+
+  const older = start_on({}, listing().build);
+  const old_pick = await labelled(older, 6, "yank");
+  assert.equal((await old_pick.pick(older.chrome.page_root.children[0]!))?.ok, true);
+  assert.deepEqual(older.copied, ["https://addons.mozilla.org/en-US/firefox/addon/other/"]);
+  assert.equal(older.page_layers().length, 0);
 });
 
 test("the frame script checks the target again at its pick: one that moved, changed or went refuses", async () => {
