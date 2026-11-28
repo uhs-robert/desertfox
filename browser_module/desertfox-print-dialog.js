@@ -39,8 +39,8 @@
     const MODE_ATTRIBUTE = "desertfox-module-mode";
     const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
     const SCROLL_COMMANDS = new Set(["scroll.lines", "scroll.pixels", "scroll.pages", "scroll.to"]);
-    // Natives that would move the focus into the tab page under the dialog or start a mode in it (desertfox-page-keys.js, desertfox-visual.js). Their keys are spent here: the focus would leave the dialog, and the next keys would type into a field nobody sees.
-    const PAGE_FOCUS_COMMANDS = new Set(["page.focus_field", "page.focus_link", "page.heading", "page.focus_input", "page.blur", "mode.caret", "mode.visual"]);
+    // The natives that may run in the dialog. Any other native acts on the tab page under it (the page keys move its focus, the visual modes start in it), so it is spent: a new native fails closed.
+    const DIALOG_NATIVES = new Set([...SCROLL_COMMANDS, "tab.next", "tab.prev", "page.stop", "mode.insert", "mode.pass_next", "mode.set", "help.whichkey", "scroll.align", "mark.add", "mark.jump", "mark.step", "page.jump"]);
     // LINE_PIXELS in src/content/scroll_target.ts, as the scroll frame script uses it.
     const LINE_PIXELS = 5;
 
@@ -193,14 +193,14 @@
       sequence.undo.push(() => core.release_keys(win, KEY_OWNER));
       sequence.walk = core.key_walk(win, {
         run_native: (id, args, context) => {
-          if (PAGE_FOCUS_COMMANDS.has(id)) return true;
+          if (!DIALOG_NATIVES.has(id)) return true;
           if (!SCROLL_COMMANDS.has(id)) return core.run_command(id, args, context);
           if (sequence.place.kind === "preview") return core.run_command(id, args, { ...context, browser: sequence.place.preview });
           return scroll_settings(sequence.place, id, args, context.repeat);
         },
         // A key that opens the command line is spent and runs nothing: the line would open in the page under the dialog, where it never gets the focus.
         // In the preview a `hint.browser` binding goes on to the extension, as from a page: chrome hints label no preview.
-        forward: (keys, count) => opens_line(win, keys) || (sequence.place.kind === "settings" && is_hint_binding(win, keys) && (start_hints(sequence, keys, count, sequence.event), true)),
+        forward: (keys, count, has_register) => opens_line(win, keys) || (!has_register && sequence.place.kind === "settings" && is_hint_binding(win, keys) && (start_hints(sequence, keys, count, sequence.event), true)),
         hint_start: (keys, count, event) => start_hints(sequence, keys, count, event),
         hint_paths: core.chrome_hint_keys(win).map((binding) => binding.join(" ")),
         modes: true,

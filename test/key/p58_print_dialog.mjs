@@ -130,9 +130,24 @@ export async function run_cases(context) {
   await run_case("in the print settings gi, ]i and v move no focus into the tab page under the dialog", async () => {
     await open_print("pd_gi");
     await in_selected_page(`(win) => { const input = win.document.createElement("input"); input.id = "pd_hidden_field"; win.document.body.prepend(input); return true; }`);
+    // The window's system group hears each key after the dialog's own listener ran, so `defaultPrevented` there says whether the dialog took it. A lost key never shows in the log.
+    await chrome(`(async () => {
+      Services.desertfox_key_test_unseen?.();
+      const w = ${W};
+      const log = [];
+      const after_dialog = (event) => log.push(event.key + (event.defaultPrevented ? ":taken" : ":left"));
+      w.addEventListener("keydown", after_dialog, { mozSystemGroup: true });
+      Services.desertfox_key_test_seen = () => log.slice();
+      Services.desertfox_key_test_unseen = () => w.removeEventListener("keydown", after_dialog, { mozSystemGroup: true });
+    })()`);
+    on_teardown(() => chrome(`(async () => Services.desertfox_key_test_unseen?.())()`));
+    const key_log = () => chrome(`(async () => Services.desertfox_key_test_seen())()`);
     for (const keys of [["g", "i"], ["]", "i"], ["v"]]) {
+      const before = (await key_log()).length;
       await press_keys(...keys);
       await sleep(600);
+      const heard = (await key_log()).slice(before);
+      expect(JSON.stringify(heard) === JSON.stringify(keys.map((key) => `${key}:taken`)), `${keys.join("")}: the dialog did not take every key: ${JSON.stringify(heard)}`);
       expect(await in_selected_page(`(win) => win.document.activeElement?.id !== "pd_hidden_field"`), `${keys.join("")} focused the field of the tab page under the dialog`);
       expect(await in_print(`({ doc }) => doc.activeElement?.id === "printer-picker"`), `${keys.join("")} moved the dialog's focus`);
       expect(await dialog_open(), `${keys.join("")} closed the dialog`);

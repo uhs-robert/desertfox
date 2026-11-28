@@ -327,3 +327,15 @@ test("pagehide, mousedown, TabSelect, deactivate, stop_all and the window's unlo
     env.fake.fire("keydown");
   }
 });
+
+test("a register typed before a line key does not open the command line either, and a register before another forward key still goes out", () => {
+  const tree: ScopeTree = { ...TREE, register_keys: true };
+  const { type, runs, holder } = setup({ written: state({ tree }) });
+  for (const keys of [['"', "a", ":"], ['"', "a", "o"]]) {
+    assert.ok(type(...keys).every((event) => event.prevented));
+    assert.deepEqual(runs(), [], `${keys.join("")} went to the extension`);
+    assert.equal(holder(), undefined, `${keys.join("")} held the window's keys`);
+  }
+  assert.ok(type('"', "a", "g", "t").every((event) => event.prevented));
+  assert.deepEqual(runs(), ['" a g t']);
+});
