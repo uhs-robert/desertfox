@@ -30,7 +30,7 @@ const keys_page = `<!doctype html><html><head><meta charset="utf-8"><title>Page 
 </body></html>`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, in_background } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
   const { chrome, open_tab, focus_page, in_selected_page, close_selected_tab, home, session_value } = steps;
@@ -218,6 +218,26 @@ export async function run_cases(context) {
       await focus_page();
       await press_keys("]", "i");
       await poll_until("]i to focus a control of about:preferences", async () => (await in_selected_page(`(win) => !!win.document.activeElement && win.document.activeElement !== win.document.body`)) === true, { timeout_ms: 5000 });
+    } finally {
+      await close_selected_tab();
+    }
+  });
+
+  // `<C-r>` waits for a register name, and the frame script writes the text into the field where it was typed.
+  await run_case("<C-r>a in a field of about:preferences pastes register a into that field", async () => {
+    try {
+      await in_background(`browser.storage.local.set({ desertfox_register_a: "from register a" })`);
+      on_teardown(() => in_background(`browser.storage.local.remove("desertfox_register_a")`));
+      await home("bmpk_paste");
+      await open_tab("about:preferences");
+      await poll_until("about:preferences to draw", async () => (await in_selected_page(`(win) => win.document.readyState === "complete" && (win.document.body?.textContent?.length ?? 0) > 20`)) === true, { timeout_ms: 8000 });
+      await focus_page();
+      await press_keys("g", "i");
+      const field_value = `(win) => { let element = win.document.activeElement; while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement; return element?.value ?? null; }`;
+      await poll_until("gi to focus a text field of about:preferences", async () => (await in_selected_page(field_value)) === "", { timeout_ms: 5000 });
+      await press_keys("-M", "ctrl", "r", "-m", "ctrl");
+      await press_keys("a");
+      await poll_until("the field to hold register a", async () => (await in_selected_page(field_value)) === "from register a", { timeout_ms: 5000 });
     } finally {
       await close_selected_tab();
     }
