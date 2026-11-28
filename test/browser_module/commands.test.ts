@@ -1341,3 +1341,125 @@ test("after a one-shot line key the walk holds the typed text for the line, and 
   on_tab(second);
   assert.equal(switched.feed(key_event("t")).kind, "ended");
 });
+
+// ---- The one-shot prefix on a locked page: the chord arms one sequence of the page's walk, in a text field too.
+
+const ONCE_CHORD = { altKey: true };
+// A window with the chord bound, and a text field with the focus on the first tab.
+function armed_world(patch: Record<string, unknown> = {}) {
+  const world = started({ written: state({ normal_once_keys: ["<A-o>"], ...patch }) });
+  const page = page_with_field(world.first.browser);
+  const in_field = (key: string, extra: Partial<FakeEvent> = {}) => world.press(key, { ...page.target, ...extra });
+  const chord = (extra: Partial<FakeEvent> = {}) => in_field("o", { ...ONCE_CHORD, ...extra });
+  const root_lists: boolean[] = [];
+  (world.core as unknown as { watch_root_list(fn: (win: unknown, shown: boolean) => void): void }).watch_root_list((_win, shown) => root_lists.push(shown));
+  return { ...world, page, in_field, chord, root_lists };
+}
+
+test("<A-o> in a field runs one command of the tree, with a count or two keys, and the field gets its keys again after it", () => {
+  const { chord, in_field, window, runs, root_lists } = armed_world();
+  const armed = chord();
+  // The keydown goes on with its default prevented: the Firefox shortcut does not fire, and the menu bar sees a key after Alt, so it does not open.
+  assert.deepEqual([armed.prevented, armed.stopped], [true, false]);
+  assert.deepEqual(root_lists, [true], "the root list shows at once");
+  assert.equal(in_field("J").prevented, true);
+  assert.deepEqual(window.tab_moves, [1]);
+  assert.equal(in_field("J").prevented, false, "the one-shot is spent, so the field types the next key");
+  chord();
+  in_field("3");
+  in_field("J");
+  assert.deepEqual(window.tab_moves, [1, 1, 1, 1]);
+  chord();
+  assert.ok([in_field("g"), in_field("t")].every((event) => event.prevented));
+  assert.deepEqual(runs(), [{ keys: "g t", count: 0 }]);
+  assert.equal(in_field("t").prevented, false);
+});
+
+test("a key that binds nothing after the chord is dropped in a field and never sent, and outside a field it goes out as a refusal", () => {
+  const { chord, in_field, press, runs } = armed_world();
+  chord();
+  assert.equal(in_field("q").prevented, true, "the key is not typed into the field");
+  assert.deepEqual(runs(), [], "the typed character never reaches the extension");
+  assert.equal(in_field("q").prevented, false);
+  press("o", ONCE_CHORD);
+  assert.equal(press("q").prevented, true);
+  assert.deepEqual(runs(), [{ keys: "q", count: 0 }]);
+});
+
+test("Escape and the chord again end the one-shot and type nothing, and the chord's auto-repeat ends nothing", () => {
+  const { chord, in_field, window } = armed_world();
+  chord();
+  assert.equal(in_field("Escape").prevented, true);
+  assert.equal(in_field("J").prevented, false);
+  chord();
+  assert.equal(chord().prevented, true, "the second chord is taken too");
+  assert.equal(in_field("J").prevented, false);
+  chord();
+  assert.equal(chord({ repeat: true }).prevented, true);
+  in_field("J");
+  assert.deepEqual(window.tab_moves, [1]);
+  assert.equal(chord({ repeat: true }).prevented, false, "a repeat arms nothing");
+});
+
+test("the one-shot ends after its idle time, on a tab switch, when the window loses the focus, on a load, a reset and a new DesertFox", () => {
+  const enders: [string, (world: ReturnType<typeof armed_world>) => void][] = [
+    ["the idle time", (world) => world.window.run_timers()],
+    ["a tab switch", (world) => world.window.fire_tab_select()],
+    ["a blur of the window", (world) => world.window.fire("deactivate")],
+    ["a load", (world) => void ((world.first.browser as { innerWindowID: number }).innerWindowID = 11)],
+    ["a reset", (world) => world.firefox.write_state(state({ normal_once_keys: ["<A-o>"], tree: { children: { J: DEFAULT_TREE.children["J"]! } } }))],
+    ["a new DesertFox", (world) => (world.firefox.start_extension(), world.firefox.write_state(state({ normal_once_keys: ["<A-o>"] })))],
+  ];
+  for (const [name, end] of enders) {
+    const world = armed_world();
+    world.chord();
+    end(world);
+    assert.equal(world.in_field("J").prevented, false, name);
+    assert.deepEqual(world.window.tab_moves, [], name);
+  }
+});
+
+test("only the user's own chord arms: not an untrusted one, not with another feature holding the keys, not with no chord in the state", () => {
+  const untrusted = armed_world();
+  assert.equal(untrusted.chord({ isTrusted: false }).prevented, false);
+  assert.equal(untrusted.in_field("J").prevented, false);
+  const held = armed_world();
+  vm.runInContext(`Services.desertfox_browser_module.hold_keys(this, "feature")`, (held.window.win as { context: vm.Context }).context);
+  assert.equal(held.chord().prevented, false);
+  const unbound = armed_world({ normal_once_keys: undefined });
+  assert.equal(unbound.chord().prevented, false);
+  assert.equal(unbound.in_field("J").prevented, false);
+});
+
+test("in insert and ignore mode the one-shot runs one command and the mode stays", () => {
+  for (const enter of [["i"], ["<S-Escape>"]]) {
+    const { press, window, first } = armed_world();
+    for (const key of enter) press(key === "<S-Escape>" ? "Escape" : key, key === "<S-Escape>" ? { shiftKey: true } : {});
+    const mode = mode_of(first.browser);
+    assert.ok(mode === "insert" || mode === "ignore", String(enter));
+    assert.equal(press("o", ONCE_CHORD).prevented, true);
+    assert.equal(press("J").prevented, true);
+    assert.deepEqual(window.tab_moves, [1]);
+    assert.equal(mode_of(first.browser), mode, "the mode stays");
+    assert.equal(press("J").prevented, false, "the next key is the mode's again");
+  }
+});
+
+test("after <A-o> : in a field the keys typed while the line opens go to the line, not into the field", () => {
+  const { chord, in_field, core, window, runs } = armed_world();
+  assert.ok(DEFAULT_TREE.line_keys?.includes(":"));
+  chord();
+  in_field(":");
+  assert.deepEqual(runs(), [{ keys: ":", count: 0 }]);
+  assert.ok(["a", "b"].map((key) => in_field(key)).every((event) => event.prevented));
+  assert.equal(core.take_held_keys(vm.runInContext("globalThis", window.win.context!), true), "ab");
+  assert.equal(in_field("c").prevented, false, "the line took its text, so the field types again");
+});
+
+test("the hint keys act as on the page: where hints cannot run the first one says why", () => {
+  const world = armed_world();
+  world.core.share_locked_page_rule({ hint_notice: () => "pages_off" });
+  world.chord();
+  assert.equal(world.in_field("f").prevented, true);
+  assert.deepEqual(world.runs(), [{ keys: "f", count: 0 }]);
+});
