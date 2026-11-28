@@ -352,3 +352,22 @@ test("from a DevTools window a browser window that never turns active opens no l
   assert.equal(world.created.length, 0);
   assert.equal(world.log.at(-1), "focus DevTools window");
 });
+
+test("from a DevTools window a tab switch, a closed DevTools window or the module turned off while the browser window turns active opens no line", async () => {
+  for (const change of ["tab switch", "DevTools window closed", "module off"] as const) {
+    const world = devtools_window_world();
+    world.win.focus = () => void world.log.push("focus browser window");
+    const reply = world.ask({ tab_id: 7 });
+    await settle();
+    assert.ok(world.log.includes("focus browser window"), change);
+    if (change === "tab switch") world.select_b();
+    if (change === "DevTools window closed") world.devtools_window.closed = true;
+    if (change === "module off") world.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: false, keys: [], tabs: {} });
+    await settle();
+    world.services.focus.activeWindow = world.win;
+    world.window.fire("activate");
+    assert.deepEqual(await reply, { ok: false, error: "The tab that asked is no longer selected" }, change);
+    assert.equal(world.created.length, 0, change);
+    assert.equal(world.log.at(-1), change === "DevTools window closed" ? "focus browser window" : "focus DevTools window", change);
+  }
+});

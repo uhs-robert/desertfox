@@ -78,7 +78,7 @@
       if (win.document?.documentElement?.getAttribute("windowtype") === "devtools:toolbox") {
         const found = tab_of_devtools_window(win);
         if (!found || tab_id_of(found.tab) !== tab_id || found.win.gBrowser.selectedTab !== found.tab) return undefined;
-        return { win: found.win, devtools: false, devtools_window: win };
+        return { win: found.win, tab: found.tab, devtools: false, devtools_window: win };
       }
       if (win.document?.documentElement?.getAttribute("windowtype") !== "navigator:browser" || !win.gBrowser?.selectedTab) return undefined;
       if (tab_id_of(win.gBrowser.selectedTab) === tab_id) return { win, devtools: docked_focus(win) };
@@ -248,12 +248,15 @@
       const found = window_selecting(tab_id);
       if (!found) return { ok: false, error: "The tab that asked is no longer selected" };
       // The pref, DesertFox running, private window access and the toolbar switch, as for a key.
-      const { win, devtools, devtools_window } = found;
+      const { win, tab, devtools, devtools_window } = found;
       if (!core.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
       const extension = ExtensionParent.GlobalManager.getExtension(EXTENSION_ID);
       if (!extension) return { ok: false, error: "DesertFox is not running" };
       if (!devtools_window) return open(win, extension, devtools);
-      const opened = (await bring_forward(win)) ? open(win, extension, devtools, devtools_window) : { ok: false, error: "The browser window did not take the focus" };
+      const active = await bring_forward(win);
+      // The wait gave the user time to close the DevTools window, switch the tab or turn the module off.
+      const still_asked = !devtools_window.closed && !win.closed && win.gBrowser.selectedTab === tab && core.may_act(win);
+      const opened = !active ? { ok: false, error: "The browser window did not take the focus" } : still_asked ? open(win, extension, devtools, devtools_window) : { ok: false, error: "The tab that asked is no longer selected" };
       if (!opened.ok && !devtools_window.closed) devtools_window.focus();
       return opened;
     });
