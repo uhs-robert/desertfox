@@ -6,7 +6,7 @@ import type { ModuleArgs, PositionOp } from "../shared/browser_module_protocol.t
 import { MAX_POSITION_PIXELS, MAX_POSITION_STEPS } from "../shared/browser_module_protocol.ts";
 import type { JumpAnswerer } from "./jump_step.ts";
 import type { MarkSender } from "./mark_store.ts";
-import { MARK_ADD_KEY, MARK_JUMP_KEY } from "../shared/mark_names.ts";
+import { is_global_mark, MARK_ADD_KEY, MARK_JUMP_KEY } from "../shared/mark_names.ts";
 import type { JumpRequest, MarkAnswer, MarkRequest, MarkStep } from "../shared/messages/content.ts";
 
 // A key repeats about 30 times a second, and a person presses far fewer mark keys.
@@ -49,8 +49,8 @@ export function create_page_position(deps: PositionDeps) {
       const allowed = op === "mark.set" ? MARK_ADD_KEY : MARK_JUMP_KEY;
       if (typeof key !== "string" || !allowed.test(key)) throw new Error("not a mark key");
       const target = scroll_target(await deps.answer_mark({ type: op === "mark.set" ? "mark_set" : "mark_jump", key, ...place }, tab), op === "mark.jump");
-      // A global mark answers no offset, because the jump went to another tab.
-      if (target !== undefined) await deps.answer_jump({ type: "jump_push", ...place }, tab);
+      // A global mark jump records its own place in `global_mark_jump.ts`, as `jumps` does for it in `mark.ts`. Pushing here too would record a same-tab jump twice.
+      if (target !== undefined && !is_global_mark(key)) await deps.answer_jump({ type: "jump_push", ...place }, tab);
       return target;
     }
     if (op === "mark.next" || op === "mark.prev") {

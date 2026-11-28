@@ -27,7 +27,7 @@ const tabs = new Map<number, MarkSender>([
 ]);
 
 // The real mark store and jump list over fake storage. Only the tab list, the clock and the browser's tab moves are stubs.
-function make() {
+function make(same_tab_global_target?: { x: number; y: number }) {
   const local = fake_area();
   const session = fake_area();
   const marks = create_mark_store({ local: () => local as unknown as MarkArea, session: () => session as unknown as MarkArea, now: () => 1 });
@@ -44,12 +44,16 @@ function make() {
     show_refusal: async (_tab_id, message) => void refusals.push(message),
   });
   const global_jumps: string[] = [];
+  const handler_pushes: number[] = [];
   const clock = { at: 0 };
   const handler = create_page_position({
     tab_of: async (tab_id) => tabs.get(tab_id),
-    answer_mark: (request, tab) => answer_mark_request(marks, request, tab, async (jump) => (global_jumps.push(jump.key), { ok: true })),
+    answer_mark: (request, tab) => answer_mark_request(marks, request, tab, async (jump) => (global_jumps.push(jump.key), { ok: true, ...same_tab_global_target })),
     answer_step: (request, tab) => answer_mark_step(marks, request, tab),
-    answer_jump,
+    answer_jump: (request, tab) => {
+      if (request.type === "jump_push") handler_pushes.push(request.y);
+      return answer_jump(request, tab);
+    },
     now: () => clock.at,
   });
   // The tests say x and y for the offset, and the request names them left and top.
@@ -64,7 +68,7 @@ function make() {
     const { left, top } = JSON.parse(value);
     return { x: left, y: top };
   };
-  return { run, where, clock, global_jumps, refusals, marks };
+  return { run, where, clock, global_jumps, handler_pushes, refusals, marks };
 }
 
 test("a mark set and jumped to comes back as the scroll offset, and a jump keeps the place it left as the previous position", async () => {
@@ -95,6 +99,13 @@ test("a global mark needs a web page and a jump to one passes to the global jump
   assert.equal(await run({ tab_id: 5, op: "mark.set", key: "A", y: 5 }), undefined);
   assert.equal(await where({ tab_id: 5, op: "mark.jump", key: "A" }), undefined);
   assert.deepEqual(global_jumps, ["A"]);
+});
+
+test("a global mark jump on the same tab leaves the jump record to the global jump", async () => {
+  const { run, where, handler_pushes } = make({ x: 0, y: 5 });
+  await run({ tab_id: 5, op: "mark.set", key: "A", y: 5 });
+  assert.deepEqual(await where({ tab_id: 5, op: "mark.jump", key: "A", y: 40 }), { x: 0, y: 5 });
+  assert.deepEqual(handler_pushes, []);
 });
 
 test("a step goes to the next or previous mark by position, with a count, and refuses at the end", async () => {
