@@ -1,7 +1,8 @@
 // The page's keymap from a stored keymap: the site table's columns applied, the mode trees grafted and rewritten, then the held-mode join, the macro stop key and the status bar flag. The background answers `read_keymap` with it, and the locked page shim runs the same code on the keymap snapshot, so a page gets the same keys either way.
 
-import { ANY_KEY, ITEM_SELECT_SITE_SETTINGS, PAGE_REPLY_SITE_SETTINGS } from "../prefix_tree.ts";
-import type { CompiledKeymap, FrameSiteName, FrameSiteValues, PageKeymap, PageSiteMode, SiteBind, TreeBranch, TreeLeaf, TreeNode } from "../prefix_tree.ts";
+import { ITEM_SELECT_SITE_SETTINGS, PAGE_REPLY_SITE_SETTINGS } from "../prefix_tree.ts";
+import type { CompiledKeymap, FrameSiteName, FrameSiteValues, PageKeymap, PageSiteMode, SiteBind, TreeBranch, TreeNode } from "../prefix_tree.ts";
+import { STOP_LEAF, with_stop_for_record } from "../macro_stop_key.ts";
 import { DEFAULT_SETTINGS } from "../default_settings.ts";
 import { is_default_value } from "../keys/compiler.ts";
 import { resolve_mode_parents } from "../keys/mode_parents.ts";
@@ -58,20 +59,6 @@ function site_modes_for(tree: TreeBranch | undefined, modes: Readonly<Record<str
       return [name, { label, ...(sticky && { sticky }), tree: Object.fromEntries(Object.entries(grafted.children).filter(([token, child]) => child !== tree?.children[token])) }];
     }),
   );
-}
-
-const STOP_LEAF: TreeLeaf = { kind: "leaf", label: "Stop recording", steps: [{ invocation: { id: "macro.stop" }, runs_in: "background", count_rule: "ignore" }] };
-
-// While a macro records, the key that started it stops it, as in vim. The key waits for a register name, so it is a branch whose one child is the capture leaf. Where the user put the key does not matter.
-function with_stop_for_record(node: TreeBranch): TreeBranch {
-  const children = Object.fromEntries(
-    Object.entries(node.children).map(([token, child]) => {
-      if (child.kind === "leaf") return [token, child];
-      const capture = child.children[ANY_KEY];
-      return [token, capture?.kind === "leaf" && capture.steps[0]?.invocation.id === "macro.record" ? STOP_LEAF : with_stop_for_record(child)];
-    }),
-  );
-  return { ...node, children };
 }
 
 // While the browser module's status bar is up the page hides its own corner badge, which the reply says through the setting it already obeys, and reports what the bar shows.

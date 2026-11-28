@@ -96,7 +96,7 @@ export const area_rules = [
   { globs: ["src/background/{mark_store,store_turns,global_mark_jump,page_ready,address_arrival,jump_store,jump_step,jump_leave}.ts", "src/commands/{mark,jump}.ts", "src/shared/{mark_names,jump_names}.ts", "src/background/quickmark_store.ts", "src/commands/quickmark.ts", "src/commands/mark_list.ts", "src/shared/mark_text.ts", "src/shared/quickmark_names.ts"], areas: ["scroll", "keys", "whichkey", "tabs"] },
   // "Clear all history" empties the marks (p9_marks) and the typed command lines (p1_cmdline).
   { globs: ["src/background/history_clear.ts"], areas: ["scroll", "keys", "whichkey", "tabs", "cmdline"] },
-  { globs: ["src/background/macro_recorder.ts", "src/background/macro_last_played.ts", "src/commands/macro.ts"], areas: ["keys", "whichkey"] },
+  { globs: ["src/background/macro_recorder.ts", "src/background/macro_last_played.ts", "src/commands/macro.ts", "src/shared/macro_stop_key.ts"], areas: ["keys", "whichkey"] },
   { globs: ["src/background/macro_replay.ts", "src/background/hold_on_arrival.ts"], areas: ["keys", "hints", "tabs"] },
   // The grab bundle's snap swipe uses smooth_behavior too.
   { globs: ["src/content/smooth_behavior.ts"], areas: ["scroll", "hints"] },

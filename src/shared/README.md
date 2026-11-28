@@ -67,6 +67,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `browser_module_page_links.ts`: the caps and the check of the `page_links.read` reply, the one reply that carries addresses. The module keeps the same caps.
 - `browser_module_headings.ts`: the check of the `page_headings.read` reply, and `pick_heading`, the one rule that picks a heading from typed text, shared with the page code.
 - `browser_module_scope.ts`: which keys work on locked pages: the derived command set, the pruned tree for the module and the check of a `run` request.
+- `macro_stop_key.ts`: the stop key a recording swaps in for the record key, shared by the page keymap and the module tree and run check.
 - `firefox_pages.ts`: the page list of `:firefox`: names, addresses, which pages the browser module takes, and the match of typed text to a page.
 - `find_line.ts`: what the find line of a locked page and the extension share: the text cap, the panel mode per direction and the text cleaning.
 - `native_host.ts`: the host name, the `nativeMessaging` permission, `host_channel`, `install_hashes_of` and the install commands the Help panel shows.
