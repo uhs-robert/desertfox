@@ -660,6 +660,12 @@ export async function run_cases(context) {
     await poll_until("the DevTools tab to be selected again", async () => (await selected_index()) === index);
   };
   const split_console_open = () => chrome(`(async () => { ${TOOLBOX} return tb.splitConsole === true; })()`);
+  // The chord, then its effect: the root list shows once the one-shot is armed.
+  const arm_once = async () => {
+    await press_keys(...ALT("o"));
+    await poll_until("the root list after Alt+O", async () => (await chrome(WHICHKEY_NOW))?.rows > 0, { timeout_ms: 3000 });
+  };
+  const root_list_closed = (what) => poll_until(`the root list to close after ${what}`, async () => !((await chrome(WHICHKEY_NOW))?.rows > 0), { timeout_ms: 3000 });
   const menu_bar = () => chrome(`(async () => { const w = ${W}; const bar = w.document.getElementById("toolbar-menubar"); return { inactive: bar?.getAttribute("inactive") ?? null, open: [...w.document.querySelectorAll("menupopup")].filter((p) => p.state === "open").length }; })()`);
 
   await run_case("docked Inspector: Alt+O shows the root list and g t then switches the browser tab, not the tool; Alt+O Escape opens no split console, Alt+O twice runs nothing, and the menu bar stays shut", async () => {
@@ -670,19 +676,23 @@ export async function run_cases(context) {
     await markup_on_section();
     await focus_in_devtools();
     const start = await selected_index();
-    await press_keys(...ALT("o"));
-    await poll_until("the root list after Alt+O", async () => (await chrome(WHICHKEY_NOW))?.rows > 0, { timeout_ms: 3000 });
+    await arm_once();
     await press_keys("g", "t");
     await poll_until("Alt+O g t to select another browser tab", async () => (await selected_index()) !== start, { timeout_ms: 5000 });
     await select_index(start);
     expect((await tools_now())[0] === "inspector", "Alt+O g t switched the tool");
     await markup_on_section();
     await focus_in_devtools();
-    await press_keys(...ALT("o"), "-k", "Escape");
+    await arm_once();
+    await press_keys("-k", "Escape");
+    await root_list_closed("Escape after Alt+O");
     await sleep(NO_EFFECT_MS);
     expect(!(await split_console_open()), "Escape after Alt+O opened the split console");
     // The second chord ends the one-shot, so g t after it is DevTools' tool switch and no tab switch.
-    await stays([...ALT("o"), ...ALT("o"), "g", "t"], selected_index, "Alt+O twice then g t");
+    await arm_once();
+    await press_keys(...ALT("o"));
+    await root_list_closed("the second Alt+O");
+    await stays(["g", "t"], selected_index, "g t after the second Alt+O");
     await show_tool("inspector");
     await markup_on_section();
     await focus_in_devtools();
@@ -704,11 +714,13 @@ export async function run_cases(context) {
     const focus_input = () => chrome(`(async () => { ${TOOLBOX} const hud = tb.getPanel("webconsole").hud; hud.ui.outputNode.ownerDocument.defaultView.focus(); hud.ui.jsterm.focus(); })()`);
     await focus_input();
     const start = await selected_index();
-    await press_keys(...ALT("o"), "J");
+    await arm_once();
+    await press_keys("J");
     await poll_until("Alt+O J to select another browser tab", async () => (await selected_index()) !== start, { timeout_ms: 5000 });
     await select_index(start);
     await focus_input();
-    await press_keys(...ALT("o"), "q");
+    await arm_once();
+    await press_keys("q");
     await sleep(NO_EFFECT_MS);
     const typed = (await console_text()) ?? "";
     expect(!/[Jq]/.test(typed), `a key after Alt+O typed into the console input: ${JSON.stringify(typed)}`);
