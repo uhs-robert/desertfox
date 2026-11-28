@@ -6,7 +6,7 @@ import { chrome_hint_keys_of_keymap, sidebar_rows_of, tab_range_rows_of, which_k
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, DEVTOOLS_TOOL_SECOND_KEYS } from "../../src/shared/browser_module_protocol.ts";
 import type { ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -25,7 +25,7 @@ const real_check = (id: string, args: Record<string, unknown> | undefined) => {
   return checked?.ok ? checked.args : undefined;
 };
 const TREE = scope_tree_of(KEYMAP, locked_page_command_ids(registry.list()), real_check);
-const TABLE = which_key_table_of_keymap(KEYMAP, TREE, (id) => registry.get(id), false, false, false, false, { sidebar_keys: sidebar_rows_of(KEYMAP, real_check), chrome_hint_keys: chrome_hint_keys_of_keymap(KEYMAP), tab_range_keys: tab_range_rows_of(KEYMAP, real_check) })!;
+const TABLE = which_key_table_of_keymap(KEYMAP, TREE, (id) => registry.get(id), false, false, false, false, { sidebar_keys: sidebar_rows_of(KEYMAP, real_check), chrome_hint_keys: chrome_hint_keys_of_keymap(KEYMAP), tab_range_keys: tab_range_rows_of(KEYMAP, real_check), devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS })!;
 const COLORS = { bg_core: "#101010", fg_core: "#cdd6f4", primary: "#89b4fa", secondary: "#b4befe" };
 const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: TREE, which_key: TABLE, bar_theme: { dark: COLORS, light: { ...COLORS, bg_core: "#eff1f5" } }, ...patch });
 
@@ -677,10 +677,20 @@ test("a feature's half-typed keys show the panel of its own set after the delay,
   assert.equal(shown(), undefined);
 });
 
+test("the DevTools g keys show the panel of the devtools set, held, with the labels of its second keys", () => {
+  const { core, window, shown } = started();
+  const win = window_of(window);
+  assert.equal(core.set_pending_keys(win, "devtools", ["g"], { held: true }), true);
+  window.run_timers();
+  assert.deepEqual(shown(), { title: "+Go", rows: ["t➜Next tool", "T➜Previous tool"], footer: "SPCleaveESCclose", frame: "frame square" });
+  core.set_pending_keys(win, "devtools", undefined);
+  assert.equal(shown(), undefined);
+});
+
 test("set_pending_keys refuses a source off the list and bad keys, and one source's clear leaves another's keys", () => {
   const { core, window } = started();
   const win = window_of(window);
-  for (const [source, keys] of [["devtools", ["g"]], ["panels", ["g"]], ["sidebar", []], ["sidebar", ["g x"]], ["sidebar", "g"], ["sidebar", Array(9).fill("g")], ["sidebar", ["\u0007"]]] as const) assert.equal(core.set_pending_keys(win, source, keys), false, JSON.stringify([source, keys]));
+  for (const [source, keys] of [["panels", ["g"]], ["sidebar", []], ["sidebar", ["g x"]], ["sidebar", "g"], ["sidebar", Array(9).fill("g")], ["sidebar", ["\u0007"]]] as const) assert.equal(core.set_pending_keys(win, source, keys), false, JSON.stringify([source, keys]));
   assert.equal(core.module_pending(win), undefined);
   core.set_pending_keys(win, "sidebar", ["g"]);
   core.set_pending_keys(win, "range", undefined);
