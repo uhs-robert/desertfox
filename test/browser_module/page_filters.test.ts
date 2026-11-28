@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { PAGE_HINT_ACTIONS, PAGE_HINT_FILTERS } from "../../src/shared/browser_module_protocol.ts";
-import { STATE_FILTERS } from "../../src/shared/browser_module_scope.ts";
+import { STATE_FILTERS, TEXT_FILTERS } from "../../src/shared/browser_module_scope.ts";
 
 const source = (file: string) => readFileSync(new URL(`../../browser_module/${file}`, import.meta.url), "utf8");
 const list_named = (text: string, name: string): string[] => {
@@ -34,4 +34,12 @@ test("the filter and action lists of the protocol, the core, the command table a
   for (const name of ["HOVER_FILTERS", "DOUBLE_CLICK_FILTERS", "DOWNLOAD_FILTERS"]) assert.ok(list_named(source("desertfox-chrome-hints.js"), name).every((filter) => (PAGE_HINT_FILTERS as readonly string[]).includes(filter)), name);
   // The extension's own table, which decides what it lists and sends.
   for (const [action, name] of [["hover", "HOVER_FILTERS"], ["double_click", "DOUBLE_CLICK_FILTERS"], ["download", "DOWNLOAD_FILTERS"]] as const) assert.deepEqual([...STATE_FILTERS[action]!], list_named(source("desertfox-chrome-hints.js"), name), action);
+  // The actions of `ht`: the same list in both collectors and in the extension's table, each with the one filter `every`, and the same byte cap.
+  assert.deepEqual(list_named(source("desertfox-chrome-hints.js"), "TEXT_ACTIONS"), Object.keys(TEXT_FILTERS));
+  assert.deepEqual(list_named(source("desertfox-content-hints.js"), "TEXT_ACTIONS"), Object.keys(TEXT_FILTERS));
+  for (const file of ["desertfox-chrome-hints.js", "desertfox-content-hints.js"]) {
+    assert.equal(/const MAX_COPY_BYTES = (\d+);/.exec(source(file))?.[1], "65536", file);
+    assert.ok(source(file).includes('if (TEXT_ACTIONS.includes(action)) return filter === "every";'), `${file} takes a text copy with another filter`);
+  }
+  assert.ok(Object.values(TEXT_FILTERS).every((filters) => filters.includes("every")));
 });
