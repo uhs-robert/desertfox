@@ -15,6 +15,7 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
   const pushed: Sent[] = [];
   const called: Sent[] = [];
   const notes: string[] = [];
+  const kinds: (string | undefined)[] = [];
   const yanks: number[] = [];
   const tabs_read: (number | undefined)[] = [];
   let next = 100;
@@ -35,7 +36,7 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
     },
     letters: async () => [...DEFAULT_HINT_LETTERS],
     colors,
-    notify: async (_window_id, message) => void notes.push(message),
+    notify: async (_window_id, message, kind) => void (notes.push(message), kinds.push(kind)),
     new_session: () => next++,
     page_action,
     key_line: async () => key_line,
@@ -46,7 +47,7 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
   const session = () => bucket.get(CHROME_HINTS_STORAGE_KEY) as { session: number; labels?: LabelRow[]; tokens: string[] } | undefined;
   const draws = () => pushed.filter((sent) => sent.kind === "chrome_hints.draw");
   const shown = (gen: number) => draws().filter((draw) => draw.args.gen === gen).flatMap((draw) => JSON.parse(draw.args.labels as string) as LabelRow[]);
-  return { hints, deps, bucket, pushed, called, notes, yanks, tabs_read, session, draws, shown };
+  return { hints, deps, bucket, pushed, called, notes, kinds, yanks, tabs_read, session, draws, shown };
 }
 
 const row = (id: number, left: number, top: number): TargetRow => [id, left, top, 24, 24];
@@ -576,5 +577,29 @@ test("a copy session reads the picks from the tab it started on, and a rapid ses
     await lost.hints.handlers["chrome_hints.key"]({ session: id, seq: 1, key: lost.session()!.labels![0]![1] });
     await flush();
     assert.deepEqual(lost.notes, quiet ? [] : ["Nothing was picked"], keys);
+  }
+});
+
+test("a worked text copy of the module shows a fixed notice for its action, a failed one shows the module's error, and no copy is read from the module", async () => {
+  const copy_action = (action: string): ChromeHintDeps["page_action"] => async () => ({ ok: true, action: action as never, filter: "every" });
+  for (const [action, notice] of [["copy_text", "Copied text"], ["copy_html", "Copied HTML"], ["copy_selector", "Copied selector"]] as const) {
+    const worked = make({ page_action: copy_action(action) });
+    await worked.hints.handlers["page_hints.want"]({ start: 200, keys: "; y t", count: 0 });
+    const number = worked.session()!.session;
+    await worked.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0)]));
+    await worked.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: worked.session()!.labels![0]![1] });
+    await flush();
+    assert.deepEqual(worked.notes, [notice], action);
+    assert.deepEqual(worked.kinds, ["success"], `${action} notice is not a success toast`);
+    assert.deepEqual(worked.yanks, [], `${action} asked the module for an address`);
+
+    const failed = make({ page_action: copy_action(action), pick: { ok: false, error: "There is nothing to copy" } });
+    await failed.hints.handlers["page_hints.want"]({ start: 201, keys: "; y t", count: 0 });
+    const other = failed.session()!.session;
+    await failed.hints.handlers["chrome_hints.targets"](targets(other, [row(1, 0, 0)]));
+    await failed.hints.handlers["chrome_hints.key"]({ session: other, seq: 1, key: failed.session()!.labels![0]![1] });
+    await flush();
+    assert.deepEqual(failed.notes, ["There is nothing to copy"], action);
+    assert.deepEqual(failed.kinds, [undefined], `${action} error is not an error toast`);
   }
 });
