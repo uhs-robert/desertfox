@@ -8,7 +8,7 @@ import type { CommandMeta } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, KeyRow, KindTable, SidebarKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
+import type { AddressTree, BarConfig, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeTree, TabState, WhichKeyTable, WhichKeyTablePanel } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -29,6 +29,8 @@ import {
   CHROME_HINT_COMMAND_ID,
   NORMAL_ONCE_COMMAND_ID,
   chrome_hint_keys_of,
+  hint_mode_keys_of,
+  MAX_HINT_MODE_KEYS,
   MAX_CHROME_HINT_BINDINGS,
   MAX_CHROME_HINT_KEY_TOKENS,
   MAX_SIDEBAR_KEY_TOKENS,
@@ -68,7 +70,7 @@ import {
 } from "../shared/browser_module_protocol.ts";
 import { DEFAULT_SETTINGS, DEFAULT_TOAST_ERROR_MS, DEFAULT_TOAST_MS } from "../shared/default_settings.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
-import { native_allowed_by, native_leaf, scope_tree_of } from "../shared/browser_module_scope.ts";
+import { address_trees_of_keymap, native_allowed_by, native_leaf, scope_tree_of } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { is_reply } from "../shared/browser_module_protocol.ts";
@@ -99,7 +101,17 @@ export function key_rows_of(keymap: CompiledKeymap | undefined, check_args: Chec
 const sends_plain_escape = (args: Record<string, unknown>): boolean =>
   args["key"] === "Escape" && args["key_code"] === 27 && (args["target"] === undefined || args["target"] === "") && args["times"] === 1 && ["ctrl", "shift", "alt", "meta", "keypress", "focus"].every((name) => args[name] === false);
 
-// The keymap's insert mode, as the keys the module takes in a text field: one-token keys whose leaf runs one command of the protocol's fixed list. Other rows (register paste, the external editor) stay with the page code. Undefined when there is no current keymap, so the module keeps its plain Escape.
+// `<C-r>` is a branch whose one child is the capture of the register name, since `register.paste` takes the name as a key. The module waits for that next key itself.
+const is_register_paste_branch = (node: TreeNode): boolean => {
+  if (node.kind !== "branch") return false;
+  const only = Object.entries(node.children);
+  const [token, leaf] = only[0] ?? [];
+  if (only.length !== 1 || token !== "" || leaf?.kind !== "leaf" || leaf.steps.length !== 1 || leaf.when_focus !== undefined || leaf.when_present !== undefined || leaf.otherwise !== undefined || leaf.otherwise_page !== undefined) return false;
+  const step = leaf.steps[0]!;
+  return step.invocation.id === "register.paste" && step.capture === "name" && step.register === undefined && step.invocation.prompt === undefined;
+};
+
+// The keymap's insert mode, as the keys the module takes in a text field: one-token keys whose leaf runs one command of the protocol's fixed list. Other rows (such as the external editor) stay with the page code. Undefined when there is no current keymap, so the module keeps its plain Escape.
 export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): InsertKeyRow[] | undefined {
   const current = current_keymap(keymap);
   if (current === undefined) return undefined;
@@ -108,6 +120,10 @@ export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: C
   if (insert_tree?.kind !== "branch") return [];
   const rows: InsertKeyRow[] = [];
   for (const [key, node] of Object.entries(insert_tree.children)) {
+    if (is_register_paste_branch(node)) {
+      rows.push({ key, id: "register.paste" });
+      continue;
+    }
     if (node.kind !== "leaf" || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) continue;
     const { invocation, capture, register } = node.steps[0]!;
     if (capture !== undefined || register !== undefined || invocation.prompt !== undefined || !(INSERT_KEY_COMMAND_IDS as readonly string[]).includes(invocation.id)) continue;
@@ -177,6 +193,22 @@ export function focus_keys_of_keymap(keymap: CompiledKeymap | undefined, tree: S
   };
   walk(tree, current_keymap(keymap)?.modes.normal, []);
   return focus_keys_of(paths.slice(0, MAX_FOCUS_KEYS)) ?? [];
+}
+
+// The single keys of hint mode bound to `mode.escape` or `help.whichkey`, for the module's sessions. A key the picker takes itself (a character, Tab, Shift-Tab, Enter, Space, Backspace) never reaches the keymap in a session, and plain Escape always ends one, so neither gets a row.
+const PICKER_KEYS = new Set(["<Tab>", "<S-Tab>", "<Enter>", "<Space>", "<Backspace>", "<Escape>"]);
+const HINT_MODE_OPS: Record<string, HintModeKeyRow["op"]> = { "mode.escape": "escape", "help.whichkey": "whichkey" };
+export function hint_mode_keys_of_keymap(keymap: CompiledKeymap | undefined): HintModeKeyRow[] {
+  const hint = keymap?.modes.hint;
+  if (hint?.kind !== "branch") return [];
+  const rows: HintModeKeyRow[] = [];
+  for (const [key, node] of Object.entries(hint.children).sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if ([...key].length === 1 || PICKER_KEYS.has(key) || node.kind !== "leaf" || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) continue;
+    const { invocation, capture, register } = node.steps[0]!;
+    const op = Object.hasOwn(HINT_MODE_OPS, invocation.id) ? HINT_MODE_OPS[invocation.id] : undefined;
+    if (op !== undefined && capture === undefined && register === undefined && invocation.prompt === undefined) rows.push({ key, op });
+  }
+  return hint_mode_keys_of(rows.slice(0, MAX_HINT_MODE_KEYS)) ?? [];
 }
 
 // The compiled branch cut to the keys of the scope tree, so the panels list only what the module runs on a locked page, with the labels and group names of the full tree.
@@ -526,12 +558,15 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     let locked = locked_keys(hello_root_list ? deps.check_args : without_root_list);
     if (hello_root_list && !locked.which_key?.root) locked = locked_keys(without_root_list);
     const { fits, which_key } = locked;
+    // The pages of site rules take the same checked leaves, so the root list leaf follows the same hello rule there.
+    const address_trees = fits && deps.locked_commands ? address_trees_of_keymap(keymap, deps.locked_commands, locked.check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) })) : [];
     const sidebar_keys = sidebar_rows_of(keymap, deps.check_args);
     const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
     const normal_once_keys = normal_once_keys_of_keymap(keymap);
     const focus_keys = fits ? focus_keys_of_keymap(keymap, fits) : [];
     const insert_keys = insert_rows_of(keymap, deps.check_args);
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }) });
+    const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys });
     request_hello_read();
     request_messages_read();
   };
@@ -636,6 +671,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   return {
     // Run at each background start, and after anything that changes the setting, the keymap or the switch.
     sync,
+    // The about: trees in the state the module reads now, for the run check.
+    published_address_trees: async (): Promise<readonly AddressTree[]> => (await read_state())?.address_trees ?? [],
     tab_changed,
     bar_report: (tab_id: number, frame_id: number, incognito: boolean, raw: Record<string, unknown>) => enqueue(() => bar_report_now(String(tab_id), frame_id, incognito, raw)),
     bar_focus: (tab_id: number, frame_id: number) => enqueue(() => bar_focus_now(String(tab_id), frame_id)),

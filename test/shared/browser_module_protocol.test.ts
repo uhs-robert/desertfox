@@ -20,6 +20,7 @@ import {
   check_module_args,
   EXTENSION_TO_MODULE_KINDS,
   MAX_HELLO_BYTES,
+  HELLO_FEATURES,
   MAX_INSERT_KEY_ROWS,
   insert_keys_of,
   validate_scope_tree,
@@ -35,6 +36,7 @@ import {
   SNAPSHOT_PARTS,
   validate_snapshot,
   reply_fits,
+  REGISTER_TEXT_CHARS,
   MAX_MESSAGES,
   MODULE_TO_EXTENSION_KINDS,
   PAGE_HINT_ACTIONS,
@@ -146,8 +148,8 @@ const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args
 const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", args: { axis: "x" }, ...patch });
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
-  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "page_hints.want"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "page_links.read", "find.search", "find.again"]);
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "page_hints.want", "register.read"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -596,6 +598,20 @@ test("the hello says pane_moves only when it is true, and pane.move takes left, 
   for (const direction of ["up", "window", 1, undefined]) assert.equal(valid(direction), false, String(direction));
 });
 
+test("the hello says hint mode keys as the code hk in f, a key may carry a token, a draw may carry text mode's fields, and texts come as their own push", () => {
+  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f: "hk" }), { ok: true, value: { v: V, module_version: "1", f: "hk" } });
+  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", hint_mode_keys: true }), { ok: true, value: { v: V, module_version: "1" } }, "the long flag still read");
+  const key = (args: Record<string, unknown>) => validate_message({ v: V, id: "m1", kind: "chrome_hints.key", args: { session: 1, seq: 1, key: "Tab", ...args } }, MODULE_TO_EXTENSION_KINDS);
+  assert.ok(key({}).ok, "an older module's key without a token was refused");
+  assert.ok(key({ token: "<S-Tab>" }).ok);
+  assert.equal(key({ token: 9 }).ok, false);
+  const draw = (args: Record<string, unknown>) => validate_message({ v: V, id: "m1", kind: "chrome_hints.draw", args: { session: 1, gen: 1, part: 0, parts: 1, typed: "", labels: "[]", ...args } }, EXTENSION_TO_MODULE_KINDS);
+  assert.ok(draw({}).ok);
+  assert.ok(draw({ query: "se", active: 4, key_line: 1 }).ok);
+  for (const bad of [{ query: 1 }, { active: "4" }, { key_line: 1.5 }]) assert.equal(draw(bad).ok, false, JSON.stringify(bad));
+  assert.ok(validate_message({ v: V, id: "m1", kind: "chrome_hints.texts", args: { session: 1, part: 0, parts: 1, texts: '[[1,"Reload"]]' } }, MODULE_TO_EXTENSION_KINDS).ok);
+});
+
 test("selection.read takes a tab id only and answers with text, so no address or selector crosses", () => {
   const read = (args: Record<string, unknown>) => validate_message({ v: V, id: "s1", kind: "selection.read", args }, EXTENSION_TO_MODULE_KINDS);
   assert.deepEqual(read({ tab_id: 4 }), { ok: true, value: { v: V, id: "s1", kind: "selection.read", args: { tab_id: 4 } } });
@@ -606,10 +622,19 @@ test("selection.read takes a tab id only and answers with text, so no address or
   assert.equal(EXTENSION_TO_MODULE_KINDS["selection.read"]!.reply, true);
 });
 
+test("the hello's f keeps the known codes once each, skips unknown ones and drops a value that is not short lowercase codes", () => {
+  const f_of = (f: unknown) => { const checked = validate_module_hello({ v: V, module_version: "1", f }); assert.ok(checked.ok, JSON.stringify(f)); return checked.value.f; };
+  assert.equal(f_of("hk"), "hk");
+  assert.equal(f_of("zz hk q hk"), "hk", "an unknown code or a repeat was kept");
+  assert.equal(f_of("zz q"), undefined, "a list of unknown codes left an empty f");
+  for (const bad of ["HK", "hkx", " hk", "hk ", "hk  zz", "hk,zz", "h\u202ek", "", ["hk"], 1, true, `hk ${"zz ".repeat(30)}zz`]) assert.equal(f_of(bad), undefined, JSON.stringify(bad));
+  assert.match((validate_module_hello({ v: V, module_version: "1", f: "z".repeat(400) }) as { problem: string }).problem, /^hello is \d+ bytes, over the 320 byte cap: a browser module newer than this DesertFox sends more, so update DesertFox$/);
+});
+
 test("the hello says mode_keys only when it is true, and a hello with every flag and the longest version still fits", () => {
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", mode_keys: true }), { ok: true, value: { v: V, module_version: "1", mode_keys: true } });
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", mode_keys: "true" }), { ok: true, value: { v: V, module_version: "1" } });
-  const every_flag = { v: V, module_version: "x".repeat(32), bar: true, bar_message: true, devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, page_hints: true, firefox_pages: true, pane_moves: true, which_key_root: true, mode_keys: true };
+  const every_flag = { v: V, module_version: "x".repeat(32), bar: true, bar_message: true, devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, page_hints: true, firefox_pages: true, pane_moves: true, which_key_root: true, mode_keys: true, f: Object.values(HELLO_FEATURES).join(" ") };
   assert.ok(validate_module_hello(every_flag).ok, "every flag with a 32 character version");
   assert.ok(new TextEncoder().encode(JSON.stringify(every_flag)).length <= MAX_HELLO_BYTES);
 });
@@ -629,7 +654,7 @@ test("a tree with a mode leaf passes the check, and one with a mode value the mo
 
 test("the insert table takes up to MAX_INSERT_KEY_ROWS key rows of the fixed commands and skips others", () => {
   assert.deepEqual(insert_keys_of([{ key: "<Escape>", id: "mode.escape" }, { key: "<A-Escape>", id: "page.send_key" }, { key: "<A-?>", id: "help.whichkey" }]), [{ key: "<Escape>", id: "mode.escape" }, { key: "<A-Escape>", id: "page.send_key" }, { key: "<A-?>", id: "help.whichkey" }]);
-  assert.deepEqual(insert_keys_of([{ key: "<C-r>", id: "register.paste" }, { key: "<Escape>", id: "mode.escape" }, { key: "x", id: "later.command", extra: 1 }]), [{ key: "<Escape>", id: "mode.escape" }], "other commands are skipped");
+  assert.deepEqual(insert_keys_of([{ key: "<C-r>", id: "register.paste" }, { key: "<Escape>", id: "mode.escape" }, { key: "x", id: "later.command", extra: 1 }]), [{ key: "<C-r>", id: "register.paste" }, { key: "<Escape>", id: "mode.escape" }], "other commands are skipped");
   assert.deepEqual(insert_keys_of([]), []);
   const many = (count: number) => Array.from({ length: count }, (_, index) => ({ key: `<F${index + 1}>`, id: "mode.escape" }));
   assert.equal(insert_keys_of(many(MAX_INSERT_KEY_ROWS))?.length, MAX_INSERT_KEY_ROWS);
@@ -663,4 +688,32 @@ test("page_links.read names a tab and a scope only, and a full-size reply fits t
   const value = JSON.stringify(Array.from({ length: MAX_PAGE_LINKS }, (_, index) => [`https://a.com/${index}`, "x".repeat(90)]));
   assert.ok(new TextEncoder().encode(value).length <= MAX_PAGE_LINKS_BYTES);
   assert.equal(reply_fits({ v: V, reply_to: "l1", ok: true, value }, row), true);
+});
+
+test("register.read names a tab and a register key, and its reply fits the kind with a full text", () => {
+  const read = (args: Record<string, unknown>) => validate_message({ v: V, id: "r1", kind: "register.read", args, sent_at: 1 }, MODULE_TO_EXTENSION_KINDS);
+  assert.ok(read({ tab_id: 3, name: "a" }).ok);
+  assert.equal(read({ tab_id: "3", name: "a" }).ok, false);
+  assert.equal(read({ tab_id: 3 }).ok, false);
+  const full = "\u{1F600}".repeat(REGISTER_TEXT_CHARS);
+  assert.ok(reply_fits({ v: V, reply_to: "r1", ok: true, value: full }, MODULE_TO_EXTENSION_KINDS["register.read"]!), "2000 four-byte characters fit");
+  assert.equal(reply_fits({ v: V, reply_to: "r1", ok: true, value: "\u0001".repeat(REGISTER_TEXT_CHARS * 2) }, MODULE_TO_EXTENSION_KINDS["register.read"]!), false, "a reply past the cap is refused");
+});
+
+test("page_headings.read and page_heading.go name a tab and an index only", () => {
+  const ask = (kind: string, args: Record<string, unknown>) => validate_message({ v: V, id: "h1", kind, args, sent_at: 1 }, EXTENSION_TO_MODULE_KINDS);
+  assert.ok(ask("page_headings.read", { tab_id: 3 }).ok);
+  assert.equal(ask("page_headings.read", {}).ok, false);
+  assert.ok(ask("page_heading.go", { tab_id: 3, index: 0 }).ok);
+  assert.equal(ask("page_heading.go", { tab_id: 3, index: 1.5 }).ok, false);
+  assert.equal(ask("page_heading.go", { tab_id: 3, index: "0" }).ok, false);
+});
+
+test("a scope tree keeps register_keys only as true", () => {
+  const kept = validate_scope_tree({ children: { x: "forward" }, register_keys: true });
+  assert.ok(kept.ok && kept.value.register_keys === true);
+  for (const register_keys of [false, "yes", 1]) {
+    const checked = validate_scope_tree({ children: { x: "forward" }, register_keys });
+    assert.ok(checked.ok && !("register_keys" in checked.value), String(register_keys));
+  }
 });

@@ -2,7 +2,7 @@
 // tools/build_browser_module.ts bundles this file with the extension's own matcher, token and tree check into browser_module/desertfox-commands.js, so a key event and the keymap meet in one form on both sides.
 // A forward leaf goes to the extension as a `run` request with the matched keys and the count. A native leaf runs here, through the command a feature file defined.
 // It also holds the per-tab ignore, insert and pass-next states, defines page.stop and the mode commands, and answers address_bar.open, the command line's stand-in on a page with no DesertFox page code.
-// With the focus in a text field the core calls `field_key`, not `key`. It is the one place that decides which keys a field does not give the page, and by default none.
+// With the focus in a text field the core calls `field_key`, not `key`. It is the one place that decides which keys a field does not give the page, and by default none. `<C-r>` is one of its rows: it asks the extension for a register's text and the page keys frame script writes it.
 // After a forward leaf that opens the command line (the tree's `line_keys`) it holds the window's keys until the line has the focus, so a key typed meanwhile never runs on the page.
 // Where hints cannot run now (the locked pages feature's rule), it claims the tree's `hint_keys` too, and sends the first one per document as a `run`, which the extension refuses with the reason.
 // On a page chrome hints label themselves (the rule says "page_hints"), each hint key starts those hints instead, through the core's `page_hints`.
@@ -52,6 +52,8 @@ function define(core) {
   const ignored = new WeakMap();
   const inserted = new WeakMap();
   const pass_armed = new WeakMap();
+  // `<C-r>` in a field waits for the register name, per browser, in the document it was typed in.
+  let paste_armed = new WeakMap();
   // The status bar reads the mode off the tab's <browser> element, so the module needs no message to it. The document id ends the display on a load, when no key has run yet to clear it.
   const MODE_ATTRIBUTE = "desertfox-module-mode";
   const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
@@ -63,6 +65,7 @@ function define(core) {
   const is_ignored = (browser) => is_set(ignored, browser);
   const is_inserted = (browser) => is_set(inserted, browser);
   const is_pass_armed = (browser) => is_set(pass_armed, browser);
+  const is_paste_armed = (browser) => is_set(paste_armed, browser);
 
   // The browsers that carry the mode attributes now, so a shut down can clear them: a new module instance starts with empty flags and must not leave a badge behind.
   const marked_browsers = new Set();
@@ -97,7 +100,9 @@ function define(core) {
   }
 
   // The modes exclude each other: only one tab state shows at a time.
-  function enter_mode(browser, flags) {
+  function enter_mode(win, browser, flags) {
+    // A leaf that changes the mode ends the sequence and any hold, as on a web page.
+    reset_walk(win);
     for (const each of [ignored, inserted, pass_armed]) each.delete(browser);
     set_flag(flags, browser, true);
   }
@@ -190,13 +195,13 @@ function define(core) {
     const tree = notice === undefined ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
     const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
     const find_keys = new Set(Array.isArray(tree.find_keys) ? tree.find_keys : []);
-    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, find_keys, pending: undefined };
+    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, find_keys, sends_register: tree.register_keys === true, pending: undefined, typed: [], held: false };
     walks.set(win, fresh);
     return fresh;
   }
 
-  // The keys of the binding alone. The count digits and the register name come before them (matcher.ts), and the count goes in the request on its own.
-  const path_of = (result) => result.keys.slice(String(result.count ?? "").length + (result.register_keys_?.length ?? 0));
+  // The walk keeps the typed keys of the binding itself (`walk.typed`, the group's keys while a hold is on), because on a match inside a hold the matcher's `keys` leave out the leaf. The count and the register go in the request apart from them.
+  const REGISTER_PREFIX = '"';
 
   function run_native(leaf, result, context) {
     const { native, args, count_rule } = leaf;
@@ -209,24 +214,26 @@ function define(core) {
     return true;
   }
 
-  function forward(result, walk, win) {
-    const keys = path_of(result).join(" ");
-    const sent = core.send("run", { keys, count: result.count ?? 0 });
+  // The register tokens go first in `keys`: the extension matches the whole text again and fills the register into the steps that take one.
+  function forward(result, path, walk, win) {
+    const keys = path.join(" ");
+    const register_tokens = result.register_keys_ === undefined ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
+    const sent = core.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0 });
     if (!sent.ok) core.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
     else if (walk.line_keys.has(keys)) start_hold(win, walk.browser);
     return sent.ok;
   }
 
   // The key stays claimed whatever the start says, so a hint key never reaches the page there.
-  function start_page_hints(result, context) {
-    core.page_hints?.()?.start({ window: context.window, browser: context.browser, event: context.event, keys: path_of(result).join(" "), count: result.count ?? 0 });
+  function start_page_hints(result, path, context) {
+    core.page_hints?.()?.start({ window: context.window, browser: context.browser, event: context.event, keys: path.join(" "), count: result.count ?? 0 });
     return true;
   }
 
   // The key stays claimed after the first, so a hint key never reaches the page while hints cannot run. A send that failed leaves the document unmarked, so the next hint key tries again.
-  function notice_once(result, browser) {
+  function notice_once(path, browser) {
     if (noticed.get(browser) === browser.innerWindowID) return true;
-    const sent = core.send("run", { keys: path_of(result).join(" "), count: 0 });
+    const sent = core.send("run", { keys: path.join(" "), count: 0 });
     if (sent.ok) noticed.set(browser, browser.innerWindowID);
     else core.log_once(`a hint key was not sent to DesertFox: ${sent.problem}`);
     return true;
@@ -234,6 +241,33 @@ function define(core) {
 
   // The leave and send keys of insert mode, from the state's table. Without a table (an older extension) only the plain Escape leaves, as it always did.
   const insert_row_of = (context, token) => (context.insert_keys === undefined ? (token === "<Escape>" ? "mode.escape" : undefined) : context.insert_keys.get(token));
+
+  // The key after `<C-r>`: one key names a register, as in vim, and any other key ends the wait and is consumed. The extension answers with the text of a text register only, and the page's frame script writes it into the field that still has the focus.
+  const REGISTER_NAME = /^[A-Za-z"+_/]$/;
+  // The same cap as REGISTER_TEXT_CHARS in the protocol: the extension cuts the text, and a longer one is dropped here.
+  const MAX_REGISTER_CHARS = 2000;
+  const PASTE_MESSAGE = "desertfox-browser-module:paste";
+  const PASTE_ARM_MESSAGE = "desertfox-browser-module:paste-arm";
+
+  function paste_register(context, token) {
+    const { window: win, browser } = context;
+    paste_armed.delete(browser);
+    if (!REGISTER_NAME.test(token)) return true;
+    const inner = browser.innerWindowID;
+    const tab_id = selected_tab_id(win);
+    const sent = core.send("register.read", { tab_id, name: token }, (reply) => {
+      if (!reply.ok || typeof reply.value !== "string" || [...reply.value].length > MAX_REGISTER_CHARS) return;
+      // The user may have left the tab or the page while the extension read the register.
+      try {
+        if (browser.innerWindowID !== inner || selected_tab_id(win) !== tab_id) return;
+        browser.messageManager.sendAsyncMessage(PASTE_MESSAGE, { inner, text: reply.value });
+      } catch (_) {
+        // A window that closed has nothing to paste into.
+      }
+    });
+    if (!sent.ok) core.log_once(`a register was not asked for: ${sent.problem}`);
+    return true;
+  }
 
   function reset_walk(win) {
     walks.delete(win);
@@ -261,6 +295,8 @@ function define(core) {
     const { window: win, browser, event, tree } = context;
     const token = event_to_token(event);
     if (token === null) return undefined;
+    // A key outside a field ends the wait: the user left the field.
+    paste_armed.delete(browser);
     const hold = holds.get(win);
     if (hold?.browser === browser && event.key !== "Escape") {
       hold_key(hold, event);
@@ -295,28 +331,34 @@ function define(core) {
     if (idle && token === ADDRESS_BAR_KEY && !walk?.matcher.binds_after_("normal", [], token)) return open_address_bar(win, OMNIBOX_PREFIX).ok;
     if (!walk) return undefined;
 
+    // The key that opened a hold repeats while it is down, and the matcher would take the repeat as the Space that ends the hold.
+    if (event.repeat && walk.held && token === "<Space>") return true;
     const result = walk.matcher.feed("normal", token);
+    // Inside a hold the matcher's `keys` drop the leaf, so the walk's typed group is used. Elsewhere the keys of the binding alone come from the matcher, which drops a broken prefix when it retries the key as a first key.
+    const path = result.kind_ !== "match" ? [] : result.held_ !== undefined ? [...walk.typed, token] : result.keys.slice(String(result.count ?? "").length + (result.register_keys_?.length ?? 0));
     walk.pending = undefined;
-    // A hold needs the which-key panel, which a locked page has none of, so its Space goes to the page.
-    if (result.held_ !== undefined) {
-      walk.matcher.reset();
-      return false;
+    walk.held = result.held_ !== undefined;
+    walk.typed = (result.kind_ === "pending" ? result.typed_ : result.held_) ?? [];
+    if (result.kind_ === "pending" || (result.kind_ === "match" && walk.held)) {
+      // In a hold the group stays after each leaf, so its panel stays up.
+      walk.pending = { keys: [...walk.typed], ...(result.count !== undefined && { count: result.count }), ...(walk.held && { held: true }) };
+      if (result.kind_ === "pending") return true;
     }
-    if (result.kind_ === "pending") {
-      walk.pending = { keys: path_of(result), ...(result.count !== undefined && { count: result.count }) };
-      return true;
-    }
+    // The Space that ends a hold is spent, so it does not scroll the page.
+    if (result.kind_ === "no_match") return result.ended_ === true;
     if (result.kind_ !== "match") return false;
     const leaf = result.leaf.scope;
-    // A register means nothing to the commands a locked page runs, so the keys do nothing.
-    if (result.register_keys_ !== undefined) return true;
     if (leaf === "forward") {
+      // Without the tree's flag the extension takes no register, so the keys do nothing as before.
       // Find is refused in private tabs, so Firefox keeps the key and its quick find works there.
-      if (walk.find_keys.has(path_of(result).join(" ")) && PrivateBrowsingUtils.isWindowPrivate(win)) return false;
-      return forward(result, walk, win);
+      if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(win)) return false;
+      if (result.register_keys_ !== undefined && !walk.sends_register) return true;
+      return forward(result, path, walk, win);
     }
-    if (leaf === NOTICE_LEAF) return notice_once(result, browser);
-    if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, context);
+    // A hint key with a register does nothing, as before: a hint yank takes no register on a locked page.
+    if (result.register_keys_ !== undefined && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
+    if (leaf === NOTICE_LEAF) return notice_once(path, browser);
+    if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
     return run_native(leaf, result, context);
   }
 
@@ -341,6 +383,17 @@ function define(core) {
       set_flag(ignored, browser, false);
       return true;
     }
+    if (is_paste_armed(browser)) return paste_register(context, token);
+    if (insert_row_of(context, token) === "register.paste") {
+      paste_armed.set(browser, browser.innerWindowID);
+      // The frame script keeps the field that has the focus now, so the text lands there or nowhere.
+      try {
+        browser.messageManager.sendAsyncMessage(PASTE_ARM_MESSAGE, { inner: browser.innerWindowID });
+      } catch (_) {
+        // A page that went away has no field to remember.
+      }
+      return true;
+    }
     if (is_inserted(browser)) return insert_key(context, token);
     const row = insert_row_of(context, token);
     if (row === "mode.escape") return core.blur_field(context);
@@ -351,7 +404,7 @@ function define(core) {
     const walk = walks.get(win);
     const browser = win?.gBrowser?.selectedBrowser;
     if (!walk?.pending || walk.browser !== browser || walk.inner !== browser.innerWindowID) return undefined;
-    return { keys: [...walk.pending.keys], ...(walk.pending.count !== undefined && { count: walk.pending.count }) };
+    return { keys: [...walk.pending.keys], ...(walk.pending.count !== undefined && { count: walk.pending.count }), ...(walk.pending.held && { held: true }) };
   }
 
   // The text goes into the field and nothing else happens: the user reads it, edits it and presses Enter. It is never submitted here.
@@ -375,9 +428,9 @@ function define(core) {
   const selected_tab_id = (win) => ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
 
   core.define_command("page.stop", { args: {}, run: ({ browser }) => browser.stop() });
-  core.define_command("mode.insert", { args: {}, run: ({ browser }) => enter_mode(browser, inserted) });
-  core.define_command("mode.pass_next", { args: {}, run: ({ browser }) => enter_mode(browser, pass_armed) });
-  core.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ browser, args }) => enter_mode(browser, args.mode === "insert" ? inserted : ignored) });
+  core.define_command("mode.insert", { args: {}, run: ({ window, browser }) => enter_mode(window, browser, inserted) });
+  core.define_command("mode.pass_next", { args: {}, run: ({ window, browser }) => enter_mode(window, browser, pass_armed) });
+  core.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ window, browser, args }) => enter_mode(window, browser, args.mode === "insert" ? inserted : ignored) });
   core.set_hello_flag("mode_keys", true);
   core.register_kind("address_bar.open", ({ text, tab_id }) => {
     const win = focused_window();
@@ -389,8 +442,13 @@ function define(core) {
   core.take_keys({
     key: take_key,
     reset: (win) => {
-      if (win) walks.delete(win);
-      else walks = new WeakMap();
+      if (win) {
+        walks.delete(win);
+        paste_armed.delete(win.gBrowser?.selectedBrowser);
+      } else {
+        walks = new WeakMap();
+        paste_armed = new WeakMap();
+      }
       for (const held_win of win ? [win] : [...holds.keys()]) end_hold(held_win);
     },
     pending: pending_in,

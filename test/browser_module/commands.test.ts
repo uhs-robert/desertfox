@@ -12,7 +12,7 @@ import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { event_to_token } from "../../src/shared/keys/token.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
-import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, PAGE_KEYS_FILE, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
 const DEFAULT_TREE = scope_tree_of(
@@ -32,7 +32,7 @@ type Core = { share_locked_page_rule(rule: { hint_notice(browser: unknown): stri
 
 // One window with two tabs, the core, the tab and scroll feature and the commands feature loaded, and the state written.
 function started({ written = state() as unknown, private_window = false, private_access = false } = {}) {
-  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE) } });
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [PAGE_KEYS_FILE]: source_of(PAGE_KEYS_FILE) } });
   firefox.start_extension({ private_access });
   const window = firefox.make_window({ private_window });
   window.load();
@@ -136,7 +136,7 @@ test("an about: page claims the hint keys too, and a page with no notice, a web 
   notices.set(first.browser, "not_here");
   assert.ok(press("f").prevented);
   on_tab(second);
-  for (const key of ["f", ";", "F"]) assert.equal(press(key).prevented, false, key);
+  for (const key of ["f", "F"]) assert.equal(press(key).prevented, false, key);
   assert.deepEqual(runs(), [{ keys: "f", count: 0 }]);
 });
 
@@ -147,7 +147,7 @@ test("the hint keys go to the page at once when the notice ends, as when browser
   notices.set(first.browser, undefined);
   assert.equal(press("f").prevented, false, "the half-typed ; ends with the notice, and f goes to the page");
   assert.equal(core.module_pending(window.win), undefined);
-  assert.equal(press(";").prevented, false);
+  assert.equal(press("F").prevented, false);
   assert.deepEqual(runs(), []);
 });
 
@@ -381,13 +381,97 @@ test("with no tree or a bad one, the single-key rows decide", () => {
   }
 });
 
-test("a hold Space and a register do nothing on a locked page", () => {
-  const { press, type, runs } = started();
-  type("g");
-  assert.equal(press(" ").prevented, false);
-  type("x", "x");
-  type('"', "a", "x", "x");
-  assert.deepEqual(runs(), [{ keys: "x x", count: 0 }]);
+const HOLD_TREE: ScopeTree = {
+  children: { E: { children: { x: "forward", y: "forward", j: { native: "tab.next", args: {} }, i: { native: "mode.insert", args: {} } } }, y: { children: { y: "forward" } }, o: "forward", j: { native: "tab.next", args: {} } },
+  register_keys: true,
+};
+// `module_pending` is asked with the window's own global, as the status bar does.
+const hold_world = (tree: ScopeTree = HOLD_TREE) => {
+  const world = started({ written: state({ tree }) });
+  const pending = () => world.core.module_pending(vm.runInContext("globalThis", world.window.win.context!));
+  return { ...world, pending };
+};
+
+test("Space in a group holds it: each leaf runs with its full path, a second Space ends the hold and is consumed", () => {
+  const { press, type, runs, pending, window } = hold_world();
+  type("E");
+  assert.equal(press(" ").prevented, true);
+  assert.deepEqual(plain(pending()), { keys: ["E"], held: true });
+  assert.equal(press("x").prevented, true);
+  assert.equal(press("y").prevented, true);
+  assert.deepEqual(runs(), [{ keys: "E x", count: 0 }, { keys: "E y", count: 0 }]);
+  assert.deepEqual(plain(pending()), { keys: ["E"], held: true });
+  assert.equal(press(" ").prevented, true);
+  assert.equal(pending(), undefined);
+  // The hold is over: x is no longer bound at the root, so it goes to the page.
+  assert.equal(press("x").prevented, false);
+});
+
+test("a key that breaks a prefix, or leaves a hold, runs as a first key with its own path", () => {
+  const { press, type, runs } = hold_world();
+  type("y", "o");
+  type("E", " ", "o");
+  assert.equal(press("x").prevented, false);
+  assert.deepEqual(runs(), [{ keys: "o", count: 0 }, { keys: "o", count: 0 }]);
+});
+
+test("a leaf that sets a mode inside a hold ends the hold", () => {
+  const { type, pending } = hold_world();
+  type("E", " ", "i");
+  assert.equal(pending(), undefined);
+});
+
+test("a hold ignores the auto-repeat of its opening Space, takes a native leaf and ends on a tab switch", () => {
+  const { press, type, runs, window, on_tab, second, pending } = hold_world();
+  type("E");
+  press(" ");
+  assert.equal(press(" ", { repeat: true }).prevented, true);
+  assert.deepEqual(plain(pending()), { keys: ["E"], held: true });
+  press("j");
+  assert.deepEqual(window.tab_moves, [1]);
+  on_tab(second);
+  assert.equal(pending(), undefined);
+  assert.equal(press("x").prevented, false);
+  assert.deepEqual(runs(), []);
+});
+
+test("Escape in a hold ends it and reaches the page, as on a web page", () => {
+  const { press, type, pending, window } = hold_world();
+  type("E");
+  press(" ");
+  assert.equal(press("Escape").prevented, false);
+  assert.equal(pending(), undefined);
+});
+
+test("a register before a forward leaf goes first in the keys, and the keys do nothing without the tree's flag", () => {
+  const { press, type, runs } = hold_world();
+  type('"', "a", "y", "y");
+  type("3", '"', "b", "y", "y");
+  assert.deepEqual(runs(), [{ keys: '" a y y', count: 0 }, { keys: '" b y y', count: 3 }]);
+  const { register_keys: _flag, ...older } = HOLD_TREE;
+  const without = hold_world(older);
+  assert.ok(without.type('"', "a", "y", "y").every((event) => event.prevented));
+  assert.deepEqual(without.runs(), []);
+  assert.equal(press('"').prevented, true);
+});
+
+test("a register before a native leaf runs it, and before a hint key does nothing", () => {
+  const { press, type, runs, window } = hold_world();
+  type('"', "a", "j");
+  assert.deepEqual(window.tab_moves, [1]);
+  assert.equal(press('"').prevented, true);
+  assert.equal(press("a").prevented, true);
+  assert.equal(press("Escape").prevented, false);
+  assert.deepEqual(runs(), []);
+});
+
+test("a register before a hint key on a page chrome hints label does nothing and keeps the key", () => {
+  const { type, runs, first, notices, core } = with_notices();
+  const starts: string[] = [];
+  (core as unknown as { share_page_hints(entry: unknown): void }).share_page_hints({ handles: () => true, start: ({ keys }: { keys: string }) => (starts.push(keys), true) });
+  notices.set(first.browser, "page_hints");
+  assert.ok(type('"', "a", "f").every((event) => event.prevented));
+  assert.deepEqual([starts, runs()], [[], []]);
 });
 
 test(": opens the address bar with df, unless the tree binds it", () => {
@@ -626,6 +710,91 @@ test("Escape on a remote design mode page, or after an older frame script's repo
   }
 });
 
+const at_address = (tab: { browser: unknown }, spec: string) => void ((tab.browser as { currentURI?: { spec: string } }).currentURI = { spec });
+const PAGE_TREE: ScopeTree = { children: { Q: "forward" } };
+const address_state = (entries: unknown[]) => state({ address_trees: entries });
+
+test("on an about: page the module walks the tree of its address and not the global one", () => {
+  const { first, type, runs } = started({ written: address_state([{ sites: ["about:config"], tree: PAGE_TREE }]) });
+  at_address(first, "about:config#x");
+  const [q, x] = [type("Q")[0]!, type("x")[0]!];
+  assert.ok(q.prevented && q.stopped);
+  assert.equal(x.prevented, false, "a key the rule freed or never bound is left to the page");
+  assert.deepEqual(runs(), [{ keys: "Q", count: 0 }]);
+  at_address(first, "about:support");
+  type("x", "x");
+  assert.deepEqual(runs().at(-1), { keys: "x x", count: 0 });
+});
+
+test("the longest pattern that covers the address wins, and a prefix covers the longer address", () => {
+  const short: ScopeTree = { children: { a: "forward" } };
+  const long: ScopeTree = { children: { b: "forward" } };
+  const { first, type, runs } = started({ written: address_state([{ sites: ["about:conf*"], tree: short }, { sites: ["about:config*"], tree: long }]) });
+  at_address(first, "about:config?x");
+  type("a", "b");
+  at_address(first, "about:conf");
+  type("a", "b");
+  assert.deepEqual(runs(), [{ keys: "b", count: 0 }, { keys: "a", count: 0 }]);
+});
+
+test("an off entry leaves every key to the page, the single-key rows too", () => {
+  const { first, type, press, runs, window } = started({ written: address_state([{ sites: ["about:config"], tree: { children: {} }, off: true }]) });
+  at_address(first, "about:config");
+  const events = [...type("J", "x", "x", "i", "v"), press("v", { ctrlKey: true }), press("Escape", { shiftKey: true })];
+  assert.equal(events.length, 7);
+  assert.ok(events.every((event) => !event.prevented), "i, <C-v> and <S-Escape> go to the page too");
+  assert.deepEqual(window.tab_moves, []);
+  assert.deepEqual(runs(), []);
+});
+
+test("a private window keeps the global tree and an older state with no entries is unchanged", () => {
+  const entry = { sites: ["about:config"], tree: { children: {} }, off: true };
+  const { first, type, runs } = started({ written: address_state([entry]), private_window: true, private_access: true });
+  at_address(first, "about:config");
+  type("x", "x");
+  assert.deepEqual(runs(), [{ keys: "x x", count: 0 }]);
+  const plain_state = started();
+  at_address(plain_state.first, "about:config");
+  plain_state.type("x", "x");
+  assert.deepEqual(plain_state.runs(), [{ keys: "x x", count: 0 }]);
+});
+
+test("a bad entry is left out and the others stay, and a half-typed sequence ends when the entries change", () => {
+  const bad = [{ sites: ["about:*"], tree: PAGE_TREE }, { sites: ["about:config"] }, "junk", { sites: ["https://a.test/*"], tree: PAGE_TREE }];
+  const { first, firefox, type, runs } = started({ written: address_state(bad) });
+  at_address(first, "about:config");
+  type("Q", "x", "x");
+  assert.deepEqual(runs(), [{ keys: "x x", count: 0 }]);
+  const gt: ScopeTree = { children: { g: { children: { t: "forward" } } } };
+  firefox.write_state(address_state([{ sites: ["about:config"], tree: gt }]));
+  type("g");
+  firefox.write_state(address_state([{ sites: ["about:config"], tree: { children: { g: { children: { u: "forward" } } } } }]));
+  type("t");
+  assert.equal(runs().length, 1);
+});
+
+test("on an off about: page Escape in a field goes to the page, and stays the module's elsewhere", () => {
+  const escape_in_field = (entries: unknown[]) => {
+    const { first, firefox, press } = started({ written: address_state(entries) });
+    at_address(first, "about:config");
+    firefox.report(first.browser, { inner: 10, listeners: 0, field: true, text_field: true });
+    return press("Escape").prevented;
+  };
+  assert.equal(escape_in_field([]), true);
+  assert.equal(escape_in_field([{ sites: ["about:config"], tree: { children: {} }, off: true }]), false);
+});
+
+test("an exact pattern wins a tie with a prefix pattern of the same base", () => {
+  const exact: ScopeTree = { children: { a: "forward" } };
+  const prefix: ScopeTree = { children: { b: "forward" } };
+  const { first, type, runs } = started({ written: address_state([{ sites: ["about:config*"], tree: prefix }, { sites: ["about:config"], tree: exact }]) });
+  at_address(first, "about:config");
+  type("a", "b");
+  at_address(first, "about:config?x");
+  type("a", "b");
+  assert.deepEqual(runs(), [{ keys: "a", count: 0 }, { keys: "b", count: 0 }]);
+});
+
 // ---- The module's own modes: insert, ignore, pass-next, and the keys a field takes.
 
 const MODE_ATTRIBUTE = "desertfox-module-mode";
@@ -806,10 +975,10 @@ test("<A-Escape> on a page in another process asks its frame script for the Esca
 });
 
 test("a reserved help.whichkey row takes no key yet, and a row for a command this version does not know is skipped", () => {
-  const world = started({ written: state({ insert_keys: [{ key: "<A-?>", id: "help.whichkey" }, { key: "<C-r>", id: "register.paste" }] }) });
+  const world = started({ written: state({ insert_keys: [{ key: "<A-?>", id: "help.whichkey" }, { key: "<C-q>", id: "future.command" }] }) });
   const page = page_with_field(world.first.browser);
   assert.equal(world.press("?", { ...page.target, altKey: true }).prevented, false);
-  assert.equal(world.press("r", { ...page.target, ctrlKey: true }).prevented, false);
+  assert.equal(world.press("q", { ...page.target, ctrlKey: true }).prevented, false);
   assert.deepEqual(world.firefox.sent_to_frames, []);
 });
 
@@ -904,4 +1073,104 @@ test("the commands feature says mode_keys in the hello, and the hello still vali
   const { firefox } = started();
   const checked = validate_module_hello(firefox.hello());
   assert.ok(checked.ok && checked.value.mode_keys === true);
+});
+
+// The `register.read` requests the module wrote, newest last, as { id, args }.
+const register_reads = (firefox: ReturnType<typeof started>["firefox"]) =>
+  ((firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string; args?: unknown }[]).filter((message) => message.kind === "register.read").map((message) => ({ id: message.id!, args: plain(message.args) }));
+const pastes = (firefox: ReturnType<typeof started>["firefox"]) => firefox.sent_to_frames.filter(({ name }) => name.endsWith(":paste")).map(({ data }) => plain(data));
+const answer_register = (firefox: ReturnType<typeof started>["firefox"], id: string, reply: Record<string, unknown>) => firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: id, ...reply }]);
+const PASTE_TABLE = { insert_keys: [{ key: "<C-r>", id: "register.paste" }, { key: "<Escape>", id: "mode.escape" }] };
+
+test("<C-r> in a field takes the next key as a register name, asks the extension for it and writes the answer into the field", () => {
+  const world = started({ written: state(PASTE_TABLE) });
+  const page = page_with_field(world.first.browser);
+  assert.deepEqual([world.press("r", { ...page.target, ctrlKey: true }).prevented, register_reads(world.firefox)], [true, []], "the key after <C-r> is waited for");
+  assert.deepEqual(world.firefox.sent_to_frames.filter(({ name }) => name.endsWith(":paste-arm")).map(({ data }) => plain(data)), [{ inner: 10 }], "the frame script is told which field the paste is for");
+  const named = world.press("a", page.target);
+  assert.equal(named.prevented, true, "the register name is not typed into the field");
+  const [read] = register_reads(world.firefox);
+  assert.equal((read!.args as { name: string }).name, "a");
+  assert.equal(Number.isInteger((read!.args as { tab_id: number }).tab_id), true);
+  assert.deepEqual(pastes(world.firefox), [], "nothing is written before the answer");
+  answer_register(world.firefox, read!.id, { ok: true, value: "pasted text" });
+  assert.deepEqual(pastes(world.firefox), [{ inner: 10, text: "pasted text" }]);
+});
+
+test("<C-r> followed by a key that names no register, or Escape, asks for nothing and the key is consumed", () => {
+  const world = started({ written: state(PASTE_TABLE) });
+  const page = page_with_field(world.first.browser);
+  for (const second of ["Escape", "Enter", "ArrowLeft", "1"]) {
+    world.press("r", { ...page.target, ctrlKey: true });
+    assert.equal(world.press(second, page.target).prevented, true, second);
+  }
+  assert.deepEqual(register_reads(world.firefox), []);
+  assert.equal(world.press("a", page.target).prevented, false, "the wait ended with the key, so a plain key goes to the field again");
+});
+
+test("the text of a register reaches the page only while it is still the page and the tab it was asked for", () => {
+  const world = started({ written: state(PASTE_TABLE) });
+  const page = page_with_field(world.first.browser);
+  const ask = (name: string) => {
+    world.press("r", { ...page.target, ctrlKey: true });
+    world.press(name, page.target);
+    return register_reads(world.firefox).at(-1)!.id;
+  };
+  answer_register(world.firefox, ask("a"), { ok: false, error: "the register has no text" });
+  answer_register(world.firefox, ask("b"), { ok: true, value: "x".repeat(2001) });
+  assert.deepEqual(pastes(world.firefox), [], "a refusal and an over-long text paste nothing");
+  const loaded = ask("c");
+  world.first.browser.innerWindowID = 11;
+  answer_register(world.firefox, loaded, { ok: true, value: "late" });
+  assert.deepEqual(pastes(world.firefox), [], "a page that loaded meanwhile gets nothing");
+  const switched = ask("d");
+  world.on_tab(world.second);
+  answer_register(world.firefox, switched, { ok: true, value: "late" });
+  assert.deepEqual(pastes(world.firefox), [], "another tab gets nothing");
+});
+
+test("<C-r> is the page's with no register.paste row, in ignore mode and outside a field", () => {
+  const none = started({ written: state({ insert_keys: [{ key: "<Escape>", id: "mode.escape" }] }) });
+  const field = page_with_field(none.first.browser);
+  assert.equal(none.press("r", { ...field.target, ctrlKey: true }).prevented, false, "an older extension sends no paste row");
+  const ignoring = started({ written: state(PASTE_TABLE) });
+  const ignoring_field = page_with_field(ignoring.first.browser);
+  ignoring.press("Escape", { shiftKey: true, target: ignoring.first.browser, originalTarget: ignoring.first.browser });
+  assert.equal(ignoring.press("r", { ...ignoring_field.target, ctrlKey: true }).prevented, false);
+  const outside = started({ written: state(PASTE_TABLE) });
+  assert.equal(outside.press("r", { ctrlKey: true, target: outside.first.browser, originalTarget: outside.first.browser }).prevented, false);
+  assert.deepEqual([register_reads(none.firefox), register_reads(ignoring.firefox), register_reads(outside.firefox)], [[], [], []]);
+});
+
+test("<C-r> waits no longer once a key comes outside the field", () => {
+  const world = started({ written: state(PASTE_TABLE) });
+  const page = page_with_field(world.first.browser);
+  world.press("r", { ...page.target, ctrlKey: true });
+  world.press("x", { target: world.first.browser, originalTarget: world.first.browser });
+  world.press("a", page.target);
+  assert.deepEqual(register_reads(world.firefox), [], "the letter typed later in a field is no register name");
+});
+
+test("a page key goes to the frame script with its checked args and the count in steps, and with no page keys file the key stays the page's", () => {
+  const world = started();
+  world.type("3", "]", "h");
+  world.type("z", "t");
+  world.type("g", "i");
+  const sent = world.firefox.sent_to_frames.filter(({ name }) => name.endsWith(":page-key")).map(({ data }) => plain(data));
+  assert.deepEqual(sent, [
+    { id: "page.heading", args: { direction: "next", steps: 3 }, inner: 10 },
+    { id: "scroll.align", args: { position: "top" }, inner: 10 },
+    { id: "page.focus_input", args: {}, inner: 10 },
+  ]);
+  const bare = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE) } });
+  bare.start_extension();
+  const window = bare.make_window();
+  window.load();
+  const tab = window.add_tab();
+  window.select(tab.tab);
+  bare.write_state(state());
+  const pressed = [window.press(key_event("]", { target: tab.browser, originalTarget: tab.browser })), window.press(key_event("h", { target: tab.browser, originalTarget: tab.browser }))];
+  assert.deepEqual(pressed.map((event) => event.prevented), [true, false], "] waits as a prefix, and h finds no command to run, so the page gets it");
+  assert.deepEqual(bare.sent_to_frames, []);
+  assert.deepEqual(bare.errors, []);
 });
