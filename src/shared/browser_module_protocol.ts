@@ -11,6 +11,7 @@ import { BROWSER_BAR_BORDERS, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts
 import { MODULE_FIREFOX_PAGES } from "./firefox_pages.ts";
 import type { WhichKeyBorder } from "./config.ts";
 import { about_pattern_of } from "./match_pattern.ts";
+import { MARK_ADD_KEY, MARK_JUMP_KEY } from "./mark_names.ts";
 
 // The major version. It moves only for a breaking change, and a different value means the module claims nothing. Anything added later is an optional field that validators ignore when they do not know it.
 export const BROWSER_MODULE_PROTOCOL_VERSION = 1;
@@ -40,12 +41,19 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `text` is any string. The kind's `max_bytes` bounds it.
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
-type ArgKind = "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "field_direction" | "heading_direction" | "align_position";
+type ArgKind = "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
 export const HEADING_DIRECTIONS = ["next", "prev", "first", "last", "next_block", "prev_block"] as const;
 export const ALIGN_POSITIONS = ["top", "center", "bottom"] as const;
+
+// What a `page_position` request asks of the extension's mark and jump stores. `mark.next` and `mark.prev` are `]'` and `['`, `jump.older` and `jump.newer` are `<C-o>` and `<C-i>`.
+export const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"] as const;
+export type PositionOp = (typeof POSITION_OPS)[number];
+// The scroll offset of a page in pixels, and the most marks or jumps one request steps. The extension refuses a request past either.
+export const MAX_POSITION_PIXELS = 10_000_000;
+export const MAX_POSITION_STEPS = 1000;
 
 export const PANE_REGIONS = ["sidebar", "page", "split", "devtools"] as const;
 export const MAX_RESIZE_STEPS = 20;
@@ -168,12 +176,25 @@ export const MODULE_COMMAND_ARGS = {
   "scroll.align": { position: "align_position" },
   "page.focus_input": {},
   "page.blur": {},
+  // The marks and the jump list. The module reads the page's scroll offset and the extension's stores keep the marks and places (`page_position`), so they persist and are shared with every page DesertFox runs on. `mark.add` and `mark.jump` take the key typed after the prefix (see `CAPTURE_NATIVES`).
+  "mark.add": { key: "mark_add_key" },
+  "mark.jump": { key: "mark_jump_key" },
+  "mark.step": { direction: "field_direction", steps: "int" },
+  "page.jump": { direction: "jump_direction", steps: "int" },
   // Shows the which-key root list (`WhichKeyTable.root`). The core itself defines it, because the panel is drawn by the which-key file in each window.
   [ROOT_LIST_COMMAND_ID]: {},
   // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
   "mode.caret": {},
   "mode.visual": { line: "optional_int" },
 } as const satisfies Record<string, Record<string, ArgKind>>;
+
+// The natives whose leaf takes one typed key as an arg (`m` then a letter). The leaf sits under the capture token (the empty one), names the arg in `capture` and leaves it out of `args`. The module fills it from the key typed and runs nothing when the key does not fit the arg. `sample` is a value that fits, so the rest of the args are checked as for any leaf.
+export const CAPTURE_NATIVES: Readonly<Record<string, { param: string; sample: string }>> = {
+  "mark.add": { param: "key", sample: "a" },
+  "mark.jump": { param: "key", sample: "a" },
+};
+// The directions of the jump list: `<C-o>` is older and `<C-i>` newer.
+export const JUMP_DIRECTIONS = ["older", "newer"] as const;
 
 // The commands that set a mode of the module itself, behind the hello flag `mode_keys`. An older module defines none of them, and one unknown native leaf makes it refuse the whole tree, so the extension leaves them out until the hello says the flag.
 export const MODE_KEY_COMMAND_IDS = ["mode.insert", "mode.pass_next", "mode.set"] as const;
@@ -246,7 +267,7 @@ export const MAX_NORMAL_ONCE_KEYS = 4;
 export const MAX_FOCUS_KEYS = 64;
 // The normal-mode keys DesertFox runs on a locked page, as a prefix tree the module matches with `src/shared/keys/matcher.ts` (see `src/shared/browser_module_scope.ts`). `keys` stays beside it for a module that predates the tree.
 // A leaf is `forward`, which the module sends back as a `run` request with the keys it matched, or a command the module runs itself with its args. A forward leaf holds no command, so a module never learns more than which keys to take.
-export type NativeLeaf = { native: ModuleCommandId; args: ModuleArgs; count_rule?: "repeat" | { param: string } };
+export type NativeLeaf = { native: ModuleCommandId; args: ModuleArgs; count_rule?: "repeat" | { param: string }; capture?: string };
 export type ScopeNode = "forward" | NativeLeaf | ScopeTree;
 // `line_keys`, on the root only: the key paths (tokens joined by one space) of the forward leaves that open the command line. After one of them the module holds the keys that follow until the line has the focus, so they never run on the page. An older module ignores the field.
 // `hint_keys`, on the root only: the key paths of the hint leaves, which need page code and so are not in the tree. Where hints cannot run now, the module claims them and sends the first one as a `run`, so the extension says why. An older module ignores the field.
@@ -265,7 +286,7 @@ export const MAX_ADDRESS_TREE_SITES = 32;
 export type WhichKeyTableRow = { keys: string; command: string; more?: true };
 export type WhichKeyTablePanel = { title: string[]; rows: WhichKeyTableRow[] };
 // `root` is the panel of the keys with nothing typed, which `help.whichkey` shows on a locked page. An older module ignores it.
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel };
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel };
 // The default table is about 13 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 64;
@@ -323,6 +344,10 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "field_direction") return FIELD_DIRECTIONS.some((each) => each === value) ? undefined : `must be one of ${FIELD_DIRECTIONS.join(", ")}`;
   if (kind === "heading_direction") return HEADING_DIRECTIONS.some((each) => each === value) ? undefined : `must be one of ${HEADING_DIRECTIONS.join(", ")}`;
   if (kind === "align_position") return ALIGN_POSITIONS.some((each) => each === value) ? undefined : `must be one of ${ALIGN_POSITIONS.join(", ")}`;
+  if (kind === "mark_add_key") return typeof value === "string" && MARK_ADD_KEY.test(value) ? undefined : "must be one letter";
+  if (kind === "mark_jump_key") return typeof value === "string" && MARK_JUMP_KEY.test(value) ? undefined : "must be one letter or a previous-position key";
+  if (kind === "jump_direction") return JUMP_DIRECTIONS.some((each) => each === value) ? undefined : `must be one of ${JUMP_DIRECTIONS.join(", ")}`;
+  if (kind === "position_op") return POSITION_OPS.some((each) => each === value) ? undefined : `must be one of ${POSITION_OPS.join(", ")}`;
   if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? undefined : `must be one of ${MODULE_MODES.join(", ")}`;
   if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? undefined : "must be a page from the list";
   if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? undefined : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
@@ -367,7 +392,12 @@ function tree_problem(node: unknown, depth: number): string | undefined {
     if (is_record(child) && "native" in child) {
       // A command this module does not know (a newer extension's) is dropped by `kept_tree`, and the rest of the tree stays.
       if (typeof child.native === "string" && !is_module_command_id(child.native)) continue;
-      if (!is_module_command_id(child.native) || !check_module_args(child.native, child.args).ok) return "a native leaf names a command the module does not run";
+      const captured = child.capture === undefined ? undefined : CAPTURE_NATIVES[child.native as string];
+      if (child.capture !== undefined && (captured === undefined || captured.param !== child.capture || token !== "")) return "a native leaf has a bad capture";
+      // The captured arg is the module's to fill, so a leaf that carries it as well is refused.
+      if (captured !== undefined && is_record(child.args) && Object.hasOwn(child.args, captured.param)) return "a native leaf has a bad capture";
+      const checked_args = captured === undefined ? child.args : is_record(child.args) ? { ...child.args, [captured.param]: captured.sample } : child.args;
+      if (!is_module_command_id(child.native) || !check_module_args(child.native, checked_args).ok) return "a native leaf names a command the module does not run";
       const rule = child.count_rule;
       if (rule !== undefined && rule !== "repeat" && !(is_record(rule) && typeof rule.param === "string" && Object.hasOwn(MODULE_COMMAND_ARGS[child.native], rule.param))) return "a native leaf has a bad count rule";
       continue;
@@ -563,7 +593,9 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   }
   const root = value.root === undefined ? undefined : which_key_panel_of(value.root);
   if (value.root !== undefined && !root) return undefined;
-  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }) };
+  const hint = value.hint === undefined ? undefined : which_key_panel_of(value.hint);
+  if (value.hint !== undefined && !hint) return undefined;
+  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }) };
 }
 
 // Each entry that fails is left out and its pages keep the global tree, the keys the module took before site rules reached about: pages. Entries past the cap are left out too.
@@ -676,6 +708,8 @@ const PANEL_CALL_BYTES = 256;
 // The text of a register that `register.read` carries: 2000 characters at up to 4 bytes each, with the escapes and the envelope of the reply.
 export const REGISTER_TEXT_CHARS = 2000;
 const REGISTER_REPLY_BYTES = 10240;
+// A position request carries a mark key, a count and two offsets. Its reply is the offset to scroll to.
+const POSITION_BYTES = 512;
 // The headings list (`browser_module_headings.ts`) fits this with room for escapes.
 const HEADINGS_REPLY_BYTES = 49_152;
 // The hints over Firefox's own UI. The module sends target ids and boxes in parts and the extension sends label rows in parts, each part JSON text within this. The module reads only ids it collected in the session and labels of hint letters.
@@ -712,6 +746,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   "tab_range.key": { args: { keys: "text" }, reply: true, max_bytes: RUN_BYTES },
   // `<C-r>` in a text field: the register `name` (one key, which the extension checks again) of the tab `tab_id` (a fact chrome reads). The reply value is the register's text, cleaned and capped by the extension (`REGISTER_TEXT_CHARS`), and a refusal for a macro, an empty or an unknown register. The text goes into the field the user typed in and nowhere else.
   "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: REGISTER_REPLY_BYTES },
+  // A mark or jump key on a page with no DesertFox page code (`m`, `'`, `]'`, `<C-o>` and the rest, see `POSITION_OPS`). `tab_id` is a fact chrome reads, and the extension reads the tab's address itself, so no address crosses. `left` and `top` are the page's scroll offset in whole pixels. `key` is the mark's letter for `mark.set` and `mark.jump`, and `steps` the count for the others. The reply value is JSON text `{"left":0,"top":0}` of where to scroll, or none when the key moves nothing here. The extension checks every field again, caps the rate and refuses what the store refuses.
+  page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: POSITION_BYTES },
 };
 export const SIDEBAR_ONCE_KIND = "sidebar.normal_once";
 export const EXTENSION_TO_MODULE_KINDS: KindTable = {

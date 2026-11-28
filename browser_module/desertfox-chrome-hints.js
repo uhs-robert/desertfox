@@ -580,6 +580,7 @@
       const ended = session;
       if (!ended) return;
       session = null;
+      if (ended.key_list_up) hide_key_list(ended);
       undo_all(ended);
       if (tell) send("chrome_hints.end", { session: ended.tag });
     }
@@ -656,7 +657,7 @@
 
     // A key while labels hold the window: ENDS for Escape, a key the hint keymap binds to `mode.escape` or a key with Ctrl, Alt or Meta, TAKEN for a key it binds to `help.whichkey`, { key, token } to hand on, or undefined to leave it alone.
     // A key that is no letter and no hint key (an arrow, F5) goes on as if no labels showed. Plain Escape ends whatever the keymap says, so a session never keeps the window's keys while the extension is gone.
-    // The which-key panel of hint mode is not drawn here yet, so its key is only taken, and the labels stay as on a page.
+    // The key bound to `help.whichkey` is taken and the session shows the hint key list (see `show_key_list`), and the labels stay as on a page.
     function held_key(event, win) {
       const token = core.token_of(event);
       const op = token === null ? undefined : core.hint_mode_keys(win)?.get(token);
@@ -670,14 +671,29 @@
       return op === "whichkey" ? TAKEN : { key, token };
     }
 
+    // A session with labels up has no panel until the first draw, so a key before it shows nothing. An older extension sends no hint panel, and the key then does nothing.
+    function show_key_list(owner) {
+      if (owner.drawn_gen === 0) return;
+      owner.key_list_up = true;
+      core.show_root_list(owner.win, "hint");
+    }
+
+    function hide_key_list(owner) {
+      owner.key_list_up = false;
+      core.hide_root_list(owner.win);
+    }
+
     // While a session runs, each letter and hint key in its window is the session's. Escape ends it here, so it works with no answer from the extension.
     // Tab and Shift-Tab in label mode turn the overlapping labels here, as on a page. In text mode they move the active match, which the extension alone knows.
     function on_key(event) {
       if (!session || !event.isTrusted || event.isComposing || MODIFIER_KEYS.has(event.key)) return;
       if (!core.may_act(session.win)) return end_session(false);
       const typed = held_key(event, session.win);
+      if (typed === TAKEN) return show_key_list(session);
+      // The session's listener stops the key before the which-key file's own close listener sees it, so the session closes the list.
+      if (session.key_list_up) hide_key_list(session);
       if (typed === ENDS) return end_session(true);
-      if (typed === undefined || typed === TAKEN) return;
+      if (typed === undefined) return;
       if (session.drawn_gen === 0) {
         if (session.early_keys.length < MAX_EARLY_KEYS) session.early_keys.push(typed);
         return;

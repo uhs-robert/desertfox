@@ -78,7 +78,7 @@ test("a native leaf runs in the module: J with a count, gg, xp and a scroll coun
   assert.equal(first.browser.stops, 1);
   type("3");
   press("d", { ctrlKey: true });
-  assert.deepEqual(plain(firefox.sent_to_frames.map(({ data }) => data)), [
+  assert.deepEqual(plain(firefox.sent_to_frames.filter(({ name }) => name.endsWith(":scroll")).map(({ data }) => data)), [
     { id: "scroll.to", args: { percent: 0, axis: "y" }, repeat: false },
     { id: "scroll.pages", args: { fraction: 0.5, count: 3 }, repeat: false },
   ]);
@@ -1162,4 +1162,130 @@ test("a page key goes to the frame script with its checked args and the count in
   assert.deepEqual(pressed.map((event) => event.prevented), [true, false], "] waits as a prefix, and h finds no command to run, so the page gets it");
   assert.deepEqual(bare.sent_to_frames, []);
   assert.deepEqual(bare.errors, []);
+});
+
+// The `page_position` requests the module wrote, newest last, as { id, args }, and the questions it sent the frame script.
+type World = ReturnType<typeof started>;
+const position_requests = (firefox: World["firefox"]) =>
+  ((firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string; args?: unknown }[]).filter((message) => message.kind === "page_position").map((message) => ({ id: message.id!, args: plain(message.args) }));
+const frame_asks = (firefox: World["firefox"], name?: string) =>
+  firefox.sent_to_frames.filter((sent) => sent.name.endsWith(":page-ask")).map((sent) => sent.data as { name: string; req: number; inner: number; x?: number; y?: number }).filter((ask) => name === undefined || ask.name === name);
+// The frame script answers the oldest unanswered position question with the offset.
+async function answer_position(world: World, browser: unknown, x: number, y: number) {
+  const done = answered.get(world.firefox) ?? new Set<number>();
+  answered.set(world.firefox, done);
+  const ask = frame_asks(world.firefox, "position").find((each) => !done.has(each.req))!;
+  done.add(ask.req);
+  world.firefox.emit_message("desertfox-browser-module:page-reply", browser, { req: ask.req, inner: ask.inner, x, y });
+  // The reply settles a promise, and the request is written a turn later.
+  await new Promise((resolve) => setImmediate(resolve));
+}
+const answered = new WeakMap<object, Set<number>>();
+const answer_extension = (world: World, id: string, reply: Record<string, unknown>) => world.firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: id, ...reply }]);
+
+test("m and a send the page's offset and the letter, and a missing or bad letter sends nothing", async () => {
+  const world = started();
+  assert.equal(world.press("m").prevented, true, "the prefix is taken");
+  const typed = world.press("a");
+  assert.equal(typed.prevented, true, "the letter is not typed into the page");
+  await answer_position(world, world.first.browser, 12, 340);
+  assert.deepEqual(position_requests(world.firefox).map(({ args }) => args), [{ tab_id: position_requests(world.firefox)[0]!.args.tab_id, op: "mark.set", key: "a", left: 12, top: 340 }]);
+  assert.equal(Number.isInteger(position_requests(world.firefox)[0]!.args.tab_id), true);
+  for (const bad of ["1", "-", " "]) {
+    world.press("m");
+    assert.equal(world.press(bad).prevented, true, `${bad} is spent`);
+  }
+  assert.equal(frame_asks(world.firefox, "position").length, 1, "no question for a key that names no mark");
+  assert.equal(position_requests(world.firefox).length, 1);
+});
+
+test("' and a letter, '' and the backtick ask for a mark jump, and the answer scrolls the page", async () => {
+  const world = started();
+  world.type("'", "a");
+  await answer_position(world, world.first.browser, 0, 10);
+  world.type("'", "'");
+  await answer_position(world, world.first.browser, 0, 10);
+  world.type("`", "B");
+  await answer_position(world, world.first.browser, 0, 10);
+  assert.deepEqual(position_requests(world.firefox).map(({ args }) => [args.op, args.key]), [["mark.jump", "a"], ["mark.jump", "'"], ["mark.jump", "B"]]);
+  const [first] = position_requests(world.firefox);
+  answer_extension(world, first!.id, { ok: true, value: JSON.stringify({ left: 3, top: 777 }) });
+  assert.deepEqual(frame_asks(world.firefox, "scroll_to").map(({ x, y }) => [x, y]), [[3, 777]]);
+});
+
+test("the answer scrolls only the page and the tab the key was typed on, and only a sane offset", async () => {
+  const world = started();
+  const send = async (key: string) => {
+    world.type("'", key);
+    await answer_position(world, world.first.browser, 0, 0);
+    return position_requests(world.firefox).at(-1)!.id;
+  };
+  answer_extension(world, await send("a"), { ok: false, error: "the request failed" });
+  answer_extension(world, await send("b"), { ok: true });
+  answer_extension(world, await send("c"), { ok: true, value: "not json" });
+  for (const value of [{ left: 1.5, top: 0 }, { left: 0, top: 1e9 }, { left: "0", top: 0 }, null, [1, 2]]) answer_extension(world, await send("d"), { ok: true, value: JSON.stringify(value) });
+  const loaded = await send("e");
+  world.first.browser.innerWindowID = 11;
+  answer_extension(world, loaded, { ok: true, value: JSON.stringify({ left: 0, top: 5 }) });
+  const switched = await send("f");
+  world.on_tab(world.second);
+  answer_extension(world, switched, { ok: true, value: JSON.stringify({ left: 0, top: 5 }) });
+  assert.deepEqual(frame_asks(world.firefox, "scroll_to"), []);
+});
+
+test("a question the page answers late, for another document, or with a bad offset sends no request", async () => {
+  const world = started();
+  world.type("m", "a");
+  const [ask] = frame_asks(world.firefox, "position");
+  world.firefox.emit_message("desertfox-browser-module:page-reply", world.first.browser, { req: ask!.req, inner: 99, x: 0, y: 0 });
+  world.type("m", "b");
+  const [, second_ask] = frame_asks(world.firefox, "position");
+  world.firefox.emit_message("desertfox-browser-module:page-reply", world.first.browser, { req: second_ask!.req, inner: second_ask!.inner, x: 0.5, y: 0 });
+  assert.deepEqual(position_requests(world.firefox), []);
+});
+
+test("]' and [' and <C-o> and <C-i> and ]j and [j send their op with the count in steps", async () => {
+  const world = started();
+  const asked = async (...keys: string[]) => {
+    world.type(...keys);
+    await answer_position(world, world.first.browser, 0, 40);
+    return position_requests(world.firefox).at(-1)!.args;
+  };
+  const ctrl = async (key: string) => {
+    world.press(key, { ctrlKey: true });
+    await answer_position(world, world.first.browser, 0, 40);
+    return position_requests(world.firefox).at(-1)!.args;
+  };
+  const walked = [await asked("]", "'"), await asked("[", "'"), await ctrl("o"), await ctrl("i"), await asked("]", "j"), await asked("[", "j")];
+  assert.deepEqual(walked.map((args) => [args.op, args.steps]), [["mark.next", 1], ["mark.prev", 1], ["jump.older", 1], ["jump.newer", 1], ["jump.newer", 1], ["jump.older", 1]]);
+  assert.equal((await asked("3", "]", "'")).steps, 3);
+  assert.equal((await asked("9", "9", "9", "9", "9", "[", "j")).steps, 1000, "a count is capped");
+});
+
+test("G, gg and the heading keys push the place they leave before they scroll, and a held key or the x axis does not", async () => {
+  const world = started();
+  const sent_order: string[] = [];
+  const before = () => world.firefox.sent_to_frames.length;
+  const start = before();
+  world.type("G");
+  const frames = world.firefox.sent_to_frames.slice(start).map((sent) => (sent.name.endsWith(":page-ask") ? `ask:${(sent.data as { name: string }).name}` : sent.name.split(":").at(-1)));
+  assert.deepEqual(frames, ["ask:position", "scroll"], "the question reaches the page before the scroll");
+  sent_order.push(...frames as string[]);
+  await answer_position(world, world.first.browser, 0, 250);
+  assert.deepEqual(position_requests(world.firefox).map(({ args }) => [args.op, args.left, args.top]), [["jump.push", 0, 250]]);
+  world.type("g", "g");
+  world.type("]", "h");
+  world.type("}");
+  assert.equal(frame_asks(world.firefox, "position").length, 4);
+  world.press("G", { repeat: true });
+  assert.equal(frame_asks(world.firefox, "position").length, 4, "a held key pushes once");
+  world.press("j");
+  world.press("d", { ctrlKey: true });
+  assert.equal(frame_asks(world.firefox, "position").length, 4, "a plain scroll leaves nothing in the list");
+});
+
+test("a tree with no mark leaves, as an older extension sends, keeps m and the quote keys with the page", () => {
+  const children = Object.fromEntries(Object.entries(DEFAULT_TREE.children).filter(([token]) => !["m", "'", "`"].includes(token)));
+  const { press } = started({ written: state({ tree: { ...DEFAULT_TREE, children } }) });
+  for (const key of ["m", "'", "`"]) assert.equal(press(key).prevented, false, key);
 });
