@@ -34,8 +34,12 @@ test("heading.go on a tab with no page picks the index here and asks the module 
   assert.equal(stub.calls.filter((each) => each.kind === "page_heading.go").length, 2, "a pick that matches nothing asks the module nothing");
 });
 
-test("heading.go says why when the module cannot list or scroll, and every other command is left alone", async () => {
-  assert.deepEqual(await create_run_without_page(module_stub({ rows: null }).call)("heading.go", { heading: "Intro" }, 4), { ok: false, message: "The headings of this page cannot be read" });
+test("heading.go leaves the refusal to the router when the module is not there", async () => {
+  assert.equal(await create_run_without_page(module_stub({ rows: null }).call)("heading.go", { heading: "Intro" }, 4), undefined);
+});
+
+test("heading.go says why when the module cannot read the list or scroll, and every other command is left alone", async () => {
+  assert.deepEqual(await create_run_without_page(module_stub({ rows: "not json" }).call)("heading.go", { heading: "Intro" }, 4), { ok: false, message: "The headings of this page cannot be read" });
   assert.deepEqual(await create_run_without_page(module_stub({ go: { ok: false, error: "That heading is gone" } }).call)("heading.go", { heading: "Intro" }, 4), { ok: false, message: "That heading is gone" });
   const stub = module_stub();
   assert.equal(await create_run_without_page(stub.call)("scroll.align", { position: "top" }, 4), undefined);

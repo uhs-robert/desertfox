@@ -8,6 +8,7 @@ import type { CheckedArgs } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { HeadingItem, Outcome } from "../shared/messages/content.ts";
 import { REGISTER_KEY } from "../shared/register_names.ts";
+import { NEEDS_MODULE } from "./browser_module_call.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import type { RegisterStore } from "./register_store.ts";
 
@@ -20,11 +21,14 @@ export const read_module_headings = async (call: (kind: string, args: ModuleArgs
   return read.ok ? parse_page_headings(read.value) : undefined;
 };
 
-// `heading.go` for a tab with no page code: the list is read again, so the pick has the page as it is now, and the module scrolls to the index. Undefined for every other command.
+// `heading.go` for a tab with no page code: the list is read again, so the pick has the page as it is now, and the module scrolls to the index. Undefined for every other command, and when the module is not there to ask.
 export function create_run_without_page(call: (kind: string, args: ModuleArgs) => Promise<CallResult>) {
   return async (command_id: string, args: CheckedArgs, tab_id: number): Promise<Outcome | undefined> => {
     if (command_id !== HEADING_COMMAND_ID || typeof args["heading"] !== "string") return undefined;
-    const rows = await read_module_headings(call, tab_id);
+    const read = await call("page_headings.read", { tab_id });
+    // No module: the router keeps its own refusal for a page DesertFox does not run on.
+    if (!read.ok && read.error === NEEDS_MODULE) return undefined;
+    const rows = read.ok ? parse_page_headings(read.value) : undefined;
     if (rows === undefined) return { ok: false, message: "The headings of this page cannot be read" };
     let index: number;
     try {
