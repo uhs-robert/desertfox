@@ -192,11 +192,11 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     return session !== undefined && session.session === number ? session : undefined;
   };
 
-  // One whole draw: the labels that still match what was typed. A DevTools session has no text mode and no key line yet, so its draw carries neither.
+  // One whole draw: the labels that still match what was typed, with the typed text of text mode, the active match and the key line.
   async function send_draw(session: ChromeHintSession, view: HintView): Promise<void> {
     const by_id = new Map(session.labels!);
     const parts = label_parts(view.ids.map((id) => [id, by_id.get(id)!]));
-    const text_fields = session.surface === "devtools" ? {} : { ...(view.query !== undefined && { query: view.query }), ...(view.active !== undefined && { active: view.active }), ...(session.key_line && { key_line: 1 }) };
+    const text_fields = { ...(view.query !== undefined && { query: view.query }), ...(view.active !== undefined && { active: view.active }), ...(session.key_line && { key_line: 1 }) };
     for (const [part, rows] of parts.entries()) await deps.push(kind_of(session, "draw"), { session: session.session, gen: session.gen, part, parts: parts.length, typed: view.typed, labels: JSON.stringify(rows), ...text_fields });
   }
 
