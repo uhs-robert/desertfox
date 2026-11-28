@@ -337,6 +337,7 @@ export async function run_cases(context) {
 
   const labels_now = () => chrome(LABELS);
   const layers = () => chrome(LAYER_COUNT);
+  const query_text = () => chrome(`(async () => { ${TOOLBOX} const docs = [tb.doc]; for (const doc of docs) for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) docs.push(frame.contentDocument); for (const doc of docs) for (const host of doc.querySelectorAll(".${HINT_HOST}")) { const node = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-text"); if (node) return node.textContent; } return null; })()`);
   const tool_now = () => chrome(`(async () => { ${TOOLBOX} return tb.currentToolId; })()`);
   async function start_hints(what) {
     on_teardown(async () => {
@@ -386,6 +387,23 @@ export async function run_cases(context) {
     await expect_no_layer("Escape");
     await sleep(NO_EFFECT_MS);
     expect(!(await chrome(`(async () => { ${TOOLBOX} return tb.splitConsole; })()`)), "Escape opened the split console");
+  });
+
+  await run_case("docked hints: / opens text mode with the typed text shown, Tab keeps it open, and typing a tool's name picks it", async () => {
+    await home("bm_dt_hints_text");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("text mode");
+    await press_keys("/");
+    await poll_until("the typed text box to show", async () => (await query_text()) === "text: ", { timeout_ms: 4000 });
+    await press_keys("-k", "Tab");
+    await sleep(NO_EFFECT_MS);
+    expect((await layers()) > 0, "Tab ended the labels in text mode");
+    await press_keys("cons");
+    await poll_until("the typed text to name the Console tab and pick it", async () => (await tool_now()) === "webconsole", { timeout_ms: 4000 });
+    await expect_no_layer("after the text pick");
   });
 
   await run_case("docked hints: a markup line's label selects its node, and j then moves on from it", async () => {

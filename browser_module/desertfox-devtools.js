@@ -141,7 +141,7 @@
     });
 
     core.claim_devtools_keys(({ window: win, event, token }) => {
-      const taken_by_hints = hints.answer_key(win, event);
+      const taken_by_hints = hints.answer_key(win, event, token);
       if (taken_by_hints !== undefined) return taken_by_hints;
       const taken_by_visual = visual.answer_key(win, event, token);
       if (taken_by_visual !== undefined) return taken_by_visual;
@@ -442,29 +442,33 @@
     const NAMED_KEYS = new Set(["Backspace", "Enter", "Tab"]);
     // DevTools rows are dense, so the labels drop most of their padding. A fixed rule of this file, never from a message.
     const COMPACT_LABELS = ".desertfox-hint { padding: 0 2px; }";
+    // The active match of text mode swaps the label's two colors, as on a page.
+    const ACTIVE_LABEL = ".desertfox-hint.desertfox-hint-active { background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-primary, #7fa3c9); }";
     const DEVTOOLS_URL = "chrome://devtools/";
     // What gets a label in each DevTools document, by its address, and the fixed action of each row: `click`, `focus` (a field or an area), or `press` (a mouse press, for the markup view, which selects on mousedown).
     // An `area` row labels a whole pane at its middle, to move the focus there. A `before` row's label sits left of the target, in the markup view's indent, so it hides no tag name.
+    // A `text` row sends its targets' text to the extension for text mode, so only rows of DevTools' own words opt in. A row that shows the inspected page's data (markup lines, request rows, storage cells, source paths, the accessibility tree) sends none, and neither does a panel with no row table.
+    // A `focus` row sends only its name (a field's or an editor's own text is what the user typed).
     // Class names change between Firefox releases, and a row that finds nothing is skipped.
-    const FIELDS = { take: "input:not([type=checkbox]):not([type=radio]), select, textarea", pick: "focus" };
+    const FIELDS = { take: "input:not([type=checkbox]):not([type=radio]), select, textarea", pick: "focus", text: true };
     const DOCUMENT_TARGETS = [
       // A tool tab selects on mousedown.
-      { url: TOOLBOX_URL, rows: [{ take: ".devtools-tab", pick: "press" }, { take: "#toolbox-buttons-start button, #toolbox-buttons-end button, #tools-chevron-menu-button", pick: "click" }] },
+      { url: TOOLBOX_URL, rows: [{ take: ".devtools-tab", pick: "press", text: true }, { take: "#toolbox-buttons-start button, #toolbox-buttons-end button, #tools-chevron-menu-button", pick: "click", text: true }] },
       {
         url: "chrome://devtools/content/inspector/index.xhtml",
-        rows: [{ take: "[role=tab]", pick: "click" }, { take: ".devtools-button", pick: "click" }, { take: "#inspector-searchbox", pick: "focus" }, { take: "#ruleview-container", pick: "focus", area: true }],
+        rows: [{ take: "[role=tab]", pick: "click", text: true }, { take: ".devtools-button", pick: "click", text: true }, { take: "#inspector-searchbox", pick: "focus", text: true }, { take: "#ruleview-container", pick: "focus", area: true }],
       },
       { url: "chrome://devtools/content/inspector/markup/markup.html", rows: [{ take: ".tag-line", pick: "press", before: true }, { take: "#root", pick: "focus", area: true }] },
       {
         url: "chrome://devtools/content/webconsole/index.html",
-        rows: [{ take: ".devtools-togglebutton, .devtools-button", pick: "click" }, { take: ".jsterm-input-container", pick: "focus" }, { take: ".webconsole-output", pick: "focus", area: true }],
+        rows: [{ take: ".devtools-togglebutton, .devtools-button", pick: "click", text: true }, { take: ".jsterm-input-container", pick: "focus", text: true }, { take: ".webconsole-output", pick: "focus", area: true }],
       },
       {
         url: "chrome://devtools/content/debugger/index.html",
-        rows: [{ take: ".tree-node, .source-tab, .command-bar button, .accordion ._header", pick: "click" }, { take: ".editor-mount", pick: "focus", area: true }],
+        rows: [{ take: ".tree-node, .source-tab", pick: "click" }, { take: ".command-bar button, .accordion ._header", pick: "click", text: true }, { take: ".editor-mount", pick: "focus", area: true }],
       },
-      { url: "chrome://devtools/content/netmonitor/index.html", rows: [{ take: ".request-list-item, .devtools-button, [role=tab]", pick: "click" }, FIELDS] },
-      { url: "chrome://devtools/content/storage/index.xhtml", rows: [{ take: ".tree-widget-item, .table-widget-column:first-child .table-widget-cell, .devtools-button", pick: "click" }, FIELDS] },
+      { url: "chrome://devtools/content/netmonitor/index.html", rows: [{ take: ".request-list-item", pick: "click" }, { take: ".devtools-button, [role=tab]", pick: "click", text: true }, FIELDS] },
+      { url: "chrome://devtools/content/storage/index.xhtml", rows: [{ take: ".tree-widget-item, .table-widget-column:first-child .table-widget-cell", pick: "click" }, { take: ".devtools-button", pick: "click", text: true }, FIELDS] },
     ];
     const OTHER_PANEL_ROWS = [{ take: "button, [role=button], [role=tab], [role=treeitem]", pick: "click" }, FIELDS];
 
@@ -505,23 +509,29 @@
     }
 
     // A key in the window of an ask or a session: true to take it, false to leave it to DevTools, undefined when no hints hold the window.
-    // A letter or a hint key is the session's once labels show, and dropped before. Escape ends the hints there. Any other key (a modifier chord, an arrow, F6, the context menu key) ends them and goes on,
+    // A letter or a hint key is the session's once labels show, and dropped before. Escape, and a key the hint keymap binds to `mode.escape`, end the hints there.
+    // A key bound to `help.whichkey` ends them and goes on, since DevTools has no which-key panel. Any other key (a modifier chord, an arrow, F6, the context menu key) ends them and goes on too,
     // because it can move the focus out of DevTools, where no key would reach this file to end them.
-    function answer_key(win, event) {
+    // A stray letter right after a text pick is dropped for a moment, so the rest of the typed word does not run DevTools keys.
+    function answer_key(win, event, token) {
+      if (core.hint_drawing()?.grace_takes(win, event)) return true;
       const holder = session?.win === win ? session : asking?.win === win ? asking : undefined;
       if (!holder || MODIFIER_KEYS.has(event.key)) return undefined;
       const end = () => (holder === session ? end_session(true) : end_ask());
-      if (event.key === "Escape" && !(event.ctrlKey || event.altKey || event.metaKey)) {
+      const op = token === null ? undefined : core.hint_mode_keys(win)?.get(token);
+      if (op === "escape" || (event.key === "Escape" && !(event.ctrlKey || event.altKey || event.metaKey))) {
         end();
         return true;
       }
-      if (event.ctrlKey || event.altKey || event.metaKey || ([...event.key].length !== 1 && !NAMED_KEYS.has(event.key))) {
+      if (op === "whichkey" || event.ctrlKey || event.altKey || event.metaKey || ([...event.key].length !== 1 && !NAMED_KEYS.has(event.key))) {
         end();
         return false;
       }
       if (holder === session && session.drawn_gen > 0) {
         session.seq++;
-        send("chrome_hints.key", { session: session.tag, seq: session.seq, key: event.key });
+        if (token === "<Enter>") session.enter_since_draw = true;
+        send("chrome_hints.key", { session: session.tag, seq: session.seq, key: event.key, token });
+        if ((token === "<Tab>" || token === "<S-Tab>") && session.query === undefined) session.drawing.rotate_labels([...session.layers.values()], token === "<S-Tab>");
       }
       return true;
     }
@@ -568,7 +578,7 @@
           if (taken.some((other) => other === element || other.contains(element)) || !usable(element)) continue;
           const box = box_of(element);
           if (!big_enough(box) || !shows_at(doc, element, point_of(box, row.area))) continue;
-          found.push({ element, box: top_box(element, box), pick: row.pick, area: row.area === true, before: row.before === true });
+          found.push({ element, box: top_box(element, box), pick: row.pick, area: row.area === true, before: row.before === true, text: row.text === true });
           if (!row.area) taken.push(element);
         }
       }
@@ -603,9 +613,11 @@
       if (!toolbox) return { ok: false, error: "The focus left DevTools" };
       const found = shown_documents(toolbox).flatMap(document_targets).slice(0, drawing.MAX_TARGETS);
       if (found.length === 0) return { ok: false, error: "Nothing to hint here" };
-      if (!start_session(tag, win, found, colors, drawing)) return { ok: false, error: "Another feature holds the window's keys" };
+      if (!start_session(tag, win, toolbox, found, colors, drawing)) return { ok: false, error: "Another feature holds the window's keys" };
       const parts = drawing.target_parts(session.targets);
       parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows) }));
+      const texts = drawing.text_parts(session.targets);
+      texts.forEach((rows, part) => send("chrome_hints.texts", { session: tag, part, parts: texts.length, texts: JSON.stringify(rows) }));
       return { ok: true };
     }
 
@@ -619,14 +631,16 @@
       if (tell) send("chrome_hints.end", { session: ended.tag });
     }
 
-    function start_session(tag, win, found, colors, drawing) {
+    // `toolbox` is the toolbox document, whose layer holds the key line and the typed text. Text mode runs only with an extension that runs hint mode keys, so only then do targets have texts.
+    function start_session(tag, win, toolbox, found, colors, drawing) {
       end_session(true);
-      session = { tag, win, drawing, targets: new Map(), layers: new Map(), theme: drawing.theme_text(colors) + drawing.label_rules + COMPACT_LABELS, undo: [], seq: 0, drawn_gen: 0, pending: undefined };
+      session = { tag, win, toolbox, drawing, targets: new Map(), layers: new Map(), theme: drawing.theme_text(colors) + drawing.label_rules + COMPACT_LABELS + ACTIVE_LABEL, undo: [], seq: 0, drawn_gen: 0, pending: undefined, query: undefined, enter_since_draw: false };
       if (!hold(session, win, KEY_OWNER)) {
         session = null;
         return false;
       }
-      for (const target of found) session.targets.set(next_target_id++, target);
+      const text_mode = core.hint_mode_keys(win) !== undefined;
+      for (const target of found) session.targets.set(next_target_id++, { ...target, text: text_mode && target.text ? drawing.text_of(target.element, target.pick === "focus") : undefined });
       const end_told = () => end_session(true);
       for (const type of ["mousedown", "deactivate", "resize", "unload"]) listen(session, win, type, end_told);
       // A panel that reloads or closes takes its targets with it.
@@ -649,13 +663,16 @@
         return { ok: true };
       }
       session.drawn_gen = args.gen;
-      show_labels(rows_drawn, [...args.typed].length);
+      session.query = args.query;
+      session.enter_since_draw = false;
+      show_labels(rows_drawn, [...args.typed].length, args);
       return { ok: true };
     }
 
     // Each label goes in the layer of its target's own document, since DevTools has its own zoom. Each box is read now, and a pick checks against it.
-    function show_labels(rows, typed_length) {
-      const by_layer = new Map();
+    function show_labels(rows, typed_length, { query, active, key_line }) {
+      const toolbox_layer = layer_for(session.toolbox);
+      const by_layer = new Map([[toolbox_layer, session.drawing.status_nodes(session.toolbox, false, { query, key_line })]]);
       for (const [id, text] of rows) {
         const target = session.targets.get(id);
         const doc = target.element.ownerDocument;
@@ -663,6 +680,7 @@
         target.drawn = box_of(target.element);
         const node = session.drawing.label_node(doc, text, typed_length);
         place_label(node, target);
+        if (id === active) node.className += " desertfox-hint-active";
         if (!by_layer.has(layer)) by_layer.set(layer, []);
         by_layer.get(layer).push(node);
       }
@@ -705,8 +723,10 @@
       const { target, error } = session.drawing.drawn_target(session, tag, id);
       if (error) return { ok: false, error };
       const { element, pick: action, drawn } = target;
-      const { drawing } = session;
+      const { drawing, win } = session;
+      const picked_by_text = session.query !== undefined && !session.enter_since_draw;
       end_session(false);
+      if (picked_by_text) drawing.start_grace(win);
       if (!element.isConnected || !usable(element)) return { ok: false, error: "The hint's target is gone" };
       if (drawing.box_moved(drawn, box_of(element))) return { ok: false, error: "The hint's target moved" };
       if (action === "press") press(element);
