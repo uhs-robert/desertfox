@@ -206,15 +206,15 @@ export async function run_cases(context) {
   });
 
   // f there is a hint key, which p54_browser_module_hint_notice.mjs covers.
-  await run_case("on about:addons / reaches the page, and the module sends nothing for it", async () => {
+  await run_case("on about:addons a key the tree leaves out reaches the page, and the module sends nothing for it", async () => {
     await home("bmc_addons_keys");
     await open_tab("about:addons");
     await page_ready("about:addons");
     await in_selected_page(`(win) => { win.document.documentElement.dataset.seen = ""; win.addEventListener("keydown", (event) => { win.document.documentElement.dataset.seen += event.key; }); return true; }`);
     const before = (await session_value("desertfox_browser_module_from_module")) ?? [];
-    await press_keys("/");
-    // Firefox puts the focus in the add-ons search box on /.
-    await poll_until("/ to reach about:addons", async () => (await in_selected_page(`(win) => win.document.documentElement.dataset.seen`)) === "/");
+    // `/` is a find key now, so the module takes it. `q` is `macro.record`, on the deny list of the locked-page set, so it stays out of the tree for good.
+    await press_keys("q");
+    await poll_until("q to reach about:addons", async () => (await in_selected_page(`(win) => win.document.documentElement.dataset.seen`)) === "q");
     await sleep(NO_EFFECT_MS);
     const after = (await session_value("desertfox_browser_module_from_module")) ?? [];
     const runs = after.filter((message) => message.kind === "run" && !before.some((old) => old.id === message.id));
@@ -351,7 +351,7 @@ export async function run_cases(context) {
   await run_case("last, as the config stays remapped to the end of the piece: a key remapped in the config follows on about:support, and the key it freed leaves the tree", async () => {
     await home("bmc_remap");
     const dir = config_copy();
-    writeFileSync(join(dir, "keymap.d", "90-browser-module-commands.toml"), '[normal]\nQ = "tab.duplicate"\nxx = "find.next"\n');
+    writeFileSync(join(dir, "keymap.d", "90-browser-module-commands.toml"), '[normal]\nQ = "tab.duplicate"\nxx = "frame.exit"\n');
     on_teardown(() => load_config_dir(config_dir));
     await load_config_dir(dir);
     {

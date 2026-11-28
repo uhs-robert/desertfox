@@ -34,8 +34,8 @@ const has_guard = (leaf: TreeLeaf): boolean => leaf.when_focus !== undefined || 
 export const without_list_guard = (leaf: TreeLeaf): TreeLeaf => (leaf.when_present !== undefined && leaf.when_focus === undefined && leaf.otherwise !== undefined && leaf.otherwise_page === undefined ? leaf.otherwise : leaf);
 
 // A content command with a background command of the same params that does the same from what the browser lists of the tab. On a locked page the leaf runs the variant, so the keymap binds one command and the page code runs where it exists.
-// `copy.page` cannot read the page's canonical or short link, so those two formats give the address. `copy.page_links` asks the module for the page's links (`page_links.read`).
-export const LOCKED_VARIANTS: Readonly<Record<string, string>> = { "copy.url": "copy.page", "copy.links": "copy.page_links" };
+// `copy.page` cannot read the page's canonical or short link, so those two formats give the address. `copy.page_links` asks the module for the page's links (`page_links.read`). The find commands run through the module's Finder.
+export const LOCKED_VARIANTS: Readonly<Record<string, string>> = { "copy.url": "copy.page", "copy.links": "copy.page_links", "find.open": "find.page", "find.next": "find.page_next", "find.prev": "find.page_prev" };
 
 // Every step is a command of the set or has a variant in it, so the router runs the whole leaf with no page. A step that prompts opens the address bar (`address_bar.open`), which needs no page either.
 const runs_without_page = (step: LeafStep, allowed: ReadonlySet<string>): boolean => {
@@ -97,10 +97,14 @@ export function native_leaf(leaf: TreeLeaf, check_args: CheckCommandArgs, allowe
 // A leaf that starts hints, which run only in DesertFox's page code.
 export const is_hint_leaf = (leaf: TreeLeaf): boolean => leaf.steps.some((step) => step.invocation.id === "hint.run");
 
-// A forward leaf after which the line opens: a line key (`:`, `tM`), or a key whose command prompts for a value (`o`).
-const prompts_or_opens_line = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => opens_line_leaf(leaf, allowed) || leaf.steps.some((step) => step.invocation.prompt !== undefined);
+// `/` and `?` open the find line. `*` and `#` search the selected text and open nothing.
+const opens_find_line = (step: LeafStep): boolean => step.invocation.id === "find.open" && step.invocation.args?.["source"] !== "word";
 
-type Pruning = { allowed: ReadonlySet<string>; check_args: CheckCommandArgs; native_allowed: NativeAllowed; line_keys: string[]; hint_keys: string[] };
+// A forward leaf after which the line opens: a line key (`:`, `tM`), a find key, or a key whose command prompts for a value (`o`).
+const prompts_or_opens_line = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => opens_line_leaf(leaf, allowed) || leaf.steps.some((step) => step.invocation.prompt !== undefined || opens_find_line(step));
+
+type Pruning = { allowed: ReadonlySet<string>; check_args: CheckCommandArgs; native_allowed: NativeAllowed; line_keys: string[]; hint_keys: string[]; find_keys: string[] };
+
 
 function prune_node(node: TreeNode, depth: number, path: readonly string[], pruning: Pruning): ScopeNode | undefined {
   if (node.kind === "leaf") {
@@ -113,6 +117,7 @@ function prune_node(node: TreeNode, depth: number, path: readonly string[], prun
     }
     // A path through a capture key (the empty token) names no keys the module could match it by.
     if (prompts_or_opens_line(node, pruning.allowed) && !path.includes("")) pruning.line_keys.push(path.join(" "));
+    if (node.steps.some(opens_find_line) && !path.includes("")) pruning.find_keys.push(path.join(" "));
     return "forward";
   }
   if (depth >= MAX_SEQUENCE_KEYS) return undefined;
@@ -129,9 +134,9 @@ function prune_children(branch: TreeBranch, depth: number, path: readonly string
 
 // The leaves of one normal tree that a locked page can run. The global tree and the tree of each about: address both go through here, so a rule that maps a leaf for locked pages maps it on every tree. A key that leads only to other leaves is left out, so the page or Firefox keeps it. The bare command line key stays, as a forward leaf.
 function scope_tree_from(root: TreeBranch | undefined, allowed: ReadonlySet<string>, check_args: CheckCommandArgs, native_allowed: NativeAllowed): ScopeTree {
-  const pruning: Pruning = { allowed, check_args, native_allowed, line_keys: [], hint_keys: [] };
+  const pruning: Pruning = { allowed, check_args, native_allowed, line_keys: [], hint_keys: [], find_keys: [] };
   const children = root ? prune_children(root, 1, [], pruning) : {};
-  return { children, register_keys: true, ...(pruning.line_keys.length > 0 && { line_keys: pruning.line_keys }), ...(pruning.hint_keys.length > 0 && { hint_keys: pruning.hint_keys }) };
+  return { children, register_keys: true, ...(pruning.line_keys.length > 0 && { line_keys: pruning.line_keys }), ...(pruning.hint_keys.length > 0 && { hint_keys: pruning.hint_keys }), ...(pruning.find_keys.length > 0 && { find_keys: pruning.find_keys }) };
 }
 
 // The global tree: the normal tree with no site rule applied. A tree of an older format has another shape, so it gives no keys until the background recompiles.

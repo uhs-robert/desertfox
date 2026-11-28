@@ -193,6 +193,8 @@
       "selection.read": { args: { tab_id: "int" }, reply: true, max_bytes: 8192 },
       "sidebar.normal_once": { args: {}, reply: true, max_bytes: 256 },
       "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: 65536 },
+      "find.search": { args: { tab_id: "int", text: "text", backwards: "int" }, reply: true, max_bytes: 2048 },
+      "find.again": { args: { tab_id: "int", reverse: "int" }, reply: true, max_bytes: 256 },
       "page_headings.read": { args: { tab_id: "int" }, reply: true, max_bytes: 49152 },
       "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: 256 },
     };
