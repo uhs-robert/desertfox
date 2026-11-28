@@ -1042,7 +1042,12 @@ test("the inputs filter labels every input but a hidden one, and a focus pick ta
   hidden.setAttribute("type", "hidden");
   const check = el("input", 20, 60, { type: "checkbox", focused: 0 });
   check.setAttribute("type", "checkbox");
-  const run = start_on("about:preferences", (root) => root.append(text, hidden, check));
+  // A file picker opens at once and a range has no focus to take, and `f` leaves both out, so `;i` does too.
+  const file = el("input", 200, 60, { type: "file" });
+  file.setAttribute("type", "file");
+  const range = el("input", 200, 100, { type: "range" });
+  range.setAttribute("type", "range");
+  const run = start_on("about:preferences", (root) => root.append(text, hidden, check, file, range));
   Object.assign(check, { focus: () => void (check.focused = ((check.focused as number | undefined) ?? 0) + 1) });
   const { pick } = await labelled_session(run, 5, "focus", { filter: "inputs" });
   assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, text)!, run.id_of(5, check)!].sort());
