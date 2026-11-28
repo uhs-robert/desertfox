@@ -281,8 +281,9 @@ class CollectTest(EditorCase):
         self.assertFalse(os.path.exists(scratch))
 
     def test_a_job_file_failure_kills_the_new_editor_and_removes_the_scratch(self):
+        # The stub renames the pid file into place so the wait below never sees it half written.
         pid_file = os.path.join(self.tmp.name, "pid")
-        self.configure(self.stub(f"open({pid_file!r}, 'w').write(str(os.getpid()))\ntime.sleep(30)\n"))
+        self.configure(self.stub(f"f = open({pid_file!r} + '.part', 'w'); f.write(str(os.getpid())); f.close()\nos.rename({pid_file!r} + '.part', {pid_file!r})\ntime.sleep(30)\n"))
         real_open = os.open
 
         def failing_open(path, *args, **kwargs):
