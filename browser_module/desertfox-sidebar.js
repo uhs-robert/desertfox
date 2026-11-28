@@ -2,7 +2,7 @@
 // The keys come from the sidebar table in the extension's state (the core's sidebar_row). They act only with the focus in one of those places, never in an add-on's sidebar and never in a text field, except the key that leaves.
 // In a panel the moves type arrow keys, so Firefox keeps its own selection and scrolling. In the strip they move the strip's own keyboard focus.
 // A `hint.browser` binding (`gB`) typed in the history, synced tabs and open tabs lists or the strip starts chrome hints through the start they lend. This feature alone matches it there, since it takes the `g` of `gg`.
-// `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`E` by default) there starts the same hold inside the group, so EH, EL and EJ run from the sidebar.
+// `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`e` by default) there starts the same hold inside the group, so eH, eL and eJ run from the sidebar.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // The first keys of a longer row, of the sidebar table, a `hint.browser` binding or the range, go to the core (`set_pending_keys`), so the which-key panel lists what can follow.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
@@ -291,10 +291,10 @@
     const ONCE_OWNER = "sidebar_once";
     // The chord that ends a hold armed by `sidebar.normal_once` from an extension whose state names no chord.
     const ONCE_KEY = "<A-o>";
-    // The keys of the pane group: the extension's `pane_groups`, `E` by default or with an older core.
+    // The keys of the pane group: the extension's `pane_groups`, `e` by default or with an older core.
     const pane_groups_of = (win) => {
       const list = core.pane_groups?.(win);
-      return Array.isArray(list) && list.length > 0 ? list : ["E"];
+      return Array.isArray(list) && list.length > 0 ? list : ["e"];
     };
     // The hold eats every key of the window, so it must end on its own: this long after the prefix and after each key of the sequence.
     const ONCE_IDLE_MS = 3000;
@@ -411,7 +411,7 @@
       return true;
     }
 
-    // A pane group key in a sidebar place, with no field and no row of the sidebar table on it: the sequence starts inside the group, so EH, EL and EJ reach the extension as `<group key> <key>` and run from the tree. The same hold as `<A-o>`, so it ends the same way.
+    // A pane group key in a sidebar place, with no field and no row of the sidebar table on it: the sequence starts inside the group, so eH, eL and eJ reach the extension as `<group key> <key>` and run from the tree. The same hold as `<A-o>`, so it ends the same way.
     function pane_group_key(win, place, token, event) {
       if (!pane_groups_of(win).includes(token) || once_missing || place.field || event.repeat || event.ctrlKey || event.altKey || event.metaKey || core.sidebar_row(win, [token])) return false;
       if (!start_once(win, token).ok) return false;

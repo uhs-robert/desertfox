@@ -91,23 +91,23 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `gL` | `tab.alternate_any_window` | Last used tab, any window | yes |
 | `gp` | `tab.split_other` | Other pane | yes |
 | `gP` | `tab.split_swap` | Swap panes | yes |
-| `Ep` | `tab.split_other` | Other pane | yes |
-| `Es` | `tab.split_swap` | Swap panes | yes |
-| `En` | `pane.split` | Split view | yes |
-| `EN` | `pane.split --next` | Split view | yes |
-| `Eu` | `pane.unsplit` | Unsplit | yes |
-| `Ex` | `pane.close_both` | Close both panes | yes |
-| `E<` | `pane.resize --narrow` | Resize pane | yes |
-| `E>` | `pane.resize` | Resize pane | yes |
-| `E=` | `pane.equalize` | Equal panes | yes |
-| `Eh` | `pane.focus_side left` | Focus left | yes |
-| `El` | `pane.focus_side right` | Focus right | yes |
-| `Ek` | `pane.focus page` | Focus page | yes |
-| `ES` | `pane.focus sidebar` | Focus sidebar | yes |
-| `ED` | `pane.focus devtools` | Focus DevTools | yes |
-| `EH` | `pane.move left` | Move left | yes |
-| `EL` | `pane.move right` | Move right | yes |
-| `EJ` | `pane.move down` | Dock DevTools at the bottom | yes |
+| `ep` | `tab.split_other` | Other pane | yes |
+| `es` | `tab.split_swap` | Swap panes | yes |
+| `en` | `pane.split` | Split view | yes |
+| `eN` | `pane.split --next` | Split view | yes |
+| `eu` | `pane.unsplit` | Unsplit | yes |
+| `ex` | `pane.close_both` | Close both panes | yes |
+| `e<` | `pane.resize --narrow` | Resize pane | yes |
+| `e>` | `pane.resize` | Resize pane | yes |
+| `e=` | `pane.equalize` | Equal panes | yes |
+| `eh` | `pane.focus_side left` | Focus left | yes |
+| `el` | `pane.focus_side right` | Focus right | yes |
+| `ek` | `pane.focus page` | Focus page | yes |
+| `ee` | `pane.focus sidebar` | Focus sidebar | yes |
+| `eD` | `pane.focus devtools` | Focus DevTools | yes |
+| `eH` | `pane.move left` | Move left | yes |
+| `eL` | `pane.move right` | Move right | yes |
+| `eJ` | `pane.move down` | Dock DevTools at the bottom | yes |
 | `gF` | `frame.exit` | Focus top page |  |
 | `gB` | `hint.browser` | Hint browser buttons | yes |
 | `g0` | `tab.goto 1` | First tab | yes |
@@ -335,7 +335,7 @@ Which-key group names:
 - `tu`: Unload tabs
 - `tU`: Load tabs
 - `w`: Windows
-- `E`: Pane
+- `e`: Pane
 - `y`: Copy
 - `b`: Bookmark
 - `z`: Zoom and scroll
