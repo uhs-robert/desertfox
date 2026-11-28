@@ -336,6 +336,34 @@ export async function run_cases(context) {
     await strip_wait(poll_until("Escape to give the focus back to the page", async () => (await focus()).page));
   });
 
+  await run_case("in the history search box <A-?> shows the key list and types nothing", async () => {
+    await sidebar_table_ready();
+    await poll_until("the state to carry the which-key row", async () => ((await session_value(STATE_KEY))?.insert_keys ?? []).some((row) => row.id === "help.whichkey"), { timeout_ms: 5000 });
+    await show_panel("viewHistorySidebar");
+    await clear_search();
+    await press_keys("-M", "alt", "?", "-m", "alt");
+    await explain(poll_until("the which-key panel to show", () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`), { timeout_ms: 5000 }));
+    expect((await focus()).value === "", "<A-?> typed into the search box");
+    const host_up = () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`);
+    expect(await host_up(), "the which-key panel was gone before the next key");
+    await press_keys("x");
+    await explain(poll_until("the next key to close the which-key panel", async () => !(await host_up()), { timeout_ms: 5000 }));
+    await clear_search();
+    await hide_panel();
+  });
+
+  await run_case("in the history search box <A-?> then Escape closes the which-key panel and moves to the list", async () => {
+    await sidebar_table_ready();
+    await show_panel("viewHistorySidebar");
+    await clear_search();
+    const host_up = () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`);
+    await press_keys("-M", "alt", "?", "-m", "alt");
+    await explain(poll_until("the which-key panel to show", host_up, { timeout_ms: 5000 }));
+    await press_keys("-k", "Escape");
+    await explain(poll_until("Escape to close the which-key panel", async () => !(await host_up()), { timeout_ms: 5000 }));
+    await hide_panel();
+  });
+
   await run_case("with no sidebar table Escape leaves the focus in the panel's search box", async () => {
     const state = await session_value(STATE_KEY);
     await set_session_value(STATE_KEY, { ...state, sidebar_keys: undefined });

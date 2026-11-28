@@ -1461,3 +1461,86 @@ test("the core's range table takes what tab_range_keys_of takes, and names its f
   const off = setup({ written: range_state({ enabled: false }) });
   assert.equal((off.firefox.Services.desertfox_browser_module as { tab_range_end(win: unknown): unknown }).tab_range_end(off.win), undefined);
 });
+
+// The insert table's rows in a panel's text field, as in a field on a page. <C-r> has a row and the box still leaves it to Firefox.
+const INSERT_ROWS = [
+  { key: "<C-r>", id: "register.paste" },
+  { key: "<A-?>", id: "help.whichkey" },
+  { key: "<C-[>", id: "mode.escape" },
+];
+
+function field_setup(options: { written?: unknown; draws?: boolean } = {}) {
+  const draws = options.draws ?? true;
+  const env = setup({ written: state({ insert_keys: INSERT_ROWS }), ...options });
+  const make_field = () => make_node(env.panel_doc, "input", { type: "search" });
+  const sent = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as unknown[]).length;
+  const core = env.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => void): () => void };
+  const shown: boolean[] = [];
+  core.watch_root_list((_win, is_shown) => (shown.push(is_shown), draws));
+  return { ...env, make_field, sent, shown };
+}
+
+test("<C-r> in a panel's search box is left to Firefox, and nothing goes to the extension", () => {
+  const world = field_setup();
+  world.focus(world.make_field());
+  assert.equal(world.press("r", { ctrlKey: true }).prevented, false);
+  assert.equal(world.press("a").prevented, false);
+  assert.equal(world.sent(), 0);
+});
+
+test("<A-?> and the remapped Escape are left alone with no insert table, outside a field, in the strip and in the page", () => {
+  const none = field_setup({ written: state() });
+  none.focus(none.make_field());
+  assert.equal(none.press("?", { altKey: true }).prevented, false);
+  const outside = field_setup();
+  outside.focus(panel_row(outside.panel_doc));
+  assert.equal(outside.press("?", { altKey: true }).prevented, false);
+  outside.focus(outside.page);
+  assert.equal(outside.press("?", { altKey: true }).prevented, false);
+  assert.deepEqual([none.shown, outside.shown], [[], []]);
+});
+
+test("<A-?> in a panel's search box shows the root list, and stays Firefox's when nothing draws it", () => {
+  const world = field_setup();
+  world.focus(world.make_field());
+  assert.ok(world.press("?", { altKey: true }).prevented);
+  assert.deepEqual(world.shown, [true]);
+  const bare = field_setup({ draws: false });
+  bare.focus(bare.make_field());
+  assert.equal(bare.press("?", { altKey: true }).prevented, false);
+});
+
+test("the Escape the user remapped leaves the search box for the list, and <A-Escape> stays unbound there", () => {
+  const world = field_setup();
+  const row = panel_row(world.panel_doc);
+  world.focus(world.make_field());
+  assert.equal(world.press("Escape", { altKey: true }).prevented, false, "<A-Escape> was taken");
+  assert.equal(row.focused, 0);
+  assert.ok(world.press("[", { ctrlKey: true }).prevented);
+  assert.equal(row.focused, 1);
+});
+
+test("the Alt keyup after <A-?> in the search box stops too, so Firefox opens no menu bar, and with no list drawn it passes", () => {
+  const alt_up = (world: ReturnType<typeof field_setup>) => {
+    const event = key_event("Alt");
+    world.root.fire("keyup", event);
+    return event.prevented;
+  };
+  const world = field_setup();
+  world.focus(world.make_field());
+  assert.equal(alt_up(world), false, "a lone Alt keyup stopped");
+  world.press("?", { altKey: true });
+  assert.equal(alt_up(world), true);
+  const bare = field_setup({ draws: false });
+  bare.focus(bare.make_field());
+  bare.press("?", { altKey: true });
+  assert.equal(alt_up(bare), false, "the Alt keyup stopped though Firefox kept the key");
+});
+
+test("a key the sidebar takes while the root list is up hides the list, because the window never hears it", () => {
+  const world = field_setup();
+  world.focus(world.make_field());
+  world.press("?", { altKey: true });
+  assert.ok(world.press("[", { ctrlKey: true }).prevented);
+  assert.deepEqual(world.shown, [true, false]);
+});
