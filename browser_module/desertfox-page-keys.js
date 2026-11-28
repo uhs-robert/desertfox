@@ -1,4 +1,4 @@
-// DesertFox browser module, the page keys: page.focus_field (]i [i), page.focus_link (]l [l), page.heading (]h [h } { ]H [H), scroll.align (zt zz zb), page.focus_input (gi ;fe) and page.blur (,b), the heading list and jump of `sh`, the register text of `<C-r>`, and the marks and jump list (m ' ]' [' <C-o> <C-i>).
+// DesertFox browser module, the page keys: page.focus_field (]i [i), page.focus_link (]l [l), page.heading (]h [h } { ]H [H), scroll.align (zt zz zb), page.focus_input (gi ;fe), page.blur (,b) and frame.exit (gF ;fF), the heading list and jump of `sh`, the register text of `<C-r>`, and the marks and jump list (m ' ]' [' <C-o> <C-i>).
 // See docs/design/browser_module.md, "Page keys on locked pages".
 // One frame script serves every page kind the module takes keys on: a parent-process about: page, a page in a content process, a restricted host. A page with DesertFox's own page code (pages on) is not served here, because the module takes no key there.
 // The commands send the frame script a typed message. The frame script holds the page logic, which mirrors the page code's (src/content/hints/focus_fields.ts, src/content/lib/headings.ts, src/content/page/align.ts, src/content/page/focus_input.ts) in plain JS, because a frame script is one stringified function.
@@ -57,6 +57,7 @@
     key_command("scroll.align", { position: enum_of(ALIGN_POSITIONS) });
     key_command("page.focus_input", {});
     key_command("page.blur", {});
+    key_command("frame.exit", {});
     core.add_frame_script(page_keys_frame_script);
 
     // The chrome end of the frame script's answers: one request at a time per number, answered by the browser asked and the document asked about.
@@ -445,6 +446,15 @@
       focused.blur();
     }
 
+    // Takes the focus back from a frame the page holds as focused: the page itself has it again, and the frame's content sees no key. Only a frame element is blurred, so a field the user focused in the page stays. The frame may be an `iframe` of this page or a `<browser>` of another process.
+    const FRAME_ELEMENTS = ["iframe", "frame", "browser"];
+    function exit_frame() {
+      const active = content.document.activeElement;
+      if (!active || !FRAME_ELEMENTS.includes(active.localName)) return;
+      content.focus();
+      active.blur();
+    }
+
     // `can_scroll` and `scroll_box` of desertfox-tabs-scroll.js, without the cache that a held key uses: the box DesertFox's scroll keys move, which a mark keeps the offset of. test/browser_module/page_keys.test.ts checks the two copies agree.
     const can_scroll = (node, axis) => {
       if (!node) return false;
@@ -497,6 +507,7 @@
       else if (id === "scroll.align" && Object.hasOwn(SCROLL_BLOCK, args.position)) align(args.position);
       else if (id === "page.focus_input") focus_input();
       else if (id === "page.blur") blur();
+      else if (id === "frame.exit") exit_frame();
     }
 
     // A focus or selection change after a jump hands the align keys back to the focus.

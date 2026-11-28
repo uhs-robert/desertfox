@@ -5,7 +5,7 @@ import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import type { StoredTheme } from "../shared/theme/apply.ts";
 import { get_config } from "../background/config_main.ts";
 import { browser_module_call, browser_module_push, read_module_hello } from "../background/browser_module_call.ts";
-import { has_hello_feature, HELLO_FEATURES, module_toggles_rapid, PICKED_LINKS_SCOPE } from "../shared/browser_module_protocol.ts";
+import { has_hello_feature, HELLO_FEATURES, module_has_frame_hints, module_toggles_rapid, PICKED_LINKS_SCOPE } from "../shared/browser_module_protocol.ts";
 import { copy_page_links } from "./copy.ts";
 import { refused_as } from "../shared/swallow.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
@@ -32,7 +32,7 @@ export const chrome_hints = create_chrome_hints({
   new_session: () => 1 + Math.floor(Math.random() * 0x7ffffffe),
   page_action: async (keys) => {
     const hello = await read_module_hello();
-    const chosen = page_hint_action_of(await stored_keymap(browser.storage.local), keys, has_hello_feature(hello, HELLO_FEATURES.hint_links), has_hello_feature(hello, HELLO_FEATURES.hint_filters), has_hello_feature(hello, HELLO_FEATURES.hint_states), has_hello_feature(hello, HELLO_FEATURES.hint_texts));
+    const chosen = page_hint_action_of(await stored_keymap(browser.storage.local), keys, has_hello_feature(hello, HELLO_FEATURES.hint_links), has_hello_feature(hello, HELLO_FEATURES.hint_filters), has_hello_feature(hello, HELLO_FEATURES.hint_states), has_hello_feature(hello, HELLO_FEATURES.hint_texts), module_has_frame_hints(hello));
     return module_toggles_rapid(hello) ? { ...chosen, rapid_toggle: true } : chosen;
   },
   // The picks stay in the module until this read, and then the page's own copy path runs on them. The tab is the one the session started on, and the module hands the picks only to that tab.

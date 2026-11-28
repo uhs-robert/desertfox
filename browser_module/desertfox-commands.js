@@ -48,7 +48,7 @@
   var PANE_DIRECTIONS = ["left", "right"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
   var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"];
-  var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
+  var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
   var DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
@@ -93,6 +93,8 @@
     "scroll.align": { position: "align_position" },
     "page.focus_input": {},
     "page.blur": {},
+    // Returns the keys from a frame to the page: the module blurs the frame element that holds the focus. A module that does not say `hm` skips the leaf.
+    "frame.exit": {},
     // The marks and the jump list. The module reads the page's scroll offset and the extension's stores keep the marks and places (`page_position`), so they persist and are shared with every page DesertFox runs on. `mark.add` and `mark.jump` take the key typed after the prefix (see `CAPTURE_NATIVES`).
     "mark.add": { key: "mark_add_key" },
     "mark.jump": { key: "mark_jump_key" },
@@ -113,7 +115,7 @@
   var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
   var MAX_SEQUENCE_KEYS = 8;
   var MAX_TREE_BYTES = 32 * 1024;
-  var HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
+  var HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", hint_frames: "hm", rapid_toggle: "rt" };
   var KNOWN_FEATURES = Object.values(HELLO_FEATURES);
   var bad = (problem) => ({ ok: false, problem });
   var is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);

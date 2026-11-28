@@ -54,6 +54,10 @@ function frame_world(build: (page: Page) => void, { inner = 7, enabled = true } 
     getSelection: () => ({ focusNode: page.selection_node }),
     windowGlobalChild: { innerWindowId: inner },
     InputEvent: class {},
+    window_focuses: 0,
+    focus() {
+      this.window_focuses++;
+    },
   };
   page.view = content;
   const context = vm.createContext({
@@ -73,7 +77,7 @@ function frame_world(build: (page: Page) => void, { inner = 7, enabled = true } 
     deliver("page-ask", { name, req, inner: inner_id, ...fields });
     return sent.filter((message) => message.data["req"] === req).map((message) => message.data);
   };
-  return { page, key, fire, ask, deliver, sent, executed, document };
+  return { page, key, fire, ask, deliver, sent, executed, document, content };
 }
 
 const control = (local_name: string, top: number, attrs: Record<string, string> = {}, props: Partial<El> = {}) => element(local_name, top, attrs, "", props);
@@ -214,6 +218,24 @@ test("gi focuses the first visible text field, the one in view first, and ,b dro
   assert.equal(in_view.blurred, 1, "with nothing focused the key does nothing");
   world.key("page.focus_field", { direction: "prev", steps: 1 });
   assert.equal(world.page.active, above, "the walk goes on from the element the key dropped the focus from");
+});
+
+test("frame.exit blurs the frame element that holds the focus and focuses the window, and leaves a field of the page, or nothing, alone", () => {
+  for (const name of ["iframe", "frame", "browser"]) {
+    const frame = control(name, 10);
+    const world = frame_world((page) => page.add(frame));
+    world.page.active = frame;
+    world.key("frame.exit");
+    assert.deepEqual([frame.blurred, world.content.window_focuses], [1, 1], name);
+  }
+  const field = control("input", 10, { type: "text" });
+  const world = frame_world((page) => page.add(field));
+  world.page.active = field;
+  world.key("frame.exit");
+  assert.deepEqual([field.blurred, world.content.window_focuses], [0, 0], "a field the user focused in the page stays");
+  world.page.active = null;
+  world.key("frame.exit");
+  assert.equal(world.content.window_focuses, 0);
 });
 
 test("the frame script does nothing with the pref off, for another document, or for a message it does not own", () => {

@@ -88,6 +88,8 @@ test("the page keys run in the module's frame script, with the count in `steps` 
   for (const [key, position] of [["t", "top"], ["z", "center"], ["b", "bottom"]]) assert.deepEqual(node_at(DEFAULT_TREE, ["z", key!]), { native: "scroll.align", args: { position } }, `z${key}`);
   for (const keys of [["g", "i"], [";", "f", "e"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "page.focus_input", args: {} }, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, [",", "b"]), { native: "page.blur", args: {} });
+  // gF and ;fF hand the focus back from a frame, as the module's own command.
+  for (const keys of [["g", "F"], [";", "f", "F"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "frame.exit", args: {} }, keys.join(" "));
 });
 
 test("the marks and the jump list run in the module: a capture leaf takes the typed key, and the rest take a count in `steps`", () => {
@@ -212,8 +214,8 @@ test("a remapped key follows, and an unbound key leaves the tree", () => {
   const to_page = scope_tree_of(compiled({ normal: { u: { id: "hint.run" } } }), allowed, real_check);
   assert.equal(node_at(to_page, ["u"]), undefined);
   // The key test's remap case binds a key to this command to keep it out of the tree. It must compile into the normal keymap (a command of another mode is skipped with a warning) and stay out of the locked tree, so a later native port fails here first.
-  assert.equal(allowed.has("frame.exit"), false);
-  const to_frame_exit = compile_config({ config: { ...empty_config(), keymap: { normal: { xx: { id: "frame.exit" } } } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
+  assert.equal(allowed.has("tab.visual_enter"), false);
+  const to_frame_exit = compile_config({ config: { ...empty_config(), keymap: { normal: { xx: { id: "tab.visual_enter" } } } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
   assert.deepEqual(to_frame_exit.warnings, []);
   assert.equal(node_at(scope_tree_of(to_frame_exit.compiled, allowed, real_check), ["x", "x"]), undefined);
   const in_normal = to_frame_exit.compiled.modes.normal;
@@ -621,4 +623,22 @@ test("the run check follows the trees published to the module: eight mode-key ru
   assert.equal(address_entry_of(address_trees_of_keymap(keymap, allowed, real_check), "about:zz"), undefined, "an ungated list would cut about:zz at the cap");
   assert.ok(address_entry_of(published_gated, "about:zz"), "the module has a tree for about:zz");
   assert.equal(resolve_run(keymap_for_page(keymap, { url: "about:zz", incognito: false }, published_gated), "Q", 0, allowed).ok, true);
+});
+
+test("a module with the hm feature maps ;ff, ;hf and ;yf to the frames filter, and a module without it, an inspect, a delete or a click on frames is refused", () => {
+  const keymap = compiled({ normal: { gI: { id: "hint.run", args: { action: "here", filter: "frames" } }, gR: { id: "hint.run", args: { action: "copy", filter: "frames", rapid: true } } } });
+  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true, true);
+  assert.deepEqual(action("; f f"), { ok: true, action: "focus", filter: "frames" }, "the registry's default action for frames is a focus");
+  assert.deepEqual(action("; h f"), { ok: true, action: "hover", filter: "frames" });
+  assert.deepEqual(action("; y f"), { ok: true, action: "yank", filter: "frames" });
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  for (const keys of ["; o f", "; x f", "g I"]) assert.deepEqual(action(keys), refused, keys);
+  assert.equal(action("g R").ok, true, "a repeating copy is the older rapid rule's to refuse or take");
+  // An older module has no hm, whichever other features it has.
+  for (const keys of ["; f f", "; h f", "; y f"]) {
+    for (const [extended, filters, states, texts] of [[false, false, false, false], [true, false, false, false], [true, true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, texts, false), refused, `${keys} ${extended} ${filters}`);
+  }
+  // The keys of the other features keep their own mapping.
+  assert.deepEqual(action("; f s"), { ok: true, action: "focus", filter: "scrollable" });
+  assert.deepEqual(action("; y l"), { ok: true, action: "yank", filter: "links" });
 });

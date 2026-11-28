@@ -465,12 +465,15 @@
     // A picture copy takes any loaded image, one with no web address too, because it reads the pixels the page already holds.
     const image_loaded = (element) => element.localName === "img" && element.complete === true && element.naturalWidth > 0 && element.naturalHeight > 0;
 
+    // A frame's own web address, as the `src` it was told to load. The frame's document is never read, so a frame of another site gives up nothing else.
+    const frame_href = (element) => (["iframe", "frame"].includes(element.localName) && typeof element.src === "string" && /^https?:\/\/\S+$/i.test(element.src) ? element.src : undefined);
+
     // The filters of `hf` and what each goes with (the same lists as chrome hints, which holds the other copy of this table). The request names a filter only.
-    const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
+    const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"];
     const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
-    const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable"];
+    const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable", "frames"];
     // The actions of `hx`. A double click and a download wait for the user's Enter on every target, so `pick` forces the grant for them.
-    const HOVER_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
+    const HOVER_FILTERS = ["links", "buttons", "every", "prose", "inputs", "frames"];
     const DOUBLE_CLICK_FILTERS = ["buttons", "every", "prose", "inputs"];
     const DOWNLOAD_FILTERS = ["links", "images"];
     const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
@@ -490,6 +493,7 @@
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
       if (action === IMAGE_ACTION) return filter === "images";
+      if (filter === "frames") return action === "yank";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     const BUTTONS = "button, [role=button], input[type=button], input[type=submit], input[type=reset], input[type=image]";
@@ -507,7 +511,8 @@
     // A scroll-snap box. A carousel that moves by transform has no scroll for `j` and `k` to move, so it stays out.
     const swipe_box = (element) => element.ownerDocument.defaultView.getComputedStyle(element).scrollSnapType !== "none";
     // The candidates of a filter of `hf` and whether one counts. `every`, `prose`, `scrollable` and `swipeable` name boxes that are no control, so they take no `usable` test, only the visible one.
-    function filter_source(doc, filter) {
+    function filter_source(doc, filter, action) {
+      if (filter === "frames") return { selector: "iframe, frame", counts: (element) => element.checkVisibility() && (action !== "yank" || frame_href(element) !== undefined) };
       if (filter === "buttons") return { selector: BUTTONS, counts: usable };
       if (filter === "inputs") return { selector: "input, textarea, select, [contenteditable]", counts: usable };
       if (filter === "headings") return { selector: HEADINGS, counts: (element) => element.checkVisibility() && String(element.innerText ?? "").trim() !== "" };
@@ -516,13 +521,13 @@
       return { selector: "*", counts: (element) => element.checkVisibility() && (scroll_box(element) || (filter === "swipeable" && swipe_box(element))) };
     }
 
-    const needs_link = (action, filter, images) => images || LINK_ACTIONS.includes(action) || action === "download" || filter === "links";
+    const needs_link = (action, filter, images) => filter !== "frames" && (images || LINK_ACTIONS.includes(action) || action === "download" || filter === "links");
     // A download and a hover take any link with a web address: the plain link rule leaves out a link that downloads, which is the point of the first.
     const link_counts = (element, flags, action) => (action === "download" || action === "hover" ? web_href(element) !== undefined : (flags & LINK_BIT) !== 0);
 
     function collect_targets(win, doc, action, page, filter) {
       const images = filter === "images";
-      const source = filter !== undefined && filter !== "links" && !images ? filter_source(doc, filter) : undefined;
+      const source = filter !== undefined && filter !== "links" && !images ? filter_source(doc, filter, action) : undefined;
       const view_width = win.innerWidth;
       const view_height = win.innerHeight;
       const found = [];
@@ -543,7 +548,7 @@
         const shown = { left, top, width: Math.min(box.left + box.width, view_width) - left, height: Math.min(box.top + box.height, view_height) - top };
         if (shown.width < MIN_SIDE_PX || shown.height < MIN_SIDE_PX) continue;
         // A download keeps the address it labelled, because an image can swap its source for one of the same size and keep the same identity.
-        found.push({ element, box, shown, flags, identity: identity_of(element, page), ...(action === "download" && { address: images ? image_href(element) : web_href(element) }) });
+        found.push({ element, box, shown, flags, identity: identity_of(element, page), ...(action === "download" && { address: images ? image_href(element) : web_href(element) }), ...(action === "yank" && filter === "frames" && { address: frame_href(element) }) });
       }
       return found;
     }
@@ -737,7 +742,7 @@
         if (Math.abs(now.left - target.box.left) > MOVED_PX || Math.abs(now.top - target.box.top) > MOVED_PX) return reply({ ok: false, error: "moved" });
         if (identity_of(element, owner.page) !== target.identity) return reply({ ok: false, error: "changed" });
         if (owner.action === "focus") {
-          if (!element.hasAttribute("tabindex") && element.tabIndex < 0) {
+          if (owner.filter !== "frames" && !element.hasAttribute("tabindex") && element.tabIndex < 0) {
             element.setAttribute("tabindex", "-1");
             element.addEventListener("blur", () => element.removeAttribute("tabindex"), { once: true });
           }
@@ -754,6 +759,10 @@
           const href = owner.filter === "images" ? image_href(element) : web_href(element);
           if (href !== target.address) return reply({ ok: false, error: "changed" });
           return reply(href ? { ok: true, href } : { ok: false, error: "no_link" });
+        }
+        if (owner.action === "yank" && owner.filter === "frames") {
+          const href = frame_href(element);
+          return reply(href !== undefined && href === target.address ? { ok: true, href } : { ok: false, error: "changed" });
         }
         if (owner.action !== "follow") {
           const href = (target.flags & LINK_BIT) !== 0 ? (owner.filter === "images" ? image_href(element) : web_href(element)) : undefined;

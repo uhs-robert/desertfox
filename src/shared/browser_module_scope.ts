@@ -242,20 +242,20 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
 }
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.
-// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`. With `hx` (the `states` flag) it maps hover, double click and download, such as `;hb`, `;2b` and `;dl`. With `ht` (the `texts` flag) it maps the text copies `;yt`, `;yh` and `;yc` and the picture copy `;yi`.
+// With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`. With `hx` (the `states` flag) it maps hover, double click and download, such as `;hb`, `;2b` and `;dl`. With `ht` (the `texts` flag) it maps the text copies `;yt`, `;yh` and `;yc` and the picture copy `;yi`. With `hm` (the `frames` flag) it maps the frame keys `;ff`, `;hf` and `;yf`.
 // Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`extended`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
 export type PageHintChoice = { ok: true; action: PageHintAction; filter?: PageHintFilter; rapid?: true } | { ok: false; problem: string };
 const PAGE_HINT_REFUSAL = "This hint does not run on this page";
 const ANY_ELEMENT_FILTERS: readonly unknown[] = [undefined, "all", "clickable"];
 const LINK_FILTERS: readonly unknown[] = [...ANY_ELEMENT_FILTERS, "links"];
-// The registry fills every hint arg, so these are the values that change nothing on such a page. `frames` stays free: the page's own frames get no labels. `rapid` is read apart.
+// The registry fills every hint arg, so these are the values that change nothing on such a page. `frames` stays free: the page's own frames get no labels, and an `all_frames` set means nothing to a session of one document. `rapid` is read apart.
 const PLAIN_HINT_ARGS: Record<string, readonly unknown[]> = { text: [undefined, ""], register: [undefined, ""] };
 // What each action does with an image's address. `here` on images is the click of `;I`, which opens the image in a tab.
 const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", tab: "tab", background: "background", window: "window", copy: "yank" };
 // Only these actions repeat: each pick goes on with no page of its own to change.
 const RAPID_ACTIONS: readonly PageHintAction[] = ["tab", "background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false): PageHintChoice {
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false, frames = false): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -271,10 +271,11 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   }
   const step = leaf && !has_guard(leaf) && leaf.steps.length === 1 ? leaf.steps[0] : undefined;
   if (!step || step.invocation.id !== "hint.run" || step.capture !== undefined || step.invocation.prompt !== undefined) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const { action = "here", filter, frames: _frames, rapid, ...rest } = step.invocation.args ?? {};
+  const { action: given_action, filter, frames: _frames, rapid, ...rest } = step.invocation.args ?? {};
+  const action = given_action ?? "here";
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const choice = (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
+  const choice = (frames && frame_choice(given_action, filter)) || (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
   if (!choice || (rapid === true && !(extended && RAPID_ACTIONS.includes(choice.action)))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   return { ok: true, ...choice, ...(rapid === true && { rapid: true as const }) };
 }
@@ -307,6 +308,13 @@ const state_choice = (action: unknown, filter: unknown): Mapped | undefined =>
 export const TEXT_FILTERS: Readonly<Record<string, readonly unknown[]>> = { copy_text: ["all", "every"], copy_html: ["every"], copy_selector: ["every"], copy_image: ["images"] };
 const text_choice = (action: unknown, filter: unknown): Mapped | undefined =>
   typeof action === "string" && Object.hasOwn(TEXT_FILTERS, action) && TEXT_FILTERS[action]!.includes(filter) ? { action: action as PageHintAction, filter: action === "copy_image" ? "images" : "every" } : undefined;
+
+// What `;ff`, `;hf` and `;yf` run on a module with `hm`. The registry takes `focus` for the frames filter when no action is given, so an absent action is a focus. Any other action on frames (`;of` inspect, `;xf` delete, a click) stays refused. The copy is the frame's own address and never repeats.
+const FRAME_ACTIONS: Readonly<Record<string, PageHintAction>> = { focus: "focus", hover: "hover", copy: "yank" };
+const frame_choice = (given_action: unknown, filter: unknown): Mapped | undefined => {
+  const action = given_action ?? "focus";
+  return filter === "frames" && typeof action === "string" && Object.hasOwn(FRAME_ACTIONS, action) ? { action: FRAME_ACTIONS[action]!, filter: "frames" } : undefined;
+};
 
 const extended_choice = (action: unknown, filter: unknown): Mapped | undefined => {
   if (filter === "images") return typeof action === "string" && Object.hasOwn(IMAGE_ACTIONS, action) ? { action: IMAGE_ACTIONS[action]!, filter: "images" } : undefined;

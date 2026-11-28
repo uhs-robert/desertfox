@@ -66,8 +66,8 @@ export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
-// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`.
-export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"] as const;
+// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hm` and goes with `focus`, `hover` and `yank` only.
+export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"] as const;
 export type PageHintFilter = (typeof PAGE_HINT_FILTERS)[number];
 // `page_links.read` scope of the addresses a session of copy picks kept: this prefix and the session's number. The module hands them over once.
 export const PICKED_LINKS_SCOPE = "picked:";
@@ -182,6 +182,8 @@ export const MODULE_COMMAND_ARGS = {
   "scroll.align": { position: "align_position" },
   "page.focus_input": {},
   "page.blur": {},
+  // Returns the keys from a frame to the page: the module blurs the frame element that holds the focus. A module that does not say `hm` skips the leaf.
+  "frame.exit": {},
   // The marks and the jump list. The module reads the page's scroll offset and the extension's stores keep the marks and places (`page_position`), so they persist and are shared with every page DesertFox runs on. `mark.add` and `mark.jump` take the key typed after the prefix (see `CAPTURE_NATIVES`).
   "mark.add": { key: "mark_add_key" },
   "mark.jump": { key: "mark_jump_key" },
@@ -314,12 +316,13 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `hk`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
 // `hf`: a page session takes the `buttons`, `every`, `prose`, `inputs`, `scrollable`, `headings` and `swipeable` filters and the `focus` action.
 // `hx`: a page session takes the `hover`, `double_click` and `download` actions. The last two always wait for the user's Enter.
+// `hm`: a page session takes the `frames` filter (the page's `iframe` and `<browser>` elements) with `focus`, `hover` and `yank`, and the module runs `frame.exit`. A frame pick moves the focus into the frame, sends a pointer move to the frame element only, or copies the frame's web address.
 // `ht`: a page session takes the `copy_text`, `copy_html` and `copy_selector` actions, each with the `every` filter, and `copy_image` with the `images` filter. A pick copies at most 64 KB of UTF-8, or a picture of at most 8 MB as PNG, to the clipboard and tells the extension only whether it worked.
 // `v`: the module runs caret and visual mode on a parent-process about: page (`mode.caret`, `mode.visual`), so it may get the `mode.set` leaves for them and sends `visual.report`.
 // `hb`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
 // `rt`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
 // `c`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
-export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const;
+export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", hint_frames: "hm", rapid_toggle: "rt" } as const;
 export const MAX_HELLO_FEATURE_CHARS = 64;
 const KNOWN_FEATURES: readonly string[] = Object.values(HELLO_FEATURES);
 
@@ -327,6 +330,9 @@ const KNOWN_FEATURES: readonly string[] = Object.values(HELLO_FEATURES);
 export function has_hello_feature(hello: Pick<ModuleHello, "f"> | undefined, code: string): boolean {
   return typeof hello?.f === "string" && hello.f.split(" ").includes(code);
 }
+
+// Whether the module takes the frame hints (`hm`). The one reader, so a later move of the code to a bit changes this line only.
+export const module_has_frame_hints = (hello: Pick<ModuleHello, "f"> | undefined): boolean => has_hello_feature(hello, HELLO_FEATURES.hint_frames);
 
 // Whether the module follows the Space toggle of a page hint session: `rt` stands on `hb`, so a module with only one of them gets none.
 export const module_toggles_rapid = (hello: Pick<ModuleHello, "f"> | undefined): boolean => has_hello_feature(hello, HELLO_FEATURES.hint_links) && has_hello_feature(hello, HELLO_FEATURES.rapid_toggle);
