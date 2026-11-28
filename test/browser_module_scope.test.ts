@@ -211,6 +211,14 @@ test("a remapped key follows, and an unbound key leaves the tree", () => {
   // A key bound to a page command leaves too.
   const to_page = scope_tree_of(compiled({ normal: { u: { id: "hint.run" } } }), allowed, real_check);
   assert.equal(node_at(to_page, ["u"]), undefined);
+  // The key test's remap case binds a key to this command to keep it out of the tree. It must compile into the normal keymap (a command of another mode is skipped with a warning) and stay out of the locked tree, so a later native port fails here first.
+  assert.equal(allowed.has("frame.exit"), false);
+  const to_frame_exit = compile_config({ config: { ...empty_config(), keymap: { normal: { xx: { id: "frame.exit" } } } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
+  assert.deepEqual(to_frame_exit.warnings, []);
+  assert.equal(node_at(scope_tree_of(to_frame_exit.compiled, allowed, real_check), ["x", "x"]), undefined);
+  const in_normal = to_frame_exit.compiled.modes.normal;
+  const bound = in_normal?.kind === "branch" ? in_normal.children.x : undefined;
+  assert.equal(bound?.kind === "branch" && bound.children.x?.kind, "leaf");
   assert.deepEqual(scope_tree_of(undefined, allowed, real_check), { children: {}, register_keys: true });
   assert.deepEqual(scope_tree_of({ ...compiled(), format_version: 1 as never }, allowed, real_check), { children: {}, register_keys: true });
 });

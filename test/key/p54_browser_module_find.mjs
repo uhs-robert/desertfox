@@ -158,6 +158,8 @@ export async function run_cases(context) {
     expect((await selected()).toLowerCase() === word.toLowerCase(), `the Finder selected ${JSON.stringify(await selected())}`);
     // The Finder's match is the page's selection, so * reads it through the frame script and searches it.
     await clear_notices();
+    // The `/` toast still shows. Without this wait the count wait below passes on it and the `*` reply lands in the next case.
+    await poll_until("the bar message of the find to clear", async () => ((await bar_message()) ?? "") === "", { timeout_ms: 10000 });
     await focus_page();
     await press_keys("*");
     await message_matches(COUNT, "the match place for the word the Finder selected");
