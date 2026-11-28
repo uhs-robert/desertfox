@@ -294,7 +294,11 @@ export const MAX_ADDRESS_TREE_SITES = 32;
 export type WhichKeyTableRow = { keys: string; command: string; more?: true };
 export type WhichKeyTablePanel = { title: string[]; rows: WhichKeyTableRow[] };
 // `root` is the panel of the keys with nothing typed, which `help.whichkey` shows on a locked page. An older module ignores it.
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel };
+// `modes` holds a panel set per table the module matches outside the tree, keyed by path as `panels` is: `sidebar` for the sidebar table (its rows and the `hint.browser` bindings) and `range` for the strip's tab range. A feature names its set when it tells the core its half-typed keys (`set_pending_keys`). An older module ignores the field.
+export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range"] as const;
+export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
+export const MAX_WHICH_KEY_MODE_PANELS = 16;
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>> };
 // The default table is about 13 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 64;
@@ -596,7 +600,7 @@ function which_key_panel_of(value: unknown): WhichKeyTablePanel | undefined {
   return { title: [...(value.title as string[])], rows };
 }
 
-// The table, or undefined when any part is bad: the panel then stays away on locked pages, and the keys stay. A path is a key path with no capture key, which the module could never match. Unknown fields are dropped.
+// The table, or undefined when any part is bad: the panel then stays away on locked pages, and the keys stay. Unknown fields and panel sets are dropped.
 export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (!is_record(value) || !is_record(value.panels)) return undefined;
   if ((json_bytes(value) ?? Number.POSITIVE_INFINITY) > MAX_WHICH_KEY_BYTES) return undefined;
@@ -604,22 +608,41 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (typeof delay_ms !== "number" || !Number.isInteger(delay_ms) || delay_ms < 0 || delay_ms > MAX_WHICH_KEY_DELAY_MS) return undefined;
   if (!(WHICH_KEY_BORDERS as readonly unknown[]).includes(border)) return undefined;
   if (skip !== undefined && !(Array.isArray(skip) && skip.length <= MAX_WHICH_KEY_SKIP && skip.every((typed) => is_shown_text(typed, MAX_KEY_CHARS * MAX_SEQUENCE_KEYS)))) return undefined;
-  const paths = Object.keys(value.panels);
-  if (paths.length > MAX_WHICH_KEY_PANELS) return undefined;
-  const panels: Record<string, WhichKeyTablePanel> = {};
-  for (const path of paths) {
-    const tokens = path.split(" ");
-    if (tokens.length > MAX_SEQUENCE_KEYS || !tokens.every(is_key_token)) return undefined;
-    const panel = which_key_panel_of(value.panels[path]);
-    if (!panel) return undefined;
-    // Defined, not assigned, so a `__proto__` path stays a key and sets no prototype.
-    Object.defineProperty(panels, path, { value: panel, enumerable: true, writable: true, configurable: true });
+  const panels = which_key_panels_of(value.panels, MAX_WHICH_KEY_PANELS);
+  if (!panels) return undefined;
+  let modes: WhichKeyTable["modes"];
+  if (value.modes !== undefined) {
+    if (!is_record(value.modes)) return undefined;
+    modes = {};
+    for (const source of WHICH_KEY_MODE_SOURCES) {
+      if (value.modes[source] === undefined) continue;
+      const set = which_key_panels_of(value.modes[source], MAX_WHICH_KEY_MODE_PANELS);
+      if (!set) return undefined;
+      modes[source] = set;
+    }
   }
   const root = value.root === undefined ? undefined : which_key_panel_of(value.root);
   if (value.root !== undefined && !root) return undefined;
   const hint = value.hint === undefined ? undefined : which_key_panel_of(value.hint);
   if (value.hint !== undefined && !hint) return undefined;
-  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }) };
+  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }), ...(modes && Object.keys(modes).length > 0 && { modes }) };
+}
+
+// Panels keyed by path, or undefined when any is bad. A path is a key path with no capture key, which the module could never match.
+function which_key_panels_of(value: unknown, max_panels: number): Record<string, WhichKeyTablePanel> | undefined {
+  if (!is_record(value)) return undefined;
+  const paths = Object.keys(value);
+  if (paths.length > max_panels) return undefined;
+  const panels: Record<string, WhichKeyTablePanel> = {};
+  for (const path of paths) {
+    const tokens = path.split(" ");
+    if (tokens.length > MAX_SEQUENCE_KEYS || !tokens.every(is_key_token)) return undefined;
+    const panel = which_key_panel_of(value[path]);
+    if (!panel) return undefined;
+    // Defined, not assigned, so a `__proto__` path stays a key and sets no prototype.
+    Object.defineProperty(panels, path, { value: panel, enumerable: true, writable: true, configurable: true });
+  }
+  return panels;
 }
 
 // Each entry that fails is left out and its pages keep the global tree, the keys the module took before site rules reached about: pages. Entries past the cap are left out too.
