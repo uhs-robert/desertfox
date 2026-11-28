@@ -24,7 +24,7 @@
 //   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a flag), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
 //   log_once(text)             One line in the browser console per distinct text.
-//   set_hello_flag(name, on)   In the sandbox: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURES below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
+//   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURES below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
 //   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, walk(context, options)? }. walk backs key_walk below. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
@@ -55,7 +55,7 @@
 //   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
 //   scope_tree(win)            In the sandbox: the state's raw tree of the keys a locked page runs, or undefined, and undefined whenever may_act(win) is false. A feature reads it as data, never trusting its shape.
 //   normal_once_keys(win)      In the sandbox: the chords bound to the one-shot normal prefix, or [] whenever may_act(win) is false.
-//   pane_groups(win)           In the sandbox: the one-key prefixes that open the pane group, from the state, or ["E"] when it names none.
+//   pane_groups(win)           In the sandbox: the one-key prefixes that open the pane group, from the state, or ["e"] when it names none.
 //   sidebar_groups(win)        In the sandbox: the one-key prefixes of container keys the vertical tab strip walks on the focused tab, from the state, or [] when it names none.
 //   focus_keys(win)            In the sandbox: the tree's key paths whose command moves the focus on purpose, or [] whenever may_act(win) is false.
 //   chrome_hint_keys(win)      In the sandbox: the key token lists of the `hint.browser` bindings, or [] whenever may_act(win) is false.
@@ -147,7 +147,7 @@
     const MAX_SIDEBAR_KEY_TOKENS = 2;
     const MAX_NORMAL_ONCE_KEYS = 4;
     const MAX_FOCUS_KEYS = 64;
-    const DEFAULT_PANE_GROUPS = ["E"];
+    const DEFAULT_PANE_GROUPS = ["e"];
     const MAX_PANE_GROUPS = 4;
     const MAX_SIDEBAR_GROUPS = 4;
     const MAX_SEQUENCE_KEYS = 8;
@@ -172,7 +172,7 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"];
     const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
@@ -426,7 +426,7 @@
     const write_session = (extension, key, value) => extensionStorageSession.set(extension, { [key]: ExtensionStorage.serialize(key, key, value) });
 
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
-    const HELLO_FLAGS = ["bar", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
+    const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its short code in the hello's `f`, the codes joined by one space (HELLO_FEATURES in the protocol), so the hello stays small.
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();

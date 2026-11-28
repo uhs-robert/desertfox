@@ -235,7 +235,7 @@ export function focus_keys_of_keymap(keymap: CompiledKeymap | undefined, tree: S
 // Modifier chords such as `<C-e>` or `<A-x>`: DevTools and the sidebar pass those on, so they never open the group.
 const is_modifier_chord = (token: string): boolean => /^<[ACMDS]*[ACMD][ACMDS]*-/.test(token);
 
-// The one-key prefixes of the compiled normal tree that are pane groups, in tree order and capped. A prefix is one when `pane.*` leaves are more than half of its children, so the default `E` counts (it also holds `Ep` and `Es`), a mixed prefix such as `g` or `,` with a stray pane leaf does not, and a partial move leaves both the old and the new key in the list. The module falls back to `E` when the list is empty.
+// The one-key prefixes of the compiled normal tree that are pane groups, in tree order and capped. A prefix is one when `pane.*` leaves are more than half of its children, so the default `e` counts (it also holds `ep` and `es`), a mixed prefix such as `g` or `,` with a stray pane leaf does not, and a partial move leaves both the old and the new key in the list. The module falls back to `e` when the list is empty.
 export function pane_groups_of_keymap(keymap: CompiledKeymap | undefined): string[] {
   const normal = current_keymap(keymap)?.modes.normal;
   if (normal?.kind !== "branch") return [];

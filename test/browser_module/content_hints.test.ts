@@ -113,6 +113,7 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
     TextDecoder,
     content: chrome.content,
     Services: { prefs: firefox.Services.prefs, appinfo: { remoteType: remote_type } },
+    Components: { interfaces: { nsIImageLoadingContent: { CURRENT_REQUEST: 0 } } },
     ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.set(next_timer, run), next_timer++), clearTimeout: (id: number) => void timers.delete(id) }) },
     addMessageListener: (name: string, listener: (message: { data: unknown }) => void) => message_listeners.set(name, [...(message_listeners.get(name) ?? []), listener]),
     addEventListener: (type: string, listener: (event: unknown) => void) => events.set(type, (events.get(type) ?? new Set()).add(listener)),
@@ -1569,4 +1570,128 @@ test("on a restricted host a copy of a box with a password field in a template i
   const { pick } = await labelled(run, 6, "copy_text", { filter: "every" });
   assert.equal((await pick(padded))?.ok, true);
   assert.deepEqual(run.copied, ["a padded box"]);
+});
+
+// The picture copy of `ht` on a restricted host: the frame script draws a loaded image of the page's own origin and sends the PNG to chrome, which puts it on the clipboard. Nothing of it goes to the extension.
+
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5]);
+const OWN_ORIGIN = "https://addons.mozilla.org/";
+
+// An image with the request the frame script reads its origin from. `origin` is where the pixels came from, `cors` is the CORS mode of the request (0 none, 1 anonymous, 2 with credentials).
+const picture = (left: number, top: number, { origin = OWN_ORIGIN, cors = 0, redirected = false, ...props }: { origin?: string; cors?: number; redirected?: boolean } & Record<string, unknown> = {}) =>
+  el("img", left, top, { currentSrc: `${origin}p.png`, complete: true, naturalWidth: 40, naturalHeight: 30, getRequest: () => ({ CORSMode: cors, hadCrossOriginRedirects: redirected, imagePrincipal: { spec: origin } }), ...props });
+
+// A page document that makes canvases, and a parent that writes images. `drawn` lists the canvases and `written` what reached the clipboard.
+function picture_run(build: (root: Node) => void, png: () => Buffer = () => PNG_BYTES) {
+  const run = start_on({}, build);
+  const drawn: { width: number; height: number; from: unknown }[] = [];
+  const written: unknown[] = [];
+  const decoded: ArrayBuffer[] = [];
+  const principal = (run.chrome.page as unknown as { nodePrincipal: Record<string, unknown> }).nodePrincipal;
+  principal.subsumes = (other: { spec: string }) => other.spec === principal.spec;
+  Object.assign(run.chrome.page, {
+    createElement: () => {
+      const entry = { width: 0, height: 0, from: undefined as unknown };
+      drawn.push(entry);
+      return Object.assign(entry, { getContext: () => ({ drawImage: (from: unknown) => void (entry.from = from) }), toDataURL: () => `data:image/png;base64,${png().toString("base64")}` });
+    },
+  });
+  const { classes, interfaces } = run.firefox.Components;
+  classes["@mozilla.org/image/tools;1"] = { getService: () => ({ decodeImageFromArrayBuffer: (buffer: ArrayBuffer) => (decoded.push(buffer), { decoded: true, width: 40, height: 30 }) }) };
+  classes["@mozilla.org/widget/transferable;1"] = {
+    createInstance: () => {
+      const transferable = { init: () => undefined, addDataFlavor: () => undefined, set: undefined as unknown, setTransferData: (flavor: string, image: unknown) => void (transferable.set = { flavor, image }) };
+      return transferable;
+    },
+  };
+  Object.assign(interfaces, { nsITransferable: {}, nsIClipboard: { kGlobalClipboard: 0 }, imgITools: {} });
+  Object.assign(run.firefox.Services, { clipboard: { setData: (transferable: { set: unknown }) => void written.push(transferable.set) } });
+  return { run, drawn, written, decoded };
+}
+
+test("a picture copy on a restricted host draws the page's own image in the frame script, writes the PNG to the clipboard in chrome, and sends nothing of it to the extension", async () => {
+  const own = picture(20, 20);
+  const data = picture(200, 20, { currentSrc: "data:image/png;base64,AAAA" });
+  const loading = picture(20, 80, { complete: false });
+  const { run, drawn, written, decoded } = picture_run((root) => root.append(own, data, loading, el("p", 200, 80, { text: "text" })));
+  const { pick } = await labelled(run, 5, "copy_image", { filter: "images" });
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, own)!, run.id_of(5, data)!].sort(), "an unloaded image or a text box was labelled");
+  assert.equal((await pick(own))?.ok, true);
+  assert.deepEqual(drawn.map(({ width, height, from }) => [width, height, from === own]), [[40, 30, true]]);
+  assert.deepEqual(written, [{ flavor: "image/png", image: { decoded: true, width: 40, height: 30 } }]);
+  assert.deepEqual([...Buffer.from(decoded[0]!)], [...PNG_BYTES]);
+  assert.deepEqual(run.copied, []);
+  assert.equal(run.marked(), false, "a picture copy waited for Enter");
+  assert.equal(run.chrome.opened.length, 0);
+  assert.equal(JSON.stringify(run.from_module()).includes(PNG_BYTES.toString("base64")), false, "the pixels went to the extension");
+  assert.equal(run.held(), undefined);
+});
+
+test("a picture copy on a restricted host refuses an image of another site, lets one in that a CORS request let in, and never draws the refused one", async () => {
+  for (const [name, props, ok] of [["another site", { origin: "https://cdn.example.test/" }, false], ["CORS anonymous", { origin: "https://cdn.example.test/", cors: 1 }, true], ["CORS with credentials", { origin: "https://cdn.example.test/", cors: 2 }, true], ["a CORS mode this code does not know", { origin: "https://cdn.example.test/", cors: 3 }, false], ["the same site", {}, true], ["the same site after a cross-origin redirect", { redirected: true }, false], ["CORS after a cross-origin redirect", { cors: 1, redirected: true }, true]] as const) {
+    const pic = picture(20, 20, props);
+    const { run, drawn, written } = picture_run((root) => root.append(pic));
+    const { pick } = await labelled(run, 5, "copy_image", { filter: "images" });
+    const picked = await pick(pic);
+    assert.equal(picked?.ok, ok, name);
+    assert.equal(written.length, ok ? 1 : 0, name);
+    assert.equal(drawn.length, ok ? 1 : 0, `${name}: the refused image was drawn`);
+    if (!ok) assert.equal(picked?.error, "The image is from another site, so it cannot be copied");
+  }
+  const failing = picture(20, 20, { getRequest: () => null });
+  const { run, written } = picture_run((root) => root.append(failing));
+  const { pick } = await labelled(run, 6, "copy_image", { filter: "images" });
+  assert.equal((await pick(failing))?.ok, false, "an image with no request was drawn");
+  assert.deepEqual(written, []);
+});
+
+test("a picture copy on a restricted host is refused in chrome without the typed label, goes only with the images filter and never repeats", async () => {
+  const pic = picture(20, 20);
+  const { run, written } = picture_run((root) => root.append(pic, picture(200, 20)));
+  const { pick } = await labelled(run, 5, "copy_image", { filter: "images", rapid: 1 });
+  const refused = await pick(pic, false);
+  assert.equal(refused?.error, "The keys typed do not name this hint");
+  assert.equal(run.child_picks().length, 0, "chrome asked the frame script for a pick nobody typed");
+  assert.deepEqual(written, []);
+
+  for (const filter of [undefined, "links", "every", "buttons", "prose"]) {
+    const other = picture_run((root) => root.append(picture(20, 20), el("button", 200, 20)));
+    assert.equal(other.run.hint_key(), true);
+    assert.equal((await other.run.collect(6, "copy_image", undefined, filter === undefined ? {} : { filter }))?.ok, false, `copy_image ${filter}`);
+  }
+  const single = picture(20, 20);
+  const once = picture_run((root) => root.append(single, picture(200, 20)));
+  const rapid = await labelled(once.run, 7, "copy_image", { filter: "images", rapid: 1 });
+  assert.equal((await rapid.pick(single))?.ok, true);
+  assert.equal(once.run.held(), undefined, "a picture copy stayed open as a rapid session");
+});
+
+test("the frame script refuses a picture over 16 million pixels or a PNG over 8 MB, and chrome refuses a reply a compromised content process makes too big or not base64", async () => {
+  const big = picture(20, 20, { naturalWidth: 5000, naturalHeight: 5000 });
+  const huge = picture_run((root) => root.append(big));
+  const first = await labelled(huge.run, 5, "copy_image", { filter: "images" });
+  assert.equal((await first.pick(big))?.error, "The image is too large to copy");
+  assert.deepEqual(huge.drawn, [], "a picture over the pixel cap was drawn");
+
+  const heavy = picture(20, 20);
+  const over = picture_run((root) => root.append(heavy), () => Buffer.alloc(8 * 1024 * 1024 + 1, 7));
+  const second = await labelled(over.run, 6, "copy_image", { filter: "images" });
+  assert.equal((await second.pick(heavy))?.error, "The image is too large to copy");
+  assert.deepEqual(over.written, []);
+
+  const exact = picture(20, 20);
+  const at_cap = picture_run((root) => root.append(exact), () => Buffer.alloc(8 * 1024 * 1024, 7));
+  const third = await labelled(at_cap.run, 7, "copy_image", { filter: "images" });
+  assert.equal((await third.pick(exact))?.ok, true, "a PNG of exactly 8 MB was refused");
+  assert.equal(at_cap.written.length, 1);
+
+  for (const png of ["x".repeat(11_184_813), "not base64!", "", 7, { x: 1 }]) {
+    const pic = picture(20, 20);
+    const forged = picture_run((root) => root.append(pic));
+    forged.run.child.tamper.with = (message) => (message.name === `${PREFIX}picked` && message.data.ok === true ? { name: message.name, data: { ...message.data, png } } : message);
+    const { pick } = await labelled(forged.run, 8, "copy_image", { filter: "images" });
+    const picked = await pick(pic);
+    assert.equal(picked?.ok, false, JSON.stringify(png).slice(0, 20));
+    assert.deepEqual(forged.written, []);
+  }
 });

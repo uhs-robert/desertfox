@@ -139,8 +139,8 @@ test("nothing is taken with the toolbar switch off, another protocol version, no
   }
 });
 
-test("pane_groups(win) gives the state's one-key list and falls back to E for none or a bad one", () => {
-  const cases: [unknown, string[]][] = [[["H", "Q"], ["H", "Q"]], [undefined, ["E"]], [[], ["E"]], ["H", ["E"]], [["two words"], ["E"]], [[7], ["E"]], [["a", "b", "c", "d", "e"], ["E"]]];
+test("pane_groups(win) gives the state's one-key list and falls back to e for none or a bad one", () => {
+  const cases: [unknown, string[]][] = [[["H", "Q"], ["H", "Q"]], [undefined, ["e"]], [[], ["e"]], ["H", ["e"]], [["two words"], ["e"]], [[7], ["e"]], [["a", "b", "c", "d", "e"], ["e"]]];
   for (const [pane_groups, expected] of cases) {
     const { firefox, window } = started({ written: state({ pane_groups }) });
     const core = firefox.Services.desertfox_browser_module as { pane_groups(win: unknown): string[] };

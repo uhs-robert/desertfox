@@ -1,6 +1,6 @@
 // The browser module's DevTools tree keys: j, k, h and l in the Inspector markup, the Debugger sources, Storage and Network, docked, in a DevTools window and in a toolbox tab.
 // Also what it leaves to DevTools: every other key, Escape (the split console), the console input, and every key with the setting browser_module off.
-// And the one-shot <A-o> and the pane group E on the shared key walk in docked DevTools: the root list and the E panel show, keys run from the page's tree, a field types nothing.
+// And the one-shot <A-o> and the pane group e on the shared key walk in docked DevTools: the root list and the e panel show, keys run from the page's tree, a field types nothing.
 // And hints in DevTools: f or ; labels the tool tabs and the markup lines, a label picks, Escape ends them, docked and in a DevTools window, with a module that does not say devtools_hints and with a lost ask.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -162,7 +162,7 @@ export async function run_cases(context) {
     await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
   });
 
-  await run_case("E then H, L and J dock the toolbox left, right and at the bottom, and E then another key or a typed E in the console input change nothing", async () => {
+  await run_case("e then H, L and J dock the toolbox left, right and at the bottom, and e then another key or a typed e in the console input change nothing", async () => {
     await home("bm_dt_pane_moves");
     await open_tab(TREE_PAGE);
     await show_tool("inspector");
@@ -173,46 +173,46 @@ export async function run_cases(context) {
       await press_keys(...keys);
       await poll_until(`${keys.join("")} to dock DevTools ${want}`, async () => (await host()) === want, { timeout_ms: 5000 }).catch(async (error) => {
         const sent = ((await session_value("desertfox_browser_module_from_module")) ?? []).slice(-4).map(({ kind, args, ok, error: reason }) => ({ kind, args, ok, reason }));
-        const tree_keys = Object.keys((await session_value(STATE_KEY))?.tree?.children?.E?.children ?? {});
+        const tree_keys = Object.keys((await session_value(STATE_KEY))?.tree?.children?.e?.children ?? {});
         const where = await chrome(`(async () => { const w = ${W}; const core = Services.desertfox_browser_module; const el = core.focused_element(w); return { el: el ? el.localName + "#" + el.id + " " + el.ownerDocument.documentURI : null, place: core.toolbox_place(w, el) ?? null, held: core.keys_held_by(w) ?? null }; })()`);
-        throw new Error(`${error.message} where ${JSON.stringify(where)} (module said ${JSON.stringify(sent)}, E group ${tree_keys.join("")}, host ${await host()})`);
+        throw new Error(`${error.message} where ${JSON.stringify(where)} (module said ${JSON.stringify(sent)}, e group ${tree_keys.join("")}, host ${await host()})`);
       });
       await sleep(500);
     };
     expect((await host()) === "bottom", `the toolbox starts at ${await host()}`);
-    await dock(["E", "H"], "left");
-    await dock(["E", "L"], "right");
-    await dock(["E", "J"], "bottom");
-    // E then a key that is no pane key ends the hold and moves nothing, and the j after it is the tree's again.
+    await dock(["e", "H"], "left");
+    await dock(["e", "L"], "right");
+    await dock(["e", "J"], "bottom");
+    // e then a key that is no pane key ends the hold and moves nothing, and the j after it is the tree's again.
     await markup_on_section();
     await focus_in_devtools();
-    // The walk sends E x to the extension, which says why it does not run, so its notice goes before the next key.
+    // The walk sends e x to the extension, which says why it does not run, so its notice goes before the next key.
     await clear_notices();
     on_teardown(clear_notices);
-    await press_keys("E");
+    await press_keys("e");
     await press_keys("x");
     await sleep(NO_EFFECT_MS);
-    expect((await host()) === "bottom", "E then x moved the toolbox");
+    expect((await host()) === "bottom", "e then x moved the toolbox");
     await clear_notices();
     await focus_in_devtools();
     const before = JSON.stringify(await markup_state());
     await press_keys("j");
     await poll_until("j to move the tree after the ended hold", async () => JSON.stringify(await markup_state()) !== before, { timeout_ms: 3000 });
-    // In the console input E is text.
+    // In the console input e is text.
     await chrome(`(async () => { ${TOOLBOX} await tb.openSplitConsole(); })()`);
     await poll_until("the split console", () => chrome(`(async () => { ${TOOLBOX} return tb.splitConsole === true && !!tb.getPanel("webconsole")?.hud; })()`), { timeout_ms: 5000 });
     const console_text = () => chrome(`(async () => { ${TOOLBOX} return tb.getPanel("webconsole").hud.ui.outputNode.ownerDocument.querySelector(".jsterm-input-container")?.textContent ?? null; })()`);
     await chrome(`(async () => { ${TOOLBOX} const hud = tb.getPanel("webconsole").hud; hud.ui.outputNode.ownerDocument.defaultView.focus(); hud.ui.jsterm.focus(); })()`);
-    await press_keys("E", "H");
-    await poll_until("EH to type into the console input", async () => (await console_text())?.includes("EH"), { timeout_ms: 3000 });
-    expect((await host()) === "bottom", "EH in the console input moved the toolbox");
+    await press_keys("e", "H");
+    await poll_until("eH to type into the console input", async () => (await console_text())?.includes("eH"), { timeout_ms: 3000 });
+    expect((await host()) === "bottom", "eH in the console input moved the toolbox");
     await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
   });
 
-  await run_case("with the pane group moved from E to Q, Q then H, L and J dock the toolbox and E then H no longer does", async () => {
+  await run_case("with the pane group moved from e to Q, Q then H, L and J dock the toolbox and e then H no longer does", async () => {
     await home("bm_dt_pane_remap");
     const dir = config_copy();
-    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"En" = ""\n"EN" = ""\n"Eu" = ""\n"Ex" = ""\n"E<" = ""\n"E>" = ""\n"E=" = ""\n"Eh" = ""\n"El" = ""\n"Ek" = ""\n"ES" = ""\n"ED" = ""\n"EH" = ""\n"EL" = ""\n"EJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\nQJ = "pane.move down"\n');
+    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"en" = ""\n"eN" = ""\n"eu" = ""\n"ex" = ""\n"e<" = ""\n"e>" = ""\n"e=" = ""\n"eh" = ""\n"el" = ""\n"ek" = ""\n"ee" = ""\n"eD" = ""\n"eH" = ""\n"eL" = ""\n"eJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\nQJ = "pane.move down"\n');
     await load_config_dir(dir);
     try {
       await poll_until("the state to name Q as the pane group", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["Q"]) && (await session_value(STATE_KEY))?.tree?.children?.Q !== undefined);
@@ -233,9 +233,9 @@ export async function run_cases(context) {
       await dock(["Q", "H"], "left");
       await markup_on_section();
       await focus_in_devtools();
-      await press_keys("E", "L");
+      await press_keys("e", "L");
       await sleep(NO_EFFECT_MS);
-      expect((await host()) === "left", "E then L moved the toolbox after E was unbound");
+      expect((await host()) === "left", "e then L moved the toolbox after e was unbound");
       await dock(["Q", "J"], "bottom");
 
     } finally {
@@ -243,7 +243,7 @@ export async function run_cases(context) {
       await chrome(`(async () => { ${TOOLBOX} await tb?.destroy(); })()`);
       await home("bm_dt_pane_remap_end");
       await load_config_dir(config_dir);
-      await poll_until("the state to name E as the pane group again", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["E"]));
+      await poll_until("the state to name e as the pane group again", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["e"]));
     }
   });
 
@@ -731,7 +731,7 @@ export async function run_cases(context) {
     await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
   });
 
-  await run_case("docked Inspector: E shows the E panel and waits past the old 1 s hold, so E, a pause, then H docks the toolbox left", async () => {
+  await run_case("docked Inspector: e shows the e panel and waits past the old 1 s hold, so e, a pause, then H docks the toolbox left", async () => {
     await home("bm_dt_once_e");
     await open_tab(TREE_PAGE);
     await show_tool("inspector");
@@ -739,23 +739,40 @@ export async function run_cases(context) {
     await markup_on_section();
     await focus_in_devtools();
     expect((await host()) === "bottom", `the toolbox starts at ${await host()}`);
-    await press_keys("E");
-    await poll_until("the E panel after E", async () => (await chrome(WHICHKEY_NOW))?.rows > 0, { timeout_ms: 3000 });
+    await press_keys("e");
+    await poll_until("the e panel after e", async () => (await chrome(WHICHKEY_NOW))?.rows > 0, { timeout_ms: 3000 });
     await sleep(1500);
     await press_keys("H");
-    await poll_until("E, a pause, H to dock DevTools left", async () => (await host()) === "left", { timeout_ms: 5000 });
+    await poll_until("e, a pause, H to dock DevTools left", async () => (await host()) === "left", { timeout_ms: 5000 });
     await chrome(`(async () => { ${TOOLBOX} await tb.switchHost("bottom"); })()`);
     await poll_until("the toolbox back at the bottom", async () => (await host()) === "bottom", { timeout_ms: 5000 });
   });
 
-  await run_case("E then J in a DevTools window docks the toolbox at the bottom of the browser window, and the browser works after the DevTools window is gone", async () => {
+  // The e hold opens (its panel shows) and Escape ends it with nothing changed in the markup tree or the toolbox.
+  await run_case("docked Inspector: e opens the hold and Escape ends it, leaving the markup view and the toolbox as they were", async () => {
+    await home("bm_dt_lone_e");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    const host = () => chrome(`(async () => { ${TOOLBOX} return tb.hostType; })()`);
+    await markup_on_section();
+    await focus_in_devtools();
+    const before = JSON.stringify(await markup_state());
+    await press_keys("e");
+    await poll_until("the e panel after e", async () => (await chrome(WHICHKEY_NOW))?.rows > 0, { timeout_ms: 3000 });
+    await press_keys("-k", "Escape");
+    await sleep(NO_EFFECT_MS);
+    expect(JSON.stringify(await markup_state()) === before, "a lone e changed the markup view");
+    expect((await host()) === "bottom", "a lone e moved the toolbox");
+  });
+
+  await run_case("e then J in a DevTools window docks the toolbox at the bottom of the browser window, and the browser works after the DevTools window is gone", async () => {
     await home("bm_dt_pane_moves_window");
     await open_tab(TREE_PAGE);
     await show_tool("inspector");
     const host = () => chrome(`(async () => { ${TOOLBOX} return tb?.hostType ?? null; })()`);
     await in_devtools_window(async () => {
-      await press_keys("E", "J");
-      await poll_until("EJ to dock the DevTools window at the bottom", async () => (await host()) === "bottom", { timeout_ms: 5000 });
+      await press_keys("e", "J");
+      await poll_until("eJ to dock the DevTools window at the bottom", async () => (await host()) === "bottom", { timeout_ms: 5000 });
     });
     await chrome(`(async () => { ${TOOLBOX} await tb.destroy(); })()`);
     await open_tab(TREE_PAGE);

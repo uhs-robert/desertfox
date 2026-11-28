@@ -343,10 +343,10 @@ test("the mode keys of the keymap become the module's own commands: v and gV car
   assert.deepEqual(node_at(DEFAULT_TREE, ["V"]), { native: "mode.visual", args: { line: 0 } });
   assert.equal(node_at(DEFAULT_TREE, ["I"]), undefined, "I is item mode");
   assert.equal(node_at(DEFAULT_TREE, ["g", "v"]), undefined, "gv belongs to the tab range mode");
-  const line = compiled({ normal: { W: { id: "mode.set", args: { mode: "visual_line" } }, E: { id: "mode.set", args: { mode: "item" } }, Q: { id: "mode.set", args: { mode: "insert" } } } } as KeymapConfig);
+  const line = compiled({ normal: { W: { id: "mode.set", args: { mode: "visual_line" } }, X: { id: "mode.set", args: { mode: "item" } }, Q: { id: "mode.set", args: { mode: "insert" } } } } as KeymapConfig);
   const tree = scope_tree_of(line, allowed, real_check);
   assert.deepEqual(node_at(tree, ["W"]), { native: "mode.visual", args: { line: 1 } });
-  assert.equal(node_at(tree, ["E"]), undefined);
+  assert.equal(node_at(tree, ["X"]), undefined);
   assert.deepEqual(node_at(tree, ["Q"]), { native: "mode.set", args: { mode: "insert" } }, "insert mode is the module's older leaf");
   assert.equal(validate_scope_tree(DEFAULT_TREE).ok, true);
 });
@@ -420,17 +420,18 @@ test("a module with the hx feature also maps hover, double click and download, a
   }
 });
 
-test("a module with the ht feature maps the three text copies to the every filter, and a module without it, a rapid copy or another filter is refused", () => {
-  const keymap = compiled({ normal: { gT: { id: "hint.run", args: { action: "copy_text", filter: "all", rapid: true } }, gB: { id: "hint.run", args: { action: "copy_html", filter: "links" } }, gX: { id: "hint.run", args: { action: "copy_image", filter: "images" } } } });
+test("a module with the ht feature maps the three text copies to the every filter and the picture copy to the images filter, and a module without it, a rapid copy or another filter is refused", () => {
+  const keymap = compiled({ normal: { gT: { id: "hint.run", args: { action: "copy_text", filter: "all", rapid: true } }, gB: { id: "hint.run", args: { action: "copy_html", filter: "links" } }, gX: { id: "hint.run", args: { action: "copy_image", filter: "links" } }, gR: { id: "hint.run", args: { action: "copy_image", filter: "images", rapid: true } } } });
   const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true);
   assert.deepEqual(action("; y t"), { ok: true, action: "copy_text", filter: "every" }, "the web's all filter maps to every");
   assert.deepEqual(action("; y h"), { ok: true, action: "copy_html", filter: "every" });
   assert.deepEqual(action("; y c"), { ok: true, action: "copy_selector", filter: "every" });
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  // Repeat and another filter refuse, and the picture copy waits for its own change.
-  for (const keys of ["g T", "g B", "g X", "; y i"]) assert.deepEqual(action(keys), refused, keys);
+  assert.deepEqual(action("; y i"), { ok: true, action: "copy_image", filter: "images" });
+  // Repeat and another filter refuse.
+  for (const keys of ["g T", "g B", "g X", "g R"]) assert.deepEqual(action(keys), refused, keys);
   // An older module has no ht, whichever other features it has.
-  for (const keys of ["; y t", "; y h", "; y c"]) {
+  for (const keys of ["; y t", "; y h", "; y c", "; y i"]) {
     for (const [extended, filters, states] of [[false, false, false], [true, false, false], [true, true, false], [true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, false), refused, `${keys} ${extended} ${filters} ${states}`);
   }
   // The link copies and the hx keys keep their own mapping.
@@ -456,10 +457,10 @@ test("an about: rule gives its pages a tree: a bind, a freed key and the other l
 });
 
 test("a bind with a focus or element guard is dropped, and a site mode and another keymap mode do not reach the tree", () => {
-  const entry = tree_of_site([{ site: "about:config", bind: { Q: [{ run: "page.reload", when_present: "#a" }], R: { id: "page.reload" } }, keymap: { visual: { c: { id: "tab.next" } } }, modes: { m: { label: "M", bind: { e: { id: "tab.next" } } } } }], "about:config")!;
+  const entry = tree_of_site([{ site: "about:config", bind: { Q: [{ run: "page.reload", when_present: "#a" }], R: { id: "page.reload" } }, keymap: { visual: { c: { id: "tab.next" } } }, modes: { m: { label: "M", bind: { X: { id: "tab.next" } } } } }], "about:config")!;
   assert.equal(node_at(entry.tree, ["Q"]), undefined);
   assert.equal(node_at(entry.tree, ["R"]), "forward");
-  assert.equal(node_at(entry.tree, ["e"]), undefined);
+  assert.equal(node_at(entry.tree, ["X"]), undefined);
   assert.equal(node_at(entry.tree, ["c"]), undefined);
 });
 
@@ -614,7 +615,7 @@ test("a mode key leaf reaches an about: page's tree only where the hello allows 
 
 test("the run check follows the trees published to the module: eight mode-key rules and a ninth that binds Q still run Q", () => {
   const gate = native_allowed_by({});
-  const rules = [...Array.from({ length: MAX_ADDRESS_TREES }, (_, index) => ({ site: `about:a${index}`, bind: { [`${"abcdefgh"[index]}`]: { id: "mode.pass_next" } } })), { site: "about:zz", bind: { Q: { id: "page.reload" } } }];
+  const rules = [...Array.from({ length: MAX_ADDRESS_TREES }, (_, index) => ({ site: `about:a${index}`, bind: { [`${"abcdfghi"[index]}`]: { id: "mode.pass_next" } } })), { site: "about:zz", bind: { Q: { id: "page.reload" } } }];
   const keymap = with_rules(rules);
   const published_gated = address_trees_of_keymap(keymap, allowed, real_check, gate);
   assert.equal(address_entry_of(address_trees_of_keymap(keymap, allowed, real_check), "about:zz"), undefined, "an ungated list would cut about:zz at the cap");

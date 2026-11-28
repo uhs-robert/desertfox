@@ -61,9 +61,9 @@ export const PANE_DIRECTIONS = ["left", "right"] as const;
 // Where `pane.move` sends what has the focus. Down only docks DevTools at the bottom.
 export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // What a pick does in a hint session on one of Firefox's own pages: click or focus the target, or, for a link to a web address only, open it in a tab, a background tab or a new window, or copy it. The module reads the address itself, so none crosses the channel: a copy keeps the pick in the module, and the extension asks for it once with `page_links.read`.
-// `window` is a module with the `hb` feature (`HELLO_FEATURES`) only, `focus` a module with `hf`, and `hover`, `double_click` and `download` a module with `hx`, and `copy_text`, `copy_html` and `copy_selector` a module with `ht`.
-// The three copy actions of `ht` carry no text: the module copies the target's text, markup or selector into the clipboard itself, and nothing of it crosses the channel or fills a register.
-export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector"] as const;
+// `window` is a module with the `hb` feature (`HELLO_FEATURES`) only, `focus` a module with `hf`, and `hover`, `double_click` and `download` a module with `hx`, and `copy_text`, `copy_html`, `copy_selector` and `copy_image` a module with `ht`.
+// The four copy actions of `ht` carry no text or pixels: the module copies the target's text, markup, selector or picture into the clipboard itself, and nothing of it crosses the channel or fills a register.
+export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
 // The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`.
@@ -269,7 +269,7 @@ export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: R
 // `tab_range_keys`: the keys of a tab range in the strip. An older module ignores the field, and its sidebar leaves the `sidebar.visual` key to Firefox.
 // `normal_once_keys`: the chords bound to `mode.normal_once`, so the module starts the one-shot prefix in the sidebar on the keydown itself, before a key typed fast behind it. An older module ignores the field and waits for `sidebar.normal_once`.
 // `focus_keys`: the key paths of the tree's forward leaves whose command moves the focus on purpose (a pane focus), so the module leaves the focus where the command put it. An older module ignores the field.
-// `pane_groups`: up to MAX_PANE_GROUPS one-key prefixes of the normal tree that hold pane commands (`E` by default), so docked DevTools and the sidebar start the group on any of them. A modifier chord is left out: DevTools and the sidebar pass those on. An older module keeps `E`.
+// `pane_groups`: up to MAX_PANE_GROUPS one-key prefixes of the normal tree that hold pane commands (`e` by default), so docked DevTools and the sidebar start the group on any of them. A modifier chord is left out: DevTools and the sidebar pass those on. An older module keeps `e`.
 export const MAX_NORMAL_ONCE_KEYS = 4;
 export const MAX_FOCUS_KEYS = 64;
 // The normal-mode keys DesertFox runs on a locked page, as a prefix tree the module matches with `src/shared/keys/matcher.ts` (see `src/shared/browser_module_scope.ts`). `keys` stays beside it for a module that predates the tree.
@@ -314,7 +314,7 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `hk`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
 // `hf`: a page session takes the `buttons`, `every`, `prose`, `inputs`, `scrollable`, `headings` and `swipeable` filters and the `focus` action.
 // `hx`: a page session takes the `hover`, `double_click` and `download` actions. The last two always wait for the user's Enter.
-// `ht`: a page session takes the `copy_text`, `copy_html` and `copy_selector` actions, each with the `every` filter. A pick copies at most 64 KB of UTF-8 to the clipboard and tells the extension only whether it worked.
+// `ht`: a page session takes the `copy_text`, `copy_html` and `copy_selector` actions, each with the `every` filter, and `copy_image` with the `images` filter. A pick copies at most 64 KB of UTF-8, or a picture of at most 8 MB as PNG, to the clipboard and tells the extension only whether it worked.
 // `v`: the module runs caret and visual mode on a parent-process about: page (`mode.caret`, `mode.visual`), so it may get the `mode.set` leaves for them and sends `visual.report`.
 // `hb`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
 // `rt`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
