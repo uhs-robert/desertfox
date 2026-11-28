@@ -105,6 +105,35 @@ export async function run_cases(context) {
     await poll_until("the badge to leave", async () => !(await badge_present()));
   });
 
+  await run_case("the mode is colored text with dashes by default and a colored box with browser_bar_mode_style badge, and its text is the same", async () => {
+    on_teardown(() => run_line(":unset browser_bar_mode_style"));
+    // The ::before content is the dash text of the text style, and the computed background is the box of the badge.
+    const mode_look = () =>
+      chrome(`(async () => {
+        const bar = ${W}.document.getElementById("desertfox-statusbar");
+        const mode = bar && bar.querySelector(".dfx-mode");
+        if (!mode) return null;
+        const style = ${W}.getComputedStyle(mode);
+        return { text: mode.textContent, before: ${W}.getComputedStyle(mode, "::before").content, box: style.backgroundColor, style: bar.getAttribute("data-mode-style") };
+      })()`);
+    const look_is = (style) => async () => {
+      const look = await mode_look();
+      return look?.style === style && look.text === "NORMAL";
+    };
+    await run_line(":unset browser_bar_mode_style");
+    await poll_until("the text style", look_is("text"), { timeout_ms: 8000 });
+    const text = await mode_look();
+    expect(text.text === "NORMAL" && text.before === '"-- "' && text.box === "rgba(0, 0, 0, 0)", `the text style looks like ${JSON.stringify(text)}`);
+    await shot("mode-text");
+    await run_line(":set browser_bar_mode_style badge");
+    await poll_until("the badge style", look_is("badge"), { timeout_ms: 8000 });
+    const badge = await mode_look();
+    expect(badge.text === "NORMAL" && badge.before === "none" && badge.box !== "rgba(0, 0, 0, 0)", `the badge style looks like ${JSON.stringify(badge)}`);
+    await shot("mode-badge");
+    await run_line(":unset browser_bar_mode_style");
+    await poll_until("the text style again", look_is("text"), { timeout_ms: 8000 });
+  });
+
   await run_case("the bar corner draws one shape for each border setting, with and without TextFox variables", async () => {
     const root_vars = (set) =>
       chrome(`(async () => {
