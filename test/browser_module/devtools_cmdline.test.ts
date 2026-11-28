@@ -1,5 +1,5 @@
 // The DevTools `:` key (browser_module/desertfox-devtools.js): it asks the extension for the command line panel over the tab that the toolbox inspects.
-// A docked toolbox sits in the browser container of that tab. A toolbox opened as a tab names the tab in its address. A DevTools window of its own has neither (measured), so it maps to no tab.
+// A docked toolbox sits in the browser container of that tab. A toolbox opened as a tab names the tab in its address. A DevTools window of its own has neither (measured), so DevToolsShim maps it: its toolbox, then the tab whose toolbox that is.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
@@ -25,13 +25,14 @@ function toolbox_document(host: Host, win: { document: unknown }, address: strin
   return (local_name: string) => Object.assign(new Node(local_name), { ownerDocument: doc }) as unknown as Node;
 }
 
-function world({ host = "docked" as Host, address = undefined as string | undefined, mapped = true, table = TABLE as unknown } = {}) {
+// `shim_maps: false` stands for a DevTools window whose toolbox is no tab's, as for a closed tab or a remote target.
+function world({ host = "docked" as Host, address = undefined as string | undefined, mapped = true, shim_maps = true, private_window = false, table = TABLE as unknown } = {}) {
   address ??= host === "tab" ? toolbox_address(INSPECTED_BROWSER_ID) : BARE;
   const firefox = create_firefox();
   firefox.start_extension();
   const inspected = { linkedBrowser: { browsingContext: { browserId: INSPECTED_BROWSER_ID } } };
   const other_tab = { linkedBrowser: { browsingContext: { browserId: 99 } } };
-  const browser_window = firefox.make_window();
+  const browser_window = firefox.make_window({ private_window });
   browser_window.load();
   browser_window.add_tab();
   const container: { contains(node: unknown): boolean; frame?: unknown } = { contains: (node) => node === container.frame };
@@ -41,6 +42,14 @@ function world({ host = "docked" as Host, address = undefined as string | undefi
   const tab_id = (browser_window.win as unknown as { ChromeUtils: { importESModule(url: string): { ExtensionParent: { apiManager: { global: { tabTracker: { getId(tab: unknown): number } } } } } } }).ChromeUtils.importESModule("x").ExtensionParent.apiManager.global.tabTracker.getId(inspected);
   const devtools_window = host === "window" ? firefox.make_window({ devtools_window: true }) : undefined;
   if (devtools_window) devtools_window.open();
+  // The tab a DevTools window's `:` puts in front. The stand-in's own selectedTab only reads.
+  let selected: unknown = other_tab;
+  Object.defineProperty(browser_window.win.gBrowser, "selectedTab", { get: () => selected, set: (tab: unknown) => void (selected = tab) });
+  const toolbox = { topWindow: devtools_window?.win };
+  firefox.module_exports = { DevToolsShim: { isInitialized: () => true, getToolboxes: () => [{ topWindow: browser_window.win }, toolbox], getToolboxForTab: (tab: unknown) => (shim_maps && tab === inspected ? toolbox : null) } };
+  const services = firefox.Services as { wm: { getEnumerator: (type: string | null) => unknown[] } };
+  const enumerate = services.wm.getEnumerator;
+  services.wm.getEnumerator = (type) => (type === "navigator:browser" ? [browser_window.win] : enumerate(type));
   const host_window = devtools_window ?? browser_window;
   firefox.write_state(STATE);
   const make = toolbox_document(host, browser_window.win, address, container);
@@ -49,7 +58,7 @@ function world({ host = "docked" as Host, address = undefined as string | undefi
   if (table !== null) firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: "t0", kind: "devtools.keys", args: { keys: table }, sent_at: Date.now() }]);
   const press = (key: string, target: Node = area, patch = {}) => host_window.press(key_event(key, { target, originalTarget: target, ...patch })).prevented;
   const asks = () => (firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { kind?: string; args?: Record<string, unknown> }[] | undefined ?? []).map((message) => JSON.parse(JSON.stringify(message)) as { kind?: string; args?: Record<string, unknown> }).filter((message) => message.kind === "devtools_cmdline.ask").map((message) => message.args);
-  return { firefox, press, asks, field, area, tab_id };
+  return { firefox, press, asks, field, area, tab_id, selected: () => selected, inspected };
 }
 
 // A toolbox opened as a tab reaches this claim only once the core treats its document as DevTools (a change of the core's guard that is not in yet). The stand-in gives its frame the toolbox class so the key arrives, and only the address then names the tab.
@@ -63,12 +72,25 @@ for (const host of ["docked", "tab"] as const) {
   });
 }
 
-test("a DevTools window of its own maps to no tab, so the ask goes without one and the extension refuses with a notice", async () => {
+test("a DevTools window of its own asks for the line over the tab whose toolbox it holds, and puts that tab in front first", async () => {
   const env = world({ host: "window" });
   await settle();
   assert.equal(env.press(":"), true);
   await settle();
-  assert.deepEqual(env.asks(), [{}]);
+  assert.deepEqual(env.asks(), [{ tab_id: env.tab_id }]);
+  assert.equal(env.selected(), env.inspected);
+});
+
+// DesertFox has no private window access here, so a private tab's id stays in the module.
+test("a DevTools window whose toolbox is no tab's, or a private tab's, asks without one and selects nothing", async () => {
+  for (const options of [{ shim_maps: false }, { private_window: true }]) {
+    const env = world({ host: "window", ...options });
+    await settle();
+    assert.equal(env.press(":"), true, JSON.stringify(options));
+    await settle();
+    assert.deepEqual(env.asks(), [{}], JSON.stringify(options));
+    assert.notEqual(env.selected(), env.inspected, JSON.stringify(options));
+  }
 });
 
 test(": in an editable DevTools field still types, and a modifier or a frame target passes too", async () => {
