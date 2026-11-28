@@ -426,26 +426,26 @@ test("which-key rows for the guarded tree keys carry their chain, and the unguar
   assert.equal(h?.chain?.otherwise?.label, "Item to the left, or scroll left");
 });
 
-test("the E group is named Pane and binds the split commands that gp and gP also reach, and the module pane calls", () => {
-  assert.equal(DEFAULT_KEYMAP.group_names?.E, "Pane");
+test("the e group is named Pane and binds the split commands that gp and gP also reach, and the module pane calls", () => {
+  assert.equal(DEFAULT_KEYMAP.group_names?.e, "Pane");
   const normal = DEFAULT_KEYMAP.normal! as Record<string, { id: string; args?: Record<string, unknown> }>;
-  assert.deepEqual([normal.Ep!.id, normal.Es!.id], ["tab.split_other", "tab.split_swap"]);
-  const keys = Object.keys(normal).filter((key) => key.startsWith("E"));
-  assert.deepEqual(keys.sort(), ["ED", "EH", "EJ", "EL", "EN", "ES", "E<", "E>", "E=", "Eh", "Ek", "El", "Ep", "Es", "Eu", "Ex", "En"].sort());
+  assert.deepEqual([normal.ep!.id, normal.es!.id], ["tab.split_other", "tab.split_swap"]);
+  const keys = Object.keys(normal).filter((key) => key.startsWith("e"));
+  assert.deepEqual(keys.sort(), ["eD", "eH", "eJ", "eL", "eN", "ee", "e<", "e>", "e=", "eh", "ek", "el", "ep", "es", "eu", "ex", "en"].sort());
   const bound = (key: string) => `${normal[key]!.id} ${JSON.stringify(normal[key]!.args ?? {})}`;
-  assert.equal(bound("En"), 'pane.split {"with":"new"}');
-  assert.equal(bound("EN"), 'pane.split {"with":"next"}');
-  assert.equal(bound("E<"), 'pane.resize {"direction":"narrow"}');
-  assert.equal(bound("E>"), 'pane.resize {"direction":"widen"}');
-  assert.equal(bound("Ek"), 'pane.focus {"region":"page"}');
-  assert.equal(bound("ES"), 'pane.focus {"region":"sidebar"}');
-  assert.equal(bound("E="), "pane.equalize {}");
-  assert.equal(bound("Eh"), 'pane.focus_side {"direction":"left"}');
-  assert.equal(bound("El"), 'pane.focus_side {"direction":"right"}');
-  assert.equal(bound("EH"), 'pane.move {"direction":"left"}');
-  assert.equal(bound("EL"), 'pane.move {"direction":"right"}');
-  assert.equal(bound("EJ"), 'pane.move {"direction":"down"}');
-  assert.equal(normal.EK, undefined);
+  assert.equal(bound("en"), 'pane.split {"with":"new"}');
+  assert.equal(bound("eN"), 'pane.split {"with":"next"}');
+  assert.equal(bound("e<"), 'pane.resize {"direction":"narrow"}');
+  assert.equal(bound("e>"), 'pane.resize {"direction":"widen"}');
+  assert.equal(bound("ek"), 'pane.focus {"region":"page"}');
+  assert.equal(bound("ee"), 'pane.focus {"region":"sidebar"}');
+  assert.equal(bound("e="), "pane.equalize {}");
+  assert.equal(bound("eh"), 'pane.focus_side {"direction":"left"}');
+  assert.equal(bound("el"), 'pane.focus_side {"direction":"right"}');
+  assert.equal(bound("eH"), 'pane.move {"direction":"left"}');
+  assert.equal(bound("eL"), 'pane.move {"direction":"right"}');
+  assert.equal(bound("eJ"), 'pane.move {"direction":"down"}');
+  assert.equal(normal.eK, undefined);
 });
 
 test("the sidebar mode binds the keys of the browser module, and ,e focuses the sidebar through the pane command", () => {
@@ -490,21 +490,21 @@ test("the default keymap gives the browser module one sidebar row per sidebar ke
   ].sort());
 });
 
-test("which-key reads Focus left and Focus right for Eh and El, with the order in the intent", () => {
+test("which-key reads Focus left and Focus right for eh and el, with the order in the intent", () => {
   const { compiled } = compile(DEFAULT_KEYMAP);
-  const rows = panel_after_prefix(compiled.modes.normal, ["E"], (id) => registry.get(id) as never).rows;
+  const rows = panel_after_prefix(compiled.modes.normal, ["e"], (id) => registry.get(id) as never).rows;
   assert.equal(rows.find((row) => row.keys === "h")?.command, "Focus left");
   assert.equal(rows.find((row) => row.keys === "l")?.command, "Focus right");
   assert.equal(rows.find((row) => row.keys === "j"), undefined);
   assert.equal(rows.find((row) => row.keys === "k")?.command, "Focus page");
-  assert.equal(rows.find((row) => row.keys === "S")?.command, "Focus sidebar");
+  assert.equal(rows.find((row) => row.keys === "e")?.command, "Focus sidebar");
   assert.equal(rows.find((row) => row.keys === "D")?.command, "Focus DevTools");
   assert.match(rows.find((row) => row.keys === "h")!.description, /^Focus the other pane, then DevTools, then the sidebar there\./);
 });
 
-test("which-key reads Move left, Move right and Dock DevTools at the bottom for EH, EL and EJ, and EK stays free", () => {
+test("which-key reads Move left, Move right and Dock DevTools at the bottom for eH, eL and eJ, and eK stays free", () => {
   const { compiled } = compile(DEFAULT_KEYMAP);
-  const rows = panel_after_prefix(compiled.modes.normal, ["E"], (id) => registry.get(id) as never).rows;
+  const rows = panel_after_prefix(compiled.modes.normal, ["e"], (id) => registry.get(id) as never).rows;
   assert.equal(rows.find((row) => row.keys === "H")?.command, "Move left");
   assert.equal(rows.find((row) => row.keys === "L")?.command, "Move right");
   assert.equal(rows.find((row) => row.keys === "J")?.command, "Dock DevTools at the bottom");

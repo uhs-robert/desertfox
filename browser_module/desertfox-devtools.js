@@ -423,12 +423,12 @@
   }
 
   // ---- The pane group.
-  // A group key holds for a second key, then sends "<group key> <key>" for the extension to read against its stored keymap, so the keymap's own pane moves (EH, EL, EJ) and the rest of the group run from here. This file names no pane command. Only a leaf the tree marks "forward" goes out, so a key the extension runs itself, a deeper prefix or a key the tree lacks goes on to DevTools.
-  // Docked DevTools, a toolbox tab and a DevTools window: the module's own pane.move moves a DevTools window's toolbox, so no tab is needed there. The group keys are the extension's `pane_groups` (`E` by default). A row of the table on one of them still wins, and a modifier chord never opens the group.
+  // A group key holds for a second key, then sends "<group key> <key>" for the extension to read against its stored keymap, so the keymap's own pane moves (eH, eL, eJ) and the rest of the group run from here. This file names no pane command. Only a leaf the tree marks "forward" goes out, so a key the extension runs itself, a deeper prefix or a key the tree lacks goes on to DevTools.
+  // Docked DevTools, a toolbox tab and a DevTools window: the module's own pane.move moves a DevTools window's toolbox, so no tab is needed there. The group keys are the extension's `pane_groups` (`e` by default). A row of the table on one of them still wins, and a modifier chord never opens the group.
   function define_pane_keys(core, prefix_hold) {
     const groups = (win) => {
       const list = core.pane_groups?.(win);
-      return Array.isArray(list) && list.length > 0 ? list : ["E"];
+      return Array.isArray(list) && list.length > 0 ? list : ["e"];
     };
     const group_of = (win, group_key) => {
       const tree = typeof core.scope_tree === "function" ? core.scope_tree(win) : undefined;

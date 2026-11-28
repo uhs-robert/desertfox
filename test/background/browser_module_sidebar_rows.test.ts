@@ -108,9 +108,9 @@ test("the pane groups are the one-key prefixes that mostly hold pane command lea
   const keymap = (normal: unknown) => ({ format_version: COMPILED_KEYMAP_VERSION, modes: { normal }, mode_indicator: "always", which_key_delay_ms: 0, toast_ms: 1, toast_error_ms: 1 }) as unknown as CompiledKeymap;
   const pane = (...keys: string[]) => branch(Object.fromEntries(keys.map((key) => [key, leaf("pane.move")])));
   // The default group also holds two tab commands.
-  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ g: branch({ t: leaf("tab.goto") }), E: branch({ H: leaf("pane.focus"), L: leaf("pane.move"), p: leaf("tab.split_other") }) }))), ["E"]);
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ g: branch({ t: leaf("tab.goto") }), e: branch({ H: leaf("pane.focus"), L: leaf("pane.move"), p: leaf("tab.split_other") }) }))), ["e"]);
   // A partial move keeps the old key and adds the new one, a full move leaves one.
-  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ E: branch({ h: leaf("pane.focus_side"), l: leaf("pane.focus_side") }), Q: pane("H", "L", "J") }))), ["E", "Q"]);
+  assert.deepEqual(pane_groups_of_keymap(keymap(branch({ e: branch({ h: leaf("pane.focus_side"), l: leaf("pane.focus_side") }), Q: pane("H", "L", "J") }))), ["e", "Q"]);
   assert.deepEqual(pane_groups_of_keymap(keymap(branch({ Q: pane("H", "L") }))), ["Q"]);
   // A tie keeps both, in tree order.
   assert.deepEqual(pane_groups_of_keymap(keymap(branch({ Z: pane("H"), Q: pane("H") }))), ["Z", "Q"]);

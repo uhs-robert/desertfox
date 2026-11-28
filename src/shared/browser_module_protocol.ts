@@ -269,7 +269,7 @@ export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: R
 // `tab_range_keys`: the keys of a tab range in the strip. An older module ignores the field, and its sidebar leaves the `sidebar.visual` key to Firefox.
 // `normal_once_keys`: the chords bound to `mode.normal_once`, so the module starts the one-shot prefix in the sidebar on the keydown itself, before a key typed fast behind it. An older module ignores the field and waits for `sidebar.normal_once`.
 // `focus_keys`: the key paths of the tree's forward leaves whose command moves the focus on purpose (a pane focus), so the module leaves the focus where the command put it. An older module ignores the field.
-// `pane_groups`: up to MAX_PANE_GROUPS one-key prefixes of the normal tree that hold pane commands (`E` by default), so docked DevTools and the sidebar start the group on any of them. A modifier chord is left out: DevTools and the sidebar pass those on. An older module keeps `E`.
+// `pane_groups`: up to MAX_PANE_GROUPS one-key prefixes of the normal tree that hold pane commands (`e` by default), so docked DevTools and the sidebar start the group on any of them. A modifier chord is left out: DevTools and the sidebar pass those on. An older module keeps `e`.
 export const MAX_NORMAL_ONCE_KEYS = 4;
 export const MAX_FOCUS_KEYS = 64;
 // The normal-mode keys DesertFox runs on a locked page, as a prefix tree the module matches with `src/shared/keys/matcher.ts` (see `src/shared/browser_module_scope.ts`). `keys` stays beside it for a module that predates the tree.
