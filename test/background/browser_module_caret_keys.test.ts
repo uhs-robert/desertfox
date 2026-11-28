@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import "../../src/background/command_modules.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { caret_rows_of, create_browser_module } from "../../src/background/browser_module.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, caret_keys_of, HELLO_MIN_INTERVAL_MS } from "../../src/shared/browser_module_protocol.ts";
+import type { CaretKeyRow, ModuleState } from "../../src/shared/browser_module_protocol.ts";
+import { locked_page_command_ids } from "../../src/shared/browser_module_scope.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
+import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
+
+const find_command = (id: string) => registry.get(id);
+const real_check = (id: string, args: Record<string, unknown> | undefined) => {
+  const command = registry.get(id);
+  const checked = command && check_args(command, args);
+  return checked?.ok ? checked.args : undefined;
+};
+const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
+  compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
+const pairs = (rows: CaretKeyRow[] | undefined) => (rows ?? []).map((row) => `${row.keys.join(" ")}=${row.op}`);
+
+const CARET_DEFAULTS = ["$=line_end", "0=line_start", "G=text_end", "b=word_back", "g g=text_start", "h=char_back", "j=line_down", "k=line_up", "l=char_forward", "w=word_forward"];
+
+test("the default keymap gives each caret mode its moves, and the visual modes o and y", () => {
+  const tables = caret_rows_of(compiled(), real_check)!;
+  assert.deepEqual(pairs(tables.caret), CARET_DEFAULTS);
+  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), "o=swap", "w=word_forward", "y=yank"]);
+  assert.deepEqual(pairs(tables.visual_line), pairs(tables.visual));
+  // The arrows stay Firefox's own moves, and e, W, B, E, ^, f, the finds and the mode switches have no op.
+  for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|^[eWBE^ftFT;,vVnN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
+  assert.deepEqual(caret_keys_of(tables), tables);
+});
+
+test("a remap follows: an unbound j takes no row and the key bound in its place moves by line", () => {
+  const tables = caret_rows_of(compiled({ caret: { j: "", n: { id: "caret.move", args: { unit: "line" } }, gs: { id: "caret.move", args: { unit: "start" } } } }), real_check)!;
+  const caret = pairs(tables.caret);
+  assert.ok(caret.includes("n=line_down") && caret.includes("g s=text_start") && caret.includes("g g=text_start"), caret.join(","));
+  assert.ok(!caret.some((row) => row.startsWith("j=")), caret.join(","));
+  assert.ok(pairs(tables.visual).includes("j=line_down"), "the other modes keep their j");
+});
+
+test("a yank into a register, a WORD move, and an arrow key or Escape bound to a move get no row", () => {
+  const tables = caret_rows_of(compiled({ visual: { y: { id: "visual.act", args: { action: "yank", register: "a" } }, x: { id: "caret.move", args: { unit: "word", big: true } }, "<S-ArrowDown>": { id: "caret.move", args: { unit: "line" } }, "<Escape>": { id: "caret.move", args: { unit: "line" } } } }), real_check)!;
+  const visual = pairs(tables.visual);
+  assert.ok(!visual.some((row) => /^(y|x|<S-ArrowDown>|<Escape>)=/.test(row)), visual.join(","));
+  assert.ok(pairs(tables.visual_line).includes("y=yank"));
+});
+
+test("a table where one row begins another is refused, and the mode keeps the module's fixed table", () => {
+  const tables = caret_rows_of(compiled(), real_check)!;
+  const clash = { ...tables, caret: [...tables.caret!, { keys: ["g"], op: "text_end" as const }] };
+  assert.deepEqual(caret_keys_of(clash), { visual: tables.visual, visual_line: tables.visual_line });
+});
+
+test("no keymap gives no tables, and a mode whose keys are all unbound gives an empty one", () => {
+  assert.equal(caret_rows_of(undefined, real_check), undefined);
+  const unbound = Object.fromEntries(Object.keys(DEFAULT_KEYMAP.caret!).map((key) => [key, ""]));
+  const tables = caret_rows_of(compiled({ caret: unbound }), real_check)!;
+  assert.deepEqual(tables.caret, []);
+  assert.ok(tables.visual!.length > 0);
+});
+
+test("a mode with more than 32 op keys keeps the first 32 in key order and logs the cut once, naming the mode", (t) => {
+  const warned: string[] = [];
+  t.mock.method(console, "warn", (text: string) => void warned.push(text));
+  const many = Object.fromEntries([..."ABCDEFHIJKLMNOPQRSTUVWXYZ"].map((key) => [`<A-${key}>`, { id: "caret.move", args: { unit: "line" } }]));
+  const keymap = compiled({ visual_line: many });
+  assert.equal(caret_rows_of(keymap, real_check)!.visual_line!.length, 32);
+  caret_rows_of(keymap, real_check);
+  assert.equal(warned.length, 1, warned.join("\n"));
+  assert.match(warned[0]!, /visual_line mode/);
+});
+
+function setup() {
+  const data = new Map<string, unknown>();
+  let now = 10_000;
+  const timers: (() => void)[] = [];
+  const keymap = compiled();
+  const module = create_browser_module({
+    session: {
+      get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
+      set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value))),
+      remove: async (keys: string | string[]) => void [keys].flat().forEach((key) => data.delete(key)),
+    } as never,
+    is_on: async () => true,
+    read_disabled: async () => false,
+    read_keymap: async () => keymap,
+    read_tab_records: async () => ({}),
+    check_args: real_check,
+    locked_commands: locked_page_command_ids(registry.list()),
+    find_command,
+    handlers: {},
+    now: () => now,
+    later: (run) => void timers.push(run),
+  });
+  const state = () => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as ModuleState;
+  const say_hello = async (hello: Record<string, unknown>) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", ...hello });
+    now += HELLO_MIN_INTERVAL_MS + 1;
+    module.read_hello();
+    timers.splice(0).forEach((run) => run());
+    for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
+  };
+  return { module, state, say_hello };
+}
+
+test("the state carries the caret tables only for a module whose hello says caret_keys", async () => {
+  const { module, state, say_hello } = setup();
+  await module.sync();
+  assert.equal(state().caret_keys, undefined, "no hello yet");
+  await say_hello({ f: "v", b: "2" });
+  assert.equal(state().caret_keys, undefined, "a module that runs the modes on its fixed table");
+  await say_hello({ f: "v", b: "102" });
+  assert.deepEqual(pairs(state().caret_keys?.caret), CARET_DEFAULTS);
+  await say_hello({ f: "v", b: "2" });
+  assert.equal(state().caret_keys, undefined, "a module that went back to an older file");
+});

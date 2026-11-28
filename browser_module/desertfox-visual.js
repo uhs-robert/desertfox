@@ -1,6 +1,6 @@
 // DesertFox browser module, the visual feature: caret and visual mode on a parent-process about: page (about:preferences, about:support, about:addons). See docs/design/browser_module.md, "Caret and visual mode on about: pages".
 // It uses Firefox's own caret browsing and selection, and the status bar shows CARET, VISUAL or V-LINE. It runs the native commands `mode.caret` and `mode.visual {line?}` that a key leaf of the tree names, and that a later hint pick can call with a `target` element in the run context.
-// Inside a mode a fixed table of Vim keys moves Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. Firefox's own arrow keys work too. `y` in a visual mode copies the selection and goes on in caret mode. Escape ends the mode, and so does a text field taking the focus.
+// Inside a mode the user's keys move Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. They come from the state's `caret_keys` tables, and a fixed table of Vim keys stands in for a mode the extension sends none for. Firefox's own arrow keys work too. `y` in a visual mode copies the selection and goes on in caret mode. Escape ends the mode, and so does a text field taking the focus.
 // The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape, a tab switch, a page that goes away, a closing window, the window losing the focus, the user changing the setting, the module turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
 // In a window it asks the core to load it into the core sandbox, where it defines the commands once per process.
 
@@ -148,17 +148,18 @@
 
     // ---- Moves inside a mode. Each is a Selection.modify on the page's own window, so the page gets no key event to see or cancel.
 
-    // Key token to [direction, granularity]. `w`, `gg` and `G` are moves of their own below.
+    // Op to [direction, granularity]. `word_forward`, `text_start` and `text_end` are moves of their own below, and `swap` and `yank` are no moves.
     const MOVES = new Map([
-      ["h", ["backward", "character"]],
-      ["l", ["forward", "character"]],
-      ["j", ["forward", "line"]],
-      ["k", ["backward", "line"]],
-      ["b", ["backward", "word"]],
-      ["0", ["backward", "lineboundary"]],
-      ["$", ["forward", "lineboundary"]],
+      ["char_back", ["backward", "character"]],
+      ["char_forward", ["forward", "character"]],
+      ["line_down", ["forward", "line"]],
+      ["line_up", ["backward", "line"]],
+      ["word_back", ["backward", "word"]],
+      ["line_start", ["backward", "lineboundary"]],
+      ["line_end", ["forward", "lineboundary"]],
     ]);
-    const WHOLE_DOCUMENT_MOVES = new Set(["G", "gg"]);
+    const WHOLE_DOCUMENT_MOVES = new Set(["text_start", "text_end"]);
+    const VISUAL_ONLY_OPS = new Set(["swap", "yank"]);
     const MAX_COUNT = 99;
     const SCROLLS = /^(auto|scroll)$/;
     const SHOW_TEXT = 4;
@@ -215,16 +216,16 @@
       place_caret(record, selection);
     }
 
-    function move(record, token, count) {
+    function move(record, op, count) {
       const selection = record.doc.defaultView.getSelection();
       if (!place_caret(record, selection)) return;
       const alter = record.mode === "caret" ? "move" : "extend";
-      const times = WHOLE_DOCUMENT_MOVES.has(token) ? 1 : count;
+      const times = WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
       for (let step = 0; step < times; step++) {
-        if (WHOLE_DOCUMENT_MOVES.has(token)) go_to_document_end(record, selection, token === "G");
-        else if (token === "w") next_word_start(selection, alter);
+        if (WHOLE_DOCUMENT_MOVES.has(op)) go_to_document_end(record, selection, op === "text_end");
+        else if (op === "word_forward") next_word_start(selection, alter);
         else {
-          const [direction, granularity] = MOVES.get(token);
+          const [direction, granularity] = MOVES.get(op);
           selection.modify(alter, direction, granularity);
           // Line visual mode takes whole lines as it grows, though a line above the start takes in only the start's line start.
           if (record.mode === "visual_line" && granularity === "line") selection.modify(alter, direction, "lineboundary");
@@ -288,6 +289,19 @@
       selection.collapse(selection.focusNode, selection.focusOffset);
       record.mode = "caret";
       report(record, "caret");
+      notify_copied(record, text.length);
+    }
+
+    // The extension builds the toast from the id and the count, so the copied text stays here. A held y sends at most one per tab per NOTICE_MIN_GAP_MS.
+    const NOTICE_MIN_GAP_MS = 250;
+    const last_notice_at = new WeakMap();
+    function notify_copied(record, count) {
+      const tab_id = tab_id_of(record.tab);
+      const now = Date.now();
+      if (tab_id === undefined || now - (last_notice_at.get(record.tab) ?? Number.NEGATIVE_INFINITY) < NOTICE_MIN_GAP_MS) return;
+      last_notice_at.set(record.tab, now);
+      const sent = core.send("notice.show", { tab_id, notice: "copied_chars", n: count });
+      if (!sent.ok) core.log_once(`the copy notice was not sent: ${sent.problem}`);
     }
 
     function swap_ends(record) {
@@ -302,33 +316,88 @@
     const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
     const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
 
-    const is_move_key = (token) => MOVES.has(token) || token === "w" || token === "G";
+    // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
-    // A count and a half-typed g sit on the record, so they end with the mode. A g and then another key drops the g, and the key counts on its own.
+    // A copy of CARET_KEY_OPS, CARET_KEY_MODES and the row limits in src/shared/browser_module_protocol.ts. test/browser_module/visual.test.ts keeps them equal.
+    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank"];
+    const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
+    const MAX_KEY_ROWS = 32;
+    const MAX_KEY_TOKENS = 2;
+    const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
+    const ARROW_KEY = /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/;
+    // is_reserved_caret_key in the protocol: no row takes an arrow, and none takes Escape, which always ends the mode.
+    const is_reserved_key = (key) => ARROW_KEY.test(key) || key === "<Escape>";
+    const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+
+    // The table of a module whose DesertFox sends none, the default keymap's keys.
+    const CARET_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["0", "line_start"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
+    const VISUAL_ROWS = [...CARET_ROWS, ["o", "swap"], ["y", "yank"]];
+    const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
+    const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of(VISUAL_ROWS), visual_line: fixed_table_of(VISUAL_ROWS) };
+
+    // caret_keys_of in the protocol: the rows came from the extension, so each is checked again here. A bad table is undefined, and its mode keeps the fixed table. A row with an op this file does not know, or with a reserved key, is skipped.
+    function table_of(rows) {
+      if (!Array.isArray(rows) || rows.length > MAX_KEY_ROWS) return undefined;
+      const ops = new Map();
+      const prefixes = new Set();
+      for (const row of rows) {
+        const keys = is_record(row) && Array.isArray(row.keys) ? row.keys : [];
+        if (!is_record(row) || typeof row.op !== "string" || keys.length === 0 || keys.length > MAX_KEY_TOKENS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return undefined;
+        if (!CARET_KEY_OPS.includes(row.op) || keys.some(is_reserved_key)) continue;
+        const joined = keys.join(" ");
+        // One row that begins another would hide it.
+        if (ops.has(joined) || prefixes.has(joined) || (keys.length > 1 && ops.has(keys[0]))) return undefined;
+        if (keys.length > 1) prefixes.add(keys[0]);
+        ops.set(joined, row.op);
+      }
+      return { ops, prefixes };
+    }
+
+    // The tables of the state's `caret_keys`, per mode. A mode with none, or a bad one, keeps the fixed table.
+    function read_caret_keys(value) {
+      const tables = new Map();
+      if (!is_record(value)) return tables;
+      for (const mode of CARET_KEY_MODES) {
+        const table = value[mode] === undefined ? undefined : table_of(value[mode]);
+        if (table) tables.set(mode, table);
+      }
+      return tables;
+    }
+
+    let user_tables = new Map();
+    const table_for = (mode) => user_tables.get(mode) ?? FIXED_TABLES[mode];
+
+    function run_op(record, op, count) {
+      if (op === "swap") swap_ends(record);
+      else if (op === "yank") yank(record);
+      else move(record, op, count);
+    }
+
+    // A count and a half-typed prefix sit on the record, so they end with the mode. A prefix and then a key that ends no row drops the prefix, and the key counts on its own.
     function claim_key({ window: win, browser, document, token }) {
       const record = modes.get(win);
       if (!record || record.browser !== browser || (document !== record.doc && document !== record.top_doc)) return false;
+      const table = table_for(record.mode);
       const typed = record.typed;
-      const after_g = typed.g;
-      typed.g = false;
-      if (after_g && token === "g") {
-        typed.count = 0;
-        return take(() => move(record, "gg", 1));
-      }
-      if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
-        typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
-        return true;
-      }
-      if (token === "g") {
-        typed.g = true;
-        return true;
+      const prefix = typed.prefix;
+      typed.prefix = undefined;
+      const after_prefix = prefix === undefined ? undefined : table.ops.get(`${prefix} ${token}`);
+      if (after_prefix === undefined) {
+        if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
+          typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
+          return true;
+        }
+        if (ARROW_KEY.test(token)) return false;
+        if (table.prefixes.has(token)) {
+          typed.prefix = token;
+          return true;
+        }
       }
       const count = Math.max(1, typed.count);
       typed.count = 0;
-      if (token === "o" && record.mode !== "caret") return take(() => swap_ends(record));
-      if (token === "y" && record.mode !== "caret") return take(() => yank(record));
-      if (!is_move_key(token)) return cancels_in_reading_mode(token);
-      return take(() => move(record, token, count));
+      const op = after_prefix ?? table.ops.get(token);
+      if (op === undefined || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op))) return cancels_in_reading_mode(token);
+      return take(() => run_op(record, op, count));
 
       // An error here ends the mode, so a broken move never keeps keys.
       function take(run) {
@@ -437,7 +506,7 @@
       // A key typed into a field is the field's.
       if (!given && core.is_field(element)) return;
       leave(win, { quiet: true });
-      const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, g: false } };
+      const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: undefined } };
       modes.set(win, record);
       try {
         take_caret_pref(win);
@@ -486,8 +555,14 @@
     core.define_command("mode.visual", { args: { line: { type: "optional_int" } }, run: (context) => run_mode(context, context.args.line === 1 ? "visual_line" : "visual") });
 
     // A new DesertFox, the setting off, the consent setting or the toolbar switch off, and the module shutting down end the modes. None of them sends a key.
-    core.on_hello(leave_all);
+    // A new DesertFox writes its own tables, so the last one's go.
+    core.on_hello(() => {
+      user_tables = new Map();
+      leave_all();
+    });
+    // The extension rewrites the whole state on each sync and on each `visual.report`, so this copy catches up with a keymap change by the time a mode has started.
     core.watch_session([STATE_KEY], (_key, state) => {
+      user_tables = read_caret_keys(state?.caret_keys);
       if (state?.enabled !== true) leave_all();
     });
     const on_pref = () => {
@@ -509,5 +584,6 @@
     });
     // Said last, so the extension sends the mode leaves only to a module that runs them.
     core.set_hello_flag("visual_mode", true);
+    core.set_hello_flag("caret_keys", true);
   }
 })(this);

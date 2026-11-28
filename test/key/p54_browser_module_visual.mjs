@@ -1,6 +1,9 @@
 // Caret and visual mode on a parent-process about: page through the browser module: v shows CARET and turns caret browsing on, V shows VISUAL and selects, Escape gives the user's pref back, and a tab switch does too.
 // y in visual mode copies the selection's plain text and goes on in caret mode, and about:config takes the modes like any parent-process about: page.
 // The moves inside a mode (h j k l w b 0 $ gg G, counts, o) move Firefox's caret or the end of the selection, and never scroll the page as normal-mode keys would. A field that takes the focus ends the mode and gets its keys.
+// The moves follow the user's keymap: a caret key remapped in keymap.d moves the caret, and the key it replaced moves nothing.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["ui", "keys"];
@@ -9,11 +12,12 @@ const CARET_PREF = "accessibility.browsewithcaret";
 const SENTINEL = "desertfox-visual-sentinel";
 const CLIPBOARD = `const read_clipboard = () => { const transfer = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable); transfer.init(null); transfer.addDataFlavor("text/plain"); Services.clipboard.getData(transfer, Services.clipboard.kGlobalClipboard, null); const data = {}; try { transfer.getTransferData("text/plain", data); } catch (_) { return ""; } return data.value.QueryInterface(Ci.nsISupportsString).data; };`;
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
+const STATE_KEY = "desertfox_browser_module_state";
 
 export async function run_cases(context) {
-  const { run_case, setup, poll_until, press_keys, on_teardown, run_line, expect } = context;
+  const { run_case, setup, poll_until, press_keys, on_teardown, run_line, expect, sleep, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll } = steps;
+  const { chrome, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value, bar_message } = steps;
 
   const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`);
   const mode_is = (label) => async () => (await bar_mode()) === label;
@@ -205,7 +209,7 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("y in visual mode on about:config copies the selection to the clipboard and goes on in caret mode, and y in caret mode copies nothing", async () => {
+  await run_case("y in visual mode on about:config copies the selection to the clipboard, shows Copied N characters in the bar and goes on in caret mode, and y in caret mode copies nothing", async () => {
     await open_tab("about:config");
     await focus_page();
     await show_config_rows();
@@ -217,6 +221,8 @@ export async function run_cases(context) {
     const picked = await selection_settles("$ grows the selection to the line end", (now) => now.text.length > 1);
     await press_keys("y");
     await poll_until("the selection on the clipboard", async () => (await clipboard()) === picked.text, { timeout_ms: 3000 });
+    const notice = `Copied ${picked.text.length} characters`;
+    await poll_until(`"${notice}" in the bar`, async () => (await bar_message()) === notice, { timeout_ms: 3000 });
     await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 5000 });
     expect((await selection()).collapsed, "the selection collapsed to a caret");
     await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(SENTINEL)}); })()`);
@@ -243,6 +249,71 @@ export async function run_cases(context) {
     await poll_until("l typed into the search box", () => in_selected_page(`(win) => win.document.getElementById("about-config-search").value.endsWith("l")`), { timeout_ms: 3000 });
     await poll_until("CARET gone from the bar", async () => (await bar_mode()) !== "CARET", { timeout_ms: 5000 });
     await close_selected_tab();
+  });
+
+  // The config goes back in the case itself, pass or fail: the private window case after it leaves that window open until the teardown, and a reload pressed then misses the main window.
+  await run_case("a remapped caret key on about:support: with j unbound and n bound to a line move, n moves the caret one line down, where the default j goes, and j moves nothing", async () => {
+    // The first heading is one short line with the first table below it, so a line move lands in the table and never at a soft wrap of the same text.
+    const caret_at_first_heading = () =>
+      in_selected_page(`(win) => {
+        const node = win.document.querySelector("h2")?.firstChild;
+        if (node?.nodeType !== 3) return false;
+        win.getSelection().collapse(node, 0);
+        return true;
+      }`);
+    const where = () => in_selected_page(`(win) => { const s = win.getSelection(); return { node: s.focusNode?.textContent?.slice(0, 40) ?? null, offset: s.focusOffset }; }`);
+    let mode_tab_open = false;
+    const start_caret_mode = async () => {
+      await open_tab("about:support");
+      mode_tab_open = true;
+      await focus_page();
+      await press_keys("v");
+      await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+      expect(await caret_at_first_heading(), "about:support has a heading to start on");
+      return selection();
+    };
+    const end_caret_mode = async () => {
+      await press_keys("-k", "Escape");
+      await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+      await close_selected_tab();
+      mode_tab_open = false;
+    };
+    // The default j from the same place gives the line the remapped key must reach.
+    const default_start = await start_caret_mode();
+    await press_keys("j");
+    await selection_settles("the default j goes down a line", (now) => now.collapsed && now.line_top > default_start.line_top);
+    const default_below = await where();
+    await end_caret_mode();
+
+    const dir = config_copy();
+    writeFileSync(join(dir, "keymap.d", "90-browser-module-visual.toml"), '[caret]\nj = ""\nn = "caret.move --unit=line"\n');
+    try {
+      await load_config_dir(dir);
+      await poll_until("the caret table to hold n and not j", async () => {
+        const rows = (await session_value(STATE_KEY))?.caret_keys?.caret ?? [];
+        return rows.some((row) => row.keys.join(" ") === "n" && row.op === "line_down") && !rows.some((row) => row.keys.join(" ") === "j");
+      }, { timeout_ms: 8000 });
+      const start = await start_caret_mode();
+      await press_keys("j");
+      // Nothing to wait for: an unbound key changes nothing, so give a move the time it would take.
+      await sleep(300);
+      const after_j = await selection();
+      expect(after_j.line_top === start.line_top && after_j.focus === start.focus, `j moved the caret: ${JSON.stringify(after_j)}`);
+      await press_keys("n");
+      await selection_settles("n goes down a line", (now) => now.collapsed && now.line_top > start.line_top);
+      const below = await where();
+      expect(JSON.stringify(below) === JSON.stringify(default_below), `n went to ${JSON.stringify(below)}, the default j to ${JSON.stringify(default_below)}`);
+      expect((await bar_mode()) === "CARET", "the mode stays on");
+      await end_caret_mode();
+    } finally {
+      if (mode_tab_open) {
+        await press_keys("-k", "Escape");
+        await close_selected_tab();
+      }
+      await load_config_dir(config_dir);
+      // The next case starts only once the module has the default keys back.
+      await poll_until("the caret table to hold j again", async () => ((await session_value(STATE_KEY))?.caret_keys?.caret ?? []).some((row) => row.keys.join(" ") === "j"), { timeout_ms: 8000 });
+    }
   });
 
   await run_case("y in visual mode on about:config in a private window copies the selection to the clipboard", async () => {
@@ -272,6 +343,8 @@ export async function run_cases(context) {
       await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished"));
     })()`);
     await poll_until("the private window to be the newest", () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); return PrivateBrowsingUtils.isWindowPrivate(${W}); })()`), { timeout_ms: 10000 });
+    // A key typed before the new window holds the keyboard focus goes to the old one.
+    await poll_until("the private window to hold the focus", () => chrome(`(async () => Services.focus.activeWindow === ${W})()`), { timeout_ms: 10000 });
     await open_tab("about:config");
     await focus_page();
     await show_config_rows();

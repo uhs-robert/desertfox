@@ -439,14 +439,15 @@
     const PAGE_FIELDS = "input, textarea, select";
     const LINKS = "a[href]";
     // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
-    const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"];
+    const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"];
     const RAPID_ACTIONS = ["background", "yank"];
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     // What each filter of a page session may go with. The request names a filter only, and this module holds the selectors and tests below. Every other pair is refused whole, so a compromised extension cannot click a control with a filter meant for focus.
     const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
-    const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable"];
+    // `frames` is the filter of `hint_frames`: it labels the page's frame elements, and goes with a focus, a hover and a copy of the frame's address.
+    const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable", "frames"];
     // The actions of `hx`. A double click and a download never run at once, whatever the target (see `pick`). A double click leaves links out, as on the web.
-    const HOVER_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
+    const HOVER_FILTERS = ["links", "buttons", "every", "prose", "inputs", "frames"];
     const DOUBLE_CLICK_FILTERS = ["buttons", "every", "prose", "inputs"];
     const DOWNLOAD_FILTERS = ["links", "images"];
     const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
@@ -471,7 +472,20 @@
     const image_address = (element) => (element.localName === "img" ? on_the_web(element.currentSrc || element.src) : undefined);
     // A picture copy takes any loaded image, one with no web address too, because it reads the pixels the page already holds.
     const image_loaded = (element) => element.localName === "img" && element.complete === true && element.naturalWidth > 0 && element.naturalHeight > 0;
-    const target_address = (element, filter) => (filter === "images" ? image_address(element) : web_address(element));
+    // A frame's own web address. A `<browser>` holds the address it shows, an `iframe` the one it was told to load. The address of the frame's document is never read.
+    const FRAME_ELEMENTS = "iframe, browser";
+    // A key typed in an iframe of this process never reaches the module, which sees the keys of a tab's own document and of a `<browser>` in it. So a focus labels `<browser>` elements only: gF could not take the focus back from an iframe.
+    const FOCUS_FRAMES = "browser";
+    function frame_address(element) {
+      let address;
+      try {
+        address = element.localName === "browser" ? element.currentURI?.spec : element.localName === "iframe" ? element.src : undefined;
+      } catch (_) {
+        return undefined;
+      }
+      return typeof address === "string" && /^https?:\/\/\S+$/i.test(address) ? address : undefined;
+    }
+    const target_address = (element, filter) => (filter === "images" ? image_address(element) : filter === "frames" ? frame_address(element) : web_address(element));
 
     // Every element under `root`, its shadow roots too. `deep_all` stops at a match, which suits a control and never `*`.
     function every_under(root) {
@@ -508,7 +522,8 @@
     function page_targets(win, doc, action, filter) {
       const row = page_row(doc);
       let elements;
-      if (filter === "images") elements = deep_all(doc, "img").filter((element) => (action === IMAGE_ACTION ? image_loaded(element) : image_address(element) !== undefined));
+      if (filter === "frames") elements = deep_all(doc, action === "focus" ? FOCUS_FRAMES : FRAME_ELEMENTS).filter((element) => action !== "yank" || frame_address(element) !== undefined);
+      else if (filter === "images") elements = deep_all(doc, "img").filter((element) => (action === IMAGE_ACTION ? image_loaded(element) : image_address(element) !== undefined));
       else if (filter !== undefined && filter !== "links") elements = filtered_elements(doc, action, filter);
       else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
       else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
@@ -1374,6 +1389,7 @@
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
       if (action === IMAGE_ACTION) return filter === "images";
+      if (filter === "frames") return action === "yank";
       return LINK_ACTIONS.includes(action) && (filter === undefined || filter === "links" || filter === "images");
     }
     function page_collect({ session: tag, start, action, colors, filter, rapid }) {
@@ -1968,8 +1984,9 @@
     }
 
     // A box or a heading takes the focus through a tabindex of -1 that goes with the focus, so the page's own markup stays as it was. Then j and k scroll the box.
+    // A frame element takes the focus as it is and passes it on into its page, so it gets no tabindex.
     function focus_target(element) {
-      if (!element.hasAttribute("tabindex") && element.tabIndex < 0) {
+      if (!element.matches(FRAME_ELEMENTS) && !element.hasAttribute("tabindex") && element.tabIndex < 0) {
         element.setAttribute("tabindex", "-1");
         element.addEventListener("blur", () => element.removeAttribute("tabindex"), { once: true });
       }
@@ -2356,6 +2373,7 @@
     core.set_hello_flag("hint_filters", true);
     core.set_hello_flag("hint_states", true);
     core.set_hello_flag("hint_texts", true);
+    core.set_hello_flag("hint_frames", true);
     core.set_hello_flag("rapid_toggle", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });

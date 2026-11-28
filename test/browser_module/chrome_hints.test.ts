@@ -1018,7 +1018,7 @@ test("a page hint key in the results: follow labels what gB does, a link action 
   assert.deepEqual(opened, ["https://example.com/mark"]);
   assert.deepEqual(background.chrome.picks, [], "a link action picked the row in the current tab");
 
-  for (const [action, filter] of [["hover", "every"], ["focus", "inputs"], ["follow", "images"], ["copy_text", "every"]] as const) {
+  for (const [action, filter] of [["hover", "every"], ["focus", "inputs"], ["follow", "images"], ["copy_text", "every"], ["yank", "frames"], ["focus", "frames"], ["hover", "frames"], ["follow", "frames"]] as const) {
     const run = results_run();
     run.lent().start_urlbar_page({ window: run.chrome.win, event: key_event("f"), keys: "f", count: 0 });
     const reply = run.send("page_hints.collect", { session: 7, start: run.pushes("page_hints.want")[0]!.start, action, colors: "", filter });

@@ -1974,6 +1974,181 @@ test("in the vertical strip a key no row binds falls through too, and the strip'
   assert.deepEqual([advanced, runs(), tab_container.ariaFocusedItem], [[1], [{ keys: "t", count: 0 }], strip_tabs[0]]);
 });
 
+// ---- Counts: digits before a key.
+
+const press_all = (press: (key: string) => unknown, keys: string) => [...keys].forEach((key) => press(key));
+
+test("a count before j repeats the move, and the next j moves once", () => {
+  const { panel_doc, focus, press, typed, run_timers } = fall_setup();
+  focus(panel_row(panel_doc));
+  for (const key of ["3", "j"]) assert.ok(press(key).prevented, key);
+  run_timers();
+  assert.deepEqual(typed, ["ArrowDown", "ArrowDown", "ArrowDown"]);
+  press("j");
+  run_timers();
+  assert.equal(typed.length, 4);
+  press_all(press, "2k");
+  run_timers();
+  assert.deepEqual(typed.slice(4), ["ArrowUp", "ArrowUp"]);
+});
+
+test("a count over 100 stops at 100 repeats", () => {
+  const { panel_doc, focus, press, typed, run_timers } = fall_setup();
+  focus(panel_row(panel_doc));
+  press_all(press, "5000j");
+  run_timers();
+  assert.equal(typed.length, 100);
+});
+
+test("a count before l and h repeats them, and before G, gg, Enter and d it is dropped", () => {
+  const { panel_doc, focus, press, typed, run_timers, removed } = fall_setup();
+  focus(panel_row(panel_doc));
+  press_all(press, "2l");
+  press_all(press, "2h");
+  press_all(press, "4G");
+  press_all(press, "4gg");
+  press_all(press, "3");
+  press("Enter");
+  run_timers();
+  assert.deepEqual(typed, ["ArrowRight", "ArrowRight", "ArrowLeft", "ArrowLeft", "End", "Home", "Enter"]);
+  press("j");
+  run_timers();
+  assert.equal(typed.at(-1), "ArrowDown");
+  assert.equal(typed.length, 8, "a dropped count came back");
+  assert.deepEqual(removed, []);
+});
+
+test("in the open tabs panel a count before d closes one tab", () => {
+  const env = setup({ panel_url: OPEN_TABS_URL });
+  const tab_element = { localName: "tab" };
+  const row = panel_row(env.panel_doc, { tabElement: tab_element } as Partial<FakeNode>);
+  env.focus(row);
+  press_all(env.press, "3d");
+  assert.equal(env.removed.length, 1);
+});
+
+test("Escape clears a count", () => {
+  const { panel_doc, focus, press, typed, run_timers } = fall_setup();
+  focus(panel_row(panel_doc));
+  press_all(press, "5");
+  press("Escape");
+  press("j");
+  run_timers();
+  assert.deepEqual(typed, ["ArrowDown"]);
+});
+
+test("a focus move clears a count", () => {
+  const { panel_doc, focus, press, typed, run_timers } = fall_setup();
+  const row = panel_row(panel_doc);
+  focus(row);
+  press("5");
+  focus(panel_row(panel_doc));
+  press("j");
+  run_timers();
+  assert.deepEqual(typed, ["ArrowDown"]);
+});
+
+test("digits typed in the search box stay text, and a 0 alone is no count", () => {
+  const env = fall_setup();
+  env.focus(make_node(env.panel_doc, "input", { type: "search" }));
+  for (const key of ["3", "0", "j"]) assert.equal(env.press(key).prevented, false, key);
+  env.focus(panel_row(env.panel_doc));
+  // The tree binds no 0, so it begins no path: it goes to Firefox, and a count does not start.
+  assert.equal(env.press("0").prevented, false);
+  env.press("j");
+  env.run_timers();
+  assert.deepEqual(env.typed, ["ArrowDown"]);
+});
+
+test("a 0 follows the page's rule: a key of the tree when no count is typed, a digit after one", () => {
+  const env = fall_setup({ written: state({ tree: { children: { ...FALL_TREE.children, "0": "forward" }, line_keys: [":"] } }) });
+  env.focus(panel_row(env.panel_doc));
+  assert.ok(env.press("0").prevented);
+  assert.deepEqual(env.runs(), [{ keys: "0", count: 0 }]);
+  press_all(env.press, "10j");
+  env.run_timers();
+  assert.equal(env.typed.length, 10);
+  assert.equal(env.runs().length, 1);
+});
+
+test("a digit a sidebar row binds is the row's", () => {
+  const env = fall_setup({ written: state({ tree: FALL_TREE, sidebar_keys: [...SIDEBAR_KEYS, { keys: ["5"], id: "sidebar.close_item" }] }) });
+  env.focus(panel_row(env.panel_doc));
+  press_all(env.press, "2j");
+  env.run_timers();
+  assert.equal(env.typed.length, 2);
+});
+
+test("a count before a key that falls through goes into the walk: 3t, 3gt and 3: run with count 3", async () => {
+  const env = fall_setup();
+  env.focus(panel_row(env.panel_doc));
+  press_all(env.press, "3t");
+  assert.deepEqual(env.runs(), [{ keys: "t", count: 3 }]);
+  press_all(env.press, "12");
+  env.press("g");
+  assert.ok(env.press("t").prevented);
+  assert.equal(env.held(), undefined);
+  assert.deepEqual(env.runs().at(-1), { keys: "g t", count: 12 });
+  press_all(env.press, "3:");
+  assert.deepEqual(env.runs().at(-1), { keys: ":", count: 3 });
+  env.answer_runs();
+  await settle();
+  env.run_timers();
+});
+
+test("a count before a prefix of the tree keeps the walk pending for its second key", () => {
+  const env = fall_setup();
+  env.focus(panel_row(env.panel_doc));
+  press_all(env.press, "2y");
+  assert.equal(env.held(), "sidebar_once");
+  env.press("y");
+  assert.deepEqual(env.runs(), [{ keys: "y y", count: 2 }]);
+});
+
+test("a count before a key the tree lacks goes to Firefox and is gone, and the count does not reach the next key", () => {
+  const env = fall_setup();
+  env.focus(panel_row(env.panel_doc));
+  press_all(env.press, "3");
+  assert.equal(env.press("q").prevented, false);
+  env.press("t");
+  assert.deepEqual(env.runs(), [{ keys: "t", count: 0 }]);
+});
+
+test("a digit the tree binds at its root runs its binding with no count typed, and counts once one is typed", () => {
+  const env = fall_setup({ written: state({ tree: { children: { ...FALL_TREE.children, "5": "forward" }, line_keys: [":"] } }) });
+  env.focus(panel_row(env.panel_doc));
+  assert.ok(env.press("5").prevented);
+  assert.deepEqual(env.runs(), [{ keys: "5", count: 0 }]);
+  press_all(env.press, "25t");
+  assert.deepEqual(env.runs().at(-1), { keys: "t", count: 25 });
+});
+
+test("a held g that begins no path with the next key drops its count too: 3g: runs : with count 0", () => {
+  const env = fall_setup();
+  env.focus(panel_row(env.panel_doc));
+  press_all(env.press, "3g:");
+  assert.deepEqual(env.runs(), [{ keys: ":", count: 0 }]);
+});
+
+test("a count before a native leaf reaches the leaf: 3 then a repeating scroll key scrolls three times", () => {
+  const env = fall_setup({ written: state({ tree: { children: { x: { native: "scroll.lines", args: { count: 10 }, count_rule: "repeat" } } } }) });
+  env.focus(panel_row(env.panel_doc));
+  press_all(env.press, "3x");
+  assert.deepEqual(env.scrolls().map(({ id }) => id), ["scroll.lines", "scroll.lines", "scroll.lines"]);
+  env.press("x");
+  assert.equal(env.scrolls().length, 4);
+});
+
+test("in the strip a count before j moves the strip's focus that many items, clamped to the last", () => {
+  const { strip_tabs, tab_container, focus, press } = fall_setup({ vertical: true });
+  focus(strip_tabs[0]!);
+  tab_container.ariaFocusedItem = strip_tabs[0]!;
+  press_all(press, "2j");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[1]);
+  press_all(press, "99j");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs.at(-1));
+});
+
 // ---- Container keys in the vertical strip, `c` and `C`.
 
 const C_TREE = { children: { c: { children: { a: "forward", b: "forward" } }, C: { children: { a: "forward" } }, g: { children: { t: "forward" } } } };
