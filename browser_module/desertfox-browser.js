@@ -41,7 +41,7 @@
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
-//   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
+//   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes?, root_list? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. It shows the which-key root list until the first key, unless `group` is set or `root_list` is false. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
 //                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_taken` hears the extension take a line key's held text.
 //                              `hint_leaves: true` makes the hint keys act as they do on the tab's page, for a walk the page's own keys started. `return_focus_to` is the element that had the focus: the focus goes back to it after the leaf, by the one rule every one-shot shares.
 //                              `run_native`, `forward`, `hint_start` and `hint_paths` let a caller outside the page run the native, forward and hint leaves on its own target, and `modes` lets the tab's modes take a key first (see `once_walk`). The print dialog feature uses them.
@@ -55,6 +55,7 @@
 //   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }.
 //   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
 //   scope_tree(win)            In the sandbox: the state's raw tree of the keys a locked page runs, or undefined, and undefined whenever may_act(win) is false. A feature reads it as data, never trusting its shape.
+//   walk_tree(win)             In the sandbox: the raw tree key_walk walks in `win` now, the selected tab's site rule tree first, or undefined where key_walk gives no walk for the tree. Read as data, as scope_tree.
 //   normal_once_keys(win)      In the sandbox: the chords bound to the one-shot normal prefix, or [] whenever may_act(win) is false.
 //   pane_groups(win)           In the sandbox: the one-key prefixes that open the pane group, from the state, or ["e"] when it names none.
 //   sidebar_groups(win)        In the sandbox: the one-key prefixes of container keys the vertical tab strip walks on the focused tab, from the state, or [] when it names none.
@@ -1440,7 +1441,7 @@
         const walk = key_taker.walk({ window: win, browser, tree: address?.tree ?? state.tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths, modes: modes === true });
         if (!walk) return undefined;
         // The holder stops the keydown before the which-key feature's own listener hears it, so the list closes here.
-        let root_shown = options?.group === undefined;
+        let root_shown = options?.group === undefined && options?.root_list !== false;
         if (root_shown) tell_root_list(win, true);
         after_pending(win);
         const close_root = () => {
@@ -1479,6 +1480,13 @@
         return undefined;
       },
       scope_tree: (win) => state_for(win)?.tree,
+      walk_tree(win) {
+        const state = state_for(win);
+        const browser = win?.gBrowser?.selectedBrowser;
+        if (!state || !browser) return undefined;
+        const address = address_entry(state, win, browser);
+        return address?.off ? undefined : (address?.tree ?? state.tree);
+      },
       normal_once_keys: (win) => state_for(win)?.normal_once_keys ?? [],
       focus_keys: (win) => state_for(win)?.focus_keys ?? [],
       pane_groups(win) {
