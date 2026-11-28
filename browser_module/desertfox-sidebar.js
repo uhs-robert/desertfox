@@ -358,6 +358,15 @@
       win.gBrowser.selectedBrowser.focus();
     }
 
+    // The record of each window's listener, which holds the first key of a row and of a hint binding.
+    const records = new WeakMap();
+    function forget_held_keys(win) {
+      const record = records.get(win);
+      if (!record) return;
+      record.pending = undefined;
+      record.hint_held = [];
+    }
+
     // `group` is the token of a prefix the walk starts inside, with its key already typed: a pane group, which the sidebar holds itself.
     function start_once(win, group) {
       const element = core.focused_element(win);
@@ -370,6 +379,8 @@
       const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined };
       once.walk = core.key_walk(win, { group, return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
       if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
+      // A key typed before the chord is not the start of a row or a binding typed after the sequence.
+      forget_held_keys(win);
       core.hold_keys(win, ONCE_OWNER);
       onces.set(win, once);
       once_timer(win, once);
@@ -593,6 +604,7 @@
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
       const record = { pending: undefined, hint_held: [] };
+      records.set(win, record);
       const guarded = (handler) => (event) => {
         try {
           handler(event);
