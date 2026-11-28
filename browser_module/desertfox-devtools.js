@@ -289,7 +289,7 @@
 
   // ---- The E pane group.
   // `E` holds for a second key, then sends "E <key>" for the extension to read against its stored keymap, so the keymap's own pane moves (EH, EL, EJ) and the rest of the group run from here. This file names no pane command. Only a leaf the tree marks "forward" goes out, so a key the extension runs itself, a deeper prefix or a key the tree lacks goes on to DevTools.
-  // Docked DevTools only: a DevTools window has no tab for a pane command to act in. The table key is fixed `E` and ignores a remap of the group's key.
+  // Docked DevTools, a toolbox tab and a DevTools window: the module's own pane.move moves a DevTools window's toolbox, so no tab is needed there. The table key is fixed `E` and ignores a remap of the group's key.
   function define_pane_keys(core, prefix_hold) {
     const GROUP = "E";
     const group_of = (win) => {
@@ -304,7 +304,7 @@
 
     // The target is no field or frame here: the claim checked that before it called this.
     function start(win, target) {
-      if (!win.gBrowser || !core.may_act?.(win) || typeof core.send !== "function" || group_of(win) === undefined) return false;
+      if (!core.may_act?.(win) || typeof core.send !== "function" || group_of(win) === undefined) return false;
       return prefix_hold.start(win, target, (token) => {
         // Escape cancels the group and stays out of DevTools, which would open its split console.
         if (token === "<Escape>") return true;
