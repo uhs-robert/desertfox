@@ -98,7 +98,31 @@ export async function run_cases(context) {
   await setup("turn the module on and the bar", async () => {
     await steps.turn_on_module();
     await run_line(":set browser_bar true");
-    on_teardown(() => run_line(":unset browser_bar"));
+    // The private window of the last case closes asynchronously and the main window may not hold the focus yet, and the command line needs both the window and its page focused.
+    on_teardown(async () => {
+      const focus_snapshot = () =>
+        chrome(`(async () => {
+          const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+          const windows = [...Services.wm.getEnumerator("navigator:browser")].map((w) => ({ title: w.document.title, private: PrivateBrowsingUtils.isWindowPrivate(w), closed: w.closed, active: w === Services.focus.activeWindow }));
+          const element = Services.focus.focusedElement;
+          return JSON.stringify({ active_window: Services.focus.activeWindow?.document.title ?? null, focused_element: element ? element.localName + "#" + element.id : null, windows });
+        })()`);
+      try {
+        await poll_until("the private window gone and the main window and its page focused", () =>
+          chrome(`(async () => {
+            const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+            if ([...Services.wm.getEnumerator("navigator:browser")].some((w) => PrivateBrowsingUtils.isWindowPrivate(w))) return false;
+            const w = ${W};
+            w.focus();
+            const page = w.gBrowser.selectedBrowser;
+            page.focus();
+            return Services.focus.activeWindow === w && (Services.focus.focusedElement === page || Services.focus.focusedWindow === page.contentWindow);
+          })()`), { timeout_ms: 8000 });
+      } catch (error) {
+        throw new Error(`${error.message}, focus state ${await focus_snapshot()}`);
+      }
+      await run_line(":unset browser_bar");
+    });
   });
 
   await run_case("v on about:preferences shows CARET with caret browsing on, and Escape gives the pref back", async () => {
