@@ -50,6 +50,7 @@
   var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window"];
   var PAGE_HINT_FILTERS = ["links", "images"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
+  var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
   var DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev"];
   var MAX_DEVTOOLS_KEY_ROWS = 16;
   var DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
@@ -98,7 +99,10 @@
     "mark.step": { direction: "field_direction", steps: "int" },
     "page.jump": { direction: "jump_direction", steps: "int" },
     // Shows the which-key root list (`WhichKeyTable.root`). The core itself defines it, because the panel is drawn by the which-key file in each window.
-    [ROOT_LIST_COMMAND_ID]: {}
+    [ROOT_LIST_COMMAND_ID]: {},
+    // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
+    "mode.caret": {},
+    "mode.visual": { line: "optional_int" }
   };
   var CAPTURE_NATIVES = {
     "mark.add": { param: "key", sample: "a" },
@@ -109,7 +113,7 @@
   var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
   var MAX_SEQUENCE_KEYS = 8;
   var MAX_TREE_BYTES = 32 * 1024;
-  var HELLO_FEATURES = { hint_mode_keys: "hk", hint_links: "hb" };
+  var HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb" };
   var KNOWN_FEATURES = Object.values(HELLO_FEATURES);
   var bad = (problem) => ({ ok: false, problem });
   var is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -134,6 +138,7 @@
     if (kind === "position_op") return POSITION_OPS.some((each) => each === value) ? void 0 : `must be one of ${POSITION_OPS.join(", ")}`;
     if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${MODULE_MODES.join(", ")}`;
     if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? void 0 : "must be a page from the list";
+    if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
     if (kind === "optional_open_where") return value === void 0 || FIREFOX_PAGE_WHERE.some((where) => where === value) ? void 0 : `must be one of ${FIREFOX_PAGE_WHERE.join(", ")}`;
     if (kind === "optional_text") return value === void 0 || typeof value === "string" ? void 0 : "must be text";
     if (kind === "optional_int" && value === void 0) return void 0;

@@ -60,16 +60,31 @@ export const line_text_of = (leaf: TreeLeaf, allowed: ReadonlySet<string>): stri
   return word !== undefined && (allowed.has(word) || MODULE_LINE_WORDS.includes(word)) ? (text as string) : undefined;
 };
 
+// The mode command and the modes the module enters itself, as native commands. Item and insert mode stay out: they need DesertFox's page code.
+export const MODE_COMMAND_ID = "mode.set";
+const MODE_ENTRIES: Readonly<Record<string, Pick<NativeLeaf, "native" | "args">>> = {
+  caret: { native: "mode.caret", args: {} },
+  visual: { native: "mode.visual", args: { line: 0 } },
+  visual_line: { native: "mode.visual", args: { line: 1 } },
+};
 // Whether the module that said this hello runs a native command. A command added after the first module version waits for its hello flag, so an older module never gets a tree with a command it does not define (it refuses the whole tree for one). With no hello yet only the first commands are on.
 export type NativeAllowed = (id: string) => boolean;
 export const native_allowed_by = (hello: Pick<ModuleHello, "mode_keys"> | undefined): NativeAllowed => (id) => hello?.mode_keys === true || !(MODE_KEY_COMMAND_IDS as readonly string[]).includes(id);
 const ALL_NATIVE: NativeAllowed = () => true;
 
 // A leaf of one step that the module runs itself (the protocol's command list), with its args filled and checked by the registry. A capture is allowed for the natives of `CAPTURE_NATIVES` only: the leaf names the arg and leaves it out, and the module fills it from the key typed.
+// A `mode.set` leaf for caret, visual or line visual mode becomes the module's own mode command. The caller turns that off by refusing `mode.set` in `check_args`, for a module that does not say the `v` hello feature.
 export function native_leaf(leaf: TreeLeaf, check_args: CheckCommandArgs, allowed: NativeAllowed = ALL_NATIVE): NativeLeaf | undefined {
   if (has_guard(leaf) || leaf.steps.length !== 1) return undefined;
   const { invocation, capture, register, count_rule } = leaf.steps[0]!;
-  if (register !== undefined || invocation.prompt !== undefined || !is_module_command_id(invocation.id) || !allowed(invocation.id)) return undefined;
+  if (register !== undefined || invocation.prompt !== undefined) return undefined;
+  if (capture === undefined && invocation.id === MODE_COMMAND_ID) {
+    const mode = check_args(MODE_COMMAND_ID, invocation.args)?.["mode"];
+    const entry = typeof mode === "string" && Object.hasOwn(MODE_ENTRIES, mode) ? MODE_ENTRIES[mode] : undefined;
+    // Ignore and insert mode are the module's own `mode.set` command, below.
+    if (entry) return { ...entry, args: { ...entry.args }, ...(count_rule !== "ignore" && { count_rule }) };
+  }
+  if (!is_module_command_id(invocation.id) || !allowed(invocation.id)) return undefined;
   const captured = capture === undefined ? undefined : CAPTURE_NATIVES[invocation.id];
   if (capture !== undefined && captured?.param !== capture) return undefined;
   const filled = check_args(invocation.id, captured ? { ...invocation.args, [captured.param]: captured.sample } : invocation.args);
