@@ -365,7 +365,7 @@ test("unload takes every listener, observer, sheet and the bar away", () => {
   const fixture = started();
   fixture.firefox.write_state(state_with({}));
   fixture.run_frames();
-  assert.equal(fixture.sheets.size, 1);
+  assert.equal(fixture.sheets.size, 2, "the bar's sheet and the focus edge's");
   assert.ok(fixture.window.listener_count("unload") > 0);
   const ready_before = fixture.firefox.ready_listener_count();
   const pref_observers_before = fixture.firefox.pref_observer_count();
