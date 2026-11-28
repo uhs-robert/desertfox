@@ -528,6 +528,38 @@ test("the window action opens the link in a new window with a null principal and
   assert.deepEqual(two.copied, []);
 });
 
+test("a pick that says rapid keeps a copy session and a pick that says not rapid ends it and still joins its list, whatever the collect said", async () => {
+  const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20), link("https://three.test/", 20, 200)));
+  const [one, second, third] = two.chrome.page_root.children as [Node, Node, Node];
+  const session = await labelled_session(two, 7, "yank", { filter: "links", rapid: 1 });
+  const core = two.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+  const take = () => plain(core.take_picked_links(7, two.chrome.tabs.selectedTab));
+  const pick_saying = async (element: Node, rapid: number) => {
+    two.chrome.clock.now += SEEN_MS;
+    two.chrome.press(session.labels.get(two.id_of(7, element)!)!);
+    return two.pick(7, two.id_of(7, element)!, { rapid });
+  };
+  assert.equal((await pick_saying(one, 1))?.ok, true);
+  assert.equal(two.page_layers().length, 1, "a pick that said rapid ended the session");
+  assert.deepEqual(take(), [["https://one.test/", ""]]);
+  assert.equal((await pick_saying(second, 0))?.ok, true);
+  assert.equal(two.page_layers().length, 0, "a pick that said not rapid kept the session");
+  assert.deepEqual(take(), [["https://one.test/", ""], ["https://two.test/", ""]], "the last pick replaced the list");
+  assert.equal((await pick_saying(third, 1))?.ok, false, "a pick after the session ended ran");
+
+  for (const [session_number, collect_rapid, first_says, stays] of [[8, 1, 0, false], [9, undefined, 1, true]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)));
+    const [a] = run.chrome.page_root.children as [Node, Node];
+    const started = await labelled_session(run, session_number, "yank", { filter: "links", ...(collect_rapid !== undefined && { rapid: collect_rapid }) });
+    run.chrome.clock.now += SEEN_MS;
+    run.chrome.press(started.labels.get(run.id_of(session_number, a)!)!);
+    assert.equal((await run.pick(session_number, run.id_of(session_number, a)!, { rapid: first_says }))?.ok, true);
+    assert.equal(run.page_layers().length, stays ? 1 : 0, `a collect that said ${collect_rapid} and a pick that said ${first_says}`);
+    const core_of_run = run.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown };
+    assert.deepEqual(plain(core_of_run.take_picked_links(session_number, run.chrome.tabs.selectedTab)), [["https://one.test/", ""]]);
+  }
+});
+
 test("the hint key list in a rapid session shows over the labels, and the session stays rapid and picks on", async () => {
   const two = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)), {}, { hint_mode_keys: [{ key: "<F1>", op: "whichkey" }] });
   const [one, second] = two.chrome.page_root.children as [Node, Node];
@@ -663,7 +695,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.get(run.id_of(5, long)!), "x".repeat(protocol.CHROME_HINT_TEXT_CHARS));
   assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
-  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf");
+  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf rt");
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);
@@ -786,10 +818,18 @@ test("a text mode draw shows the typed text, swaps the active label's colors and
   await run.draw_text(3, [run.parts.print, run.parts.privacy], { key_line: 1 });
   assert.equal(run.layer_box().children.find((node) => node.className === "desertfox-hint-keys")!.textContent, "/: type text \u00b7 Tab: turn labels");
   assert.equal(run.layer_box().children.some((node) => node.className === "desertfox-hint-text"), false);
-  for (const [fields, why] of [[{ query: "a\u202eb" }, "a format character"], [{ query: "q".repeat(65) }, "a long query"], [{ active: 999999 }, "an active id of no target"], [{ key_line: 2 }, "a key line value"]] as const) {
+  for (const [fields, why] of [[{ query: "a\u202eb" }, "a format character"], [{ query: "q".repeat(65) }, "a long query"], [{ active: 999999 }, "an active id of no target"], [{ key_line: 2 }, "a key line value"], [{ key_line: 1, rapid: 2 }, "a rapid value"]] as const) {
     await run.draw_text(4, [run.parts.print], fields);
     assert.equal(run.layer_box().children.filter((node) => node.className === "desertfox-hint").length, 2, `a draw with ${why} showed`);
   }
+  const words = async (gen: number, fields: Record<string, unknown>) => {
+    await run.draw_text(gen, [run.parts.print, run.parts.privacy], { key_line: 1, ...fields });
+    return run.layer_box().children.find((node) => node.className === "desertfox-hint-keys")!.textContent;
+  };
+  assert.equal(await words(5, { rapid: 0 }), "/: type text \u00b7 Space: rapid \u00b7 Tab: turn labels");
+  assert.equal(await words(6, { rapid: 1 }), "/: type text \u00b7 Space: stop rapid \u00b7 Tab: turn labels");
+  assert.equal(await words(7, {}), "/: type text \u00b7 Tab: turn labels", "a draw with no rapid showed the Space words");
+  assert.equal(await words(8, { query: "pr", rapid: 1 }), "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels", "text mode showed the Space words");
 });
 
 test("Tab in label mode turns overlapping labels here, Shift-Tab back, and in text mode Tab only goes to the extension", async () => {

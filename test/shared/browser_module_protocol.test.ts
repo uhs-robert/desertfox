@@ -24,6 +24,7 @@ import {
   EXTENSION_TO_MODULE_KINDS,
   MAX_HELLO_BYTES,
   HELLO_FEATURES,
+  module_toggles_rapid,
   MAX_INSERT_KEY_ROWS,
   insert_keys_of,
   tab_range_keys_of,
@@ -796,4 +797,12 @@ test("the range table takes key rows of a known kind, and a bad row, a kind it d
   assert.deepEqual(kept.ok && kept.value.tab_range_keys, rows);
   const without = validate_module_state(state({ tab_range_keys: [{ keys: ["j"], kind: "jump" }] }));
   assert.ok(without.ok && without.value.tab_range_keys === undefined, "a bad table is left out and the state stays");
+});
+
+test("the Space toggle needs both hb and rt in the hello", () => {
+  assert.equal(module_toggles_rapid({ f: "hk hb rt" }), true);
+  assert.equal(module_toggles_rapid({ f: "rt hb" }), true);
+  for (const f of ["hk hb", "hk rt", "hb", "rt", "hk"]) assert.equal(module_toggles_rapid({ f }), false, f);
+  assert.equal(module_toggles_rapid({}), false);
+  assert.equal(module_toggles_rapid(undefined), false);
 });
