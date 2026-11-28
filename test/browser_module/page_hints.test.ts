@@ -646,7 +646,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.get(run.id_of(5, long)!), "x".repeat(protocol.CHROME_HINT_TEXT_CHARS));
   assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
-  assert.equal((run.firefox.hello() as { f?: string }).f, "hk hb");
+  assert.equal((run.firefox.hello() as { f?: string }).f, "hk hb hf");
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);
@@ -919,5 +919,86 @@ test("on about:firefoxview the sync button, a history or chat delete item and a 
     const { pick } = await labelled_session(run, 6);
     assert.equal((await pick(target))?.ok, true);
     assert.equal(target.clicks, 1, `a pick of ${target.localName} waited`);
+  }
+});
+
+// The filters and the focus action of a module with `hf`. The request names a filter and the module holds its selectors.
+const heading = (text: string, left: number, top: number) => el("h2", left, top, { text });
+const scroll_box = (left: number, top: number, overflow = "auto") => el("div", left, top, { scrollHeight: 500, clientHeight: 100, attrs: new Map([["overflow", overflow]]) });
+const with_styles = (run: ReturnType<typeof start_on>) =>
+  Object.assign(run.chrome.page_view, { getComputedStyle: (node: Node) => ({ overflowX: "visible", overflowY: node.getAttribute("overflow") ?? "visible", scrollSnapType: node.getAttribute("snap") ?? "none", touchAction: "auto" }) });
+
+test("the buttons filter labels buttons only, and the inputs filter labels text fields only, each picked as a click or a focus", async () => {
+  const { parts, build } = preferences();
+  const button_part = el("button", 200, 200);
+  const run = start_on("about:preferences", (root) => (build(root), root.append(button_part)));
+  const { pick } = await labelled_session(run, 5, "follow", { filter: "buttons" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, button_part)], "a toggle, a link or a field was labelled");
+  assert.equal((await pick(button_part))?.ok, true);
+  assert.equal(button_part.clicks, 1);
+
+  const inputs = start_on("about:preferences", (root) => (build(root), root.append(button_part)));
+  const picked = await labelled_session(inputs, 6, "follow", { filter: "inputs" });
+  assert.deepEqual(inputs.rows(6).map(([id]) => id), [inputs.id_of(6, parts.search)]);
+  assert.equal((await picked.pick(parts.search))?.ok, true);
+  assert.equal((parts.search as unknown as { focused: number }).focused, 1);
+});
+
+test("the every and prose filters label boxes that are no control, and a box that holds a grant waits for Enter like the grant", async () => {
+  const text = el("p", 20, 20, { text: "hello" });
+  const wrapper = el("div", 20, 60, { text: "row" });
+  const remove = el("button", 20, 60);
+  remove.setAttribute("action", "remove");
+  wrapper.append(remove);
+  const empty = el("div", 300, 300);
+  const run = start_on("about:addons", (root) => root.append(text, wrapper, empty));
+  const { pick } = await labelled_session(run, 5, "follow", { filter: "prose" });
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, text)!, run.id_of(5, wrapper)!].sort(), "a box with no own text was labelled");
+  assert.equal((await pick(text))?.ok, true);
+  assert.equal(text.clicks, 1);
+
+  const every = start_on("about:addons", (root) => root.append(text, wrapper, empty));
+  const picked = await labelled_session(every, 6, "follow", { filter: "every" });
+  assert.equal((await picked.pick(wrapper))?.ok, true);
+  assert.equal(wrapper.clicks, 0, "a box holding Remove clicked with no Enter");
+  assert.ok(every.marked());
+  every.chrome.clock.now += DWELL_MS;
+  every.chrome.press("Enter");
+  assert.equal(wrapper.clicks, 1);
+});
+
+test("the focus action focuses a heading or a scroll box through a tabindex that goes on blur, and only a focus filter goes with it", async () => {
+  const title = heading("Privacy", 20, 20);
+  const box_part = scroll_box(20, 100);
+  const plain_box = el("div", 20, 300);
+  const slider = el("div", 300, 100, { className: "swiper" });
+  const run = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider));
+  with_styles(run);
+  const headings = await labelled_session(run, 5, "focus", { filter: "headings" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, title)]);
+  title.focus = () => void (title.focused = ((title.focused as number | undefined) ?? 0) + 1);
+  assert.equal((await headings.pick(title))?.ok, true);
+  assert.equal(title.getAttribute("tabindex"), "-1");
+  assert.equal(title.clicks, 0, "a focus clicked");
+  title.fire("blur");
+  assert.equal(title.getAttribute("tabindex"), null);
+
+  const scroll = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider));
+  with_styles(scroll);
+  assert.equal(scroll.hint_key(), true);
+  assert.equal((await scroll.collect(6, "focus", undefined, { filter: "scrollable" }))?.ok, true);
+  assert.deepEqual(scroll.rows(6).map(([id]) => id), [scroll.id_of(6, box_part)]);
+  const swipe = start_on("about:preferences", (root) => root.append(title, box_part, plain_box, slider));
+  with_styles(swipe);
+  assert.equal(swipe.hint_key(), true);
+  assert.equal((await swipe.collect(7, "focus", undefined, { filter: "swipeable" }))?.ok, true);
+  assert.deepEqual(swipe.rows(7).map(([id]) => id).sort(), [swipe.id_of(7, box_part)!, swipe.id_of(7, slider)!].sort());
+
+  // A focus with no focus filter, a click filter or the images filter is refused whole, and so is a click filter on a link action.
+  for (const [action, filter] of [["focus", undefined], ["focus", "buttons"], ["focus", "links"], ["follow", "scrollable"], ["follow", "headings"], ["tab", "buttons"], ["yank", "every"]] as const) {
+    const refused = start_on("about:preferences", (root) => root.append(title, box_part));
+    assert.equal(refused.hint_key(), true);
+    assert.equal((await refused.collect(8, action, undefined, filter === undefined ? {} : { filter }))?.ok, false, `${action} ${filter}`);
+    assert.equal(refused.rows(8).length, 0);
   }
 });
