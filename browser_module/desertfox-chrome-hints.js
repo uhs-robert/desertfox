@@ -671,7 +671,7 @@
       end_confirm();
       end_session(true);
       if (!core.hold_keys(win, KEY_OWNER)) throw new Error("another feature holds the window's keys");
-      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || panel?.panel.id === DOORHANGER_ID, typed: "", typed_at: 0, counts_at: Infinity, labels: undefined, look: { theme, panel, frame_win, page } };
+      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || needs_typed_label(panel), typed: "", typed_at: 0, counts_at: Infinity, labels: undefined, look: { theme, panel, frame_win, page } };
       session.undo.push(() => core.release_keys(win, KEY_OWNER));
       try {
         add_session_parts(win, found, theme, panel, frame_win, page);
@@ -681,6 +681,9 @@
         throw error;
       }
     }
+
+    // Where a pick can grant, the label the user typed must name the target, so an extension cannot pick another control: a page of Firefox's own, a doorhanger and a grant panel.
+    const needs_typed_label = (panel) => panel?.panel.id === DOORHANGER_ID || panel?.row.at_once !== undefined;
 
     function add_session_parts(win, found, theme, panel, frame_win, page) {
       const doc = win.document;
@@ -748,7 +751,7 @@
 
     const panel_place = (opened) => {
       const { view, found } = panel_targets(opened.panel, opened.row);
-      return { found, places: { panel: { panel: opened.panel, view } } };
+      return { found, places: { panel: { panel: opened.panel, view, row: opened.row } } };
     };
 
     function collect({ session: tag, window_id, colors }) {
@@ -1157,7 +1160,7 @@
       const row = closest_of(element, (at) => at.localName === "richlistitem");
       if (row === element) observer.observe(element, { attributes: true, attributeFilter: ["state", "verdict", "hidden"] });
       else {
-        observer.observe(element, { attributes: true, attributeFilter: ["class", "command", "hidden", "id"] });
+        observer.observe(element, { attributes: true, attributeFilter: ["class", "command", "hidden", "id", "pressed"] });
         if (row) observer.observe(row, { attributes: true, attributeFilter: ["state", "verdict"] });
       }
       const prompt = prompt_of(element);

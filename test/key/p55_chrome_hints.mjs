@@ -56,6 +56,8 @@ export async function run_cases(context) {
         delete blocker.isRedirectBlocked;
       }
     })()`);
+  // A grant surface counts a typed key only once its labels have shown a while, as a user's first key comes after reading them.
+  const labels_seen = () => sleep(450);
   const label_of = (labels, target) => labels.find((label) => label.target === target)?.text;
 
   // A group around the last tab, which a test folds through its label. Any earlier group is dissolved first, and the teardown dissolves this one.
@@ -78,6 +80,7 @@ export async function run_cases(context) {
     await focus_page();
     await press_keys("g", "B");
     await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
+    await labels_seen();
     return labels_now();
   }
   async function expect_no_layer(what) {
@@ -432,6 +435,7 @@ export async function run_cases(context) {
     });
     await press_keys("g", "B");
     await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
+    await labels_seen();
     return labels_now();
   }
   const permission_state = (permission) => chrome(`(async () => Services.perms.testPermissionFromPrincipal(${W}.gBrowser.contentPrincipal, ${JSON.stringify(permission)}))()`);
