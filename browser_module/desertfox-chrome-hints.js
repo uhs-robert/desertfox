@@ -1505,7 +1505,7 @@
         return { ok: true };
       }
       if (page && page.action !== "follow") return run_link(win, target_address(element, page.filter), page.action, keep);
-      if (grants(win, element) || (WRAPPER_FILTERS.includes(page?.filter) && holds_grant(win, element))) {
+      if (grants(win, element) || (WRAPPER_FILTERS.includes(page?.filter) && (in_grant(win, element) || holds_grant(win, element)))) {
         // A control can come to grant after the collect, as when a prompt's Remember is ticked.
         if (!keyed) return { ok: false, error: "Type the hint key to pick this" };
         if (!begin_confirm(win, target, look)) return { ok: false, error: "Another feature holds the window's keys" };
@@ -1525,8 +1525,14 @@
       element.focus();
     }
 
-    // `every` and `prose` label wrappers, not only controls. A click on a wrapper reaches its own handlers, which may act on a control inside, so a wrapper that holds a grant waits for Enter as that control does.
+    // `every` and `prose` label wrappers, not only controls. A click on a wrapper reaches its own handlers, which may act on a control inside, so a wrapper that holds a grant, or sits in one, waits for Enter as that control does.
     const WRAPPER_FILTERS = ["every", "prose"];
+    // The same from outside: a click on a box inside a control that grants reaches the control, and so does a click on the text of a label whose control grants. The walk goes up through shadow hosts and tests element nodes only.
+    function in_grant(win, element) {
+      for (let at = element; at; at = at.parentNode ?? at.host) if (at.nodeType === 1 && grants(win, at)) return true;
+      const control = element.closest?.("label")?.control;
+      return control ? grants(win, control) : false;
+    }
     const holds_grant = (win, element) => [...every_under(element), ...(shadow_of(element) ? every_under(shadow_of(element)) : [])].some((inner) => grants(win, inner));
 
     // A pick of a target in a content process: the route's frame script checks and runs it, and a link action brings back the link's address. A grant only marks it here.

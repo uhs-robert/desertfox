@@ -27,6 +27,7 @@ export class Node {
   className = "";
   text = "";
   clicks = 0;
+  nodeType = 1;
   tabIndex = -1;
   scrollHeight = 0;
   clientHeight = 0;

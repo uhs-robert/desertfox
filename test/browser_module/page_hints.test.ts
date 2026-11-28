@@ -1002,3 +1002,32 @@ test("the focus action focuses a heading or a scroll box through a tabindex that
     assert.equal(refused.rows(8).length, 0);
   }
 });
+
+test("the every and prose filters wait for Enter when the target sits inside a grant control or in a label whose control grants", async () => {
+  // about:addons: the private windows choice is a label around a radio and a span of text.
+  const radio = el("input", 20, 20, { type: "radio", name: "private-browsing" });
+  const words = el("span", 60, 20, { text: "Allow" });
+  const choice = el("label", 20, 20, { control: radio });
+  choice.append(radio, words);
+  for (const filter of ["prose", "every"]) {
+    const run = start_on("about:addons", (root) => root.append(choice));
+    const { pick } = await labelled_session(run, 5, "follow", { filter });
+    assert.equal((await pick(words))?.ok, true);
+    assert.equal(words.clicks, 0, `${filter}: the label's text clicked with no Enter`);
+    assert.ok(run.marked(), `${filter}: no mark`);
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("Enter");
+    assert.equal(words.clicks, 1, `${filter}: the user's Enter did not click`);
+    words.clicks = 0;
+  }
+  // about:firefoxview: the dismiss button is a host with the class and a button in its shadow root.
+  const inner = el("button", 20, 20);
+  const dismiss = el("moz-button", 20, 20, { className: "dismiss-button" });
+  dismiss.openOrClosedShadowRoot = Object.assign(new Node("#shadow"), { host: dismiss });
+  dismiss.openOrClosedShadowRoot.append(inner);
+  const run = start_on("about:firefoxview", (root) => root.append(dismiss));
+  const { pick } = await labelled_session(run, 6, "follow", { filter: "every" });
+  assert.equal((await pick(inner))?.ok, true);
+  assert.equal(inner.clicks, 0, "the dismiss button's inner button clicked with no Enter");
+  assert.ok(run.marked());
+});
