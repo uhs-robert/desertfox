@@ -44,6 +44,9 @@ export class FakeNode {
     if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this);
     this.parent = undefined;
   }
+  get parentElement(): FakeNode | undefined {
+    return this.parent;
+  }
   get textContent(): string {
     return this.children.length > 0 ? this.children.map((child) => child.textContent).join("") : this.text;
   }
@@ -140,7 +143,9 @@ export function create_bar_fixture(options: BarOptions = {}) {
       paddingRight: "8px",
       content: pseudo === "::after" ? (options.root_style?.["nav-after"] ?? "none") : "",
       backgroundSize: "12px 12px",
-      getPropertyValue: (name: string) => options.root_style?.[name] ?? "",
+      backgroundColor: node.id === "desertfox-statusbar" ? (options.root_style?.["bar-background"] ?? "") : node.tag === "html" ? (options.root_style?.["root-background"] ?? "rgba(0, 0, 0, 0)") : "rgba(0, 0, 0, 0)",
+      color: node.id === "desertfox-statusbar" ? (options.root_style?.["bar-color"] ?? "") : "",
+      getPropertyValue: (name: string) => node.style_values.get(name) ?? options.root_style?.[name] ?? "",
     }),
     matchMedia: () => ({
       get matches() {

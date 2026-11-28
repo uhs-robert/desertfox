@@ -10,7 +10,7 @@ import type { FakeEvent } from "./fake_firefox.ts";
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const TABLE = [...protocol.DEVTOOLS_TREE_KEYS, protocol.DEVTOOLS_HINT_KEY, protocol.DEVTOOLS_VISUAL_KEY];
+const TABLE = [...protocol.DEVTOOLS_TREE_KEYS, protocol.DEVTOOLS_HINT_KEY, protocol.DEVTOOLS_HINT_SEMICOLON_KEY, protocol.DEVTOOLS_VISUAL_KEY];
 const STATE = { v: 1, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }], tabs: {} };
 const SHOWN = { left: 0, top: 0, bottom: 500, right: 500, width: 500, height: 500 };
 const BELOW = { left: 0, top: 900, bottom: 920, right: 500, width: 500, height: 20 };
@@ -467,7 +467,7 @@ test("v outside any area, or in an area with no shown text, starts nothing", asy
 });
 
 test("with no visual table, or with no v row, v starts nothing, and the tree keys still work", async () => {
-  for (const setup of [{ visual_table: null }, { table: [...protocol.DEVTOOLS_TREE_KEYS, protocol.DEVTOOLS_HINT_KEY] }]) {
+  for (const setup of [{ visual_table: null }, { table: [...protocol.DEVTOOLS_TREE_KEYS, protocol.DEVTOOLS_HINT_KEY, protocol.DEVTOOLS_HINT_SEMICOLON_KEY] }]) {
     const { ready, press, output, console_doc } = started(setup);
     await ready();
     assert.equal(press("v", output).prevented, false, JSON.stringify(setup));

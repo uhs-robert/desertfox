@@ -1046,6 +1046,22 @@ test("gB in the vertical strip starts the lent hints", () => {
   assert.equal(calls.length, 1);
 });
 
+test("a g typed before the one-shot chord does not join a B typed after the sequence, and gB works again after it", async () => {
+  const run = once_setup({ written: state({ tree: ONCE_TREE, normal_once_keys: ["<A-o>"], chrome_hint_keys: HINT_KEYS }) });
+  const calls = with_lent_start(run);
+  run.focus(panel_row(run.panel_doc));
+  run.press("g");
+  assert.ok(run.press("o", { altKey: true }).prevented);
+  assert.equal(run.held(), "sidebar_once");
+  assert.ok(run.press("Escape").prevented);
+  assert.equal(run.held(), undefined);
+  run.press("B");
+  assert.deepEqual(calls, [], "the g from before the sequence started hints");
+  run.press("g");
+  run.press("B");
+  assert.equal(calls.length, 1);
+});
+
 test("a binding that is not whole, one typed in the search box, a refused start or no lent start leave the keys as they were", () => {
   const half = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const half_calls = with_lent_start(half);
@@ -1605,4 +1621,14 @@ test("a key the sidebar takes while the root list is up hides the list, because 
   world.press("?", { altKey: true });
   assert.ok(world.press("[", { ctrlKey: true }).prevented);
   assert.deepEqual(world.shown, [true, false]);
+});
+
+test("a g held before the extension's ask arms <A-o> leaves the core, so no sidebar panel shows under the hold", async () => {
+  const env = once_setup();
+  env.focus(panel_row(env.panel_doc));
+  env.press("g");
+  assert.deepEqual(pending_of(env), { keys: ["g"], source: "sidebar" });
+  assert.equal((await env.arm())?.ok, true);
+  assert.equal(env.held(), "sidebar_once");
+  assert.equal(pending_of(env), null);
 });

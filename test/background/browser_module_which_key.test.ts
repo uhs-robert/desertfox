@@ -120,7 +120,7 @@ test("a panel shows the page panel's rows for the same keys: the label, the grou
 });
 
 test("the default table stays small beside its cap", () => {
-  const with_modes = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, mode_rows_of())!;
+  const with_modes = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
   assert.ok(with_modes.modes?.sidebar && with_modes.modes.range, "the sets are not measured");
   const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
   assert.ok(bytes < 16 * 1024, `${bytes} bytes`);
@@ -194,7 +194,7 @@ test("the state carries the table beside the tree, and a keymap change rewrites 
   const { module, config, state } = setup();
   await module.sync();
   // No hello yet, so the mode keys are not in the tree and not in the table.
-  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined)), find_command, false, false, false, mode_rows_of()));
+  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, real_check, native_allowed_by(undefined)), find_command, false, false, false, false, mode_rows_of()));
   assert.ok(state()?.which_key?.modes?.sidebar?.["g"], "the state's table has no sidebar panels");
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();
@@ -341,7 +341,7 @@ test("the module's own hello decides whether the hover, double click and downloa
 });
 
 test("the sidebar panel set lists the sidebar's own rows and the hint.browser binding, and the range set the range's prefixes", () => {
-  const table = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, mode_rows_of())!;
+  const table = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
   assert.deepEqual(Object.keys(table.modes!.sidebar!), ["g"]);
   assert.deepEqual([table.modes!.sidebar!["g"]!.title, panel_rows(table.modes!.sidebar!["g"])], [["+Go"], ["B Hint browser buttons", "g First row"]]);
   assert.notDeepEqual(table.modes!.sidebar!["g"]!.rows, table.panels["g"]!.rows, "the sidebar g lists the Go group");
@@ -353,18 +353,18 @@ test("the sidebar panel set lists the sidebar's own rows and the hint.browser bi
 
 test("the panel sets follow the keymap: a remapped prefix moves its panel, and with no rows or which-key off there is no set", () => {
   const keymap = compiled({ ...empty_config(), keymap: { sidebar: { gg: null, zf: { id: "sidebar.first", label: "First row" } }, normal: { gB: null, ",B": { id: "hint.browser" } }, tab_visual: { yy: null, yu: null, yo: null, yt: null } } as never });
-  const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, false, false, mode_rows_of(keymap))!;
+  const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, false, false, false, mode_rows_of(keymap))!;
   assert.deepEqual(Object.keys(table.modes!.sidebar!).sort(), [",", "z"]);
   assert.deepEqual(table.modes!.sidebar![","]!.rows.map((row) => row.keys), ["B"]);
   assert.deepEqual(panel_rows(table.modes!.sidebar!["z"]), ["f First row"]);
   assert.deepEqual(Object.keys(table.modes!.range!), ["g"]);
   assert.equal(which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command)!.modes, undefined, "no rows gave a set");
-  const off = which_key_table_of_keymap({ ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms: 0 }, DEFAULT_TREE, find_command, true, false, false, mode_rows_of())!;
+  const off = which_key_table_of_keymap({ ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms: 0 }, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
   assert.equal(off.modes, undefined);
 });
 
 test("the validator keeps the known panel sets, drops an unknown source and refuses a bad set or one over its cap", () => {
-  const table = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, mode_rows_of())!;
+  const table = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
   const panel = table.modes!.sidebar!["g"]!;
   assert.deepEqual(which_key_table_of({ ...table, modes: { ...table.modes, devtools_later: { g: panel } } })?.modes, table.modes);
   assert.equal(which_key_table_of({ ...table, modes: { sidebar: { g: { title: [], rows: [] } } } }), undefined);
@@ -379,7 +379,25 @@ test("panel sets over their limit are left out, and the locked-page panels and t
   const keymap = compiled({ ...empty_config(), keymap: { sidebar } as never });
   const rows = mode_rows_of(keymap);
   assert.ok(rows.sidebar_keys.length > MAX_WHICH_KEY_MODE_PANELS, "the keymap did not make enough prefixes");
-  const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, false, false, rows)!;
+  const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, false, false, false, rows)!;
   assert.equal(table.modes, undefined);
   assert.ok(table.root && Object.keys(table.panels).length > 0);
+});
+
+test("the text copy keys are listed only for a module that says ht, in the table and from the module's own hello", async () => {
+  const rows = (table: ReturnType<typeof table_of>, path: string) => table!.panels[path]?.rows.map((row) => row.keys) ?? [];
+  const with_texts = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, true);
+  const without = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, false);
+  for (const key of ["t", "h", "c"]) {
+    assert.ok(rows(with_texts, "; y").includes(key), `; y ${key} missing with ht`);
+    assert.ok(!rows(without, "; y").includes(key), `; y ${key} listed without ht`);
+  }
+  assert.ok(!rows(with_texts, "; y").includes("i"), "the picture copy is listed before it exists");
+  const keys_in = async (f: string) => {
+    const { module, state } = setup({ hello: { v: 1, module_version: "1", f } });
+    await module.sync();
+    return state()?.which_key?.panels["; y"]?.rows.map((row) => row.keys) ?? [];
+  };
+  assert.ok((await keys_in("hb hf hx ht")).includes("t"));
+  assert.ok(!(await keys_in("hb hf hx")).includes("t"));
 });

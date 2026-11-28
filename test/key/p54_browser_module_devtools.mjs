@@ -1,6 +1,6 @@
 // The browser module's DevTools tree keys: j, k, h and l in the Inspector markup, the Debugger sources, Storage and Network, docked, in a DevTools window and in a toolbox tab.
 // Also what it leaves to DevTools: every other key, Escape (the split console), the console input, and every key with the setting browser_module off.
-// And hints in DevTools: f labels the tool tabs and the markup lines, a label picks, Escape ends them, docked and in a DevTools window, with a module that does not say devtools_hints and with a lost ask.
+// And hints in DevTools: f or ; labels the tool tabs and the markup lines, a label picks, Escape ends them, docked and in a DevTools window, with a module that does not say devtools_hints and with a lost ask.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
@@ -381,11 +381,11 @@ export async function run_cases(context) {
   const layers = () => chrome(LAYER_COUNT);
   const query_text = () => chrome(`(async () => { ${TOOLBOX} const docs = [tb.doc]; for (const doc of docs) for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) docs.push(frame.contentDocument); for (const doc of docs) for (const host of doc.querySelectorAll(".${HINT_HOST}")) { const node = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-text"); if (node) return node.textContent; } return null; })()`);
   const tool_now = () => chrome(`(async () => { ${TOOLBOX} return tb.currentToolId; })()`);
-  async function start_hints(what) {
+  async function start_hints(what, key = "f") {
     on_teardown(async () => {
       if ((await layers()) > 0) await press_keys("-k", "Escape");
     });
-    await press_keys("f");
+    await press_keys(key);
     await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
     return labels_now();
   }
@@ -429,6 +429,18 @@ export async function run_cases(context) {
     await expect_no_layer("Escape");
     await sleep(NO_EFFECT_MS);
     expect(!(await chrome(`(async () => { ${TOOLBOX} return tb.splitConsole; })()`)), "Escape opened the split console");
+  });
+
+  await run_case("docked hints: ; starts the same labels as f, and Escape ends them", async () => {
+    await home("bm_dt_hints_semicolon");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    const labels = await start_hints("semicolon", ";");
+    expect(labels.some(({ target }) => target === "toolbox-tab-webconsole"), `; labelled no tool tab: ${JSON.stringify(labels.map(({ target }) => target))}`);
+    await press_keys("-k", "Escape");
+    await expect_no_layer("Escape after ;");
   });
 
   await run_case("docked hints: / opens text mode with the typed text shown, Tab keeps it open, and typing a tool's name picks it", async () => {
@@ -503,7 +515,7 @@ export async function run_cases(context) {
       await moves("l", markup_state, ["section", true], "the tree keys stay: l expands");
     } finally {
       await set_session_value(HELLO_KEY, own_hello);
-      await poll_until("the hint key to come back with the module's own hello", async () => (await last_table()) === "jkhlfv/nNgJK:", { timeout_ms: 5000 });
+      await poll_until("the hint key to come back with the module's own hello", async () => (await last_table()) === "jkhlf;v/nNgJK:", { timeout_ms: 5000 });
     }
   });
 

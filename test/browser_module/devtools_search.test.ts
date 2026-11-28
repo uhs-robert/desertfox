@@ -270,7 +270,7 @@ test("Escape in the box stays DevTools' while the suggestion popup shows, with a
   assert.deepEqual(dom.lines[0]!.dispatched, []);
   assert.equal(press("Escape", dom.box), true, "the kept line outlives the passed Escapes");
   assert.deepEqual(dom.lines[0]!.dispatched.length, 3);
-  const older = started({ table: [...protocol.DEVTOOLS_TREE_KEYS, protocol.DEVTOOLS_HINT_KEY, protocol.DEVTOOLS_VISUAL_KEY] });
+  const older = started({ table: [...protocol.DEVTOOLS_TREE_KEYS, protocol.DEVTOOLS_HINT_KEY, protocol.DEVTOOLS_HINT_SEMICOLON_KEY, protocol.DEVTOOLS_VISUAL_KEY] });
   await settle();
   older.dom.inspector.focus_on(older.dom.box);
   assert.equal(older.press("/", older.dom.lines[0]!), false, "/ without the search rows");
