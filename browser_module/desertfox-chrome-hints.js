@@ -615,9 +615,11 @@
 
     // Selects the row and types Enter into the focused tree, which opens a bookmark and toggles a folder as the user's own Enter does. The key goes out after this event, so the row is checked again then.
     // The window's keys are held while it goes out, so the sidebar's listener does not read the typed Enter as its own open key.
-    function pick_tree_row(win, { tree_row }) {
+    function pick_tree_row(win, { tree_row, drawn }) {
       const { tree, row } = tree_row;
-      if (!tree_row_shown(win, tree_row)) return { ok: false, error: "The hint's target moved" };
+      // A row still in view can sit a row away from its label after a scroll.
+      const now = tree_row_shown(win, tree_row) ? tree_row_now(win, tree_row) : undefined;
+      if (!now || box_moved(drawn, now)) return { ok: false, error: "The hint's target moved" };
       tree.view.selection.select(row);
       tree.focus();
       const sent = core.type_key(win, "Enter", () => {
