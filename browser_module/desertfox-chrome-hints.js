@@ -617,11 +617,14 @@
         return;
       }
       push_key(typed, event.repeat);
-      if ((typed.token === "<Tab>" || typed.token === "<S-Tab>") && session.query === undefined) rotate_labels(session, typed.token === "<S-Tab>");
+      if ((typed.token === "<Tab>" || typed.token === "<S-Tab>") && session.query === undefined) rotate_labels([session.layers.window, session.layers.panel], typed.token === "<S-Tab>");
     }
 
     // A character that left one match picked it while the rest of the word was still being typed: those letters are the grace's to drop.
     let grace = null;
+    const start_grace = (win) => {
+      grace = { win, until: time_now(win) + TEXT_PICK_GRACE_MS };
+    };
     function grace_takes(win, event) {
       if (grace?.win !== win) return false;
       if (time_now(win) > grace.until) {
@@ -1003,14 +1006,20 @@
       return node;
     }
 
+    // The key line and the typed text of text mode, as nodes for the window layer. Both go first in a layer, so labels paint over them.
+    function status_nodes(doc, page, { query, key_line }) {
+      const nodes = [];
+      if (key_line) nodes.push(text_node(doc, "desertfox-hint-keys", page ? PAGE_KEY_LINE_STYLE : KEY_LINE_STYLE, query === undefined ? KEY_LINE_LABELS : KEY_LINE_TEXT));
+      if (query !== undefined) nodes.push(text_node(doc, "desertfox-hint-text", page ? PAGE_QUERY_STYLE : QUERY_STYLE, `text: ${query}`));
+      return nodes;
+    }
+
     // Replaces every label with the rows of one complete draw. Each box is read now, so a label sits where its target is at this draw, and a pick checks against that.
     // `query` and `active` are the typed text and the active match of text mode, and `key_line` whether the key line shows.
     function apply_draw(rows, typed_length, { query, active, key_line }) {
       const doc = session.win.document;
       const page = Boolean(session.page);
-      const by_place = { window: [], panel: [] };
-      if (key_line) by_place.window.push(text_node(doc, "desertfox-hint-keys", page ? PAGE_KEY_LINE_STYLE : KEY_LINE_STYLE, query === undefined ? KEY_LINE_LABELS : KEY_LINE_TEXT));
-      if (query !== undefined) by_place.window.push(text_node(doc, "desertfox-hint-text", page ? PAGE_QUERY_STYLE : QUERY_STYLE, `text: ${query}`));
+      const by_place = { window: status_nodes(doc, page, { query, key_line }), panel: [] };
       const origin = session.layers.panel?.host.getBoundingClientRect();
       for (const [id, text] of rows) {
         const target = session.targets.get(id);
@@ -1034,8 +1043,8 @@
     }
 
     // Turns the stacking order of each set of overlapping labels by one, as the hint view's `rotate_overlaps_`: the top label goes to the bottom, or with `back` the bottom one comes to the top. The boxes are read now, so a label that moved counts where it is.
-    function rotate_labels(owner, back) {
-      for (const layer of [owner.layers.window, owner.layers.panel]) {
+    function rotate_labels(layers, back) {
+      for (const layer of layers) {
         if (!layer) continue;
         const order = [...layer.box.children];
         const labels = order.filter((node) => node.className === "desertfox-hint");
@@ -1376,7 +1385,7 @@
       const remote = element ? undefined : take_remote(page);
       const picked_by_text = session.query !== undefined && session.last_token !== "<Enter>";
       end_session(false);
-      if (picked_by_text) grace = { win, until: time_now(win) + TEXT_PICK_GRACE_MS };
+      if (picked_by_text) start_grace(win);
       if (!named_by_keys) {
         remote?.clear();
         return { ok: false, error: "The keys typed do not name this hint" };
@@ -1577,7 +1586,7 @@
     core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
-    // The DevTools hints draw with these, so their label checks and layer stay one code.
-    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved });
+    // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
+    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });
   }
 })(this);
