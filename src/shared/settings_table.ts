@@ -158,6 +158,8 @@ export const SETTINGS_TABLE = {
   browser_bar_border: { kind: "enum", values: BROWSER_BAR_BORDERS, default: "none" },
   // `text` draws the mode of the browser bar as colored text (-- NORMAL --). `badge` draws it on a colored box. The mode badge on the page keeps its look either way.
   browser_bar_mode_style: { kind: "enum", values: BROWSER_BAR_MODE_STYLES, default: "text" },
+  // The module draws a colored edge on the region that has the keyboard focus (the sidebar, docked DevTools, the focused pane of a split), so the focus place shows without a label.
+  browser_focus_edge: { kind: "boolean", default: true },
   history_completion_max: { kind: "number", whole: true, min: 0, default: 10 },
   history_list_max: { kind: "number", whole: true, min: 0, default: 20 },
   // `true` means analog, as it did before the digital face.

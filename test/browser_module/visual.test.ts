@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import vm from "node:vm";
 import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
@@ -10,11 +11,23 @@ const SAVED = "desertfox.browser_module.caret_saved";
 
 type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; shut_down(): void };
 
-// A page document with a selection that records what the module asks of it.
-function page({ throws = false } = {}) {
+const shows = (visible: boolean) => ({ checkVisibility: () => visible, scrollHeight: 0, clientHeight: 0, parentElement: null });
+const TEXT = [
+  { data: "\n  ", parentElement: shows(true) },
+  { data: "hidden menu", parentElement: shows(false) },
+  { data: "  First line", parentElement: shows(true) },
+  { data: "Last words", parentElement: shows(true) },
+  { data: "a tooltip", parentElement: shows(false) },
+  { data: "\n", parentElement: shows(true) },
+].map((text) => ({ nodeType: 3, ...text }));
+
+// A page document with a selection that records what the module asks of it. Each modify moves the focus one step, unless its direction and granularity are `stuck`.
+function page({ throws = false, stuck = [] as string[] } = {}) {
   const selection = {
     rangeCount: 0,
     isCollapsed: true,
+    anchorNode: null as unknown,
+    anchorOffset: 0,
     focusNode: null as unknown,
     focusOffset: 0,
     calls: [] as string[],
@@ -29,7 +42,17 @@ function page({ throws = false } = {}) {
       if (throws) throw new Error("modify changed");
       this.calls.push(`${alter} ${direction} ${granularity}`);
       if (alter === "extend") this.isCollapsed = false;
+      if (!stuck.includes(`${direction} ${granularity}`)) this.focusOffset += direction === "forward" ? 1 : -1;
     },
+    extend(node: { data: string }, offset: number) {
+      Object.assign(this, { focusNode: node, focusOffset: offset, isCollapsed: false });
+      this.calls.push(`extend to "${node.data}" ${offset}`);
+    },
+    setBaseAndExtent(anchor: unknown, anchor_offset: number, focus: unknown, focus_offset: number) {
+      Object.assign(this, { anchorNode: anchor, anchorOffset: anchor_offset, focusNode: focus, focusOffset: focus_offset });
+      this.calls.push(`ends ${anchor_offset} ${focus_offset}`);
+    },
+
     selectAllChildren() {
       this.rangeCount = 1;
       this.isCollapsed = false;
@@ -37,16 +60,48 @@ function page({ throws = false } = {}) {
     },
   };
   const listeners = new Map<string, Set<() => void>>();
+  // Where a collapsed range at the focus shows, and the page scrolls the module asked for.
+  const focus_place = { top: 10, bottom: 30 };
+  const scrolls: number[] = [];
   const view = {
     innerWidth: 800,
     innerHeight: 600,
+    scrollBy: (_x: number, y: number) => void scrolls.push(y),
     getSelection: () => selection,
     addEventListener: (type: string, fn: () => void) => void listeners.set(type, (listeners.get(type) ?? new Set()).add(fn)),
     removeEventListener: (type: string, fn: () => void) => void listeners.get(type)?.delete(fn),
   };
-  const document: Record<string, unknown> = { activeElement: null, defaultView: view, caretPositionFromPoint: () => ({ offsetNode: {}, offset: 0 }) };
+  const document: Record<string, unknown> = {
+    activeElement: null,
+    defaultView: view,
+    caretPositionFromPoint: () => ({ offsetNode: {}, offset: 0 }),
+    // The text of the page in order, for gg and G: blank text and text that does not show are skipped.
+    createTreeWalker: () => {
+      // -1 is the root, which is no text.
+      let at = -1;
+      const node = () => (at < 0 ? { nodeType: 1 } : TEXT[at]);
+      return {
+        nextNode: () => (at < TEXT.length - 1 ? TEXT[++at] : null),
+        previousNode: () => (at > 0 ? TEXT[--at] : null),
+        lastChild: () => (at < 0 && TEXT.length > 0 ? TEXT[(at = TEXT.length - 1)] : null),
+        get currentNode() {
+          return node();
+        },
+      };
+    },
+    createRange: () => ({ setStart() {}, collapse() {}, getClientRects: () => [{ ...focus_place }], getBoundingClientRect: () => ({ ...focus_place }) }),
+  };
   const element = { nodeType: 1, ownerDocument: document };
-  return { document, selection, element, hide: () => [...(listeners.get("pagehide") ?? [])].forEach((fn) => fn()), listener_count: () => [...listeners.values()].reduce((sum, set) => sum + set.size, 0) };
+  // The page lives in this process, as a parent-process about: page does, so the core finds its tab from the key's target.
+  const shown_in = (browser: unknown) => Object.assign(view, { browsingContext: { isContent: true, top: { embedderElement: browser } } });
+  const focus = (focused: Record<string, unknown>) => {
+    document.activeElement = { ownerDocument: document, ...focused };
+    [...(listeners.get("focusin") ?? [])].forEach((fn) => fn());
+  };
+  // A field takes the focus, as a click into a search box does.
+  const focus_field = () => focus({ localName: "input", type: "search" });
+  const count = (map: Map<string, Set<() => void>>) => [...map.values()].reduce((sum, set) => sum + set.size, 0);
+  return { document, selection, element, shown_in, focus, focus_field, focus_place, scrolls, hide: () => [...(listeners.get("pagehide") ?? [])].forEach((fn) => fn()), listener_count: () => count(listeners) };
 }
 
 function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false } = {}) {
@@ -63,9 +118,18 @@ function world({ saved = undefined as string | undefined, caret = undefined as b
   const core = firefox.Services.desertfox_browser_module as Core;
   const shown = page();
   Object.assign(a.browser, { currentURI: { scheme: "about" }, contentWindow: { document: shown.document } });
-  const run = (id: string, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => core.run_command(id, args, { window: window.win, browser: a.browser, tab: a.tab, ...extra });
+  shown.shown_in(a.browser);
+  // The window as the core sees it from its own key listener, which is the one a key's command gets.
+  const key_window = vm.runInContext("this", (window.win as { context: vm.Context }).context);
+  const run = (id: string, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => core.run_command(id, args, { window: key_window, browser: a.browser, tab: a.tab, ...extra });
   const reported = () => ((firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: { mode: string } }[]).filter((message) => message.kind === "visual.report").map((message) => message.args!.mode);
-  return { firefox, window, a, b, core, shown, run, reported };
+  // A key typed in the page. The press says whether the module took it.
+  const type = (key: string, patch: Record<string, unknown> = {}) => {
+    const event = window.press(key_event(key, { target: shown.element, originalTarget: shown.element, ...patch } as never));
+    return event.prevented && event.stopped;
+  };
+  const calls = () => shown.selection.calls.splice(0);
+  return { firefox, window, key_window, a, b, core, shown, run, reported, type, calls };
 }
 
 // An Escape typed in the page, as Firefox hands it to the window: its target sits in the page's document.
@@ -308,4 +372,310 @@ test("a TabSelect for the tab that stays selected leaves the mode on", () => {
   w.run("mode.caret");
   w.window.fire_tab_select();
   assert.equal(w.firefox.read_pref(CARET), true);
+});
+
+// ---- Moves inside a mode.
+
+const moves_of = (w: ReturnType<typeof world>, keys: string[]) => {
+  w.calls();
+  for (const key of keys) assert.equal(w.type(key), true, `${key} is taken`);
+  return w.calls();
+};
+
+test("caret mode moves Firefox's caret for each key of the table", () => {
+  const w = world();
+  w.run("mode.caret");
+  const table: [string, string[]][] = [
+    ["h", ["move backward character"]],
+    ["l", ["move forward character"]],
+    ["j", ["move forward line"]],
+    ["k", ["move backward line"]],
+    ["w", ["move forward word", "move forward word", "move backward word"]],
+    ["b", ["move backward word"]],
+    ["0", ["move backward lineboundary"]],
+    ["$", ["move forward lineboundary"]],
+  ];
+  for (const [key, expected] of table) {
+    // The first move finds no caret and puts one at a point of the view.
+    assert.deepEqual(moves_of(w, [key]).filter((call) => call !== "collapse"), expected, key);
+  }
+  assert.equal(w.firefox.read_pref(CARET), true, "the mode stays");
+});
+
+test("G and gg go to the end of the last text that shows and the start of the first, as the caret or the selection's end", () => {
+  const w = world();
+  w.run("mode.caret");
+  moves_of(w, ["G"]);
+  assert.deepEqual([w.shown.selection.focusNode, w.shown.selection.focusOffset, w.shown.selection.isCollapsed], [TEXT[3], 10, true]);
+  moves_of(w, ["g", "g"]);
+  assert.deepEqual([w.shown.selection.focusNode, w.shown.selection.focusOffset], [TEXT[2], 2]);
+  const visual = world();
+  visual.run("mode.visual");
+  assert.deepEqual(moves_of(visual, ["G"]), ['extend to "Last words" 10']);
+  assert.deepEqual(moves_of(visual, ["g", "g"]), ['extend to "  First line" 2']);
+});
+
+test("a move whose focus leaves the view scrolls the page just far enough, and one inside it does not scroll", () => {
+  const w = world();
+  w.run("mode.caret");
+  w.type("l");
+  assert.deepEqual(w.shown.scrolls, []);
+  Object.assign(w.shown.focus_place, { top: 700, bottom: 720 });
+  w.type("j");
+  assert.deepEqual(w.shown.scrolls, [120]);
+  Object.assign(w.shown.focus_place, { top: -50, bottom: -30 });
+  w.type("k");
+  assert.deepEqual(w.shown.scrolls, [120, -50]);
+});
+
+test("visual mode extends the selection, and line visual mode takes whole lines on j and k", () => {
+  const w = world();
+  w.run("mode.visual");
+  assert.deepEqual(moves_of(w, ["l", "j", "$"]), ["extend forward character", "extend forward line", "extend forward lineboundary"]);
+  const line = world();
+  line.run("mode.visual", { line: 1 });
+  assert.deepEqual(moves_of(line, ["j", "k", "l"]), ["extend forward line", "extend forward lineboundary", "extend backward line", "extend backward lineboundary", "extend forward character"]);
+});
+
+test("w on the last word keeps the first move, so it does not go back to the word's start", () => {
+  const w = world();
+  const last = page({ stuck: ["forward word"] });
+  Object.assign(w.a.browser, { contentWindow: { document: last.document } });
+  last.shown_in(w.a.browser);
+  w.run("mode.visual");
+  last.selection.calls.splice(0);
+  assert.equal(w.window.press(key_event("w", { target: last.element, originalTarget: last.element } as never)).prevented, true);
+  assert.deepEqual(last.selection.calls, ["extend forward word", "extend forward word"]);
+});
+
+test("a count repeats the move, a 0 inside a count is a digit, and a count stops at 99", () => {
+  const w = world();
+  w.run("mode.visual");
+  assert.equal(moves_of(w, ["3", "l"]).length, 3);
+  assert.equal(moves_of(w, ["1", "0", "h"]).length, 10);
+  assert.deepEqual(moves_of(w, ["0"]), ["extend backward lineboundary"], "a 0 with no count is the line start");
+  assert.equal(moves_of(w, ["1", "2", "3", "j"]).length, 99);
+  assert.equal(moves_of(w, ["5", "G"]).length, 1, "G and gg move once whatever the count");
+  assert.equal(moves_of(w, ["2", "w"]).length, 6);
+  moves_of(w, ["5", "g", "g"]);
+  assert.deepEqual(moves_of(w, ["j"]), ["extend forward line"], "a count before gg does not carry over to the next move");
+});
+
+test("a g and then another key drops the g: the key counts on its own, and gg still works after", () => {
+  const w = world();
+  w.run("mode.visual");
+  assert.deepEqual(moves_of(w, ["g", "j"]), ["extend forward line"]);
+  w.calls();
+  assert.equal(w.type("g"), true);
+  assert.equal(w.type("x"), true, "a key of no move is cancelled, as in a caret mode on a web page");
+  assert.deepEqual(w.calls(), []);
+  assert.deepEqual(moves_of(w, ["g", "g"]), ['extend to "  First line" 2']);
+  assert.deepEqual(moves_of(w, ["2", "g", "l"]), ["extend forward character", "extend forward character"], "a count survives a dropped g");
+});
+
+test("o swaps the ends of the selection in visual mode and is cancelled in caret mode", () => {
+  const w = world();
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: "a", anchorOffset: 2, focusNode: "f", focusOffset: 7 });
+  assert.deepEqual(moves_of(w, ["o"]), ["ends 7 2"]);
+  assert.equal(w.shown.selection.anchorNode, "f");
+  const caret = world();
+  caret.run("mode.caret");
+  caret.calls();
+  assert.equal(caret.type("o"), true);
+  assert.deepEqual(caret.calls(), []);
+});
+
+test("a key of no move is cancelled, the keys that move the focus, scroll, close or chord pass, and a field gets every key", () => {
+  const w = world();
+  w.run("mode.visual");
+  w.calls();
+  const cancelled: [string, Record<string, unknown>?][] = [["x"], ["X"], [";"], ["/"], [" "], ["Backspace"], ["Enter"], ["Delete"]];
+  for (const [key, patch] of cancelled) assert.equal(w.type(key, patch), true, `${JSON.stringify(key)} is cancelled`);
+  const passed: [string, Record<string, unknown>?][] = [["Tab"], ["Tab", { shiftKey: true }], ["F5"], ["F12"], ["PageDown"], ["PageUp"], ["Home"], ["End"], ["ArrowDown"], ["ArrowLeft", { shiftKey: true }], ["c", { ctrlKey: true }], ["x", { altKey: true }], ["a", { metaKey: true }]];
+  for (const [key, patch] of passed) assert.equal(w.type(key, patch), false, `${key} ${JSON.stringify(patch ?? {})} passes`);
+  assert.deepEqual(w.calls(), [], "no cancelled or passed key moves the selection");
+  w.shown.document.activeElement = { localName: "input", type: "text", ownerDocument: w.shown.document };
+  assert.equal(w.type("x"), false, "a key typed in a field is the field's");
+});
+
+test("the module cancels the keys a caret mode on a web page cancels, apart from the arrow keys, which are Firefox's own caret moves here", async () => {
+  const { cancels_unbound_key } = await import("../../src/content/key_flow.ts");
+  const w = world();
+  w.run("mode.caret");
+  const tokens: [string, string, Record<string, unknown>?][] = [
+    ["x", "x"], ["X", "X"], [";", ";"], ["'", "'"], ["<Space>", " "], ["<Backspace>", "Backspace"], ["<Enter>", "Enter"],
+    ["<Tab>", "Tab"], ["<S-Tab>", "Tab", { shiftKey: true }], ["<F5>", "F5"], ["<PageUp>", "PageUp"], ["<PageDown>", "PageDown"], ["<Home>", "Home"], ["<End>", "End"],
+    ["<C-c>", "c", { ctrlKey: true }], ["<A-x>", "x", { altKey: true }], ["<M-a>", "a", { metaKey: true }],
+  ];
+  for (const [token, key, patch] of tokens) assert.equal(w.type(key, patch), cancels_unbound_key("caret", token, false), token);
+});
+
+test("no key is taken outside a mode, with a modifier, untrusted, from another document or tab, or from a page of another process", () => {
+  const w = world();
+  assert.equal(w.type("l"), false, "no mode");
+  w.run("mode.caret");
+  assert.equal(w.type("l", { ctrlKey: true }), false, "a modifier");
+  assert.equal(w.type("l", { isTrusted: false }), false, "an event a page made");
+  const other = page();
+  other.shown_in(w.a.browser);
+  assert.equal(w.window.press(key_event("l", { target: other.element, originalTarget: other.element } as never)).prevented, false, "a subdialog's document");
+  const remote = w.window.press(key_event("l", { target: w.a.browser, originalTarget: w.a.browser } as never));
+  assert.equal(remote.prevented, false, "a key Firefox hands the <browser>, as for a page in a content process");
+  const in_b = page();
+  in_b.shown_in(w.b.browser);
+  assert.equal(w.window.press(key_event("l", { target: in_b.element, originalTarget: in_b.element } as never)).prevented, false, "another tab's page");
+  assert.deepEqual(w.calls().filter((call) => call !== "collapse"), []);
+});
+
+test("a feature that holds the window's keys keeps them from the mode", () => {
+  const w = world();
+  w.run("mode.caret");
+  (w.core as unknown as { hold_keys(win: unknown, owner: string): boolean }).hold_keys(w.key_window, "chrome_hints");
+  assert.equal(w.type("l"), false);
+});
+
+test("a field with the focus gets its keys: a field taking the focus ends the mode, and the claim checks the field too", () => {
+  const w = world({ caret: false });
+  w.run("mode.visual");
+  w.shown.focus_field();
+  assert.equal(w.firefox.read_pref(CARET), false);
+  assert.deepEqual(w.reported(), ["visual", "normal"]);
+  assert.equal(w.type("l"), false);
+  const quiet = world();
+  quiet.run("mode.caret");
+  // The focus moved with no focusin the mode heard.
+  quiet.shown.document.activeElement = { localName: "textarea", ownerDocument: quiet.shown.document };
+  assert.equal(quiet.type("l"), false);
+  assert.equal(quiet.type("l", { originalTarget: { localName: "input", type: "text" } }), false);
+});
+
+test("a frame of another process taking the focus ends the mode, as an extension's options in about:addons do", () => {
+  const w = world({ caret: false });
+  w.run("mode.caret");
+  w.shown.focus({ localName: "browser", isRemoteBrowser: true });
+  assert.equal(w.firefox.read_pref(CARET), false);
+  assert.equal(w.type("l"), false);
+});
+
+test("a focus move to something other than a field leaves the mode on", () => {
+  const w = world();
+  w.run("mode.caret");
+  w.shown.focus({ localName: "button" });
+  assert.equal(w.firefox.read_pref(CARET), true);
+  assert.equal(w.type("l"), true);
+});
+
+for (const [name, leave] of [
+  ["Escape", (w: ReturnType<typeof world>) => w.window.press(page_escape(w.shown))],
+  ["a switch to another tab", (w: ReturnType<typeof world>) => (w.window.select(w.b.tab), w.window.fire_tab_select())],
+  ["the page going away", (w: ReturnType<typeof world>) => w.shown.hide()],
+  ["the window closing", (w: ReturnType<typeof world>) => w.window.close()],
+  ["the window losing the focus", (w: ReturnType<typeof world>) => w.window.fire("deactivate")],
+  ["the module shutting down", (w: ReturnType<typeof world>) => w.core.shut_down()],
+  ["a new hello", (w: ReturnType<typeof world>) => w.firefox.start_extension()],
+  ["the state turning the module off", (w: ReturnType<typeof world>) => w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: false, keys: [], tabs: {} })],
+  ["the user turning caret browsing off", (w: ReturnType<typeof world>) => w.firefox.set_named_pref(CARET, false)],
+] as const) {
+  test(`after ${name} the mode takes no key, and a half-typed g and count are gone`, () => {
+    const w = world();
+    w.run("mode.visual");
+    assert.equal(w.type("3"), true);
+    assert.equal(w.type("g"), true);
+    leave(w);
+    w.calls();
+    for (const key of ["g", "l", "3", "w"]) assert.equal(w.type(key), false, key);
+    assert.deepEqual(w.calls(), []);
+  });
+}
+
+test("a new mode starts with nothing half typed", () => {
+  const w = world();
+  w.run("mode.visual");
+  w.type("3");
+  w.type("g");
+  w.window.press(page_escape(w.shown));
+  w.run("mode.visual");
+  assert.deepEqual(moves_of(w, ["l"]), ["extend forward character"]);
+});
+
+test("an error in a move ends the mode, so a broken move keeps no key", () => {
+  const w = world({ caret: false });
+  w.run("mode.caret");
+  w.shown.selection.modify = () => {
+    throw new Error("modify changed");
+  };
+  assert.equal(w.type("l"), true);
+  assert.equal(w.firefox.read_pref(CARET), false);
+  assert.equal(w.type("l"), false);
+});
+
+// A feature that claims every key it is offered, so only the core's own gates stand between a key and the claim.
+const GREEDY_FEATURE = `(function (scope) {
+  const core = Services.desertfox_browser_module;
+  if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) return void core.adopt(Components.stack.filename.split(" -> ").pop());
+  Services.desertfox_test_claims = [];
+  core.claim_mode_keys(({ token }) => (Services.desertfox_test_claims.push(token), true));
+  // A stand-in for the commands feature: a test sets what it holds half typed and whether it ignores the tab.
+  Services.desertfox_test_taker = { pending: undefined, ignores: false };
+  core.take_keys({ key: () => undefined, reset() {}, pending: () => Services.desertfox_test_taker.pending, ignores: () => Services.desertfox_test_taker.ignores });
+})(this);`;
+
+test("the core offers the claim only keys typed in a page of this process with no field focused, so a page of a content process never reaches it", () => {
+  const firefox = create_firefox({ extra_files: { "desertfox-greedy.js": GREEDY_FEATURE } });
+  firefox.start_extension();
+  firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {} });
+  const window = firefox.make_window();
+  const a = window.add_tab();
+  window.load();
+  window.select(a.tab);
+  const claims = () => [...(firefox.Services as unknown as { desertfox_test_claims: string[] }).desertfox_test_claims];
+  const remote = window.press(key_event("l", { target: a.browser, originalTarget: a.browser } as never));
+  assert.equal(remote.prevented, false, "a content-process page hands its keys to the <browser>, which has no document here");
+  const chrome_target = { ownerDocument: window.win.document, localName: "toolbarbutton" };
+  window.press(key_event("l", { target: chrome_target, originalTarget: chrome_target } as never));
+  const shown = page();
+  shown.shown_in(a.browser);
+  shown.document.activeElement = { localName: "input", type: "text" };
+  assert.equal(window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never)).prevented, false, "a field has the focus");
+  assert.deepEqual(claims(), []);
+  // An extension's options frame in about:addons runs in another process: a key typed into it reaches the parent with the frame as its target, and the frame has the page's focus.
+  const options_frame = { localName: "browser", isRemoteBrowser: true, ownerDocument: shown.document };
+  shown.document.activeElement = options_frame;
+  assert.equal(window.press(key_event("l", { target: options_frame, originalTarget: options_frame } as never)).prevented, false, "a key typed into a frame of another process");
+  assert.equal(window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never)).prevented, false, "a frame of another process has the focus");
+  assert.deepEqual(claims(), []);
+  shown.document.activeElement = null;
+  const taken = window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never));
+  assert.ok(taken.prevented && taken.stopped);
+  assert.deepEqual(claims(), ["l"]);
+  firefox.set_pref(false);
+  assert.equal(window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never)).prevented, false, "the module is off");
+  assert.deepEqual(claims(), ["l"]);
+});
+
+test("the claim keeps the row path's guards: a walk the taker holds half typed, an ignored tab and DesertFox's own page code keep their keys", () => {
+  const firefox = create_firefox({ extra_files: { "desertfox-greedy.js": GREEDY_FEATURE } });
+  firefox.start_extension();
+  const window = firefox.make_window();
+  const a = window.add_tab();
+  window.load();
+  window.select(a.tab);
+  const shown = page();
+  shown.shown_in(a.browser);
+  // The fake numbers tabs from 1 as the core first asks for their id.
+  const tab_id = 1;
+  const write = (live: boolean) => firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: { [tab_id]: { mode: "caret", live } } });
+  const taker = (firefox.Services as unknown as { desertfox_test_taker: { pending: unknown; ignores: boolean } }).desertfox_test_taker;
+  const typed = () => window.press(key_event("l", { target: shown.element, originalTarget: shown.element } as never)).prevented;
+  write(false);
+  assert.equal(typed(), true, "a tab in a mode the module runs");
+  taker.pending = { keys: [";"] };
+  assert.equal(typed(), false, "the taker holds ; of a hint walk");
+  taker.pending = undefined;
+  taker.ignores = true;
+  assert.equal(typed(), false, "the tab is in ignore mode");
+  taker.ignores = false;
+  write(true);
+  assert.equal(typed(), false, "DesertFox's own page code is live in the tab");
 });
