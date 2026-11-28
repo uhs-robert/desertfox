@@ -41,6 +41,9 @@
     // Copies of the lists in src/shared/browser_module_protocol.ts and src/shared/settings_table.ts. A name that is not here is not drawn.
     const WIDGETS = ["mode", "pending", "recording", "container", "scroll", "tabs", "url"];
     const BORDERS = ["none", "auto", "square", "round", "chamfer"];
+    // The roles whose color the text style draws the mode in. The look of a role that fails the contrast check falls back to the theme text color.
+    const INK_ROLES = ["normal", "insert", "ignore", "caret", "visual", "item", "media", "command"];
+    const MIN_TEXT_CONTRAST = 4.5;
     const BAR_ROLES = ["bg_core", "mode_normal", "mode_insert", "mode_ignore", "mode_caret", "mode_visual", "mode_item", "mode_media", "mode_command", "error", "warn", "info", "ok"];
     const TOAST_KINDS = ["error", "warning", "info", "success"];
     // The label of each mode, as src/shared/ui/mode_label.ts has it. Hint and command line mode get a label here because the bar overlaps nothing.
@@ -106,6 +109,29 @@
       if (top >= max - 1) return "Bot";
       return `${Math.min(99, Math.max(1, Math.round((top / max) * 100)))}%`;
     }
+    // WCAG 2.x contrast of two [r, g, b] colors, each channel 0 to 255.
+    function contrast_of(first, second) {
+      const luminance = (rgb) => {
+        const [r, g, b] = rgb.map((channel) => {
+          const unit = channel / 255;
+          return unit <= 0.03928 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const [high, low] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+      return (high + 0.05) / (low + 0.05);
+    }
+    // The rgb of a checked hex color, or of the `rgb(...)` form that getComputedStyle gives. Alpha is ignored. Anything else is undefined.
+    function rgb_of(text) {
+      const value = String(text).trim();
+      if (COLOR.test(value)) {
+        const digits = value.slice(1);
+        const full = digits.length <= 4 ? [...digits].map((digit) => digit + digit).join("") : digits;
+        return [0, 2, 4].map((at) => parseInt(full.slice(at, at + 2), 16));
+      }
+      const match = /^rgba?\(\s*(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)[,\s]+(\d+(?:\.\d+)?)/.exec(value);
+      return match ? [match[1], match[2], match[3]].map(Number) : undefined;
+    }
     const tabs_label = (index, count) => `[${index + 1}/${count}]`;
     // Reader View shows the page it holds, as the address bar does for a page in it.
     function shown_address(spec) {
@@ -130,6 +156,8 @@
         left: list(raw.bar.left),
         right: list(raw.bar.right),
         border: BORDERS.includes(raw.bar.border) ? raw.bar.border : "none",
+        // Text is the default, so an extension that sends no style gets it too.
+        mode_style: raw.bar.mode_style === "badge" ? "badge" : "text",
         tabs: is_record(raw.tabs) ? raw.tabs : {},
         theme: is_record(raw.bar_theme) ? raw.bar_theme : undefined,
       };
@@ -451,6 +479,17 @@
 #${BAR_ID} .dfx-mode[data-role="item"] { background: var(--desertfox-mode-item); }
 #${BAR_ID} .dfx-mode[data-role="media"] { background: var(--desertfox-mode-media); }
 #${BAR_ID} .dfx-mode[data-role="command"] { background: var(--desertfox-mode-command, var(--desertfox-mode-normal)); }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode { padding: 0; gap: 0; border-radius: 0; background: none; }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode::before { content: "-- "; }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode::after { content: " --"; }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode[data-role="normal"] { color: var(--dfx-ink-normal, var(--desertfox-mode-normal)); }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode[data-role="insert"] { color: var(--dfx-ink-insert, var(--desertfox-mode-insert)); }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode[data-role="ignore"] { color: var(--dfx-ink-ignore, var(--desertfox-mode-ignore)); }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode[data-role="caret"] { color: var(--dfx-ink-caret, var(--desertfox-mode-caret)); }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode[data-role="visual"] { color: var(--dfx-ink-visual, var(--desertfox-mode-visual)); }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode[data-role="item"] { color: var(--dfx-ink-item, var(--desertfox-mode-item)); }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode[data-role="media"] { color: var(--dfx-ink-media, var(--desertfox-mode-media)); }
+#${BAR_ID}:not([data-mode-style="badge"]) .dfx-mode[data-role="command"] { color: var(--dfx-ink-command, var(--desertfox-mode-command, var(--desertfox-mode-normal))); }
 #${BAR_ID} .dfx-message[data-kind="error"] { color: var(--desertfox-error); }
 #${BAR_ID} .dfx-message[data-kind="warning"] { color: var(--desertfox-warn); }
 #${BAR_ID} .dfx-message[data-kind="info"] { color: var(--desertfox-info); }
@@ -515,6 +554,8 @@
     let last_model = "";
     let last_theme = "";
     let last_look = "";
+    // The look the text-style ink was last checked for: the theme, the look and the style together, since the bar background moves with any of them.
+    let last_ink = "";
     let announced = "";
     let frame_pending = false;
     let closed = false;
@@ -597,6 +638,23 @@
       bar.style.setProperty("--dfx-round", radius);
     }
 
+    // Text on the bar needs the contrast of body text, and the mode colors are made for a badge. A role that fails against the bar's real background draws in the theme's text color. Read once per change of the look, not per render.
+    function apply_ink(mode_style) {
+      const key = [mode_style, last_theme, last_look].join("|");
+      if (key === last_ink) return;
+      last_ink = key;
+      for (const role of INK_ROLES) bar.style.removeProperty(`--dfx-ink-${role}`);
+      if (mode_style === "badge") return;
+      const style = win.getComputedStyle(bar);
+      const background = rgb_of(style.backgroundColor);
+      if (!background) return;
+      for (const role of INK_ROLES) {
+        const own = style.getPropertyValue(`--desertfox-mode-${role}`);
+        const color = rgb_of(own !== "" ? own : style.getPropertyValue("--desertfox-mode-normal"));
+        if (color && contrast_of(color, background) < MIN_TEXT_CONTRAST) bar.style.setProperty(`--dfx-ink-${role}`, "var(--desertfox-fg-core, var(--toolbar-color, -moz-dialogtext))");
+      }
+    }
+
     function draw_widget(widget) {
       const node = el("span", `dfx-widget dfx-${widget.name}`);
       if (widget.role) node.setAttribute("data-role", widget.role);
@@ -626,6 +684,8 @@
         }
         apply_theme(state.theme);
         apply_look(state.border);
+        bar.setAttribute("data-mode-style", state.mode_style);
+        apply_ink(state.mode_style);
         const facts = facts_of(state);
         const [left_names, right_names] = facts.view.toast === undefined ? [state.left, state.right] : names_with_message(state.left, state.right);
         const [left, right] = fit(widgets_for(left_names, facts), widgets_for(right_names, facts), columns);
@@ -801,6 +861,7 @@
     // A Firefox theme change moves the colors the bar reads, so the look is read again.
     const on_theme = () => {
       last_look = "";
+      last_ink = "";
       schedule();
     };
     color_scheme.addEventListener("change", on_theme);

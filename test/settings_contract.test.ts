@@ -70,6 +70,7 @@ const EXPECTATIONS: Record<string, string> = {
   browser_bar_left: 'a list of "mode", "pending", "recording", "container", "scroll", "tabs" and "url" with no repeat',
   browser_bar_right: 'a list of "mode", "pending", "recording", "container", "scroll", "tabs" and "url" with no repeat',
   browser_bar_border: '"none", "auto", "square", "round" or "chamfer"',
+  browser_bar_mode_style: '"text" or "badge"',
   history_completion_max: "a whole number, 0 or more",
   history_list_max: "a whole number, 0 or more",
   newtab_clock: 'true, false, "analog" or "digital"',
@@ -130,6 +131,7 @@ test("every setting keeps its listed values", () => {
     browser_bar_left: ["mode", "pending", "recording", "container", "scroll", "tabs", "url"],
     browser_bar_right: ["mode", "pending", "recording", "container", "scroll", "tabs", "url"],
     browser_bar_border: ["none", "auto", "square", "round", "chamfer"],
+    browser_bar_mode_style: ["text", "badge"],
     default_site_rows_off: ["sheets", "maps", "arrow", "google_images", "google_videos", "google_news", "google_short_videos", "google_shopping", "ddg_images", "ddg_videos", "ddg_news", "ddg", "kagi_images", "kagi", "brave_images", "brave", "google", "bing", "hackernews", "wikipedia", "lobsters", "archwiki", "startpage", "arxiv", "stackoverflow", "tildes", "amazon", "reddit_thread", "reddit", "drive"],
     newtab_clock: ["true", "false", "analog", "digital"],
     newtab_date: ["true", "false"],
@@ -210,6 +212,7 @@ const ACCEPTS: Record<string, unknown[]> = {
   browser_bar_left: [[], ["url"], ["tabs", "mode"]],
   browser_bar_right: [[], ["pending"], ["url", "container"]],
   browser_bar_border: ["none", "auto", "square", "round", "chamfer"],
+  browser_bar_mode_style: ["text", "badge"],
   history_completion_max: [0, 10],
   history_list_max: [0, 10],
   newtab_clock: [true, false, "analog", "digital"],
@@ -290,6 +293,7 @@ const REFUSES: Record<string, unknown[]> = {
   browser_bar_left: [["mode", "mode"], ["clock"], "mode"],
   browser_bar_right: [["tabs", "tabs"], ["clock"], "tabs"],
   browser_bar_border: ["wavy", "Round", 1, true],
+  browser_bar_mode_style: ["Text", "box", 1, true],
   history_completion_max: [-1, 1.5, "10"],
   history_list_max: [-1, 1.5, "10"],
   newtab_clock: ["true", "Analog", 1],
@@ -416,6 +420,7 @@ test("the defaults stay the same", () => {
     browser_bar_left: ["mode", "pending", "recording"],
     browser_bar_right: ["container", "scroll", "tabs"],
     browser_bar_border: "none",
+    browser_bar_mode_style: "text",
     history_completion_max: 10,
     history_list_max: 20,
     newtab_clock: true,
@@ -470,7 +475,7 @@ test("the editor schema matches its output before #85, apart from the listed cha
   // Removed: no setting can turn the first-install Quick Start page off.
   delete properties.open_quick_start_on_install;
   // Settings added since the fixture was taken.
-  for (const name of ["item_navigator", "item_hover", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
+  for (const name of ["item_navigator", "item_hover", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
   // #620 rewrote every description for a first-time reader.
   const described_now = settings_schema(all_commands).properties as Record<string, { description: string }>;
   for (const [name, property] of Object.entries(properties as Record<string, { description?: string | undefined }>)) property.description = described_now[name]?.description;

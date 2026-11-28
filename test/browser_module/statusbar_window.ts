@@ -140,7 +140,8 @@ export function create_bar_fixture(options: BarOptions = {}) {
       paddingRight: "8px",
       content: pseudo === "::after" ? (options.root_style?.["nav-after"] ?? "none") : "",
       backgroundSize: "12px 12px",
-      getPropertyValue: (name: string) => options.root_style?.[name] ?? "",
+      backgroundColor: node.id === "desertfox-statusbar" ? (options.root_style?.["bar-background"] ?? "") : "",
+      getPropertyValue: (name: string) => node.style_values.get(name) ?? options.root_style?.[name] ?? "",
     }),
     matchMedia: () => ({
       get matches() {

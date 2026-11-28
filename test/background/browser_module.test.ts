@@ -569,7 +569,9 @@ test("a flip of the bar tells the pages once, from a hello, from the setting and
   assert.equal(await module.bar_active(), false);
   const local = (settings: unknown) => ({ get: async (key: string) => ({ [key]: { settings } }) });
   assert.equal(await read_bar_config(local({ browser_bar: false })), undefined);
-  assert.deepEqual(await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round" })), { left: ["mode"], right: [], border: "round" });
+  assert.deepEqual(await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round" })), { left: ["mode"], right: [], border: "round" }, "an absent style stays out of the config");
+  assert.equal((await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_bar_mode_style: "badge" })))?.mode_style, "badge");
+  assert.equal((await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_bar_mode_style: "box" })))?.mode_style, undefined, "a refused style is left out");
   assert.deepEqual((await read_bar_config(local({})))?.left, ["mode", "pending", "recording"], "an absent value is the default");
   assert.deepEqual((await read_bar_config(local({ browser_bar_left: ["nope"] })))?.border, "none", "a refused value is the default");
 });
