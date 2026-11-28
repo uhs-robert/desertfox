@@ -948,6 +948,19 @@ test("on about:support, about:profiles, about:processes and about:debugging ever
   }
 });
 
+test("on about:processes a rewrite of the kill button's class to the same value keeps the Enter mark, and a different value ends it", async () => {
+  for (const [value, kept] of [["action-icon", true], ["action-icon close-icon", false]] as const) {
+    const kill = el("button", 20, 20, { className: "action-icon" });
+    kill.setAttribute("class", "action-icon");
+    const run = start_on("about:processes", (root) => root.append(kill));
+    const { pick } = await labelled_session(run, 5);
+    assert.equal((await pick(kill))?.ok, true);
+    assert.ok(run.marked());
+    run.chrome.mutate(kill, "class", value);
+    assert.equal(run.marked(), kept, `class written as "${value}"`);
+  }
+});
+
 test("on about:firefoxview the sync button, a history or chat delete item and a send to device item wait for Enter, and another menu item clicks at once", async () => {
   // A menu item holds its button in its own shadow root.
   const item = (top: number, attributes: Record<string, string>) => {
