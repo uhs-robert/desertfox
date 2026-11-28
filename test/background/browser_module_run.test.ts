@@ -401,7 +401,7 @@ test("a refused action throws, so the module keeps the range, and the next key s
   await assert.rejects(start("v"));
 });
 
-test("a run that never answers holds the later keys only until the wait ends", async () => {
+test("a run that never answers holds the later keys only until the wait ends, and while it runs on, a move or an action runs nothing and an end still runs", async () => {
   const runs: string[] = [];
   const handlers = create_tab_range_run(
     {
@@ -414,8 +414,10 @@ test("a run that never answers holds the later keys only until the wait ends", a
   const stuck = handlers["tab_range.key"]({ keys: "y y" });
   const next = handlers["tab_range.key"]({ keys: "j" });
   await assert.rejects(stuck, /took too long/);
-  assert.equal(await next, "on");
-  assert.deepEqual(runs, ["copy", "down"]);
+  assert.equal(await next, "off");
+  assert.equal(await handlers["tab_range.key"]({ keys: "d" }), "off");
+  assert.equal(await handlers["tab_range.key"]({ keys: "<Escape>" }), "off");
+  assert.deepEqual(runs, ["copy", "end"]);
 });
 
 test("a start whose keymap read outlived the wait never runs, so an Escape answered in the meantime stays the last word", async () => {
