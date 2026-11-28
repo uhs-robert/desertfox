@@ -45,7 +45,9 @@ import {
   normal_once_keys_of,
   focus_keys_of,
   MAX_PANE_GROUPS,
+  MAX_SIDEBAR_GROUPS,
   pane_groups_of,
+  sidebar_groups_of,
   MAX_NORMAL_ONCE_KEYS,
   MAX_FOCUS_KEYS,
   insert_keys_of,
@@ -169,16 +171,22 @@ export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: 
 export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): TabRangeKeyRow[] {
   const range_tree = (current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.["tab_visual"];
   const rows: TabRangeKeyRow[] = [];
+  const container_rows: TabRangeKeyRow[] = [];
   const walk = (node: TreeNode | undefined, keys: string[]): void => {
     if (node?.kind === "branch") {
       if (keys.length < MAX_SIDEBAR_KEY_TOKENS) for (const [key, child] of Object.entries(node.children)) walk(child, [...keys, key]);
       return;
     }
     const run = range_run_of(keymap, "tab_visual", keys);
-    if (run && plain_leaf(node) && node.steps.every(({ invocation }) => check_args(invocation.id, invocation.args))) rows.push({ keys, kind: run.kind });
+    if (!run || !plain_leaf(node) || !node.steps.every(({ invocation }) => check_args(invocation.id, invocation.args))) return;
+    const reopens = node.steps.some(({ invocation }) => invocation.id === "tab.act" && invocation.args?.["action"] === "reopen");
+    (reopens ? container_rows : rows).push({ keys, kind: run.kind });
   };
   walk(range_tree, []);
-  const sorted = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_KEY_ROWS);
+  const by_keys = (a: TabRangeKeyRow, b: TabRangeKeyRow) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1);
+  // The container rows are per user and the cap drops the whole table when passed, so they fill only the room the base rows leave and the last of them go first.
+  const base = rows.sort(by_keys).slice(0, MAX_KEY_ROWS);
+  const sorted = [...base, ...container_rows.sort(by_keys).slice(0, MAX_KEY_ROWS - base.length)].sort(by_keys);
   return tab_range_keys_of(sorted) ?? [];
 }
 
@@ -239,6 +247,19 @@ export function pane_groups_of_keymap(keymap: CompiledKeymap | undefined): strin
     if (pane_leaves * 2 > children.length) groups.push(token);
   }
   return pane_groups_of(groups.slice(0, MAX_PANE_GROUPS)) ?? [];
+}
+
+const CONTAINER_LEAF_IDS = ["tab.reopen_in_container", "open.url"];
+const is_container_leaf = (node: TreeNode): boolean => node.kind === "leaf" && node.steps.some(({ invocation }) => CONTAINER_LEAF_IDS.includes(invocation.id) && typeof invocation.args?.["container"] === "string");
+const holds_container_leaf = (node: TreeNode): boolean => (node.kind === "branch" ? Object.values(node.children).some(holds_container_leaf) : is_container_leaf(node));
+
+// The one-key prefixes of the compiled normal tree that hold container keys (`c` and `C` by default), capped, so a remapped prefix follows. A prefix that begins a row of the sidebar table stays out: that row wins in the strip. Modifier chords stay out, as for pane groups.
+export function sidebar_groups_of_keymap(keymap: CompiledKeymap | undefined, sidebar_keys: readonly SidebarKeyRow[]): string[] {
+  const normal = current_keymap(keymap)?.modes.normal;
+  if (normal?.kind !== "branch") return [];
+  const taken = new Set(sidebar_keys.map((row) => row.keys[0]));
+  const groups = Object.entries(normal.children).filter(([token, node]) => node.kind === "branch" && !is_modifier_chord(token) && !taken.has(token) && holds_container_leaf(node)).map(([token]) => token);
+  return sidebar_groups_of(groups.slice(0, MAX_SIDEBAR_GROUPS)) ?? [];
 }
 
 // The single keys of hint mode bound to `mode.escape` or `help.whichkey`, for the module's sessions. A key the picker takes itself (a character, Tab, Shift-Tab, Enter, Space, Backspace) never reaches the keymap in a session, and plain Escape always ends one, so neither gets a row.
@@ -747,9 +768,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const normal_once_keys = normal_once_keys_of_keymap(keymap);
     const focus_keys = fits ? focus_keys_of_keymap(keymap, fits) : [];
     const pane_groups = pane_groups_of_keymap(keymap);
+    const sidebar_groups = sidebar_groups_of_keymap(keymap, sidebar_keys);
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }) });
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }) });
     request_hello_read();
     request_messages_read();
   };

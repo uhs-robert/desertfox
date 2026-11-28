@@ -1715,3 +1715,138 @@ test("a g held before the extension's ask arms <A-o> leaves the core, so no side
   assert.equal(env.held(), "sidebar_once");
   assert.equal(pending_of(env), null);
 });
+
+// ---- Container keys in the vertical strip, `c` and `C`.
+
+const C_TREE = { children: { c: { children: { a: "forward", b: "forward" } }, C: { children: { a: "forward" } }, g: { children: { t: "forward" } } } };
+
+// The strip holds the focus on its first tab, which is the active one, and the strip's own focus sits on `item`.
+function container_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = once_setup({ vertical: true, written: state({ tree: C_TREE, sidebar_groups: ["c", "C"] }), ...options });
+  env.win.gBrowser.selectedTab = env.strip_tabs[0];
+  env.focus(env.strip_tabs[0]!);
+  env.tab_container.ariaFocusedItem = env.strip_tabs[2]!;
+  return env;
+}
+
+test("c in the strip makes the focused tab the active one and holds the group, and c a goes out as a run of c a", async () => {
+  const { win, strip_tabs, press, runs, held, core } = container_setup();
+  assert.ok(press("c").prevented);
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[2]);
+  assert.equal(held(), "sidebar_once");
+  assert.deepEqual(plain((core as unknown as { module_pending(win: unknown): unknown }).module_pending(win)), { keys: ["c"] });
+  assert.ok(press("a").prevented);
+  assert.deepEqual(runs(), [{ keys: "c a", count: 0 }]);
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[2], "an action must keep the focused tab active, not restore the old one");
+  assert.equal(held(), undefined);
+});
+
+test("C walks its group the same way", async () => {
+  const { win, strip_tabs, press, runs } = container_setup();
+  assert.ok(press("C", { shiftKey: true }).prevented);
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[2]);
+  press("a");
+  assert.deepEqual(runs(), [{ keys: "C a", count: 0 }]);
+});
+
+test("the active tab comes back on Escape, on a key the group lacks, on the idle time and on a window blur", async () => {
+  for (const [name, end] of [
+    ["Escape", (env: ReturnType<typeof container_setup>) => env.press("Escape")],
+    ["a key the group lacks", (env: ReturnType<typeof container_setup>) => env.press("x")],
+    ["the idle time", (env: ReturnType<typeof container_setup>) => env.run_timers()],
+    ["a window blur", (env: ReturnType<typeof container_setup>) => env.own.fire("blur", key_event("blur"))],
+  ] as const) {
+    const env = container_setup();
+    env.press("c");
+    assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[2], name);
+    end(env);
+    assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[0], name);
+    assert.equal(env.held(), undefined, name);
+    assert.equal(env.strip_tabs[0]!.focused >= 1, true, name);
+  }
+});
+
+test("a failed key still goes out as a run, so the extension says why it does not run", async () => {
+  const { press, runs } = container_setup();
+  press("c");
+  press("x");
+  assert.deepEqual(runs(), [{ keys: "c x", count: 0 }]);
+});
+
+test("a tab switch the user makes and the window closing end the group without putting the old tab back", async () => {
+  for (const [name, end] of [
+    ["a tab switch", (env: ReturnType<typeof container_setup>) => env.strip_events.fire("TabSelect", key_event("TabSelect"))],
+    ["the window closing", (env: ReturnType<typeof container_setup>) => env.own.fire("unload", key_event("unload"))],
+  ] as const) {
+    const env = container_setup();
+    env.press("c");
+    end(env);
+    assert.equal(env.held(), undefined, name);
+    if (name !== "the window closing") assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[2], name);
+    assert.equal((env.core as unknown as { module_pending(win: unknown): unknown }).module_pending(env.win), undefined, name);
+  }
+});
+
+test("a tab closing ends the group: another tab closing lets the old tab come back, and the old tab closing leaves the choice", async () => {
+  const other = container_setup();
+  other.press("c");
+  other.strip_events.fire("TabClose", key_event("TabClose", { target: other.strip_tabs[1] }));
+  assert.equal(other.held(), undefined);
+  assert.equal(other.win.gBrowser.selectedTab, other.strip_tabs[0]);
+  assert.equal((other.core as unknown as { module_pending(win: unknown): unknown }).module_pending(other.win), undefined);
+  const old = container_setup();
+  old.press("c");
+  old.strip_events.fire("TabClose", key_event("TabClose", { target: old.strip_tabs[0] }));
+  assert.equal(old.held(), undefined);
+  assert.equal(old.win.gBrowser.selectedTab, old.strip_tabs[2]);
+});
+
+test("a focus move out of the strip ends the group and keeps the choice", async () => {
+  const env = container_setup();
+  env.press("c");
+  env.focus(env.page);
+  assert.equal(env.held(), undefined);
+  assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[2]);
+});
+
+test("an old tab that closed is not put back", async () => {
+  const env = container_setup();
+  env.press("c");
+  Object.assign(env.strip_tabs[0]!, { isConnected: false });
+  env.press("Escape");
+  assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[2]);
+});
+
+test("the group takes no key in a panel, in a field, with no group named, with a modifier or with a sidebar row on the key", async () => {
+  const panel = once_setup({ written: state({ tree: C_TREE, sidebar_groups: ["c", "C"] }) });
+  panel.focus(panel_row(panel.panel_doc));
+  assert.equal(panel.press("c").prevented, false);
+  assert.equal(panel.held(), undefined);
+
+  const none = container_setup({ written: state({ tree: C_TREE }) });
+  assert.equal(none.press("c").prevented, false);
+  assert.equal(none.win.gBrowser.selectedTab, none.strip_tabs[0]);
+
+  const ctrl = container_setup();
+  assert.equal(ctrl.press("c", { ctrlKey: true }).prevented, false);
+  assert.equal(ctrl.win.gBrowser.selectedTab, ctrl.strip_tabs[0]);
+
+  const row = container_setup({ written: state({ tree: C_TREE, sidebar_groups: ["c", "C"], sidebar_keys: [...SIDEBAR_KEYS, { keys: ["c"], id: "sidebar.close_item" }] }) });
+  row.press("c");
+  assert.equal(row.held(), undefined);
+});
+
+test("a group that the walk cannot start leaves the active tab alone", async () => {
+  const env = container_setup({ written: state({ tree: C_TREE, sidebar_groups: ["c", "C"] }) });
+  env.core.hold_keys(env.win, "hints");
+  assert.equal(env.press("c").prevented, false);
+  assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[0]);
+});
+
+test("c on the tab that is already active changes no selection and puts none back", async () => {
+  const env = container_setup();
+  env.tab_container.ariaFocusedItem = env.strip_tabs[0]!;
+  env.press("c");
+  env.press("Escape");
+  assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[0]);
+});
