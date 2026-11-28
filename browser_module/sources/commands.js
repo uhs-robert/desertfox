@@ -409,7 +409,7 @@ function define(core) {
   function run_leaf(result, path, walk, context, token, on_reply) {
     const leaf = result.leaf.scope;
     if (leaf === "forward") {
-      if (result.register_keys_ === undefined && walk.caller?.forward?.(path.join(" "), result.count ?? 0) === true) return true;
+      if (walk.caller?.forward?.(path.join(" "), result.count ?? 0, result.register_keys_ !== undefined) === true) return true;
       // Find is refused in private tabs, so Firefox keeps the key and its quick find works there.
       if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
       // Without the tree's flag the extension takes no register, so the keys do nothing as before.
@@ -433,7 +433,7 @@ function define(core) {
   // `on_line_taken` runs when the extension takes the text of the walk's line hold for a line it opens in the page (`held_keys.take`).
   // A caller that runs the walk outside the tab's page (the print dialog) can take over three of its leaves. `run_native(id, args, context)` runs a native leaf in place of the core's `run_command`.
   // `modes: true` lets the tab's insert, ignore and pass-next modes take the first key, as on the page, so a feed in such a mode gives "mode" (with `taken`) and runs no leaf.
-  // `forward(keys, count)` sees a forward leaf before it goes to the extension, and returns true when it ran the leaf itself. `hint_start(keys, count, event)` makes the hint keys leaves that call it, with `hint_paths` as more such key paths, and the key stays claimed.
+  // `forward(keys, count, has_register)` sees a forward leaf before it goes to the extension, with a register typed before it too, and returns true when it ran the leaf itself or spent it. `hint_start(keys, count, event)` makes the hint keys leaves that call it, with `hint_paths` as more such key paths, and the key stays claimed.
   // `return_focus_to` is the element that had the focus as the sequence began. After the leaf the focus goes back to it (`return_focus`): a native leaf at once, a forwarded one when the extension answers.
   // A leaf on the state's `focus_keys` or one that opens the line leaves the focus where it went, and so does an answer that comes once the sequence was cancelled or a newer one started.
   // feed(event) gives { kind }: "pending" for a key that goes on, "ran" (with `keys`, `forward` for a leaf the extension runs, and `held` while a hold keeps the group open), "line" after a key that opens the command line,
