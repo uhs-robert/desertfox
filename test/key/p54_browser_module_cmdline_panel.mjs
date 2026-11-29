@@ -13,7 +13,7 @@ export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
-  const { chrome, open_tab, focus_page, home, close_selected_tab, in_selected_page } = steps;
+  const { chrome, close_private_windows, open_tab, focus_page, home, close_selected_tab, in_selected_page } = steps;
   const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
   const close_others = () => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); })()`);
   const bar_state = () => chrome(`(async () => { const bar = ${W}.gURLBar; return { focused: bar.focused, value: bar.value }; })()`);
@@ -239,7 +239,6 @@ export async function run_cases(context) {
         const change = { permissions: ["internal:privateBrowsingAllowed"], origins: [] };
         await (${allowed} ? ExtensionPermissions.add("${EXTENSION_ID}", change, extension) : ExtensionPermissions.remove("${EXTENSION_ID}", change, extension));
       })()`);
-    const close_private_windows = () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close(); })()`);
     const access_before = await private_access();
     on_teardown(() => set_private_access(access_before));
     on_teardown(close_private_windows);
