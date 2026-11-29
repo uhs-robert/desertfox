@@ -10,6 +10,7 @@ import "../commands/tab_visual.ts";
 import "../commands/tab_act.ts";
 import "../commands/tab_split.ts";
 import "../commands/session.ts";
+import "../commands/workspace.ts";
 import "../commands/register.ts";
 import "../commands/macro.ts";
 import "../commands/browser.ts";

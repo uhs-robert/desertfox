@@ -50,7 +50,7 @@ define("native.update", {
 // Firefox grants an optional permission only from a click on a page of the add-on, so the command opens the panel and the button asks.
 define("permissions.grant", {
   label: "Grant a permission",
-  intent: "Open the page that grants an optional permission. The nativeMessaging permission reaches the native host. The browsingData permission lets the clear-and-reload keys clear site data.",
+  intent: "Open the page that grants an optional permission. The nativeMessaging permission reaches the native host. The browsingData permission lets the clear-and-reload keys clear site data. The tabHide permission lets workspaces hide the tabs of the workspaces you are not in.",
   params: [{ name: "permission", type: "string", main: true, values: [...GRANTABLE_PERMISSIONS], strict: true, description: "Name the permission to grant." }],
   bridge: false,
   runs_in: "background",

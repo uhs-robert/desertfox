@@ -279,6 +279,7 @@ const GROUP_TITLES: Record<string, string> = {
   url: "Web addresses",
   visual: "Visual mode",
   window: "Windows",
+  workspace: "Workspaces",
   zoom: "Zoom",
 };
 

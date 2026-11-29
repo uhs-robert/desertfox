@@ -60,7 +60,8 @@
   "optional_permissions": [
     "nativeMessaging",
     "browsingData",
-    "geolocation"
+    "geolocation",
+    "tabHide"
   ],
   "icons": {
     "48": "icons/desertfox.svg",
