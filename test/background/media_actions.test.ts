@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { choose_frames, clock, describe_change, run_media, type FrameScan, type MediaDeps } from "../../src/background/media_actions.ts";
+import { choose_frames, describe_change, run_media, type FrameScan, type MediaDeps } from "../../src/background/media_actions.ts";
+import { clock } from "../../src/shared/media.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import type { QualityAnswer, QualityRequest } from "../../src/shared/quality.ts";
 import type { MediaRequest, MediaResult, MediaScan, MediaState } from "../../src/shared/media.ts";
@@ -524,4 +525,21 @@ test("a captions notice comes from a frame that has a track", async () => {
   const tab = fake_tab({ 0: { scan: scan(0, { playing: 1, playing_video_area: 9 }), apply: () => acted(1, { captions: "none" }) }, 1: { scan: scan(1, { playing: 1, playing_video_area: 9 }), apply: () => acted(1, { captions: "on" }) } });
   await run_media(tab.deps, ctx, { action: "captions" });
   assert.deepEqual(tab.toasts, ["Captions on, 2 players"]);
+});
+
+test("in Reader View the module's answer stands in for the frames: its text shows, its refusal throws, and only a key the page sent counts as typed", async () => {
+  const tab = fake_tab({ 0: { resident: true, scan: scan(0, { video_area: 10 }), apply: () => acted(1) } });
+  const calls: boolean[] = [];
+  let answer: { text: string; refused: boolean } | undefined = { text: "Playing", refused: false };
+  tab.deps.module_media = async (_tab_id, _args, by_key) => (calls.push(by_key), answer);
+  await run_media(tab.deps, { ...ctx, from_page: true }, { action: "play_pause" });
+  assert.deepEqual([tab.toasts, tab.scanned], [["Playing"], []]);
+  answer = { text: "The page blocked play until you click it", refused: true };
+  await assert.rejects(run_media(tab.deps, { ...ctx, from_page: true, from_line: true }, { action: "play_pause" }), /blocked play/);
+  await assert.rejects(run_media(tab.deps, ctx, { action: "play_pause" }), /blocked play/);
+  assert.deepEqual(calls, [true, false, false]);
+  // Any other tab has no module answer, and the frames act as before.
+  answer = undefined;
+  await run_media(tab.deps, ctx, { action: "speed", value: "up", times: 1 });
+  assert.deepEqual(tab.applied.map(({ frame_id }) => frame_id), [0]);
 });

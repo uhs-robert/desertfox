@@ -439,7 +439,7 @@
     const PAGE_FIELDS = "input, textarea, select";
     const LINKS = "a[href]";
     // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
-    const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"];
+    const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"];
     const RAPID_ACTIONS = ["background", "yank"];
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     // What each filter of a page session may go with. The request names a filter only, and this module holds the selectors and tests below. Every other pair is refused whole, so a compromised extension cannot click a control with a filter meant for focus.
@@ -526,7 +526,9 @@
     function page_targets(win, doc, action, filter) {
       const row = page_row(doc);
       let elements;
-      if (filter === "frames") elements = deep_all(doc, action === "focus" ? FOCUS_FRAMES : FRAME_ELEMENTS).filter((element) => action !== "yank" || frame_address(element) !== undefined);
+      // `media` is the filter of `hint_media`, for a page in a content process (desertfox-content-hints.js). Firefox's own pages hold no video or audio of the web.
+      if (filter === "media") elements = [];
+      else if (filter === "frames") elements = deep_all(doc, action === "focus" ? FOCUS_FRAMES : FRAME_ELEMENTS).filter((element) => action !== "yank" || frame_address(element) !== undefined);
       else if (filter === "images") elements = deep_all(doc, "img").filter((element) => (action === IMAGE_ACTION ? image_loaded(element) : image_address(element) !== undefined));
       else if (filter !== undefined && filter !== "links") elements = filtered_elements(doc, action, filter);
       else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
@@ -1426,6 +1428,7 @@
     // `filter` and `rapid` come from an extension that runs the `hb` feature. An older one sends neither, and its yank is copied here (see `run_link`).
     // `focus` needs a filter of its own list. `follow` takes the links and element filters, never images. An action of links takes `links` or `images` or none.
     function allowed_pair(action, filter) {
+      if (filter === "media") return action === "follow" || action === "yank";
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
       if (action === "hover") return HOVER_FILTERS.includes(filter);
@@ -1978,8 +1981,8 @@
       const { win, look, keyed, page } = session;
       // The extension holds the Space toggle, so it says at each pick whether the session stays. An extension without `rt` sends none, and the session keeps what its start chose.
       if (page && (stays === 0 || stays === 1) && RAPID_ACTIONS.includes(page.action)) page.rapid = stays === 1;
-      // A copy always needs the spelled label, whatever kind of session it runs in: a copy puts a page's text on the clipboard, so a request alone never makes one.
-      const named_by_keys = !(session.spelled_keys || COPY_ACTIONS.includes(page?.action) || page?.action === INSPECT_ACTION) || spelled(session, id);
+      // A copy always needs the spelled label, whatever kind of session it runs in: a copy puts a page's text on the clipboard, so a request alone never makes one. Every page session, an inspect pick included, already spells its keys.
+      const named_by_keys = !(session.spelled_keys || COPY_ACTIONS.includes(page?.action)) || spelled(session, id);
       // A rapid session stays open after a pick, with what the user typed forgotten until the extension draws every label again.
       const rapid = page?.rapid === true;
       const remote = element ? undefined : rapid ? page.remote : take_remote(page);
@@ -2056,8 +2059,10 @@
     // Firefox's own menu hides Inspect when an enterprise policy locks `devtools.chrome.enabled` off and the page is the system's, so this refuses there too. `inspectNode` returns nothing and shows nothing when DevTools is off, so that case is read first.
     async function inspect_frame(win, browser, ref) {
       if (win.closed || !core.may_act(win) || tabs_of(win)?.selectedBrowser !== browser) return { ok: false, error: "The page changed" };
+      // The reference must name an element of the picked tab's own page, so a forged one never points at another tab's frame.
+      if (typeof ref !== "object" || ref === null || win.BrowsingContext?.get(ref.browsingContextId)?.top !== browser.browsingContext) return { ok: false, error: "The page changed" };
       const { DevToolsShim } = ChromeUtils.importESModule("chrome://devtools-startup/content/DevToolsShim.sys.mjs");
-      if (!DevToolsShim.isEnabled()) return { ok: false, error: "DevTools is turned off" };
+      if (!DevToolsShim.isEnabled() || !Services.prefs.getBoolPref("devtools.inspector.enabled", true)) return { ok: false, error: "DevTools is turned off" };
       const locked_off = Services.prefs.prefIsLocked(DEVTOOLS_CHROME_PREF) && !Services.prefs.getBoolPref(DEVTOOLS_CHROME_PREF, false);
       if (locked_off && browser.contentPrincipal?.isSystemPrincipal !== false) return { ok: false, error: "DevTools is locked off for this page" };
       try {
@@ -2465,6 +2470,7 @@
     core.set_hello_flag("hint_texts", true);
     core.set_hello_flag("hint_frames", true);
     core.set_hello_flag("hint_inspect", true);
+    core.set_hello_flag("hint_media", true);
     core.set_hello_flag("rapid_toggle", true);
     core.set_hello_flag("visual_hints", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.

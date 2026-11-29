@@ -1,7 +1,7 @@
 // The `media` command's reach across frames. The key arrives from one frame, but the player often sits in another (an embedded video), so the background asks every frame of the tab for its media and only the chosen frames act.
 
 import { RuntimeRefusal, type CommandContext } from "../shared/command.ts";
-import { PLAYING_MIN_SHARE, type MediaAction, type MediaRequest, type MediaResult, type MediaScan, type MediaState, type MediaTarget } from "../shared/media.ts";
+import { clock, PLAYING_MIN_SHARE, type MediaAction, type MediaRequest, type MediaResult, type MediaScan, type MediaState, type MediaTarget } from "../shared/media.ts";
 import type { TabMedia } from "./tab_media.ts";
 import type { QualityAnswer, QualityRequest } from "../shared/quality.ts";
 import { refused_as } from "../shared/swallow.ts";
@@ -19,6 +19,8 @@ export type MediaDeps = {
   // The media mode of the tab: `enter` starts it on a frame, `pin_of` is the frame whose video `;M` pinned while the mode holds.
   tab_media: Pick<TabMedia, "enter" | "pin_of">;
   toast: (ctx: CommandContext, message: string) => Promise<void>;
+  // Reader View runs DesertFox's page code in the browser module, where no bundle can be injected, so the module acts on the tab's top frame. `by_key` says the user typed the key on the page. Undefined for every other tab and action, where the frames are asked.
+  module_media?: (tab_id: number, args: MediaArgs, by_key: boolean) => Promise<ModuleMediaAnswer | undefined>;
   // A frame that has not answered a scan or an injection by then counts as one with no media, so a hung frame cannot hold the key. Far below `answer_timeout_ms`, because a healthy frame answers in a few milliseconds.
   scan_timeout_ms: number;
   // The same for the apply, which can wait on a `play()` that buffers.
@@ -26,6 +28,8 @@ export type MediaDeps = {
 };
 
 export type MediaArgs = { action: MediaAction; value?: string; times?: number };
+
+export type ModuleMediaAnswer = { text: string; refused: boolean };
 
 export type FrameScan = MediaScan & { frame_id: number };
 
@@ -119,12 +123,6 @@ export function choose_frames(scans: FrameScan[], action: MediaAction, pin_frame
 
 const rounded = (value: number, places: number): number => Math.round(value * 10 ** places) / 10 ** places;
 
-export function clock(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  const [hours, minutes, rest] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
-  const two = (part: number) => String(part).padStart(2, "0");
-  return hours > 0 ? `${hours}:${two(minutes)}:${two(rest)}` : `${minutes}:${two(rest)}`;
-}
 
 const info_line = (state: MediaState, quality: string | undefined): string =>
   [state.duration === null ? clock(state.position) : `${clock(state.position)} of ${clock(state.duration)}`, `${rounded(state.rate, 2)}x`, ...(quality ? [quality] : []), `volume ${Math.round(state.volume * 100)}%${state.muted ? ", muted" : ""}`, ...(state.loop ? ["loop"] : []), ...(state.paused ? ["paused"] : [])].join(", ");
@@ -182,6 +180,9 @@ export async function run_media(deps: MediaDeps, ctx: CommandContext, args: Medi
   if (tab_id === undefined) throw new RuntimeRefusal("Media needs a tab");
   if (args.action === "quality" || args.action === "skip") return run_quality(deps, ctx, tab_id, args);
   if (args.action === "pip" && !deps.can_picture_in_picture()) throw new RuntimeRefusal("Picture-in-picture needs Firefox 153 or newer");
+  const by_module = await deps.module_media?.(tab_id, args, ctx.from_page === true && ctx.from_line !== true);
+  if (by_module?.refused) throw new RuntimeRefusal(by_module.text);
+  if (by_module) return deps.toast(ctx, by_module.text);
   const no_media = new RuntimeRefusal(args.action === "pip" || args.action === "fullscreen" || args.action === "frame" || args.action === "enter" ? "No video on this page" : "No video or audio on this page");
   const scans = await scan_frames(deps, tab_id);
   // Audio alone has no picture to watch, so the mode needs a video.

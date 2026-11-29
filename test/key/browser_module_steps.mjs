@@ -121,9 +121,35 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
   // The tab switch keys need a tab to switch to, so every case starts from a DesertFox test page.
   const home = (id) => open_page("page", id, { new_tab: false });
 
+  // A closing window (private or picture-in-picture) leaves the main window without the focus, and the command line and the keys need the window and its page focused. Waits until no private or picture-in-picture window is left and Firefox reports both focused. The error carries the focus state, because the race itself has not been seen to fail twice alike.
+  async function wait_main_window_focus() {
+    const focus_snapshot = () =>
+      chrome(`(async () => {
+        const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+        const windows = [...Services.wm.getEnumerator(null)].map((w) => ({ type: w.document?.documentElement?.getAttribute("windowtype"), title: w.document.title, private: PrivateBrowsingUtils.isWindowPrivate(w), closed: w.closed, active: w === Services.focus.activeWindow }));
+        const element = Services.focus.focusedElement;
+        return JSON.stringify({ active_window: Services.focus.activeWindow?.document.title ?? null, focused_element: element ? element.localName + "#" + element.id : null, windows });
+      })()`);
+    try {
+      await poll_until("the private and picture-in-picture windows gone and the main window and its page focused", () =>
+        chrome(`(async () => {
+          const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+          const others = [...Services.wm.getEnumerator(null)].filter((w) => !w.closed && (w.document?.documentElement?.getAttribute("windowtype") === "Toolkit:PictureInPicture" || (w.document?.documentElement?.getAttribute("windowtype") === "navigator:browser" && PrivateBrowsingUtils.isWindowPrivate(w))));
+          if (others.length > 0) return false;
+          const w = ${W};
+          w.focus();
+          const page = w.gBrowser.selectedBrowser;
+          page.focus();
+          return Services.focus.activeWindow === w && (Services.focus.focusedElement === page || Services.focus.focusedWindow === page.contentWindow);
+        })()`), { timeout_ms: 8000 });
+    } catch (error) {
+      throw new Error(`${error.message}, focus state ${await focus_snapshot()}`);
+    }
+  }
+
   // The text in the status bar's message slot, or null while the bar is down.
   const bar_message = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? bar.querySelector(".dfx-message")?.textContent ?? null : null; })()`);
-  return { bar_message, chrome, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
+  return { wait_main_window_focus, bar_message, chrome, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.

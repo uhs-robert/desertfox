@@ -721,6 +721,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
   assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf hx ht rt");
   assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_frames"));
+  assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_media"));
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
 
   const older = start_on("about:preferences", build);
@@ -1876,8 +1877,12 @@ test("the hello says cmdline_hints once the chrome hints file loaded", () => {
 function with_devtools(run: ReturnType<typeof start_on>, { enabled = true } = {}) {
   const inspected: [unknown, unknown][] = [];
   const asked: unknown[] = [];
+  // Reference id 3 names a frame of the picked tab's page, and id 4 one of another tab.
+  const page_context = {};
+  Object.assign(run.chrome.browser, { browsingContext: page_context });
+  Object.assign(run.chrome.win, { BrowsingContext: { get: (id: number) => (id === 3 ? { top: page_context } : id === 4 ? { top: {} } : null) } });
   Object.assign(run.firefox.module_exports, {
-    ContentDOMReference: { get: (element: Node) => (asked.push(element), { browsingContextId: 3, id: 0.5 }) },
+    ContentDOMReference: { get: (element: Node) => (asked.push(element), { browsingContextId: (run.chrome.win as unknown as { ref_context?: number }).ref_context ?? 3, id: 0.5 }) },
     DevToolsShim: { isEnabled: () => enabled, inspectNode: (tab: unknown, ref: unknown) => void inspected.push([tab, ref]) },
   });
   return { inspected, asked };
@@ -1922,6 +1927,10 @@ test("an inspect pick on about:addons opens nothing when DevTools is off or lock
   assert.equal(free.reply?.ok, true, "only a lock refuses: Firefox opens the inspector on a page of its own with the pref at its default");
   const switched = await attempt((run) => Object.assign(run.chrome.tabs, { selectedBrowser: new Node("browser") }));
   assert.deepEqual([switched.reply?.ok, switched.inspected], [false, []]);
+  const foreign = await attempt((run) => Object.assign(run.chrome.win, { ref_context: 4 }));
+  assert.deepEqual([foreign.reply?.ok, foreign.inspected], [false, []], "a reference to another tab's frame opened the inspector");
+  const no_inspector = await attempt((run) => run.firefox.set_named_pref("devtools.inspector.enabled", false));
+  assert.deepEqual([no_inspector.reply?.ok, no_inspector.inspected], [false, []], "the inspector is turned off");
   const private_now = await attempt((run) => Object.assign(run.chrome.win, { private_window: true }));
   assert.deepEqual([private_now.reply?.ok, private_now.inspected], [false, []]);
   const navigated = await attempt((run) => Object.assign(run.chrome.browser, { contentDocument: undefined }));

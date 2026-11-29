@@ -92,6 +92,25 @@ test("the page keys run in the module's frame script, with the count in `steps` 
   for (const keys of [["g", "F"], [";", "f", "F"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "frame.exit", args: {} }, keys.join(" "));
 });
 
+test("the one-shot media keys run in the module, and the media mode keys and a number value stay the page's", () => {
+  const at = (keys: string[]) => JSON.parse(JSON.stringify(node_at(DEFAULT_TREE, keys)));
+  const media = (action: string, value?: string, times?: number) => ({ native: "media.act", args: { action, ...(value !== undefined && { value }), ...(times !== undefined && { times }) }, count_rule: { param: "times" } });
+  assert.deepEqual(at(["a", "p"]), media("play_pause"));
+  assert.deepEqual(at(["a", "s"]), media("speed", "up", 1));
+  assert.deepEqual(at(["a", "V"]), media("volume", "down", 1));
+  assert.deepEqual(at(["a", "r"]), media("speed", "reset"));
+  assert.deepEqual(at(["a", "h"]), media("seek", "down", 1));
+  assert.deepEqual(at(["a", "P"]), media("pip"));
+  assert.deepEqual(at(["a", "f"]), media("fullscreen"));
+  assert.deepEqual(at(["]", "v"]), media("skip", "next"));
+  // `aa` starts the media mode and `A` types a media command, which both need DesertFox's page code. media.act never goes to the extension from a locked page.
+  assert.equal(node_at(DEFAULT_TREE, ["a", "a"]), undefined);
+  assert.equal(node_at(DEFAULT_TREE, ["A"]), undefined);
+  const numbered = scope_tree_of(compiled({ normal: { Q: { id: "media.act", args: { action: "seek", value: "+30" } }, W: { id: "media.act", args: { action: "mute" } } } }), allowed, real_check);
+  assert.equal(node_at(numbered, ["Q"]), undefined);
+  assert.equal(node_at(numbered, ["W"]), undefined);
+});
+
 test("the marks and the jump list run in the module: a capture leaf takes the typed key, and the rest take a count in `steps`", () => {
   assert.deepEqual(node_at(DEFAULT_TREE, ["m", ""]), { native: "mark.add", args: {}, capture: "key" });
   assert.deepEqual(node_at(DEFAULT_TREE, ["'", ""]), { native: "mark.jump", args: {}, capture: "key" });
@@ -193,9 +212,9 @@ test("the tree names the forward keys that open the line, so the module holds th
   assert.equal(validate_scope_tree({ children: {} }).ok, true);
 });
 
-test("the default tree is under 9 KB and a large keymap's stays under the cap", () => {
+test("the default tree is under 10 KB and a large keymap's stays under the cap", () => {
   const size = bytes(DEFAULT_TREE);
-  assert.ok(size > 2000 && size < 9000, `default tree ${size} bytes`);
+  assert.ok(size > 2000 && size < 10000, `default tree ${size} bytes`);
   // 400 more three-key sequences, far more than a large user keymap binds.
   const letters = "abcdefghijklmnopqrst";
   const extra: KeymapConfig["normal"] = {};
@@ -626,6 +645,16 @@ test("the run check follows the trees published to the module: eight mode-key ru
   assert.equal(resolve_run(keymap_for_page(keymap, { url: "about:zz", incognito: false }, published_gated), "Q", 0, allowed).ok, true);
 });
 
+test("a module with the hint_media feature maps ;m and ;ym to the media filter, and a module without it or ;M is refused", () => {
+  const keymap = compiled();
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  const action = (keys: string, media: boolean) => page_hint_action_of(keymap, keys, true, true, true, true, true, false, media);
+  assert.deepEqual(action("; m", true), { ok: true, action: "follow", filter: "media" });
+  assert.deepEqual(action("; y m", true), { ok: true, action: "yank", filter: "media" });
+  assert.deepEqual(action("; M", true), refused);
+  for (const keys of ["; m", "; y m"]) assert.deepEqual(action(keys, false), refused, keys);
+});
+
 test("a module with the hint_frames feature maps ;ff, ;hf and ;yf to the frames filter, and a module without it, an inspect, a delete or a click on frames is refused", () => {
   const keymap = compiled({ normal: { gI: { id: "hint.run", args: { action: "here", filter: "frames" } }, gR: { id: "hint.run", args: { action: "copy", filter: "frames", rapid: true } } } });
   const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true, true);
@@ -712,12 +741,12 @@ test("`;;` opens the line only when the word hint is allowed, and the word is no
 test("a module with hint_inspect maps ;of to the inspect action on frames, and one without it, or without hint_frames, refuses it", () => {
   const keymap = compiled({ normal: { gI: { id: "hint.run", args: { action: "inspect", filter: "links" } }, gR: { id: "hint.run", args: { action: "inspect", filter: "frames", rapid: true } } } });
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, true, false, true), { ok: true, action: "inspect", filter: "frames" });
-  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, true, false, false), refused);
-  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, false, false, true), refused);
-  assert.deepEqual(page_hint_action_of(keymap, "g I", true, true, true, true, true, false, true), refused, "inspect on another filter");
-  assert.deepEqual(page_hint_action_of(keymap, "g R", true, true, true, true, true, false, true), refused, "an inspect never repeats");
+  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, true, false, false, true), { ok: true, action: "inspect", filter: "frames" });
+  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, true, false, false, false), refused);
+  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, false, false, false, true), refused);
+  assert.deepEqual(page_hint_action_of(keymap, "g I", true, true, true, true, true, false, false, true), refused, "inspect on another filter");
+  assert.deepEqual(page_hint_action_of(keymap, "g R", true, true, true, true, true, false, false, true), refused, "an inspect never repeats");
   // The typed `hint --inspect --frames` line takes the same choice.
-  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, true), { ok: true, action: "inspect", filter: "frames" });
-  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, false), refused);
+  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, false, true), { ok: true, action: "inspect", filter: "frames" });
+  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, false, false), refused);
 });

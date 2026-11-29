@@ -12,6 +12,7 @@
 //                              The core checks every arg against `args` before `run`, and a row whose args fail is not taken.
 //                              context = { window, browser, tab, args, repeat }.
 //   add_frame_script(fn)       In the sandbox: load `fn` as a frame script into every tab, once, when the module turns on. The script stays loaded for the session, so it checks the pref itself.
+//   add_frame_script_text(text)  The same for the text of a script, for a feature that tools/build_browser_module.ts generated: the bundled code is no one function. The text is the feature file's own, never from storage or a page.
 //   register_kind(kind, fn)    In the sandbox: answer the extension's requests of `kind`, a kind on the copy of EXTENSION_TO_MODULE_KINDS below.
 //                              fn(args) gets checked args and returns { ok, error?, value? } or a promise of it. `value` is text, copied into the reply. A throw or a rejection replies with a fixed error.
 //   send(kind, args, on_reply) In the sandbox: start a call to the extension, a kind on the copy of MODULE_TO_EXTENSION_KINDS. Returns { ok: true, id } or { ok: false, problem }.
@@ -175,12 +176,14 @@
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
     const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect"];
-    const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"];
+    const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
     const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
-    const MODULE_NOTICE_IDS = ["copied_chars"];
+    const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused"];
+    const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip"];
+    const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
     const MAX_NOTICE_COUNT = 1000000;
     const TAB_RANGE_KEY_KINDS = ["move", "act", "end"];
     const EXTENSION_TO_MODULE_KINDS = {
@@ -218,6 +221,7 @@
       "find.again": { args: { tab_id: "int", reverse: "int" }, reply: true, max_bytes: 256 },
       "page_headings.read": { args: { tab_id: "int" }, reply: true, max_bytes: 49152 },
       "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: 256 },
+      "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: 256 },
     };
     const MODULE_TO_EXTENSION_KINDS = {
       page_call: { args: { tab_id: "int", document_id: "int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
@@ -434,7 +438,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_inspect: 12 };
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13 };
     // The extension drops a longer `b` whole.
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
@@ -943,7 +947,8 @@
       report();
     }
 
-    const frame_script_url = (fn) => "data:application/javascript;charset=utf-8," + encodeURIComponent(`(${fn})();`);
+    // A script is a function, or the text of a feature built from sources (add_frame_script_text).
+    const frame_script_url = (script) => "data:application/javascript;charset=utf-8," + encodeURIComponent(typeof script === "string" ? script : `(${script})();`);
 
     function activate() {
       if (active || shut) return;
@@ -1060,6 +1065,8 @@
       if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.includes(value);
       if (kind === "position_op") return POSITION_OPS.includes(value);
       if (kind === "visual_mode") return VISUAL_REPORT_MODES.includes(value);
+      if (kind === "media_action") return MODULE_MEDIA_ACTIONS.includes(value);
+      if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.includes(value);
       if (kind === "module_notice") return MODULE_NOTICE_IDS.includes(value);
       if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT);
       if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.includes(value);
@@ -1328,6 +1335,11 @@
       add_frame_script(fn) {
         frame_scripts.push(fn);
         if (active) Services.mm.loadFrameScript(frame_script_url(fn), true);
+      },
+      add_frame_script_text(text) {
+        if (typeof text !== "string") return log_once("a frame script text that is not text was refused");
+        frame_scripts.push(text);
+        if (active) Services.mm.loadFrameScript(frame_script_url(text), true);
       },
       register_kind(kind, handler) {
         if (!Object.hasOwn(EXTENSION_TO_MODULE_KINDS, kind)) log_once(`${kind} is not a kind the extension sends, so nothing answers it`);
