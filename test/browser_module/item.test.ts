@@ -6,7 +6,6 @@ import vm from "node:vm";
 import { BROWSER_MODULE_PROTOCOL_VERSION, has_hello_feature, ITEM_KEY_MODES, ITEM_KEY_OPS, MAX_KEY_ROWS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import type { ItemKeys } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { step_from } from "../../src/content/item/pick.ts";
 import { Node } from "./chrome_dom.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 
@@ -21,6 +20,7 @@ type Core = {
   keys_held_by(win: unknown): unknown;
   share_hint_drawing(drawing: unknown): void;
   share_page_hints(entry: unknown): void;
+  share_content_pages(route: unknown): void;
   item_lists(): { lists(doc: unknown): unknown[] } | undefined;
 };
 
@@ -195,17 +195,12 @@ test("the hello says item_mode, and the copies of the protocol's op and mode lis
   assert.equal(Number(/const MAX_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_KEY_ROWS);
 });
 
-test("the copy of step_from gives the web item mode's answers on a list, a grid and a ragged grid", () => {
-  const source = readFileSync(new URL(`../../browser_module/${FILE}`, import.meta.url), "utf8");
-  const body = /const middle = [\s\S]*?\n    function step_from[\s\S]*?\n    }\n/.exec(source)![0];
-  const copy = vm.runInNewContext(`${body}; step_from`) as typeof step_from;
-  const rect = (left: number, top: number, width = 100, height = 30) => ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top });
-  const shapes = [
-    [0, 1, 2, 3].map((row) => rect(0, row * 40)),
-    [0, 1, 2].flatMap((row) => [0, 1, 2].map((column) => rect(column * 120, row * 40))),
-    [rect(0, 0), rect(120, 8), rect(240, 0, 100, 60), rect(0, 70), rect(130, 72)],
-  ];
-  for (const boxes of shapes) for (const [from] of boxes.entries()) for (const direction of ["down", "up", "left", "right"] as const) assert.equal(copy(boxes, from, direction), step_from(boxes, from, direction), `${direction} from ${from}`);
+test("both ends of item mode bundle the web item mode's step_from, so neither keeps a copy that can drift", () => {
+  for (const name of ["item.js", "item_frame.js"]) {
+    const source = readFileSync(new URL(`../../browser_module/sources/${name}`, import.meta.url), "utf8");
+    assert.match(source, /^import \{ step_from \} from "\.\.\/\.\.\/src\/content\/item\/pick\.ts";$/m, name);
+    assert.doesNotMatch(source, /function step_from/, name);
+  }
 });
 
 test("I's lists are the table's lists that show a row, only on Firefox's own pages", () => {
@@ -713,4 +708,265 @@ test("a range toggle where a toggle waits for the user's Enter, outside a range 
   unknown.typed("v", "j", "j");
   unknown.type(" ");
   assert.deepEqual([unknown.pressed.length, unknown.notices()], [0, ["item_range_refused"]]);
+});
+
+// ---- Restricted hosts: the record keeps the mode and the keys, and the frame script (sources/item_frame.js, see item_frame.test.ts) answers each request. Here a test answers for it.
+
+const ITEM_PREFIX = "desertfox-browser-module:item-";
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const REPLY_NAMES: Record<string, string> = { lists: "listed", confirm: "confirmed" };
+
+// The about: table, with Enter in a range opening its links as the default keymap has it.
+const CONTENT_TABLE: ItemKeys = { ...TABLE, item_visual: [...TABLE.item_visual!, { keys: ["<Enter>"], op: "open_range" }] };
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+function content_world({ labels = "restricted", drawing = true } = {}) {
+  const w = world({ press: false, drawing, table: CONTENT_TABLE });
+  const { firefox, a } = w;
+  Object.assign(a.browser, { isRemoteBrowser: true });
+  Object.assign(w.key_window, { devicePixelRatio: 1 });
+  w.core.share_content_pages({ labels: () => labels, web_address: (text: string) => (/^https?:\/\/\S+$/.test(text) ? text : undefined) });
+  const presses: { box: Record<string, number>; remote: { pick(id: number, confirmed?: boolean): Promise<{ ok: boolean }>; clear(): void; on_gone(heard: () => void): () => void } }[] = [];
+  const opened: [string, string][] = [];
+  w.core.share_page_hints({
+    press_content: (_win: unknown, _browser: unknown, box: Record<string, number>, remote: (typeof presses)[number]["remote"]) => (presses.push({ box, remote }), true),
+    open_content_link: (_win: unknown, _browser: unknown, address: string, where: string) => (opened.push([address, where]), true),
+  });
+  const asked = () =>
+    (firefox.sent_to_frames as { browser: unknown; name: string; data: Record<string, unknown> }[])
+      .filter((message) => message.browser === a.browser && message.name.startsWith(ITEM_PREFIX))
+      .map((message) => ({ name: message.name.slice(ITEM_PREFIX.length), data: message.data }));
+  // The frame script's answer to request `index`, as `from` (another browser) when set.
+  const answer = (index: number, fields: Record<string, unknown>, from: unknown = a.browser) => {
+    const request = asked()[index]!;
+    firefox.emit_message(ITEM_PREFIX + (REPLY_NAMES[request.name] ?? "state"), from, { req: request.data.req, inner: request.data.inner, ...fields });
+  };
+  const view = (top: number, marks: number[][] = []) => ({ dpr: 1, cursor: [0, top, 600, 30], marks });
+  const key = (name: string, patch: Record<string, unknown> = {}) => w.type(name, { target: a.browser, originalTarget: a.browser, ...patch });
+  const start = async () => {
+    w.run({ content_list: 3, inner: 10 });
+    await settle();
+    answer(0, view(10));
+    await settle();
+  };
+  const drawn_tops = () => (w.hosts.at(-1)?.nodes ?? []).map((node) => Number(/top: (-?\d+)px/.exec(node["css"]!)?.[1]));
+  return { ...w, presses, opened, asked, answer, view, key, start, drawn_tops };
+}
+
+test("on a restricted host I's lists come from the frame script, scaled by the page's zoom into the tab's area, and a bad row drops the whole reply", async () => {
+  const w = content_world();
+  const lists = w.core.item_lists() as unknown as { content_lists(win: unknown, browser: unknown): Promise<{ targets?: { remote_id: number; box: Record<string, number> }[]; error?: string }> };
+  const asking = lists.content_lists(w.key_window, w.a.browser);
+  assert.deepEqual(plain(w.asked()[0]), { name: "lists", data: { req: w.asked()[0]!.data.req, inner: 10 } });
+  w.answer(0, { dpr: 2, rows: [[5, 10, 20, 100, 50], [6, 0, 400, 100, 100]] });
+  assert.deepEqual(plain(await asking), { targets: [{ remote_id: 5, box: { left: 20, top: 120, width: 200, height: 100 }, place: "window" }] }, "a list below the tab's area got a label");
+  for (const [index, rows, dpr] of [[1, [[5, 0, 0, 10, 10], [5, 0, 0, 10, 10]], 1], [2, [[5, 0, 0, Infinity, 10]], 1], [3, [[5, 0, 0, 10]], 1], [4, [[5, 0, 0, 10, 10]], 0], [5, [...Array(33).keys()].map((id) => [id, 0, 0, 10, 10]), 1], [6, [[1.5, 0, 0, 10, 10]], 1]] as [number, unknown[], number][]) {
+    const bad = lists.content_lists(w.key_window, w.a.browser);
+    w.answer(index, { dpr, rows });
+    assert.equal((await bad).error, "The page changed", JSON.stringify(rows).slice(0, 60));
+  }
+  const refused = lists.content_lists(w.key_window, w.a.browser);
+  w.answer(7, { error: "login_form" });
+  assert.equal((await refused).error, "This hint does not run on this page");
+  const elsewhere = content_world({ labels: "home" });
+  assert.equal((await (elsewhere.core.item_lists() as unknown as typeof lists).content_lists(elsewhere.key_window, elsewhere.a.browser)).error, "This hint does not run on this page");
+  assert.equal(elsewhere.asked().length, 0, "a start page was asked for lists");
+});
+
+test("mode.item on a restricted host list reports ITEM, draws the frame script's cursor in the window's pixels, and sends each key after the last one's reply", async () => {
+  const w = content_world();
+  await w.start();
+  assert.deepEqual(plain(w.asked()[0]), { name: "begin", data: { req: w.asked()[0]!.data.req, inner: 10, session: w.asked()[0]!.data.session, list: 3 } });
+  assert.equal(w.owner(), "item");
+  assert.deepEqual(w.reported(), ["item"]);
+  w.paint();
+  assert.deepEqual(w.drawn_tops(), [90]);
+  assert.equal(w.key("3"), true);
+  assert.equal(w.key("j"), true);
+  assert.equal(w.key("k"), true);
+  await settle();
+  assert.deepEqual(w.asked().slice(1).map(({ data }) => [data.op, data.count]), [["down", 3]], "the second key went before the first one's reply");
+  w.answer(1, w.view(130));
+  await settle();
+  assert.deepEqual(w.asked().slice(1).map(({ data }) => [data.op, data.count]), [["down", 3], ["up", 1]]);
+  w.answer(2, w.view(90));
+  await settle();
+  w.paint();
+  assert.deepEqual(w.drawn_tops(), [170]);
+  assert.equal(w.key("x"), true, "a none row went to the page");
+  // J binds no item row, so the normal row (tab.next) runs it.
+  w.key("J");
+  await settle();
+  assert.equal(w.asked().length, 3, "a none row asked the frame script");
+});
+
+test("a reply in a bad shape, a refusal or no reply ends the mode, and a reply from another tab or document counts as none", async () => {
+  const bad_views = [{ dpr: 1, cursor: "x", marks: [] }, { dpr: 1, cursor: [0, 0, -1, 1], marks: [] }, { dpr: 99, cursor: [0, 0, 1, 1], marks: [] }, { dpr: 1, cursor: null, marks: [...Array(201)].map(() => [0, 0, 1, 1]) }, { error: "gone" }, { dpr: 1, cursor: [0, 0, 1, 1], marks: [], pad: "x".repeat(70000) }];
+  for (const fields of bad_views) {
+    const w = content_world();
+    await w.start();
+    w.key("j");
+    await settle();
+    w.answer(1, fields);
+    await settle();
+    assert.equal(w.owner(), undefined, JSON.stringify(fields).slice(0, 60));
+    assert.deepEqual(w.reported(), ["item", "normal"]);
+  }
+  const w = content_world();
+  await w.start();
+  w.key("j");
+  await settle();
+  w.answer(1, w.view(50), w.b.browser);
+  w.answer(1, { ...w.view(50), inner: 11 });
+  await settle();
+  assert.equal(w.owner(), "item");
+  w.firefox.run_timers();
+  await settle();
+  assert.equal(w.owner(), undefined, "no reply kept the mode");
+  assert.equal(w.asked().at(-1)!.name, "end");
+});
+
+test("the mode ends on the frame script's word, a load in the tab, a new document at the next key and a switch to another tab, and an in-page address change keeps it", async () => {
+  const ends: [string, (w: ReturnType<typeof content_world>) => void][] = [
+    ["gone", (w) => w.firefox.emit_message(`${ITEM_PREFIX}gone`, w.a.browser, { inner: 10, session: w.asked()[0]!.data.session })],
+    ["load", (w) => w.window.change_location(w.a.browser)],
+    ["tab", (w) => (w.window.select(w.b.tab), w.window.fire_tab_select())],
+    ["deactivate", (w) => w.window.fire("deactivate")],
+  ];
+  for (const [name, end] of ends) {
+    const w = content_world();
+    await w.start();
+    end(w);
+    assert.equal(w.owner(), undefined, name);
+    assert.equal(w.window.progress_listener_count(), 0, `${name} left the progress listener`);
+  }
+  const w = content_world();
+  await w.start();
+  w.firefox.emit_message(`${ITEM_PREFIX}gone`, w.a.browser, { inner: 10, session: 999 });
+  w.window.change_location(w.a.browser, 1);
+  assert.equal(w.owner(), "item", "another session's word or a pushState ended the mode");
+  (w.a.browser as { innerWindowID: number }).innerWindowID = 11;
+  assert.equal(w.key("j"), false, "a key on the new document was taken");
+  assert.equal(w.owner(), undefined);
+});
+
+test("a late reply after the end draws nothing, and the scroll report redraws only for the record's own session", async () => {
+  const w = content_world();
+  await w.start();
+  w.key("j");
+  await settle();
+  w.firefox.emit_message(`${ITEM_PREFIX}moved`, w.a.browser, { inner: 10, session: w.asked()[0]!.data.session, ...w.view(300) });
+  w.paint();
+  assert.deepEqual(w.drawn_tops(), [380]);
+  w.firefox.emit_message(`${ITEM_PREFIX}moved`, w.a.browser, { inner: 10, session: 999, ...w.view(20) });
+  w.paint();
+  assert.deepEqual(w.drawn_tops(), [380]);
+  w.key("Escape");
+  assert.equal(w.owner(), undefined);
+  w.answer(1, w.view(200));
+  await settle();
+  w.paint();
+  assert.equal(w.hosts.at(-1)!.removed, true);
+});
+
+test("Enter on a row the frame script marks goes to chrome hints' press with the box in the window, and only that press's own call confirms", async () => {
+  const w = content_world();
+  await w.start();
+  w.key("Enter");
+  await settle();
+  assert.deepEqual([w.asked()[1]!.data.op, w.presses.length], ["open", 0]);
+  w.answer(1, { ...w.view(10), act: "marked", pending: 4, box: [300, 15, 80, 20] });
+  await settle();
+  assert.deepEqual(plain(w.presses.map(({ box }) => box)), [{ left: 300, top: 95, width: 80, height: 20 }]);
+  const { remote } = w.presses[0]!;
+  let gone = 0;
+  remote.on_gone(() => gone++);
+  void remote.pick(0);
+  void remote.pick(0, true);
+  remote.clear();
+  assert.deepEqual(w.asked().slice(2).map(({ name, data }) => [name, data.pending, data.confirmed]), [["confirm", 4, false], ["confirm", 4, true], ["drop", 4, undefined]]);
+  w.key("j");
+  await settle();
+  assert.equal(gone, 1, "a key after the mark left the mark up");
+  const done = content_world();
+  await done.start();
+  done.key("Enter");
+  await settle();
+  done.answer(1, { ...done.view(10), act: "done" });
+  await settle();
+  assert.equal(done.presses.length, 0);
+  done.key(" ");
+  await settle();
+  done.answer(2, { ...done.view(10), act: "launch" });
+  await settle();
+  assert.equal(done.owner(), undefined, "an act the record does not know kept the mode");
+});
+
+test("on a restricted host Ctrl+Enter and a range open the frame script's addresses through chrome hints, and Space in a range is refused", async () => {
+  const w = content_world();
+  await w.start();
+  const answer_all = async (links: string[]) => {
+    for (let index = 1; index < w.asked().length; index++) {
+      if (w.asked()[index]!.data.answered) continue;
+      w.asked()[index]!.data.answered = true;
+      w.answer(index, { ...w.view(50, [[0, 10, 600, 30]]), ...(w.asked()[index]!.data.op === "links" && { links }) });
+      await settle();
+    }
+  };
+  w.key("v");
+  w.key("j");
+  w.key("Enter");
+  await settle();
+  await answer_all(["https://a.test/1", "https://a.test/2"]);
+  assert.deepEqual(w.asked().slice(1).map(({ data }) => data.op), ["visual", "down", "links", "end_visual"]);
+  assert.deepEqual(w.opened, [["https://a.test/2", "background"], ["https://a.test/1", "here"]]);
+  assert.deepEqual(w.reported(), ["item", "item_visual", "item"]);
+  w.key("Enter", { ctrlKey: true });
+  await settle();
+  await answer_all(["https://a.test/3"]);
+  assert.deepEqual(w.opened.at(-1), ["https://a.test/3", "background"]);
+  await answer_all([]);
+  w.key("Enter", { ctrlKey: true });
+  await settle();
+  await answer_all([]);
+  assert.deepEqual(w.notices(), ["item_no_link"]);
+  const ranged = content_world();
+  await ranged.start();
+  ranged.key("v");
+  ranged.key(" ");
+  assert.deepEqual(ranged.notices(), ["item_range_refused"]);
+  assert.equal(ranged.asked().filter(({ data }) => data.op === "toggle").length, 0, "a range toggle reached the frame script");
+});
+
+test("a restricted host's range opens its first good address here once, even when a row repeats it, and says so when no address is good", async () => {
+  const range_of = async (links: string[]) => {
+    const w = content_world();
+    await w.start();
+    w.key("v");
+    w.key("Enter");
+    await settle();
+    for (let index = 1; index < w.asked().length; index++) {
+      w.answer(index, { ...w.view(50, [[0, 10, 600, 30]]), ...(w.asked()[index]!.data.op === "links" && { links }) });
+      await settle();
+    }
+    return w;
+  };
+  const repeated = await range_of(["javascript:alert(1)", "https://a.test/1", "https://a.test/1", "https://a.test/2"]);
+  assert.deepEqual(repeated.opened, [["https://a.test/1", "background"], ["https://a.test/2", "background"], ["https://a.test/1", "here"]]);
+  const bad = await range_of(["javascript:alert(1)", "about:config"]);
+  assert.deepEqual([bad.opened, bad.notices()], [[], ["item_no_link"]]);
+});
+
+test("mode.item with a content target starts only on a restricted host, for the document the lists came from, with chrome hints' drawing", async () => {
+  for (const [name, w, target] of [
+    ["start page", content_world({ labels: "home" }), { content_list: 3, inner: 10 }],
+    ["other document", content_world(), { content_list: 3, inner: 11 }],
+    ["no drawing", content_world({ drawing: false }), { content_list: 3, inner: 10 }],
+    ["bad id", content_world(), { content_list: 1.5, inner: 10 }],
+  ] as const) {
+    w.run(target);
+    await settle();
+    assert.equal(w.owner(), undefined, name);
+    assert.equal(w.asked().length, 0, `${name} asked the frame script`);
+  }
 });

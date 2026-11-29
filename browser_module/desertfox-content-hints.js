@@ -228,6 +228,7 @@
     }
 
     // The one string a frame script sends: a link's address, which a new tab opens or a copy takes. Only http and https, of a bounded length, with no blank or control character.
+    // Lent on the route too: item mode's frame script sends the addresses of a range's rows.
     function web_address(text) {
       if (typeof text !== "string" || text.length > MAX_ADDRESS_CHARS || !/^https?:\/\/[^\s\p{Cc}\p{Cf}]+$/iu.test(text)) return undefined;
       try {
@@ -324,7 +325,7 @@
       open_sessions.clear();
     });
 
-    core.share_content_pages({ labels, refuses, collect, links, excluded_host });
+    core.share_content_pages({ labels, refuses, collect, links, excluded_host, web_address });
     core.add_frame_script(content_hints_frame_script);
   }
 
@@ -434,6 +435,7 @@
       return null;
     }
 
+    const has_password_field = (doc) => deep_all(doc, "input").some((element) => element.type === "password");
     const flags_of = (element, page) => (page.acts_at_once(element) ? 0 : GRANTS_BIT) | (text_field(element) ? FIELD_BIT : 0) | (plain_link(element) ? LINK_BIT : 0);
     // What a target must still be at its pick.
     const identity_of = (element, page) => JSON.stringify([element.localName, element.id, element.className, element.getAttribute("href"), element.getAttribute("role"), element.getAttribute("type"), String(element.textContent ?? "").length, flags_of(element, page)]);
@@ -682,7 +684,7 @@
         if (!page || !page.matches(doc)) return reply({ error: "not_here" });
         if (doc.visibilityState !== "visible") return reply({ error: "changed" });
         // A login form of a host that policy added, or of a listed one: hints never run where a password is typed.
-        if (deep_all(doc, "input").some((element) => element.type === "password")) return reply({ error: "login_form" });
+        if (has_password_field(doc)) return reply({ error: "login_form" });
         if (options.filter === "drop") {
           if (!grab_source_holds(held_source, inner) || !grab_routes()) return reply({ error: "changed" });
           grab_source = held_source;
@@ -946,5 +948,10 @@
     addMessageListener(MESSAGE_PREFIX + "clear", ({ data }) => {
       if (session && session.req === data?.session) end_session();
     });
+
+    // Item mode's frame script (browser_module/sources/item_frame.js) reads the page rule, what acts at once and a target's identity from here, on the frame scripts' shared global, so the two serve the same pages and press alike. A page reaches none of it.
+    // A later load of the module defines it again, so it stays configurable. Only privileged code can redefine it.
+    const page_of = (kind, doc) => (typeof kind === "string" && Object.hasOwn(CONTENT_PAGES, kind) && CONTENT_PAGES[kind].matches(doc) ? CONTENT_PAGES[kind] : undefined);
+    Object.defineProperty(globalThis, "desertfox_content_page_rules", { value: Object.freeze({ module_on, page_of, text_field, web_href, identity_of, holds_password: has_password_field }), configurable: true });
   }
 })(this);

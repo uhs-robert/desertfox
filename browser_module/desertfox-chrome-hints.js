@@ -1507,11 +1507,12 @@
         end_start();
         return { ok: false, error: "This hint does not run on this page" };
       }
-      // Caret, visual and item mode run only on a page of this process: a page in a content process has no mode here.
-      if (asked.page?.kind && (VISUAL_ACTIONS.includes(action) || action === ITEM_ACTION)) {
+      // Caret and visual mode run only on a page of this process: a page in a content process has no mode here. Item mode runs on a restricted host too, through the item feature's own frame script.
+      if (asked.page?.kind && (VISUAL_ACTIONS.includes(action) || (action === ITEM_ACTION && asked.page.kind !== "restricted"))) {
         end_start();
         return { ok: false, error: "This hint does not run on this page" };
       }
+      if (asked.page?.kind && action === ITEM_ACTION) return content_list_collect(asked, tag, colors);
       // The target pass of a grab opens only on the start its source pick minted, and the source pass never on one.
       if ((action === GRAB_ACTION && options.filter === "drop") !== (asked.page?.grab !== undefined)) {
         end_start();
@@ -1596,6 +1597,27 @@
         collected.remote.clear();
         throw error;
       }
+    }
+
+    // The same start for `I` on a restricted host: the item feature's frame script finds the lists and keeps them, and the targets carry its ids and the boxes it mapped. A pick starts item mode on one, and the session clicks nothing.
+    async function content_list_collect(asked, tag, colors) {
+      asked.collecting = true;
+      const { win } = asked;
+      const { browser, inner, kind } = asked.page;
+      const changed = () => (tabs_of(win)?.selectedBrowser !== browser || browser.innerWindowID !== inner || content_kind(browser) !== kind ? "The page changed" : undefined);
+      const lister = core.item_lists?.()?.content_lists;
+      const refused = asked_problem(asked) ?? changed() ?? (typeof lister === "function" ? undefined : "This hint does not run on this page");
+      if (refused) {
+        end_start();
+        return { ok: false, error: refused };
+      }
+      const collected = await lister(win, browser);
+      const still_asked = starting === asked;
+      if (still_asked) end_start();
+      const problem = still_asked ? (collected.error ?? asked_problem(asked) ?? changed()) : "The hint key is stale";
+      if (problem) return { ok: false, error: problem };
+      core.keep_picked_links(tag, []);
+      return open_session(tag, win, collected.targets.map((target) => ({ ...target, silent: true })), colors, { page: { action: ITEM_ACTION, browser, inner, filter: "lists" }, early_keys: asked.early_keys, keyed: true });
     }
 
     // ---- Draw.
@@ -2127,6 +2149,11 @@
       if (!target || !(lone || named)) return { ok: false, error: target ? "The keys typed do not name this hint" : "No such hint" };
       const { element } = target;
       const browser = tabs_of(win)?.selectedBrowser;
+      if (!element) {
+        if (win.closed || browser !== page.browser || browser.innerWindowID !== page.inner || content_kind(browser) !== "restricted") return { ok: false, error: "The page changed" };
+        const started = core.run_command("mode.item", {}, { window: win, browser, tab: tabs_of(win).selectedTab, target: { content_list: target.remote_id, inner: page.inner } });
+        return started ? { ok: true } : { ok: false, error: "Item mode is not here" };
+      }
       if (win.closed || !element.isConnected || !browser || page_document(browser) !== page.doc || element.ownerDocument !== page.doc) return { ok: false, error: "The page changed" };
       const started = core.run_command("mode.item", {}, { window: win, browser, tab: tabs_of(win).selectedTab, target: element });
       return started ? { ok: true } : { ok: false, error: "Item mode is not here" };
@@ -2143,10 +2170,27 @@
       return true;
     }
 
+    // A key of item mode on a restricted host presses the element its frame script holds. Every such press here waits for the user's Enter: a plain link and a field act at once in the frame script and never come here.
+    // `box` is the element's box in the window, from item mode's checked reply. `remote` is item mode's own end of the press, whose `pick(id, true)` the user's Enter alone calls, as for a hint in a page (`on_confirm_key`).
+    function press_content(win, browser, box, remote) {
+      if (!core.may_act(win) || win.closed || tabs_of(win)?.selectedBrowser !== browser || content_kind(browser) !== "restricted" || typeof remote?.pick !== "function") return false;
+      const target = { remote_id: 0, box, drawn: box, place: "window", grants: true };
+      return begin_confirm(win, target, { page: { browser, inner: browser.innerWindowID, remote } });
+    }
+
     // A key of item mode opens the web link of a row: in a background tab, or here (this tab's page goes). Only a web address of an `a` element on a page of this file's allowlist, and only the user's own key reaches it.
     function open_link(win, element, where) {
       if (!core.may_act(win) || win.closed || !element?.isConnected || !page_row(element.ownerDocument) || (where !== "here" && where !== "background")) return false;
-      const address = web_address(element);
+      return open_address_in(win, web_address(element), where);
+    }
+
+    // The same for an address the item feature's frame script sent from a restricted host: foreign input, so the content route checks it first.
+    function open_content_link(win, browser, address, where) {
+      if (!core.may_act(win) || win.closed || tabs_of(win)?.selectedBrowser !== browser || content_kind(browser) !== "restricted" || (where !== "here" && where !== "background")) return false;
+      return open_address_in(win, core.content_pages()?.web_address?.(address), where);
+    }
+
+    function open_address_in(win, address, where) {
       if (address === undefined) return false;
       if (where === "background") return run_link(win, address, "background").ok;
       const open_in = win.openLinkIn ?? win.wrappedJSObject?.openLinkIn;
@@ -2696,7 +2740,7 @@
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
     core.register_kind("page_hints.start_line", start_line);
-    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page, start_place, in_place: (win) => free_place(win) !== undefined, claim_places, press, open_link, grants });
+    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page, start_place, in_place: (win) => free_place(win) !== undefined, claim_places, press, open_link, grants, press_content, open_content_link });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("cmdline_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
