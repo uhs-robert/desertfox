@@ -1,4 +1,4 @@
-// The browser module's popup walk with real keys: j, k, h and l in the app menu, a context menu, a menu bar menu, a select popup, the Library and Page Info, and the keys it leaves alone.
+// The browser module's popup walk with real keys: j, k, h, l, gg and G in the app menu, a context menu, a menu bar menu, a select popup, the Library and Page Info, and the keys it leaves alone.
 // Also j and k in the address bar's results once Tab or Down moved into them.
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
@@ -112,6 +112,33 @@ export async function run_cases(context) {
     }
     expect(seen[0] !== null && seen[0] !== seen[1], `j did not move through the context menu: ${seen.join(", ")}`);
     expect((await page_scroll()) === before, "j scrolled the page under the context menu");
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to close the context menu", async () => (await menu_item("#contentAreaContextMenu")).state === "closed");
+    await close_selected_tab();
+  });
+
+  await walk_case("in a context menu G moves to the last item and gg to the first, and a g with another key after it does not", async () => {
+    await home("pw_context");
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("-M", "shift", "-k", "F10", "-m", "shift");
+    await poll_until("the context menu to open", async () => (await menu_item("#contentAreaContextMenu")).state === "open");
+    await sleep(300);
+    const active = async () => {
+      await sleep(200);
+      return (await menu_item("#contentAreaContextMenu")).active;
+    };
+    await press_keys("-M", "shift", "-k", "g", "-m", "shift");
+    const last = await active();
+    await press_keys("g");
+    await press_keys("g");
+    const first = await active();
+    expect(last !== null && first !== null && first !== last, `G and gg did not reach two ends: ${first}, ${last}`);
+    await press_keys("-M", "shift", "-k", "g", "-m", "shift");
+    expect((await active()) === last, "G did not return to the last item");
+    await press_keys("g");
+    await press_keys("j");
+    await sleep(200);
     await press_keys("-k", "Escape");
     await poll_until("Escape to close the context menu", async () => (await menu_item("#contentAreaContextMenu")).state === "closed");
     await close_selected_tab();

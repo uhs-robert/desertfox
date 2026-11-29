@@ -200,6 +200,63 @@ test("in an open menu j, k, h and l become the four arrow keys once the letter's
   );
 });
 
+test("in an open menu G types End and gg types Home, and a g that nothing follows within the wait types nothing", () => {
+  const { browser, tab, typed, run_timers } = setup();
+  browser.focus(tab.browser as Node);
+  browser.show(popup("menupopup", "contentAreaContextMenu"));
+  assert.ok(browser.press("G", { shiftKey: true }).prevented, "G was not taken");
+  const first = browser.press("g");
+  assert.ok(first.prevented, "the first g reached the menu's access keys");
+  assert.ok(browser.press("g").prevented, "the second g was not taken");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home"]);
+  browser.press("g");
+  run_timers();
+  browser.press("g");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home"], "a g after the wait finished a sequence");
+  browser.press("g");
+  browser.press("j");
+  browser.press("g");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home", "ArrowDown"], "a key between the two g keys did not end the sequence");
+});
+
+test("in a walking panel gg types Home, a g with another key after it is left alone, and the note dies with the popup", () => {
+  const { browser, tab, typed, run_timers } = setup();
+  browser.focus(tab.browser as Node);
+  assert.equal(browser.press("g").prevented, false, "g was taken with nothing to walk");
+  const app_menu = popup("panel", "appMenu-popup", {}, true);
+  browser.show(app_menu);
+  assert.equal(browser.press("g").prevented, false, "the first g was taken from a panel, where it may start gB");
+  assert.ok(browser.press("g").prevented, "gg did not walk the panel");
+  run_timers();
+  browser.press("g");
+  assert.equal(browser.press("B", { shiftKey: true }).prevented, false, "gB was taken");
+  browser.press("g");
+  browser.hide(app_menu);
+  browser.press("g");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["Home"]);
+});
+
+test("in the address bar's results G selects the last row and stays there, and g is the field's", () => {
+  const walk = setup();
+  const { bar, selections } = address_bar(walk);
+  const view = bar.view as { selectedRowIndex?: number; visibleRowCount?: number };
+  view.visibleRowCount = 5;
+  view.selectedRowIndex = 1;
+  tab_into(walk, bar);
+  assert.ok(walk.browser.press("G", { shiftKey: true }).prevented, "G did not walk the results");
+  assert.deepEqual(selections, ["down 1000"]);
+  view.selectedRowIndex = 4;
+  assert.ok(walk.browser.press("G", { shiftKey: true }).prevented);
+  assert.deepEqual(selections, ["down 1000"], "G wrapped from the last row");
+  assert.equal(walk.browser.press("g").prevented, false, "g was taken from the address bar");
+  assert.equal(walk.browser.press("g").prevented, false, "gg was taken from the address bar");
+  assert.deepEqual(walk.typed, []);
+});
+
 test("the walk takes the letter before the core, so a scroll key row does not scroll the page under a menu", () => {
   const { firefox, browser, tab, typed, run_timers } = setup({ state: { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [{ key: "j", id: "scroll.lines", args: { count: 1 } }], tabs: {} } });
   browser.focus(tab.browser as Node);
