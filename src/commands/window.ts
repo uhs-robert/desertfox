@@ -4,11 +4,15 @@ import { define } from "../shared/registry/builtin.ts";
 import { numbered_windows } from "../background/complete_items.ts";
 import type { NumberedWindow, WindowLike } from "../background/complete_items.ts";
 import { read_recent_window_ids } from "../background/window_focus.ts";
+import { browser_workspaces } from "../background/workspace_browser.ts";
+import { warn_and_go } from "../shared/swallow.ts";
 import { own_pages_for, typed_url_target } from "./open_target.ts";
 
 export type WindowDeps = {
   create: (open: { url: string | undefined; private_window: boolean }) => Promise<void>;
   close: (window_id: number) => Promise<void>;
+  // Sends the window's hidden workspaces to another window, before a close would take them along.
+  move_hidden_workspaces_out: (window_id: number) => Promise<void>;
   // False when the closed-window list is empty.
   restore_last_closed_window: () => Promise<boolean>;
   windows: () => Promise<WindowLike[]>;
@@ -55,6 +59,8 @@ export function make_window_handlers(deps: WindowDeps) {
       deps.create({ url: args.url === "" ? undefined : args.url, private_window: args.private }),
     close: async (ctx: CommandContext) => {
       if (ctx.window_id === undefined) throw new RuntimeRefusal("no active window");
+      // A failed move must not keep the window open: the hidden tabs stay with the closed window, which reopens with them.
+      await deps.move_hidden_workspaces_out(ctx.window_id).catch(warn_and_go("window.close workspace move"));
       await deps.close(ctx.window_id);
     },
     attach: async (ctx: CommandContext, args: { window: string }) => {
@@ -76,6 +82,7 @@ export const browser_window_deps: WindowDeps = {
     await browser.windows.create({ ...(url === undefined ? {} : { url }), incognito: private_window });
   },
   close: (window_id) => browser.windows.remove(window_id),
+  move_hidden_workspaces_out: (window_id) => browser_workspaces.move_out(window_id),
   windows: () => browser.windows.getAll({ populate: true }),
   recent_window_ids: () => read_recent_window_ids(browser.storage.session),
   move_tabs_to_window: async (tab_ids, window_id) => {
@@ -116,7 +123,7 @@ define("window.new", {
 
 define("window.close", {
   label: "Close window",
-  intent: "Close the current window with all its tabs.",
+  intent: "Close the current window with all its tabs. The workspaces it hides move to the window you used last first.",
   bridge: false,
   runs_in: "background",
   run: (ctx) => handlers.close(ctx),

@@ -11,7 +11,8 @@ import { browser_complete_items_deps, read_tabs } from "../background/complete_i
 import { get_config } from "../background/config_main.ts";
 import { counts_as_visible } from "../shared/tab_visible.ts";
 import { shared_last_used_tabs } from "../background/last_used_tab.ts";
-import { ignore_refusal } from "../shared/swallow.ts";
+import { ignore_refusal, warn_and_go } from "../shared/swallow.ts";
+import { browser_workspaces } from "../background/workspace_browser.ts";
 import { best_match } from "../shared/score.ts";
 import { site_key } from "../shared/site_key.ts";
 import { define } from "../shared/registry/builtin.ts";
@@ -52,6 +53,8 @@ export type TabDeps = TabActionDeps & {
   // What `tab.unload` and `tab.load` act through.
   discard: DiscardDeps;
   toast: (ctx: CommandContext, kind: ToastKind, message: string) => Promise<void>;
+  // Sends the window's hidden workspaces to another window, before a close would take them along.
+  move_hidden_workspaces_out: (window_id: number) => Promise<void>;
 };
 
 type UnloadSide = "none" | "all_before" | "all_after" | "site";
@@ -208,6 +211,13 @@ export function make_tab_handlers(deps: TabDeps) {
     close: async (ctx: CommandContext, args: { side: CloseSide }) => {
       const { tabs, current } = await position_of(ctx);
       const visible = tabs.filter(counts_as_visible);
+      // Firefox closes the window with its last shown tab, hidden tabs and all, and then refuses to move any of them out.
+      const close_tabs = async (tab_ids: number[]) => {
+        if (ctx.window_id !== undefined && tabs.some((tab) => !counts_as_visible(tab)) && visible.every((tab) => tab_ids.includes(tab.id))) {
+          await deps.move_hidden_workspaces_out(ctx.window_id).catch(warn_and_go("tab.close workspace move"));
+        }
+        await deps.remove(tab_ids);
+      };
       if (args.side === "site") {
         const closing = site_tabs(visible, current).map((tab) => tab.id);
         // A pinned tab of the site stays open but must not take focus: the focus leaves the site.
@@ -215,24 +225,24 @@ export function make_tab_handlers(deps: TabDeps) {
         const outside = nearest_tab(visible, current.index, (tab) => site_key(tab.url ?? "").key !== site);
         // Focus moves first, as for one tab, so Firefox does not pick its own tab after the close.
         if (outside && current.active) await deps.activate(outside.id);
-        await deps.remove(closing);
+        await close_tabs(closing);
         return;
       }
       if (args.side === "all_before" || args.side === "all_after") {
-        await deps.remove(side_tab_ids(visible, current.index, args.side === "all_before" ? "before" : "after"));
+        await close_tabs(side_tab_ids(visible, current.index, args.side === "all_before" ? "before" : "after"));
         return;
       }
       // The other pane takes the focus, as Firefox does for a pair whose tab closes.
       const partner = current.split_id === -1 ? undefined : tabs.find((tab) => tab.split_id === current.split_id && tab.id !== current.id);
       if (partner) {
         if (current.active) await deps.activate(partner.id);
-        await deps.remove([current.id]);
+        await close_tabs([current.id]);
         return;
       }
       const neighbor_index = focus_index_after_close(visible.indexOf(current), visible.length, args.side === "focus_previous" ? "previous" : "next");
       // Focus moves first so Firefox does not pick the tab it would choose after the close. A tab that is no longer active (the key came from it before a tab switch) leaves focus where it is.
       if (neighbor_index !== undefined && current.active) await activate_at(visible, neighbor_index);
-      await deps.remove([current.id]);
+      await close_tabs([current.id]);
     },
     undo_close: async () => {
       if (!(await deps.restore_last_closed_tab())) throw new RuntimeRefusal("no closed tab to restore");
@@ -377,6 +387,7 @@ export const browser_tab_deps: TabDeps = {
   last_used_tab_of: (incognito) => shared_last_used_tabs().previous_of(incognito),
   discard: browser_discard_deps,
   toast: (ctx, kind, message) => show_toast_on_tab(ctx, "tab.unload", message, kind),
+  move_hidden_workspaces_out: (window_id) => browser_workspaces.move_out(window_id),
 };
 
 const handlers = make_tab_handlers(browser_tab_deps);

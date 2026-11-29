@@ -37,11 +37,20 @@ define("workspace.new", {
 
 define("workspace.switch", {
   label: "Switch workspace",
-  intent: "Show the named workspace of this window. The tabs of the others hide, and focus goes to the tab you used last there.",
+  intent: "Show the named workspace. The tabs of the others hide, and focus goes to the tab you used last there. A workspace that another window hides moves here first, and a workspace that another window shows stays there and that window gets the focus.",
   params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" }, description: "Switch to the workspace of this name." }],
   bridge: false,
   runs_in: "background",
-  run: (ctx, args) => browser_workspaces.switch_to(ctx.window_id, normalize_session_name(args.name)),
+  run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.bring(ctx.window_id, normalize_session_name(args.name)))?.first),
+});
+
+define("workspace.move", {
+  label: "Move workspace here",
+  intent: "Bring a workspace another window hides here and show it. Its tabs keep their history and tab groups. A workspace that another window shows is not moved: that window gets the focus. Private windows have no workspaces.",
+  params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" }, description: "Move the workspace of this name." }],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.bring(ctx.window_id, normalize_session_name(args.name)))?.first),
 });
 
 define("workspace.slot", {
@@ -72,7 +81,7 @@ define("workspace.rename", {
 
 define("workspace.open", {
   label: "Open workspace",
-  intent: "Show a workspace by exact name, or start one. A partial name starts a new one.",
+  intent: "Show a workspace by exact name, or start one. A partial name starts a new one. A workspace of another window moves or gets the focus, as with workspace.switch.",
   params: [{ ...NEW_NAME, values: { from: "workspaces" }, description: "Switch to, or start, the workspace of this name." }],
   bridge: false,
   runs_in: "background",

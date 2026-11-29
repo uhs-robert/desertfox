@@ -104,7 +104,9 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "session.rename": [/No session named/],
   // The stub keeps no sessions window value, so even a new finds no workspace in the window after its write.
   "workspace.new": [/has no workspaces/],
-  "workspace.switch": [/has no workspaces/],
+  // A switch or move looks the name up first, and the stub registry holds none.
+  "workspace.switch": [/No workspace named/],
+  "workspace.move": [/No workspace named/],
   "workspace.rename": [/has no workspaces/],
   "workspace.close": [/has no workspaces/],
   "workspace.open": [/has no workspaces/],
