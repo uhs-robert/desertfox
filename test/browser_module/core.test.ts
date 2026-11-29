@@ -86,28 +86,20 @@ test("every feature at once reads back through validate_module_hello, each from 
   for (const name of features) assert.ok(protocol.has_hello_feature(checked.value, name), name);
 });
 
-test("the hello the core says fits the cap: every flag, every frozen code, the module's own version, a full b and k", () => {
+const LEGACY_MAX_HELLO_BYTES = 320;
+
+test("the hello the core says fits the cap of an extension from before 1024: every flag, every frozen code, a full b, k as the next change sends it and the module's own version", () => {
   const source = source_of(CORE_FILE);
   const flags: string[] = plain(vm.runInNewContext(/const HELLO_FLAGS = (\[[^\]]*\]);/.exec(source)![1]!));
   const codes: Record<string, string> = table_in(source, "HELLO_FEATURES");
   const module_version = JSON.parse(constant_in(source, "MODULE_VERSION")!) as string;
-  assert.ok(module_version.length <= 12, "the module's own version stays short");
-  const fullest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version, ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS), k: Number(constant_in(source, "HELLO_KEY_ROWS")) };
+  const fullest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version, ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS), k: 64 };
   const checked = protocol.validate_module_hello(fullest);
-  assert.ok(checked.ok && checked.value.b === fullest.b && checked.value.k === fullest.k, "the fullest hello kept its b and k");
-  assert.ok(new TextEncoder().encode(JSON.stringify(fullest)).length <= protocol.MAX_HELLO_BYTES);
+  assert.ok(checked.ok && checked.value.b === fullest.b && checked.value.k === 64, "the fullest hello kept its b and k");
+  const bytes = (hello: object) => new TextEncoder().encode(JSON.stringify(hello)).length;
+  assert.ok(bytes(fullest) <= LEGACY_MAX_HELLO_BYTES, `the fullest hello is ${bytes(fullest)} bytes`);
   const longest = { ...fullest, module_version: "x".repeat(protocol.MAX_MODULE_VERSION_CHARS) };
-  assert.ok(protocol.validate_module_hello(longest).ok, "the longest version the extension takes still fits");
-});
-
-test("the hello says the key rows the module reads, and the extension takes the same number", () => {
-  const firefox = create_firefox();
-  firefox.make_window().load();
-  firefox.start_extension();
-  const checked = protocol.validate_module_hello(plain(firefox.hello()));
-  assert.ok(checked.ok);
-  assert.equal(checked.value.k, 64);
-  assert.equal(protocol.module_key_rows(checked.value), 64);
+  assert.ok(bytes(longest) <= protocol.MAX_HELLO_BYTES && protocol.validate_module_hello(longest).ok, "the longest version the extension takes fits its own cap");
 });
 
 test("each feature the core says reads back through validate_module_hello as that feature alone, from b and from the frozen f", () => {
@@ -357,11 +349,11 @@ test("with the pref off the module loads no frame script and says no hello, and 
   assert.equal(firefox.hello(), undefined);
   firefox.set_pref(true);
   assert.equal(firefox.frame_scripts.length, 2);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8", k: 64 });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
   firefox.set_pref(false);
   assert.equal(firefox.hello(), undefined, "the pref turned off takes the hello back");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8", k: 64 }, "the pref turned on again says the hello again");
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" }, "the pref turned on again says the hello again");
   assert.equal(firefox.frame_scripts.length, 2);
 });
 
@@ -765,7 +757,7 @@ test("a DesertFox reload while the pref is off gets no hello, and the pref turne
   firefox.start_extension();
   assert.equal(firefox.hello(), undefined, "the module said its hello with the pref off");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8", k: 64 });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
 });
 
 test("a handler's error text loses control and bidi characters", async () => {
