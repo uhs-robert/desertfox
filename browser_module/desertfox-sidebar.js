@@ -1,4 +1,4 @@
-// DesertFox browser module, the sidebar feature: keys in Firefox's own sidebar, the vertical tab strip and the history, bookmarks, open tabs and synced tabs panels. See docs/design/browser_module.md.
+// DesertFox browser module, the sidebar feature: keys in Firefox's own sidebar, the vertical tab strip and the history, bookmarks, open tabs, synced tabs and Customize panels. See docs/design/browser_module.md.
 // The keys come from the sidebar table in the extension's state (the core's sidebar_row). They act only with the focus in one of those places, never in an add-on's sidebar and never in a text field, except the key that leaves.
 // In a panel the moves type arrow keys, so Firefox keeps its own selection and scrolling. In the strip they move the strip's own keyboard focus.
 // A `hint.browser` binding (`gB`) typed in the history, synced tabs and open tabs lists, the bookmarks tree or the strip starts chrome hints through the start they lend. This feature alone matches it there, since it takes the `g` of `gg`.
@@ -59,6 +59,7 @@
       ["chrome://browser/content/sidebar/sidebar-opentabs.html", "opentabs"],
       ["chrome://browser/content/sidebar/sidebar-syncedtabs.html", "syncedtabs"],
       ["chrome://browser/content/syncedtabs/sidebar.html", "syncedtabs"],
+      ["chrome://browser/content/sidebar/sidebar-customize.html", "customize"],
     ]);
     // The most a count repeats a move. The commands feature caps its native repeats at the same number.
     const MAX_REPEAT = 100;
@@ -479,16 +480,56 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       return leave_to_page(win);
     }
 
+    // ---- The Customize page. It is a form with no tree view, so arrow keys do nothing there. The moves shift the focus between its controls instead.
+
+    // The controls the Tab key reaches, in document order with a shadow root read where its host stands. Native elements only: a custom element's own input sits in its shadow root.
+    const is_control = (element) => {
+      if (element.disabled === true || element.getAttribute("tabindex") === "-1") return false;
+      if (element.localName === "a") return element.hasAttribute("href");
+      if (element.localName === "input") return element.type !== "hidden";
+      return element.localName === "button" || element.localName === "select" || element.localName === "textarea";
+    };
+
+    function customize_controls(root, found = []) {
+      for (const element of root.querySelectorAll("*")) {
+        if (is_control(element) && (!has_function(element, "checkVisibility") || element.checkVisibility({ visibilityProperty: true }))) found.push(element);
+        if (element.shadowRoot) customize_controls(element.shadowRoot, found);
+      }
+      return found;
+    }
+
+    // Down, up, first and last. From a focus on no control (the page body, a label) down goes to the first and up to the last.
+    const customize_focus = (pick) => (win, place) => {
+      const controls = customize_controls(place.doc);
+      if (controls.length === 0) return false;
+      const at = controls.indexOf(deep_active(place.doc));
+      const target = controls[Math.min(controls.length - 1, Math.max(0, pick(at, controls.length)))];
+      target.focus();
+      return true;
+    };
+
+    // Enter toggles a checkbox, which Firefox leaves to Space. A link or a button already acts on Enter, so the key goes to Firefox.
+    function customize_open(win, place) {
+      const control = deep_active(place.doc);
+      if (control?.localName !== "input" || control.type !== "checkbox" || !has_function(control, "click")) return false;
+      control.click();
+      return true;
+    }
+
+    // A panel move: the typed arrow key, or the Customize page's own move.
+    const in_panel = (customize, others) => (win, place, keys) => (place.panel === "customize" ? customize(win, place, keys) : others(win, place, keys));
+    const not_in_customize = (others) => in_panel(() => false, others);
+
     const ACTIONS = {
-      "sidebar.down": { panel: typed("ArrowDown"), strip: strip_focus(({ index }) => index + 1) },
-      "sidebar.up": { panel: typed("ArrowUp"), strip: strip_focus(({ index }) => index - 1) },
-      "sidebar.first": { panel: typed("Home"), strip: strip_focus(() => 0) },
-      "sidebar.last": { panel: typed("End"), strip: strip_focus(({ items }) => items.length - 1) },
-      "sidebar.open": { panel: typed("Enter"), strip: strip_open },
-      "sidebar.expand": { panel: typed("ArrowRight"), strip: strip_fold(false) },
-      "sidebar.collapse": { panel: typed("ArrowLeft"), strip: strip_fold(true) },
+      "sidebar.down": { panel: in_panel(customize_focus((at) => at + 1), typed("ArrowDown")), strip: strip_focus(({ index }) => index + 1) },
+      "sidebar.up": { panel: in_panel(customize_focus((at, count) => (at === -1 ? count - 1 : at - 1)), typed("ArrowUp")), strip: strip_focus(({ index }) => index - 1) },
+      "sidebar.first": { panel: in_panel(customize_focus(() => 0), typed("Home")), strip: strip_focus(() => 0) },
+      "sidebar.last": { panel: in_panel(customize_focus((at, count) => count - 1), typed("End")), strip: strip_focus(({ items }) => items.length - 1) },
+      "sidebar.open": { panel: in_panel(customize_open, typed("Enter")), strip: strip_open },
+      "sidebar.expand": { panel: not_in_customize(typed("ArrowRight")), strip: strip_fold(false) },
+      "sidebar.collapse": { panel: not_in_customize(typed("ArrowLeft")), strip: strip_fold(true) },
       "sidebar.close_item": { panel: panel_close, strip: strip_close },
-      "sidebar.filter": { panel: panel_filter, strip: strip_filter },
+      "sidebar.filter": { panel: not_in_customize(panel_filter), strip: strip_filter },
       [FIND_NEXT]: { panel: () => false, strip: strip_find_again(false) },
       [FIND_PREV]: { panel: () => false, strip: strip_find_again(true) },
       [MARK]: { panel: () => false, strip: strip_mark },
@@ -775,6 +816,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       event.preventDefault();
       event.stopPropagation();
     }
+
+    // Whether `token`, after the held key if any, begins one of the hint keys.
+    const starts_hint_key = (hint_keys, held, token) => hint_keys.some((keys) => keys[0] === token || (held !== undefined && keys[0] === held && keys[1] === token));
 
     // Feeds keys the sidebar already took into the walk as plain objects, which the walk reads by key and modifiers only. `typed` are the tokens among them that are no count digits.
     // False, with the walk ended, when the walk takes any of them as more than a pending key.
@@ -1079,7 +1123,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       const lent = place.field ? undefined : hint_lent();
       const browser_keys = lent ? core.chrome_hint_keys(win) : [];
       const held_before = record.hint_held;
-      const hint = lent ? lent.match_binding([...browser_keys, ...page_hint_keys(win, lent)], held_before, event) : { take: false, held: [] };
+      const hint_keys = lent ? [...browser_keys, ...page_hint_keys(win, lent)] : [];
+      // Customize has no hint targets, so a hint key there starts nothing and falls to no walk either.
+      const hint = lent && place.panel !== "customize" ? lent.match_binding(hint_keys, held_before, event) : { take: false, held: [] };
       // A key that goes on with held hint keys is the hint's, even one the sidebar binds alone: the `l` of `;yl` is no expand. Else a sidebar row on the key wins, so a hint key rebound onto `d` still closes the tab.
       const hint_goes_on = held_before.length > 0 && hint.take && (hint.done ? hint.keys.length : hint.held.length) > held_before.length;
       const hint_wins = hint_goes_on || choice.id === undefined;
@@ -1103,7 +1149,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         return;
       }
       if (!choice.take) {
-        if (choice.unbound && record.hint_held.length === 0) fall_through(win, place, choice.held, token, event, count, held_event);
+        if (choice.unbound && record.hint_held.length === 0 && !(place.panel === "customize" && starts_hint_key(hint_keys, choice.held, token))) fall_through(win, place, choice.held, token, event, count, held_event);
         return;
       }
       // The action runs first, so one that refuses or throws leaves the key to Firefox.
@@ -1145,6 +1191,17 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         const region = page_region_of(win, event.originalTarget ?? event.target);
         if (region) last_page_focus.set(win, new WeakRef(region));
       });
+      // Firefox fires SidebarFocused at the page when the user opens a panel, and every other panel moves the focus into itself then. Customize does not, so the focus stays on the launcher button that opened it and the keys never reach the page.
+      // The event goes to the panel's own window, which a new page replaces, so the window is hooked on each SidebarShown. Adding the same function twice adds it once.
+      const sidebar_focused = guarded(() => {
+        const doc = sidebar_document(win);
+        if (panel_of(doc) !== "customize" || !core.may_act(win)) return;
+        customize_controls(doc)[0]?.focus();
+      });
+      const sidebar_shown = guarded(() => {
+        const content = win.SidebarController?.browser?.contentWindow;
+        if (has_function(content, "addEventListener")) content.addEventListener("SidebarFocused", sidebar_focused);
+      });
       const pointer_down = (event) => event.isTrusted && focus_after_switch.delete(win);
       const tab_switch_done = guarded(() => switch_done(win));
       const blur = guarded(() => {
@@ -1180,6 +1237,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       root.addEventListener("keyup", keyup, true);
       for (const type of ["mousedown", "pointerdown"]) root.addEventListener(type, pointer_down, true);
       win.addEventListener("TabSwitchDone", tab_switch_done);
+      win.addEventListener("SidebarShown", sidebar_shown);
       win.addEventListener("focus", focus, true);
       win.addEventListener("blur", blur);
       win.addEventListener("unload", unload, { once: true });
@@ -1194,6 +1252,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         root.removeEventListener("keyup", keyup, true);
         for (const type of ["mousedown", "pointerdown"]) root.removeEventListener(type, pointer_down, true);
         win.removeEventListener("TabSwitchDone", tab_switch_done);
+        win.removeEventListener("SidebarShown", sidebar_shown);
+        const content = win.SidebarController?.browser?.contentWindow;
+        if (has_function(content, "removeEventListener")) content.removeEventListener("SidebarFocused", sidebar_focused);
         win.removeEventListener("focus", focus, true);
         win.removeEventListener("blur", blur);
         win.removeEventListener("unload", unload);

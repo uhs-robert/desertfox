@@ -10,7 +10,7 @@ import type { CompiledKeymap, TreeLeaf, TreeNode } from "../shared/prefix_tree.t
 // `q` types `media quality `. No site player runs on a locked page, so the row says so at once, as the line would on Enter.
 const QUALITY_TEXT = /^media quality\b/;
 
-function row_of(leaf: TreeLeaf, keys: string[], check_args: CheckCommandArgs, which_key: boolean): MediaKeyRow | undefined {
+function row_of(leaf: TreeLeaf, keys: string[], check_args: CheckCommandArgs, which_key: boolean, info: boolean): MediaKeyRow | undefined {
   if (leaf.when_focus !== undefined || leaf.when_present !== undefined || leaf.otherwise !== undefined || leaf.otherwise_page !== undefined) return undefined;
   // The leave step a parent's key carries is how it runs, not what it does.
   const steps = leaf.steps.filter((step) => !step.leave);
@@ -26,7 +26,7 @@ function row_of(leaf: TreeLeaf, keys: string[], check_args: CheckCommandArgs, wh
   const args = check_args(id, given) ?? (given?.["value"] === "percent" ? check_args(id, { ...given, times: 1 }) : undefined);
   const action = args?.["action"];
   const value = args?.["value"];
-  if (action === "enter" || !(MEDIA_KEY_ACTIONS as readonly unknown[]).includes(action)) return undefined;
+  if (action === "enter" || (action === "info" && !info) || !(MEDIA_KEY_ACTIONS as readonly unknown[]).includes(action)) return undefined;
   if (value !== undefined && !(MODULE_MEDIA_VALUES as readonly unknown[]).includes(value)) return undefined;
   return { keys, action: action as MediaKeyAction, ...(value !== undefined && { value: value as MediaKeyValue }) };
 }
@@ -60,7 +60,7 @@ function pass_keys_of(tree: ScopeTree | undefined, media: TreeNode, own: Readonl
 }
 
 // The rows of the keymap's `media` mode with its parent's keys resolved in, in key order, and the first keys left to the normal walk. Undefined with no current keymap or no media mode, so the module starts no media mode.
-export function media_rows_of(keymap: CompiledKeymap | undefined, tree: ScopeTree | undefined, check_args: CheckCommandArgs, which_key = false): MediaKeys | undefined {
+export function media_rows_of(keymap: CompiledKeymap | undefined, tree: ScopeTree | undefined, check_args: CheckCommandArgs, which_key = false, info = false): MediaKeys | undefined {
   const current = current_keymap(keymap);
   const media = current && resolve_mode_parents(current.modes, current.mode_parents).media;
   if (!media) return undefined;
@@ -70,7 +70,7 @@ export function media_rows_of(keymap: CompiledKeymap | undefined, tree: ScopeTre
       if (keys.length < MAX_SIDEBAR_KEY_TOKENS) for (const [token, child] of Object.entries(node.children)) walk(child, [...keys, token]);
       return;
     }
-    const row = keys.length > 0 && !keys.includes("") ? row_of(node, keys, check_args, which_key) : undefined;
+    const row = keys.length > 0 && !keys.includes("") ? row_of(node, keys, check_args, which_key, info) : undefined;
     if (row) rows.push(row);
   };
   walk(media, []);
