@@ -87,15 +87,27 @@ test("no keymap gives no tables, and a mode whose keys are all unbound gives an 
   assert.ok(tables.visual!.length > 0);
 });
 
-test("a mode with more than 32 op keys keeps the first 32 in key order and logs the cut once, naming the mode", (t) => {
+const many_line_keys = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`<F${index + 1}>`, { id: "caret.move", args: { unit: "line" } }]));
+
+test("a module that says k 64 gets up to 64 rows per mode, and the rest are cut in key order with one log naming the mode", (t) => {
   const warned: string[] = [];
   t.mock.method(console, "warn", (text: string) => void warned.push(text));
-  const many = Object.fromEntries([..."ABCDEFHIJKLMNOPQRSTUVWXYZ"].map((key) => [`<A-${key}>`, { id: "caret.move", args: { unit: "line" } }]));
-  const keymap = compiled({ visual_line: many });
-  assert.equal(caret_rows_of(keymap, real_check)!.visual_line!.length, 32);
-  caret_rows_of(keymap, real_check);
+  const keymap = compiled({ visual_line: many_line_keys(70) });
+  const rows = caret_rows_of(keymap, real_check, { k: 64 })!.visual_line!;
+  assert.equal(rows.length, 64);
+  assert.deepEqual(rows, [...rows].sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)));
+  caret_rows_of(keymap, real_check, { k: 64 });
   assert.equal(warned.length, 1, warned.join("\n"));
-  assert.match(warned[0]!, /visual_line mode/);
+  assert.match(warned[0]!, /first 64 visual_line mode keys/);
+});
+
+test("a module whose hello has no k, or a k under 64, never gets more than 32 rows per mode", (t) => {
+  t.mock.method(console, "warn", () => {});
+  const keymap = compiled({ caret: many_line_keys(70), visual: many_line_keys(70), visual_line: many_line_keys(70) });
+  for (const hello of [undefined, {}, { k: 32 }, { k: 48 }] as const) {
+    const tables = caret_rows_of(keymap, real_check, hello)!;
+    for (const mode of ["caret", "visual", "visual_line"] as const) assert.equal(tables[mode]!.length, 32, `${mode} with ${JSON.stringify(hello)}`);
+  }
 });
 
 function setup() {

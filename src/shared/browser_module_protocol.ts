@@ -815,7 +815,7 @@ export function tab_range_keys_of(value: unknown): TabRangeKeyRow[] | undefined 
 
 // One mode's caret table, or undefined when it is bad: then that mode keeps the module's fixed table, and the other modes keep theirs. A row with an op this version does not know, or with a reserved key (`is_reserved_caret_key`), is skipped, so a newer extension can add ops.
 function caret_mode_keys_of(value: unknown): CaretKeyRow[] | undefined {
-  if (!Array.isArray(value) || value.length > MAX_KEY_ROWS) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_HELLO_KEY_ROWS) return undefined;
   const rows: CaretKeyRow[] = [];
   for (const row of value) {
     if (!is_record(row) || typeof row.op !== "string" || !Array.isArray(row.keys) || row.keys.length === 0 || row.keys.length > MAX_SIDEBAR_KEY_TOKENS || !row.keys.every(is_key_token)) return undefined;

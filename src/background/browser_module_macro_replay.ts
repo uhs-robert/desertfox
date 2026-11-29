@@ -117,7 +117,7 @@ export function create_module_replay_step(deps: ModuleReplayDeps) {
     const stored = await deps.read_keymap();
     const keys = native_keys_of(keymap_for_page(stored, tab, await deps.published_address_trees()), step, deps.check_args, native_allowed_by(hello));
     // The mode tables are the global keymap's, as the state's are.
-    const mode_rows = keys || !has_hello_feature(hello, "macro_mode_keys") ? [] : mode_keys_of(stored, step, deps.check_args, macro_mode_rows(stored, deps.check_args, deps.mode_tables));
+    const mode_rows = keys || !has_hello_feature(hello, "macro_mode_keys") ? [] : mode_keys_of(stored, step, deps.check_args, macro_mode_rows(stored, deps.check_args, deps.mode_tables, hello));
     const rows = mode_replay_rows_text(mode_rows);
     const request = keys ? { kind: REPLAY_STEP_KIND, args: { tab_id, keys: keys.join(" "), count: step.count ?? 0 } } : mode_rows.length > 0 ? { kind: MODE_REPLAY_STEP_KIND, args: { tab_id, rows, count: step.count ?? 0 } } : undefined;
     if (!request) return undefined;

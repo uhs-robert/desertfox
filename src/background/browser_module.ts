@@ -10,7 +10,7 @@ import { RuntimeRefusal } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { AddressTree, BarConfig, ModuleNoticeId, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyModePanels, WhichKeyTable, WhichKeyTablePanel, KeymapModeName, KeymapModes, ReplayField } from "../shared/browser_module_protocol.ts";
+import type { AddressTree, BarConfig, ModuleNoticeId, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyModePanels, WhichKeyTable, WhichKeyTablePanel, KeymapModeName, KeymapModes, ModuleHello, ReplayField } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -65,6 +65,8 @@ import {
   MAX_INSERT_KEY_ROWS,
   MODE_KEY_COMMAND_IDS,
   MAX_KEY_ROWS,
+  MAX_HELLO_KEY_ROWS,
+  module_key_rows,
   MAX_NOTICE_COUNT,
   MAX_STATE_TABS,
   MODULE_NOTICES,
@@ -262,7 +264,8 @@ function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | un
 const warned_caret_cuts = new Set<string>();
 
 // Each caret mode's keys of one or two tokens whose plain leaf runs one command with a module op, in key order. The reserved keys stay out (arrows and Escape). Undefined with no current keymap, so the module keeps its fixed tables. A mode the compiler dropped, because the user unbound all its keys, gets an empty table.
-export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): CaretKeys | undefined {
+export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, hello?: Pick<ModuleHello, "k">): CaretKeys | undefined {
+  const row_limit = module_key_rows(hello) >= MAX_HELLO_KEY_ROWS ? MAX_HELLO_KEY_ROWS : MAX_KEY_ROWS;
   const current = current_keymap(keymap);
   if (current === undefined) return undefined;
   const tables: CaretKeys = {};
@@ -284,11 +287,11 @@ export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: Ch
       if (op) rows.push({ keys: captures_char ? keys.slice(0, -1) : keys, op });
     };
     walk((current.modes as Record<string, TreeNode | undefined>)[mode], []);
-    if (rows.length > MAX_KEY_ROWS && !warned_caret_cuts.has(mode)) {
+    if (rows.length > row_limit && !warned_caret_cuts.has(mode)) {
       warned_caret_cuts.add(mode);
-      console.warn(`DesertFox: locked pages take only the first ${MAX_KEY_ROWS} ${mode} mode keys in key order, and the other ${rows.length - MAX_KEY_ROWS} do nothing there`);
+      console.warn(`DesertFox: locked pages take only the first ${row_limit} ${mode} mode keys in key order, and the other ${rows.length - row_limit} do nothing there`);
     }
-    tables[mode] = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_KEY_ROWS);
+    tables[mode] = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, row_limit);
   }
   return caret_keys_of(tables);
 }
@@ -709,6 +712,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_item_keys_2 = false;
   // Whether that hello says the module reads the caret tables. An older module keeps its fixed table, so it gets none.
   let hello_caret_keys = false;
+  // The most rows per caret table that hello says (`k`), 32 without it.
+  let hello_caret_key_rows = MAX_KEY_ROWS;
   // Whether that hello says the module starts hints for a typed `hint` line, so `;;` opens the line there.
   let hello_cmdline_hints = false;
   // Whether that hello says the module holds keys on the tabs of the state's `replay`. An older module ignores the field, so it gets no tab numbers.
@@ -953,12 +958,15 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const had_item_keys_2 = hello_item_keys_2;
     hello_item_keys_2 = checked_hello.ok && has_hello_feature(checked_hello.value, "item_keys_2");
     const had_caret_keys = hello_caret_keys;
+    const had_caret_key_rows = hello_caret_key_rows;
     hello_caret_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "caret_keys");
+    hello_caret_key_rows = checked_hello.ok ? module_key_rows(checked_hello.value) : MAX_KEY_ROWS;
+    const caret_rows_changed = hello_caret_key_rows !== had_caret_key_rows;
     const had_cmdline_hints = hello_cmdline_hints;
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     hello_replay_stop = checked_hello.ok && has_hello_feature(checked_hello.value, "macro_replay_stop");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -996,6 +1004,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_keymap_modes = [];
       hello_item_keys_2 = false;
       hello_caret_keys = false;
+      hello_caret_key_rows = MAX_KEY_ROWS;
       hello_cmdline_hints = false;
       hello_replay_stop = false;
       devtools_keys_sent = false;
@@ -1063,7 +1072,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const sidebar_groups = sidebar_groups_of_keymap(keymap, sidebar_keys);
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
-    const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args) : undefined;
+    const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args, { k: hello_caret_key_rows }) : undefined;
     const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
     const grab_keys = hello_grab_move ? grab_rows_of(keymap, deps.check_args) : undefined;
     const item_keys = hello_item_mode ? item_rows_of(keymap, deps.check_args, hello_item_keys_2) : undefined;

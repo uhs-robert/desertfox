@@ -169,6 +169,8 @@
     const FROM_EXTENSION_STORAGE_KEY = "desertfox_browser_module_from_extension";
     const FROM_MODULE_STORAGE_KEY = "desertfox_browser_module_from_module";
     const MAX_KEY_ROWS = 32;
+    // The most rows desertfox-visual.js reads per caret mode table, said in the hello as `k` while that file runs. test/browser_module/visual.test.ts keeps it equal to MAX_CARET_KEY_ROWS there.
+    const CARET_KEY_ROWS = 64;
     const MAX_SIDEBAR_KEY_TOKENS = 2;
     const MAX_NORMAL_ONCE_KEYS = 4;
     const MAX_FOCUS_KEYS = 64;
@@ -513,7 +515,7 @@
       const codes = features.filter((name) => Object.hasOwn(HELLO_FEATURES, name)).map((name) => HELLO_FEATURES[name]);
       // A rewrite for a flag is no new hello: the extension sends the DevTools table once per matched hello, so a feature must keep what it has.
       if (!again) for (const fn of hello_listeners) fn();
-      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }) });
+      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }) });
     }
 
     function take_back_hello() {

@@ -775,7 +775,7 @@
       const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
       const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"];
       const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
-      const MAX_KEY_ROWS = 32;
+      const MAX_CARET_KEY_ROWS = 64;
       const MAX_KEY_TOKENS = 2;
       const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
       const ARROW_KEY = /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/;
@@ -787,7 +787,7 @@
       const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
       const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of([...VISUAL_ROWS, ["V", "to_visual_line"]]), visual_line: fixed_table_of([...VISUAL_ROWS, ["v", "to_visual"], ["V", "to_caret"]]) };
       function table_of(rows) {
-        if (!Array.isArray(rows) || rows.length > MAX_KEY_ROWS) return void 0;
+        if (!Array.isArray(rows) || rows.length > MAX_CARET_KEY_ROWS) return void 0;
         const ops = /* @__PURE__ */ new Map();
         const prefixes = /* @__PURE__ */ new Set();
         for (const row of rows) {
