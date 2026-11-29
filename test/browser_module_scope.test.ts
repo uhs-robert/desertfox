@@ -654,8 +654,8 @@ test("a module with the hint_media feature maps ;m and ;ym to the media filter, 
   assert.deepEqual(action("; y m", true), { ok: true, action: "yank", filter: "media" });
   assert.deepEqual(action("; M", true), refused, "a module without the media mode");
   for (const keys of ["; m", "; y m"]) assert.deepEqual(action(keys, false), refused, keys);
-  assert.deepEqual(page_hint_action_of(keymap, "; M", true, true, true, true, true, false, true, false, true), { ok: true, action: "media_mode", filter: "media" });
-  assert.deepEqual(page_hint_action_of(keymap, "; M", true, true, true, true, true, false, false, false, true), refused, "the mode needs the media filter too");
+  assert.deepEqual(page_hint_action_of(keymap, "; M", true, true, true, true, true, false, true, false, false, true), { ok: true, action: "media_mode", filter: "media" });
+  assert.deepEqual(page_hint_action_of(keymap, "; M", true, true, true, true, true, false, false, false, false, true), refused, "the mode needs the media filter too");
 });
 
 test("a module with the hint_grab feature maps ;gg to the grab of a draggable element, and nothing maps the target pass, the other ;g variants or ;Gg", () => {
