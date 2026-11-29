@@ -11,25 +11,43 @@
   const utils = scope.windowUtils;
   let loaded = false;
 
+  // The core sets Services.desertfox_browser_module to a string when it turns itself off for the session, so the sheet leaves at the next pref change. A pref of the wrong type counts as off.
+  const consent_on = () => {
+    try {
+      return typeof Services.desertfox_browser_module === "object" && Services.desertfox_browser_module !== null && Services.prefs.getBoolPref(ENABLED_PREF, false) === true;
+    } catch (_) {
+      return false;
+    }
+  };
   const sync = () => {
-    const wanted = Services.prefs.getBoolPref(ENABLED_PREF, false) === true;
+    const wanted = consent_on();
     if (wanted === loaded) return;
     if (wanted) utils.loadSheetUsingURIString(sheet_uri, utils.USER_SHEET);
     else utils.removeSheetUsingURIString(sheet_uri, utils.USER_SHEET);
     loaded = wanted;
   };
+  // The undo list holds only the steps that ran, so a failed start never removes what it did not add.
+  const undo = [];
   const on_unload = () => {
-    Services.prefs.removeObserver(ENABLED_PREF, sync);
-    scope.removeEventListener("unload", on_unload);
-    if (loaded) utils.removeSheetUsingURIString(sheet_uri, utils.USER_SHEET);
-    loaded = false;
+    for (const step of undo.splice(0).reverse()) {
+      try {
+        step();
+      } catch (_) {
+        // The window is going away.
+      }
+    }
   };
   try {
-    sync();
     Services.prefs.addObserver(ENABLED_PREF, sync);
+    undo.push(() => Services.prefs.removeObserver(ENABLED_PREF, sync));
+    sync();
+    undo.push(() => {
+      if (loaded) utils.removeSheetUsingURIString(sheet_uri, utils.USER_SHEET);
+      loaded = false;
+    });
     scope.addEventListener("unload", on_unload, { once: true });
   } catch (error) {
-    Components.utils.reportError(`DesertFox workspace sheet: did not start: ${error}`);
     on_unload();
+    Components.utils.reportError(`DesertFox workspace sheet: did not start: ${error}`);
   }
 })(this);

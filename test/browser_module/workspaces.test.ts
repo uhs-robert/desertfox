@@ -64,3 +64,34 @@ test("a second window has its own sheet, and closing one leaves the other", () =
   first.window.close();
   assert.equal(second_removes.length, 0);
 });
+
+test("the sheet leaves at the next pref change once the core has turned itself off", () => {
+  const { firefox, loads, removes } = fixture();
+  (firefox.Services as Record<string, unknown>).desertfox_browser_module = "off";
+  firefox.set_pref(true);
+  assert.deepEqual(removes, loads);
+});
+
+test("a pref of the wrong type counts as off and throws nothing", () => {
+  const { firefox, loads, removes } = fixture();
+  (firefox.Services as { prefs: { setStringPref(name: string, value: string): void } }).prefs.setStringPref("desertfox.browser_module.enabled", "yes");
+  firefox.set_pref(true);
+  firefox.set_pref(false);
+  assert.equal(loads.length, 1);
+  assert.deepEqual(removes, loads);
+});
+
+test("a start that fails removes only what it added", () => {
+  const firefox = create_firefox({ extra_files: { [WORKSPACES_FILE]: source_of(WORKSPACES_FILE) } });
+  const window = firefox.make_window();
+  const removed_observers: string[] = [];
+  const prefs = (firefox.Services as { prefs: { addObserver(): void; removeObserver(): void } }).prefs;
+  prefs.addObserver = () => {
+    throw new Error("no observer");
+  };
+  prefs.removeObserver = () => void removed_observers.push("observer");
+  Object.assign(window.win.windowUtils, { USER_SHEET, loadSheetUsingURIString: () => assert.fail("loaded"), removeSheetUsingURIString: () => assert.fail("removed") });
+  firefox.start_extension({ private_access: true });
+  window.load();
+  assert.deepEqual(removed_observers, []);
+});
