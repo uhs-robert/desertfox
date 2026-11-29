@@ -5,7 +5,7 @@
 // In a window it asks the core to load it into the core sandbox, where it defines the commands once per process.
 // tools/build_browser_module.ts bundles this file into browser_module/desertfox-visual.js, with the web page's word motions (src/shared/text_motion.ts) and the text window they run on (sources/visual_text.js).
 
-import { move_once } from "../../src/shared/text_motion.ts";
+import { find_char_hit, move_once, repeated_find } from "../../src/shared/text_motion.ts";
 import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_window_of } from "./visual_text.js";
 
 (function desertfox_browser_module_visual(scope) {
@@ -193,6 +193,15 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       ["big_word_end_back", { unit: "word_end", direction: "back", big: true }],
       ["line_first", { unit: "line_first" }],
     ]);
+    // f t F T find the key typed after them, as the web page's `caret.find` does. The search stays per tab for ; and , (`last_finds`). Its ops are FIND_CHAR_OPS in src/shared/browser_module_protocol.ts, and test/browser_module/visual.test.ts keeps the two equal.
+    const FIND_CHAR_OPS = new Map([
+      ["find_char_forward", { direction: "forward", till: false }],
+      ["find_char_back", { direction: "back", till: false }],
+      ["find_till_forward", { direction: "forward", till: true }],
+      ["find_till_back", { direction: "back", till: true }],
+    ]);
+    // ; and , to whether they reverse the last find.
+    const FIND_REPEATS = new Map([["find_repeat", false], ["find_repeat_back", true]]);
     const MODE_SWITCHES = new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
     const VISUAL_ONLY_OPS = new Set(["swap", "yank"]);
     const MAX_COUNT = 99;
@@ -273,8 +282,12 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       return step_once(text_window, selection, caret, motion);
     }
 
-    // One step of a text motion from a caret. ^ needs the page's layout, so it is no motion of the string alone.
-    const step_once = (text_window, selection, caret, motion) => (motion.unit === "line_first" ? line_first_of(text_window, selection, caret) : move_once(text_window.text, caret, motion));
+    // One step of a text motion from a caret. ^ needs the page's layout, so it is no motion of the string alone. A find with fewer matches than its count leaves the caret.
+    function step_once(text_window, selection, caret, motion) {
+      if (motion.unit === "line_first") return line_first_of(text_window, selection, caret);
+      if (motion.unit === "find") return find_char_hit(text_window.text, caret, motion.find, motion.count, motion.again)?.caret ?? caret;
+      return move_once(text_window.text, caret, motion);
+    }
 
     // ^ goes to the first non-blank of the screen line, as the web page's does (`modify_target` in src/content/caret/screen_line.ts): Firefox finds the start of the line the caret's character shows on, a wrapped row included, and the blanks after it are skipped. A line start the window cannot place (a shadow tree) leaves the caret, as on the web page.
     // The move needs the live selection, so its ends go back after it. A caret move that lands where it started sets no selection of its own.
@@ -319,7 +332,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       place_caret(record, selection);
     }
 
-    function move(record, op, count) {
+    function move(record, op, count, motion = TEXT_MOTIONS.get(op)) {
       const selection = record.doc.defaultView.getSelection();
       if (!place_caret(record, selection)) return;
       const page_text = text_window_once(record);
@@ -332,7 +345,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const keeps_goal = from_carets && (op === "line_up" || op === "line_down");
       if (keeps_goal) record.goal_x ??= ((exact_chars && char_rect(record.doc, record.focus)) || focus_rect(record.doc, selection))?.left;
       const alter = record.mode === "caret" ? "move" : "extend";
-      const moved_on_text = TEXT_MOTIONS.has(op) && move_over_text(record, selection, TEXT_MOTIONS.get(op), op === "line_first" ? 1 : count, page_text);
+      const moved_on_text = motion !== undefined && move_over_text(record, selection, motion, op === "line_first" ? 1 : count, page_text);
       const times = moved_on_text ? 0 : WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
       for (let step = 0; step < times; step++) {
         if (WHOLE_DOCUMENT_MOVES.has(op)) go_to_document_end(record, selection, op === "text_end");
@@ -579,7 +592,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
     // A copy of CARET_KEY_OPS, CARET_KEY_MODES and the row limits in src/shared/browser_module_protocol.ts. test/browser_module/visual.test.ts keeps them equal.
-    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first"];
+    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back"];
     const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
     const MAX_KEY_ROWS = 32;
     const MAX_KEY_TOKENS = 2;
@@ -590,7 +603,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
     // The table of a module whose DesertFox sends none, the default keymap's keys.
-    const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
+    const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"], ["f", "find_char_forward"], ["t", "find_till_forward"], ["F", "find_char_back"], ["T", "find_till_back"], [";", "find_repeat"], [",", "find_repeat_back"]];
     const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
     const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
     const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
@@ -628,20 +641,52 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     let user_tables = new Map();
     const table_for = (mode) => user_tables.get(mode) ?? FIXED_TABLES[mode];
 
-    function run_op(record, op, count) {
+    // The last f t F T search of each tab, for ; and ,. It holds while the page does, across modes, as the web page's does, and a new page in the tab starts with none.
+    const last_finds = new WeakMap();
+    const last_find_of = (browser) => {
+      const kept = last_finds.get(browser);
+      return kept?.inner_window_id === browser.innerWindowID ? kept.find : undefined;
+    };
+
+    // f takes its count as the match to go to, in one step, and ; takes it as that many repeats. A repeat skips the match a till find stopped next to, so `t x ;` goes on. Where the page has no text window the caret stays: Firefox has no find of its own to fall back to.
+    function run_find(record, op, count, char) {
+      const reverses = FIND_REPEATS.get(op);
+      if (reverses === undefined) {
+        const search = { char, ...FIND_CHAR_OPS.get(op) };
+        last_finds.set(record.browser, { inner_window_id: record.browser.innerWindowID, find: search });
+        return move(record, op, 1, { unit: "find", find: search, count, again: false });
+      }
+      const last = last_find_of(record.browser);
+      if (last) move(record, op, count, { unit: "find", find: repeated_find(last, reverses), count: 1, again: true });
+    }
+
+    // `char` is the key typed after a find row, for a find op only.
+    function run_op(record, op, count, char) {
       if (op !== "line_up" && op !== "line_down") record.goal_x = undefined;
-      if (op === "swap") swap_ends(record);
+      if (FIND_CHAR_OPS.has(op) || FIND_REPEATS.has(op)) run_find(record, op, count, char);
+      else if (op === "swap") swap_ends(record);
       else if (op === "yank") yank(record);
       else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
       else move(record, op, count);
     }
 
-    // A count and a half-typed prefix sit on the record, so they end with the mode. A prefix and then a key that ends no row drops the prefix, and the key counts on its own.
+    // The character a find row waits for: one code point, or a space for <Space>, as the web page's key matcher reads it. Any other key is no character. A copy of `captured_char_of` in src/shared/browser_module_scope.ts, which the bundle leaves out for its imports.
+    const captured_char_of = (token) => (token === "<Space>" ? " " : [...token].length === 1 ? token : undefined);
+
+    // A count, a half-typed prefix and a find waiting for its character sit on the record, so they end with the mode. A prefix and then a key that ends no row drops the prefix, and the key counts on its own. A find and then a key that is no character drops the find, its count too, and the key counts on its own.
     function claim_key({ window: win, browser, document, token, event }) {
       const record = modes.get(win);
       if (!record || record.browser !== browser || (document !== record.doc && document !== record.top_doc)) return false;
       const table = table_for(record.mode);
       const typed = record.typed;
+      const pending = typed.pending;
+      typed.pending = undefined;
+      const char = pending && captured_char_of(token);
+      // The find records once, with its character, so a replay sends the two keys together. It reports with the find key's event, so a held f, whose first repeat is the character, still records as a first press.
+      if (char !== undefined) return take(() => {
+        run_op(record, pending.op, Math.max(1, pending.count), char);
+        core.macro_report?.(win, browser, record.mode, [...pending.keys, token], pending.count, pending.event);
+      });
       const prefix = typed.prefix;
       typed.prefix = undefined;
       const after_prefix = prefix === undefined ? undefined : table.ops.get(`${prefix} ${token}`);
@@ -661,6 +706,10 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       typed.count = 0;
       const op = after_prefix ?? table.ops.get(token);
       if (op === undefined || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op))) return cancels_in_reading_mode(token);
+      if (FIND_CHAR_OPS.has(op)) {
+        typed.pending = { op, keys: after_prefix === undefined ? [token] : [prefix, token], count: typed_count, event };
+        return true;
+      }
       // The row is reported by the mode the key was typed in (`v` in caret mode is a caret row), and only when its op ran: a row that ends the mode in an error records nothing.
       const typed_in = record.mode;
       return take(() => {
@@ -778,7 +827,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       // A key typed into a field is the field's.
       if (!given && core.is_field(element)) return;
       leave(win, { quiet: true });
-      const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: undefined } };
+      const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: undefined, pending: undefined } };
       modes.set(win, record);
       // Another feature's mode of the window (the media mode) ends here, and a later one ends this.
       core.enter_mode?.(win, MODE_OWNER, () => leave(win));
@@ -838,18 +887,24 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         const [first_mode] = rows.keys();
         const name_of = (mode) => mode.replace("_", " ");
         if (!record || record.browser !== browser) return { ok: false, error: `Not in ${name_of(first_mode)} mode` };
-        const keys = rows.get(record.mode)?.join(" ");
-        if (keys === undefined) return { ok: false, error: `Not in ${name_of(first_mode)} mode` };
+        const row = rows.get(record.mode);
+        if (row === undefined) return { ok: false, error: `Not in ${name_of(first_mode)} mode` };
+        const keys = row.join(" ");
         record.typed.count = 0;
         record.typed.prefix = undefined;
+        record.typed.pending = undefined;
         if (keys === "<Escape>") {
           leave(win, { drop_selection: true });
           return { ok: true };
         }
-        const op = table_for(record.mode).ops.get(keys);
-        if (op === undefined || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op))) return { ok: false, error: "The keys do not run here" };
+        const table = table_for(record.mode);
+        // A find row comes with the character typed after it as its last key.
+        const find_op = row.length > 1 ? table.ops.get(row.slice(0, -1).join(" ")) : undefined;
+        const char = FIND_CHAR_OPS.has(find_op) ? captured_char_of(row.at(-1)) : undefined;
+        const op = char === undefined ? table.ops.get(keys) : find_op;
+        if (op === undefined || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) || (FIND_CHAR_OPS.has(op) && char === undefined)) return { ok: false, error: "The keys do not run here" };
         try {
-          run_op(record, op, Math.max(1, count));
+          run_op(record, op, Math.max(1, count), char);
         } catch (error) {
           core.log_once(`visual mode ended after an error: ${error}`);
           leave(win);

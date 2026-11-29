@@ -133,4 +133,7 @@ export function find_char_hit(text: string, from: number, find: CharFind, count:
   return undefined;
 }
 
+// `;` repeats the last find the way it went and `,` the other way.
+export const repeated_find = (last: CharFind, back: boolean): CharFind => ({ ...last, direction: back === (last.direction === "back") ? "forward" : "back" });
+
 export const find_char = (text: string, from: number, find: CharFind, count: number, again = false): number => find_char_hit(text, from, find, count, again)?.caret ?? from;

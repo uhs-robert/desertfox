@@ -3,7 +3,7 @@
 
 import type { Outcome, RunResponse } from "../../shared/messages/content.ts";
 import type { BundleHostApi, ExitDestination } from "../bundle_host.ts";
-import { find_char_hit, find_char_matches, is_screen_unit, move_once } from "../../shared/text_motion.ts";
+import { find_char_hit, find_char_matches, is_screen_unit, move_once, repeated_find } from "../../shared/text_motion.ts";
 import type { CharFind, Direction, MotionUnit, ScreenMotion } from "../../shared/text_motion.ts";
 import { yank_text } from "../../shared/copy/copy_text.ts";
 import { create_find_mode, is_escape } from "./find_mode.ts";
@@ -188,9 +188,7 @@ const handle_move = (args: Record<string, unknown>): Outcome | undefined => {
   if (typeof open !== "object") return no_session(open);
   if (args.unit === "find_repeat") {
     if (!last_find) return;
-    const reversed = args.direction === "back";
-    const direction = reversed === (last_find.direction === "back") ? "forward" : "back";
-    move_to_find(open, { ...last_find, direction }, 1, true);
+    move_to_find(open, repeated_find(last_find, args.direction === "back"), 1, true);
     find_mode.refresh();
     return;
   }

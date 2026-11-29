@@ -314,4 +314,28 @@ export async function run_cases(context) {
     expect(copied.length >= 4 && /^This/.test(copied), `the replay copied ${JSON.stringify(copied)}, not the text under the caret`);
     await poll_until("the replayed Escape to give the pref back", async () => !(await caret_pref()), { timeout_ms: 5000 });
   });
+  await run_case("f a, ; and f Space typed in caret mode on about:support record with their characters in qa, and @a replays them to the same place", async () => {
+    await home("bmm_macro_find");
+    const caret_pref = () => chrome(`(async () => Services.prefs.getBoolPref("accessibility.browsewithcaret", false))()`);
+    // "This page contains": the caret on its T, and where it is now counted from there.
+    const intro_caret = () => in_selected_page(`(win) => { const walker = win.document.createTreeWalker(win.document.body, 4); for (let node = walker.nextNode(); node; node = walker.nextNode()) { if (/^\\s*This page contains/.test(node.data) && node.parentElement?.checkVisibility()) { win.getSelection().collapse(node, node.data.search(/\\S/)); return true; } } return false; }`);
+    const from_intro = () => in_selected_page(`(win) => { const s = win.getSelection(); return /^\\s*This page contains/.test(s.focusNode?.data ?? "") ? s.focusOffset - s.focusNode.data.search(/\\S/) : -1; }`);
+    await open_tab("about:support");
+    await focus_page();
+    await poll_until("the caret at the intro on about:support", intro_caret, { timeout_ms: 5000 });
+    await start_recording("a");
+    // v starts caret mode, f a goes to the a of page (6), ; to the a of contains (14), f Space to the space after it (18).
+    await press_keys("v", "f", "a", ";", "f");
+    await press_keys("-k", "space");
+    await poll_until("the typed keys to land after contains", async () => (await from_intro()) === 18, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    const macro = await stop_recording();
+    const kept = macro.map((step) => `${step.id}${step.args?.char === undefined ? "" : `:${step.args.char}`}`).join(" ");
+    expect(kept === "mode.set caret.find:a caret.move caret.find:  mode.escape", `the macro holds ${JSON.stringify(macro)}`);
+    await poll_until("the caret back at the intro", intro_caret, { timeout_ms: 5000 });
+    await press_keys("@", "a");
+    await poll_until("the replay to land after contains", async () => (await from_intro()) === 18, { timeout_ms: 8000 });
+    await poll_until("the replayed Escape to give the pref back", async () => !(await caret_pref()), { timeout_ms: 5000 });
+  });
 }

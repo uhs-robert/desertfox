@@ -4,14 +4,14 @@
 import type { CommandDef } from "./command.ts";
 import type { BoundInvocation } from "./invocation.ts";
 import type { AddressTree, MacroMode, NativeLeaf, PageHintAction, PageHintFilter, ScopeNode, ScopeTree, TabRangeKeyKind } from "./browser_module_protocol.ts";
-import { CAPTURE_NATIVES, check_module_args, GRAB_SOURCE_FILTERS, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
+import { CAPTURE_NATIVES, check_module_args, GRAB_SOURCE_FILTERS, is_key_token, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
 import type { ModuleHello } from "./browser_module_protocol.ts";
 import { keymap_while_recording, with_stop_for_record } from "./macro_stop_key.ts";
 import { create_matcher } from "./keys/matcher.ts";
 import { resolve_mode_parents } from "./keys/mode_parents.ts";
-import { COMPILED_KEYMAP_VERSION, current_keymap } from "./prefix_tree.ts";
+import { ANY_KEY, COMPILED_KEYMAP_VERSION, current_keymap } from "./prefix_tree.ts";
 import type { CompiledKeymap, LeafStep, TreeBranch, TreeLeaf, TreeNode } from "./prefix_tree.ts";
 
 // Background commands that still make no sense with no DesertFox page: a mode needs a page to hold it, and `frame.exit` a frame to leave.
@@ -429,12 +429,31 @@ function mode_tree_of(keymap: CompiledKeymap | undefined, mode: MacroMode): Tree
   return mode === "media" ? resolve_mode_parents(current.modes, current.mode_parents).media : (current.modes as Record<string, TreeNode | undefined>)[mode];
 }
 
+// The character a key token types into a capture leaf (`f x`), as the key matcher reads it: one code point, or a space for <Space>.
+export const captured_char_of = (token: string): string | undefined => (token === "<Space>" ? " " : [...token].length === 1 ? token : undefined);
+// The key token that types a captured character, or undefined for one no key row can hold.
+export const token_of_captured_char = (char: string): string | undefined => (char === " " ? "<Space>" : [...char].length === 1 && is_key_token(char) ? char : undefined);
+
 // The leaf at `keys` of a mode's tree, with an item list guard taken off as `item_rows_of` takes it. The caller checks that the keys are a row of the table it sent.
+// A character the branch does not bind reaches its ANY_KEY leaf, which then holds the character in its captured param, as the key matcher fills it.
 export function mode_leaf_at(keymap: CompiledKeymap | undefined, mode: MacroMode, keys: readonly string[]): TreeLeaf | undefined {
   let at = mode_tree_of(keymap, mode);
-  for (const key of keys) at = at?.kind === "branch" && Object.hasOwn(at.children, key) ? at.children[key] : undefined;
-  return at?.kind === "leaf" && keys.length > 0 ? without_list_guard(at) : undefined;
+  let typed_char: string | undefined;
+  for (const key of keys) {
+    if (at?.kind !== "branch") at = undefined;
+    else if (Object.hasOwn(at.children, key)) at = at.children[key];
+    else at = (typed_char = captured_char_of(key)) === undefined ? undefined : at.children[ANY_KEY];
+  }
+  if (at?.kind !== "leaf" || keys.length === 0) return undefined;
+  const leaf = without_list_guard(at);
+  if (typed_char === undefined) return leaf;
+  const fill = (step: LeafStep): LeafStep => (step.capture ? { ...step, invocation: { ...step.invocation, args: { ...step.invocation.args, [step.capture]: typed_char } } } : step);
+  return { ...leaf, steps: leaf.steps.map(fill) };
 }
+
+// Whether keys a module reported are the record row `row`, where a row's last ANY_KEY stands for the character typed into its capture leaf.
+// ANY_KEY is the empty token, so a plain equality would let an empty reported key stand for the character.
+export const is_row_of = (row: readonly string[], keys: readonly string[]): boolean => row.length === keys.length && row.every((key, index) => (key === ANY_KEY ? index === row.length - 1 && captured_char_of(keys[index]!) !== undefined : key === keys[index]));
 
 // The trees a key of the strip's tab range comes from: `sidebar` for the key that starts it, `tab_visual` for a key of the range.
 export type RangeTree = "sidebar" | "tab_visual";

@@ -243,10 +243,13 @@ test("a mode key is dropped unless its keys are a row of the table the extension
     media("l", 0, 99),
     { mode: "caret", keys: "y", count: 0, tab_id: NORMAL_TAB },
     { mode: "visual", keys: "f", count: 0, tab_id: NORMAL_TAB },
-    { mode: "visual", keys: "f x", count: 0, tab_id: NORMAL_TAB },
+    { mode: "visual", keys: "f x y", count: 0, tab_id: NORMAL_TAB },
+    { mode: "visual", keys: "f <Enter>", count: 0, tab_id: NORMAL_TAB },
+    { mode: "visual", keys: "f ", count: 0, tab_id: NORMAL_TAB },
+    { mode: "visual", keys: "f live", count: 0, tab_id: NORMAL_TAB },
     { mode: "item", keys: "q q", count: 0, tab_id: NORMAL_TAB },
   ]) await in_mode(args);
-  assert.deepEqual(await steps_of(), [], "the which-key row, keys of no row, an unbound Escape, bad shapes, a gone tab and a caret key that is no row of its mode, a pending-character key record nothing");
+  assert.deepEqual(await steps_of(), [], "the which-key row, keys of no row, an unbound Escape, bad shapes, a gone tab and a caret key that is no row of its mode, a find with no character or a key that is none record nothing");
 });
 
 const caret_mode = (mode: string, keys: string, count = 0) => ({ mode, keys, count, tab_id: NORMAL_TAB });
@@ -270,6 +273,24 @@ test("caret, visual and line visual keys record the leaf of their own mode, and 
     ["mode.set", "visual_line", null],
     ["caret.move", "line", 2],
     ["mode.escape", null, null],
+  ]);
+});
+
+test("a find records the find with its character and count, Space as a space, and ; and , as the repeat", async () => {
+  const { recorder, in_mode, steps_of } = world();
+  await recorder.start("a", false);
+  await in_mode(caret_mode("caret", "f x", 3));
+  await in_mode(caret_mode("visual", "T <Space>"));
+  await in_mode(caret_mode("visual_line", "t é"));
+  await in_mode(caret_mode("caret", ";"));
+  await in_mode(caret_mode("caret", ",", 2));
+  const kept = (await steps_of()).map(({ id, args, count }) => [id, args?.["char"] ?? args?.["unit"], args?.["direction"] ?? null, args?.["till"] ?? null, count ?? null]);
+  assert.deepEqual(kept, [
+    ["caret.find", "x", null, null, 3],
+    ["caret.find", " ", "back", true, null],
+    ["caret.find", "é", null, true, null],
+    ["caret.move", "find_repeat", "forward", null, null],
+    ["caret.move", "find_repeat", "back", null, 2],
   ]);
 });
 

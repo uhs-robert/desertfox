@@ -417,6 +417,24 @@ test("a caret move goes to the module as the row of each caret mode that binds i
   ]);
 });
 
+test("a find goes to the module as its key and its character, Space as <Space>, and ; as its own row", async () => {
+  const { run, calls, place } = module_world({ hello: MODE_HELLO });
+  assert.deepEqual(await run({ id: "caret.find", args: { char: "x" }, count: 3 }, place()), { ok: true });
+  assert.deepEqual(await run({ id: "caret.find", args: { char: " ", till: true, direction: "back" } }, place()), { ok: true });
+  assert.deepEqual(await run({ id: "caret.find", args: { char: "é" } }, place()), { ok: true });
+  assert.deepEqual(await run({ id: "caret.move", args: { unit: "find_repeat", direction: "back" } }, place()), { ok: true });
+  assert.deepEqual(calls, [
+    { tab_id: LOCKED_TAB, rows: "caret:f x\nvisual:f x\nvisual_line:f x", count: 3 },
+    { tab_id: LOCKED_TAB, rows: "caret:T <Space>\nvisual:T <Space>\nvisual_line:T <Space>", count: 0 },
+    { tab_id: LOCKED_TAB, rows: "caret:f é\nvisual:f é\nvisual_line:f é", count: 0 },
+    { tab_id: LOCKED_TAB, rows: "caret:,\nvisual:,\nvisual_line:,", count: 0 },
+  ]);
+});
+
+test("mode_keys_of gives no find row for a character no key token holds", () => {
+  for (const char of ["\u00a0", "\n", "ab"]) assert.deepEqual(mode_keys_of(DEFAULT, { id: "caret.find", args: { char } }, real_check), [], JSON.stringify(char));
+});
+
 test("the module's refusal of a mode step stops the replay with its text", async () => {
   const { run, refusals, place } = module_world({ hello: MODE_HELLO, answer: () => ({ ok: false, error: "Not in media mode" }) });
   assert.deepEqual(await run(MUTE, place(LOCKED_TAB, 2)), { ok: false, refusal: { id: "media.act", message: "Not in media mode" } });

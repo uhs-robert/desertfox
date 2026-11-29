@@ -3,7 +3,7 @@
 
 import type { AddressTree, MacroMode, ModuleArgs, ModuleHello } from "../shared/browser_module_protocol.ts";
 import { EXTENSION_TO_MODULE_KINDS, has_hello_feature, json_bytes, MACRO_MODES, MAX_SEQUENCE_KEYS, MESSAGE_ENVELOPE_BYTES, MODE_REPLAY_NOT_HERE, mode_replay_rows_text, refusal_text_of } from "../shared/browser_module_protocol.ts";
-import { keymap_for_page, mode_leaf_at, native_allowed_by, native_leaf, without_list_guard } from "../shared/browser_module_scope.ts";
+import { keymap_for_page, mode_leaf_at, native_allowed_by, native_leaf, token_of_captured_char, without_list_guard } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs, NativeAllowed } from "../shared/browser_module_scope.ts";
 import type { CommandDef } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
@@ -59,7 +59,7 @@ export function native_keys_of(keymap: CompiledKeymap | undefined, step: BoundIn
   return undefined;
 }
 
-// Per mode, the shortest replay row whose leaf runs `step` alone, its count aside. A leaf of two steps (item mode's `zt`) runs no row here, since a replay sends one step at a time.
+// Per mode, the shortest replay row whose leaf runs `step` alone, its count aside, with a capture row's character filled in. A leaf of two steps (item mode's `zt`) runs no row here, since a replay sends one step at a time.
 // A step whose args need its count to check (a percent seek) compares as recorded, since both came from a leaf's own args.
 export function mode_keys_of(keymap: CompiledKeymap | undefined, step: BoundInvocation, check_args: CheckCommandArgs, rows: Partial<Record<MacroMode, MacroModeRows>> = macro_mode_rows(keymap, check_args)): { mode: MacroMode; keys: string[] }[] {
   const wanted = check_args(step.id, step.args);
@@ -67,10 +67,15 @@ export function mode_keys_of(keymap: CompiledKeymap | undefined, step: BoundInvo
   const as_compared = (args: Record<string, unknown> | undefined) => args_text(wanted ? check_args(step.id, args) : args);
   const found: { mode: MacroMode; keys: string[] }[] = [];
   for (const mode of MACRO_MODES) {
-    const runs = (rows[mode]?.replay ?? []).filter((keys) => {
+    const runs = (rows[mode]?.replay ?? []).flatMap((keys): string[][] => {
       const steps = mode_leaf_at(keymap, mode, keys)?.steps.filter((each) => !each.leave);
       const only = steps?.length === 1 ? steps[0]! : undefined;
-      return only?.invocation.id === step.id && only.capture === undefined && as_compared(only.invocation.args) === wanted_text;
+      if (only?.invocation.id !== step.id) return [];
+      if (only.capture === undefined) return as_compared(only.invocation.args) === wanted_text ? [keys] : [];
+      // A find row (`f` then ANY_KEY) sends the step's character as its last key.
+      const typed = step.args?.[only.capture];
+      const token = typeof typed === "string" ? token_of_captured_char(typed) : undefined;
+      return keys.at(-1) === ANY_KEY && token !== undefined && as_compared({ ...only.invocation.args, [only.capture]: typed }) === wanted_text ? [[...keys.slice(0, -1), token]] : [];
     });
     const shortest = runs.sort((a, b) => a.length - b.length)[0];
     if (shortest) found.push({ mode, keys: shortest });

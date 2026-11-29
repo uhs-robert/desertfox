@@ -13,7 +13,7 @@ const MAX_BYTES = {
   // Link hints and the grab target pass. Loads on the first hint command, not on every page.
   "hints.js": 52.75 * 1024,
   // Caret and visual mode.
-  "caret.js": 32 * 1024,
+  "caret.js": 32.5 * 1024,
   // The which-key panel. Loads on a pause in a prefix, or at once after the one-shot normal prefix.
   "whichkey.js": 10 * 1024,
   // The command line host in the page, and the remote end for a subframe. Loads on the first `:`.

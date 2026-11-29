@@ -5,6 +5,7 @@ import vm from "node:vm";
 import { BROWSER_MODULE_PROTOCOL_VERSION, MODE_REPLAY_NOT_HERE } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
+import { el, text_document } from "./text_dom.ts";
 
 const FILE = "desertfox-visual.js";
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
@@ -12,8 +13,8 @@ const flush = async () => {
   for (let turn = 0; turn < 3; turn++) await new Promise((resolve) => setImmediate(resolve));
 };
 
-// A page document whose selection records what the module asks of it.
-function page() {
+// A page document whose selection records what the module asks of it. With `text`, the page shows that one paragraph, so the module's text moves have a text window.
+function page(text?: string) {
   const selection = {
     rangeCount: 0,
     isCollapsed: true,
@@ -46,10 +47,15 @@ function page() {
     caretPositionFromPoint: () => ({ offsetNode: { nodeType: 3 }, offset: 0 }),
     createRange: () => ({ setStart() {}, collapse() {}, getClientRects: () => [{ top: 10, bottom: 30 }], getBoundingClientRect: () => ({ top: 10, bottom: 30 }) }),
   };
+  if (text !== undefined) {
+    const { document: text_doc } = text_document(el("body", el("p", text)));
+    Object.assign(document, { body: text_doc.body, documentElement: text_doc.documentElement, createTreeWalker: text_doc.createTreeWalker, createRange: text_doc.createRange });
+    Object.assign(view, { getComputedStyle: text_doc.defaultView.getComputedStyle });
+  }
   return { document, selection, view, element: { nodeType: 1, ownerDocument: document } };
 }
 
-function world({ records_keys = true, private_window = false, caret_keys = undefined as unknown } = {}) {
+function world({ records_keys = true, private_window = false, caret_keys = undefined as unknown, text = undefined as string | undefined } = {}) {
   const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [FILE]: source_of(FILE) } });
   firefox.start_extension({ private_access: private_window });
   const write = () => firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: { kind: "branch", children: {}, ...(records_keys && { records_keys: true }) } as never, ...(caret_keys !== undefined && { caret_keys: caret_keys as never }) });
@@ -65,7 +71,7 @@ function world({ records_keys = true, private_window = false, caret_keys = undef
   const wm = services.wm as { getEnumerator(type: string | null): unknown[] };
   services.wm = { getEnumerator: (type: string | null) => (type === "navigator:browser" ? [win] : wm.getEnumerator(type)) };
   window.select(a.tab);
-  const shown = page();
+  const shown = page(text);
   Object.assign(a.browser, { currentURI: { scheme: "about" }, contentWindow: { document: shown.document } });
   Object.assign(shown.view, { browsingContext: { isContent: true, top: { embedderElement: a.browser } } });
   const core = services["desertfox_browser_module"] as { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): unknown; mode_owner(win: unknown): string | undefined };
@@ -118,12 +124,29 @@ test("Escape reports as the mode's own key after the mode ended, a held key and 
   assert.deepEqual(w.reported_keys(), ["visual:<Escape>:0"]);
 });
 
-test("a key with no row in the table, such as one that waits for a following character, reports nothing, before or after its character", () => {
+test("a find reports once, after its character lands, with the count typed before it, and a find a key that is no character drops reports nothing", () => {
   const w = world();
   w.run("mode.caret");
   w.type("f");
+  assert.deepEqual(w.reported_keys(), [], "nothing before the character");
   w.type("x");
-  assert.deepEqual(w.reported_keys(), []);
+  w.type("3");
+  w.type("t");
+  w.type(" ");
+  w.type("F");
+  w.type("Enter");
+  w.type(";");
+  assert.deepEqual(w.reported_keys(), ["caret:f x:0", "caret:t <Space>:3", "caret:;:0"]);
+});
+
+test("a held find key reports the find its first repeat ran, as the find key was the first press", () => {
+  const w = world();
+  w.run("mode.caret");
+  w.type("f");
+  w.type("f", { repeat: true });
+  w.type("f", { repeat: true });
+  w.type("f", { repeat: true });
+  assert.deepEqual(w.reported_keys(), ["caret:f f:0"], "a find started by a repeat is no first press");
 });
 
 test("a key that is typed without the recording or in a private window of another recording reports nothing", () => {
@@ -163,13 +186,32 @@ test("a replay refuses keys that are no row of the table, such as a pending-char
   const w = world();
   w.run("mode.caret");
   w.shown.selection.calls.length = 0;
-  for (const rows of ["caret:f", "caret:f x", "caret:t", "caret:z z z", "caret:<ArrowLeft>", "caret"]) assert.equal((await w.replay(rows))?.ok, false, rows);
+  for (const rows of ["caret:f", "caret:f x y", "caret:f <Enter>", "caret:t", "caret:z z z", "caret:<ArrowLeft>", "caret"]) assert.equal((await w.replay(rows))?.ok, false, rows);
   assert.equal((await w.replay("caret:l", -1))?.ok, false);
   assert.equal((await w.replay("caret:l", 0, w.b.tab))?.ok, false, "a tab that is not shown");
   assert.deepEqual(w.shown.selection.calls, []);
   assert.equal(w.core.mode_owner(w.win), "visual");
 });
 
+test("a replayed find runs with the character and count of its row, ; after it repeats it, and the half-typed find before it is dropped", async () => {
+  // x at 2 and 6, a space at 3.
+  const w = world({ text: "abx dex x" });
+  const node = (w.shown.document["body"] as { childNodes: { childNodes: unknown[] }[] }).childNodes[0]!.childNodes[0];
+  const caret_at = (offset: number) => Object.assign(w.shown.selection, { rangeCount: 1, focusNode: node, focusOffset: offset });
+  w.run("mode.caret");
+  caret_at(0);
+  w.type("f");
+  assert.deepEqual(await w.replay("caret:f x", 2), { ok: true });
+  assert.equal(w.shown.selection.focusOffset, 6, "the second x");
+  caret_at(0);
+  assert.deepEqual(await w.replay("caret:f <Space>"), { ok: true });
+  assert.equal(w.shown.selection.focusOffset, 3, "the space");
+  assert.deepEqual(await w.replay("caret:;"), { ok: true });
+  assert.equal(w.shown.selection.focusOffset, 7, "; finds the next space");
+  assert.deepEqual(w.reported(), []);
+  w.type("l");
+  assert.equal(w.shown.selection.focusOffset, 8, "the replay dropped the half-typed find, so l moves");
+});
 test("a replayed Escape ends the mode, and a replayed row clears a half-typed prefix and count", async () => {
   const w = world();
   w.run("mode.caret");

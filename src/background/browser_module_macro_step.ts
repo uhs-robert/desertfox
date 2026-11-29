@@ -5,7 +5,7 @@ import type { AddressTree, MacroMode, ModuleArgs } from "../shared/browser_modul
 import { MAX_COUNT } from "../shared/browser_module_protocol.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
-import { counted_steps, keymap_for_page, mode_leaf_at, native_leaf_of } from "../shared/browser_module_scope.ts";
+import { counted_steps, is_row_of, keymap_for_page, mode_leaf_at, native_leaf_of } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { keymap_while_recording } from "../shared/macro_stop_key.ts";
 import { keep_chain } from "../shared/swallow.ts";
@@ -80,7 +80,7 @@ export function create_macro_steps(deps: MacroStepDeps) {
     const native = native_leaf_of(keymap, keys, count, deps.check_args);
     if (native) await deps.record(Promise.resolve(counted_steps(native.leaf.steps, native.count)), tab.incognito);
   };
-  // The kind row checked `mode` against MACRO_MODES. The keys must equal a record row of that mode, built from the keymap the state holds while a macro records, so a module records no leaf it never runs and needs no token check of its own.
+  // The kind row checked `mode` against MACRO_MODES. The keys must be a record row of that mode (a find row with its character), built from the keymap the state holds while a macro records, so a module records no leaf it never runs and needs no token check of its own.
   // A parent's key that the mode takes carries a leave step, which says how it runs there, not what it does, so it records as the module ran it.
   const mode_step = async (args: ModuleArgs): Promise<void> => {
     if (over_rate()) return;
@@ -89,8 +89,9 @@ export function create_macro_steps(deps: MacroStepDeps) {
     const tab = await recording_tab(tab_id);
     if (!tab) return;
     const keymap = keymap_while_recording(await deps.read_keymap(), true);
-    if (!macro_mode_rows(keymap, deps.check_args)[mode]?.record.some((row) => row.join(" ") === keys)) return;
-    const leaf = mode_leaf_at(keymap, mode, keys.split(" "));
+    const typed = keys.split(" ");
+    if (!macro_mode_rows(keymap, deps.check_args)[mode]?.record.some((row) => is_row_of(row, typed))) return;
+    const leaf = mode_leaf_at(keymap, mode, typed);
     if (leaf) await deps.record(Promise.resolve(counted_steps(leaf.steps.filter((each) => !each.leave), count === 0 ? undefined : count)), tab.incognito);
   };
   return { step, mode_step };
