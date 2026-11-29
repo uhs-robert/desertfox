@@ -746,7 +746,24 @@ function words_world() {
     moves_of(w, keys);
     return [anchor(), focus()];
   };
-  return { ...w, caret_after, ends_after, caret_at };
+  // j and k aim at their goal column through caretPositionFromPoint, which the fake answers off the text. With no answer they keep Firefox's own move.
+  const no_goal_column = () => void (w.shown.document["caretPositionFromPoint"] = () => null);
+  // The ends after the keys, from wherever the last keys left them.
+  const ends_then = (keys: string[]) => {
+    moves_of(w, keys);
+    return [anchor(), focus()];
+  };
+  // Firefox's 0 and $ go to the start and end of the focus's line: 0 or 14, and 13 or 24.
+  const line_boundaries = () => {
+    const modify = w.shown.selection.modify.bind(w.shown.selection);
+    w.shown.selection.modify = (alter: string, direction: string, granularity: string) => {
+      if (granularity !== "lineboundary") return modify(alter, direction, granularity);
+      const on_second_line = focus() >= 14;
+      const place = at(direction === "forward" ? (on_second_line ? 24 : 13) : on_second_line ? 14 : 0);
+      Object.assign(w.shown.selection, { focusNode: place.node, focusOffset: place.offset });
+    };
+  };
+  return { ...w, caret_after, ends_after, ends_then, caret_at, no_goal_column, line_boundaries };
 }
 
 test("caret mode: W B E e ge gE move the caret to the web page's stops, in both directions and over the line break", () => {
@@ -800,6 +817,148 @@ test("visual mode: a move back past the anchor keeps the anchor's character, and
   assert.deepEqual(w.ends_after(14, 15, ["B"]), [15, 4], "B past the anchor takes the f and goes to two");
   assert.deepEqual(w.ends_after(15, 4, ["g", "E"]), [15, 2]);
   assert.deepEqual(w.ends_after(15, 4, ["W", "W"]), [14, 21], "two W go back past the anchor and on to five");
+});
+
+test("caret mode: w and b follow the web page's word rule, stopping at punctuation and crossing the line break", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  assert.deepEqual([0, 4, 7, 8, 13, 20, 23].map((from) => w.caret_after(from, ["w"])), [4, 7, 8, 14, 14, 23, 23]);
+  assert.deepEqual([23, 20, 14, 8, 7, 4, 0].map((from) => w.caret_after(from, ["b"])), [20, 18, 8, 7, 4, 0, 0]);
+  assert.equal(w.caret_after(0, ["3", "w"]), 8);
+  assert.equal(w.caret_after(23, ["4", "b"]), 8, "five, the comma, four, three");
+  assert.equal(w.caret_after(0, ["9", "9", "w"]), 23, "a count past the text's end stops at its last character");
+});
+
+test("caret mode: h and l stay on their line, as on a web page", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  assert.equal(w.caret_after(14, ["h"]), 14);
+  assert.equal(w.caret_after(12, ["l"]), 12);
+  assert.equal(w.caret_after(13, ["h"]), 12, "from the line's end, h goes onto the line's last character");
+  assert.equal(w.caret_after(24, ["h"]), 23, "and from the text's end onto its last character");
+  assert.deepEqual(moves_of(w, ["l"]), [], "l there finds no character to go to and leaves the caret");
+  w.caret_at(13);
+  assert.deepEqual(moves_of(w, ["l"]), [], "l at the line's end leaves the caret where Firefox put it");
+  w.caret_at(24);
+  assert.deepEqual(moves_of(w, ["w"]), [], "and so does w at the text's end");
+  assert.equal(w.caret_after(13, ["w"]), 14, "w from the line's end goes on to the next line");
+  assert.equal(w.caret_after(4, ["3", "l"]), 7);
+});
+
+test("visual mode: w and b take both end characters, both ways and past the anchor", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(0, 1, ["w"]), [0, 5]);
+  assert.deepEqual(w.ends_after(0, 1, ["3", "w"]), [0, 9]);
+  assert.deepEqual(w.ends_after(0, 13, ["w"]), [0, 15], "from three's end w goes over the line break to four");
+  assert.deepEqual(w.ends_after(8, 9, ["b"]), [9, 7], "b back past the anchor keeps the t in");
+  assert.deepEqual(w.ends_after(9, 7, ["w"]), [8, 9], "and w comes back to the anchor's own t");
+  assert.deepEqual(w.ends_after(20, 21, ["w", "w"]), [20, 24], "at the text's end the last character stays in");
+});
+
+test("visual mode: after a move back past the anchor, l forward keeps the anchor's character", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(4, 5, ["g", "e"]), [5, 2]);
+  assert.deepEqual(w.ends_after(5, 2, ["l"]), [5, 3]);
+  assert.deepEqual(w.ends_after(5, 3, ["l"]), [4, 5], "the caret back on the anchor's t, which stays in");
+  assert.deepEqual(w.ends_after(4, 5, ["l"]), [4, 6]);
+  assert.deepEqual(w.ends_after(4, 6, ["2", "h"]), [5, 3], "h back past the anchor keeps the t in too");
+  assert.deepEqual(w.ends_after(13, 14, ["l"]), [13, 15], "a selection that holds the line break grows on to the next line");
+  assert.deepEqual(w.ends_after(13, 14, ["h"]), [14, 12], "and h from the break goes back to three");
+});
+
+test("visual mode: the anchor's character stays in when Firefox's own moves cross it after a text move, and the reverse", () => {
+  const from_t = (keys: string[]) => {
+    const w = words_world();
+    w.run("mode.visual");
+    w.no_goal_column();
+    w.ends_after(8, 9, []);
+    return w.ends_then(keys);
+  };
+  const b_j = words_world();
+  b_j.run("mode.visual");
+  b_j.no_goal_column();
+  assert.deepEqual(b_j.ends_after(8, 9, ["b"]), [9, 7]);
+  // Firefox moves the painted focus, which sat before the caret's character, so past the anchor the caret is the character before it.
+  assert.deepEqual(b_j.ends_then(["3", "j"]), [8, 10], "v b j keeps the t of three");
+  assert.deepEqual(from_t(["h", "3", "j"]), [8, 10], "v h j keeps it");
+  const b_end = words_world();
+  b_end.run("mode.visual");
+  b_end.line_boundaries();
+  b_end.ends_after(8, 9, ["b"]);
+  assert.deepEqual(b_end.ends_then(["$"]), [8, 13], "v b $ keeps it");
+  assert.deepEqual(b_end.ends_then(["h"]), [8, 12]);
+  const k_w = words_world();
+  k_w.run("mode.visual");
+  k_w.no_goal_column();
+  k_w.ends_after(8, 9, []);
+  assert.deepEqual(k_w.ends_then(["3", "k"]), [9, 6], "v k keeps the t in");
+  assert.deepEqual(k_w.ends_then(["2", "w"]), [8, 9], "and w forward onto the t does not take the dot before it");
+});
+
+test("visual mode: 0 toward the far side of the anchor takes the line's first character", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  w.line_boundaries();
+  assert.deepEqual(w.ends_after(2, 19, ["0"]), [2, 15], "from the e of one down to five, 0 keeps the f of four");
+});
+
+test("visual mode: $ toward the far side of the anchor takes the line's last character, not its break", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  w.line_boundaries();
+  assert.deepEqual(w.ends_after(21, 8, ["$"]), [21, 12], "from the i of five back to three, $ keeps the e of three");
+});
+
+test("line visual mode: v from a caret at a line's end selects the line's last character, not its break", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  w.caret_at(13);
+  w.type("V");
+  assert.deepEqual(moves_of(w, ["v"]).filter((call) => call.startsWith("ends")), ["ends 12 13"]);
+});
+
+test("y in visual mode leaves the caret on the caret's character, before the focus", () => {
+  const w = words_world();
+  with_clipboard(w);
+  w.run("mode.visual");
+  w.ends_after(4, 7, []);
+  w.shown.selection.text = "two";
+  w.type("y");
+  assert.equal(w.reported().at(-1), "caret");
+  assert.equal(w.shown.selection.focusOffset, 6, "on the o of two");
+});
+
+test("line visual mode: Firefox's own moves after a text move keep the carets", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  w.caret_at(14);
+  w.type("V");
+  w.no_goal_column();
+  moves_of(w, ["b"]);
+  moves_of(w, ["3", "j"]);
+  assert.equal(moves_of(w, ["l"]).filter((call) => call.startsWith("ends"))[0], "ends 0 11", "the anchor still on four's f, the caret moved on from three's t");
+});
+
+test("line visual mode: w and b move the caret by the same rule, and V back to v keeps both end characters", () => {
+  const moved_ends = (w: ReturnType<typeof words_world>, keys: string[]) => moves_of(w, keys).filter((call) => call.startsWith("ends"))[1];
+  const from_four = () => {
+    const w = words_world();
+    w.run("mode.caret");
+    w.caret_at(14);
+    w.type("V");
+    return w;
+  };
+  const words = from_four();
+  assert.equal(moved_ends(words, ["b"]), "ends 0 8", "b goes back to three, the anchor still on the f of four");
+  assert.equal(moved_ends(words, ["w"]), "ends 0 0", "and w comes back to four");
+  const forward = from_four();
+  moves_of(forward, ["e"]);
+  assert.deepEqual(moves_of(forward, ["v"]).filter((call) => call.startsWith("ends")), ["ends 0 4"], "v selects f to r, both in");
+  const backward = from_four();
+  moves_of(backward, ["b"]);
+  assert.deepEqual(moves_of(backward, ["v"]).filter((call) => call.startsWith("ends")), ["ends 1 8"], "v selects t to f, both in");
 });
 
 test("line visual mode: the anchor stays the character V started on, through ge then e, gE then W, and o", () => {
