@@ -10,7 +10,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const EXTENSION_ID = "desertfox@uhs-robert";
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line, in_background } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
   const { chrome, close_private_windows, open_tab, focus_page, home, close_selected_tab, in_selected_page } = steps;
@@ -133,6 +133,37 @@ export async function run_cases(context) {
     await panel.wait_open("ww");
     await poll_until("the line to start with workspace.open", async () => (await panel.line_text())?.startsWith("workspace.open ") === true);
     await escape_until_closed();
+    await close_others();
+  });
+
+  await run_case("w1 on about:preferences switches the window's workspace", async () => {
+    const shown_workspace = () =>
+      in_background(`(async () => {
+        const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+        const names = (await browser.storage.local.get("desertfox_workspaces")).desertfox_workspaces?.workspaces ?? [];
+        const id = await browser.sessions.getWindowValue(tab.windowId, "workspace_active");
+        return names.find((entry) => entry.id === id)?.name ?? null;
+      })()`);
+    on_teardown(() =>
+      in_background(`(async () => {
+        const tabs = await browser.tabs.query({});
+        const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
+        if (hidden.length > 0) await browser.tabs.show(hidden);
+        for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
+        for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+        await browser.storage.local.remove("desertfox_workspaces");
+        await browser.storage.session.remove("desertfox_workspace_seen");
+      })()`),
+    );
+    await close_panel();
+    await home("bmp_ws");
+    await run_line(":workspace.new b");
+    // The module has answered Firefox's hidden tabs notice, so no panel waits for a click.
+    await poll_until("workspace b to show", async () => (await shown_workspace()) === "b");
+    await open_tab("about:preferences");
+    await focus_page();
+    await press_keys("w1");
+    await poll_until("w1 to show workspace 1 from about:preferences", async () => (await shown_workspace()) === "1", { timeout_ms: 8000 });
     await close_others();
   });
 

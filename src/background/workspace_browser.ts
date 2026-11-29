@@ -192,6 +192,47 @@ export function create_workspaces(deps: WorkspaceDeps) {
     return queued;
   }
 
+  // The window's first workspace is named when this call starts it, so the command can say where the old tabs went.
+  type Created = { name: string; first: string | undefined };
+
+  // The steps of `create`, `switch_to`, `open` and `close` run inside the window's turn. `open` chooses between two of them, so the choice and the step share one turn.
+  async function create_now(window_id: number, name: string): Promise<Created> {
+    const window_active = await deps.read_active(window_id);
+    const { first, next } = await registry_turn(async () => {
+      const live = await live_ids();
+      let entries = await read_entries();
+      if (name !== "") entries = await free_name(entries, name, live);
+      // Default numbers count only names a workspace with an open tab holds, and the asked name is held back from the open tabs.
+      const held = entries.filter((entry) => live.has(entry.id));
+      const first = window_active === undefined ? { id: deps.new_id(), name: default_name(name === "" ? held : [...held, { id: "", name }]) } : undefined;
+      const next = { id: deps.new_id(), name: name === "" ? default_name(first ? [...held, first] : held) : name };
+      const taken = [first, next].flatMap((entry) => (entry ? [entry] : []));
+      const kept = entries.filter((entry) => live.has(entry.id) || !find_by_name(taken, entry.name));
+      await write_entries([...kept, ...taken]);
+      for (const entry of taken) creating.add(entry.id);
+      return { first, next };
+    });
+    try {
+      if (first) await fill_first_workspace(window_id, first.id, { tag_discarded: true });
+      await switch_now(window_id, next.id);
+    } finally {
+      creating.delete(next.id);
+      if (first) creating.delete(first.id);
+    }
+    return { name: next.name, first: first?.name };
+  }
+
+  async function switch_to_now(window_id: number, name: string): Promise<void> {
+    const active = await active_of(window_id);
+    const entry = find_by_name(await read_entries(), name);
+    if (!entry) throw new RuntimeRefusal(`No workspace named "${name}"`);
+    if (entry.id === active) return;
+    if (!workspaces_in(await tagged_tabs(window_id)).has(entry.id)) throw new RuntimeRefusal(`Workspace "${entry.name}" is not in this window`);
+    await switch_now(window_id, entry.id);
+  }
+
+  const slots_now = async (window_id: number): Promise<WorkspaceSlot[]> => ((await deps.read_active(window_id)) === undefined ? [] : slots_of(await read_entries(), workspaces_in(await tagged_tabs(window_id))));
+
   const commands = {
     reconcile,
 
@@ -226,53 +267,19 @@ export function create_workspaces(deps: WorkspaceDeps) {
     },
 
     // The first new in a window puts its tabs in a workspace of their own before it opens the new one.
-    create: async (ctx_window_id: number | undefined, name: string): Promise<string> => {
+    create: async (ctx_window_id: number | undefined, name: string): Promise<Created> => {
       const window_id = await ready_window(ctx_window_id);
-      return in_window(window_id, async () => {
-        const window_active = await deps.read_active(window_id);
-        const { first, next } = await registry_turn(async () => {
-          const live = await live_ids();
-          let entries = await read_entries();
-          if (name !== "") entries = await free_name(entries, name, live);
-          // Default numbers count only names a workspace with an open tab holds, and the asked name is held back from the open tabs.
-          const held = entries.filter((entry) => live.has(entry.id));
-          const first = window_active === undefined ? { id: deps.new_id(), name: default_name(name === "" ? held : [...held, { id: "", name }]) } : undefined;
-          const next = { id: deps.new_id(), name: name === "" ? default_name(first ? [...held, first] : held) : name };
-          const taken = [first, next].flatMap((entry) => (entry ? [entry] : []));
-          const kept = entries.filter((entry) => live.has(entry.id) || !find_by_name(taken, entry.name));
-          await write_entries([...kept, ...taken]);
-          for (const entry of taken) creating.add(entry.id);
-          return { first, next };
-        });
-        try {
-          if (first) await fill_first_workspace(window_id, first.id, { tag_discarded: true });
-          await switch_now(window_id, next.id);
-        } finally {
-          creating.delete(next.id);
-          if (first) creating.delete(first.id);
-        }
-        return next.name;
-      });
+      return in_window(window_id, () => create_now(window_id, name));
     },
 
     switch_to: async (ctx_window_id: number | undefined, name: string): Promise<void> => {
       const window_id = await ready_window(ctx_window_id);
-      await in_window(window_id, async () => {
-        const active = await active_of(window_id);
-        const entry = find_by_name(await read_entries(), name);
-        if (!entry) throw new RuntimeRefusal(`No workspace named "${name}"`);
-        if (entry.id === active) return;
-        if (!workspaces_in(await tagged_tabs(window_id)).has(entry.id)) throw new RuntimeRefusal(`Workspace "${entry.name}" is not in this window`);
-        await switch_now(window_id, entry.id);
-      });
+      await in_window(window_id, () => switch_to_now(window_id, name));
     },
 
     // The workspaces this window holds in slot order, for the slot keys, the picker and the which-key rows. Empty where the window has none.
     // It reads without a turn: a list that is a moment old is harmless, and a which-key panel must not wait behind a switch.
-    slots: async (window_id: number | undefined): Promise<WorkspaceSlot[]> => {
-      if (window_id === undefined || (await deps.read_active(window_id)) === undefined) return [];
-      return slots_of(await read_entries(), workspaces_in(await tagged_tabs(window_id)));
-    },
+    slots: async (window_id: number | undefined): Promise<WorkspaceSlot[]> => (window_id === undefined ? [] : slots_now(window_id)),
 
     // Closes the tabs of the named workspace, or of the shown one. The window shows another workspace first, so Firefox does not pick a
     // tab to activate. The registry entry ends with the last tab, as with any workspace.
@@ -288,7 +295,10 @@ export function create_workspaces(deps: WorkspaceDeps) {
         const plan = plan_close(entry.id, active, tabs);
         if (!plan) throw new RuntimeRefusal(`"${entry.name}" is the only workspace in this window`);
         if (plan.show_first !== undefined) await switch_now(window_id, plan.show_first);
-        await ignore_refusal(deps.remove(plan.close));
+        // The switch tagged the tabs opened since the last reconcile with the workspace it left, so the tabs to close are read again.
+        // One tab at a time: a tab that closed meanwhile makes Firefox refuse a whole batch, and nothing would close.
+        const closing = (await tagged_tabs(window_id)).filter((tab) => !tab.pinned && tab.workspace === entry.id);
+        for (const tab of closing) await ignore_refusal(deps.remove([tab.id]));
         return entry.name;
       });
     },
@@ -311,10 +321,12 @@ export function create_workspaces(deps: WorkspaceDeps) {
     ...commands,
 
     // The picker's rule: a name that equals a workspace of this window (ignoring case) switches to it, and any other text, a partial match too, starts a workspace of that name.
-    open: async (ctx_window_id: number | undefined, name: string): Promise<void> => {
-      const held = (await commands.slots(ctx_window_id)).some((slot) => slot.name.toLowerCase() === name.toLowerCase());
-      if (held) await commands.switch_to(ctx_window_id, name);
-      else await commands.create(ctx_window_id, name);
+    open: async (ctx_window_id: number | undefined, name: string): Promise<Created | undefined> => {
+      const window_id = await ready_window(ctx_window_id);
+      return in_window(window_id, async () => {
+        if ((await slots_now(window_id)).some((slot) => slot.name.toLowerCase() === name.toLowerCase())) return void (await switch_to_now(window_id, name));
+        return create_now(window_id, name);
+      });
     },
   };
 }

@@ -11,6 +11,9 @@ import {
   type TabDeps,
   type TabInfo,
 } from "../../src/commands/tab.ts";
+import { create_model_client } from "../../src/shared/completion/model_client.ts";
+import { listed_tabs } from "../../src/shared/completion/tab_rows.ts";
+import type { TabRow } from "../../src/shared/messages/ports.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import type { ListedTab } from "../../src/shared/completion/tab_rows.ts";
@@ -633,4 +636,18 @@ test("tab.move N counts the tabs the strip shows and lands on the real index of 
   await handlers.move(ctx_at(104), move_args({ tab: "2" }));
   await handlers.move(ctx_at(100), move_args({ tab: "-1" }));
   assert.deepEqual(log, ["move 104 3", "move 100 4"]);
+});
+
+// The window [A1, B1 hidden, A2, A3]: the line's list (the tab model) and the background's list (`listed_tabs`) number the same, and a pick resolves to the tab it names.
+test("a pick from the line's tab list resolves to its tab when a hidden tab sits before it", () => {
+  const titles = ["A1", "B1", "A2", "A3"];
+  const row = (index: number, hidden: boolean): TabRow => ({ id: 100 + index, window_id: 1, index, title: titles[index]!, url: `https://t${index}.test/`, favicon_url: "", site: "", pinned: false, muted: false, audible: false, discarded: false, active: index === 0, previous: false, window_number: 1, container: "", container_name: "", container_color: "", container_icon: "", group_id: -1, split_id: -1, hidden });
+  const rows = titles.map((_, index) => row(index, index === 1));
+  const client = create_model_client({ line_window_id: 1, all_windows: false, request_resync: () => {}, on_change: () => {} });
+  client.receive({ type: "snapshot", rev: 0, tabs: rows, groups: [] });
+  const line_items = client.items()!;
+  assert.deepEqual(line_items.map((item) => `${item.number} ${item.title}`), ["1 A1", "2 A2", "3 A3"]);
+  const background_items = listed_tabs(rows.map((r) => ({ id: r.id, index: r.index, windowId: 1, title: r.title, url: r.url, incognito: false, active: r.active, hidden: r.hidden })), { window_id: 1, incognito: false });
+  assert.deepEqual(background_items.map((item) => `${item.number} ${item.title}`), ["1 A1", "2 A2", "3 A3"]);
+  for (const item of line_items) assert.equal(pick_tab(background_items, `${item.number} ${item.title}`, 1).id, item.id);
 });

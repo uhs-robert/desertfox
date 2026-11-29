@@ -7,6 +7,16 @@ import { browser_workspaces } from "../background/workspace_browser.ts";
 // A workspace name follows the session name rule, so a name picked from a list later runs again as typed.
 const NEW_NAME = { name: "name", type: "string", rest: true, main: true, pattern: NEW_NAME_PATTERN } as const;
 
+// A window's first workspace hides its tabs at once, so a user who never asked for workspaces needs to hear where they went.
+// The asking tab is hidden by then, so the toast goes to the tab the window shows now, and falls back to the bar or a notification.
+export const first_workspace_notice = (first: string) => `Your other tabs are in workspace ${first}. w1 shows them`;
+
+async function tell_where_tabs_went(window_id: number | undefined, first: string | undefined): Promise<void> {
+  if (first === undefined || window_id === undefined) return;
+  const [shown] = await browser.tabs.query({ windowId: window_id, active: true });
+  await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", first_workspace_notice(first), "info");
+}
+
 define("workspace.new", {
   label: "New workspace",
   intent:
@@ -14,8 +24,7 @@ define("workspace.new", {
   params: [{ ...NEW_NAME, optional: true, description: "Name the new workspace." }],
   bridge: false,
   runs_in: "background",
-  // No toast: the asking tab is hidden by then, and the new tab is the answer.
-  run: async (ctx, args) => void (await browser_workspaces.create(ctx.window_id, normalize_session_name(args.name))),
+  run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.create(ctx.window_id, normalize_session_name(args.name))).first),
 });
 
 define("workspace.switch", {
@@ -29,7 +38,7 @@ define("workspace.switch", {
 
 define("workspace.slot", {
   label: "Switch to workspace by slot",
-  intent: "Show the workspace in this slot of the window. Slot 1 is the oldest workspace, and a slot keeps its workspace as others come and go.",
+  intent: "Show the workspace in this slot of the window. Slots count the workspaces of the window in creation order, so closing one moves the later ones down.",
   params: [{ name: "slot", type: "int", min: 1, description: "Switch to this slot, counted from 1." }],
   bridge: false,
   runs_in: "background",
@@ -59,14 +68,16 @@ define("workspace.open", {
   params: [{ ...NEW_NAME, values: { from: "workspaces" }, description: "Switch to, or start, the workspace of this name." }],
   bridge: false,
   runs_in: "background",
-  run: (ctx, args) => browser_workspaces.open(ctx.window_id, normalize_session_name(args.name)),
+  run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.open(ctx.window_id, normalize_session_name(args.name)))?.first),
 });
 
 define("workspace.close", {
   label: "Close workspace",
-  intent: "Close every tab of a workspace. With no name it closes the shown one. The window shows the workspace you used last first. Pinned tabs stay. Typing the command is the confirmation. The only workspace of a window cannot close.",
+  intent: "Close every tab of a workspace. With no name it closes the shown one. The window shows the workspace you used last first. Pinned tabs stay. The only workspace of a window cannot close.",
   params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "workspaces" }, description: "Close the workspace of this name." }],
   bridge: false,
   runs_in: "background",
+  // A replay after the close would close the next workspace the window shows.
+  repeatable: false,
   run: async (ctx, args) => void (await browser_workspaces.close(ctx.window_id, normalize_session_name(args.name ?? ""))),
 });

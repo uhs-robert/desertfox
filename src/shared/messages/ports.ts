@@ -37,6 +37,8 @@ export type TabRow = {
   group_id: number;
   // The split view of the tab, -1 for none, as Firefox reports it. The two tabs of a split view share one id.
   split_id: number;
+  // Hidden by an extension, so another workspace's tab. The list leaves it out and numbers the rest.
+  hidden: boolean;
 };
 
 // A native tab group. `color` is Firefox's own color name.

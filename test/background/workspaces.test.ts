@@ -36,6 +36,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     session,
     reads: 0,
     before_hide: undefined as (() => void) | undefined,
+    before_remove: undefined as (() => void) | undefined,
     events: {
       tabs: { onActivated: on("tabs.onActivated"), onCreated: on("tabs.onCreated"), onAttached: on("tabs.onAttached"), onDetached: on("tabs.onDetached"), onRemoved: on("tabs.onRemoved"), onUpdated: on("tabs.onUpdated") },
       windows: { onCreated: on("windows.onCreated"), onRemoved: on("windows.onRemoved") },
@@ -138,7 +139,11 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     },
     remove: async (ids) => {
       await yield_now();
-      for (const id of ids) if (tab(id)) fake.remove(id);
+      fake.before_remove?.();
+      fake.before_remove = undefined;
+      // Firefox refuses the whole batch when one id names no tab.
+      if (ids.some((id) => !tab(id))) throw new Error("Invalid tab ID");
+      for (const id of ids) fake.remove(id);
     },
     new_id: () => `w${(ids += 1)}`,
     local: { get: async (key) => structuredClone(local.get(key)), set: async (key, value) => void local.set(key, structuredClone(value)) },
@@ -209,7 +214,7 @@ test("a window stays dormant until its first new: events tag nothing and switch 
 
 test("the first new puts the open tabs in workspace 1, opens a tab for the new one and hides the rest", async () => {
   const { fake, workspaces, settled, names, id_of } = await started([{}, {}, { pinned: true }, { hidden: true }]);
-  assert.equal(await workspaces.create(1, ""), "2");
+  assert.equal((await workspaces.create(1, "")).name, "2");
   await settled();
   assert.deepEqual(names(), ["1", "2"]);
   const fresh = fake.state.find((tab) => tab.active)!;
@@ -450,7 +455,7 @@ test("an activation during an event reconcile's hide gets a reconcile of its own
   assert_invariant(fake);
 });
 
-test("slots follow creation order and stay when an earlier workspace ends", async () => {
+test("slots count the workspaces in creation order, and a close moves the later ones down", async () => {
   const { workspaces, settled } = await started([{}]);
   await workspaces.create(1, "b");
   await workspaces.create(1, "a");
@@ -632,4 +637,39 @@ test("a wake leaves a discarded untagged tab untagged, for its restored value", 
   assert.equal(fake.value_of(1), woken);
   assert.equal(fake.value_of(2), undefined);
   assert.equal(fake.value_of(3), "moved");
+});
+
+test("the first workspace of a window reports the name its old tabs took, and a later one does not", async () => {
+  const { workspaces } = await started([{}]);
+  assert.deepEqual(await workspaces.create(1, "mail"), { name: "mail", first: "1" });
+  assert.deepEqual(await workspaces.create(1, "news"), { name: "news", first: undefined });
+});
+
+test("close takes a lazy untagged tab of the shown workspace and one opened since the last reconcile", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const lazy = fake.open({ discarded: true });
+  const fresh = fake.open();
+  assert.equal(fake.value_of(lazy), undefined);
+  await workspaces.close(1, "");
+  await settled();
+  assert.equal(fake.state.some((tab) => tab.id === lazy || tab.id === fresh), false);
+  assert.equal(id_of("two"), undefined);
+  assert_invariant(fake);
+});
+
+test("close goes on when a tab of the workspace closes while it runs, as Firefox refuses a removal of a tab that is gone", async () => {
+  const { fake, workspaces, settled } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const shown = fake.window_values.get(1);
+  const extra = fake.open();
+  await settled();
+  const mine = fake.state.filter((tab) => tab.value === shown).map((tab) => tab.id);
+  assert.equal(mine.length, 2);
+  fake.before_remove = () => fake.remove(extra);
+  await workspaces.close(1, "");
+  await settled();
+  assert.deepEqual(fake.state.filter((tab) => mine.includes(tab.id)), []);
 });

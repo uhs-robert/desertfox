@@ -135,6 +135,43 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await settle_focus();
   });
 
+  await run_case("ww with a partial match still listed starts a workspace of the typed name", async () => {
+    await settle_focus();
+    await press_keys("ww");
+    await wait_cmdline((line) => line.open && line.value.startsWith("workspace.open"), "the picker to open");
+    await type_in_line("wor", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("work"), what: "the list to narrow to work" });
+    await press_keys("-k", "Return");
+    await poll_until("the workspace wor", async () => {
+      const now = await read_window();
+      return now.names.includes("wor") && now.active === now.ids.wor;
+    });
+  });
+
+  await run_case("wn starts a workspace with a default name, wr renames it and wx closes it", async () => {
+    await open_page("page", "p58_wor", { new_tab: true });
+    await press_keys("wn");
+    await poll_until("the workspace 2", async () => {
+      const now = await read_window();
+      return now.names.includes("2") && now.active === now.ids["2"];
+    });
+    await open_page("page", "p58_two", { new_tab: true });
+    await press_keys("wr");
+    await wait_cmdline((line) => line.open && line.value.startsWith("workspace.rename"), "the rename prompt to open");
+    await type_in_line("tidy");
+    await press_keys("-k", "Return");
+    await poll_until("the name tidy", async () => {
+      const now = await read_window();
+      return now.names.includes("tidy") && !now.names.includes("2") && now.active === now.ids.tidy;
+    });
+    await settle_focus();
+    await press_keys("wx");
+    await poll_until("tidy to close and wor to show", async () => {
+      const now = await read_window();
+      return !now.names.includes("tidy") && now.active === now.ids.wor && !tab_with(now, "p58_two");
+    });
+    await settle_focus();
+  });
+
   // Firefox 161 resolves remove with true for a required permission and still holds it, so nothing can strand the hidden tabs.
   await run_case("permissions.remove of the required tabHide changes nothing", async () => {
     const outcome = await evaluate_in_background(rdp, extension_id, `(async () => {
