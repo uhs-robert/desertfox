@@ -363,11 +363,11 @@ function branch_in_scope(branch: TreeBranch, scope: ScopeTree): TreeBranch {
 }
 
 // The scope tree with the hint keys the module starts (`hint_keys`) added as leaves, so the which-key panels list them: the tree itself leaves a hint leaf out, because the module turns it into a start. A key the page hint mapping refuses stays out, so a panel lists only hints that run.
-export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | undefined, hint_links: boolean, hint_filters = false, hint_states = false, hint_texts = false, hint_frames = false, hint_visuals = false): ScopeTree {
+export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | undefined, hint_links: boolean, hint_filters = false, hint_states = false, hint_texts = false, hint_frames = false, hint_visuals = false, hint_media = false): ScopeTree {
   const grown = structuredClone(tree);
   const set = (at: Record<string, ScopeNode>, token: string, node: ScopeNode): void => void Object.defineProperty(at, token, { value: node, enumerable: true, writable: true, configurable: true });
   for (const typed of tree.hint_keys ?? []) {
-    if (!page_hint_action_of(keymap, typed, hint_links, hint_filters, hint_states, hint_texts, hint_frames, hint_visuals).ok) continue;
+    if (!page_hint_action_of(keymap, typed, hint_links, hint_filters, hint_states, hint_texts, hint_frames, hint_visuals, hint_media).ok) continue;
     const tokens = typed.split(" ");
     const last = tokens.pop()!;
     let at: Record<string, ScopeNode> | undefined = grown.children;
@@ -430,12 +430,12 @@ function branch_of_rows(paths: { keys: string[]; tree: TreeNode | undefined }[],
 }
 
 // The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. Undefined when which-key is off or the table is over a limit.
-export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false): WhichKeyTable | undefined {
+export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
   if (!normal || !(delay_ms >= 0)) return undefined;
   const border = keymap?.which_key_border ?? "square";
-  const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap, hint_links, hint_filters, hint_states, hint_texts, hint_frames, hint_visuals));
+  const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap, hint_links, hint_filters, hint_states, hint_texts, hint_frames, hint_visuals, hint_media));
   const panels: Record<string, WhichKeyTablePanel> = {};
   const table_panel_of = (panel: WhichKeyPanel): WhichKeyTablePanel | undefined => {
     const rows = panel.rows.slice(0, MAX_WHICH_KEY_ROWS).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));
@@ -619,6 +619,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_hint_frames = false;
   // The same for `visual_hints` with `visual_mode`, the caret and visual picks.
   let hello_hint_visuals = false;
+  // The same for `hint_media`.
+  let hello_hint_media = false;
   // Whether that hello says the module reads the caret tables. An older module keeps its fixed table, so it gets none.
   let hello_caret_keys = false;
   // Whether that hello says the module starts hints for a typed `hint` line, so `;;` opens the line there.
@@ -827,17 +829,19 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const had_hint_states = hello_hint_states;
     const had_hint_texts = hello_hint_texts;
     const had_hint_frames = hello_hint_frames;
+    const had_hint_media = hello_hint_media;
     hello_hint_states = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_states");
     hello_hint_texts = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_texts");
     hello_hint_frames = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_frames");
     const had_hint_visuals = hello_hint_visuals;
     hello_hint_visuals = checked_hello.ok && module_runs_visual_hints(checked_hello.value);
+    hello_hint_media = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_media");
     const had_caret_keys = hello_caret_keys;
     hello_caret_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "caret_keys");
     const had_cmdline_hints = hello_cmdline_hints;
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -861,6 +865,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_hint_texts = false;
       hello_hint_frames = false;
       hello_hint_visuals = false;
+      hello_hint_media = false;
       hello_caret_keys = false;
       hello_cmdline_hints = false;
       devtools_keys_sent = false;
@@ -896,7 +901,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const locked_keys = (check_args: CheckCommandArgs) => {
       const scope = keymap && line_commands && scope_tree_of(keymap, line_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS }, hello_hint_frames, hello_hint_visuals) : undefined, check_args };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS }, hello_hint_frames, hello_hint_visuals, hello_hint_media) : undefined, check_args };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
     const with_visual: CheckCommandArgs = hello_visual ? deps.check_args : (id, args) => {

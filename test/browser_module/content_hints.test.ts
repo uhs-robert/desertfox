@@ -1766,3 +1766,71 @@ test("caret and visual start no session on a page in a content process: the mode
     assert.equal(run.run.held(), undefined, `${action} kept the window's keys`);
   }
 });
+
+// The media filter of `hint_media` on a restricted host: the `video` and `audio` elements of the top document. A pick plays or pauses the element at once, or hands chrome its web address once.
+function media_of(left: number, top: number, current_src: string, log: string[]) {
+  const node = el("video", left, top, { currentSrc: current_src, paused: true, ended: false });
+  return Object.assign(node, {
+    play: () => (log.push("play"), (node.paused = false), Promise.resolve()),
+    pause: () => void (log.push("pause"), (node.paused = true)),
+  });
+}
+const with_input_log = (run: Run, log: string[]) => Object.assign(run.chrome.content, { windowUtils: { setHandlingUserInput: (on: boolean) => (log.push(`input ${on}`), { destruct: () => void log.push("input end") }) } });
+
+test("on a restricted host ;m labels the media, plays the pick at once under a mark of user input that ends after the call, and pauses one that plays", async () => {
+  const log: string[] = [];
+  const player = media_of(20, 20, "https://cdn.test/talk.webm", log);
+  const { parts } = listing();
+  const run = start_on({}, (root) => root.append(player, parts.rating));
+  with_input_log(run, log);
+  const { pick } = await labelled(run, 5, "follow", { filter: "media" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, player)!], "only the media got a label");
+  assert.equal((await pick(player))?.ok, true);
+  assert.deepEqual([log, run.marked(), player.clicks], [["input true", "play", "input end"], false, 0]);
+  const again = start_on({}, (root) => root.append(player));
+  with_input_log(again, log);
+  assert.equal((await (await labelled(again, 6, "follow", { filter: "media" })).pick(player))?.ok, true);
+  assert.deepEqual(log.slice(3), ["pause"], "a pause needs no user input");
+});
+
+test("on a restricted host ;m replies with a refusal when the play promise rejects, and the mark still ends", async () => {
+  const log: string[] = [];
+  const player = media_of(20, 20, "https://cdn.test/talk.webm", log);
+  player.play = () => (log.push("play"), Promise.reject(new Error("unsupported source")));
+  const run = start_on({}, (root) => root.append(player));
+  with_input_log(run, log);
+  const { pick } = await labelled(run, 5, "follow", { filter: "media" });
+  const picked = await pick(player);
+  assert.deepEqual([picked?.ok, picked?.error], [false, "The player refused to play"]);
+  assert.deepEqual(log, ["input true", "play", "input end"]);
+});
+
+test("on a restricted host ;ym labels only media with a web address, so a blob: or data: source never crosses, and refuses a source that changed after the label", async () => {
+  const log: string[] = [];
+  const web = media_of(20, 20, "https://cdn.test/talk.webm", log);
+  const blob = media_of(20, 200, "blob:https://support.mozilla.org/1234", log);
+  const data = media_of(300, 200, "data:video/webm;base64,AAAA", log);
+  const run = start_on({}, (root) => root.append(web, blob, data));
+  const { pick } = await labelled(run, 5, "yank", { filter: "media" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, web)!]);
+  assert.equal((await pick(web))?.ok, true);
+  const kept = (from: Run, tag: number) => (from.firefox.Services.desertfox_browser_module as { take_picked_links(tag: number, tab?: unknown): unknown }).take_picked_links(tag, from.chrome.tabs.selectedTab);
+  assert.deepEqual(plain(kept(run, 5)), [["https://cdn.test/talk.webm", ""]]);
+  assert.deepEqual(log, [], "a copy plays nothing");
+
+  const swapped = media_of(20, 20, "https://cdn.test/talk.webm", log);
+  const other = start_on({}, (root) => root.append(swapped));
+  const again = await labelled(other, 6, "yank", { filter: "media" });
+  swapped.currentSrc = "blob:https://support.mozilla.org/5678";
+  assert.equal((await again.pick(swapped))?.ok, false);
+  assert.equal(kept(other, 6), undefined);
+});
+
+test("the frame script takes the media filter with a play or pause and a copy only", async () => {
+  const run = start_on({}, (root) => root.append(media_of(20, 20, "https://cdn.test/talk.webm", [])));
+  for (const action of ["focus", "hover", "tab", "background", "window", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"]) {
+    run.child.ask("collect", { req: 99, inner: 10, kind: "restricted", action, filter: "media" });
+    await run.flush();
+    assert.equal(run.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)?.data.error, "not_here", action);
+  }
+});

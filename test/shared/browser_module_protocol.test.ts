@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { MAX_PAGE_LINKS, MAX_PAGE_LINKS_BYTES } from "../../src/shared/browser_module_page_links.ts";
 import { MODULE_FIREFOX_PAGES } from "../../src/shared/firefox_pages.ts";
 import {
+  media_notice_of,
   BROWSER_MODULE_PROTOCOL_VERSION as V,
   MAX_NOTICE_COUNT,
   MODULE_NOTICES,
@@ -185,7 +186,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "page_headings.read", "page_heading.go", "media.apply"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -531,7 +532,7 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
 test("a notice is a small push of a listed id and a capped count, so no page text fits", () => {
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count" }, reply: false, max_bytes: 256 });
   const show = (args: unknown) => validate_message({ v: V, id: "n1", kind: "notice.show", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS);
-  assert.deepEqual(MODULE_NOTICE_IDS, ["copied_chars"]);
+  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars"]);
   for (const notice of MODULE_NOTICE_IDS) assert.ok(show({ tab_id: 3, notice, n: 1 }).ok, notice);
   assert.ok(show({ tab_id: 3, notice: "copied_chars" }).ok, "the count is optional");
   for (const n of [0, 1, MAX_NOTICE_COUNT]) assert.ok(show({ tab_id: 3, notice: "copied_chars", n }).ok, String(n));
@@ -540,6 +541,18 @@ test("a notice is a small push of a listed id and a capped count, so no page tex
   for (const tab_id of ["3", 3.5, undefined, null]) assert.equal(show({ tab_id, notice: "copied_chars", n: 1 }).ok, false, String(tab_id));
   const extra = show({ tab_id: 3, notice: "copied_chars", n: 1, text: "page words" });
   assert.ok(extra.ok && "args" in extra.value && !("text" in extra.value.args), "a field the kind does not take is dropped");
+});
+
+test("a media answer is a media notice and its count only, and the media notices read the numbers the module sends", () => {
+  assert.deepEqual(media_notice_of(JSON.stringify({ notice: "media_speed", n: 125 })), { notice: "media_speed", n: 125 });
+  assert.deepEqual(media_notice_of(JSON.stringify({ notice: "media_none", text: "page words" })), { notice: "media_none" });
+  for (const text of [JSON.stringify({ notice: "copied_chars", n: 3 }), JSON.stringify({ notice: "media_toString" }), JSON.stringify({ notice: "media_seek", n: -1 }), JSON.stringify({ notice: "media_seek", n: 1.5 }), "{", "[]", JSON.stringify({ notice: "media_none", pad: "x".repeat(80) }), undefined]) assert.equal(media_notice_of(text), undefined, String(text));
+  assert.equal(MODULE_NOTICES.media_speed.text(125), "Speed 1.25x");
+  assert.equal(MODULE_NOTICES.media_volume_muted.text(35), "Volume 35%, muted");
+  assert.equal(MODULE_NOTICES.media_seek.text(3725), "1:02:05");
+  assert.equal(MODULE_NOTICES.media_playing.text(1), "Playing");
+  assert.equal(MODULE_NOTICES.media_paused.text(3), "Paused, 3 players");
+  for (const id of MODULE_NOTICE_IDS.filter((each) => each.startsWith("media_"))) assert.ok(["info", "warning"].includes(MODULE_NOTICES[id].kind), id);
 });
 
 test("each notice has a toast kind and a template that builds the text from the count alone", () => {

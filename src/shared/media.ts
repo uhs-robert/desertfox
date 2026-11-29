@@ -14,6 +14,13 @@ export const SEEK_RULE: LevelRule = { step: 5, min: 0, max: Infinity, reset: 0 }
 // Size beats playing: a video that plays (or has sound) only wins when its area is at least this part of the largest visible video's, so a small ad that plays does not outrank the main video that waits to start.
 export const PLAYING_MIN_SHARE = 0.25;
 
+export function clock(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const [hours, minutes, rest] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
+  const two = (part: number) => String(part).padStart(2, "0");
+  return hours > 0 ? `${hours}:${two(minutes)}:${two(rest)}` : `${minutes}:${two(rest)}`;
+}
+
 // `audible` acts on every element that plays with sound in the frame, `playing` on every element that plays. `largest` acts on the one largest visible video, else the first media element. `pinned` acts on the video that `;M` pinned in the frame.
 export type MediaTarget = "audible" | "playing" | "largest" | "pinned";
 

@@ -1,0 +1,207 @@
+// The one-shot media keys on locked pages (browser_module/desertfox-media.js): on a restricted host (a test host that network.dns.localDomains points at this piece's server) ap plays a video with sound, which Firefox allows only from user input, and as, aV, al, aP, af, ]v, ;m and ;ym act on the page's media.
+// Reader View runs DesertFox's page code, which cannot reach the video, so ap there goes through the module too.
+import { createServer } from "node:http";
+import { module_steps } from "./browser_module_steps.mjs";
+
+export const areas = ["media", "hints", "keys"];
+
+const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
+const HOST = "media.desertfox.test";
+const RESTRICTED_PREF = "extensions.webextensions.restrictedDomains";
+const TEST_PREFS = [RESTRICTED_PREF, "network.dns.localDomains", "dom.security.https_first"];
+const CONFIG_SNAPSHOT_KEY = "desertfox_browser_module_snapshot_config";
+// LABELS_SEEN_MS of the module, with a margin.
+const LABELS_SEEN_MS = 400;
+const label_count = `(async () => [...${W}.document.querySelectorAll(".desertfox-page-hints")].reduce((sum, host) => sum + host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint").length, 0))()`;
+const clipboard_text = `(async () => {
+  const transferable = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+  transferable.init(null);
+  transferable.addDataFlavor("text/plain");
+  Services.clipboard.getData(transferable, Services.clipboard.kGlobalClipboard, null);
+  const data = {};
+  try { transferable.getTransferData("text/plain", data); } catch { return ""; }
+  return data.value.QueryInterface(Ci.nsISupportsString).data;
+})()`;
+
+// `sound` is a video whose source has an audio track, so a play needs user input. `picture` has a video track only, for picture-in-picture and fullscreen.
+const media_page = (sound, picture) => `<!doctype html><html><head><meta charset="utf-8"><title>media</title>
+<style>body { margin: 0; } video { display: block; width: 320px; height: 180px; margin: 20px; background: #222; }</style></head><body>
+<video id="sound" src="${sound}" loop></video><video id="picture" src="${picture}" loop style="width: 160px; height: 90px"></video></body></html>`;
+// An article Reader View keeps, with the video inside it.
+const article_page = (sound) => `<!doctype html><html><head><meta charset="utf-8"><title>An article with a video</title></head><body><article><h1>An article with a video</h1>
+${Array.from({ length: 12 }, (_, index) => `<p>Paragraph ${index + 1}. The desert fox walks at night across the dunes, and the sand keeps the heat of the day for a long time after the sun goes down.</p>`).join("\n")}
+<figure><video id="sound" src="${sound}" controls loop width="320" height="180"></video></figure>
+${Array.from({ length: 12 }, (_, index) => `<p>More text ${index + 1}. It hunts small animals and eats fruit when it finds some, and it rests in a burrow through the heat.</p>`).join("\n")}
+</article></body></html>`;
+
+export async function run_cases(context) {
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, url_of, run_line } = context;
+  const steps = module_steps(context);
+  const { chrome, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page, bar_message, wait_main_window_focus } = steps;
+  // The harness server holds the media files. The page here loads them from it.
+  const media_origin = new URL(url_of("page", "x")).origin;
+  const sound = `${media_origin}/tone.wav`;
+  const picture = `${media_origin}/clip.webm`;
+
+  const server = createServer((request, response) => {
+    const path = new URL(request.url, "http://x").pathname;
+    const body = path === "/media" ? media_page(sound, picture) : path === "/article" ? article_page(sound) : undefined;
+    response.writeHead(body === undefined ? 404 : 200, { "content-type": "text/html; charset=utf-8" }).end(body ?? "");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  on_teardown(() => new Promise((resolve) => server.close(resolve)));
+  const origin = `http://${HOST}:${server.address().port}`;
+
+  const tab_case = (name, body) =>
+    run_case(name, async () => {
+      let case_error;
+      try {
+        await body();
+      } catch (error) {
+        case_error = error;
+      }
+      // A cleanup failure must not hide the case's own error, so it rides on it as the cause.
+      try {
+        await chrome(`(async () => { const doc = ${W}.document; if (doc.fullscreenElement) await doc.exitFullscreen(); })()`);
+        await press_keys("-k", "Escape");
+        await close_selected_tab();
+        // The aP case's picture-in-picture window takes the focus, and the next piece types with none until the main window and its page have it back.
+        await chrome(`(async () => { for (const w of Services.wm.getEnumerator(null)) if (w.document?.documentElement?.getAttribute("windowtype") === "Toolkit:PictureInPicture") w.close(); })()`);
+        await wait_main_window_focus();
+      } catch (cleanup_error) {
+        if (case_error === undefined) throw cleanup_error;
+        throw Object.assign(case_error, { message: `${case_error.message} (cleanup also failed: ${cleanup_error.message})`, cleanup_error });
+      }
+      if (case_error !== undefined) throw case_error;
+    });
+  const video = (id) => in_selected_page(`(win) => { const v = win.document.getElementById(${JSON.stringify(id)}) ?? win.document.querySelector(".moz-reader-content video"); return v && { paused: v.paused, muted: v.muted, rate: v.playbackRate, volume: v.volume, time: v.currentTime, ready: v.readyState, pip: win.document.pictureInPictureElement?.id ?? null, fullscreen: win.document.fullscreenElement?.id ?? null, src: v.currentSrc }; }`);
+  const wait_bar = (text) => poll_until(`the bar to say "${text}"`, async () => (await bar_message()) === text, { timeout_ms: 5000 });
+  async function open_media() {
+    await home("mk_media");
+    await open_tab(`${origin}/media`);
+    await poll_until("the media to load", async () => (await video("sound"))?.ready >= 3 && (await video("picture"))?.ready >= 3, { timeout_ms: 10000 });
+    await focus_page();
+  }
+  async function start_hints(keys, what) {
+    await press_keys(...keys);
+    await poll_until(`${what}: the labels to show`, async () => (await chrome(label_count)) > 0, { timeout_ms: 5000 });
+    await sleep(LABELS_SEEN_MS);
+  }
+  // The label over the element of the page with this id, as p55_frame_hints finds it.
+  async function pick_page_element(id) {
+    const where = await in_selected_page(`(win) => { const rect = win.document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { left: rect.left, top: rect.top, dpr: win.devicePixelRatio }; }`);
+    const label = await chrome(`(async () => {
+      const w = ${W};
+      const area = w.gBrowser.selectedBrowser.getBoundingClientRect();
+      const scale = ${where.dpr} / w.devicePixelRatio;
+      const x = Math.max(area.left, area.left + ${where.left} * scale), y = Math.max(area.top, area.top + ${where.top} * scale);
+      let best = null, best_distance = Infinity;
+      for (const host of w.document.querySelectorAll(".desertfox-page-hints")) for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) {
+        const box = node.getBoundingClientRect();
+        const distance = Math.abs(box.left - x) + Math.abs(box.top - y);
+        if (distance < best_distance) [best, best_distance] = [node.textContent, distance];
+      }
+      return best_distance <= 3 ? best : null;
+    })()`);
+    expect(label !== null, `${id} got no label`);
+    await press_keys(...label.split(""));
+  }
+
+  await setup("turn the module on, and point the test host at this piece's server as a restricted host", async () => {
+    const read_pref = `(name) => !Services.prefs.prefHasUserValue(name) ? null : Services.prefs.getPrefType(name) === Services.prefs.PREF_BOOL ? Services.prefs.getBoolPref(name) : Services.prefs.getStringPref(name)`;
+    const saved = await chrome(`(async () => Object.fromEntries(${JSON.stringify(TEST_PREFS)}.map((name) => [name, (${read_pref})(name)])))()`);
+    on_teardown(() =>
+      chrome(`(async () => {
+        for (const [name, value] of Object.entries(${JSON.stringify(saved)})) {
+          if (value === null) Services.prefs.clearUserPref(name);
+          else if (typeof value === "boolean") Services.prefs.setBoolPref(name, value);
+          else Services.prefs.setStringPref(name, value);
+        }
+      })()`),
+    );
+    await chrome(`(async () => {
+      Services.prefs.setStringPref("network.dns.localDomains", "${HOST}");
+      Services.prefs.setStringPref("${RESTRICTED_PREF}", Services.prefs.getStringPref("${RESTRICTED_PREF}", "") + ",${HOST}");
+      Services.prefs.setBoolPref("dom.security.https_first", false);
+    })()`);
+    await steps.turn_on_module();
+    await poll_until("the state to say the extension answers page hints", async () => (await session_value("desertfox_browser_module_state"))?.page_hints === true, { timeout_ms: 5000 });
+  });
+
+  await tab_case("ap on a restricted host plays a video with sound, which needs user input, and pauses it again", async () => {
+    await open_media();
+    await press_keys("a", "p");
+    await poll_until("the video to play", async () => (await video("sound")).paused === false, { timeout_ms: 5000 });
+    expect((await video("sound")).muted === false, "the video plays muted");
+    await wait_bar("Playing");
+    await sleep(300);
+    await press_keys("a", "p");
+    await poll_until("the video to pause", async () => (await video("sound")).paused === true, { timeout_ms: 5000 });
+  });
+
+  await tab_case("as, aV and al step the speed, the volume and the position, and the bar says each", async () => {
+    await open_media();
+    await press_keys("a", "s");
+    await poll_until("1.05x", async () => (await video("sound")).rate === 1.05, { timeout_ms: 5000 });
+    await wait_bar("Speed 1.05x");
+    await sleep(300);
+    await press_keys("a", "V");
+    await poll_until("95% volume", async () => (await video("sound")).volume === 0.95, { timeout_ms: 5000 });
+    await wait_bar("Volume 95%");
+    await sleep(300);
+    await press_keys("a", "l");
+    await poll_until("5 s in", async () => (await video("sound")).time >= 5, { timeout_ms: 5000 });
+    await wait_bar("0:05");
+  });
+
+  await tab_case("aP opens picture-in-picture on the page's video, and the same command closes it", async () => {
+    await open_media();
+    // The sound video has no picture, so the picture video goes first.
+    await in_selected_page(`(win) => { win.document.getElementById("sound").style.display = "none"; return true; }`);
+    await press_keys("a", "P");
+    await poll_until("picture-in-picture to open", async () => (await video("picture")).pip === "picture", { timeout_ms: 8000 });
+    // The picture-in-picture window takes the focus, as it does for a user, and the nested session gives no window the focus back from a script. So the close runs the module's command for the tab directly, as the key would.
+    await chrome(`(async () => { const w = ${W}; return Services.desertfox_browser_module.run_command("media.act", { action: "pip" }, { window: w, browser: w.gBrowser.selectedBrowser, tab: w.gBrowser.selectedTab }); })()`);
+    await poll_until("picture-in-picture to close", async () => (await video("picture")).pip === null, { timeout_ms: 8000 });
+  });
+
+  await tab_case("af puts the page's video fullscreen, and a second af leaves", async () => {
+    await open_media();
+    await press_keys("a", "f");
+    await poll_until("fullscreen", async () => (await video("sound")).fullscreen !== null, { timeout_ms: 8000 });
+    await sleep(500);
+    await press_keys("a", "f");
+    await poll_until("fullscreen to end", async () => (await video("sound")).fullscreen === null, { timeout_ms: 8000 });
+  });
+
+  await tab_case("]v says the page has no next video", async () => {
+    await open_media();
+    await press_keys("]", "v");
+    await wait_bar("No next video");
+  });
+
+  await tab_case(";m plays the picked video, and ;ym copies its web address", async () => {
+    await open_media();
+    await start_hints([";", "m"], ";m");
+    await pick_page_element("sound");
+    await poll_until("the picked video to play", async () => (await video("sound")).paused === false, { timeout_ms: 5000 });
+    await chrome(`(async () => { Services.clipboard.emptyClipboard?.(Services.clipboard.kGlobalClipboard); })()`);
+    await start_hints([";", "y", "m"], ";ym");
+    await pick_page_element("picture");
+    await poll_until("the copy", async () => (await chrome(clipboard_text)) === picture, { timeout_ms: 5000 });
+  });
+
+  await tab_case("ap in Reader View plays the article's video through the module", async () => {
+    // The harness's `:unset all` at the piece's end turns it off again.
+    await home("mk_reader");
+    await run_line(":set browser_module_pages true");
+    await poll_until("the config snapshot with the setting on", async () => (await session_value(CONFIG_SNAPSHOT_KEY))?.value?.settings?.browser_module_pages === true, { timeout_ms: 5000 });
+    await open_tab(`about:reader?url=${encodeURIComponent(`${origin}/article`)}`, { loaded: (spec) => spec.startsWith("about:reader") });
+    await poll_until("the article's video to load", async () => (await video("sound"))?.ready >= 3, { timeout_ms: 10000 });
+    await focus_page();
+    await sleep(500);
+    await press_keys("a", "p");
+    await poll_until("the video to play", async () => (await video("sound")).paused === false, { timeout_ms: 5000 });
+    expect((await video("sound")).muted === false, "the video plays muted");
+  });
+}

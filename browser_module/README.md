@@ -24,6 +24,8 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 - `desertfox-statusbar.js`: the status bar and the focus edge (a mark on the region that holds the focus). It runs in each window, draws from the state and never loads into the core's sandbox. Behavior: the design's status bar section.
 - `desertfox-chrome-hints.js`: hints over Firefox's UI, panels, prompts, dialogs, the Library, Page Info and the allowlisted about: pages: collect, draw, pick, a grant's Enter, `hint.browser`, and the drawing DevTools hints share.
 - `desertfox-content-hints.js`: hints on the hosts of Firefox's restricted list, in a content process: the page rule, the frame script that collects, picks and reads links there, and its transport.
+- `desertfox-media.js`: generated from `sources/media.js`, never edited. The one-shot media keys (`media.act`) and Reader View's `media.apply` on the selected tab's top frame. Open it for the reply checks and the notices.
+- `sources/media.js`: the source of `desertfox-media.js`. Its frame script `sources/media_frame.js` imports the extension's media code and goes into the file as text. `sources/frame_timers.js` gives every bundled frame script its timers.
 - `install.sh`: `sudo browser_module/install.sh [--uninstall]` copies or removes every `desertfox-*.js` file here.
 
 Rules:

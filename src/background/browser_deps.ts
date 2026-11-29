@@ -76,6 +76,9 @@ export async function show_toast_on_tab(ctx: { tab_id?: number | undefined; fram
   await deliver_toast({ send_to_tab, show_in_bar, notify: desktop_fallback ? notify : async () => {} }, ctx.tab_id, { id, message }, kind, ctx.frame_id);
 }
 
+// A tab whose DesertFox page code runs in the browser module: Reader View, the PDF viewer and the other kinds of `runs_page_code`.
+export const is_locked_page = (tab_id: number): Promise<boolean> => (locked_tabs ? refused_as(locked_tabs.is_locked_tab(tab_id), false) : Promise.resolve(false));
+
 // A tab with no content script rejects the send, so a ping settles the question without content's help.
 export async function has_content_script(tab_id: number): Promise<boolean> {
   try {

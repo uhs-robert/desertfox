@@ -6,7 +6,10 @@ import { run_media, type MediaDeps } from "../background/media_actions.ts";
 import { ask_quality_in_tab } from "../background/quality_levels.ts";
 import { create_tab_media } from "../background/tab_media.ts";
 import { step_target, tab_steps } from "../background/tab_steps.ts";
-import { show_toast_on_tab } from "../background/browser_deps.ts";
+import { ignore_refusal } from "../shared/swallow.ts";
+import { is_locked_page, show_toast_on_tab } from "../background/browser_deps.ts";
+import { browser_module_call } from "../background/browser_module_call.ts";
+import { media_notice_of, MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES, MODULE_NOTICES } from "../shared/browser_module_protocol.ts";
 
 declare const browser: MessagingBrowser;
 
@@ -22,7 +25,23 @@ export const tab_media = create_tab_media({
   now: () => Date.now(),
 });
 
+const is_one_of = (list: readonly string[], value: string | undefined): boolean => value !== undefined && list.includes(value);
+
+// The one-shot keys in Reader View, which only the browser module reaches. The PDF viewer holds no media, so it keeps the plain refusal. A number value needs a web page's media bundle.
+const module_media: MediaDeps["module_media"] = async (tab_id, args, by_key) => {
+  if (!is_one_of(MODULE_MEDIA_ACTIONS, args.action) || args.action === "skip") return undefined;
+  if (!(await ignore_refusal(browser.tabs.get(tab_id)))?.url?.startsWith("about:reader?") || !(await is_locked_page(tab_id))) return undefined;
+  if (args.value !== undefined && !is_one_of(MODULE_MEDIA_VALUES, args.value)) return { text: "This media value does not run on this page", refused: true };
+  const read = await browser_module_call.call("media.apply", { tab_id, action: args.action, ...(args.value !== undefined && { value: args.value }), ...(args.times !== undefined && { times: args.times }), gesture: by_key ? 1 : 0 });
+  if (!read.ok) return { text: read.error, refused: true };
+  const notice = media_notice_of(read.value);
+  const text = notice && MODULE_NOTICES[notice.notice].text(notice.n);
+  if (!notice || text === undefined) return { text: "The browser module gave no media answer", refused: true };
+  return { text, refused: MODULE_NOTICES[notice.notice].kind === "warning" };
+};
+
 const browser_media_deps: MediaDeps = {
+  module_media,
   tab_media,
   // `getAllFrames` lists the `data:` and sandboxed frames that `executeScript` with `allFrames` skips, and a frame that hangs shows up in it like any other.
   list_frames: async (tab_id) => ((await browser.webNavigation.getAllFrames({ tabId: tab_id })) ?? []).map((frame) => frame.frameId),

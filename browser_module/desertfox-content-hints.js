@@ -45,7 +45,7 @@
     const ALL_BITS = 7;
     // A frame script error names one of these. The text the user reads is chrome's own.
     const COLLECT_ERRORS = { not_here: "Hints do not run on this page", login_form: "Hints do not run on this page", changed: "The page changed", nothing: "Nothing to hint here" };
-    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field", image_not_loaded: "The image is not loaded", image_tainted: "The image is from another site, so it cannot be copied", image_too_large: "The image is too large to copy", image_failed: "Could not copy" };
+    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field", image_not_loaded: "The image is not loaded", image_tainted: "The image is from another site, so it cannot be copied", image_too_large: "The image is too large to copy", image_failed: "Could not copy", play_refused: "The player refused to play" };
     const PAGE_CHANGED = "The page changed";
     const LINKS_NOT_HERE = "Links cannot be read on this page";
 
@@ -467,9 +467,26 @@
 
     // A frame's own web address, as the `src` it was told to load. The frame's document is never read, so a frame of another site gives up nothing else.
     const frame_href = (element) => (["iframe", "frame"].includes(element.localName) && typeof element.src === "string" && /^https?:\/\/\S+$/i.test(element.src) ? element.src : undefined);
+    // A media element's own web address, for the copy of `hint_media`. A blob: or data: source has no address to give, so it gets no copy label.
+    const MEDIA = "video, audio";
+    const media_href = (element) => (element.matches(MEDIA) && typeof element.currentSrc === "string" && /^https?:\/\/\S+$/i.test(element.currentSrc) ? element.currentSrc : undefined);
+    // Play or pause, on the user's own hint key. Firefox lets a play with sound start only from user input, so this one call runs marked as user input, and the mark ends before it returns.
+    // The play promise comes back for the reply: a refusal comes at once, and a buffering source resolves only once playback runs, so a promise still pending after the grace counts as started, as in the media keys.
+    const PLAY_GRACE_MS = 300;
+    function toggle_media(element) {
+      if (!element.paused && !element.ended) return void element.pause();
+      const input = content.windowUtils.setHandlingUserInput(true);
+      let started;
+      try {
+        started = element.play();
+      } finally {
+        input.destruct();
+      }
+      return started && Promise.race([started, new Promise((resolve) => setTimeout(resolve, PLAY_GRACE_MS))]);
+    }
 
     // The filters of `hf` and what each goes with (the same lists as chrome hints, which holds the other copy of this table). The request names a filter only.
-    const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames"];
+    const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"];
     const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
     const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable", "frames"];
     // The actions of `hx`. A double click and a download wait for the user's Enter on every target, so `pick` forces the grant for them.
@@ -486,6 +503,7 @@
     const MAX_IMAGE_PIXELS = 1 << 24;
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     function allowed_pair(action, filter) {
+      if (filter === "media") return action === "follow" || action === "yank";
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
       if (action === "hover") return HOVER_FILTERS.includes(filter);
@@ -512,6 +530,7 @@
     const swipe_box = (element) => element.ownerDocument.defaultView.getComputedStyle(element).scrollSnapType !== "none";
     // The candidates of a filter of `hf` and whether one counts. `every`, `prose`, `scrollable` and `swipeable` name boxes that are no control, so they take no `usable` test, only the visible one.
     function filter_source(doc, filter, action) {
+      if (filter === "media") return { selector: MEDIA, counts: (element) => element.checkVisibility() && (action !== "yank" || media_href(element) !== undefined) };
       if (filter === "frames") return { selector: "iframe, frame", counts: (element) => element.checkVisibility() && (action !== "yank" || frame_href(element) !== undefined) };
       if (filter === "buttons") return { selector: BUTTONS, counts: usable };
       if (filter === "inputs") return { selector: "input, textarea, select, [contenteditable]", counts: usable };
@@ -521,7 +540,7 @@
       return { selector: "*", counts: (element) => element.checkVisibility() && (scroll_box(element) || (filter === "swipeable" && swipe_box(element))) };
     }
 
-    const needs_link = (action, filter, images) => filter !== "frames" && (images || LINK_ACTIONS.includes(action) || action === "download" || filter === "links");
+    const needs_link = (action, filter, images) => filter !== "frames" && filter !== "media" && (images || LINK_ACTIONS.includes(action) || action === "download" || filter === "links");
     // A download and a hover take any link with a web address: the plain link rule leaves out a link that downloads, which is the point of the first.
     const link_counts = (element, flags, action) => (action === "download" || action === "hover" ? web_href(element) !== undefined : (flags & LINK_BIT) !== 0);
 
@@ -536,7 +555,8 @@
         if (found.length >= MAX_TARGETS) break;
         if (seen.has(element) || !(images ? (action === IMAGE_ACTION ? image_loaded(element) : image_href(element) !== undefined) && element.checkVisibility() : source ? source.counts(element) : usable(element))) continue;
         seen.add(element);
-        const flags = images ? LINK_BIT : flags_of(element, page);
+        // A play or a pause changes nothing the page keeps, so a media target acts at once on every page.
+        const flags = images ? LINK_BIT : filter === "media" ? 0 : flags_of(element, page);
         if (needs_link(action, filter, images) && !(images || link_counts(element, flags, action))) continue;
         const box = box_of(element);
         const center_x = box.left + box.width / 2;
@@ -548,7 +568,7 @@
         const shown = { left, top, width: Math.min(box.left + box.width, view_width) - left, height: Math.min(box.top + box.height, view_height) - top };
         if (shown.width < MIN_SIDE_PX || shown.height < MIN_SIDE_PX) continue;
         // A download keeps the address it labelled, because an image can swap its source for one of the same size and keep the same identity.
-        found.push({ element, box, shown, flags, identity: identity_of(element, page), ...(action === "download" && { address: images ? image_href(element) : web_href(element) }), ...(action === "yank" && filter === "frames" && { address: frame_href(element) }) });
+        found.push({ element, box, shown, flags, identity: identity_of(element, page), ...(action === "download" && { address: images ? image_href(element) : web_href(element) }), ...(action === "yank" && filter === "frames" && { address: frame_href(element) }), ...(action === "yank" && filter === "media" && { address: media_href(element) }) });
       }
       return found;
     }
@@ -759,6 +779,15 @@
           const href = owner.filter === "images" ? image_href(element) : web_href(element);
           if (href !== target.address) return reply({ ok: false, error: "changed" });
           return reply(href ? { ok: true, href } : { ok: false, error: "no_link" });
+        }
+        if (owner.filter === "media") {
+          if (owner.action !== "yank") {
+            const started = toggle_media(element);
+            if (started === undefined) return reply({ ok: true });
+            return void started.then(() => reply({ ok: true }), () => reply({ ok: false, error: "play_refused" }));
+          }
+          const href = media_href(element);
+          return reply(href !== undefined && href === target.address ? { ok: true, href } : { ok: false, error: "changed" });
         }
         if (owner.action === "yank" && owner.filter === "frames") {
           const href = frame_href(element);

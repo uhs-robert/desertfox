@@ -78,8 +78,8 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `[T` | `tab.goto 1` | First tab | yes |
 | `]j` | `page.jump --newer` | Jump forward | yes |
 | `[j` | `page.jump --older` | Jump back | yes |
-| `]v` | `media skip next` | Next video |  |
-| `[v` | `media skip previous` | Previous video |  |
+| `]v` | `media skip next` | Next video | yes |
+| `[v` | `media skip previous` | Previous video | yes |
 | `sh` | `cmdline.open --text='heading '` | Search headings | yes |
 | `.` | `repeat` | Repeat | yes |
 | `J` | `tab.next` | Next tab | yes |
@@ -127,16 +127,16 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `<A-m>` | `tab.mute` | Toggle mute | yes |
 | `am` | `tab.mute` | Toggle mute | yes |
 | `aa` | `media enter` | Start media mode |  |
-| `ap` | `media play_pause` | Play or pause |  |
-| `as` | `media speed up` | Speed up |  |
-| `aS` | `media speed down` | Slow down |  |
-| `ar` | `media speed reset` | Reset speed |  |
-| `av` | `media volume up` | Volume up |  |
-| `aV` | `media volume down` | Volume down |  |
-| `al` | `media seek up` | Seek forward |  |
-| `ah` | `media seek down` | Seek back |  |
-| `aP` | `media pip` | Toggle picture-in-picture |  |
-| `af` | `media fullscreen` | Toggle fullscreen |  |
+| `ap` | `media play_pause` | Play or pause | yes |
+| `as` | `media speed up` | Speed up | yes |
+| `aS` | `media speed down` | Slow down | yes |
+| `ar` | `media speed reset` | Reset speed | yes |
+| `av` | `media volume up` | Volume up | yes |
+| `aV` | `media volume down` | Volume down | yes |
+| `al` | `media seek up` | Seek forward | yes |
+| `ah` | `media seek down` | Seek back | yes |
+| `aP` | `media pip` | Toggle picture-in-picture | yes |
+| `af` | `media fullscreen` | Toggle fullscreen | yes |
 | `A` | `cmdline.open --text='media '` | Media command |  |
 | `tt` | `open --tab` (prompts) | Open URL | yes |
 | `tT` | `tab` (prompts) | Switch tab | yes |
