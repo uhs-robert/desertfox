@@ -518,8 +518,7 @@
           record.anchor = mode === "visual_line" ? caret : void 0;
           record.focus = record.anchor;
         } else if (mode === "visual_line") {
-          record.anchor = { node: selection.anchorNode, offset: selection.anchorOffset };
-          record.focus = { node: selection.focusNode, offset: selection.focusOffset };
+          [record.anchor, record.focus] = caret_ends_of(record.doc, selection);
           extend_to_lines(selection);
         } else if (record.anchor && record.focus) {
           selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
@@ -527,6 +526,14 @@
         if (mode !== "visual_line") record.anchor = record.focus = void 0;
         record.mode = mode;
         report(record, mode);
+      }
+      function caret_ends_of(doc, selection) {
+        const boundaries = [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
+        const text_window = text_window_of(doc);
+        const [anchor, focus] = boundaries.map(({ node, offset }) => text_window?.index_at(node, offset));
+        if (anchor === void 0 || focus === void 0) return boundaries;
+        const cursor = cursor_of_boundaries(text_window.text, anchor, focus);
+        return [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
       }
       function extend_to_lines(selection) {
         const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;

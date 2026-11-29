@@ -395,8 +395,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         record.anchor = mode === "visual_line" ? caret : undefined;
         record.focus = record.anchor;
       } else if (mode === "visual_line") {
-        record.anchor = { node: selection.anchorNode, offset: selection.anchorOffset };
-        record.focus = { node: selection.focusNode, offset: selection.focusOffset };
+        [record.anchor, record.focus] = caret_ends_of(record.doc, selection);
         extend_to_lines(selection);
       } else if (record.anchor && record.focus) {
         selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
@@ -404,6 +403,16 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       if (mode !== "visual_line") record.anchor = record.focus = undefined;
       record.mode = mode;
       report(record, mode);
+    }
+
+    // Line visual mode keeps its ends as carets, while a charwise selection's forward focus sits after the caret's character, so v to V converts them. A page with no text window keeps the boundaries.
+    function caret_ends_of(doc, selection) {
+      const boundaries = [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
+      const text_window = text_window_of(doc);
+      const [anchor, focus] = boundaries.map(({ node, offset }) => text_window?.index_at(node, offset));
+      if (anchor === undefined || focus === undefined) return boundaries;
+      const cursor = cursor_of_boundaries(text_window.text, anchor, focus);
+      return [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
     }
 
     // Takes whole lines from the anchor's line to the focus's line, the focus end staying the focus end.

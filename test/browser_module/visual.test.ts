@@ -825,6 +825,20 @@ test("line visual mode: the anchor stays the character V started on, through ge 
   assert.equal(moved_ends(swapped, ["e"]), "ends 3 3", "and e from the line above lands back on that r");
 });
 
+test("v then V turns the selection's ends into the characters they cover, so the next word move starts from the caret's own character", () => {
+  const moved_ends = (w: ReturnType<typeof words_world>, keys: string[]) => moves_of(w, keys).filter((call) => call.startsWith("ends"))[1];
+  const forward = words_world();
+  forward.run("mode.visual");
+  forward.ends_after(8, 12, []);
+  forward.type("V");
+  assert.equal(moved_ends(forward, ["e"]), "ends 8 12", "three runs 8 to 12, the caret on 11: e goes to 12 and stays on the first line");
+  const backward = words_world();
+  backward.run("mode.visual");
+  backward.ends_after(12, 8, []);
+  backward.type("V");
+  assert.equal(moved_ends(backward, ["g", "e"]), "ends 11 7", "a backward selection's anchor is the character before its boundary");
+});
+
 test("a caret the window cannot place, as in a shadow tree, does not move, and a pushed table can bind the word moves", () => {
   const w = words_world();
   w.run("mode.caret");
