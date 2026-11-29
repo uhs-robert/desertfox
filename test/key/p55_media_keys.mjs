@@ -84,10 +84,11 @@ export async function run_cases(context) {
         await close_selected_tab();
         // The aP case's picture-in-picture window takes the focus, and the next piece types with none until the main window and its page have it back.
         await chrome(`(async () => { for (const w of Services.wm.getEnumerator(null)) if (w.document?.documentElement?.getAttribute("windowtype") === "Toolkit:PictureInPicture") w.close(); })()`);
-        // A toast the page never answered falls back to a desktop notification window, which takes the focus. The window closes first, so one notification fails its own case and no later one.
+        // A toast the page never answered falls back to a desktop notification window, which takes the focus. A push still in flight at the close answers within a round trip, so the check waits that long first. The windows close and the focus returns before the case fails, so one notification fails its own case and no later one.
+        await sleep(500);
         const alerts = await chrome(`(async () => { const texts = []; for (const w of [...Services.wm.getEnumerator("alert:alert")]) { texts.push(w.document.documentElement.textContent.trim()); w.close(); } return texts; })()`);
-        if (alerts.length > 0) throw new Error(`a desktop notification opened: ${JSON.stringify(alerts)}`);
         await wait_main_window_focus();
+        if (alerts.length > 0) throw new Error(`a desktop notification opened: ${JSON.stringify(alerts)}`);
       } catch (cleanup_error) {
         if (case_error === undefined) throw cleanup_error;
         throw Object.assign(case_error, { message: `${case_error.message} (cleanup also failed: ${cleanup_error.message})`, cleanup_error });
