@@ -27,7 +27,7 @@
     const scroll = (id, args) =>
       core.define_command(id, {
         args,
-        run: ({ browser, args: checked, repeat }) => browser.messageManager.sendAsyncMessage(SCROLL_MESSAGE, { id, args: checked, repeat }),
+        run: ({ browser, args: checked, repeat, instant }) => browser.messageManager.sendAsyncMessage(SCROLL_MESSAGE, { id, args: checked, repeat: repeat === true || instant === true }),
       });
     scroll("scroll.lines", { count: int });
     scroll("scroll.pixels", { dx: int, dy: int });

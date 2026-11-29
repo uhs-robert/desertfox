@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { RuntimeRefusal } from "../../src/shared/command.ts";
 import "../../src/background/command_modules.ts";
 import { create_browser_module, key_rows_of, module_setting_on, read_bar_config, stored_setting_on, tab_id_of_key, tab_state_of } from "../../src/background/browser_module.ts";
 import type { CheckCommandArgs } from "../../src/background/browser_module.ts";
@@ -63,7 +64,7 @@ const BAR_CONFIG = { left: ["mode", "pending"] as ("mode" | "pending")[], right:
 function setup(options: { on?: boolean; disabled?: boolean; records?: Record<string, TabModeRecord>; bar_setting?: boolean; theme?: unknown; blur_on_load?: boolean; kinds?: typeof TEST_KINDS; more?: Partial<Parameters<typeof create_browser_module>[0]> } = {}) {
   const data = new Map<string, unknown>();
   const bar_changes = { count: 0 };
-  const config = { bar_setting: options.bar_setting ?? true, theme: options.theme as unknown, on: options.on ?? true, disabled: options.disabled ?? false, records: options.records ?? {}, now: 10_000, gets: [] as string[] };
+  const config = { bar_setting: options.bar_setting ?? true, theme: options.theme as unknown, on: options.on ?? true, disabled: options.disabled ?? false, records: options.records ?? {}, now: 10_000, gets: [] as string[], refuse: false };
   const timers: (() => void)[] = [];
   const calls: unknown[] = [];
   const replies: unknown[] = [];
@@ -92,6 +93,7 @@ function setup(options: { on?: boolean; disabled?: boolean; records?: Record<str
       push: async (args) => void calls.push(["push", args]),
       ask: async (args) => {
         if (args.axis === "y") throw new Error("boom");
+        if (config.refuse) throw new RuntimeRefusal("No mark z");
         calls.push(["ask", args]);
       },
     },
@@ -281,6 +283,15 @@ test("a request of the module runs its handler, is answered once, and a push is 
   await flush();
   assert.equal(calls.length, 2);
   assert.deepEqual(outbox_of(data), [{ v: 1, reply_to: "a1", ok: true }, { v: 1, reply_to: "a2", ok: false, error: "the request failed" }]);
+});
+
+test("a handler's refusal goes back as the reply's error, so the module can show it", async () => {
+  const { data, config, module, flush } = setup();
+  config.refuse = true;
+  from_module(data, [{ v: 1, id: "a3", kind: "ask", args: { axis: "x" } }]);
+  module.storage_changed({ [BROWSER_MODULE_FROM_MODULE_STORAGE_KEY]: {} }, "session");
+  await flush();
+  assert.deepEqual(outbox_of(data), [{ v: 1, reply_to: "a3", ok: false, error: "No mark z" }]);
 });
 
 test("an unlisted kind, bad args and a wrong version get an error reply or silence, never a handler", async () => {

@@ -42,6 +42,7 @@
 
   // src/shared/browser_module_protocol.ts
   var MAX_KEY_CHARS = 24;
+  var MAX_COUNT = 999999;
   var FIELD_DIRECTIONS = ["next", "prev"];
   var HEADING_DIRECTIONS = ["next", "prev", "first", "last", "next_block", "prev_block"];
   var ALIGN_POSITIONS = ["top", "center", "bottom"];
@@ -544,16 +545,17 @@
     const CAPTURE_KEYS = { "mark.add": MARK_ADD_KEY, "mark.jump": MARK_JUMP_KEY };
     const captures = ({ native, capture }, typed) => capture === void 0 || Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed);
     function run_native(leaf, result, context, typed, run = core2.run_command) {
-      const { native, count_rule, capture } = leaf;
       if (!captures(leaf, typed)) return true;
-      const args = capture === void 0 ? leaf.args : { ...leaf.args, [capture]: typed };
-      const count = result.count;
-      const counted = count !== void 0 && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
-      const times = count !== void 0 && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1;
+      const { native, args, times } = native_call(leaf, result.count, typed);
       for (let time = 0; time < times; time++) {
-        if (!run(native, counted, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat })) return false;
+        if (!run(native, args, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat })) return false;
       }
       return true;
+    }
+    function native_call({ native, count_rule, capture, args: leaf_args }, count, typed) {
+      const args = capture === void 0 ? leaf_args : { ...leaf_args, [capture]: typed };
+      const counted = count !== void 0 && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
+      return { native, args: counted, times: count !== void 0 && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1 };
     }
     function forward(result, path, walk, win, on_reply) {
       const keys = path.join(" ");
@@ -972,6 +974,47 @@
       if (tab_id !== void 0 && selected_tab_id(win) !== tab_id) return { ok: false, error: "The tab that asked is no longer selected" };
       return open_address_bar(win, OMNIBOX_PREFIX + text);
     });
+    core2.register_kind("macro.replay_step", async ({ tab_id, keys, count }) => {
+      const shown = shown_tab(tab_id);
+      if (!shown.ok) return shown;
+      const { win, tab } = shown;
+      const tree = core2.walk_tree(win);
+      const text = tree === void 0 ? "" : tree_text(tree);
+      const tokens = keys.split(" ");
+      if (text === "" || tokens.length > MAX_SEQUENCE_KEYS || count < 0 || count > MAX_COUNT) return { ok: false, error: "The keys do not run here" };
+      const matcher = create_matcher(matcher_keymap_of(JSON.parse(text)));
+      for (const [index, token] of tokens.entries()) {
+        const result = matcher.feed("normal", token);
+        const last = index === tokens.length - 1;
+        if (!last && result.kind_ === "pending" && result.count === void 0 && result.held_ === void 0) continue;
+        const leaf = result.kind_ === "match" ? result.leaf.scope : void 0;
+        const native = last && result.count === void 0 && result.held_ === void 0 && result.keys?.length === tokens.length && typeof leaf === "object" && leaf !== null && typeof leaf.native === "string";
+        if (!native || !captures(leaf, token)) break;
+        const call = native_call(leaf, count === 0 ? void 0 : count, token);
+        for (let time = 0; time < call.times; time++) {
+          const ran = core2.run_command(call.native, call.args, { window: win, browser: tab.linkedBrowser, tab, repeat: false, instant: true });
+          const settled = typeof ran?.then === "function" ? await ran : ran;
+          if (settled === false) return { ok: false, error: "The step did not run" };
+          if (settled?.ok === false) return { ok: false, error: typeof settled.error === "string" ? settled.error : "The step did not run" };
+        }
+        return { ok: true };
+      }
+      return { ok: false, error: "The keys do not run here" };
+    });
+    core2.set_hello_flag("macro_replay", true);
+    function shown_tab(tab_id) {
+      let tab = null;
+      try {
+        tab = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent.apiManager.global.tabTracker.getTab(tab_id, null);
+      } catch (_) {
+        tab = null;
+      }
+      if (!tab || tab.closing) return { ok: false, error: "The tab is gone" };
+      const win = [...Services.wm.getEnumerator("navigator:browser")].find((each) => !!each && !each.closed && each.gBrowser?.getTabForBrowser(tab.linkedBrowser) === tab);
+      if (!win || !core2.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
+      if (win.gBrowser.selectedTab !== tab) return { ok: false, error: "The tab is no longer selected" };
+      return { ok: true, win, tab };
+    }
     const end_every_once = () => {
       for (const win of [...onces.keys()]) end_once(win);
     };

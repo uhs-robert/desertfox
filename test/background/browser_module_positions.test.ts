@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { RuntimeRefusal } from "../../src/shared/command.ts";
 import { create_page_position } from "../../src/background/browser_module_positions.ts";
 import { create_jump_step } from "../../src/background/jump_step.ts";
 import { create_jump_store } from "../../src/background/jump_store.ts";
@@ -167,7 +168,8 @@ test("the module's fields are checked again, and a bad request touches no store"
 test("requests past the rate are refused until the window passes", async () => {
   const { run, clock } = make();
   for (let each = 0; each < 20; each++) await run({ op: "jump.push", y: each * 100 });
-  await assert.rejects(run({ op: "jump.push", y: 5000 }), /too many/);
+  // A refusal, so a macro replay stops with its text and never drops the key in silence.
+  await assert.rejects(run({ op: "jump.push", y: 5000 }), (error) => error instanceof RuntimeRefusal && /Too many/.test(error.message));
   clock.at = 1000;
   assert.equal(await run({ op: "jump.push", y: 5000 }), undefined);
 });

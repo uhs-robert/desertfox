@@ -10,7 +10,7 @@
 //   adopt(file_url)            In a window: load the feature file into the core sandbox, once per process. Only a file beside this one is taken.
 //   define_command(id, spec)   In the sandbox: run command `id` when a key row names it. spec = { args: { name: { type: "int" | "optional_int" | "number" | "enum", values? } }, run(context) }.
 //                              The core checks every arg against `args` before `run`, and a row whose args fail is not taken.
-//                              context = { window, browser, tab, args, repeat }.
+//                              context = { window, browser, tab, args, repeat, instant? }. `instant` (a macro replay) scrolls at once as a repeat does, but the step still counts as a first press.
 //   add_frame_script(fn)       In the sandbox: load `fn` as a frame script into every tab, once, when the module turns on. The script stays loaded for the session, so it checks the pref itself.
 //   add_frame_script_text(text)  The same for the text of a script, for a feature that tools/build_browser_module.ts generated: the bundled code is no one function. The text is the feature file's own, never from storage or a page.
 //   register_kind(kind, fn)    In the sandbox: answer the extension's requests of `kind`, a kind on the copy of EXTENSION_TO_MODULE_KINDS below.
@@ -38,7 +38,7 @@
 //                              field_key gets the same context, with `in_field` true, for a key typed while a text field has the focus (the one predicate is in_field below). It is the one place that decides which keys a field does not give the page. It returns true to take the key and anything else to leave it to the page, and the rows never run in a field.
 //                              The core does not reset the taker for a key in a field: field_key does that itself. A taker with no field_key keeps the old rule: the core resets it, passes every key in a field, and blurs the field on a plain Escape itself.
 //                              reset(win) drops what the taker holds half typed in `win`, or in every window with no `win`: the core calls it for a key a guard refused and when the module or the toolbar switch goes off.
-//   run_command(id, args, context)  In the sandbox: run a command a feature defined, with its args checked as for a row. Returns false when no feature defines it or the args do not fit.
+//   run_command(id, args, context)  In the sandbox: run a command a feature defined, with its args checked as for a row. Returns false when no feature defines it or the args do not fit, the promise its run returned when it returned one ({ ok, error? } when it settles), else true.
 //   module_pending(win)        Anywhere: the keys the taker holds half typed in that window's selected tab, as { keys, count?, held? }, else the keys of set_pending_keys, or undefined. The which-key feature reads it.
 //   watch_pending(fn)          Anywhere: fn(win) after each key the taker saw and each reset, with `win` undefined for a reset of every window, so a feature can follow module_pending. Returns the call that stops it.
 //   set_pending_keys(win, source, keys, { held? })  In the sandbox: the keys a feature that matches its own table holds half typed in `win`, so the which-key panel lists what can follow. `source` is one of PENDING_SOURCES below and picks the panel set, `keys` a token list, or undefined to clear that source's keys only.
@@ -242,6 +242,7 @@
       "page_headings.read": { args: { tab_id: "int" }, reply: true, max_bytes: 49152 },
       "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: 256 },
       "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: 256 },
+      "macro.replay_step": { args: { tab_id: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
     };
     const MODULE_TO_EXTENSION_KINDS = {
       page_call: { args: { tab_id: "int", document_id: "int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
@@ -481,7 +482,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26 };
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27 };
     // The extension drops a longer `b` whole.
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
@@ -1072,7 +1073,7 @@
           log_once(`a command watcher failed: ${error}`);
         }
       }
-      command.run(context);
+      return command.run(context);
     }
     const root_list_watchers = new Set();
     // Whether a watcher drew the list, so a key that asks for it can stay Firefox's when nothing draws.
@@ -1487,8 +1488,8 @@
         const command = commands.get(id);
         const checked = command && checked_args(command, args);
         if (!checked) return false;
-        run_watched(id, command, { ...context, args: checked });
-        return true;
+        const ran = run_watched(id, command, { ...context, args: checked });
+        return typeof ran?.then === "function" ? ran : true;
       },
       watch_commands(fn) {
         if (typeof fn === "function") command_watchers.push(fn);

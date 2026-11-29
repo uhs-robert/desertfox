@@ -79,6 +79,7 @@ import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, s
 import { create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
 import { create_macro_step, create_module_turns } from "./browser_module_macro_step.ts";
+import { create_module_replay_step } from "./browser_module_macro_replay.ts";
 import { create_cmdline_panel, create_devtools_cmdline_handlers } from "./cmdline_panel.ts";
 import { HINT_LINE_WORD, locked_page_command_ids } from "../shared/browser_module_scope.ts";
 import { list_keys } from "./list_keys.ts";
@@ -170,13 +171,30 @@ const router_deps = { ...make_router_deps(get_config, repeat_memory, cmdline_pan
 const router = create_router(router_deps);
 const watch_tab = (tab_id: number) =>
   watch_page_ready({ get_tab: (id) => ignore_refusal(browser.tabs.get(id)), on_updated: browser.tabs.onUpdated, on_removed: browser.tabs.onRemoved, has_content_script, set_timer: (callback, ms) => setTimeout(callback, ms), clear_timer: (timer) => clearTimeout(timer as number) }, tab_id);
+// A step that needs page code runs through the browser module on a locked page, else through the router.
+const module_replay_step = create_module_replay_step({
+  read_hello: read_module_hello,
+  get_command: (id) => registry.get(id),
+  is_disabled: () => router_deps.is_disabled(),
+  has_content_script,
+  read_tab: async (tab_id) => {
+    const tab = await ignore_refusal(browser.tabs.get(tab_id));
+    return tab && { url: tab.url, incognito: tab.incognito };
+  },
+  read_keymap: () => stored_keymap(browser.storage.local),
+  published_address_trees: () => browser_module.published_address_trees(),
+  // Defined further down, so read at call time.
+  check_args: (id, args) => module_check_args(id, args),
+  call: (kind, args) => browser_module_call.call(kind, args),
+  show_refusal: (tab_id, refusal) => router_deps.show_refusal(tab_id, refusal),
+});
 const macro_replay = create_macro_replay({
   read_macro: async (register, is_private) => {
     const value = await browser_register_store.read(register, is_private);
     return Array.isArray(value) ? value : undefined;
   },
   // No command line opens: the recorder stored each prompted step with its value.
-  run_step: (step, { tab_id, frame_id, mode, step_number }, lost_reply_is_done) => router.run({ invocations: [step], mode, frame_id, instant: true, lost_reply_is_done, macro_step: step_number, ...(tab_id === undefined ? {} : { sender_tab_id: tab_id }) }),
+  run_step: async (step, place, lost_reply_is_done) => (await module_replay_step(step, place)) ?? router.run({ invocations: [step], mode: place.mode, frame_id: place.frame_id, instant: true, lost_reply_is_done, macro_step: place.step_number, ...(place.tab_id === undefined ? {} : { sender_tab_id: place.tab_id }) }),
   active_tab_id: async () => (await router_deps.active_tab())?.tab_id,
   is_loading: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.status === "loading",
   watch: watch_tab,

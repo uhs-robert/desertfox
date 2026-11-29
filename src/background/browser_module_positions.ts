@@ -8,6 +8,7 @@ import type { JumpAnswerer } from "./jump_step.ts";
 import type { MarkSender } from "./mark_store.ts";
 import { is_global_mark, MARK_ADD_KEY, MARK_JUMP_KEY } from "../shared/mark_names.ts";
 import type { JumpRequest, MarkAnswer, MarkRequest, MarkStep } from "../shared/messages/content.ts";
+import { RuntimeRefusal } from "../shared/command.ts";
 
 // A key repeats about 30 times a second, and a person presses far fewer mark keys.
 const MAX_REQUESTS = 20;
@@ -26,7 +27,8 @@ const is_offset = (value: unknown): value is number => Number.isInteger(value) &
 
 // The stores' answer as the reply value: where to scroll, or nothing when the key moves nothing on this page (a jump that switched tabs, a mark that was set).
 const scroll_target = (answer: MarkAnswer, scrolls: boolean): string | undefined => {
-  if (!answer.ok) throw new Error(answer.message);
+  // The store's own refusal ("No mark a") goes back as the reply's error, so a replay stops with the text a web page shows.
+  if (!answer.ok) throw new RuntimeRefusal(answer.message);
   return scrolls && answer.x !== undefined ? JSON.stringify({ left: answer.x, top: answer.y }) : undefined;
 };
 
@@ -37,7 +39,8 @@ export function create_page_position(deps: PositionDeps) {
     const { tab_id, op, key, steps, left, top } = args as { tab_id: number; op: PositionOp; key?: string; steps?: number; left: number; top: number };
     const now = deps.now();
     seen = seen.filter((at) => now - at < WINDOW_MS);
-    if (seen.length >= MAX_REQUESTS) throw new Error("too many position requests");
+    // A replay that runs more marks and jumps than this stops with the refusal, never drops one in silence.
+    if (seen.length >= MAX_REQUESTS) throw new RuntimeRefusal("Too many mark and jump keys in one second");
     seen.push(now);
     if (!is_offset(left) || !is_offset(top)) throw new Error("not a scroll offset");
     const counted = steps ?? 1;
