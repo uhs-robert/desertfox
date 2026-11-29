@@ -55,7 +55,7 @@ define("workspace.rename", {
 
 define("workspace.open", {
   label: "Open workspace",
-  intent: "Show the workspace of this exact name, or start one with that name. A partial name starts a new one.",
+  intent: "Show a workspace by exact name, or start one. A partial name starts a new one.",
   params: [{ ...NEW_NAME, values: { from: "workspaces" }, description: "Switch to, or start, the workspace of this name." }],
   bridge: false,
   runs_in: "background",
