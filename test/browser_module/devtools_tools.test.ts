@@ -520,6 +520,22 @@ test("the DevTools one-shot ends after its idle time, on a click, a blur of the 
   }
 });
 
+test("the one-shot walk marks the window once for <A-o> only, not for the e group, and clears it when the command runs or the wait ends", async () => {
+  const world = walk_world();
+  await settle();
+  const once = () => (world.core as unknown as { module_once(win: unknown): boolean }).module_once(world.global);
+  world.key("o", CHORD);
+  assert.equal(once(), true);
+  world.key("J");
+  assert.equal(once(), false, "the command ran");
+  world.key("o", CHORD);
+  world.window.fire_tab_select();
+  assert.equal(once(), false, "a tab switch ended it");
+  world.key("e");
+  assert.equal(world.core.keys_held_by(world.global), "devtools_once");
+  assert.equal(once(), false, "the e group walk is no one-shot prefix");
+});
+
 test("a key the tree lacks after <A-o> goes out as a refusal outside a field, and from the console input it goes nowhere", async () => {
   const world = walk_world();
   await settle();

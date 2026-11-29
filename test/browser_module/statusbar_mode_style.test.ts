@@ -35,6 +35,17 @@ test("the text style has no box and draws its dashes as pseudo-elements, and the
   assert.match(css, /\.dfx-mode\[data-role="normal"\] \{ background: var\(--desertfox-mode-normal\)/);
 });
 
+test("the one-shot return mode in parentheses draws in the normal role in both styles", () => {
+  for (const mode_style of ["text", "badge"]) {
+    const fixture = started();
+    fixture.firefox.write_state(state_with("insert", { ...BAR_CONFIG, mode_style }, { tabs: { "1": { mode: "insert", live: true, once: true } } }));
+    fixture.run_frames();
+    assert.equal(fixture.bar()!.getAttribute("data-mode-style"), mode_style);
+    assert.deepEqual(fixture.widgets("left"), ["(INSERT)"]);
+    assert.equal(fixture.bar()!.find((node) => node.getAttribute("data-role") !== null)!.getAttribute("data-role"), "normal");
+  }
+});
+
 const FALLBACK_TO_TOOLBAR = /var\(--toolbar-color/;
 
 test("a mode color that fails 4.5 on the bar background falls back, and one that passes stays", () => {

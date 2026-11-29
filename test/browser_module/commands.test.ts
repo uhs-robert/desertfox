@@ -1476,6 +1476,65 @@ test("the one-shot ends after its idle time, on a tab switch, when the window lo
   }
 });
 
+test("module_once is true from the chord until the command runs, and after every other end", () => {
+  const once_of = (world: ReturnType<typeof armed_world>) => (world.core as unknown as { module_once(win: unknown): boolean }).module_once(vm.runInContext("globalThis", world.window.win.context!));
+  const world = armed_world();
+  assert.equal(once_of(world), false);
+  world.chord();
+  assert.equal(once_of(world), true, "the chord armed it");
+  world.in_field("3");
+  assert.equal(once_of(world), true, "a count keeps waiting");
+  world.in_field("J");
+  assert.equal(once_of(world), false, "the command ran");
+  const enders: [string, (world: ReturnType<typeof armed_world>) => void][] = [
+    ["Escape", (each) => void each.in_field("Escape")],
+    ["the chord again", (each) => void each.chord()],
+    ["the idle time", (each) => each.window.run_timers()],
+    ["a tab switch", (each) => each.window.fire_tab_select()],
+  ];
+  for (const [name, end] of enders) {
+    const each = armed_world();
+    each.chord();
+    assert.equal(once_of(each), true, name);
+    end(each);
+    assert.equal(once_of(each), false, name);
+  }
+});
+
+test("a walk that ends late leaves the mark of a newer walk, and a newer walk without once shows none", () => {
+  const world = armed_world();
+  const core = world.core as unknown as { module_once(win: unknown): boolean; key_walk(win: unknown, options: Record<string, unknown>): { end(): void } | undefined };
+  const win = vm.runInContext("globalThis", world.window.win.context!);
+  world.chord();
+  assert.equal(core.module_once(win), true);
+  // The chord's walk is still held by the commands feature when another feature starts its own.
+  const second = core.key_walk(win, { once: true });
+  assert.ok(second);
+  world.window.run_timers();
+  assert.equal(core.module_once(win), true, "the first walk's timeout cleared the second walk's mark");
+  second.end();
+  assert.equal(core.module_once(win), false);
+  world.chord();
+  assert.ok(core.key_walk(win, { group: "g" }));
+  assert.equal(core.module_once(win), false, "a walk without once inherited the old mark");
+});
+
+test("a reset of the taker ends the one-shot mark, though the walk's own end is never called", () => {
+  const resets: [string, (world: ReturnType<typeof armed_world>) => void][] = [
+    ["a new tree", (world) => world.firefox.write_state(state({ normal_once_keys: ["<A-o>"], tree: { children: { J: DEFAULT_TREE.children["J"]! } } }))],
+  ];
+  for (const [name, reset] of resets) {
+    const world = armed_world();
+    const core = world.core as unknown as { module_once(win: unknown): boolean; key_walk(win: unknown, options: Record<string, unknown>): unknown };
+    const win = vm.runInContext("globalThis", world.window.win.context!);
+    // The sidebar's way: a walk from the core, held by its own feature, which the taker's reset does not end.
+    assert.ok(core.key_walk(win, { once: true }));
+    assert.equal(core.module_once(win), true, name);
+    reset(world);
+    assert.equal(core.module_once(win), false, name);
+  }
+});
+
 test("only the user's own chord arms: not an untrusted one, not with another feature holding the keys, not with no chord in the state", () => {
   const untrusted = armed_world();
   assert.equal(untrusted.chord({ isTrusted: false }).prevented, false);

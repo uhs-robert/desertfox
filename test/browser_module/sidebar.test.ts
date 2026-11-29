@@ -683,6 +683,23 @@ test("e in a sidebar place holds the window's keys inside the e group, and a lea
   run_timers();
 });
 
+test("module_once is true while <A-o> waits in the sidebar, false after the command ran or the timeout, and the e group never sets it", async () => {
+  const { panel_doc, focus, press, arm, core, win, run_timers } = once_setup({ written: state({ tree: { ...ONCE_TREE, children: { ...ONCE_TREE.children, ...E_TREE.children } } }) });
+  const once = () => (core as unknown as { module_once(win: unknown): boolean }).module_once(win);
+  focus(panel_row(panel_doc));
+  assert.equal(once(), false);
+  await arm();
+  assert.equal(once(), true);
+  press("j");
+  assert.equal(once(), false, "the command ran");
+  await arm();
+  run_timers();
+  assert.equal(once(), false, "the wait timed out");
+  press("e");
+  assert.equal(core.keys_held_by(win), "sidebar_once");
+  assert.equal(once(), false, "the e group walk is no one-shot prefix");
+});
+
 // The walk reads a repeated e as the group key again, so a held e refuses nothing.
 test("the auto-repeat of a held e in the sidebar ends nothing and sends nothing", async () => {
   const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree: E_TREE }) });
