@@ -1130,8 +1130,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   page_call: { args: { tab_id: "int", document_id: "int", message: "text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
   // Chrome's word that the page code of `document_id` ended: its document hid or went away. A late one only ends a lock that already ended, so it keeps a long age.
   page_gone: { args: { tab_id: "int", document_id: "int" }, reply: false, max_bytes: PAGE_GONE_BYTES, max_age_ms: PAGE_GONE_MAX_AGE_MS },
-  // A forward leaf of the tree matched: `keys` holds the tokens of its path, joined by one space, and `count` the typed count or 0 for none. The background matches the keys again against its own tree and runs the binding in the active tab. Chrome names no tab.
-  run: { args: { keys: "text", count: "int" }, reply: true, max_bytes: RUN_BYTES },
+  // A forward leaf of the tree matched: `keys` holds the tokens of its path, joined by one space, and `count` the typed count or 0 for none. `repeat` is 1 for the repeat of a held key, which the router records as one press (`repeat` on its request); an older module sends none. The background matches the keys again against its own tree and runs the binding in the active tab. Chrome names no tab.
+  run: { args: { keys: "text", count: "int", repeat: "optional_int" }, reply: true, max_bytes: RUN_BYTES },
   // One part of a session's targets: `targets` is a list of [id, left, top, width, height] in CSS pixels.
   "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
   // A key typed while the labels show. `seq` counts up per session, so a key read twice runs once. `key` is the event's key, and `token` the key as a key row names it (`<S-Tab>`, `<Space>`), which an older module leaves out.
