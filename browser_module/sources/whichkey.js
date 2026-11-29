@@ -38,7 +38,7 @@ function start(win, core, undo) {
   const STATE_STORAGE_KEY = "desertfox_browser_module_state";
   const PROTOCOL_VERSION = 1;
   const MAX_WHICH_KEY_BYTES = 49152;
-  const MAX_WHICH_KEY_PANELS = 64;
+  const MAX_WHICH_KEY_PANELS = 256;
   const MAX_WHICH_KEY_MODE_PANELS = 16;
   const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
   const MAX_WHICH_KEY_ROWS = 80;
@@ -293,7 +293,7 @@ function start(win, core, undo) {
     },
     QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
   };
-  win.gBrowser.addProgressListener(progress, Components.interfaces.nsIWebProgress.NOTIFY_LOCATION);
+  win.gBrowser.addProgressListener(progress);
   undo.push(() => win.gBrowser.removeProgressListener(progress));
   // The core keeps the watcher, so a closed window lets go of it here.
   win.addEventListener("unload", () => {
@@ -307,4 +307,5 @@ function start(win, core, undo) {
   }, { once: true });
   // Last, after anything that can throw: said only once the whole feature runs, so an extension that sees the flag may send the leaf. Left on by a closing window, as the other windows still show it.
   core.set_hello_flag("which_key_root", true);
+  core.set_hello_flag("which_key_256", true);
 }

@@ -2497,7 +2497,7 @@ test("/ in a panel still focuses the search box and asks the extension for nothi
 test("the module says the strip find in its hello, and a window that closes drops its highlight", async () => {
   const { firefox, search, marks, win, own } = find_setup();
   const hello = firefox.hello() as { b?: string } | undefined;
-  assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-4) ?? "0", 16) & 0x4) !== 0, "bit 14 is missing from the hello");
+  assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-5) ?? "0", 16) & 0x2) !== 0, "bit 17 is missing from the hello");
   await search("inbox", 0);
   (own as unknown as { fire(type: string, event: unknown): void }).fire("unload", {});
   assert.deepEqual(marks(), ["", "", ""]);

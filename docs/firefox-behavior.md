@@ -136,6 +136,14 @@ These are Firefox defaults that the design relies on. Nobody has measured them i
 - Events that a content script creates, such as the mouse and drag events of the grab keys (`;g`, `;G`), have `isTrusted` false. A page that checks `isTrusted` ignores them, so the drag does not work there. See [the grab keys](../src/content/grab/README.md).
 - When focus is in page content and not in a field, `/` starts Quick Find and `'` starts links-only Quick Find. DesertFox cancels both keys outside insert, ignore, hint and cmdline mode, see [Keys and modes](design/keys.md#keys-and-modes).
 
+## Grab on locked pages
+
+Measured in the grab spike.
+
+- Drag, pointer and mouse events built in chrome or in a frame script report `isTrusted` true to the page (measured in the grab spike).
+- about:addons has no drag reorder in Firefox 161.
+- about:preferences reorders its lists through `moz-reorderable-list`, with the attributes `itemselector` and `dragselector`.
+
 ## Iframe color-scheme and the first paint (issue 243)
 
 Question: why did the command line show white frames on GitHub in dark mode?
@@ -470,7 +478,7 @@ Measured in Firefox 161.0 in the key test (`p55_panes`), through the pane keys, 
 | Focus DevTools | `DevToolsShim` from `chrome://devtools-startup/content/DevToolsShim.sys.mjs`: `isInitialized()` says whether DevTools loaded, so the call never loads it, then `getToolboxForTab(tab)`. `toolbox.hostType` is `bottom`, `left` or `right` when docked and `window` when detached. `toolbox.focusTool(toolbox.currentToolId)` focuses the current tool's frame. |
 | Equal widths | The first panel's width set to half of the two panels' `getBoundingClientRect().width` together, written as for a resize, then `resetRightPanelWidth()`. |
 | Move a pane, DevTools or the sidebar | The focus place comes from the core's `focused_element(win)`: under a frame of class `devtools-toolbox-iframe` is DevTools, the sidebar `<browser>`'s document, `sidebar-main` (its buttons sit in its shadow root), `#sidebar-box` or, with vertical tabs, `#tabbrowser-tabs` is the sidebar. A pane swap is `tab.splitview.reverseTabs()`, which moves the second tab before the first and shows the panels again without changing the selected tab. Then `tab.linkedBrowser.focus()`. A DevTools move is `toolbox.switchHost(host)`, which blurs the tool, asks the host manager for the switch and settles on DevTools' `host-changed` event. It returns null for the host it is on or a toolbox that is not of a local tab. A sidebar move is `SidebarController.reversePosition()`, which sets `sidebar.position_start` to the other value at once. |
-| Focus left or right | The panes compare the left edges of `document.getElementById(tab.linkedPanel)`. DevTools counts when `toolbox.hostType` is that side. The sidebar counts only while it shows something (a panel, the strip or the launcher), and a move never opens it. The sidebar is on the left when `sidebar.position_start` differs from the window global `RTL_UI`, as `SidebarController` labels its own move button. |
+| Focus left, right or down | The panes compare the left edges of `document.getElementById(tab.linkedPanel)`. DevTools counts when `toolbox.hostType` is that side. The sidebar counts only while it shows something (a panel, the strip or the launcher), and a move never opens it. Down counts only DevTools docked at the bottom, and only from the page. The sidebar is on the left when `sidebar.position_start` differs from the window global `RTL_UI`, as `SidebarController` labels its own move button. |
 
 - One `e>` widened the first panel by 5 percent of the panel area, within 2 px, and `e<` narrowed it back. A widen of 20 steps stopped the first panel at the area minus its `min-width`.
 - After `eD` with the console docked at the bottom, the window's focused window was the toolbox's.

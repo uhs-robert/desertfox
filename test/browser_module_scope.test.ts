@@ -655,6 +655,18 @@ test("a module with the hint_media feature maps ;m and ;ym to the media filter, 
   for (const keys of ["; m", "; y m"]) assert.deepEqual(action(keys, false), refused, keys);
 });
 
+test("a module with the hint_grab feature maps ;gg to the grab of a draggable element, and nothing maps the target pass, the other ;g variants or ;Gg", () => {
+  const keymap = compiled();
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  const action = (keys: string, grabs: boolean) => page_hint_action_of(keymap, keys, true, true, true, true, true, true, true, true, grabs);
+  assert.deepEqual(action("; g g", true), { ok: true, action: "grab", filter: "draggable" });
+  assert.deepEqual(action("; g g", false), refused, "a module without hint_grab got ;gg");
+  for (const keys of ["; G g", "; g a", "; g b"]) assert.deepEqual(action(keys, true), refused, keys);
+  // The `drop` pass is the module's own: neither a typed line nor a rapid grab maps.
+  assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "drop" }, true, true, true, true, true, true, true, true, true), refused);
+  assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "draggable", rapid: true }, true, true, true, true, true, true, true, true, true), refused);
+});
+
 test("a module with the hint_frames feature maps ;ff, ;hf and ;yf to the frames filter, and a module without it, an inspect, a delete or a click on frames is refused", () => {
   const keymap = compiled({ normal: { gI: { id: "hint.run", args: { action: "here", filter: "frames" } }, gR: { id: "hint.run", args: { action: "copy", filter: "frames", rapid: true } } } });
   const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true, true);

@@ -141,7 +141,8 @@ export async function run_cases(context) {
 
   await run_case("a second window gets the module once, and closing it takes its listener away", async () => {
     await home("bm_windows");
-    const frame_scripts = () => chrome(`(async () => Services.mm.getDelayedFrameScripts().filter(([url]) => decodeURIComponent(url).includes("desertfox-browser-module")).length)()`);
+    // Each names the module's message prefix, but the grab frame script sends no message and names only the global it lends.
+    const frame_scripts = () => chrome(`(async () => Services.mm.getDelayedFrameScripts().filter(([url]) => /desertfox-browser-module|desertfox_grab_routes/.test(decodeURIComponent(url))).length)()`);
     const scripts_before = await frame_scripts();
     // The core's report script, and one per feature file that adds its own, as a function or as text.
     // A generated file names the core `core2`, as the bundler renames the shadowed name.

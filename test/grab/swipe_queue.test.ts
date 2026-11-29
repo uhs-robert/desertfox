@@ -41,7 +41,7 @@ function carousel() {
       return true;
     },
   };
-  box.ownerDocument = { elementFromPoint: () => box, body: box };
+  box.ownerDocument = { elementFromPoint: () => box, body: box, defaultView: globalThis };
   return { box, log, count: (type: string) => log.filter((entry) => entry.type === type).length };
 }
 

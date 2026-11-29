@@ -193,6 +193,7 @@ const BASE_SECTIONS: KeymapConfig = {
     "e=": { id: "pane.equalize" },
     eh: { id: "pane.focus_side", args: { direction: "left" }, label: "Focus left" },
     el: { id: "pane.focus_side", args: { direction: "right" }, label: "Focus right" },
+    ej: { id: "pane.focus_side", args: { direction: "down" }, label: "Focus down" },
     ek: { id: "pane.focus", args: { region: "page" }, label: "Focus page" },
     ee: { id: "pane.focus", args: { region: "sidebar" }, label: "Focus sidebar" },
     eD: { id: "pane.focus", args: { region: "devtools" }, label: "Focus DevTools" },
