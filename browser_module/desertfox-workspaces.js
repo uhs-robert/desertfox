@@ -22,7 +22,7 @@
       return false;
     }
   };
-  // Turning consent off never undoes this: the setting is Firefox's own and the user may have chosen it by the button too. "tabHideNotification" is a Firefox-internal name, so every call is guarded and a failure leaves Firefox as it is.
+  // The gate is the pref, as for the sheet: the extension's own setting is not visible to this window file. Turning consent off never undoes this: the setting is Firefox's own and the user may have chosen it by the button too. "tabHideNotification" is a Firefox-internal name, so every call is guarded and a failure leaves Firefox as it is.
   const accept_hidden_tabs_notice = async () => {
     try {
       const { ExtensionControlledPopup } = ChromeUtils.importESModule("resource:///modules/ExtensionControlledPopup.sys.mjs");
@@ -64,6 +64,19 @@
       if (loaded) utils.removeSheetUsingURIString(sheet_uri, utils.USER_SHEET);
       loaded = false;
     });
+    // An add-on that installs after the window loaded (a temporary install, a reinstall that dropped Firefox's choice) gets its notice accepted when it arrives.
+    try {
+      const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+      const install_listener = {
+        onInstalled(addon) {
+          if (addon?.id === EXTENSION_ID && consent_on()) accept_hidden_tabs_notice();
+        },
+      };
+      AddonManager.addAddonListener(install_listener);
+      undo.push(() => AddonManager.removeAddonListener(install_listener));
+    } catch (error) {
+      Components.utils.reportError(`DesertFox workspace sheet: did not watch installs: ${error}`);
+    }
     scope.addEventListener("unload", on_unload, { once: true });
   } catch (error) {
     on_unload();

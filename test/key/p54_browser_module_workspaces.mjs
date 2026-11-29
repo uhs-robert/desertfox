@@ -108,7 +108,7 @@ export async function run_cases(context) {
 
   // With the module on, Firefox's "Keep Tabs Hidden" notice is already accepted for DesertFox and for no other id, so tabs.hide opens no notice panel.
   // tabs.hide needs the optional tabHide grant, which the manifest declares only once the workspace commands ship. Until then the case checks the stored choice Firefox reads before it opens the panel.
-  await run_case("with the module on, tabs.hide from DesertFox opens no notice panel", async () => {
+  await run_case("with the module on, Firefox holds the hidden tabs notice as accepted for DesertFox only (a real tabs.hide runs once it is granted)", async () => {
     const confirmed = (id) =>
       chrome(`(async () => {
         const { ExtensionControlledPopup } = ChromeUtils.importESModule("resource:///modules/ExtensionControlledPopup.sys.mjs");

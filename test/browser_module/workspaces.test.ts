@@ -24,13 +24,16 @@ function notice_world(options: { confirmed?: boolean; installed?: boolean; throw
       calls.set.push(id);
     }
   }
+  const listeners: { onInstalled(addon: { id: string }): void }[] = [];
   const AddonManager = {
+    addAddonListener: (listener: { onInstalled(addon: { id: string }): void }) => void listeners.push(listener),
+    removeAddonListener: (listener: unknown) => void listeners.splice(listeners.indexOf(listener as never), 1),
     getAddonByID: async (id: string) => {
       calls.lookups.push(id);
       return options.installed === false ? null : { id };
     },
   };
-  return { calls, module_exports: { ExtensionControlledPopup, AddonManager } };
+  return { calls, listeners, module_exports: { ExtensionControlledPopup, AddonManager } };
 }
 
 function fixture(pref: boolean | null = true, notice: ReturnType<typeof notice_world> = notice_world()) {
@@ -178,4 +181,27 @@ test("a Firefox call that throws is logged and the sheet still loads", async () 
   assert.equal(notice.calls.set.length, 0);
   assert.equal(firefox.errors.length, 1);
   assert.match(firefox.errors[0]!, /did not accept the hidden tabs notice/);
+});
+
+test("an install of DesertFox after the window loaded confirms the notice, another add-on's install does not, and the window's close drops the listener", async () => {
+  const notice = notice_world({ installed: false });
+  const { window } = fixture(true, notice);
+  await settle();
+  assert.equal(notice.listeners.length, 1);
+  notice.listeners[0]!.onInstalled({ id: "other@example.test" });
+  await settle();
+  assert.deepEqual(notice.calls.lookups, [ADDON_ID]);
+  notice.listeners[0]!.onInstalled({ id: ADDON_ID });
+  await settle();
+  assert.deepEqual(notice.calls.lookups, [ADDON_ID, ADDON_ID]);
+  window.close();
+  assert.equal(notice.listeners.length, 0);
+});
+
+test("an install with consent off confirms nothing", async () => {
+  const notice = notice_world();
+  fixture(false, notice);
+  notice.listeners[0]!.onInstalled({ id: ADDON_ID });
+  await settle();
+  assert.deepEqual(notice.calls.set, []);
 });
