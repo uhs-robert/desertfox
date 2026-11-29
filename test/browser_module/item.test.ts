@@ -241,6 +241,20 @@ test("about:processes, about:support, about:profiles and about:policies list the
   assert.equal(lists(table_page("about:telemetry", { "#process-tbody": { ":scope > tr": [true] } })).length, 0, "a page outside the table listed");
 });
 
+test("about:firefoxview finds its tab lists through nested shadow roots, and a list with no row that shows is no list", () => {
+  const w = world();
+  const lists = (doc: unknown) => [...w.core.item_lists()!.lists(doc)] as unknown[];
+  const rows = (...shows: boolean[]) => shows.map((visible) => ({ checkVisibility: () => visible }));
+  // A scope answers a selector with its own matches. Its shadow hosts are the elements `*` finds.
+  const scope = (matches: Record<string, unknown[]>, hosts: unknown[] = []) => ({ querySelectorAll: (selector: string) => (selector === "*" ? hosts : (matches[selector] ?? [])) });
+  const list_selector = "#fxview-tab-list[role=list]";
+  const tab_list = { ...scope({ "[role=listitem]": [] }, [{ openOrClosedShadowRoot: scope({ "[role=listitem]": rows(true, true) }) }]) };
+  const doc = (inner: unknown, url = "about:firefoxview#recentbrowsing") => ({ documentURI: url, nodePrincipal: { isSystemPrincipal: true }, ...scope({}, [{ openOrClosedShadowRoot: scope({}, [{ openOrClosedShadowRoot: scope({ [list_selector]: [inner] }) }]) }]) });
+  assert.deepEqual(lists(doc(tab_list)), [tab_list], "the list two shadow roots down, whose rows sit in a third");
+  assert.equal(lists(doc({ ...scope({}, [{ openOrClosedShadowRoot: scope({ "[role=listitem]": rows(false) }) }]) })).length, 0, "a list whose rows are hidden");
+  assert.equal(lists(doc(tab_list, "about:firefoxview-nope")).length, 0, "a page outside the table");
+});
+
 test("mode.item starts only on a list of the table that the pick named, on the selected tab of a window the module may act in", () => {
   const w = world();
   assert.equal(w.run(w.shown.rows[0]), true);
@@ -616,6 +630,21 @@ test("Ctrl+Enter opens the row's web link in a background tab, and a row with no
   assert.equal(w.opened.length, 1, "a javascript: or about: link was handed to chrome");
   assert.deepEqual(w.notices(), ["item_no_link"]);
   assert.equal(w.owner(), "item");
+});
+
+test("Ctrl+Enter opens a Firefox View row's link, which sits in the row's own shadow root", () => {
+  const w = world({ url: "about:firefoxview#opentabs", table: BACKGROUND_TABLE });
+  const { list, rows, html } = w.shown;
+  html.parentNode!.query["#fxview-tab-list[role=list]"] = [list];
+  list.query["[role=listitem]"] = rows;
+  rows.forEach((row, index) => {
+    const link = Object.assign(new Node("a"), { href: `https://example.com/${index}` });
+    row.openOrClosedShadowRoot = new Node("#shadow-root", { query: { "a[href]": [link] } });
+  });
+  w.run();
+  w.type("Enter", { ctrlKey: true });
+  assert.deepEqual(w.opened.map((tab) => [tab.href, tab.where]), [["https://example.com/0", "background"]]);
+  assert.deepEqual(w.notices(), []);
 });
 
 test("a range opens its first link here after the rest in background tabs, skips rows with no web link, and goes back to item mode", () => {
