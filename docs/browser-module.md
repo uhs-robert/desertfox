@@ -93,7 +93,7 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
 ## Known gaps
 
 - The Browser Toolbox and the sidebar of another add-on get no keys.
-- Hints do not run on a few `about:` pages: `about:memory`, `about:crashes` and `about:profiling` (they write files, send reports or restart Firefox), and `about:protections`, `about:logins` and `about:certificate`. They show "Hints do not run on this page".
+- Hints run only on a fixed list of `about:` pages, such as `about:preferences`, `about:addons`, `about:config` and `about:downloads`. Every other `about:` page shows "Hints do not run on this page". Examples are `about:memory`, `about:crashes`, `about:profiling`, `about:protections`, `about:logins` and `about:certificate`.
 - The loader does not check who owns the module files. Install them with `install.sh`, which sets root as the owner.
 - If the status bar fails to draw, every bar stays off until you restart Firefox.
 - Panes are tested on Firefox 161. Firefox 153 to 160 are not tested.
