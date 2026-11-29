@@ -175,6 +175,8 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       ["word_back", ["backward", "word"]],
       ["line_start", ["backward", "lineboundary"]],
       ["line_end", ["forward", "lineboundary"]],
+      // ^ with no text window has no blanks to skip, so it is 0.
+      ["line_first", ["backward", "lineboundary"]],
     ]);
     const WHOLE_DOCUMENT_MOVES = new Set(["text_start", "text_end"]);
     // Firefox's word moves follow its own rules for punctuation, so the word moves run the web page's motions on the text window instead. h and l run there too, so a selection keeps the web page's ends whatever moved it last.
@@ -189,6 +191,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       ["word_end_back", { unit: "word_end", direction: "back", big: false }],
       ["big_word_end_forward", { unit: "word_end", direction: "forward", big: true }],
       ["big_word_end_back", { unit: "word_end", direction: "back", big: true }],
+      ["line_first", { unit: "line_first" }],
     ]);
     const MODE_SWITCHES = new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
     const VISUAL_ONLY_OPS = new Set(["swap", "yank"]);
@@ -245,7 +248,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         const past_line_end = from < focus;
         const steps = past_line_end && motion.unit === "char" && motion.direction === "back" ? count - 1 : count;
         let caret = from;
-        for (let step = 0; step < steps; step++) caret = move_once(text, caret, motion);
+        for (let step = 0; step < steps; step++) caret = step_once(text_window, selection, caret, motion);
         if (caret === from && steps === count) return true;
         const place = text_window.point_at(caret);
         selection.collapse(place.node, place.offset);
@@ -256,17 +259,31 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       // The selection holds the two carets here (`move` restores them and paints after), so its ends are the characters after them whichever way it runs. A charwise caret may sit on a line's break, which the selection then holds. Line visual mode reads a caret at a line's end as on its last character.
       const caret_at = record.mode === "visual_line" ? caret_of_boundary : clamp_index;
       const ends = { anchor: caret_at(text, anchor), focus: caret_at(text, focus) };
-      for (let step = 0; step < count; step++) ends.focus = visual_step(text, ends.focus, motion);
+      for (let step = 0; step < count; step++) ends.focus = visual_step(text_window, selection, ends.focus, motion);
       const [from, to] = [text_window.point_at(ends.anchor), text_window.point_at(ends.focus)];
       selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
       return true;
     }
 
     // A visual selection can hold a line's break, where Firefox's own selection grows over it. The web page's h and l never move off a break, so from one they step to the next line's start or this line's end.
-    function visual_step(text, caret, motion) {
+    function visual_step(text_window, selection, caret, motion) {
+      const { text } = text_window;
       const on_line_break = text[caret] === "\n" && caret > 0 && text[caret - 1] !== "\n";
       if (motion.unit === "char" && on_line_break) return motion.direction === "forward" ? Math.min(caret + 1, text.length - 1) : caret - 1;
-      return move_once(text, caret, motion);
+      return step_once(text_window, selection, caret, motion);
+    }
+
+    // One step of a text motion from a caret. ^ needs the page's layout, so it is no motion of the string alone.
+    const step_once = (text_window, selection, caret, motion) => (motion.unit === "line_first" ? line_first_of(text_window, selection, caret) : move_once(text_window.text, caret, motion));
+
+    // ^ goes to the first non-blank of the screen line, as the web page's does (`modify_target` in src/content/caret/screen_line.ts): Firefox finds the start of the line the caret's character shows on, a wrapped row included, and the blanks after it are skipped. The caller sets the selection after its steps, so this collapse leaves no trace.
+    function line_first_of(text_window, selection, caret) {
+      const place = text_window.point_at(caret);
+      selection.collapse(place.node, place.offset);
+      selection.modify("move", "backward", "lineboundary");
+      let index = text_window.index_at(selection.focusNode, selection.focusOffset) ?? caret;
+      while (text_window.text[index] === " ") index++;
+      return index;
     }
 
     function go_to_document_end(record, selection, forward) {
@@ -309,7 +326,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const keeps_goal = from_carets && (op === "line_up" || op === "line_down");
       if (keeps_goal) record.goal_x ??= ((exact_chars && char_rect(record.doc, record.focus)) || focus_rect(record.doc, selection))?.left;
       const alter = record.mode === "caret" ? "move" : "extend";
-      const moved_on_text = TEXT_MOTIONS.has(op) && move_over_text(record, selection, TEXT_MOTIONS.get(op), count, page_text);
+      const moved_on_text = TEXT_MOTIONS.has(op) && move_over_text(record, selection, TEXT_MOTIONS.get(op), op === "line_first" ? 1 : count, page_text);
       const times = moved_on_text ? 0 : WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
       for (let step = 0; step < times; step++) {
         if (WHOLE_DOCUMENT_MOVES.has(op)) go_to_document_end(record, selection, op === "text_end");
@@ -556,7 +573,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
     // A copy of CARET_KEY_OPS, CARET_KEY_MODES and the row limits in src/shared/browser_module_protocol.ts. test/browser_module/visual.test.ts keeps them equal.
-    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward"];
+    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first"];
     const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
     const MAX_KEY_ROWS = 32;
     const MAX_KEY_TOKENS = 2;
@@ -567,7 +584,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
     // The table of a module whose DesertFox sends none, the default keymap's keys.
-    const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
+    const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
     const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
     const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
     const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
