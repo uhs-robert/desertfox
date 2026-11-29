@@ -7,7 +7,7 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 - `desertfox-page-keys.js`: the page keys (`]i ]l ]h } zt gi ,b`), the heading list of `sh`, the paste of `<C-r>` and the marks and jumps (`m ' ]' <C-o>`). Its frame script runs in every tab.
 - `desertfox-devtools.js`: the DevTools feature, docked, in a DevTools window or in a toolbox tab: the pushed tree keys as arrow keys, hints from its own target table, visual mode with copy, and the one-shot walk for `<A-o>` and `e`.
 - `desertfox-panes.js`: the pane feature. It answers the extension's `pane.*` requests (split, unsplit, close both, resize, equal widths, focus a region or a side) in the focused window.
-- `desertfox-popup-walk.js`: the popup walk. `j`, `k`, `h` and `l` type arrow keys, and `G` and `gg` type End and Home, in open menus and panels and in the Library, Page Info and Picture-in-Picture windows.
+- `desertfox-popup-walk.js`: the popup walk. The popup mode's rows (or its fixed rows) type arrow keys, Home, End and Enter in open menus and panels and in the Library, Page Info and Picture-in-Picture windows. Open it for the op table and the gates.
 - `desertfox-print-dialog.js`: the normal keys in Firefox's print dialog, its settings and its preview, on the commands feature's walk. Open it for the surface checks, the scroll target or the hint starts there.
 - `desertfox-cmdline-panel.js`: the command line panel. It answers `cmdline_panel.open` with DesertFox's own `cmdline.html` in a panel over the selected tab.
 - `desertfox-firefox-pages.js`: Firefox's own pages. It answers `firefox_page.open` from its own frozen page table, in the asking tab's window. Open it for the dedupe, the rate limit or the entry points.

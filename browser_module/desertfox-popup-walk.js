@@ -1,6 +1,6 @@
-// DesertFox browser module, the popup walk feature: in an open menu or panel, the Library, Page Info and Picture-in-Picture, j, k, h and l move as the arrow keys do, G goes to the last item and gg to the first. See docs/design/browser_module.md.
-// In the address bar's and the search bar's results, j and k move down and up, G to the last row, once Tab or an arrow key moved into them. In the same state the `hint.browser` bindings and the page hint keys start chrome hints over the results.
-// Firefox does all the moving. The feature takes the letter and types the matching arrow key into the same window once the letter's event is over, so each menu, panel, tree and list handles it as its own arrow key.
+// DesertFox browser module, the popup walk feature: in an open menu or panel, the Library, Page Info and Picture-in-Picture, the keys of the keymap's popup mode move as the arrow keys, Home and End do (by default j, k, h, l, G and gg), activate, close and show the which-key list. See docs/design/browser_module.md.
+// In the address bar's and the search bar's results, the down, up and last keys move there, once Tab or an arrow key moved into them. In the same state the `hint.browser` bindings and the page hint keys start chrome hints over the results.
+// Firefox does all the moving. The feature takes the key and types the matching arrow key, Home, End or Enter into the same window once the key's event is over, so each menu, panel, tree and list handles it as its own key.
 // It also closes the Library on Escape when the focus is in one of its trees and the search box is empty, since Firefox binds no Escape there.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every chrome window of these types, open or opened later.
 
@@ -26,17 +26,16 @@
   function start(core) {
     const missing = ["may_act", "on_shut_down", "type_key", "token_of", "chrome_hint_keys", "is_field", "focused_element", "ime_in_field", "keys_held_by"].find((name) => typeof core[name] !== "function");
     if (missing) throw new Error(`the core has no ${missing}`);
-    // The fixed translation, the one place that names the walk's letters. They are the walk's own, not key rows of the extension: a menu has no DesertFox mode or keymap. Moving them onto keymap rows later replaces these two tables only.
-    // WALK_KEYS: one key, one typed key. WALK_SEQUENCES: two keys in a row, one typed key. The first key of a sequence is noted (see `note_sequence_start`), so the timing stays apart from this table.
-    const WALK_KEYS = { j: "ArrowDown", k: "ArrowUp", h: "ArrowLeft", l: "ArrowRight", G: "End" };
-    const WALK_SEQUENCES = { gg: "Home" };
-    const SEQUENCE_STARTS = new Set(Object.keys(WALK_SEQUENCES).map((keys) => keys[0]));
-    // The typed keys that walk the address bar's results. h and l stay the bar's, for its caret. A sequence never walks there: its first key is the field's letter, and `gB` starts chrome hints there.
-    const RESULT_MOVES = new Set(["ArrowDown", "ArrowUp", "End"]);
-    const RESULT_KEYS = Object.fromEntries(Object.entries(WALK_KEYS).filter(([, typed]) => RESULT_MOVES.has(typed)));
-    // The sequences as token lists for the hint matcher, with what each types. Where chrome hints can start, the walk matches them with the `hint.browser` bindings, so `gg` and `gB` share the held `g`.
-    const SEQUENCE_TOKENS = Object.keys(WALK_SEQUENCES).map((keys) => [...keys]);
-    const TYPED_BY_TOKENS = Object.fromEntries(Object.entries(WALK_SEQUENCES).map(([keys, typed]) => [[...keys].join(" "), typed]));
+    // The keys come from the state's rows of the keymap mode `popup` (`keymap_mode_rows`), matched by the matcher the commands feature lends (`keymap_modes`). A row names only an op, and this table is the one place that says what each op types, so pushed data never names a key to type.
+    const TYPED_BY_OP = { down: "ArrowDown", up: "ArrowUp", left: "ArrowLeft", right: "ArrowRight", first: "Home", last: "End", activate: "Enter" };
+    // With no rows or no lent matcher the walk keeps these fixed rows, the mode's default keys less Enter and `?`.
+    const FIXED_ROWS = [["j", "down"], ["k", "up"], ["h", "left"], ["l", "right"], ["G", "last"], ["g g", "first"], ["<Escape>", "close"]].map(([keys, op]) => ({ keys: keys.split(" "), op }));
+    // Firefox's own Enter and Escape already activate and close, and Escape closes one submenu level at a time. So a row that binds them to those ops leaves the key to Firefox.
+    const NATIVE_OPS = { "<Enter>": "activate", "<Escape>": "close" };
+    // The ops that walk the address bar's results. h and l stay the bar's, for its caret. A longer row never walks there: its first key is the field's letter, and `gB` starts chrome hints there.
+    const RESULT_OPS = new Set(["down", "up", "last"]);
+    // The popup mode's name for the which-key panel: the source of its half-typed keys and the name of its root list.
+    const POPUP_KEYMAP = "keymap:popup";
     const BROWSER = "navigator:browser";
     const LIBRARY = "Places:Organizer";
     // In these windows every list, tree and radio group walks, so no open popup is needed.
@@ -112,16 +111,16 @@
     // Moves the bar's selection as Firefox's own arrow key does there (`UrlbarChildController.handleKeyNavigation`): it marks an arrow selection, then selects by one.
     // Firefox's own selection call needs no typed key, so the core's field guard stays as it is. Returns false with the results closed.
     // End clears the selection and selects backwards from the end, as Firefox's own Up from no selection does: it skips a last row that arrow keys cannot select, such as a global actions row, which a forward jump would end past.
-    function select_result(bar, arrow) {
+    function select_result(bar, op) {
       const view = bar.view;
       if (view?.isOpen !== true) return false;
       if (bar.controller) bar.controller.userSelectionBehavior = "arrow";
-      if (arrow === "End") {
+      if (op === "last") {
         view.clearSelection();
         view.selectBy(1, { reverse: true });
         return true;
       }
-      view.selectBy(1, { reverse: arrow === "ArrowUp" });
+      view.selectBy(1, { reverse: op === "up" });
       return true;
     }
 
@@ -130,18 +129,18 @@
 
     // Why the walk takes this key here, or undefined to leave the key alone. `still_holds` must still be true when the arrow key goes out.
     // `menu_owns_keys` marks the open menu that takes the window's keys, a focused field's too.
-    // `select` walks the address bar's results through Firefox's own selection, in place of a typed arrow key. `results_walk` is the window's flag as it stood before this key.
-    // `in_hint_place` marks a focus where chrome hints can start, as their `in_place` reads it: the Library, Page Info, a dialog frame or inside an open panel.
-    function walk_reason(win, record, event, typed, results_walk) {
+    // `select` walks the address bar's results through Firefox's own selection for `result_op`, in place of a typed arrow key. `results_walk` is the window's flag as it stood before this key.
+    // `in_hint_place` marks a focus where chrome hints can start, as their `in_place` reads it: the Library, Page Info, a dialog frame or inside an open panel. `popup` is the menu or panel the key walks, which the `close` op hides.
+    function walk_reason(win, record, event, result_op, results_walk) {
       const popups = open_popups(record);
       const menu = popups.find(takes_keys);
-      if (menu) return { still_holds: () => is_open(menu), menu_owns_keys: true };
-      const bar = results_walk && RESULT_MOVES.has(typed) ? focused_results(win) : undefined;
-      if (bar && moved_into_results(bar)) return { select: () => (record.results_walk = select_result(bar, typed)) };
+      if (menu) return { still_holds: () => is_open(menu), menu_owns_keys: true, popup: menu };
+      const bar = results_walk && result_op ? focused_results(win) : undefined;
+      if (bar && moved_into_results(bar)) return { select: () => (record.results_walk = select_result(bar, result_op)) };
       const focused = core.focused_element(win);
       if (in_field(win, event.originalTarget) || in_extension_popup(event.target) || in_extension_popup(focused)) return undefined;
       const panel = popups.find(walking_panel);
-      if (panel) return { still_holds: () => is_open(panel) && !field_focused(win), in_hint_place: hint_place(win) };
+      if (panel) return { still_holds: () => is_open(panel) && !field_focused(win), in_hint_place: hint_place(win), popup: panel };
       if (WALK_WINDOWS.has(record.type)) return { still_holds: () => !field_focused(win), in_hint_place: hint_place(win) };
       const list = dialog_list(win, focused);
       if (list) return { still_holds: () => core.focused_element(win) === list, in_hint_place: hint_place(win) };
@@ -156,32 +155,49 @@
       event.stopPropagation();
     };
 
-    // ---- Two-key sequences. The note holds the first key for a wait, apart from the table above.
-    // It is set when the key arrives, not when the key acts. Where chrome hints can start, `place_prefix_key` holds the first key instead.
-    const SEQUENCE_WAIT_MS = 1000;
-    function clear_sequence_start(win, record) {
-      if (record.sequence_start) win.clearTimeout(record.sequence_start.timer);
-      record.sequence_start = undefined;
+    // ---- The key table: the state's popup rows on the lent matcher, else the fixed rows on a matcher of the walk's own. Neither has a wait: a held first key waits for the next key, as on a page.
+    const lent_matcher = () => {
+      const matcher = core.keymap_modes?.();
+      return typeof matcher?.feed === "function" && typeof matcher.reset === "function" ? matcher : undefined;
+    };
+    function table_of(win, record) {
+      const matcher = lent_matcher();
+      const rows = matcher && core.keymap_mode_rows?.(win, "popup");
+      const reset = () => reset_keys(win, record);
+      if (rows) return { rows, lent: true, feed: (event) => matcher.feed(win, "popup", event), reset };
+      return { rows: FIXED_ROWS, lent: false, feed: (event) => feed_fixed(record, core.token_of(event)), reset };
     }
-    function note_sequence_start(win, record, key) {
-      clear_sequence_start(win, record);
-      record.sequence_start = { key, timer: win.setTimeout(() => (record.sequence_start = undefined), SEQUENCE_WAIT_MS) };
+    // Both matchers, since the rows can come or go between two keys.
+    function reset_keys(win, record) {
+      record.fixed_held = undefined;
+      lent_matcher()?.reset(win, "popup");
     }
-    // The key typed for this key press: a sequence this key ends, else the key's own entry.
-    function typed_key_of(pending, event) {
-      const sequence = pending ? pending.key + event.key : undefined;
-      if (sequence !== undefined && Object.hasOwn(WALK_SEQUENCES, sequence)) return WALK_SEQUENCES[sequence];
-      return Object.hasOwn(WALK_KEYS, event.key) ? WALK_KEYS[event.key] : undefined;
+    // As the lent matcher answers: { op } for a row the key ends, { pending: true } for a first key, else undefined. A key that ends no row after a held one starts again on its own.
+    function feed_fixed(record, token) {
+      const held = record.fixed_held;
+      record.fixed_held = undefined;
+      const row_of = (keys) => FIXED_ROWS.find((row) => row.keys.join(" ") === keys.join(" "));
+      const row = (held !== undefined && row_of([held, token])) || row_of([token]);
+      if (row) return { op: row.op };
+      if (!FIXED_ROWS.some((each) => each.keys.length > 1 && each.keys[0] === token)) return undefined;
+      record.fixed_held = token;
+      return { pending: true };
+    }
+    // The op of a one-key row that walks the address bar's results, else undefined.
+    function result_op(table, event) {
+      const token = core.token_of(event);
+      const op = table.rows.find((row) => row.keys.length === 1 && row.keys[0] === token)?.op;
+      return RESULT_OPS.has(op) ? op : undefined;
     }
 
     // ---- The hint places: the Library, Page Info, a panel with the focus inside it and a list in a dialog. The walk owns the window's keys there (see `claim_places` in chrome hints), so it holds the `g` of `gg` and `gB` itself.
-    // A first key of a binding is taken and held for the wait. A second key that ends `gg` types Home. One that ends a `hint.browser` binding starts chrome hints through `start_place`. Any other key drops the held keys and goes on.
+    // A first key of a binding or a longer row is taken and held. A key that ends a row runs its op. One that ends a `hint.browser` binding starts chrome hints through `start_place`. Any other key drops the held keys and goes on.
     const place_starts = () => {
       const lent = typeof core.page_hints === "function" ? core.page_hints() : undefined;
       return typeof lent?.match_binding === "function" && typeof lent.start_place === "function" && typeof lent.in_place === "function" ? lent : undefined;
     };
     function drop_place_held(win, record) {
-      if (record.place_held) win.clearTimeout(record.place_held.timer);
+      if (record.place_held) core.set_pending_keys?.(win, POPUP_KEYMAP, undefined);
       record.place_held = undefined;
     }
     function owns_place(win, record) {
@@ -198,48 +214,64 @@
       claimed = true;
     }
     // True when the key is taken.
-    function place_prefix_key(win, record, event) {
+    function place_prefix_key(win, record, event, table) {
       claim_places();
-      const held_before = record.place_held?.tokens ?? [];
+      const held_before = record.place_held ?? [];
       drop_place_held(win, record);
       const lent = place_starts();
       if (!lent || core.keys_held_by(win) !== undefined) return false;
-      const step = lent.match_binding([...core.chrome_hint_keys(win), ...SEQUENCE_TOKENS], held_before, event);
+      const sequences = table.rows.filter((row) => row.keys.length > 1);
+      const step = lent.match_binding([...core.chrome_hint_keys(win), ...sequences.map((row) => row.keys)], held_before, event);
       if (!step.take || !owns_place(win, record)) return false;
       take(event);
       // Chrome hints listen on the window root too, and read this key as theirs when the walk heard it first.
       event.stopImmediatePropagation();
       if (!step.done) {
-        record.place_held = { tokens: step.held, timer: win.setTimeout(() => (record.place_held = undefined), SEQUENCE_WAIT_MS) };
+        record.place_held = step.held;
+        // The popup prefix panel lists what can follow. With the fixed rows the extension sends no popup panels.
+        if (table.lent) core.set_pending_keys?.(win, POPUP_KEYMAP, step.held);
         return true;
       }
       const keys = step.keys.join(" ");
-      if (Object.hasOwn(TYPED_BY_TOKENS, keys)) {
-        const reason = walk_reason(win, record, event, undefined, false);
-        if (reason) walk(win, TYPED_BY_TOKENS[keys], reason);
-      } else {
+      const row = sequences.find((each) => each.keys.join(" ") === keys);
+      if (!row) {
         lent.start_place({ window: win, event, keys });
+        return true;
       }
+      const reason = walk_reason(win, record, event, undefined, false);
+      if (reason) op_action(win, record, reason, row.op, false)?.act();
       return true;
     }
 
     // What the walk does with the key, run once it is sure to take it: true when it did, so the key stops. Undefined to leave the key alone.
-    function action_for(win, record, event, results_walk, pending) {
-      const arrow = typed_key_of(pending, event);
-      if (arrow) {
-        const reason = walk_reason(win, record, event, arrow, results_walk);
-        return reason && { act: () => (reason.select ? reason.select() : walk(win, arrow, reason)) };
+    // The key reaches the matcher only in `act`, so a key another feature's hold takes (a hint label) holds no prefix and shows no panel.
+    function action_for(win, record, event, results_walk, table) {
+      const reason = walk_reason(win, record, event, result_op(table, event), results_walk);
+      if (!reason) return void table.reset();
+      if (reason.select) return { act: reason.select };
+      return {
+        act: () => {
+          const step = table.feed(event);
+          // The first key of a longer row goes on, except in an open menu, where it would start the menu's access key. With the focus in the page under a panel the page's content script may need it for its own gB, so it stays there and a gg leaves the page a pending g.
+          if (step?.pending) return reason.menu_owns_keys === true;
+          const token = core.token_of(event);
+          const action = step?.op && op_action(win, record, reason, step.op, Object.hasOwn(NATIVE_OPS, token) && NATIVE_OPS[token] === step.op);
+          return action ? action.act() : false;
+        },
+      };
+    }
+
+    // What an op does under `reason`, or undefined to leave the key alone. `native` marks Firefox's own key for the op.
+    function op_action(win, record, reason, op, native) {
+      if (op === "close") {
+        // The Library has no Escape of its own: there the op closes it from a tree with no search text.
+        if (!reason.popup) return record.type === LIBRARY && library_closes_on_escape(win, record) ? { act: () => (win.setTimeout(() => win.close(), 0), true) } : undefined;
+        return native ? undefined : { act: () => (reason.popup.hidePopup(), true) };
       }
-      if (SEQUENCE_STARTS.has(event.key) && !event.shiftKey) {
-        const reason = walk_reason(win, record, event, undefined, results_walk);
-        if (!reason) return undefined;
-        note_sequence_start(win, record, event.key);
-        // The first key of a sequence goes on, except in an open menu, where it would start the menu's access key. With the focus in the page under a panel the page's content script may need it for its own gB, so it stays there and a gg leaves the page a pending g.
-        return { act: () => reason.menu_owns_keys === true };
-      }
-      if (event.key !== "Escape" || event.shiftKey || record.type !== LIBRARY) return undefined;
-      if (in_field(win, event.originalTarget) || !library_closes_on_escape(win, record)) return undefined;
-      return { act: () => (win.setTimeout(() => win.close(), 0), true) };
+      if (native) return undefined;
+      // The which-key panel draws in a browser window only.
+      if (op === "which_key") return record.type === BROWSER ? { act: () => (record.root_list = core.show_root_list?.(win, POPUP_KEYMAP) === true) } : undefined;
+      return Object.hasOwn(TYPED_BY_OP, op) ? { act: () => walk(win, TYPED_BY_OP[op], reason) } : undefined;
     }
 
     // ---- Hint keys in the results. The walk owns them there as it owns j and k, so no listener order splits a binding, and chrome hints start through the starts they lend.
@@ -267,11 +299,11 @@
     const typed_text = (event) => ([...event.key].length === 1 ? event.key : "");
 
     // True when the key was a hint key of the results and is taken. `results_walk` is the window's flag before this key.
-    function results_hint_key(win, record, event, results_walk) {
+    function results_hint_key(win, record, event, results_walk, table) {
       const held = record.hint_held;
       const bar = focused_results(win);
       const in_state = bar !== undefined && moved_into_results(bar) && (results_walk || (held !== undefined && held.field === bar.inputField));
-      const plain = !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey && !Object.hasOwn(RESULT_KEYS, event.key);
+      const plain = !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey && result_op(table, event) === undefined;
       const lent = in_state && plain && core.keys_held_by(win) === undefined && core.may_act(win) ? hint_starts() : undefined;
       const browser_keys = lent ? core.chrome_hint_keys(win) : [];
       const held_tokens = held?.tokens ?? [];
@@ -301,20 +333,17 @@
 
     function on_key(win, record, event) {
       record.waiting = undefined;
-      if (!event.isTrusted) return;
-      // Any key but a modifier ends a noted sequence start. `pending` is what this key may finish.
-      const pending = record.sequence_start;
-      if (!MODIFIER_KEYS.has(event.key)) clear_sequence_start(win, record);
+      if (!event.isTrusted || MODIFIER_KEYS.has(event.key)) return;
+      // The root list closes on the next key, but a key the walk takes never reaches the list's own close.
+      if (record.root_list) core.hide_root_list?.(win);
+      record.root_list = false;
       const results_walk = record.results_walk;
-      if (!MODIFIER_KEYS.has(event.key)) {
-        record.results_walk = moves_selection(win, event);
-        if (results_hint_key(win, record, event, results_walk)) return;
-      }
-      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
-      if (MODIFIER_KEYS.has(event.key) || !core.may_act(win)) return;
-      if (place_prefix_key(win, record, event)) return;
-      if (!Object.hasOwn(WALK_KEYS, event.key) && !SEQUENCE_STARTS.has(event.key) && event.key !== "Escape") return;
-      const action = action_for(win, record, event, results_walk, pending);
+      record.results_walk = moves_selection(win, event);
+      const table = table_of(win, record);
+      // A key the walk does not feed ends a held first key. Rows may bind chords, the fixed rows do not.
+      if (results_hint_key(win, record, event, results_walk, table) || event.defaultPrevented || event.isComposing || !core.may_act(win)) return table.reset();
+      if ((!table.lent && (event.ctrlKey || event.altKey || event.metaKey)) || place_prefix_key(win, record, event, table)) return table.reset();
+      const action = action_for(win, record, event, results_walk, table);
       if (!action) return;
       // A key another feature holds the window for waits: the hold can end within this key.
       if (core.keys_held_by(win) !== undefined) record.waiting = { event, act: action.act };
@@ -342,7 +371,7 @@
     function attach(win) {
       if (stopped || attached.has(win) || !ATTACHED_TYPES.has(window_type(win))) return;
       claim_places();
-      const record = { type: window_type(win), popups: new Set(), waiting: undefined, results_walk: false, hint_held: undefined, sequence_start: undefined, place_held: undefined };
+      const record = { type: window_type(win), popups: new Set(), waiting: undefined, results_walk: false, hint_held: undefined, fixed_held: undefined, place_held: undefined, root_list: false };
       records.set(win, record);
       for (const popup of win.document.querySelectorAll("menupopup, panel")) if (is_tracked(popup) && is_open(popup)) record.popups.add(popup);
       const guarded = (handler) => (event) => {
@@ -359,10 +388,12 @@
         const popup = event.originalTarget;
         if (is_tracked(popup)) record.popups.add(popup);
       });
-      const hidden = guarded((event) => record.popups.delete(event.originalTarget));
+      const hidden = guarded((event) => {
+        if (record.popups.delete(event.originalTarget)) reset_keys(win, record);
+      });
       const mousedown = guarded((event) => {
         record.results_walk = false;
-        clear_sequence_start(win, record);
+        reset_keys(win, record);
         drop_place_held(win, record);
         const field = record.hint_held?.field;
         if (field && (event.target === field || holds(field, event.originalTarget))) give_back(win, record);
@@ -386,7 +417,7 @@
         win.removeEventListener("unload", unload);
         record.popups.clear();
         record.waiting = undefined;
-        clear_sequence_start(win, record);
+        reset_keys(win, record);
         drop_place_held(win, record);
         drop_held(win, record);
         records.delete(win);
@@ -451,6 +482,7 @@
       claim_places();
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(null)) attach_when_loaded(win);
+      core.set_hello_flag("popup_keymap", true);
     } catch (error) {
       stop_all();
       throw error;
