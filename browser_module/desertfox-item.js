@@ -1,4 +1,4 @@
-// DesertFox browser module, the item feature: item mode on Firefox's own about: pages that run in this process (about:addons, about:downloads, about:config, about:processes, about:support, about:profiles, about:policies). See docs/design/browser_module.md, "Item mode on about: pages".
+// DesertFox browser module, the item feature: item mode on Firefox's own about: pages that run in this process (about:addons, about:downloads, about:config, about:processes, about:support, about:profiles, about:policies, about:firefoxview). See docs/design/browser_module.md, "Item mode on about: pages".
 // `I` labels the lists of a fixed row table (ITEM_PAGES), and the pick runs `mode.item` with the list as its `target`. One list starts at once. The mode moves a cursor over the list's rows, and the bar shows ITEM, or VISUAL while a range is marked.
 // The keys come from the state's `item_keys` tables, through the core's mode key claim. A key with no row runs as in normal mode, as on a web page. Enter and Space press an element of the row through chrome hints' own pick (`press` of the page hint entry), so a control that grants waits for the user's Enter.
 // Ctrl+Enter opens the row's web link in a background tab. In a range, Enter opens the first link here and the rest in background tabs, and Space sets every toggle like the anchor's, except where a toggle waits for the user's Enter. Those refuse with a notice.
@@ -52,6 +52,8 @@
         { root: "#documentationContent", items: ":scope > tbody.collapsible > tr" },
         { root: "#errorsContent", items: ":scope > tr" },
       ],
+      // Firefox View keeps each tab list in nested shadow roots, so `deep` finds the root, its rows and the main element through them. A row holds its link in its own shadow root.
+      firefoxview: [{ root: "#fxview-tab-list[role=list]", items: "[role=listitem]", main: "#fxview-tab-row-main", deep: true }],
     };
     const ABOUT_NAME = /^about:([a-z]+)(?:[?#]|$)/i;
 
@@ -62,12 +64,25 @@
       return name !== undefined && Object.hasOwn(ITEM_PAGES, name) ? ITEM_PAGES[name] : undefined;
     }
 
-    const items_of = (root, list) => [...root.querySelectorAll(list.items)].filter((item) => item.checkVisibility());
+    // Every match of a fixed selector under `scope`, entering the shadow roots of the page on the way (and the scope's own). Read only, and capped in depth.
+    const MAX_SHADOW_DEPTH = 6;
+    function deep_all(scope, selector, depth = 0) {
+      const found = [...scope.querySelectorAll(selector)];
+      if (depth >= MAX_SHADOW_DEPTH) return found;
+      for (const host of [scope, ...scope.querySelectorAll("*")]) {
+        const shadow = host.openOrClosedShadowRoot;
+        if (shadow) found.push(...deep_all(shadow, selector, depth + 1));
+      }
+      return found;
+    }
+    const query_all = (list, scope, selector) => (list.deep ? deep_all(scope, selector) : [...scope.querySelectorAll(selector)]);
+
+    const items_of = (root, list) => query_all(list, root, list.items).filter((item) => item.checkVisibility());
 
     // The roots of the page's lists that hold a row that shows, each with its table row.
     function found_lists(doc) {
       const found = [];
-      for (const list of page_lists(doc) ?? []) for (const root of doc.querySelectorAll(list.root)) if (items_of(root, list).length > 0) found.push({ root, list });
+      for (const list of page_lists(doc) ?? []) for (const root of query_all(list, doc, list.root)) if (items_of(root, list).length > 0) found.push({ root, list });
       return found;
     }
 
@@ -189,7 +204,7 @@
     function open(record) {
       const focused = focused_in(record);
       if (record.list.selects && !focused) return hand_to_list(record);
-      press(record, focused ?? (record.list.main && record.item.querySelector(record.list.main)) ?? record.item);
+      press(record, focused ?? (record.list.main && query_all(record.list, record.item, record.list.main)[0]) ?? record.item);
     }
 
     function toggle(record) {
@@ -237,12 +252,12 @@
     }
 
     // chrome hints opens the address again and takes a web address only. This pick only chooses which row has a link, so a row with none is skipped, as on the web. A hidden link is no link: every about:addons card holds hidden badge links to a support page.
-    const web_link_in = (item) => [...item.querySelectorAll("a[href]")].find((link) => /^https?:\/\/\S+$/i.test(link.href) && link.checkVisibility() && !link.hidden && link.getAttribute("is") !== "moz-support-link");
+    const web_link_in = (list, item) => query_all(list, item, "a[href]").find((link) => /^https?:\/\/\S+$/i.test(link.href) && link.checkVisibility() && !link.hidden && link.getAttribute("is") !== "moz-support-link");
 
     // open_background: every linked row of the range in a background tab. open_range: the first one in this tab, after the rest are in background tabs.
     function open_links(record, op) {
       const rows = range_rows(record);
-      const links = rows.map(web_link_in).filter((link) => link !== undefined);
+      const links = rows.map((item) => web_link_in(record.list, item)).filter((link) => link !== undefined);
       const open_link = core.page_hints()?.open_link;
       if (typeof open_link !== "function") return notify(record, "item_range_refused");
       if (links.length === 0) return notify(record, "item_no_link");
