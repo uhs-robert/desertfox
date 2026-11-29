@@ -1163,6 +1163,17 @@ test("a copy notice lands in the tab's bar entry as Copied N characters, built f
   assert.equal((state_of(world.data).tabs["3"]!.toast as { text: string }).text, "Copied 1 character");
 });
 
+test("an info notice shows the web page's line from its position and list, and a list that is too long or too big shows nothing", async () => {
+  const world = await notice_world();
+  await deliver(world, [notice("n1", { tab_id: 3, notice: "media_info", n: 83, ns: [3725, 125, 80, 6, 2] })]);
+  assert.deepEqual(world.shown, [[3, "module_notice.media_info", "1:23 of 1:02:05, 1.25x, volume 80%, loop, paused, 2 players", "info"]]);
+  for (const ns of [[1, 2, 3, 4, 5, 6, 7], [1.5, 1, 1, 1, 1], [-1, 1, 1, 1, 1], [1_000_001, 1, 1, 1, 1], "1,2,3,4,5", [1, 2, 3, 4]]) {
+    world.config.now += NOTICE_MIN_GAP_MS;
+    await deliver(world, [notice("n2", { tab_id: 3, notice: "media_info", n: 5, ns })]);
+  }
+  assert.equal(world.shown.length, 1, "none of the bad lists showed");
+});
+
 test("notices are limited per tab: a burst shows one, another tab still gets its own, and the gap lets the next through", async () => {
   const world = await notice_world();
   await deliver(world, [notice("n1", { tab_id: 3, notice: "copied_chars", n: 1 }), notice("n2", { tab_id: 3, notice: "copied_chars", n: 2 }), notice("n3", { tab_id: 4, notice: "copied_chars", n: 3 })]);

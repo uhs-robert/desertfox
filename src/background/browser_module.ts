@@ -76,6 +76,7 @@ import {
   validate_message,
   validate_message_list,
   VISUAL_REPORT_MODES,
+  MAX_NOTICE_COUNTS,
   MEDIA_MODE_ACTIONS,
   validate_module_state,
   validate_scope_tree,
@@ -667,6 +668,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_grab_move = false;
   // The same for `media_which_key`: `?` in the media mode and its key list.
   let hello_media_which_key = false;
+  // The same for `media_info`: `i` in the media mode.
+  let hello_media_info = false;
   // The same for `item_mode`: the `I` pick, `mode.item` and the item key tables.
   let hello_item_mode = false;
   // Whether that hello says the module reads the caret tables. An older module keeps its fixed table, so it gets none.
@@ -780,11 +783,12 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   // A tab whose `tab_exists` lookup is still pending. The gap's expiry never touches it, so no second notice for the tab starts while the first waits.
   const notice_lookups = new Set<number>();
   const show_module_notice = async (args: ModuleArgs): Promise<void> => {
-    const { tab_id, notice, n } = args;
+    const { tab_id, notice, n, ns } = args;
     if (!deps.show_notice || !deps.tab_exists || typeof tab_id !== "number" || !Number.isInteger(tab_id) || typeof notice !== "string" || !Object.hasOwn(MODULE_NOTICES, notice)) return;
     if (n !== undefined && (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > MAX_NOTICE_COUNT)) return;
+    if (ns !== undefined && (!Array.isArray(ns) || ns.length > MAX_NOTICE_COUNTS || !ns.every((each) => typeof each === "number" && Number.isInteger(each) && each >= 0 && each <= MAX_NOTICE_COUNT))) return;
     const { kind, text: template } = MODULE_NOTICES[notice as ModuleNoticeId];
-    const text = template(n);
+    const text = template(n, ns as number[] | undefined);
     if (text === undefined) return;
     const now = deps.now();
     for (const [id, at] of delivered_notice_at) if (now - at >= NOTICE_MIN_GAP_MS) delivered_notice_at.delete(id);
@@ -896,6 +900,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_strip_marks = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_marks");
     const had_media_mode = hello_media_mode;
     hello_media_mode = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_media_mode");
+    const had_media_info = hello_media_info;
+    hello_media_info = checked_hello.ok && has_hello_feature(checked_hello.value, "media_info");
     const had_media_which_key = hello_media_which_key;
     hello_media_which_key = checked_hello.ok && has_hello_feature(checked_hello.value, "media_which_key");
     const had_grab_move = hello_grab_move;
@@ -907,7 +913,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const had_cmdline_hints = hello_cmdline_hints;
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -939,6 +945,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_hint_media = false;
       hello_media_mode = false;
       hello_media_which_key = false;
+      hello_media_info = false;
       hello_grab_move = false;
       hello_item_mode = false;
       hello_caret_keys = false;
@@ -979,10 +986,11 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key) : undefined, check_args };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
-    // An older module refuses the whole tree for one `media.act` action it does not know, so the media mode's actions wait for `hint_media_mode`.
-    const with_media_mode: CheckCommandArgs = hello_media_mode ? deps.check_args : (id, args) => {
+    // An older module refuses the whole tree for one `media.act` action it does not know, so the media mode's actions wait for `hint_media_mode`, and `info` for `media_info`.
+    const with_media_mode: CheckCommandArgs = (id, args) => {
       const checked = deps.check_args(id, args);
-      return id === "media.act" && MEDIA_MODE_ACTIONS.includes(String(checked?.["action"])) ? undefined : checked;
+      const action = String(checked?.["action"]);
+      return id === "media.act" && ((!hello_media_mode && MEDIA_MODE_ACTIONS.includes(action)) || (!hello_media_info && action === "info")) ? undefined : checked;
     };
     const with_visual: CheckCommandArgs = hello_visual ? with_media_mode : (id, args) => {
       const checked = with_media_mode(id, args);
@@ -1001,7 +1009,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
     const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args) : undefined;
-    const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key) : undefined;
+    const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
     const grab_keys = hello_grab_move ? grab_rows_of(keymap, deps.check_args) : undefined;
     const item_keys = hello_item_mode ? item_rows_of(keymap, deps.check_args) : undefined;
     await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }) });

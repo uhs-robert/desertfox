@@ -9,7 +9,7 @@ import { apply_in_frame, media_in, scan_frame, visible_area } from "../../src/co
 const MESSAGE_PREFIX = "desertfox-browser-module:media-";
 const ENABLED_PREF = "desertfox.browser_module.enabled";
 // MODULE_MEDIA_ACTIONS of the protocol, short of `skip`, which chrome answers itself. The values the request may carry, as MODULE_MEDIA_VALUES.
-const ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "mute", "loop", "captions", "frame", "enter"];
+const ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "mute", "loop", "captions", "frame", "info", "enter"];
 const VALUES = ["up", "down", "reset", "end", "percent"];
 // Firefox lets a play with sound and a picture-in-picture request start only from user input. The other actions need none, fullscreen included, since this code runs as the system.
 const GESTURE_ACTIONS = ["play_pause", "pip"];
@@ -137,7 +137,7 @@ addMessageListener(MESSAGE_PREFIX + "leave", ({ data }) => {
   if (watch && data?.inner === watch.inner) stop_watch();
 });
 
-const plain_state = (state) => state && { rate: state.rate, volume: state.volume, muted: state.muted, position: state.position, paused: state.paused, pip: state.pip, fullscreen: state.fullscreen, loop: state.loop, captions: state.captions };
+const plain_state = (state) => state && { rate: state.rate, volume: state.volume, muted: state.muted, position: state.position, duration: state.duration, paused: state.paused, pip: state.pip, fullscreen: state.fullscreen, loop: state.loop, captions: state.captions };
 
 addMessageListener(MESSAGE_PREFIX + "act", async ({ data }) => {
   const { req, inner, action, value, times, gesture, reader_only } = data ?? {};

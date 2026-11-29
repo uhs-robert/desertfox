@@ -174,6 +174,14 @@ test("Reader View's request acts only on Reader View or a restricted host, and c
   assert.deepEqual(await each.apply({ tab_id: each.ids.a, action: "play_pause", gesture: 1 }), { ok: false, error: "The tab that asked is no longer selected" });
 });
 
+test("the info line in Reader View answers the numbers of the first player and the count of players", async () => {
+  const each = world();
+  Object.assign(each.a.browser, { currentURI: { spec: "about:reader?url=https%3A%2F%2Fexample.com%2F" } });
+  const info = await each.apply({ tab_id: each.ids.a, action: "info" }, (sent) => each.answer(sent, { result: { acted: 2, state: { ...shown_state, rate: 1.5, volume: 0.35, muted: true, paused: true, duration: 61.7 } } }));
+  assert.deepEqual(info, { ok: true, value: JSON.stringify({ notice: "media_info", n: 3, ns: [61, 150, 35, 5, 2] }) });
+  assert.ok(info.value!.length <= 128);
+});
+
 // ---- The frame script, run from the data: URL the core loads.
 
 type Player = Record<string, unknown> & { paused: boolean };
@@ -248,7 +256,7 @@ test("the frame script plays under a mark of user input that ends before the pla
   };
   const reply = await with_player.ask({ action: "play_pause", gesture: true, reader_only: false });
   assert.deepEqual(log, ["input true", "play while marked", "input end", "play settled"]);
-  assert.deepEqual(reply, { req: 1, inner: 10, result: { acted: 1, state: { rate: 1, volume: 1, muted: false, position: 0, paused: false, pip: false, fullscreen: false, loop: false, captions: "none" } } });
+  assert.deepEqual(reply, { req: 1, inner: 10, result: { acted: 1, state: { rate: 1, volume: 1, muted: false, position: 0, duration: 30, paused: false, pip: false, fullscreen: false, loop: false, captions: "none" } } });
 });
 
 test("the mark of user input ends when the play throws, and never starts without the gesture or for another action", async () => {
@@ -283,7 +291,7 @@ test("the frame script acts on no page of Firefox's own, and on Reader View's re
 test("the frame script refuses an action or value off its list, a stale document, and says so when no media is there", async () => {
   const { firefox } = world();
   const child = frame_child(firefox, [video()]);
-  assert.deepEqual(await child.ask({ action: "info" }), { req: 1, inner: 10, error: "changed" });
+  assert.deepEqual(await child.ask({ action: "skip" }), { req: 1, inner: 10, error: "changed" });
   assert.deepEqual(await child.ask({ action: "seek", value: "+30" }), { req: 1, inner: 10, error: "changed" });
   assert.deepEqual(await child.ask({ action: "seek", value: "up", inner: 9 }), { req: 1, inner: 9, error: "changed" });
   const empty = frame_child(firefox, []);

@@ -260,6 +260,23 @@ export async function run_cases(context) {
     expect(await media_marked(), "the mode ended");
   });
 
+  await tab_case("i in the media mode says the time, speed and volume of the video in the bar, and the count of players when two play", async () => {
+    await open_media();
+    await enter_media();
+    await press_keys("l");
+    await poll_until("5 s in", async () => (await video("sound")).time >= 5, { timeout_ms: 5000 });
+    await sleep(300);
+    await press_keys("i");
+    await poll_until("the info line", async () => /^0:0[5-9] of \d+:\d\d, 1x, volume 100%$/.test((await bar_message()) ?? ""), { timeout_ms: 5000 });
+    // Two playing videos: the line gets the count, and the numbers are the first one's.
+    await in_selected_page(`(win) => { for (const id of ["sound", "picture"]) { const v = win.document.getElementById(id); v.muted = true; v.play(); } return true; }`);
+    await poll_until("both videos to play", async () => (await video("sound")).paused === false && (await video("picture")).paused === false, { timeout_ms: 8000 });
+    await sleep(300);
+    await press_keys("i");
+    await poll_until("the info line with the count", async () => /^\d+:\d\d of \d+:\d\d, 1x, volume 100%, muted, 2 players$/.test((await bar_message()) ?? ""), { timeout_ms: 5000 });
+    expect(await media_marked(), "the mode went on");
+  });
+
   await tab_case("tM in the media mode opens the command line panel with tab.move --offset= typed in, as it does out of the mode", async () => {
     await open_media();
     await enter_media();
