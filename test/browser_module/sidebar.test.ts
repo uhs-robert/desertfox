@@ -136,7 +136,7 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
 
   // The strip: three tabs, the middle one in a group, and the group's label.
   const strip_tabs = ["a", "b", "c"].map((id) => make_node(main_doc, "tab", { id, inside: "tabbrowser-tabs" }));
-  const group = { collapsed: false, labelElement: null as FakeNode | null };
+  const group = { collapsed: false, labelElement: null as FakeNode | null, display: "block" };
   const label = make_node(main_doc, "label", { id: "group-label", inside: "tabbrowser-tabs", group, click() {} });
   group.labelElement = label;
   strip_tabs[1]!.group = group;
@@ -167,6 +167,7 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
       }
     },
     SidebarController: { browser: sidebar_browser },
+    getComputedStyle: (element: { display?: string }) => ({ display: element.display ?? "block" }),
     gTabsPanel: { showAllTabsPanel: () => all_tabs_panel.push(1) },
   });
   Object.assign(main_doc, { readyState: "complete", documentElement: { getAttribute: (name: string) => (name === "windowtype" ? "navigator:browser" : null) }, commandDispatcher: { focusedElement: null } });
@@ -480,6 +481,36 @@ test("in the vertical strip j and k move the strip's focus, gg and G go to the e
   assert.ok(press("/").prevented);
   assert.deepEqual(all_tabs_panel, [], "the all tabs panel opened before the extension refused the find");
   assert.deepEqual(typed, [], "the strip typed arrow keys");
+});
+
+// The workspace sheet hides the group of a label with no shown tab, and Firefox's list still holds the label. DesertFox walks the vertical strip only: the horizontal strip keeps Firefox's own keys, so it has no walk to skip with.
+test("in the vertical strip j, k, gg and G pass the label of a hidden group", () => {
+  const { strip_tabs, label, group, tab_container, focus, press } = setup({ vertical: true });
+  group.display = "none";
+  focus(strip_tabs[0]!);
+  tab_container.ariaFocusedItem = strip_tabs[0]!;
+  press("j");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[1], "j stopped on the hidden label");
+  press("k");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[0], "k stopped on the hidden label");
+  press("G");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[2]);
+  press("g");
+  press("g");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[0]);
+  group.display = "block";
+  press("j");
+  assert.equal(tab_container.ariaFocusedItem, label, "the label is back in the walk once its group shows");
+});
+
+test("a window with no computed style keeps every label in the vertical walk", () => {
+  const { win, strip_tabs, label, group, tab_container, focus, press } = setup({ vertical: true });
+  group.display = "none";
+  (win as Record<string, unknown>).getComputedStyle = undefined;
+  focus(strip_tabs[0]!);
+  tab_container.ariaFocusedItem = strip_tabs[0]!;
+  press("j");
+  assert.equal(tab_container.ariaFocusedItem, label);
 });
 
 test("in the vertical strip h folds the focused tab's group onto its label and l unfolds it", () => {

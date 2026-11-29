@@ -167,10 +167,25 @@
         return holds;
       });
 
+    const is_tab = (item) => item?.localName === "tab";
+
+    // Firefox still lists the label of a group the workspace sheet hides (desertfox-workspaces.js). The sheet is the one rule: the walk asks the style whether the group shows, and never repeats the sheet's selector. With no sheet the label shows and stays in the walk.
+    const label_is_shown = (win, item) => {
+      const group = item?.group;
+      if (is_tab(item) || !group || typeof win.getComputedStyle !== "function") return true;
+      try {
+        return win.getComputedStyle(group).display !== "none";
+      } catch (_) {
+        return true;
+      }
+    };
+
     function strip_items(win) {
       const strip = win.gBrowser.tabContainer;
-      const items = strip.ariaFocusableItems;
-      if (!Array.isArray(items) || !("ariaFocusedItem" in strip) || items.length === 0) return undefined;
+      const listed = strip.ariaFocusableItems;
+      if (!Array.isArray(listed) || !("ariaFocusedItem" in strip)) return undefined;
+      const items = listed.filter((item) => label_is_shown(win, item));
+      if (items.length === 0) return undefined;
       const current = strip.ariaFocusedItem ?? win.gBrowser.selectedTab;
       return { strip, items, index: Math.max(0, items.indexOf(current)), current };
     }
@@ -181,8 +196,6 @@
       where.strip.ariaFocusedItem = where.items[Math.min(where.items.length - 1, Math.max(0, pick(where)))];
       return true;
     };
-
-    const is_tab = (item) => item?.localName === "tab";
 
     function strip_open(win) {
       const where = strip_items(win);
