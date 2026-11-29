@@ -115,12 +115,12 @@ compare-add url:
 compare-close:
     node --no-warnings tools/measure/rivals/compare.mjs close
 
-# Build main as pushed and publish it as a beta, by starting the CI beta workflow and watching its run. A failed run is not rerun: start `just beta` again. Needs gh, logged in.
+# Build main as pushed and publish it as a beta, by starting the CI beta workflow and watching its run. The watch polls once a minute to spare the GitHub API limit. A failed run is not rerun: start `just beta` again. Needs gh, logged in.
 beta:
     #!/usr/bin/env bash
     set -euo pipefail
     run_id=$(just beta_dispatch)
-    gh run watch "$run_id" --exit-status
+    gh run watch "$run_id" --exit-status --interval 60
 
 # Start the beta workflow on main and print the id of the run it started on stdout. Run ids only grow, so the id recorded before the dispatch tells this run from older ones.
 [private]
