@@ -1,684 +1,798 @@
-// DesertFox browser module, the visual feature: caret and visual mode on a parent-process about: page (about:preferences, about:support, about:addons). See docs/design/browser_module.md, "Caret and visual mode on about: pages".
-// It uses Firefox's own caret browsing and selection, and the status bar shows CARET, VISUAL or V-LINE. It runs the native commands `mode.caret` and `mode.visual {line?}` that a key leaf of the tree names, and that a later hint pick can call with a `target` element in the run context.
-// Inside a mode the user's keys move Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. They come from the state's `caret_keys` tables, and a fixed table of Vim keys stands in for a mode the extension sends none for. Firefox's own arrow keys work too. `y` in a visual mode copies the selection and goes on in caret mode. Escape ends the mode, and so does a text field taking the focus.
-// The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape, a tab switch, a page that goes away, a closing window, the window losing the focus, the user changing the setting, the module turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
-// In a window it asks the core to load it into the core sandbox, where it defines the commands once per process.
-
-(function desertfox_browser_module_visual(scope) {
-  "use strict";
-  const core = Services.desertfox_browser_module;
-  if (typeof core !== "object" || core === null) return;
-  if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) {
-    try {
-      core.adopt(Components.stack.filename.split(" -> ").pop());
-    } catch (error) {
-      Components.utils.reportError(`DesertFox browser module: the visual feature failed to load: ${error}`);
-    }
-    return;
+// Generated from browser_module/sources/visual.js by tools/build_browser_module.ts (just browser-module). Do not edit: change the source and build again.
+"use strict";
+(() => {
+  // src/shared/text_motion.ts
+  var WORD_CHAR = /[\p{L}\p{N}_]/u;
+  var char_class = (text, index, big) => {
+    const char = text[index];
+    if (char === "\n") return -1;
+    if (/\s/.test(char)) return 0;
+    if (big || WORD_CHAR.test(char)) return 1;
+    return 2;
+  };
+  var line_start_of = (text, index) => text.lastIndexOf("\n", index - 1) + 1;
+  var line_end_of = (text, index) => {
+    const newline = text.indexOf("\n", index);
+    const end = newline < 0 ? text.length : newline;
+    return Math.max(end - 1, line_start_of(text, index));
+  };
+  var first_non_blank_of = (text, index) => {
+    const end = line_end_of(text, index);
+    let at = line_start_of(text, index);
+    while (at < end && char_class(text, at, false) === 0) at++;
+    return at;
+  };
+  var is_empty_line = (text, index) => text[index] === "\n" && (index === 0 || text[index - 1] === "\n");
+  var is_gap = (text, index, big) => char_class(text, index, big) === 0 || text[index] === "\n" && !is_empty_line(text, index);
+  function word_forward(text, from, big) {
+    let index = from;
+    const own = char_class(text, index, big);
+    if (own > 0) while (index < text.length && char_class(text, index, big) === own) index++;
+    else if (own < 0) index++;
+    while (index < text.length && is_gap(text, index, big)) index++;
+    return Math.min(index, text.length - 1);
   }
-  // A failed start must not reach the core's `adopt`, which would turn the whole module off. The feature stays off instead, so the extension sends it no leaf.
-  try {
-    start(core);
-  } catch (error) {
-    core.log_once(`the visual feature is off for this session: ${error}`);
+  function word_back(text, from, big) {
+    let index = Math.max(from - 1, 0);
+    while (index > 0 && is_gap(text, index, big)) index--;
+    if (is_empty_line(text, index)) return index;
+    const own = char_class(text, index, big);
+    while (index > 0 && char_class(text, index - 1, big) === own) index--;
+    return index;
   }
-
-  function start(core) {
-    const missing = ["may_act", "on_shut_down", "on_hello", "watch_session", "send", "deep_active", "is_field", "set_hello_flag", "define_command", "claim_mode_keys", "copy_text"].find((name) => typeof core[name] !== "function");
-    if (missing) throw new Error(`the core has no ${missing}`);
-    const CARET_PREF = "accessibility.browsewithcaret";
-    // "unset", "true" or "false": what the pref was before a mode took it. Empty when no mode holds it.
-    const SAVED_PREF = "desertfox.browser_module.caret_saved";
-    const ENABLED_PREF = "desertfox.browser_module.enabled";
-    const STATE_KEY = "desertfox_browser_module_state";
-    const MAX_FRAME_DEPTH = 4;
-    const ELEMENT_NODE = 1;
-    const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
-
-    // ---- The caret-browsing pref. Windows hold it together: the first takes and saves it, the last gives it back.
-
-    const holders = new Set();
-    // True while this file writes the prefs, so its own change does not look like the user's.
-    let writing = false;
-    const writes = (write) => {
-      writing = true;
-      try {
-        write();
-      } finally {
-        writing = false;
+  function word_end_forward(text, from, big) {
+    let index = from + 1;
+    while (index < text.length && char_class(text, index, big) <= 0) index++;
+    if (index >= text.length) return text.length - 1;
+    const own = char_class(text, index, big);
+    while (index + 1 < text.length && char_class(text, index + 1, big) === own) index++;
+    return index;
+  }
+  function word_end_back(text, from, big) {
+    let index = from;
+    const own = char_class(text, index, big);
+    if (own > 0) while (index > 0 && char_class(text, index, big) === own) index--;
+    else if (index > 0) index--;
+    while (index > 0 && char_class(text, index, big) <= 0 && !is_empty_line(text, index)) index--;
+    return index;
+  }
+  function move_once(text, from, motion) {
+    if (text.length === 0) return 0;
+    const forward = motion.direction === "forward";
+    switch (motion.unit) {
+      case "char": {
+        const next = from + (forward ? 1 : -1);
+        return next >= 0 && next < text.length && text[next] !== "\n" && text[from] !== "\n" ? next : from;
       }
-    };
-
-    function restore_saved_pref() {
-      const saved = Services.prefs.getStringPref(SAVED_PREF, "");
-      if (saved === "") return;
-      writes(() => {
-        try {
-          if (saved === "unset") Services.prefs.clearUserPref(CARET_PREF);
-          else Services.prefs.setBoolPref(CARET_PREF, saved === "true");
-        } finally {
-          Services.prefs.clearUserPref(SAVED_PREF);
-        }
-      });
+      case "word":
+        return forward ? word_forward(text, from, motion.big) : word_back(text, from, motion.big);
+      case "word_end":
+        return forward ? word_end_forward(text, from, motion.big) : word_end_back(text, from, motion.big);
+      case "start":
+        return first_non_blank_of(text, 0);
+      case "end":
+        return first_non_blank_of(text, text.length - 1);
     }
+  }
 
-    function take_caret_pref(win) {
-      if (holders.size === 0) {
-        const was_set = Services.prefs.prefHasUserValue(CARET_PREF);
-        // Saved first: a crash after the next line still leaves the way back.
+  // browser_module/sources/visual_text.js
+  var SHOW_ELEMENT = 1;
+  var SHOW_TEXT = 4;
+  var TEXT_NODE = 3;
+  var MAX_WINDOW_CHARS = 2e5;
+  var MAX_READ_CHARS = 2 * MAX_WINDOW_CHARS;
+  var SKIPPED = "script,style,noscript,template,textarea,input,select,head";
+  var KEEPS_BLANKS = /^(pre|pre-wrap|break-spaces)$/;
+  var KEEPS_NEWLINES = /^(pre|pre-wrap|pre-line|break-spaces)$/;
+  function text_window_of(doc) {
+    const view = doc.defaultView;
+    const root = doc.body ?? doc.documentElement;
+    if (!root) return void 0;
+    const chars = [];
+    const nodes = [];
+    const offsets = [];
+    const block_of = /* @__PURE__ */ new Map();
+    const shown_of = /* @__PURE__ */ new Map();
+    let last_block;
+    let read = 0;
+    const push = (char, node, offset) => {
+      chars.push(char);
+      nodes.push(node);
+      offsets.push(offset);
+    };
+    const drop_blank = () => {
+      if (chars.at(-1) === " ") for (const list of [chars, nodes, offsets]) list.pop();
+    };
+    const end_line = () => {
+      drop_blank();
+      if (chars.length > 0 && chars.at(-1) !== "\n") push("\n", nodes.at(-1), offsets.at(-1) + 1);
+    };
+    const style_of = (element) => view.getComputedStyle(element);
+    const is_inline = (element) => /^(inline|contents)/.test(style_of(element).display);
+    const block_ancestor = (element) => {
+      if (!block_of.has(element)) block_of.set(element, element === root || !element.parentElement || !is_inline(element) ? element : block_ancestor(element.parentElement));
+      return block_of.get(element);
+    };
+    const box_of = (element) => style_of(element).display === "contents" && element.parentElement ? box_of(element.parentElement) : element;
+    const shows = (element) => {
+      if (!shown_of.has(element)) shown_of.set(element, !element.closest(SKIPPED) && style_of(element).visibility === "visible" && box_of(element).checkVisibility());
+      return shown_of.get(element);
+    };
+    const enter_block_of = (element) => {
+      const block = block_ancestor(element);
+      if (last_block !== void 0 && block !== last_block) end_line();
+      last_block = block;
+    };
+    const walker = doc.createTreeWalker(root, SHOW_ELEMENT | SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (chars.length > MAX_WINDOW_CHARS) return void 0;
+      if (node.nodeType !== TEXT_NODE) {
+        if (node.localName === "br" && shows(node)) {
+          enter_block_of(node);
+          drop_blank();
+          push("\n", node, 0);
+        }
+        continue;
+      }
+      const parent = node.parentElement;
+      if (!parent || node.data.length === 0 || !shows(parent)) continue;
+      read += node.data.length;
+      if (read > MAX_READ_CHARS) return void 0;
+      const white_space = style_of(parent).whiteSpace;
+      const keeps_blanks = KEEPS_BLANKS.test(white_space);
+      const keeps_newlines = KEEPS_NEWLINES.test(white_space);
+      if (!keeps_blanks && !/\S/.test(node.data) && !(keeps_newlines && node.data.includes("\n"))) {
+        if (chars.length > 0 && chars.at(-1) !== " " && chars.at(-1) !== "\n" && block_ancestor(parent) === last_block) push(" ", node, 0);
+        continue;
+      }
+      enter_block_of(parent);
+      const data = node.data;
+      for (let at = 0; at < data.length; at++) {
+        const char = data[at];
+        if (char === "\n" && keeps_newlines) {
+          if (!keeps_blanks) drop_blank();
+          push("\n", node, at);
+        } else if (/\s/.test(char) && !keeps_blanks) {
+          if (chars.length > 0 && chars.at(-1) !== " " && chars.at(-1) !== "\n") push(" ", node, at);
+        } else push(char, node, at);
+      }
+    }
+    while (chars.at(-1) === " " || chars.at(-1) === "\n") for (const list of [chars, nodes, offsets]) list.pop();
+    if (chars.length === 0 || chars.length > MAX_WINDOW_CHARS) return void 0;
+    const text = chars.join("");
+    const end_point = { node: nodes.at(-1), offset: offsets.at(-1) + 1 };
+    const point_at = (index) => {
+      if (index >= text.length) return end_point;
+      const node = nodes[index];
+      if (node.nodeType === TEXT_NODE) return { node, offset: offsets[index] };
+      return { node: node.parentNode, offset: Array.prototype.indexOf.call(node.parentNode.childNodes, node) };
+    };
+    function index_at(node, offset) {
+      const range = doc.createRange();
+      let low = 0;
+      let high = text.length;
+      try {
+        range.setStart(node, offset);
+        range.collapse(true);
+        while (low < high) {
+          const middle = low + high >> 1;
+          if (range.comparePoint(nodes[middle], offsets[middle]) >= 0) high = middle;
+          else low = middle + 1;
+        }
+      } catch (_) {
+        return void 0;
+      }
+      return low;
+    }
+    return { text, point_at, index_at };
+  }
+  var clamp = (text, index) => Math.min(Math.max(index, 0), text.length - 1);
+  function caret_of_boundary(text, boundary) {
+    const index = clamp(text, boundary);
+    return text[index] === "\n" && index > 0 && text[index - 1] !== "\n" ? index - 1 : index;
+  }
+  function cursor_of_boundaries(text, anchor, focus) {
+    if (focus > anchor) return { anchor: clamp(text, anchor), caret: clamp(text, focus - 1) };
+    if (focus < anchor) return { anchor: clamp(text, anchor - 1), caret: clamp(text, focus) };
+    return { anchor: clamp(text, focus), caret: clamp(text, focus) };
+  }
+  function boundaries_of_cursor({ anchor, caret }) {
+    return caret >= anchor ? { anchor, focus: caret + 1 } : { anchor: anchor + 1, focus: caret };
+  }
+
+  // browser_module/sources/visual.js
+  (function desertfox_browser_module_visual(scope) {
+    "use strict";
+    const core = Services.desertfox_browser_module;
+    if (typeof core !== "object" || core === null) return;
+    if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) {
+      try {
+        core.adopt(Components.stack.filename.split(" -> ").pop());
+      } catch (error) {
+        Components.utils.reportError(`DesertFox browser module: the visual feature failed to load: ${error}`);
+      }
+      return;
+    }
+    try {
+      start(core);
+    } catch (error) {
+      core.log_once(`the visual feature is off for this session: ${error}`);
+    }
+    function start(core2) {
+      const missing = ["may_act", "on_shut_down", "on_hello", "watch_session", "send", "deep_active", "is_field", "set_hello_flag", "define_command", "claim_mode_keys", "copy_text"].find((name) => typeof core2[name] !== "function");
+      if (missing) throw new Error(`the core has no ${missing}`);
+      const CARET_PREF = "accessibility.browsewithcaret";
+      const SAVED_PREF = "desertfox.browser_module.caret_saved";
+      const ENABLED_PREF = "desertfox.browser_module.enabled";
+      const STATE_KEY = "desertfox_browser_module_state";
+      const MAX_FRAME_DEPTH = 4;
+      const ELEMENT_NODE = 1;
+      const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+      const holders = /* @__PURE__ */ new Set();
+      let writing = false;
+      const writes = (write) => {
+        writing = true;
+        try {
+          write();
+        } finally {
+          writing = false;
+        }
+      };
+      function restore_saved_pref() {
+        const saved = Services.prefs.getStringPref(SAVED_PREF, "");
+        if (saved === "") return;
         writes(() => {
-          Services.prefs.setStringPref(SAVED_PREF, was_set ? String(Services.prefs.getBoolPref(CARET_PREF, false)) : "unset");
-          Services.prefs.setBoolPref(CARET_PREF, true);
+          try {
+            if (saved === "unset") Services.prefs.clearUserPref(CARET_PREF);
+            else Services.prefs.setBoolPref(CARET_PREF, saved === "true");
+          } finally {
+            Services.prefs.clearUserPref(SAVED_PREF);
+          }
         });
       }
-      holders.add(win);
-    }
-
-    function give_back_caret_pref(win) {
-      if (holders.delete(win) && holders.size === 0) restore_saved_pref();
-    }
-
-    // A start after a crash in an earlier session gives back what that session took.
-    restore_saved_pref();
-
-    // ---- The page of a mode.
-
-    const modes = new Map();
-    const MODE_OWNER = "visual";
-
-    const tab_id_of = (tab) => {
-      try {
-        return ExtensionParent.apiManager.global.tabTracker.getId(tab);
-      } catch (_) {
-        return undefined;
+      function take_caret_pref(win) {
+        if (holders.size === 0) {
+          const was_set = Services.prefs.prefHasUserValue(CARET_PREF);
+          writes(() => {
+            Services.prefs.setStringPref(SAVED_PREF, was_set ? String(Services.prefs.getBoolPref(CARET_PREF, false)) : "unset");
+            Services.prefs.setBoolPref(CARET_PREF, true);
+          });
+        }
+        holders.add(win);
       }
-    };
-
-    // The page document of a tab, only for a parent-process about: page. A page in a content process has no window here.
-    function page_document(browser) {
-      if (browser.currentURI?.scheme !== "about") return undefined;
-      return browser.contentWindow?.document ?? undefined;
-    }
-
-    // The focused element and its document, followed through the frames that hold the focus.
-    function focus_of(doc) {
-      let element = core.deep_active(doc);
-      for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
-        const inner = element && (element.localName === "iframe" || element.localName === "frame" || element.localName === "browser") ? element.contentDocument : null;
-        if (!inner) break;
-        doc = inner;
-        element = core.deep_active(inner);
+      function give_back_caret_pref(win) {
+        if (holders.delete(win) && holders.size === 0) restore_saved_pref();
       }
-      return { doc, element };
-    }
-
-    const is_target = (target) => typeof target === "object" && target !== null && target.nodeType === ELEMENT_NODE && !!target.ownerDocument?.defaultView;
-
-    // Fractions of the view, tried in turn for text to start visual mode on.
-    const START_POINTS = [[0.25, 0.25], [0.5, 0.3], [0.3, 0.5], [0.5, 0.5], [0.2, 0.15], [0.6, 0.2], [0.4, 0.7], [0.15, 0.4]];
-
-    // Puts Firefox's own selection where visual mode starts: the target's contents, the selection that exists, or the text at a point of the view. Gives false when there is none, so no mode starts.
-    // `started`, when given, receives the caret the selection grew from, so line visual mode can keep its exact character.
-    function select_for_visual(doc, target, line, started) {
-      const selection = doc.defaultView.getSelection();
-      if (target) {
-        selection.selectAllChildren(target);
+      restore_saved_pref();
+      const modes = /* @__PURE__ */ new Map();
+      const MODE_OWNER = "visual";
+      const tab_id_of = (tab) => {
+        try {
+          return ExtensionParent.apiManager.global.tabTracker.getId(tab);
+        } catch (_) {
+          return void 0;
+        }
+      };
+      function page_document(browser) {
+        if (browser.currentURI?.scheme !== "about") return void 0;
+        return browser.contentWindow?.document ?? void 0;
+      }
+      function focus_of(doc) {
+        let element = core2.deep_active(doc);
+        for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+          const inner = element && (element.localName === "iframe" || element.localName === "frame" || element.localName === "browser") ? element.contentDocument : null;
+          if (!inner) break;
+          doc = inner;
+          element = core2.deep_active(inner);
+        }
+        return { doc, element };
+      }
+      const is_target = (target) => typeof target === "object" && target !== null && target.nodeType === ELEMENT_NODE && !!target.ownerDocument?.defaultView;
+      const START_POINTS = [[0.25, 0.25], [0.5, 0.3], [0.3, 0.5], [0.5, 0.5], [0.2, 0.15], [0.6, 0.2], [0.4, 0.7], [0.15, 0.4]];
+      function select_for_visual(doc, target, line, started) {
+        const selection = doc.defaultView.getSelection();
+        if (target) {
+          selection.selectAllChildren(target);
+          return !selection.isCollapsed;
+        }
+        if (started && selection.rangeCount > 0) started.caret = { node: selection.focusNode, offset: selection.focusOffset };
+        if (selection.rangeCount > 0 && extend_here(selection, line)) return true;
+        const view = doc.defaultView;
+        for (const [x, y] of START_POINTS) {
+          const place = doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
+          if (!place) continue;
+          selection.collapse(place.offsetNode, place.offset);
+          if (started) started.caret = { node: place.offsetNode, offset: place.offset };
+          if (extend_here(selection, line)) return true;
+        }
+        return false;
+      }
+      function caret_at_first_text(doc, target) {
+        const walker = doc.createTreeWalker(target, SHOW_TEXT2);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (!/\S/.test(node.data)) continue;
+          doc.defaultView.getSelection().collapse(node, node.data.search(/\S/));
+          return true;
+        }
+        return false;
+      }
+      function extend_here(selection, line) {
+        if (line) {
+          selection.modify("move", "backward", "lineboundary");
+          selection.modify("extend", "forward", "lineboundary");
+        } else if (selection.isCollapsed) selection.modify("extend", "forward", "character");
         return !selection.isCollapsed;
       }
-      // A caret that sits on no text (about:config leaves it in its toolbar after a search) extends over nothing, so the points below take over.
-      if (started && selection.rangeCount > 0) started.caret = { node: selection.focusNode, offset: selection.focusOffset };
-      if (selection.rangeCount > 0 && extend_here(selection, line)) return true;
-      // No text to extend over: try a few points of the view until one has some.
-      const view = doc.defaultView;
-      for (const [x, y] of START_POINTS) {
-        const place = doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
-        if (!place) continue;
-        selection.collapse(place.offsetNode, place.offset);
-        if (started) started.caret = { node: place.offsetNode, offset: place.offset };
-        if (extend_here(selection, line)) return true;
+      const MOVES = /* @__PURE__ */ new Map([
+        ["char_back", ["backward", "character"]],
+        ["char_forward", ["forward", "character"]],
+        ["line_down", ["forward", "line"]],
+        ["line_up", ["backward", "line"]],
+        ["word_back", ["backward", "word"]],
+        ["line_start", ["backward", "lineboundary"]],
+        ["line_end", ["forward", "lineboundary"]]
+      ]);
+      const WHOLE_DOCUMENT_MOVES = /* @__PURE__ */ new Set(["text_start", "text_end"]);
+      const TEXT_MOTIONS = /* @__PURE__ */ new Map([
+        ["big_word_forward", { unit: "word", direction: "forward", big: true }],
+        ["big_word_back", { unit: "word", direction: "back", big: true }],
+        ["word_end_forward", { unit: "word_end", direction: "forward", big: false }],
+        ["word_end_back", { unit: "word_end", direction: "back", big: false }],
+        ["big_word_end_forward", { unit: "word_end", direction: "forward", big: true }],
+        ["big_word_end_back", { unit: "word_end", direction: "back", big: true }]
+      ]);
+      const MODE_SWITCHES = /* @__PURE__ */ new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
+      const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank"]);
+      const MAX_COUNT = 99;
+      const SCROLLS = /^(auto|scroll)$/;
+      const SHOW_TEXT2 = 4;
+      const TEXT_NODE2 = 3;
+      const same_place = (selection, node, offset) => selection.focusNode === node && selection.focusOffset === offset;
+      function next_word_start(selection, alter) {
+        selection.modify(alter, "forward", "word");
+        const node = selection.focusNode;
+        const offset = selection.focusOffset;
+        selection.modify(alter, "forward", "word");
+        if (same_place(selection, node, offset)) return;
+        selection.modify(alter, "backward", "word");
       }
-      return false;
-    }
-
-    // Puts the caret at the start of the target's first text, as a hint pick asks. Gives false when the target has none.
-    function caret_at_first_text(doc, target) {
-      const walker = doc.createTreeWalker(target, SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!/\S/.test(node.data)) continue;
-        doc.defaultView.getSelection().collapse(node, node.data.search(/\S/));
-        return true;
-      }
-      return false;
-    }
-
-    // Takes the line, or one character, from the caret. A collapsed selection stays collapsed where there is no text.
-    function extend_here(selection, line) {
-      if (line) {
-        selection.modify("move", "backward", "lineboundary");
-        selection.modify("extend", "forward", "lineboundary");
-      } else if (selection.isCollapsed) selection.modify("extend", "forward", "character");
-      return !selection.isCollapsed;
-    }
-
-    // ---- Moves inside a mode. Each is a Selection.modify on the page's own window, so the page gets no key event to see or cancel.
-
-    // Op to [direction, granularity]. `word_forward`, `text_start` and `text_end` are moves of their own below, and `swap` and `yank` are no moves.
-    const MOVES = new Map([
-      ["char_back", ["backward", "character"]],
-      ["char_forward", ["forward", "character"]],
-      ["line_down", ["forward", "line"]],
-      ["line_up", ["backward", "line"]],
-      ["word_back", ["backward", "word"]],
-      ["line_start", ["backward", "lineboundary"]],
-      ["line_end", ["forward", "lineboundary"]],
-    ]);
-    const WHOLE_DOCUMENT_MOVES = new Set(["text_start", "text_end"]);
-    const MODE_SWITCHES = new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
-    const VISUAL_ONLY_OPS = new Set(["swap", "yank"]);
-    const MAX_COUNT = 99;
-    const SCROLLS = /^(auto|scroll)$/;
-    const SHOW_TEXT = 4;
-    const TEXT_NODE = 3;
-
-    const same_place = (selection, node, offset) => selection.focusNode === node && selection.focusOffset === offset;
-
-    // Vim's w goes to the start of the next word. Firefox's forward word stops at the end of a word where `layout.word_select.eat_space_to_next_word` is off (the default outside Windows, measured on Linux), so the move goes two word ends on and back one word start. A second forward move that goes nowhere means the last word, which keeps the first move.
-    function next_word_start(selection, alter) {
-      selection.modify(alter, "forward", "word");
-      const node = selection.focusNode;
-      const offset = selection.focusOffset;
-      selection.modify(alter, "forward", "word");
-      if (same_place(selection, node, offset)) return;
-      selection.modify(alter, "backward", "word");
-    }
-
-    // Firefox's Selection.modify takes no "documentboundary" (measured: the caret stays), so gg and G go to the first and last text that shows. G walks back from the end, so it stops at the first text it finds.
-    function document_end(doc, forward) {
-      const walker = doc.createTreeWalker(doc.body ?? doc.documentElement, SHOW_TEXT);
-      const step = forward ? () => walker.previousNode() : () => walker.nextNode();
-      if (forward) while (walker.lastChild());
-      for (let node = forward ? walker.currentNode : step(); node; node = step()) {
-        if (node.nodeType !== TEXT_NODE || !/\S/.test(node.data) || !node.parentElement?.checkVisibility()) continue;
-        return { node, offset: forward ? node.data.length : node.data.search(/\S/) };
-      }
-      return undefined;
-    }
-
-    function go_to_document_end(record, selection, forward) {
-      const place = document_end(record.doc, forward);
-      if (!place) return;
-      if (record.mode === "caret") selection.collapse(place.node, place.offset);
-      else selection.extend(place.node, place.offset);
-    }
-
-    // A mode with no caret starts on the text at a point of the view.
-    function place_caret(record, selection) {
-      if (selection.rangeCount > 0) return true;
-      const view = record.doc.defaultView;
-      for (const [x, y] of START_POINTS) {
-        const place = record.doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
-        if (!place) continue;
-        selection.collapse(place.offsetNode, place.offset);
-        return true;
-      }
-      return false;
-    }
-
-    // Caret mode starts on text. A caret on an element, as about:config leaves it in its toolbar after a search, does not move by line. This runs once, at entry: a later move that lands on a blank line or an image leaves the caret there.
-    function start_caret_on_text(record) {
-      const selection = record.doc.defaultView.getSelection();
-      if (selection.rangeCount > 0 && selection.focusNode?.nodeType !== TEXT_NODE) selection.removeAllRanges();
-      place_caret(record, selection);
-    }
-
-    function move(record, op, count) {
-      const selection = record.doc.defaultView.getSelection();
-      if (!place_caret(record, selection)) return;
-      const exact_lines = record.mode === "visual_line" && record.anchor && record.focus;
-      if (exact_lines) selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
-      const keeps_goal = exact_lines && (op === "line_up" || op === "line_down");
-      if (keeps_goal) record.goal_x ??= focus_rect(record.doc, selection)?.left;
-      const alter = record.mode === "caret" ? "move" : "extend";
-      const times = WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
-      for (let step = 0; step < times; step++) {
-        if (WHOLE_DOCUMENT_MOVES.has(op)) go_to_document_end(record, selection, op === "text_end");
-        else if (op === "word_forward") next_word_start(selection, alter);
-        else {
-          const [direction, granularity] = MOVES.get(op);
-          selection.modify(alter, direction, granularity);
-          // Line visual mode takes whole lines as it grows, though a line above the start takes in only the start's line start.
-          if (record.mode === "visual_line" && !exact_lines && granularity === "line") selection.modify(alter, direction, "lineboundary");
+      function document_end(doc, forward) {
+        const walker = doc.createTreeWalker(doc.body ?? doc.documentElement, SHOW_TEXT2);
+        const step = forward ? () => walker.previousNode() : () => walker.nextNode();
+        if (forward) while (walker.lastChild()) ;
+        for (let node = forward ? walker.currentNode : step(); node; node = step()) {
+          if (node.nodeType !== TEXT_NODE2 || !/\S/.test(node.data) || !node.parentElement?.checkVisibility()) continue;
+          return { node, offset: forward ? node.data.length : node.data.search(/\S/) };
         }
+        return void 0;
       }
-      if (keeps_goal) {
+      function move_over_text(record, selection, motion, count) {
+        const text_window = text_window_of(record.doc);
+        const focus = text_window?.index_at(selection.focusNode, selection.focusOffset);
+        if (focus === void 0) return;
+        const { text } = text_window;
+        if (record.mode === "caret") {
+          let caret = caret_of_boundary(text, focus);
+          for (let step = 0; step < count; step++) caret = move_once(text, caret, motion);
+          const place = text_window.point_at(caret);
+          selection.collapse(place.node, place.offset);
+          return;
+        }
+        const anchor = text_window.index_at(selection.anchorNode, selection.anchorOffset);
+        if (anchor === void 0) return;
+        const by_lines = record.mode === "visual_line";
+        const cursor = by_lines ? { anchor: caret_of_boundary(text, anchor), caret: caret_of_boundary(text, focus) } : cursor_of_boundaries(text, anchor, focus);
+        for (let step = 0; step < count; step++) cursor.caret = move_once(text, cursor.caret, motion);
+        const ends = by_lines ? { anchor: cursor.anchor, focus: cursor.caret } : boundaries_of_cursor(cursor);
+        const [from, to] = [text_window.point_at(ends.anchor), text_window.point_at(ends.focus)];
+        selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
+      }
+      function go_to_document_end(record, selection, forward) {
+        const place = document_end(record.doc, forward);
+        if (!place) return;
+        if (record.mode === "caret") selection.collapse(place.node, place.offset);
+        else selection.extend(place.node, place.offset);
+      }
+      function place_caret(record, selection) {
+        if (selection.rangeCount > 0) return true;
+        const view = record.doc.defaultView;
+        for (const [x, y] of START_POINTS) {
+          const place = record.doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
+          if (!place) continue;
+          selection.collapse(place.offsetNode, place.offset);
+          return true;
+        }
+        return false;
+      }
+      function start_caret_on_text(record) {
+        const selection = record.doc.defaultView.getSelection();
+        if (selection.rangeCount > 0 && selection.focusNode?.nodeType !== TEXT_NODE2) selection.removeAllRanges();
+        place_caret(record, selection);
+      }
+      function move(record, op, count) {
+        const selection = record.doc.defaultView.getSelection();
+        if (!place_caret(record, selection)) return;
+        const exact_lines = record.mode === "visual_line" && record.anchor && record.focus;
+        if (exact_lines) selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
+        const keeps_goal = exact_lines && (op === "line_up" || op === "line_down");
+        if (keeps_goal) record.goal_x ??= focus_rect(record.doc, selection)?.left;
+        const alter = record.mode === "caret" ? "move" : "extend";
+        const times = WHOLE_DOCUMENT_MOVES.has(op) || TEXT_MOTIONS.has(op) ? 1 : count;
+        for (let step = 0; step < times; step++) {
+          if (TEXT_MOTIONS.has(op)) move_over_text(record, selection, TEXT_MOTIONS.get(op), count);
+          else if (WHOLE_DOCUMENT_MOVES.has(op)) go_to_document_end(record, selection, op === "text_end");
+          else if (op === "word_forward") next_word_start(selection, alter);
+          else {
+            const [direction, granularity] = MOVES.get(op);
+            selection.modify(alter, direction, granularity);
+            if (record.mode === "visual_line" && !exact_lines && granularity === "line") selection.modify(alter, direction, "lineboundary");
+          }
+        }
+        if (keeps_goal) {
+          show_focus(record.doc, selection);
+          return_to_goal_column(record, selection);
+        }
+        if (exact_lines) {
+          record.focus = { node: selection.focusNode, offset: selection.focusOffset };
+          extend_to_lines(selection);
+        }
         show_focus(record.doc, selection);
-        return_to_goal_column(record, selection);
       }
-      if (exact_lines) {
-        record.focus = { node: selection.focusNode, offset: selection.focusOffset };
-        extend_to_lines(selection);
+      function focus_rect(doc, selection) {
+        if (!selection.focusNode) return void 0;
+        const range = doc.createRange();
+        range.setStart(selection.focusNode, selection.focusOffset);
+        range.collapse(true);
+        return range.getClientRects()[0] ?? range.getBoundingClientRect();
       }
-      show_focus(record.doc, selection);
-    }
-
-    function focus_rect(doc, selection) {
-      if (!selection.focusNode) return undefined;
-      const range = doc.createRange();
-      range.setStart(selection.focusNode, selection.focusOffset);
-      range.collapse(true);
-      return range.getClientRects()[0] ?? range.getBoundingClientRect();
-    }
-
-    // Firefox keeps its x goal only over consecutive `modify` calls, and the restore before and the paint after each press reset it, so the saved x is hit-tested on the new line. A miss (no text there, or a hit more than a line away) keeps Firefox's own answer.
-    function return_to_goal_column(record, selection) {
-      if (record.goal_x === undefined) return;
-      const line = focus_rect(record.doc, selection);
-      if (!line) return;
-      const middle = (line.top + line.bottom) / 2;
-      const place = record.doc.caretPositionFromPoint?.(record.goal_x, middle);
-      if (place?.offsetNode?.nodeType !== TEXT_NODE) return;
-      const firefox_focus = { node: selection.focusNode, offset: selection.focusOffset };
-      selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, place.offsetNode, place.offset);
-      const landed = focus_rect(record.doc, selection);
-      if (landed && Math.abs((landed.top + landed.bottom) / 2 - middle) <= line.bottom - line.top) return;
-      selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, firefox_focus.node, firefox_focus.offset);
-    }
-
-    // Selection.modify leaves the view where it is (measured), so the focus end is brought into view here: each box that scrolls, from the inside out, then the page. The selection's own scrollIntoView is not there for chrome code (measured).
-    function show_focus(doc, selection) {
-      const node = selection.focusNode;
-      if (!node) return;
-      const range = doc.createRange();
-      range.setStart(node, selection.focusOffset);
-      range.collapse(true);
-      const place = () => range.getClientRects()[0] ?? range.getBoundingClientRect();
-      const view = doc.defaultView;
-      for (let box = node.nodeType === ELEMENT_NODE ? node : node.parentElement; box && box !== doc.documentElement && box !== doc.body; box = box.parentElement) {
-        if (box.scrollHeight <= box.clientHeight || !SCROLLS.test(view.getComputedStyle(box).overflowY)) continue;
-        const top = box.getBoundingClientRect().top + box.clientTop;
-        const { top: focus_top, bottom: focus_bottom } = place();
-        if (focus_top < top) box.scrollTop -= top - focus_top;
-        else if (focus_bottom > top + box.clientHeight) box.scrollTop += focus_bottom - top - box.clientHeight;
+      function return_to_goal_column(record, selection) {
+        if (record.goal_x === void 0) return;
+        const line = focus_rect(record.doc, selection);
+        if (!line) return;
+        const middle = (line.top + line.bottom) / 2;
+        const place = record.doc.caretPositionFromPoint?.(record.goal_x, middle);
+        if (place?.offsetNode?.nodeType !== TEXT_NODE2) return;
+        const firefox_focus = { node: selection.focusNode, offset: selection.focusOffset };
+        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, place.offsetNode, place.offset);
+        const landed = focus_rect(record.doc, selection);
+        if (landed && Math.abs((landed.top + landed.bottom) / 2 - middle) <= line.bottom - line.top) return;
+        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, firefox_focus.node, firefox_focus.offset);
       }
-      const { top, bottom } = place();
-      if (top < 0) view.scrollBy(0, top);
-      else if (bottom > view.innerHeight) view.scrollBy(0, bottom - view.innerHeight);
-    }
-
-    // A private tab's text goes on as private data: the core's `copy_text` marks it through the clipboard helper's `Sensitive` flag, and it still pastes after the private window closes.
-    function copy_text(record, text) {
-      core.copy_text(text, record.doc.defaultView);
-    }
-
-    // A larger copy is refused, so a held key cannot fill the clipboard with megabytes.
-    const MAX_COPY_CHARS = 1_000_000;
-
-    // Copies the selection's plain text, then leaves visual mode for caret mode with the caret where the focus end was, as the web page's yank does. An empty or oversize selection copies nothing and keeps the mode, so the user can retry.
-    // Only the claim calls this, and it takes no argument: a page cannot make it run, and it reads no text but the selection's.
-    function yank(record) {
-      const selection = record.doc.defaultView.getSelection();
-      const text = selection.toString();
-      if (text.length === 0) return;
-      if (text.length > MAX_COPY_CHARS) return core.log_once(`visual mode copied nothing: the selection is over ${MAX_COPY_CHARS} characters`);
-      // A refused copy keeps the mode and the selection, so the user can retry.
-      try {
-        copy_text(record, text);
-      } catch (error) {
-        return core.log_once(`visual mode copied nothing: ${error}`);
-      }
-      selection.collapse(selection.focusNode, selection.focusOffset);
-      record.mode = "caret";
-      report(record, "caret");
-      notify_copied(record, text.length);
-    }
-
-    // The extension builds the toast from the id and the count, so the copied text stays here. A held y sends at most one per tab per NOTICE_MIN_GAP_MS.
-    const NOTICE_MIN_GAP_MS = 250;
-    const last_notice_at = new WeakMap();
-    function notify_copied(record, count) {
-      const tab_id = tab_id_of(record.tab);
-      const now = Date.now();
-      if (tab_id === undefined || now - (last_notice_at.get(record.tab) ?? Number.NEGATIVE_INFINITY) < NOTICE_MIN_GAP_MS) return;
-      last_notice_at.set(record.tab, now);
-      const sent = core.send("notice.show", { tab_id, notice: "copied_chars", n: count });
-      if (!sent.ok) core.log_once(`the copy notice was not sent: ${sent.problem}`);
-    }
-
-    // v and V change the mode on the live record, so the pref stays held and the selection is kept as the web page keeps its cursor: line visual mode paints whole lines from the anchor to the caret, and both ends stay on the characters the user put them on (`record.anchor` and `record.focus`, kept while the mode is line visual), and the selection shows the lines they sit on.
-    function switch_mode(record, mode) {
-      const from = record.mode;
-      if (from === mode) return;
-      const selection = record.doc.defaultView.getSelection();
-      if (mode === "caret") {
-        selection.collapse(selection.focusNode, selection.focusOffset);
-      } else if (from === "caret") {
-        const caret = selection.rangeCount > 0 ? { node: selection.focusNode, offset: selection.focusOffset } : undefined;
-        if (!select_for_visual(record.doc, undefined, mode === "visual_line")) return;
-        record.anchor = mode === "visual_line" ? caret : undefined;
-        record.focus = record.anchor;
-      } else if (mode === "visual_line") {
-        record.anchor = { node: selection.anchorNode, offset: selection.anchorOffset };
-        record.focus = { node: selection.focusNode, offset: selection.focusOffset };
-        extend_to_lines(selection);
-      } else if (record.anchor && record.focus) {
-        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
-      }
-      if (mode !== "visual_line") record.anchor = record.focus = undefined;
-      record.mode = mode;
-      report(record, mode);
-    }
-
-    // Takes whole lines from the anchor's line to the focus's line, the focus end staying the focus end.
-    function extend_to_lines(selection) {
-      const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
-      const backward = anchorNode === focusNode ? anchorOffset > focusOffset : (anchorNode.compareDocumentPosition(focusNode) & 2) !== 0;
-      const line_end_of = (node, offset, direction) => {
-        selection.collapse(node, offset);
-        selection.modify("move", direction, "lineboundary");
-        return { node: selection.focusNode, offset: selection.focusOffset };
-      };
-      const anchor = line_end_of(anchorNode, anchorOffset, backward ? "forward" : "backward");
-      const focus = line_end_of(focusNode, focusOffset, backward ? "backward" : "forward");
-      selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
-    }
-
-    function swap_ends(record) {
-      const selection = record.doc.defaultView.getSelection();
-      if (selection.rangeCount === 0) return;
-      if (record.anchor && record.focus) {
-        [record.anchor, record.focus] = [record.focus, record.anchor];
-        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
-        extend_to_lines(selection);
-        return;
-      }
-      selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset);
-    }
-
-    // The web page rule for unbound keys in a caret mode (`cancels_unbound_key` in src/content/key_flow.ts): a reading mode keeps site shortcuts away from the caret. This file has no build step to import it, so test/browser_module/visual.test.ts holds the two to the same answers.
-    // Focus moves, function keys, page scrolls and Escape reach the page, and so does every chord. The arrow keys are Firefox's own caret moves here, so they pass too.
-    const KEYS_PAST_READING_MODES = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)>$/;
-    const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
-    const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
-
-    // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
-
-    // A copy of CARET_KEY_OPS, CARET_KEY_MODES and the row limits in src/shared/browser_module_protocol.ts. test/browser_module/visual.test.ts keeps them equal.
-    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line"];
-    const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
-    const MAX_KEY_ROWS = 32;
-    const MAX_KEY_TOKENS = 2;
-    const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
-    const ARROW_KEY = /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/;
-    // is_reserved_caret_key in the protocol: no row takes an arrow, and none takes Escape, which always ends the mode.
-    const is_reserved_key = (key) => ARROW_KEY.test(key) || key === "<Escape>";
-    const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-
-    // The table of a module whose DesertFox sends none, the default keymap's keys.
-    const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["0", "line_start"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
-    const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
-    const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
-    const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
-    const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of([...VISUAL_ROWS, ["V", "to_visual_line"]]), visual_line: fixed_table_of([...VISUAL_ROWS, ["v", "to_visual"], ["V", "to_caret"]]) };
-
-    // caret_keys_of in the protocol: the rows came from the extension, so each is checked again here. A bad table is undefined, and its mode keeps the fixed table. A row with an op this file does not know, or with a reserved key, is skipped.
-    function table_of(rows) {
-      if (!Array.isArray(rows) || rows.length > MAX_KEY_ROWS) return undefined;
-      const ops = new Map();
-      const prefixes = new Set();
-      for (const row of rows) {
-        const keys = is_record(row) && Array.isArray(row.keys) ? row.keys : [];
-        if (!is_record(row) || typeof row.op !== "string" || keys.length === 0 || keys.length > MAX_KEY_TOKENS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return undefined;
-        if (!CARET_KEY_OPS.includes(row.op) || keys.some(is_reserved_key)) continue;
-        const joined = keys.join(" ");
-        // One row that begins another would hide it.
-        if (ops.has(joined) || prefixes.has(joined) || (keys.length > 1 && ops.has(keys[0]))) return undefined;
-        if (keys.length > 1) prefixes.add(keys[0]);
-        ops.set(joined, row.op);
-      }
-      return { ops, prefixes };
-    }
-
-    // The tables of the state's `caret_keys`, per mode. A mode with none, or a bad one, keeps the fixed table.
-    function read_caret_keys(value) {
-      const tables = new Map();
-      if (!is_record(value)) return tables;
-      for (const mode of CARET_KEY_MODES) {
-        const table = value[mode] === undefined ? undefined : table_of(value[mode]);
-        if (table) tables.set(mode, table);
-      }
-      return tables;
-    }
-
-    let user_tables = new Map();
-    const table_for = (mode) => user_tables.get(mode) ?? FIXED_TABLES[mode];
-
-    function run_op(record, op, count) {
-      if (op !== "line_up" && op !== "line_down") record.goal_x = undefined;
-      if (op === "swap") swap_ends(record);
-      else if (op === "yank") yank(record);
-      else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
-      else move(record, op, count);
-    }
-
-    // A count and a half-typed prefix sit on the record, so they end with the mode. A prefix and then a key that ends no row drops the prefix, and the key counts on its own.
-    function claim_key({ window: win, browser, document, token }) {
-      const record = modes.get(win);
-      if (!record || record.browser !== browser || (document !== record.doc && document !== record.top_doc)) return false;
-      const table = table_for(record.mode);
-      const typed = record.typed;
-      const prefix = typed.prefix;
-      typed.prefix = undefined;
-      const after_prefix = prefix === undefined ? undefined : table.ops.get(`${prefix} ${token}`);
-      if (after_prefix === undefined) {
-        if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
-          typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
-          return true;
+      function show_focus(doc, selection) {
+        const node = selection.focusNode;
+        if (!node) return;
+        const range = doc.createRange();
+        range.setStart(node, selection.focusOffset);
+        range.collapse(true);
+        const place = () => range.getClientRects()[0] ?? range.getBoundingClientRect();
+        const view = doc.defaultView;
+        for (let box = node.nodeType === ELEMENT_NODE ? node : node.parentElement; box && box !== doc.documentElement && box !== doc.body; box = box.parentElement) {
+          if (box.scrollHeight <= box.clientHeight || !SCROLLS.test(view.getComputedStyle(box).overflowY)) continue;
+          const top2 = box.getBoundingClientRect().top + box.clientTop;
+          const { top: focus_top, bottom: focus_bottom } = place();
+          if (focus_top < top2) box.scrollTop -= top2 - focus_top;
+          else if (focus_bottom > top2 + box.clientHeight) box.scrollTop += focus_bottom - top2 - box.clientHeight;
         }
-        if (ARROW_KEY.test(token)) return false;
-        if (table.prefixes.has(token)) {
-          typed.prefix = token;
-          return true;
-        }
+        const { top, bottom } = place();
+        if (top < 0) view.scrollBy(0, top);
+        else if (bottom > view.innerHeight) view.scrollBy(0, bottom - view.innerHeight);
       }
-      const count = Math.max(1, typed.count);
-      typed.count = 0;
-      const op = after_prefix ?? table.ops.get(token);
-      if (op === undefined || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op))) return cancels_in_reading_mode(token);
-      return take(() => run_op(record, op, count));
-
-      // An error here ends the mode, so a broken move never keeps keys.
-      function take(run) {
+      function copy_text(record, text) {
+        core2.copy_text(text, record.doc.defaultView);
+      }
+      const MAX_COPY_CHARS = 1e6;
+      function yank(record) {
+        const selection = record.doc.defaultView.getSelection();
+        const text = selection.toString();
+        if (text.length === 0) return;
+        if (text.length > MAX_COPY_CHARS) return core2.log_once(`visual mode copied nothing: the selection is over ${MAX_COPY_CHARS} characters`);
         try {
-          run();
+          copy_text(record, text);
         } catch (error) {
-          core.log_once(`visual mode ended after an error: ${error}`);
-          leave(win);
+          return core2.log_once(`visual mode copied nothing: ${error}`);
         }
-        return true;
+        selection.collapse(selection.focusNode, selection.focusOffset);
+        record.mode = "caret";
+        report(record, "caret");
+        notify_copied(record, text.length);
       }
-    }
-
-    // A frame of another process (an extension's options in about:addons) may hold a field this process cannot see, so it counts as one.
-    const takes_typing = (element) => core.is_field(element) || element?.isRemoteBrowser === true;
-
-    // A text field that takes the focus ends the mode, so the field gets its keys and the bar stops saying CARET.
-    function end_on_field_focus(record) {
-      if (takes_typing(focus_of(record.top_doc).element) || (record.doc !== record.top_doc && takes_typing(core.deep_active(record.doc)))) leave(record.win);
-    }
-
-    // ---- Entering and leaving.
-
-    function report(record, mode) {
-      const tab_id = tab_id_of(record.tab);
-      if (tab_id === undefined) return core.log_once("the visual mode was not reported: the tab has no id");
-      const sent = core.send("visual.report", { tab_id, mode });
-      if (!sent.ok) core.log_once(`the visual mode was not reported: ${sent.problem}`);
-    }
-
-    // `quiet` leaves the report to the mode that replaces this one. Every step runs, so the pref goes back even when a step throws.
-    function leave(win, { drop_selection = false, quiet = false } = {}) {
-      const record = modes.get(win);
-      if (!record) return;
-      modes.delete(win);
-      core.leave_mode?.(win, MODE_OWNER);
-      try {
-        for (const undo of record.undo.splice(0)) {
-          try {
-            undo();
-          } catch (error) {
-            core.log_once(`a visual mode listener was not removed: ${error}`);
+      const NOTICE_MIN_GAP_MS = 250;
+      const last_notice_at = /* @__PURE__ */ new WeakMap();
+      function notify_copied(record, count) {
+        const tab_id = tab_id_of(record.tab);
+        const now = Date.now();
+        if (tab_id === void 0 || now - (last_notice_at.get(record.tab) ?? Number.NEGATIVE_INFINITY) < NOTICE_MIN_GAP_MS) return;
+        last_notice_at.set(record.tab, now);
+        const sent = core2.send("notice.show", { tab_id, notice: "copied_chars", n: count });
+        if (!sent.ok) core2.log_once(`the copy notice was not sent: ${sent.problem}`);
+      }
+      function switch_mode(record, mode) {
+        const from = record.mode;
+        if (from === mode) return;
+        const selection = record.doc.defaultView.getSelection();
+        if (mode === "caret") {
+          selection.collapse(selection.focusNode, selection.focusOffset);
+        } else if (from === "caret") {
+          const caret = selection.rangeCount > 0 ? { node: selection.focusNode, offset: selection.focusOffset } : void 0;
+          if (!select_for_visual(record.doc, void 0, mode === "visual_line")) return;
+          record.anchor = mode === "visual_line" ? caret : void 0;
+          record.focus = record.anchor;
+        } else if (mode === "visual_line") {
+          [record.anchor, record.focus] = caret_ends_of(record.doc, selection);
+          extend_to_lines(selection);
+        } else if (record.anchor && record.focus) {
+          selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
+        }
+        if (mode !== "visual_line") record.anchor = record.focus = void 0;
+        record.mode = mode;
+        report(record, mode);
+      }
+      function caret_ends_of(doc, selection) {
+        const boundaries = [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
+        const text_window = text_window_of(doc);
+        const [anchor, focus] = boundaries.map(({ node, offset }) => text_window?.index_at(node, offset));
+        if (anchor === void 0 || focus === void 0) return boundaries;
+        const cursor = cursor_of_boundaries(text_window.text, anchor, focus);
+        return [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
+      }
+      function extend_to_lines(selection) {
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+        const backward = anchorNode === focusNode ? anchorOffset > focusOffset : (anchorNode.compareDocumentPosition(focusNode) & 2) !== 0;
+        const line_end_of2 = (node, offset, direction) => {
+          selection.collapse(node, offset);
+          selection.modify("move", direction, "lineboundary");
+          return { node: selection.focusNode, offset: selection.focusOffset };
+        };
+        const anchor = line_end_of2(anchorNode, anchorOffset, backward ? "forward" : "backward");
+        const focus = line_end_of2(focusNode, focusOffset, backward ? "backward" : "forward");
+        selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+      }
+      function swap_ends(record) {
+        const selection = record.doc.defaultView.getSelection();
+        if (selection.rangeCount === 0) return;
+        if (record.anchor && record.focus) {
+          [record.anchor, record.focus] = [record.focus, record.anchor];
+          selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
+          extend_to_lines(selection);
+          return;
+        }
+        selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset);
+      }
+      const KEYS_PAST_READING_MODES = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)>$/;
+      const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
+      const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
+      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward"];
+      const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
+      const MAX_KEY_ROWS = 32;
+      const MAX_KEY_TOKENS = 2;
+      const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
+      const ARROW_KEY = /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/;
+      const is_reserved_key = (key) => ARROW_KEY.test(key) || key === "<Escape>";
+      const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+      const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
+      const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
+      const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
+      const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
+      const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of([...VISUAL_ROWS, ["V", "to_visual_line"]]), visual_line: fixed_table_of([...VISUAL_ROWS, ["v", "to_visual"], ["V", "to_caret"]]) };
+      function table_of(rows) {
+        if (!Array.isArray(rows) || rows.length > MAX_KEY_ROWS) return void 0;
+        const ops = /* @__PURE__ */ new Map();
+        const prefixes = /* @__PURE__ */ new Set();
+        for (const row of rows) {
+          const keys = is_record(row) && Array.isArray(row.keys) ? row.keys : [];
+          if (!is_record(row) || typeof row.op !== "string" || keys.length === 0 || keys.length > MAX_KEY_TOKENS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return void 0;
+          if (!CARET_KEY_OPS.includes(row.op) || keys.some(is_reserved_key)) continue;
+          const joined = keys.join(" ");
+          if (ops.has(joined) || prefixes.has(joined) || keys.length > 1 && ops.has(keys[0])) return void 0;
+          if (keys.length > 1) prefixes.add(keys[0]);
+          ops.set(joined, row.op);
+        }
+        return { ops, prefixes };
+      }
+      function read_caret_keys(value) {
+        const tables = /* @__PURE__ */ new Map();
+        if (!is_record(value)) return tables;
+        for (const mode of CARET_KEY_MODES) {
+          const table = value[mode] === void 0 ? void 0 : table_of(value[mode]);
+          if (table) tables.set(mode, table);
+        }
+        return tables;
+      }
+      let user_tables = /* @__PURE__ */ new Map();
+      const table_for = (mode) => user_tables.get(mode) ?? FIXED_TABLES[mode];
+      function run_op(record, op, count) {
+        if (op !== "line_up" && op !== "line_down") record.goal_x = void 0;
+        if (op === "swap") swap_ends(record);
+        else if (op === "yank") yank(record);
+        else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
+        else move(record, op, count);
+      }
+      function claim_key({ window: win, browser, document, token }) {
+        const record = modes.get(win);
+        if (!record || record.browser !== browser || document !== record.doc && document !== record.top_doc) return false;
+        const table = table_for(record.mode);
+        const typed = record.typed;
+        const prefix = typed.prefix;
+        typed.prefix = void 0;
+        const after_prefix = prefix === void 0 ? void 0 : table.ops.get(`${prefix} ${token}`);
+        if (after_prefix === void 0) {
+          if (/^[1-9]$/.test(token) || token === "0" && typed.count > 0) {
+            typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
+            return true;
+          }
+          if (ARROW_KEY.test(token)) return false;
+          if (table.prefixes.has(token)) {
+            typed.prefix = token;
+            return true;
           }
         }
-        if (drop_selection && record.mode !== "caret") {
+        const count = Math.max(1, typed.count);
+        typed.count = 0;
+        const op = after_prefix ?? table.ops.get(token);
+        if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) return cancels_in_reading_mode(token);
+        return take(() => run_op(record, op, count));
+        function take(run) {
           try {
-            const selection = record.doc.defaultView.getSelection();
-            if (selection.rangeCount > 0) selection.collapse(selection.focusNode, selection.focusOffset);
+            run();
           } catch (error) {
-            core.log_once(`visual mode could not drop its selection: ${error}`);
+            core2.log_once(`visual mode ended after an error: ${error}`);
+            leave(win);
           }
+          return true;
         }
-      } finally {
+      }
+      const takes_typing = (element) => core2.is_field(element) || element?.isRemoteBrowser === true;
+      function end_on_field_focus(record) {
+        if (takes_typing(focus_of(record.top_doc).element) || record.doc !== record.top_doc && takes_typing(core2.deep_active(record.doc))) leave(record.win);
+      }
+      function report(record, mode) {
+        const tab_id = tab_id_of(record.tab);
+        if (tab_id === void 0) return core2.log_once("the visual mode was not reported: the tab has no id");
+        const sent = core2.send("visual.report", { tab_id, mode });
+        if (!sent.ok) core2.log_once(`the visual mode was not reported: ${sent.problem}`);
+      }
+      function leave(win, { drop_selection = false, quiet = false } = {}) {
+        const record = modes.get(win);
+        if (!record) return;
+        modes.delete(win);
+        core2.leave_mode?.(win, MODE_OWNER);
         try {
-          give_back_caret_pref(win);
-        } finally {
-          if (!quiet) {
+          for (const undo of record.undo.splice(0)) {
             try {
-              report(record, "normal");
+              undo();
             } catch (error) {
-              core.log_once(`the end of the visual mode was not reported: ${error}`);
+              core2.log_once(`a visual mode listener was not removed: ${error}`);
+            }
+          }
+          if (drop_selection && record.mode !== "caret") {
+            try {
+              const selection = record.doc.defaultView.getSelection();
+              if (selection.rangeCount > 0) selection.collapse(selection.focusNode, selection.focusOffset);
+            } catch (error) {
+              core2.log_once(`visual mode could not drop its selection: ${error}`);
+            }
+          }
+        } finally {
+          try {
+            give_back_caret_pref(win);
+          } finally {
+            if (!quiet) {
+              try {
+                report(record, "normal");
+              } catch (error) {
+                core2.log_once(`the end of the visual mode was not reported: ${error}`);
+              }
             }
           }
         }
       }
-    }
-
-    const leave_all = () => {
-      for (const win of [...modes.keys()]) leave(win);
-      // A holder whose record is gone would keep the pref taken.
-      for (const win of [...holders]) give_back_caret_pref(win);
-    };
-
-    function listen(record, target, type, listener, capture = false) {
-      target.addEventListener(type, listener, capture);
-      record.undo.push(() => target.removeEventListener(type, listener, capture));
-    }
-
-    // Escape ends the mode and goes no further. A key the core or the page already used, such as an Escape that left a field, leaves the mode as it is.
-    // The key came from the mode's own page: its document, or the tab's <browser> when no document has the focus. The address bar, the find bar, DevTools, a subdialog and a menu keep their own Escape.
-    // With the focus on no element of the page, the key targets the <browser> or the window's own frame.
-    const NO_FOCUS_TARGETS = new Set(["tabbrowser", "tabpanels", "body", "window"]);
-    const from_page = (record, event) => {
-      const target = event.originalTarget ?? event.target;
-      if (target === record.browser || target?.ownerDocument === record.doc || target?.ownerDocument === record.top_doc) return true;
-      return target?.ownerDocument === record.win.document && (target === record.win.document.documentElement || NO_FOCUS_TARGETS.has(target?.localName));
-    };
-
-    function on_key(win, event) {
-      const record = modes.get(win);
-      if (!record || !from_page(record, event) || event.key !== "Escape" || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
-      event.preventDefault();
-      event.stopPropagation();
-      leave(win, { drop_selection: true });
-    }
-
-    function enter(context, mode) {
-      const { window: win, browser, tab, target } = context;
-      if (!win || !browser || !tab || !core.may_act(win) || win.gBrowser?.selectedTab !== tab) return;
-      const top_doc = page_document(browser);
-      if (!top_doc) return;
-      const held = modes.get(win);
-      if (held && held.mode === mode && held.browser === browser && !target) return;
-      const given = is_target(target) ? target : undefined;
-      if (target !== undefined && !given) return;
-      const { doc, element } = given ? { doc: given.ownerDocument, element: undefined } : focus_of(top_doc);
-      // A key typed into a field is the field's.
-      if (!given && core.is_field(element)) return;
-      leave(win, { quiet: true });
-      const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: undefined } };
-      modes.set(win, record);
-      // Another feature's mode of the window (the media mode) ends here, and a later one ends this.
-      core.enter_mode?.(win, MODE_OWNER, () => leave(win));
-      try {
-        take_caret_pref(win);
-        const end = () => leave(win);
-        listen(record, win, "keydown", (event) => {
-          try {
-            on_key(win, event);
-          } catch (error) {
-            core.log_once(`visual mode ended after an error: ${error}`);
-            leave(win);
+      const leave_all = () => {
+        for (const win of [...modes.keys()]) leave(win);
+        for (const win of [...holders]) give_back_caret_pref(win);
+      };
+      function listen(record, target, type, listener, capture = false) {
+        target.addEventListener(type, listener, capture);
+        record.undo.push(() => target.removeEventListener(type, listener, capture));
+      }
+      const NO_FOCUS_TARGETS = /* @__PURE__ */ new Set(["tabbrowser", "tabpanels", "body", "window"]);
+      const from_page = (record, event) => {
+        const target = event.originalTarget ?? event.target;
+        if (target === record.browser || target?.ownerDocument === record.doc || target?.ownerDocument === record.top_doc) return true;
+        return target?.ownerDocument === record.win.document && (target === record.win.document.documentElement || NO_FOCUS_TARGETS.has(target?.localName));
+      };
+      function on_key(win, event) {
+        const record = modes.get(win);
+        if (!record || !from_page(record, event) || event.key !== "Escape" || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        leave(win, { drop_selection: true });
+      }
+      function enter(context, mode) {
+        const { window: win, browser, tab, target } = context;
+        if (!win || !browser || !tab || !core2.may_act(win) || win.gBrowser?.selectedTab !== tab) return;
+        const top_doc = page_document(browser);
+        if (!top_doc) return;
+        const held = modes.get(win);
+        if (held && held.mode === mode && held.browser === browser && !target) return;
+        const given = is_target(target) ? target : void 0;
+        if (target !== void 0 && !given) return;
+        const { doc, element } = given ? { doc: given.ownerDocument, element: void 0 } : focus_of(top_doc);
+        if (!given && core2.is_field(element)) return;
+        leave(win, { quiet: true });
+        const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: void 0 } };
+        modes.set(win, record);
+        core2.enter_mode?.(win, MODE_OWNER, () => leave(win));
+        try {
+          take_caret_pref(win);
+          const end = () => leave(win);
+          listen(record, win, "keydown", (event) => {
+            try {
+              on_key(win, event);
+            } catch (error) {
+              core2.log_once(`visual mode ended after an error: ${error}`);
+              leave(win);
+            }
+          }, true);
+          listen(record, win, "unload", end);
+          listen(record, win, "deactivate", end);
+          listen(record, win.gBrowser.tabContainer, "TabSelect", () => {
+            if (win.gBrowser.selectedTab !== record.tab) end();
+          });
+          listen(record, top_doc.defaultView, "pagehide", end);
+          if (doc !== top_doc) listen(record, doc.defaultView, "pagehide", end);
+          const focus_moved = () => end_on_field_focus(record);
+          listen(record, top_doc.defaultView, "focusin", focus_moved, true);
+          if (doc !== top_doc) listen(record, doc.defaultView, "focusin", focus_moved, true);
+          if (mode === "caret") {
+            if (!(given && caret_at_first_text(doc, given))) start_caret_on_text(record);
+          } else {
+            const started = {};
+            if (!select_for_visual(doc, given, mode === "visual_line", started)) return void leave(win);
+            if (mode === "visual_line" && started.caret) record.anchor = record.focus = started.caret;
           }
-        }, true);
-        listen(record, win, "unload", end);
-        // The pref is global, so a mode left on in a window in the back would turn caret browsing on in every other window.
-        listen(record, win, "deactivate", end);
-        // Firefox also fires TabSelect for the tab that stays selected (measured), so only a switch to another tab counts.
-        listen(record, win.gBrowser.tabContainer, "TabSelect", () => {
-          if (win.gBrowser.selectedTab !== record.tab) end();
-        });
-        listen(record, top_doc.defaultView, "pagehide", end);
-        if (doc !== top_doc) listen(record, doc.defaultView, "pagehide", end);
-        const focus_moved = () => end_on_field_focus(record);
-        listen(record, top_doc.defaultView, "focusin", focus_moved, true);
-        if (doc !== top_doc) listen(record, doc.defaultView, "focusin", focus_moved, true);
-        if (mode === "caret") {
-          if (!(given && caret_at_first_text(doc, given))) start_caret_on_text(record);
-        } else {
-          const started = {};
-          if (!select_for_visual(doc, given, mode === "visual_line", started)) return void leave(win);
-          if (mode === "visual_line" && started.caret) record.anchor = record.focus = started.caret;
+          report(record, mode);
+        } catch (error) {
+          core2.log_once(`visual mode ended after an error: ${error}`);
+          leave(win);
         }
-        report(record, mode);
-      } catch (error) {
-        core.log_once(`visual mode ended after an error: ${error}`);
-        leave(win);
       }
-    }
-
-    // An error in the mode's own code ends every mode, so the pref goes back.
-    const run_mode = (context, mode) => {
-      try {
-        enter(context, mode);
-      } catch (error) {
-        core.log_once(`visual mode ended after an error: ${error}`);
+      const run_mode = (context, mode) => {
+        try {
+          enter(context, mode);
+        } catch (error) {
+          core2.log_once(`visual mode ended after an error: ${error}`);
+          leave_all();
+        }
+      };
+      core2.claim_mode_keys(claim_key);
+      core2.define_command("mode.caret", { args: {}, run: (context) => run_mode(context, "caret") });
+      core2.define_command("mode.visual", { args: { line: { type: "optional_int" } }, run: (context) => run_mode(context, context.args.line === 1 ? "visual_line" : "visual") });
+      core2.on_hello(() => {
+        user_tables = /* @__PURE__ */ new Map();
         leave_all();
-      }
-    };
-
-    core.claim_mode_keys(claim_key);
-    core.define_command("mode.caret", { args: {}, run: (context) => run_mode(context, "caret") });
-    core.define_command("mode.visual", { args: { line: { type: "optional_int" } }, run: (context) => run_mode(context, context.args.line === 1 ? "visual_line" : "visual") });
-
-    // A new DesertFox, the setting off, the consent setting or the toolbar switch off, and the module shutting down end the modes. None of them sends a key.
-    // A new DesertFox writes its own tables, so the last one's go.
-    core.on_hello(() => {
-      user_tables = new Map();
-      leave_all();
-    });
-    // The extension rewrites the whole state on each sync and on each `visual.report`, so this copy catches up with a keymap change by the time a mode has started.
-    core.watch_session([STATE_KEY], (_key, state) => {
-      user_tables = read_caret_keys(state?.caret_keys);
-      if (state?.enabled !== true) leave_all();
-    });
-    const on_pref = () => {
-      if (!Services.prefs.getBoolPref(ENABLED_PREF, false)) leave_all();
-    };
-    Services.prefs.addObserver(ENABLED_PREF, on_pref);
-    // The user (about:config, F7) turned caret browsing off while a mode held it. The mode ends, and their value stays as it is.
-    const on_caret_pref = () => {
-      if (writing || holders.size === 0 || Services.prefs.getBoolPref(CARET_PREF, false) === true) return;
-      holders.clear();
-      writes(() => Services.prefs.clearUserPref(SAVED_PREF));
-      leave_all();
-    };
-    Services.prefs.addObserver(CARET_PREF, on_caret_pref);
-    core.on_shut_down(() => {
-      leave_all();
-      Services.prefs.removeObserver(ENABLED_PREF, on_pref);
-      Services.prefs.removeObserver(CARET_PREF, on_caret_pref);
-    });
-    // Said last, so the extension sends the mode leaves only to a module that runs them.
-    core.set_hello_flag("visual_mode", true);
-    core.set_hello_flag("caret_keys", true);
-  }
-})(this);
+      });
+      core2.watch_session([STATE_KEY], (_key, state) => {
+        user_tables = read_caret_keys(state?.caret_keys);
+        if (state?.enabled !== true) leave_all();
+      });
+      const on_pref = () => {
+        if (!Services.prefs.getBoolPref(ENABLED_PREF, false)) leave_all();
+      };
+      Services.prefs.addObserver(ENABLED_PREF, on_pref);
+      const on_caret_pref = () => {
+        if (writing || holders.size === 0 || Services.prefs.getBoolPref(CARET_PREF, false) === true) return;
+        holders.clear();
+        writes(() => Services.prefs.clearUserPref(SAVED_PREF));
+        leave_all();
+      };
+      Services.prefs.addObserver(CARET_PREF, on_caret_pref);
+      core2.on_shut_down(() => {
+        leave_all();
+        Services.prefs.removeObserver(ENABLED_PREF, on_pref);
+        Services.prefs.removeObserver(CARET_PREF, on_caret_pref);
+      });
+      core2.set_hello_flag("visual_mode", true);
+      core2.set_hello_flag("caret_keys", true);
+    }
+  })(globalThis);
+})();

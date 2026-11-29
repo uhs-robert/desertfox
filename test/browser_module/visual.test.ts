@@ -4,6 +4,8 @@ import vm from "node:vm";
 import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, has_hello_feature, MAX_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
+import { el, text_document } from "./text_dom.ts";
+import type { FakeElement } from "./text_dom.ts";
 
 const FILE = "desertfox-visual.js";
 const CARET = "accessibility.browsewithcaret";
@@ -22,7 +24,8 @@ const TEXT = [
 ].map((text) => ({ nodeType: 3, ...text }));
 
 // A page document with a selection that records what the module asks of it. Each modify moves the focus one step, unless its direction and granularity are `stuck`.
-function page({ throws = false, stuck = [] as string[] } = {}) {
+// With a `text_body`, the document's walker, ranges and styles come from that element tree, for the moves that read the page's text.
+function page({ throws = false, stuck = [] as string[], text_body = undefined as FakeElement | undefined } = {}) {
   const selection = {
     rangeCount: 0,
     isCollapsed: true,
@@ -99,6 +102,11 @@ function page({ throws = false, stuck = [] as string[] } = {}) {
     },
     createRange: () => ({ setStart() {}, collapse() {}, getClientRects: () => [{ ...focus_place }], getBoundingClientRect: () => ({ ...focus_place }) }),
   };
+  if (text_body) {
+    const { document: text_doc } = text_document(text_body);
+    Object.assign(document, { body: text_doc.body, documentElement: text_doc.documentElement, createTreeWalker: text_doc.createTreeWalker, createRange: text_doc.createRange });
+    Object.assign(view, { getComputedStyle: text_doc.defaultView.getComputedStyle });
+  }
   const element = { nodeType: 1, ownerDocument: document };
   // The page lives in this process, as a parent-process about: page does, so the core finds its tab from the key's target.
   const shown_in = (browser: unknown) => Object.assign(view, { browsingContext: { isContent: true, top: { embedderElement: browser } } });
@@ -112,7 +120,7 @@ function page({ throws = false, stuck = [] as string[] } = {}) {
   return { document, selection, element, shown_in, focus, focus_field, focus_place, scrolls, hide: () => [...(listeners.get("pagehide") ?? [])].forEach((fn) => fn()), listener_count: () => count(listeners) };
 }
 
-function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false } = {}) {
+function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false, text_body = undefined as FakeElement | undefined } = {}) {
   const firefox = create_firefox({ extra_files: { [FILE]: source_of(FILE) } });
   if (caret !== undefined) firefox.set_named_pref(CARET, caret);
   if (saved !== undefined) firefox.set_named_pref(SAVED, saved);
@@ -124,7 +132,7 @@ function world({ saved = undefined as string | undefined, caret = undefined as b
   window.load();
   window.select(a.tab);
   const core = firefox.Services.desertfox_browser_module as Core;
-  const shown = page();
+  const shown = page({ text_body });
   Object.assign(a.browser, { currentURI: { scheme: "about" }, contentWindow: { document: shown.document } });
   shown.shown_in(a.browser);
   // The window as the core sees it from its own key listener, which is the one a key's command gets.
@@ -713,6 +721,138 @@ test("w on the last word keeps the first move, so it does not go back to the wor
   last.selection.calls.splice(0);
   assert.equal(w.window.press(key_event("w", { target: last.element, originalTarget: last.element } as never)).prevented, true);
   assert.deepEqual(last.selection.calls, ["extend forward word", "extend forward word"]);
+});
+
+// ---- W B E e ge gE: the web page's motions on the text window.
+
+// "one two.three" is 0-12 in the first text node, its line break 13, and "four, five" 14-23 in the second.
+function words_world() {
+  const w = world({ text_body: el("body", el("p", "one two.three"), el("p", "four, five")) });
+  const [first, second] = (w.shown.document["body"] as FakeElement).childNodes.map((p) => (p as FakeElement).childNodes[0]!);
+  const at = (index: number) => (index <= 13 ? { node: first, offset: index } : { node: second, offset: index - 14 });
+  const focus = () => (w.shown.selection.focusNode === first ? w.shown.selection.focusOffset : w.shown.selection.focusOffset + 14);
+  const anchor = () => (w.shown.selection.anchorNode === first ? w.shown.selection.anchorOffset : w.shown.selection.anchorOffset + 14);
+  const caret_at = (index: number) => Object.assign(w.shown.selection, { rangeCount: 1, focusNode: at(index).node, focusOffset: at(index).offset });
+  const select = (from: number, to: number) => Object.assign(w.shown.selection, { rangeCount: 1, anchorNode: at(from).node, anchorOffset: at(from).offset, focusNode: at(to).node, focusOffset: at(to).offset });
+  // Where the caret is after the keys, from a caret at `from`.
+  const caret_after = (from: number, keys: string[]) => {
+    caret_at(from);
+    moves_of(w, keys);
+    return focus();
+  };
+  // The ends of the selection after the keys, from the boundaries `from` and `to`.
+  const ends_after = (from: number, to: number, keys: string[]) => {
+    select(from, to);
+    moves_of(w, keys);
+    return [anchor(), focus()];
+  };
+  return { ...w, caret_after, ends_after, caret_at };
+}
+
+test("caret mode: W B E e ge gE move the caret to the web page's stops, in both directions and over the line break", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  assert.deepEqual([0, 4, 14, 20].map((from) => w.caret_after(from, ["W"])), [4, 14, 20, 23]);
+  assert.deepEqual([23, 20, 14, 4].map((from) => w.caret_after(from, ["B"])), [20, 14, 4, 0]);
+  assert.deepEqual([0, 2, 4, 7].map((from) => w.caret_after(from, ["e"])), [2, 6, 6, 12]);
+  assert.deepEqual([0, 4, 12, 20].map((from) => w.caret_after(from, ["E"])), [2, 12, 18, 23]);
+  assert.deepEqual([8, 14, 20, 2].map((from) => w.caret_after(from, ["g", "e"])), [7, 12, 18, 0]);
+  assert.deepEqual([8, 14, 23].map((from) => w.caret_after(from, ["g", "E"])), [2, 12, 18]);
+});
+
+test("caret mode: a caret at a line's end moves from the line's last character, and the text's ends hold", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  assert.equal(w.caret_after(13, ["e"]), 17, "from the end of the first line, e goes to the end of four");
+  assert.equal(w.caret_after(13, ["g", "e"]), 7, "and ge goes back from its last character");
+  assert.equal(w.caret_after(23, ["E"]), 23, "the last character stays");
+  assert.equal(w.caret_after(23, ["W"]), 23);
+  assert.equal(w.caret_after(0, ["B"]), 0, "the first character stays");
+  assert.equal(w.caret_after(0, ["g", "E"]), 0);
+});
+
+test("caret mode: a count repeats the move on one walk of the page", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  assert.equal(w.caret_after(0, ["3", "W"]), 20);
+  assert.equal(w.caret_after(0, ["2", "e"]), 6);
+  assert.equal(w.caret_after(23, ["2", "g", "e"]), 17, "four, five: ge goes to the comma, then to the r of four");
+  assert.equal(w.caret_after(0, ["9", "9", "E"]), 23, "a count past the text's end stops at its last character");
+});
+
+test("visual mode: e and E take the word end into the selection, so the focus is after it", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(0, 1, ["e"]), [0, 3], "o is selected, e takes one");
+  assert.deepEqual(w.ends_after(0, 3, ["e"]), [0, 7], "and the next e takes two");
+  assert.deepEqual(w.ends_after(0, 3, ["E"]), [0, 13], "E takes two.three, up to the line break");
+  assert.deepEqual(w.ends_after(0, 13, ["E"]), [0, 19], "and goes on to four, over the line break");
+  assert.deepEqual(w.ends_after(0, 1, ["2", "W"]), [0, 15], "W takes the first character of the word it lands on");
+  assert.deepEqual(w.ends_after(20, 21, ["E", "E"]), [20, 24], "at the text's end the last character stays in");
+});
+
+test("visual mode: a move back past the anchor keeps the anchor's character, and a move forward again gives it back", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(4, 5, ["g", "e"]), [5, 2], "t stays selected with the e of one");
+  assert.deepEqual(w.ends_after(5, 2, ["e"]), [4, 7], "e from there runs forward from t again");
+  assert.deepEqual(w.ends_after(14, 18, ["B"]), [14, 15], "B from the r of four lands on the anchor's own f");
+  assert.deepEqual(w.ends_after(14, 15, ["B"]), [15, 4], "B past the anchor takes the f and goes to two");
+  assert.deepEqual(w.ends_after(15, 4, ["g", "E"]), [15, 2]);
+  assert.deepEqual(w.ends_after(15, 4, ["W", "W"]), [14, 21], "two W go back past the anchor and on to five");
+});
+
+test("line visual mode: the anchor stays the character V started on, through ge then e, gE then W, and o", () => {
+  // Each key first restores the exact ends, then the move sets them: the second "ends" call is where the move put them.
+  const moved_ends = (w: ReturnType<typeof words_world>, keys: string[]) => moves_of(w, keys).filter((call) => call.startsWith("ends"))[1];
+  const from_four = () => {
+    const w = words_world();
+    w.run("mode.caret");
+    w.caret_at(14);
+    w.type("V");
+    return w;
+  };
+  const ge_e = from_four();
+  assert.equal(moved_ends(ge_e, ["g", "e"]), "ends 0 12", "ge takes the line above, the anchor still on the f of four");
+  assert.equal(moved_ends(ge_e, ["e"]), "ends 0 3", "e back on four's line keeps the anchor on the f, not the line break above");
+  const big = from_four();
+  assert.equal(moved_ends(big, ["g", "E"]), "ends 0 12");
+  assert.equal(moved_ends(big, ["W"]), "ends 0 0", "W back to four leaves the selection on four's line only");
+  const swapped = from_four();
+  assert.equal(moved_ends(swapped, ["e"]), "ends 0 3");
+  moves_of(swapped, ["o"]);
+  assert.equal(moved_ends(swapped, ["g", "e"]), "ends 3 12", "after o the anchor is the r the caret sat on");
+  assert.equal(moved_ends(swapped, ["e"]), "ends 3 3", "and e from the line above lands back on that r");
+});
+
+test("v then V turns the selection's ends into the characters they cover, so the next word move starts from the caret's own character", () => {
+  const moved_ends = (w: ReturnType<typeof words_world>, keys: string[]) => moves_of(w, keys).filter((call) => call.startsWith("ends"))[1];
+  const forward = words_world();
+  forward.run("mode.visual");
+  forward.ends_after(8, 12, []);
+  forward.type("V");
+  assert.equal(moved_ends(forward, ["e"]), "ends 8 12", "three runs 8 to 12, the caret on 11: e goes to 12 and stays on the first line");
+  const backward = words_world();
+  backward.run("mode.visual");
+  backward.ends_after(12, 8, []);
+  backward.type("V");
+  assert.equal(moved_ends(backward, ["g", "e"]), "ends 11 7", "a backward selection's anchor is the character before its boundary");
+});
+
+test("a caret the window cannot place, as in a shadow tree, does not move, and a pushed table can bind the word moves", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  Object.assign(w.shown.selection, { rangeCount: 1, focusNode: { nodeType: 3, data: "shadow" }, focusOffset: 0 });
+  assert.deepEqual(moves_of(w, ["E"]), []);
+  w.window.press(page_escape(w.shown));
+  push_tables(w, { caret: [{ keys: ["x"], op: "word_end_forward" }, { keys: ["z", "x"], op: "big_word_end_back" }] });
+  w.run("mode.caret");
+  w.caret_at(0);
+  moves_of(w, ["x"]);
+  assert.equal(w.shown.selection.focusOffset, 2);
+  w.caret_at(8);
+  moves_of(w, ["z", "x"]);
+  assert.equal(w.shown.selection.focusOffset, 2);
 });
 
 test("a count repeats the move, a 0 inside a count is a digit, and a count stops at 99", () => {

@@ -6,7 +6,7 @@ Behavior is in `docs/design/interfaces_caret_search_marks.md`, section "Caret fi
 
 - `main.ts`: the bundle entry: the mode sinks and the `caret.*` and `visual.*` handlers, around `caret_session.ts`.
 - `caret_session.ts`: the one caret or visual session: enter, exit, and adopting a selection a find, drag or click moved.
-- `motion.ts`: vim motions over a plain string. Pure.
+- The vim motions over a plain string live in `src/shared/text_motion.ts`, which the browser module bundles too.
 - `text_object.ts`: the text objects `aw`, `iw`, `as` and `is` as a cursor. Pure.
 - `selection_state.ts`: the caret and anchor indexes, one motion step and the span a session selects. Pure.
 - `text_model.ts`: the visible page text as one string plus a map from each character to a DOM position.

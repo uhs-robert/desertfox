@@ -23,15 +23,15 @@ const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
   compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
 const pairs = (rows: CaretKeyRow[] | undefined) => (rows ?? []).map((row) => `${row.keys.join(" ")}=${row.op}`);
 
-const CARET_DEFAULTS = ["$=line_end", "0=line_start", "G=text_end", "b=word_back", "g g=text_start", "h=char_back", "j=line_down", "k=line_up", "l=char_forward", "w=word_forward"];
+const CARET_DEFAULTS = ["$=line_end", "0=line_start", "B=big_word_back", "E=big_word_end_forward", "G=text_end", "W=big_word_forward", "b=word_back", "e=word_end_forward", "g E=big_word_end_back", "g e=word_end_back", "g g=text_start", "h=char_back", "j=line_down", "k=line_up", "l=char_forward", "w=word_forward"];
 
 test("the default keymap gives each caret mode its moves, and the visual modes o and y", () => {
   const tables = caret_rows_of(compiled(), real_check)!;
   assert.deepEqual(pairs(tables.caret), [...CARET_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
   assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort());
   assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort());
-  // The arrows stay Firefox's own moves, and e, W, B, E, ^, f and the finds have no op.
-  for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|^[eWBE^ftFT;,nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
+  // The arrows stay Firefox's own moves, and ^, f and the finds have no op.
+  for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|^[\^ftFT;,nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
   assert.deepEqual(caret_keys_of(tables), tables);
 });
 
@@ -43,8 +43,15 @@ test("a remap follows: an unbound j takes no row and the key bound in its place 
   assert.ok(pairs(tables.visual).includes("j=line_down"), "the other modes keep their j");
 });
 
-test("a yank into a register, a WORD move, and an arrow key or Escape bound to a move get no row", () => {
-  const tables = caret_rows_of(compiled({ visual: { y: { id: "visual.act", args: { action: "yank", register: "a" } }, x: { id: "caret.move", args: { unit: "word", big: true } }, "<S-ArrowDown>": { id: "caret.move", args: { unit: "line" } }, "<Escape>": { id: "caret.move", args: { unit: "line" } } } }), real_check)!;
+test("each word and word end move gets its op in both directions and sizes, whatever key holds it", () => {
+  const word_keys = { x: { unit: "word", big: true }, X: { unit: "word", direction: "back", big: true }, z: { unit: "word_end" }, Z: { unit: "word_end", direction: "back" }, q: { unit: "word_end", big: true }, Q: { unit: "word_end", direction: "back", big: true } };
+  const remapped = Object.fromEntries(Object.entries(word_keys).map(([key, args]) => [key, { id: "caret.move", args }]));
+  const caret = pairs(caret_rows_of(compiled({ caret: remapped }), real_check)!.caret);
+  for (const row of ["x=big_word_forward", "X=big_word_back", "z=word_end_forward", "Z=word_end_back", "q=big_word_end_forward", "Q=big_word_end_back"]) assert.ok(caret.includes(row), `${row} in ${caret.join(",")}`);
+});
+
+test("a yank into a register, a WORD move by line, and an arrow key or Escape bound to a move get no row", () => {
+  const tables = caret_rows_of(compiled({ visual: { y: { id: "visual.act", args: { action: "yank", register: "a" } }, x: { id: "caret.move", args: { unit: "line", big: true } }, "<S-ArrowDown>": { id: "caret.move", args: { unit: "line" } }, "<Escape>": { id: "caret.move", args: { unit: "line" } } } }), real_check)!;
   const visual = pairs(tables.visual);
   assert.ok(!visual.some((row) => /^(y|x|<S-ArrowDown>|<Escape>)=/.test(row)), visual.join(","));
   assert.ok(pairs(tables.visual_line).includes("y=yank"));

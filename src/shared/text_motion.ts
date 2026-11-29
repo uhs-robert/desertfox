@@ -70,10 +70,12 @@ function word_end_forward(text: string, from: number, big: boolean): number {
   return index;
 }
 
+// An empty line counts as a word, so `ge` from one goes on to the word end before it.
 function word_end_back(text: string, from: number, big: boolean): number {
   let index = from;
   const own = char_class(text, index, big);
-  while (index > 0 && own > 0 && char_class(text, index, big) === own) index--;
+  if (own > 0) while (index > 0 && char_class(text, index, big) === own) index--;
+  else if (index > 0) index--;
   while (index > 0 && char_class(text, index, big) <= 0 && !is_empty_line(text, index)) index--;
   return index;
 }
