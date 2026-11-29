@@ -150,15 +150,31 @@ test("a user's group name keeps its text with control and bidi characters taken 
   assert.match(title, /^\+Gox+$/);
 });
 
-test("a table over a limit is left out with one warning", (t) => {
+test("a table over the panel limit drops its deepest panels first and keeps the rest, with one warning", (t) => {
   const warn = t.mock.method(console, "warn", () => undefined);
+  const keymap = DEFAULT_KEYMAP_COMPILED;
+  const leaf = keymap.modes.normal!.children["J"]!;
+  const groups = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`x${index}`, { kind: "branch" as const, children: { a: leaf } }]));
+  const normal = { ...keymap.modes.normal!, children: { ...keymap.modes.normal!.children, s: { kind: "branch" as const, children: groups } } };
+  const wide = { ...keymap, modes: { ...keymap.modes, normal } } as CompiledKeymap;
+  const tree = scope_tree_of(wide, LOCKED, real_check);
+  const table = which_key_table_of_keymap(wide, tree, find_command, true, false, false, false, mode_rows_of(wide, tree));
+  assert.ok(table);
+  const paths = Object.keys(table.panels);
+  assert.ok(paths.length <= 64);
+  for (const kept of ["g", ";", "z", "e", "s"]) assert.ok(paths.includes(kept), kept);
+  assert.ok(table.modes?.devtools?.g);
+  assert.ok(paths.every((path) => path.split(" ").length <= 2));
+  assert.equal(warn.mock.callCount(), 1);
+});
+
+test("a table of only top-level groups over the limit still loses panels down to the limit", (t) => {
+  t.mock.method(console, "warn", () => undefined);
   const keymap = DEFAULT_KEYMAP_COMPILED;
   const children = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`<F${index + 1}>`, { kind: "branch" as const, children: { a: keymap.modes.normal!.children["J"]! } }]));
   const wide = { ...keymap, modes: { ...keymap.modes, normal: { kind: "branch" as const, children } } } as CompiledKeymap;
   const tree = scope_tree_of(wide, LOCKED, real_check);
-  assert.equal(Object.keys(tree.children).length, 70);
-  assert.equal(table_of(wide, tree), undefined);
-  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(Object.keys(table_of(wide, tree)!.panels).length, 64);
 });
 
 // The state the background writes, with the default keymap and the locked-page commands.

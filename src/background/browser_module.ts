@@ -202,12 +202,13 @@ export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args
 
 // ---- Caret and visual mode on a parent-process about: page: the module runs the moves itself, from these tables.
 
-// The op the module runs for a leaf's checked args, or undefined for a command it has no op for (e, W, ^, f, a find, a mode switch). A yank into a register stays out: registers live in the extension.
+// The op the module runs for a leaf's checked args, or undefined for a command it has no op for (e, W, ^, f, a find). A yank into a register stays out: registers live in the extension.
 function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | undefined {
   if (id === "visual.act") {
     if (args["action"] === "swap") return "swap";
     return args["action"] === "yank" && (args["register"] ?? "") === "" ? "yank" : undefined;
   }
+  if (id === "mode.set") return args["mode"] === "caret" ? "to_caret" : args["mode"] === "visual" ? "to_visual" : args["mode"] === "visual_line" ? "to_visual_line" : undefined;
   if (id !== "caret.move" || args["big"] === true) return undefined;
   const back = args["direction"] === "back";
   switch (args["unit"]) {
@@ -431,7 +432,15 @@ function branch_of_rows(paths: { keys: string[]; tree: TreeNode | undefined }[],
   return root;
 }
 
-// The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. Undefined when which-key is off or the table is over a limit.
+// Deletes panels from `panels` until at most `max` stay, the longest key paths first, and returns the paths deleted. Equal lengths go in reverse path order, so the same keymap always loses the same panels. A top-level panel goes only once no deeper one is left.
+function drop_deepest_panels(panels: Record<string, WhichKeyTablePanel>, max: number): string[] {
+  const depth = (path: string): number => path.split(" ").length;
+  const dropped = Object.keys(panels).sort((a, b) => depth(b) - depth(a) || (a < b ? 1 : -1)).slice(0, Math.max(0, Object.keys(panels).length - max));
+  for (const path of dropped) delete panels[path];
+  return dropped;
+}
+
+// The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. Undefined when which-key is off or the table is over the byte limit. Over the panel limit, the deepest panels are left out.
 export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false, hint_inspect = false): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
@@ -474,6 +483,8 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
       modes.devtools = { g: { title: [shown_text(`+${name}`, MAX_WHICH_KEY_LABEL_CHARS)], rows: mode_rows.devtools_keys.map(({ keys, label }) => ({ keys: shown_text(keys, MAX_KEY_CHARS), command: shown_text(label, MAX_WHICH_KEY_LABEL_CHARS) })) } };
     }
   }
+  const dropped = drop_deepest_panels(panels, MAX_WHICH_KEY_PANELS);
+  if (dropped.length > 0) console.warn(`DesertFox: the which-key panels of locked pages are over the limit of ${MAX_WHICH_KEY_PANELS} panels, so these deepest panels were left out: ${dropped.join(", ")}`);
   const skip = keymap?.which_key_skip?.slice(0, MAX_WHICH_KEY_SKIP);
   const root = table_panel_of(panel_after_prefix(shown, [], find_command, border));
   // The hint mode key list is the `hint` tree whole: the scope tree cuts the normal keys only, and a session lists all its keys.
@@ -482,7 +493,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }) };
   // The sidebar and range sets are extras: over a limit they go, and the locked-page panels and the root list stay.
   const checked = (Object.keys(modes).length > 0 ? which_key_table_of({ ...table, modes }) : undefined) ?? which_key_table_of(table);
-  if (!checked) console.warn(`DesertFox: the which-key panels of locked pages were left out, because they are over the limit of ${MAX_WHICH_KEY_PANELS} panels or ${MAX_WHICH_KEY_BYTES} bytes`);
+  if (!checked) console.warn(`DesertFox: the which-key panels of locked pages were left out, because they are over the limit of ${MAX_WHICH_KEY_BYTES} bytes`);
   return checked;
 }
 
