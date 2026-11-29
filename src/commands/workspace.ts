@@ -12,7 +12,7 @@ import { browser_workspaces } from "../background/workspace_browser.ts";
 const NEW_NAME = { name: "name", type: "string", rest: true, main: true, pattern: NEW_NAME_PATTERN } as const;
 
 // The key is the one bound to slot 1, which switches back to the old tabs. Without a key the typed command says the same.
-export const first_workspace_notice = (first: string, slot_one_key: string | undefined) => `Your other tabs are in workspace ${first}. ${slot_one_key ?? `:workspace switch ${first}`} shows them`;
+export const first_workspace_notice = (first: string, slot_one_key: string | undefined) => `Your other tabs are in workspace ${first}. ${slot_one_key ?? `:workspace.switch ${first}`} shows them`;
 
 export const slot_one_key = (compiled: CompiledKeymap | undefined, commands: CommandMeta[]): string | undefined => key_paths(compiled, commands, { mode: "normal", id: "workspace.slot", args: { slot: 1 } })[0]?.join("");
 

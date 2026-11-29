@@ -22,5 +22,5 @@ test("the first workspace of a window names the key bound to slot 1, and the typ
   assert.equal(slot_one_key(keymap_with({ w1: "", "<A-1>": { id: "workspace.slot", args: { slot: 1 } } }), registry.list()), "<A-1>");
   assert.equal(slot_one_key(keymap_with({ w1: "" }), registry.list()), undefined);
   assert.equal(first_workspace_notice("1", "w1"), "Your other tabs are in workspace 1. w1 shows them");
-  assert.equal(first_workspace_notice("1", undefined), "Your other tabs are in workspace 1. :workspace switch 1 shows them");
+  assert.equal(first_workspace_notice("1", undefined), "Your other tabs are in workspace 1. :workspace.switch 1 shows them");
 });

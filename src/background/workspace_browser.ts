@@ -301,8 +301,12 @@ export function create_workspaces(deps: WorkspaceDeps) {
         const still_closing = async () => (await tagged_tabs(window_id)).filter((tab) => !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id));
         // One tab at a time: a tab that closed meanwhile makes Firefox refuse a whole batch, and nothing would close.
         for (const tab of await still_closing()) await ignore_refusal(deps.remove([tab.id]));
-        const left = await still_closing();
+        const after = await tagged_tabs(window_id);
+        const left = after.filter((tab) => !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id));
         if (left.length > 0) throw new RuntimeRefusal(`${left.length} ${left.length === 1 ? "tab" : "tabs"} of "${entry.name}" stayed open`);
+        // Only the shown workspace's close tags the skipped tabs with it, so only then did they belong to it.
+        const skipped = plan.show_first === undefined ? [] : after.filter((tab) => unreadable.has(tab.id));
+        if (skipped.length > 0) throw new RuntimeRefusal(`${skipped.length} unloaded ${skipped.length === 1 ? "tab" : "tabs"} stayed in "${entry.name}"`);
         return entry.name;
       });
     },

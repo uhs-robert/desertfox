@@ -653,7 +653,8 @@ test("close takes a tab opened since the last reconcile and leaves a lazy untagg
   const lazy = fake.open({ discarded: true });
   const fresh = fake.open();
   assert.equal(fake.value_of(lazy), undefined);
-  await workspaces.close(1, "");
+  // The tab that opened since the last reconcile closes, and the lazy one stays, so the close says so instead of reporting success.
+  await assert.rejects(workspaces.close(1, ""), /1 unloaded tab stayed in "two"/);
   await settled();
   assert.equal(fake.state.some((tab) => tab.id === fresh), false);
   assert.equal(fake.state.some((tab) => tab.id === lazy), true);
