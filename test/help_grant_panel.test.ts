@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../src/background/command_modules.ts";
-import { ask_for_permission, create_panel_controller } from "../src/help/grant_panel.ts";
+import { ask_for_permission, browser_permission_deps, create_panel_controller } from "../src/help/grant_panel.ts";
+import { grant_hash, permission_of_grant_hash } from "../src/shared/permission_grant.ts";
 import { registry } from "../src/shared/registry/builtin.ts";
 import { check_args } from "../src/shared/registry/check_args.ts";
 
@@ -48,6 +49,25 @@ test("permissions.grant takes only a grantable permission", () => {
   assert.equal(check_args(command, { permission: "browsingData" }, {}).ok, true);
   assert.equal(check_args(command, { permission: "history" }, {}).ok, false);
   assert.equal(check_args(command, {}, {}).ok, false);
+});
+
+test("permissions.grant takes tabHide, and its panel route asks Firefox for tabHide with the workspace words", async () => {
+  const command = registry.get("permissions.grant")!;
+  assert.equal(check_args(command, { permission: "tabHide" }, {}).ok, true);
+  assert.match(command.intent, /tabHide/);
+  assert.equal(permission_of_grant_hash(grant_hash("tabHide", 7)), "tabHide");
+  const asked: unknown[] = [];
+  const saved = (globalThis as { browser?: unknown }).browser;
+  (globalThis as { browser?: unknown }).browser = { permissions: { request: async (request: unknown) => (asked.push(request), true), contains: async () => false } };
+  try {
+    const outcome = await ask_for_permission(browser_permission_deps("tabHide"), "tabHide");
+    assert.deepEqual(asked, [{ permissions: ["tabHide"] }]);
+    assert.match(outcome.message, /workspace commands work now/);
+  } finally {
+    (globalThis as { browser?: unknown }).browser = saved;
+  }
+  const declined = await ask_for_permission({ has: async () => false, request: async () => false }, "tabHide");
+  assert.match(declined.message, /workspace commands stay off/);
 });
 
 function deferred_builds() {

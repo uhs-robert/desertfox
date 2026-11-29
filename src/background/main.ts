@@ -21,6 +21,7 @@ import { make_favicon_saver, redraw_icon_png } from "./favicon_saver.ts";
 import { shared_previous_tabs } from "./previous_tab.ts";
 import { shared_last_used_tabs } from "./last_used_tab.ts";
 import { browser_discard_deps } from "./tab_discard.ts";
+import { browser_workspaces, wire_workspace_events } from "./workspace_browser.ts";
 import { browser_complete_items_deps, create_complete_items, fallback_history } from "./complete_items.ts";
 import { browser_tab_action_deps } from "./tab_actions.ts";
 import { create_open_help } from "./open_help.ts";
@@ -327,6 +328,8 @@ browser.windows.onRemoved.addListener((window_id) => {
   void last_used_tabs.window_removed(window_id);
   void tab_visual.forget_window(window_id).catch(warn_and_go("tab_visual.forget_window"));
 });
+
+void wire_workspace_events(browser, browser_workspaces);
 
 const inspect_relay = create_inspect_relay(browser.storage.session, Date.now);
 // Only the extension's own devtools page may register, because a content script can open a port too.

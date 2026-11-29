@@ -704,3 +704,20 @@ Results:
 - The toolbox binds `selectNextTool` and `selectPreviousTool` to Ctrl+] and Ctrl+[ on Linux (`toolbox.nextTool.key` and `toolbox.previousTool.key`, `CmdOrCtrl`). Its key shortcuts listen for `keydown` on the toolbox's `chromeEventHandler` and check no `isTrusted`. Read from Firefox 161 code.
 - A keydown with `ctrlKey` and the key `]` or `[`, dispatched by chrome code on the focused element in the markup view (a frame in the Inspector panel in the toolbox frame), selects the next or previous tool, wrapping at the ends, in docked DevTools and in a DevTools window. Measured by `p54_browser_module_devtools` (the chord from the markup view docked and in a window, and `gt` and `gT` in both).
 - On macOS the chord is Cmd+] and Cmd+[, which are Firefox's Forward and Back. Not measured.
+
+## Hidden tabs and workspaces (workspaces)
+
+Measured in Firefox 161 with a probe extension (`tabs`, `tabHide`, `tabGroups`, `sessions`) in the key-test session. The workspace code in `src/background/workspaces.ts` and `workspace_browser.ts` relies on these facts.
+
+- `tabs.hide` on the active tab or a pinned tab does nothing and gives no error: it returns `[]` and the tab stays shown. So a switch activates a tab of the target first, and a pinned tab shows in every workspace. Pinning a hidden tab shows it.
+- Anything that selects a hidden tab shows it first: `tabs.update(id, { active: true })`, `gBrowser.selectedTab` from chrome code (the path of notifications and other add-ons) and the address bar's switch to tab. Only that tab shows, in a group too. `tabs.onUpdated` with `hidden: false` fires before `tabs.onActivated`, in the same millisecond, on every path tried. So the workspace code acts on `onActivated` and has no `onUpdated` listener.
+- A window closed with hidden tabs keeps them in recently closed windows. Reopening it brings them back hidden, with the same group id, history and `sessions` tab and window values. After a quit with session restore on, the hidden flags, groups and values are back before the extension loads, and loading it shows no tab. So the start reconciles every window from the values and needs no event from before it loaded.
+- A window closed before a quit came back after the restart on three runs, also with no hidden tab in it. The cause is unknown.
+- `tabs.move` and `tabGroups.move` into another window show the moved tabs. The tabs keep their ids, history and `sessions` values, and a move inside one window keeps them hidden. A mover hides them again after the move.
+- `tabs.discard` works on hidden tabs, loose or grouped, and they stay hidden. A hidden 300 MB page's content process exited after the discard.
+- A group whose tabs are all hidden keeps its label in the strip, horizontal and vertical. Hiding tabs fires no `tabGroups` event.
+- A `tabs.hide` shows Firefox's hidden tabs panel (`extension-notification-panel`) on the toolbar, and the panel takes the focus from the page, so keys go nowhere until it closes. Measured in the key test (`test/key/p58_workspaces.mjs`): closing the panel without an answer brings it back at the next hide, and after Keep Tabs Hidden it stays away.
+- Read from the 161 sources, not measured: Firefox records the hiding add-on (`hiddenBy`) and restores it. Disabling the add-on shows every tab it hid. Ctrl+Tab steps over hidden tabs.
+- Read from the 161 sources, not measured: every update of the add-on shows every tab it hid. `onUpdate` in `ext-tabs.js` shows them unless the new manifest's `permissions` lists `tabHide`, and DesertFox lists it in `optional_permissions`. The new version's start hides them again, so the strip flashes once per update.
+- Read from the 161 sources, not measured: revoking `tabHide` at run time (the Permissions tab of about:addons, or `permissions.remove`) shows no tab, and `tabs.show` needs `tabHide` too. The hidden tabs stay hidden, across restarts too, and each shows alone when picked from the all-tabs menu. Turning the add-on off and on in about:addons shows them all.
+- Not measured: a real notification click, a `target=` link into a hidden tab, and a hidden tab that plays audio when it is discarded.

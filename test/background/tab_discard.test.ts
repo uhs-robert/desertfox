@@ -45,6 +45,12 @@ test("an unloaded alternate falls to the next loaded tab, then the previous one"
   assert.deepEqual(previous.log, ["activate 1", "discard 3"]);
 });
 
+test("the switch steps over a hidden alternate and hidden neighbors, so no other workspace's tab shows", async () => {
+  const { deps, log } = make([{}, { hidden: true }, { active: true }, { hidden: true }], { alternate: 2 });
+  await set_unloaded(deps, [3], true, { leave_active: 3 });
+  assert.deepEqual(log, ["activate 1", "discard 3"]);
+});
+
 test("the switch never lands on a tab that unloads in the same call", async () => {
   const { deps, log } = make([{}, { active: true }, {}], { alternate: 3 });
   const result = await set_unloaded(deps, [2, 3], true, { leave_active: 2 });
