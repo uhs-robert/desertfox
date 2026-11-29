@@ -29,6 +29,8 @@ export type BrowserModuleRpcDeps = {
   // The base channel's `send`. `on_id` hears the request id before the module can see the request, and returns false to leave it unwritten.
   send: (kind: string, args: ModuleArgs, on_id?: (id: string) => boolean | void) => Promise<Sent>;
   get_tab: (tab_id: number) => Promise<browser.tabs.Tab | undefined>;
+  // The browser's id of the document in the tab's top frame, undefined when it cannot be read.
+  top_document_of: (tab_id: number) => Promise<string | undefined>;
   // The message table's `dispatch`, with no sender counted as an extension page.
   dispatch: (message: unknown, sender: Sender) => Promise<unknown> | undefined | void;
   // What each snapshot holds now, or undefined for nothing.
@@ -174,11 +176,13 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     const tab = await deps.get_tab(tab_id);
     if (tab === undefined || tab.id !== tab_id || tab.url === undefined) throw new Error("no such tab");
     if (!runs_page_code(tab.url)) throw new Error("DesertFox's page code does not run on this page");
-    // A load that ran while the tab was read left the document that sent this call, and no mark records it yet.
+    const top_document = await deps.top_document_of(tab_id);
+    // A load that ran while the tab and its document were read left the document that sent this call, and no mark records it yet.
     if ((loads.get(tab_id) ?? 0) !== load_at_start) throw new Error("the page went away");
     if (!(await mark_locked(tab_id, tab.url, document_id, module_at_start))) throw new Error("the page went away");
     // The sender holds only what the browser says of the tab: no extension id, so no handler counts it as an extension page, and frame 0, the only frame the module runs in. An address the page names is the tab's.
-    const sender: Sender = { tab, frameId: 0, url: tab.url };
+    // The bundled types omit `documentId`. It lets the steps a handler later sends to this frame skip a document that replaced this one.
+    const sender = { tab, frameId: 0, url: tab.url, ...(top_document !== undefined && { documentId: top_document }) } as Sender;
     const request_at_tab = "url" in request ? { ...request, url: tab.url } : request;
     const answer = answer_text(await answer_of(() => deps.dispatch(request_at_tab, sender)));
     // The answer can hold page text, so it goes nowhere once the setting is off.
