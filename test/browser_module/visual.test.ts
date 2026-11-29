@@ -9,7 +9,7 @@ const FILE = "desertfox-visual.js";
 const CARET = "accessibility.browsewithcaret";
 const SAVED = "desertfox.browser_module.caret_saved";
 
-type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; shut_down(): void };
+type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; shut_down(): void; mode_owner(win: unknown): string | undefined };
 
 const shows = (visible: boolean) => ({ checkVisibility: () => visible, scrollHeight: 0, clientHeight: 0, parentElement: null });
 const TEXT = [
@@ -284,6 +284,8 @@ test("v and V switch modes as the web keymap does, and each switch keeps the pre
   assert.deepEqual(modes, ["visual", "visual_line", "visual", "visual_line", "caret"]);
   assert.equal(w.firefox.pref_writes, writes, "no switch gives the pref back or takes it again");
   assert.equal(w.firefox.read_pref(CARET), true);
+  // A switch is no new mode for the core's hand-over, so the window stays the visual feature's.
+  assert.equal(w.core.mode_owner(w.key_window), "visual");
 });
 
 // A selection of text 1 from offset 2 to text 1 offset 6, where a line boundary move goes to offset 0 or 9.
@@ -327,7 +329,7 @@ test("v in line visual mode goes back to the anchor character, and V in line vis
   Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 2, focusNode: TEXT[1], focusOffset: 6 });
   w.type("V");
   w.type("v");
-  assert.deepEqual(ends(w.shown.selection), [2, 9], "the saved anchor is back, and the focus end stays");
+  assert.deepEqual(ends(w.shown.selection), [2, 6], "both ends are back on their characters, as the web keeps them");
   assert.equal(w.reported().at(-1), "visual");
   w.type("V");
   w.shown.selection.calls.length = 0;
@@ -345,7 +347,38 @@ test("o in line visual mode swaps the anchor too, so v keeps the selection's spa
   w.type("o");
   assert.deepEqual(ends(w.shown.selection), [9, 0]);
   w.type("v");
-  assert.deepEqual(ends(w.shown.selection), [9, 0], "the anchor end is where o left it, not the old anchor");
+  assert.deepEqual(ends(w.shown.selection), [6, 2], "the ends swapped on their characters");
+});
+
+test("line visual mode keeps the character the caret sat on through j, o and v, as the web does", () => {
+  const w = line_world();
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 2, focusNode: TEXT[1], focusOffset: 6 });
+  w.type("V");
+  w.type("j");
+  assert.deepEqual(ends(w.shown.selection), [0, 9], "the screen shows whole lines");
+  w.type("o");
+  assert.deepEqual(ends(w.shown.selection), [9, 0], "the screen still shows whole lines");
+  w.type("v");
+  assert.deepEqual(ends(w.shown.selection), [7, 2], "the selection starts at the character j reached");
+});
+
+test("line visual mode entered directly keeps the caret character, so j, o and v land where the web does", () => {
+  const w = line_world();
+  const { selection } = w.shown;
+  Object.assign(selection, { anchorNode: TEXT[1], anchorOffset: 6, focusNode: TEXT[1], focusOffset: 6, isCollapsed: true });
+  // The line boundary stand-in of line_world does not leave a collapsed selection, as Firefox's extend does.
+  const boundary_modify = selection.modify;
+  selection.modify = (alter: string, direction: string, granularity: string) => {
+    boundary_modify(alter, direction, granularity);
+    if (alter === "extend") selection.isCollapsed = false;
+  };
+  w.run("mode.visual", { line: 1 });
+  assert.equal(w.reported().at(-1), "visual_line");
+  w.type("j");
+  w.type("o");
+  w.type("v");
+  assert.deepEqual(ends(selection), [7, 6], "the selection runs between the caret's character and the one j reached");
 });
 
 test("v and V from caret mode extend from the caret, and V keeps the caret as the anchor for a later v", () => {
@@ -610,7 +643,9 @@ test("visual mode extends the selection, and line visual mode takes whole lines 
   assert.deepEqual(moves_of(w, ["l", "j", "$"]), ["extend forward character", "extend forward line", "extend forward lineboundary"]);
   const line = world();
   line.run("mode.visual", { line: 1 });
-  assert.deepEqual(moves_of(line, ["j", "k", "l"]), ["extend forward line", "extend forward lineboundary", "extend backward line", "extend backward lineboundary", "extend forward character"]);
+  // Each move runs from the exact ends and then takes the lines of both ends.
+  const modifies = moves_of(line, ["j", "k", "l"]).filter((call) => /^(extend|move) /.test(call));
+  assert.deepEqual(modifies, ["extend forward line", "move backward lineboundary", "move forward lineboundary", "extend backward line", "move backward lineboundary", "move forward lineboundary", "extend forward character", "move backward lineboundary", "move forward lineboundary"]);
 });
 
 test("w on the last word keeps the first move, so it does not go back to the word's start", () => {

@@ -127,7 +127,7 @@ bound: 563 (normal 286, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `<A-p>` | `tab.pin` | Toggle pin | yes |
 | `<A-m>` | `tab.mute` | Toggle mute | yes |
 | `am` | `tab.mute` | Toggle mute | yes |
-| `aa` | `media enter` | Start media mode |  |
+| `aa` | `media enter` | Start media mode | yes |
 | `ap` | `media play_pause` | Play or pause | yes |
 | `as` | `media speed up` | Speed up | yes |
 | `aS` | `media speed down` | Slow down | yes |
@@ -138,7 +138,7 @@ bound: 563 (normal 286, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `ah` | `media seek down` | Seek back | yes |
 | `aP` | `media pip` | Toggle picture-in-picture | yes |
 | `af` | `media fullscreen` | Toggle fullscreen | yes |
-| `A` | `cmdline.open --text='media '` | Media command |  |
+| `A` | `cmdline.open --text='media '` | Media command | yes |
 | `tt` | `open --tab` (prompts) | Open URL | yes |
 | `tT` | `tab` (prompts) | Switch tab | yes |
 | `ts` | `session.save` (prompts) | Save tab session | yes |

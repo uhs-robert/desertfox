@@ -85,6 +85,7 @@
     // ---- The page of a mode.
 
     const modes = new Map();
+    const MODE_OWNER = "visual";
 
     const tab_id_of = (tab) => {
       try {
@@ -118,13 +119,15 @@
     const START_POINTS = [[0.25, 0.25], [0.5, 0.3], [0.3, 0.5], [0.5, 0.5], [0.2, 0.15], [0.6, 0.2], [0.4, 0.7], [0.15, 0.4]];
 
     // Puts Firefox's own selection where visual mode starts: the target's contents, the selection that exists, or the text at a point of the view. Gives false when there is none, so no mode starts.
-    function select_for_visual(doc, target, line) {
+    // `started`, when given, receives the caret the selection grew from, so line visual mode can keep its exact character.
+    function select_for_visual(doc, target, line, started) {
       const selection = doc.defaultView.getSelection();
       if (target) {
         selection.selectAllChildren(target);
         return !selection.isCollapsed;
       }
       // A caret that sits on no text (about:config leaves it in its toolbar after a search) extends over nothing, so the points below take over.
+      if (started && selection.rangeCount > 0) started.caret = { node: selection.focusNode, offset: selection.focusOffset };
       if (selection.rangeCount > 0 && extend_here(selection, line)) return true;
       // No text to extend over: try a few points of the view until one has some.
       const view = doc.defaultView;
@@ -132,6 +135,7 @@
         const place = doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
         if (!place) continue;
         selection.collapse(place.offsetNode, place.offset);
+        if (started) started.caret = { node: place.offsetNode, offset: place.offset };
         if (extend_here(selection, line)) return true;
       }
       return false;
@@ -231,6 +235,8 @@
     function move(record, op, count) {
       const selection = record.doc.defaultView.getSelection();
       if (!place_caret(record, selection)) return;
+      const exact_lines = record.mode === "visual_line" && record.anchor && record.focus;
+      if (exact_lines) selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
       const alter = record.mode === "caret" ? "move" : "extend";
       const times = WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
       for (let step = 0; step < times; step++) {
@@ -240,8 +246,12 @@
           const [direction, granularity] = MOVES.get(op);
           selection.modify(alter, direction, granularity);
           // Line visual mode takes whole lines as it grows, though a line above the start takes in only the start's line start.
-          if (record.mode === "visual_line" && granularity === "line") selection.modify(alter, direction, "lineboundary");
+          if (record.mode === "visual_line" && !exact_lines && granularity === "line") selection.modify(alter, direction, "lineboundary");
         }
+      }
+      if (exact_lines) {
+        record.focus = { node: selection.focusNode, offset: selection.focusOffset };
+        extend_to_lines(selection);
       }
       show_focus(record.doc, selection);
     }
@@ -316,7 +326,7 @@
       if (!sent.ok) core.log_once(`the copy notice was not sent: ${sent.problem}`);
     }
 
-    // v and V change the mode on the live record, so the pref stays held and the selection is kept as the web page keeps its cursor: line visual mode paints whole lines from the anchor to the caret, and the anchor itself stays where the user put it (`record.anchor`, kept while the mode is line visual).
+    // v and V change the mode on the live record, so the pref stays held and the selection is kept as the web page keeps its cursor: line visual mode paints whole lines from the anchor to the caret, and both ends stay on the characters the user put them on (`record.anchor` and `record.focus`, kept while the mode is line visual), and the selection shows the lines they sit on.
     function switch_mode(record, mode) {
       const from = record.mode;
       if (from === mode) return;
@@ -327,13 +337,15 @@
         const caret = selection.rangeCount > 0 ? { node: selection.focusNode, offset: selection.focusOffset } : undefined;
         if (!select_for_visual(record.doc, undefined, mode === "visual_line")) return;
         record.anchor = mode === "visual_line" ? caret : undefined;
+        record.focus = record.anchor;
       } else if (mode === "visual_line") {
         record.anchor = { node: selection.anchorNode, offset: selection.anchorOffset };
+        record.focus = { node: selection.focusNode, offset: selection.focusOffset };
         extend_to_lines(selection);
-      } else if (record.anchor) {
-        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, selection.focusNode, selection.focusOffset);
+      } else if (record.anchor && record.focus) {
+        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
       }
-      if (mode !== "visual_line") record.anchor = undefined;
+      if (mode !== "visual_line") record.anchor = record.focus = undefined;
       record.mode = mode;
       report(record, mode);
     }
@@ -355,8 +367,12 @@
     function swap_ends(record) {
       const selection = record.doc.defaultView.getSelection();
       if (selection.rangeCount === 0) return;
-      // The anchor kept for line visual mode swaps with the focus, so v after o returns to the end the user now holds as the anchor.
-      if (record.anchor) record.anchor = { node: selection.focusNode, offset: selection.focusOffset };
+      if (record.anchor && record.focus) {
+        [record.anchor, record.focus] = [record.focus, record.anchor];
+        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
+        extend_to_lines(selection);
+        return;
+      }
       selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset);
     }
 
@@ -485,6 +501,7 @@
       const record = modes.get(win);
       if (!record) return;
       modes.delete(win);
+      core.leave_mode?.(win, MODE_OWNER);
       try {
         for (const undo of record.undo.splice(0)) {
           try {
@@ -560,6 +577,8 @@
       leave(win, { quiet: true });
       const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: undefined } };
       modes.set(win, record);
+      // Another feature's mode of the window (the media mode) ends here, and a later one ends this.
+      core.enter_mode?.(win, MODE_OWNER, () => leave(win));
       try {
         take_caret_pref(win);
         const end = () => leave(win);
@@ -585,7 +604,11 @@
         if (doc !== top_doc) listen(record, doc.defaultView, "focusin", focus_moved, true);
         if (mode === "caret") {
           if (!(given && caret_at_first_text(doc, given))) start_caret_on_text(record);
-        } else if (!select_for_visual(doc, given, mode === "visual_line")) return void leave(win);
+        } else {
+          const started = {};
+          if (!select_for_visual(doc, given, mode === "visual_line", started)) return void leave(win);
+          if (mode === "visual_line" && started.caret) record.anchor = record.focus = started.caret;
+        }
         report(record, mode);
       } catch (error) {
         core.log_once(`visual mode ended after an error: ${error}`);

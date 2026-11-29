@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES, NOTICE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, MEDIA_APPLY_NOT_MINE, MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES, NOTICE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, source_of } from "./fake_firefox.ts";
 
@@ -51,7 +51,7 @@ function world({ enabled = true } = {}) {
 }
 
 type World = ReturnType<typeof world>;
-const shown_state = { rate: 1, volume: 1, muted: false, position: 3, paused: false, pip: false, fullscreen: false };
+const shown_state = { rate: 1, volume: 1, muted: false, position: 3, paused: false, pip: false, fullscreen: false, loop: false, captions: "none" };
 
 test("the copies of the protocol's media lists and notice gap match it", () => {
   const source = source_of("sources/media.js");
@@ -158,10 +158,10 @@ test("only the fixed fields of a reply cross, and an error name off the list is 
   assert.ok(!JSON.stringify(each.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY)).includes("page words"));
 });
 
-test("Reader View's request acts only on Reader View, and counts as user input only when the extension says the user typed it", async () => {
+test("Reader View's request acts only on Reader View or a restricted host, and counts as user input only when the extension says the user typed it", async () => {
   const each = world();
   Object.assign(each.a.browser, { currentURI: { spec: "https://example.com/" } });
-  assert.deepEqual(await each.apply({ tab_id: each.ids.a, action: "play_pause", gesture: 1 }), { ok: false, error: "Media runs here only in Reader View" });
+  assert.deepEqual(await each.apply({ tab_id: each.ids.a, action: "play_pause", gesture: 1 }), { ok: false, error: MEDIA_APPLY_NOT_MINE }, "a page the module has no media on is left to the extension's own path");
   assert.deepEqual(each.asked(), []);
   Object.assign(each.a.browser, { currentURI: { spec: "about:reader?url=https%3A%2F%2Fexample.com%2F" } });
   const typed = await each.apply({ tab_id: each.ids.a, action: "play_pause", gesture: 1 }, (sent) => each.answer(sent, { result: { acted: 1, state: { ...shown_state, paused: true } } }));
@@ -248,7 +248,7 @@ test("the frame script plays under a mark of user input that ends before the pla
   };
   const reply = await with_player.ask({ action: "play_pause", gesture: true, reader_only: false });
   assert.deepEqual(log, ["input true", "play while marked", "input end", "play settled"]);
-  assert.deepEqual(reply, { req: 1, inner: 10, result: { acted: 1, state: { rate: 1, volume: 1, muted: false, position: 0, paused: false, pip: false, fullscreen: false } } });
+  assert.deepEqual(reply, { req: 1, inner: 10, result: { acted: 1, state: { rate: 1, volume: 1, muted: false, position: 0, paused: false, pip: false, fullscreen: false, loop: false, captions: "none" } } });
 });
 
 test("the mark of user input ends when the play throws, and never starts without the gesture or for another action", async () => {
@@ -283,7 +283,7 @@ test("the frame script acts on no page of Firefox's own, and on Reader View's re
 test("the frame script refuses an action or value off its list, a stale document, and says so when no media is there", async () => {
   const { firefox } = world();
   const child = frame_child(firefox, [video()]);
-  assert.deepEqual(await child.ask({ action: "enter" }), { req: 1, inner: 10, error: "changed" });
+  assert.deepEqual(await child.ask({ action: "info" }), { req: 1, inner: 10, error: "changed" });
   assert.deepEqual(await child.ask({ action: "seek", value: "+30" }), { req: 1, inner: 10, error: "changed" });
   assert.deepEqual(await child.ask({ action: "seek", value: "up", inner: 9 }), { req: 1, inner: 9, error: "changed" });
   const empty = frame_child(firefox, []);

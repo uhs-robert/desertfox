@@ -48,7 +48,7 @@ export const forwards_leaf = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boo
 // A key that opens the command line: the bare `:`, or one with text typed in whose first word is a command of the locked-page set (`tM` types `tab.move --offset=`). The background opens the line over the locked page as a panel, else the address bar (`background/cmdline_panel.ts`).
 // Text for any other command is left out, because that command needs a page. That keeps `A` on the page.
 // `heading` is the one word that runs in the page yet opens the line here: the module lists the headings (`page_headings.read`) and the background runs the pick through it (`page_heading.go`).
-export const MODULE_LINE_WORDS: readonly string[] = ["heading"];
+export const MODULE_LINE_WORDS: readonly string[] = ["heading", "media"];
 // The word of `;;`. It opens the line only for a module that says `cmdline_hints`, so the background adds it to the allowed words for such a module alone.
 export const HINT_LINE_WORD = "hint";
 export const opens_line_leaf = (leaf: TreeLeaf, allowed: ReadonlySet<string>): boolean => line_text_of(leaf, allowed) !== undefined;
@@ -261,7 +261,7 @@ const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", t
 // Only these actions repeat: each pick goes on with no page of its own to change. `tab` is not one, because its pick selects the new tab and that ends the session, so a rapid `tab` is accepted and runs one pick.
 const RAPID_ACTIONS: readonly PageHintAction[] = ["background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false, frames = false, visuals = false, media = false, inspects = false, grabs = false): PageHintChoice {
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false, frames = false, visuals = false, media = false, inspects = false, grabs = false, media_modes = false): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -277,16 +277,16 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
   }
   const step = leaf && !has_guard(leaf) && leaf.steps.length === 1 ? leaf.steps[0] : undefined;
   if (!step || step.invocation.id !== "hint.run" || step.capture !== undefined || step.invocation.prompt !== undefined) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  return page_hint_choice_of(step.invocation.args, extended, filters, states, texts, frames, visuals, media, inspects, grabs);
+  return page_hint_choice_of(step.invocation.args, extended, filters, states, texts, frames, visuals, media, inspects, grabs, media_modes);
 }
 
 // The same mapping for the args of a typed `hint` line, after the registry checked them (every default filled in). A key binding and a typed line with the same args get the same choice, and any arg the page route does not map refuses.
-export function page_hint_choice_of(args: Record<string, unknown> | undefined, extended = false, filters = false, states = false, texts = false, frames = false, visuals = false, media = false, inspects = false, grabs = false): PageHintChoice {
+export function page_hint_choice_of(args: Record<string, unknown> | undefined, extended = false, filters = false, states = false, texts = false, frames = false, visuals = false, media = false, inspects = false, grabs = false, media_modes = false): PageHintChoice {
   const { action: given_action, filter, frames: _frames, rapid, ...rest } = args ?? {};
   const action = given_action ?? "here";
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   if (rapid !== undefined && typeof rapid !== "boolean") return { ok: false, problem: PAGE_HINT_REFUSAL };
-  const choice = (grabs && grab_choice(action, filter)) || (media && media_choice(given_action, filter)) || (visuals && visual_choice(action, filter)) || (frames && frame_choice(given_action, filter, inspects)) || (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
+  const choice = (grabs && grab_choice(action, filter)) || (media && media_choice(given_action, filter, media_modes)) || (visuals && visual_choice(action, filter)) || (frames && frame_choice(given_action, filter, inspects)) || (texts && text_choice(action, filter)) || (states && state_choice(action, filter)) || (filters && element_choice(action, filter)) || (extended ? extended_choice(action, filter) : plain_choice(action, filter));
   const repeats = choice !== undefined && choice.filter !== "frames" && choice.filter !== "media" && RAPID_ACTIONS.includes(choice.action);
   if (!choice || (rapid === true && !(extended && (repeats || choice.action === "tab")))) return { ok: false, problem: PAGE_HINT_REFUSAL };
   return { ok: true, ...choice, ...(rapid === true && repeats && { rapid: true as const }) };
@@ -333,10 +333,11 @@ const frame_choice = (given_action: unknown, filter: unknown, inspects: boolean)
 // What `visual_hints` takes: the caret and visual keys of `;v` and `;V`, on prose only. A module says it only with `visual_mode`, and `page_hint_action_of` is told so by `visuals`.
 const visual_choice = (action: unknown, filter: unknown): Mapped | undefined => ((action === "caret" || action === "visual") && filter === "prose" ? { action, filter } : undefined);
 
-// What `;m` and `;ym` run on a module with `hint_media`: a pick plays or pauses the element, or copies its web address. The registry takes `play_pause` for the media filter when no action is given. `;M` (`enter_media`) needs the media mode and a mute needs a web page's media code, so both stay refused.
+// What `;m` and `;ym` run on a module with `hint_media`: a pick plays or pauses the element, or copies its web address. The registry takes `play_pause` for the media filter when no action is given. `;M` (`enter_media`) starts the media mode at the pick on a module that also has `hint_media_mode` (`media_modes`). A mute needs a web page's media code, so it stays refused.
 const MEDIA_HINT_ACTIONS: Readonly<Record<string, PageHintAction>> = { play_pause: "follow", copy: "yank" };
-const media_choice = (given_action: unknown, filter: unknown): Mapped | undefined => {
+const media_choice = (given_action: unknown, filter: unknown, media_modes: boolean): Mapped | undefined => {
   const action = given_action ?? "play_pause";
+  if (filter === "media" && action === "enter_media" && media_modes) return { action: "media_mode", filter: "media" };
   return filter === "media" && typeof action === "string" && Object.hasOwn(MEDIA_HINT_ACTIONS, action) ? { action: MEDIA_HINT_ACTIONS[action]!, filter: "media" } : undefined;
 };
 

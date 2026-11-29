@@ -294,11 +294,12 @@ test("a line key with text opens the line with it when its command needs no page
   const { run, runs, shown, lines } = run_setup();
   await run({ keys: "t M", count: 0 });
   await run({ keys: "s h", count: 0 });
-  assert.deepEqual(lines, ["tab.move --offset=", "heading "]);
+  await run({ keys: "A", count: 0 });
+  assert.deepEqual(lines, ["tab.move --offset=", "heading ", "media "]);
   assert.deepEqual(runs, []);
-  for (const keys of ["; ;", "A"]) await assert.rejects(run({ keys, count: 0 }), /not a key|needs a page/, keys);
-  assert.deepEqual(lines, ["tab.move --offset=", "heading "]);
-  assert.equal(shown.length, 2);
+  await assert.rejects(run({ keys: "; ;", count: 0 }), /not a key|needs a page/);
+  assert.deepEqual(lines, ["tab.move --offset=", "heading ", "media "]);
+  assert.equal(shown.length, 1);
 });
 
 test("a prompt step handed to the address bar ends the binding, so its later steps do not run", async () => {

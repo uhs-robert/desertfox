@@ -1,6 +1,7 @@
-// DesertFox browser module, the media feature: the one-shot media keys (`ap`, `as`, `al`, `av`, `aP`, `af` and the rest) on locked pages, on the top frame of the selected tab. See docs/design/browser_module.md, "Media on locked pages".
+// DesertFox browser module, the media feature: the one-shot media keys (`ap`, `as`, `al`, `av`, `aP`, `af` and the rest) and the media mode (`aa`, `;M`) on locked pages, on the top frame of the selected tab. See docs/design/browser_module.md, "Media on locked pages".
 // tools/build_browser_module.ts bundles this file into browser_module/desertfox-media.js, with its frame script (sources/media_frame.js) as text. The frame script holds the extension's own scan, chooser and player code, so the media keys act here as they do on a web page.
 // A key runs the native `media.act`. Reader View runs DesertFox's page code, which cannot reach the video, so the extension asks for the same act there through `media.apply`.
+// The media mode takes its keys through the core's mode key claim, from the state's `media_keys` table. The tab's <browser> carries the mode for the status bar, which shows MEDIA. Escape, a tab switch, a load, a closing window, a text field taking the focus and the last video leaving the page end it.
 // The frame script's reply is foreign input: it counts only from the browser and document asked, in the fixed shape below, with each number capped. What the user reads is a notice id and a count, whose text the extension holds.
 
 import FRAME_SCRIPT from "./media_frame.js?frame_script";
@@ -29,7 +30,7 @@ if (typeof core === "object" && core !== null) {
 function define(core) {
   const MESSAGE_PREFIX = "desertfox-browser-module:media-";
   // Copies of MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES and NOTICE_MIN_GAP_MS of the protocol, which test/browser_module/media.test.ts keeps equal. An import would bundle the whole protocol module.
-  const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip"];
+  const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame"];
   const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
   const NOTICE_MIN_GAP_MS = 250;
   // The values that take a count on the web, from the `when` of the `times` param of the media command.
@@ -41,7 +42,9 @@ function define(core) {
   const MAX_SECONDS = 10_000_000;
   // A DOMException name the reply may carry. Any other name counts as a plain failure.
   const ERROR_NAMES = ["NotAllowedError", "NotSupportedError", "InvalidStateError", "SecurityError", "AbortError", "TypeError"];
-  const READER_ONLY_REFUSAL = "Media runs here only in Reader View";
+  const CAPTIONS = ["none", "on", "off"];
+  const MAX_NOTICE_COUNT = 1_000_000;
+  const MODE_REFUSAL = "The media mode does not run in Reader View";
   const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
   const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
   const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -83,8 +86,8 @@ function define(core) {
     if (!is_record(state)) return undefined;
     const [rate, volume, position] = [capped(state.rate, MAX_RATE), capped(state.volume, 1), capped(state.position, MAX_SECONDS)];
     if (rate === undefined || volume === undefined || position === undefined) return undefined;
-    if (![state.muted, state.paused, state.pip, state.fullscreen].every((flag) => typeof flag === "boolean")) return undefined;
-    return { acted: value.acted, state: { rate, volume, muted: state.muted, position, paused: state.paused, pip: state.pip, fullscreen: state.fullscreen } };
+    if (![state.muted, state.paused, state.pip, state.fullscreen, state.loop].every((flag) => typeof flag === "boolean") || !CAPTIONS.includes(state.captions)) return undefined;
+    return { acted: value.acted, state: { rate, volume, muted: state.muted, position, paused: state.paused, pip: state.pip, fullscreen: state.fullscreen, loop: state.loop, captions: state.captions } };
   }
 
   const reply_listener = (message) => {
@@ -110,12 +113,17 @@ function define(core) {
       return { notice: result.error_name === "NotAllowedError" ? "media_play_blocked" : "media_failed" };
     }
     const { state, acted } = result;
-    if (!state || acted === 0) return { notice: action === "pip" || action === "fullscreen" ? "media_no_video" : "media_none" };
+    if (!state || acted === 0) return { notice: action === "pip" || action === "fullscreen" || action === "frame" ? "media_no_video" : "media_none" };
     if (action === "play_pause") return { notice: state.paused ? "media_paused" : "media_playing", n: acted };
     if (action === "speed") return { notice: "media_speed", n: Math.round(state.rate * 100) };
     if (action === "volume") return { notice: state.muted ? "media_volume_muted" : "media_volume", n: Math.round(state.volume * 100) };
     if (action === "seek") return { notice: "media_seek", n: Math.floor(state.position) };
     if (action === "pip") return { notice: state.pip ? "media_pip_on" : "media_pip_off" };
+    if (action === "mute") return { notice: state.muted ? "media_muted" : "media_unmuted" };
+    if (action === "loop") return { notice: state.loop ? "media_loop_on" : "media_loop_off" };
+    if (action === "captions") return { notice: state.captions === "none" ? "media_no_captions" : state.captions === "on" ? "media_captions_on" : "media_captions_off" };
+    // The web page says the place in hundredths of a second. A place past what a count carries says the whole seconds instead.
+    if (action === "frame") return Math.round(state.position * 100) <= MAX_NOTICE_COUNT ? { notice: "media_frame", n: Math.round(state.position * 100) } : { notice: "media_seek", n: Math.floor(state.position) };
     return { notice: state.fullscreen ? "media_fullscreen_on" : "media_fullscreen_off" };
   }
 
@@ -123,6 +131,7 @@ function define(core) {
   function act(browser, { action, value, times }, options) {
     if (times !== undefined && !COUNTED_VALUES.includes(value)) return Promise.resolve({ notice: "media_count_refused" });
     if (action === "skip") return Promise.resolve({ notice: value === "previous" ? "media_no_previous" : "media_no_next" });
+    if (action === "quality") return Promise.resolve({ notice: "media_no_quality" });
     return ask_frame_script(browser, { action, value, times, gesture: options.gesture, reader_only: options.reader_only }).then((result) => notice_of(action, result));
   }
 
@@ -144,6 +153,192 @@ function define(core) {
     if (!sent.ok) core.log_once(`a media notice was not sent: ${sent.problem}`);
   }
 
+  // ---- The media mode.
+
+  const MODE_OWNER = "media";
+  // The status bar reads the mode off the tab's <browser>, as it reads the commands feature's insert and ignore modes. The value is the document the mode started in, so a load shows nothing before the mode hears of it.
+  const MODE_ATTRIBUTE = "desertfox-module-media";
+  const STATE_KEY = "desertfox_browser_module_state";
+  // Copies of MEDIA_KEY_ACTIONS, MEDIA_APPLY_NOT_MINE and the table limits of the protocol, which test/browser_module/media_mode.test.ts keeps equal.
+  const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "leave", "quality"];
+  const MAX_MEDIA_KEY_ROWS = 64;
+  const MAX_MEDIA_PASS_KEYS = 16;
+  const MEDIA_APPLY_NOT_MINE = "The browser module has no media on this page";
+  const MAX_KEY_TOKENS = 2;
+  const MAX_COUNT = 999999;
+  const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
+  const is_token = (key) => typeof key === "string" && KEY_TOKEN.test(key);
+  const is_pass_path = (path) => typeof path === "string" && path.split(" ").length <= 2 && path.split(" ").every(is_token);
+
+  // media_keys_of in the protocol: the table came from the extension, so it is checked again here. A bad table is undefined, and then no mode starts. A row with an action or value this file does not know is skipped.
+  function table_of(value) {
+    if (!is_record(value) || !Array.isArray(value.rows) || value.rows.length > MAX_MEDIA_KEY_ROWS || !Array.isArray(value.pass) || value.pass.length > MAX_MEDIA_PASS_KEYS || !value.pass.every(is_pass_path)) return undefined;
+    const rows = new Map();
+    const prefixes = new Set();
+    for (const row of value.rows) {
+      const keys = is_record(row) && Array.isArray(row.keys) ? row.keys : [];
+      if (!is_record(row) || typeof row.action !== "string" || keys.length === 0 || keys.length > MAX_KEY_TOKENS || !keys.every(is_token)) return undefined;
+      if (!MEDIA_KEY_ACTIONS.includes(row.action) || (row.value !== undefined && !MODULE_MEDIA_VALUES.includes(row.value))) continue;
+      const joined = keys.join(" ");
+      // One row that begins another would hide it.
+      if (rows.has(joined) || prefixes.has(joined) || (keys.length > 1 && rows.has(keys[0]))) return undefined;
+      if (keys.length > 1) prefixes.add(keys[0]);
+      rows.set(joined, { action: row.action, value: row.value });
+    }
+    const pass = new Set(value.pass);
+    // The first keys of the exact pass paths are prefixes the claim holds, as it holds `a`, so none may be a row, a row prefix or a whole group.
+    const pass_prefixes = new Set([...pass].filter((path) => path.includes(" ")).map((path) => path.split(" ")[0]));
+    if ([...pass].some((path) => rows.has(path) || prefixes.has(path) || (path.includes(" ") && (rows.has(path.split(" ")[0]) || prefixes.has(path.split(" ")[0]))) || pass_prefixes.has(path))) return undefined;
+    return { rows, prefixes, pass, pass_prefixes };
+  }
+
+  let table;
+  // Per window, the tab in the mode: { win, browser, tab, inner, typed, undo }. A count and a half-typed prefix sit on the record, so they end with the mode.
+  const modes = new Map();
+
+  // Every step runs, so the claim and the badge go even when one throws.
+  function leave(win) {
+    const record = modes.get(win);
+    if (!record) return;
+    modes.delete(win);
+    core.leave_mode?.(win, MODE_OWNER);
+    for (const undo of record.undo.splice(0)) {
+      try {
+        undo();
+      } catch (error) {
+        core.log_once(`a media mode listener was not removed: ${error}`);
+      }
+    }
+    try {
+      record.browser.removeAttribute(MODE_ATTRIBUTE);
+      record.browser.messageManager.sendAsyncMessage(MESSAGE_PREFIX + "leave", { inner: record.inner });
+    } catch (error) {
+      core.log_once(`the media mode did not end cleanly: ${error}`);
+    }
+  }
+
+  const leave_all = () => {
+    for (const win of [...modes.keys()]) leave(win);
+  };
+
+  function listen(record, target, type, listener) {
+    target.addEventListener(type, listener);
+    record.undo.push(() => target.removeEventListener(type, listener));
+  }
+
+  // nsIWebProgressListener.LOCATION_CHANGE_SAME_DOCUMENT: a change within the document, such as a pushState.
+  const LOCATION_CHANGE_SAME_DOCUMENT = 1;
+  function start_mode(win, browser, tab, inner) {
+    leave(win);
+    const record = { win, browser, tab, inner, typed: { count: 0, prefix: undefined }, undo: [] };
+    modes.set(win, record);
+    // Another feature's mode of the window (caret or visual) ends here, and a later one ends this.
+    core.enter_mode?.(win, MODE_OWNER, () => leave(win));
+    const end = () => leave(win);
+    listen(record, win, "unload", end);
+    // Firefox also fires TabSelect for the tab that stays selected (measured in the visual feature), so only a switch to another tab counts.
+    listen(record, win.gBrowser.tabContainer, "TabSelect", () => {
+      if (win.gBrowser.selectedTab !== record.tab) end();
+    });
+    // A load ends the mode. An address change the page makes itself keeps it, as on a web page.
+    const progress = {
+      onLocationChange(changed, _progress, _request, _location, flags) {
+        if (changed === browser && (flags & LOCATION_CHANGE_SAME_DOCUMENT) === 0) end();
+      },
+    };
+    if (typeof win.gBrowser.addTabsProgressListener === "function") {
+      win.gBrowser.addTabsProgressListener(progress);
+      record.undo.push(() => win.gBrowser.removeTabsProgressListener(progress));
+    }
+    browser.setAttribute(MODE_ATTRIBUTE, String(inner));
+  }
+
+  // `aa`, or a `;M` pick with the reference of the picked element (`pin`). The frame script says whether the page holds a video, or pins the element. A start on the tab already in the mode keeps the mode, and a pick moves the pin.
+  function enter(win, browser, tab, pin) {
+    if (!table) return Promise.resolve({ notice: "media_failed" });
+    const inner = browser.innerWindowID;
+    return ask_frame_script(browser, { action: "enter", gesture: false, reader_only: false, ...(pin !== undefined && { pin }) }).then((result) => {
+      if (!result) return { notice: "media_failed" };
+      if (result.acted === 0) return { notice: "media_no_video" };
+      // The answer came after a tab switch, a load or the module turning off: no mode starts.
+      if (!core.may_act(win) || win.gBrowser?.selectedBrowser !== browser || browser.innerWindowID !== inner) return undefined;
+      const held = modes.get(win);
+      if (held?.browser !== browser || held.inner !== inner) start_mode(win, browser, tab, inner);
+      return undefined;
+    });
+  }
+
+  // The key the row runs, with the count typed before it. `act` refuses a count on a key with no step word, and a percent with no count has nothing to go to.
+  function run_row(record, row, count) {
+    if (row.value === "percent" && count === 0) return;
+    const args = { action: row.action, ...(row.value !== undefined && { value: row.value }), ...(count > 0 && { times: count }) };
+    act(record.browser, args, { gesture: true, reader_only: false }).then(
+      (notice) => notice && show_notice(record.win, record.tab, notice),
+      (error) => core.log_once(`a media mode key failed: ${error}`),
+    );
+  }
+
+  // An exact pass path (`sh`, `tM`, `wh`): the claim held its first key, so the normal walk gets both keys here and runs the leaf. The walk ends at once, as the one-shot's does after a leaf.
+  function walk_path(win, first_event, event) {
+    const walk = typeof core.key_walk === "function" && core.key_walk(win, { hint_leaves: true, root_list: false, return_focus_to: core.focused_element?.(win) });
+    if (!walk) return true;
+    try {
+      walk.feed(first_event);
+      walk.feed(event);
+    } finally {
+      walk.end();
+    }
+    return true;
+  }
+
+  // A digit from 1 to 9, and a 0 after one, is a count. A prefix and then a key that ends no row drops the prefix, and the key counts on its own. A first key of `pass` and the one-shot normal chord go on to the normal walk, and so does an exact two-key path of `pass`, which the claim holds and then feeds to a walk of its own, and every other key to the page, as on a web page.
+  function claim_key({ window: win, browser, token, event }) {
+    const record = modes.get(win);
+    if (!record || record.browser !== browser) return false;
+    if (browser.innerWindowID !== record.inner || !table || record.tab.closing) {
+      leave(win);
+      return false;
+    }
+    if (token === "<Escape>") {
+      leave(win);
+      return true;
+    }
+    // The one-shot normal chord arms the commands feature's walk, as it does in the web page's mode.
+    if (core.normal_once_keys?.(win).includes(token)) return false;
+    const typed = record.typed;
+    const prefix = typed.prefix;
+    typed.prefix = undefined;
+    const after_prefix = prefix === undefined ? undefined : table.rows.get(`${prefix} ${token}`);
+    if (after_prefix === undefined && prefix !== undefined && table.pass.has(`${prefix} ${token}`)) return walk_path(win, typed.prefix_event, event);
+    if (after_prefix === undefined) {
+      if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
+        typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
+        return true;
+      }
+      if (table.prefixes.has(token) || table.pass_prefixes.has(token)) {
+        typed.prefix = token;
+        typed.prefix_event = event;
+        return true;
+      }
+    }
+    const count = typed.count;
+    typed.count = 0;
+    const row = after_prefix ?? table.rows.get(token);
+    if (row === undefined) return table.pass.has(token) ? false : "page";
+    if (row.action === "leave") leave(win);
+    else run_row(record, row, count);
+    return true;
+  }
+
+  const ended_listener = (message) => {
+    try {
+      const { target, data } = message;
+      for (const [win, record] of modes) if (record.browser === target && is_record(data) && data.inner === record.inner) leave(win);
+    } catch (error) {
+      core.log_once(`a media mode end was dropped after an error: ${error}`);
+    }
+  };
+
   const ACTION_ARG = { type: "enum", values: MODULE_MEDIA_ACTIONS };
   // The core leaves out an arg the leaf does not carry, and an enum that lists undefined takes that.
   const VALUE_ARG = { type: "enum", values: [undefined, ...MODULE_MEDIA_VALUES] };
@@ -151,10 +346,12 @@ function define(core) {
   core.define_command("media.act", {
     args: { action: ACTION_ARG, value: VALUE_ARG, times: TIMES_ARG },
     // The core runs a command only for the user's own key, so a play or a picture-in-picture may count as user input here.
-    run({ window: win, browser, tab, args }) {
+    // `pin` comes only from a `;M` pick of chrome hints, which runs the command with the reference its frame script made. No key or request carries one.
+    run({ window: win, browser, tab, args, pin }) {
       if (!core.may_act(win) || win.gBrowser?.selectedBrowser !== browser) return;
-      act(browser, args, { gesture: true, reader_only: false }).then(
-        (notice) => show_notice(win, tab, notice),
+      const done = args.action === "enter" ? enter(win, browser, tab, pin) : act(browser, args, { gesture: true, reader_only: false });
+      done.then(
+        (notice) => notice && show_notice(win, tab, notice),
         (error) => core.log_once(`a media key failed: ${error}`),
       );
     },
@@ -184,15 +381,42 @@ function define(core) {
     // A late request never acts on a page the user switched to.
     if (win.gBrowser.selectedTab !== tab) return refuse("The tab that asked is no longer selected");
     const browser = tab.linkedBrowser;
-    if (!String(browser.currentURI?.spec ?? "").startsWith("about:reader?")) return refuse(READER_ONLY_REFUSAL);
-    const notice = await act(browser, { action, value, times }, { gesture: gesture === 1, reader_only: true });
+    const reader = String(browser.currentURI?.spec ?? "").startsWith("about:reader?");
+    // The typed line `media` on a restricted host, where the keys are the module's own. Reader View runs DesertFox's page code, which takes the keys, so the mode would have none there.
+    const restricted = !reader && core.content_pages?.()?.labels(browser) === "restricted";
+    if (!reader && !restricted) return refuse(MEDIA_APPLY_NOT_MINE);
+    if (action === "enter") {
+      if (reader) return refuse(MODE_REFUSAL);
+      const refused = await enter(win, browser, tab, undefined);
+      if (refused) return { ok: true, value: JSON.stringify(refused) };
+      return modes.get(win)?.browser === browser ? { ok: true, value: JSON.stringify({ notice: "media_mode_on" }) } : refuse("The tab that asked is no longer selected");
+    }
+    const notice = await act(browser, { action, value, times }, { gesture: gesture === 1, reader_only: reader });
     return { ok: true, value: JSON.stringify(notice) };
   });
 
+  // The mode runs on a page of a content process, so its claim is made with `remote`. A core without the hand-over runs no media mode, so it keeps the one-shot keys alone.
+  const runs_mode = typeof core.claim_mode_keys === "function" && typeof core.enter_mode === "function" && typeof core.watch_session === "function";
+  if (runs_mode) {
+    core.claim_mode_keys(claim_key, { remote: true });
+    core.watch_session([STATE_KEY], (_key, state) => {
+      table = table_of(state?.media_keys);
+      if (state?.enabled !== true || !table) leave_all();
+    });
+    core.on_hello?.(() => {
+      table = undefined;
+      leave_all();
+    });
+  }
   Services.mm.addMessageListener(MESSAGE_PREFIX + "done", reply_listener);
+  Services.mm.addMessageListener(MESSAGE_PREFIX + "ended", ended_listener);
   core.on_shut_down(() => {
+    leave_all();
+    Services.mm.removeMessageListener(MESSAGE_PREFIX + "ended", ended_listener);
     Services.mm.removeMessageListener(MESSAGE_PREFIX + "done", reply_listener);
     for (const asked of [...awaiting.values()]) asked.settle(undefined);
   });
   core.add_frame_script_text(FRAME_SCRIPT);
+  // Said last, so the extension sends the mode's leaves and table only to a module that runs them.
+  if (runs_mode) core.set_hello_flag("hint_media_mode", true);
 }

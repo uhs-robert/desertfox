@@ -37,6 +37,7 @@ import {
   insert_keys_of,
   tab_range_keys_of,
   caret_keys_of,
+  media_keys_of,
   CARET_KEY_OPS,
   validate_scope_tree,
   MAX_KEY_ROWS,
@@ -947,4 +948,22 @@ test("page_hints.start_line names a tab and nothing else, and only the extension
   for (const bad of [{}, { tab_id: "3" }, { tab_id: 1.5 }, { tab: 3 }]) assert.equal(ask(bad).ok, false, JSON.stringify(bad));
   assert.equal(validate_message({ v: V, id: "l2", kind: "page_hints.start_line", args: { tab_id: 3 }, sent_at: 1 }, MODULE_TO_EXTENSION_KINDS).ok, false, "the module cannot send it to the extension");
   assert.equal(EXTENSION_TO_MODULE_KINDS["page_hints.start_line"]!.reply, true);
+});
+
+test("the media mode table keeps its rows and pass keys, skips a row it does not know, and is refused whole when a row hides another or a pass key is a row's", () => {
+  const rows = [{ keys: ["l"], action: "seek", value: "up" }, { keys: ["a", "p"], action: "play_pause" }, { keys: ["<Escape>"], action: "leave" }];
+  assert.deepEqual(media_keys_of({ rows, pass: [";", ":"] }), { rows, pass: [";", ":"] });
+  assert.deepEqual(media_keys_of({ rows: [...rows, { keys: ["i"], action: "info" }, { keys: ["Q"], action: "seek", value: "+30" }], pass: [] }), { rows, pass: [] }, "a newer action or a number value is skipped");
+  for (const bad of [
+    { rows: [{ keys: ["a"], action: "mute" }, { keys: ["a", "p"], action: "play_pause" }], pass: [] },
+    { rows, pass: ["a"] },
+    { rows, pass: ["l"] },
+    { rows: [{ keys: ["a", "b", "c"], action: "mute" }], pass: [] },
+    { rows: [{ keys: ["x y"], action: "mute" }], pass: [] },
+    { rows: Array.from({ length: 65 }, (_, index) => ({ keys: [`<A-${index}>`], action: "mute" })), pass: [] },
+    { rows, pass: Array.from({ length: 17 }, (_, index) => `<C-${index}>`) },
+    { rows },
+    { pass: [] },
+    "rows",
+  ]) assert.equal(media_keys_of(bad), undefined, JSON.stringify(bad).slice(0, 80));
 });

@@ -20,8 +20,11 @@
 //   claim_devtools_keys(fn)    In the sandbox: the one feature that may take keys while the focus is in DevTools, docked or in its own window. Every other key there stays DevTools'.
 //                              fn({ window, event, token }) runs only where the module may act (the pref, DesertFox, private access, the toolbar switch) and returns true when it took the key.
 //                              From then on the core also attaches every DevTools toolbox window.
-//   claim_mode_keys(fn)        In the sandbox: the one feature that runs a mode with keys of its own on a page in this process (caret and visual mode). fn({ window, browser, document, event, token }) sees a key before the rows and the taker, and returns true when it took the key.
-//                              It runs only where the module may act, on a page document in this process (never a web page, which lives in another), with no text field focused and no feature holding the window's keys.
+//   claim_mode_keys(fn, { remote? })  In the sandbox: a feature that runs a mode with keys of its own on a page (caret and visual mode, the media mode). fn({ window, browser, document, event, token }) sees a key before the rows and the taker, and returns true when it took the key, "page" to leave it to the page with no row or walk, anything else to pass it on.
+//                              The claims are asked in the order they were made, and the first that takes the key wins. Each runs only where the module may act, with no text field focused and no feature holding the window's keys, and only on a page document in this process unless made with `remote: true`. For a page of another process `document` is null.
+//   enter_mode(win, owner, leave)  In the sandbox: the feature named `owner` now runs the mode of `win`. The feature that ran it before gets its `leave()` called, so one mode holds a window at a time. Returns false for a bad owner or leave.
+//   leave_mode(win, owner)     In the sandbox: `owner`'s mode of `win` ended. A call by another owner does nothing.
+//   mode_owner(win)            In the sandbox: the owner whose mode holds `win`, or undefined.
 //   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a flag), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
 //   log_once(text)             One line in the browser console per distinct text.
@@ -178,14 +181,14 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode"];
     const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
     const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
-    const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored"];
-    const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip"];
+    const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on"];
+    const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame"];
     const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
     const MAX_NOTICE_COUNT = 1000000;
     const TAB_RANGE_KEY_KINDS = ["move", "act", "end"];
@@ -444,7 +447,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, strip_find: 17 };
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18 };
     // The extension drops a longer `b` whole.
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
@@ -617,18 +620,27 @@
     // A frame of another process inside the page, such as an extension's options in about:addons, may hold a field this process cannot see, so a key typed there counts as typed in a field.
     const is_remote_frame = (node) => node?.isRemoteBrowser === true;
 
-    // A web page runs in another process and so has no `page.document` here: the claim never sees its keys.
+    // A web page runs in another process and so has no `page.document` here: only a claim made with `remote` sees its keys, and the field check reads the page's frame script report.
+    // The claims are asked in the order they were made, and the first that takes the key wins. "page" leaves the key to the page, so no row and no walk runs it either.
     function claims_mode_key(win, page, state, event) {
-      if (!mode_claim || !page.document || key_holders.has(win) || in_field(win, page, event)) return false;
-      if (is_remote_frame(event.originalTarget) || is_remote_frame(deep_active(page.document))) return false;
+      if (mode_claims.length === 0 || key_holders.has(win) || in_field(win, page, event)) return false;
+      if (page.document && (is_remote_frame(event.originalTarget) || is_remote_frame(deep_active(page.document)))) return false;
       // The row path's guards, short of the tab's mode: a mode the module runs shows in the state as the tab's mode, so `left_to_module` would refuse every key of it.
       const tab_state = state.tabs.get(String(tab_id_of(win.gBrowser.getTabForBrowser(page.browser))));
       if (desertfox_live(page.browser, tab_state) || key_taker?.ignores?.(page.browser) === true || key_taker?.pending?.(win) !== undefined) return false;
-      if (mode_claim({ window: win, browser: page.browser, document: page.document, event, token: token_of(event) }) !== true) return false;
-      key_taker?.reset(win);
-      event.preventDefault();
-      event.stopPropagation();
-      return true;
+      const context = { window: win, browser: page.browser, document: page.document, event, token: token_of(event) };
+      for (const claim of mode_claims) {
+        if (!page.document && !claim.remote) continue;
+        const taken = claim.fn(context);
+        if (taken !== true && taken !== "page") continue;
+        key_taker?.reset(win);
+        if (taken === true) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return true;
+      }
+      return false;
     }
 
     // True while send_escape_to_page dispatches in this process: a system-principal page makes the event trusted, and the module must not take its own Escape again.
@@ -990,7 +1002,9 @@
     const kind_handlers = new Map();
     let key_taker;
     let devtools_claim = null;
-    let mode_claim = null;
+    // The mode key claims in the order they were made, each { fn, remote }, and per window the one feature whose mode holds it, { owner, leave }.
+    const mode_claims = [];
+    const mode_owners = new WeakMap();
     // The one storage listener: DesertFox's bucket and its listeners belong to one extension object, so a reloaded DesertFox needs it again.
     let listening = { extension: undefined, stop: () => undefined };
     // Per extension object: the ids already handled, and the module's own list as last written. An extension reload empties both lists.
@@ -1365,10 +1379,28 @@
         devtools_claim = fn;
         watch_devtools_windows();
       },
-      claim_mode_keys(fn) {
-        if (mode_claim) return log_once("two feature files claim mode keys, the first one has them");
-        mode_claim = fn;
+      claim_mode_keys(fn, options) {
+        if (typeof fn !== "function") return log_once("a mode key claim that is no function was refused");
+        mode_claims.push({ fn, remote: options?.remote === true });
       },
+      enter_mode(win, owner, leave) {
+        if (typeof owner !== "string" || typeof leave !== "function") return false;
+        const held = mode_owners.get(win);
+        // Set first, so the old owner's leave, which may call leave_mode, finds the window taken.
+        mode_owners.set(win, { owner, leave });
+        if (held && held.owner !== owner) {
+          try {
+            held.leave();
+          } catch (error) {
+            log_once(`the ${held.owner} mode did not leave cleanly: ${error}`);
+          }
+        }
+        return true;
+      },
+      leave_mode(win, owner) {
+        if (mode_owners.get(win)?.owner === owner) mode_owners.delete(win);
+      },
+      mode_owner: (win) => mode_owners.get(win)?.owner,
       send(kind, args = {}, on_reply = undefined) {
         const now = Date.now();
         const { message, problem } = checked_message({ v: PROTOCOL_VERSION, id: `m${now.toString(36)}-${sent++}`, kind, args, sent_at: now }, MODULE_TO_EXTENSION_KINDS);
