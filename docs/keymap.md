@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 581 (normal 286, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 5)
+bound: 594 (normal 299, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 5)
 
 ### normal
 
@@ -180,6 +180,19 @@ bound: 581 (normal 286, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `wD` | `tab.detach` | Detach tab | yes |
 | `wh` | `hint --window` | Click element in new window |  |
 | `wu` | `window.undo_close` | Reopen closed window | yes |
+| `wS` | `workspace.open` (prompts) | Open workspace | yes |
+| `ws1` | `workspace.slot 1` | Workspace 1 | yes |
+| `ws2` | `workspace.slot 2` | Workspace 2 | yes |
+| `ws3` | `workspace.slot 3` | Workspace 3 | yes |
+| `ws4` | `workspace.slot 4` | Workspace 4 | yes |
+| `ws5` | `workspace.slot 5` | Workspace 5 | yes |
+| `ws6` | `workspace.slot 6` | Workspace 6 | yes |
+| `ws7` | `workspace.slot 7` | Workspace 7 | yes |
+| `ws8` | `workspace.slot 8` | Workspace 8 | yes |
+| `ws9` | `workspace.slot 9` | Workspace 9 | yes |
+| `wsn` | `workspace.new` | New workspace | yes |
+| `wsr` | `workspace.rename` (prompts) | Rename workspace | yes |
+| `wsx` | `workspace.close` | Close workspace | yes |
 | `U` | `window.undo_close` | Reopen closed window | yes |
 | `yy` | `copy` | Copy URL | yes |
 | `yc` | `copy --canonical` | Copy URL | yes |
@@ -336,6 +349,7 @@ Which-key group names:
 - `tu`: Unload tabs
 - `tU`: Load tabs
 - `w`: Windows
+- `ws`: Workspaces
 - `e`: Pane
 - `y`: Copy
 - `b`: Bookmark

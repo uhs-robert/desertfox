@@ -127,6 +127,15 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  await run_case("wS on about:preferences opens the workspace picker with workspace.open typed in", async () => {
+    await prefs_with_tab_after();
+    await press_keys("wS");
+    await panel.wait_open("wS");
+    await poll_until("the line to start with workspace.open", async () => (await panel.line_text())?.startsWith("workspace.open ") === true);
+    await escape_until_closed();
+    await close_others();
+  });
+
   await run_case("tM opens the panel with tab.move --offset= typed in, and sh with heading typed in", async () => {
     await prefs_with_tab_after();
     await press_keys("tM");

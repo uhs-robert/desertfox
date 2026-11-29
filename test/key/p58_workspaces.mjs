@@ -5,7 +5,7 @@ import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["tabs", "cmdline"];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, open_page, settle_focus, run_line, on_teardown, in_background, in_active_tab, clear_notices }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, open_page, settle_focus, press_keys, wait_cmdline, type_in_line, close_cmdline, run_line, on_teardown, in_background, in_active_tab, clear_notices }) {
   // The debugger client does not carry undefined, so a missing value reads null.
   // Not `in_background`, which turns a script error into undefined.
   const read_window = () =>
@@ -96,6 +96,34 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await poll_until("the refusal toast", async () => /A workspace named "1" exists/.test(await toast_text()));
     expect((await read_window()).names.join() === "1,work", "a refused rename changed the names");
     await clear_notices();
+  });
+
+  await run_case("wS opens the picker, which filters as you type, and Enter on a name no workspace holds creates it", async () => {
+    await press_keys("wS");
+    await wait_cmdline((line) => line.open && line.value.startsWith("workspace.open"), "the picker to open");
+    await type_in_line("wo", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("work"), what: "the list to narrow to work" });
+    await type_in_line("zz", { until: (line) => line.row_texts.length === 0, what: "the list to empty" });
+    await press_keys("-k", "Return");
+    await poll_until("the workspace of the typed name", async () => {
+      const now = await read_window();
+      return now.names.join() === "1,work,wozz" && now.active === now.ids.wozz;
+    });
+    await settle_focus();
+  });
+
+  await run_case("ws2 switches to the second workspace by slot, and ws1 back", async () => {
+    await press_keys("ws2");
+    await poll_until("the window to show work", async () => {
+      const now = await read_window();
+      return now.active === now.ids.work && tab_with(now, "p58_mail")?.hidden === false;
+    });
+    await settle_focus();
+    await press_keys("ws1");
+    await poll_until("the window to show 1", async () => {
+      const now = await read_window();
+      return now.active === now.ids["1"] && tab_with(now, "home_p58")?.active === true;
+    });
+    await settle_focus();
   });
 
   // Firefox 161 resolves remove with true for a required permission and still holds it, so nothing can strand the hidden tabs.
