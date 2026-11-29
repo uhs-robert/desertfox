@@ -13,6 +13,8 @@ import type { Firefox } from "./chrome_windows.ts";
 const FILE = "desertfox-content-hints.js";
 const LOCKED_FILE = "desertfox-locked-pages.js";
 const PREFIX = "desertfox-browser-module:content-hints-";
+const ITEM_PREFIX = "desertfox-browser-module:item-";
+const ITEM_FILE = "desertfox-item.js";
 const RESTRICTED_PREF = "extensions.webextensions.restrictedDomains";
 // The pref's default value in Firefox (greprefs.js).
 const DEFAULT_HOSTS = "accounts-static.cdn.mozilla.net,accounts.firefox.com,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com";
@@ -127,6 +129,9 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
     },
   });
   vm.runInContext(decodeURIComponent(url.slice(url.indexOf(",") + 1)), context);
+  // Item mode's frame script shares the tab's global, where it reads this script's page rule.
+  const item_url = firefox.frame_scripts.find((each) => decodeURIComponent(each).includes(`"${ITEM_PREFIX}"`));
+  if (item_url) vm.runInContext(decodeURIComponent(item_url.slice(item_url.indexOf(",") + 1)), context);
   // The parent's messages so far, each delivered a turn later. A message to a tab whose process went away reaches nothing.
   let delivered = 0;
   let alive = true;
@@ -2142,4 +2147,85 @@ test("a ;Gg pick presses the source through the grab feature's frame script and 
   const refused = (await (await labelled(refusing, 5, "grab_move", { filter: "draggable" })).pick(refusing_board.cards[0]!)) as { ok?: boolean; error?: string } | undefined;
   assert.deepEqual([refused?.ok, refused?.error], [false, "The page refused the drag"]);
   assert.deepEqual(no_hold, []);
+});
+
+// ---- Item mode (`I`) on a restricted host: chrome hints label the lists the item feature's frame script finds, and a press that waits takes this file's own Enter.
+
+// A page with one ARIA listbox of three options, and the parts of a browser window item mode listens on.
+function item_run({ options: page_options = {} as Options, files = [ITEM_FILE] } = {}) {
+  const list = el("div", 20, 20, { box: box(20, 20, 300, 90) }, { role: "listbox" });
+  const rows = [0, 1, 2].map((index) => el("div", 20, 20 + 30 * index, { box: box(20, 20 + 30 * index, 300, 30) }, { role: "option" }));
+  list.append(...rows);
+  list.query["[role=option]"] = rows;
+  const run = start_on(page_options, (root) => root.append(list), { files });
+  const own_query = run.chrome.page.querySelectorAll;
+  Object.assign(run.chrome.page, { activeElement: null, querySelectorAll: (selector: string) => (selector === "[role=listbox]" ? [list] : own_query(selector)) });
+  const idle = { addEventListener() {}, removeEventListener() {} };
+  Object.assign(run.chrome.tabs, { tabContainer: idle, addTabsProgressListener() {}, removeTabsProgressListener() {} });
+  const quiet = class {
+    observe() {}
+    disconnect() {}
+  };
+  Object.assign(run.chrome.win, { ResizeObserver: quiet, requestAnimationFrame: () => 0, cancelAnimationFrame() {} });
+  Object.assign(run.chrome.content, { MutationObserver: quiet, requestAnimationFrame: () => 0, cancelAnimationFrame() {} });
+  const core = run.core as unknown as { mode_owner(win: unknown): string | undefined; page_hints(): { press_content(win: unknown, browser: unknown, box: unknown, remote: unknown): boolean } };
+  const to_item = (name: string) => run.child.received().filter((message) => message.name === ITEM_PREFIX + name);
+  return { run, list, rows, core, to_item };
+}
+
+test("I on a restricted host labels the lists the item frame script finds, and the pick of the lone list starts item mode on it there", async () => {
+  const { run, core, to_item } = item_run();
+  assert.equal(run.hint_key("I"), true);
+  assert.equal((await run.collect(5, "item", undefined, { filter: "lists" }))?.ok, true);
+  assert.deepEqual(run.rows(5).map((row) => row.slice(1)), [[20, 20 + AREA.top, 300, 90]]);
+  assert.equal(run.child_picks().length, 0, "the lists pass went through the hint session's frame script");
+  const id = run.rows(5)[0]![0]!;
+  assert.equal((await run.pick(5, id))?.ok, true);
+  await run.flush();
+  assert.equal(core.mode_owner(run.chrome.win), "item");
+  assert.equal(to_item("begin").length, 1);
+  assert.deepEqual(run.child.sent.filter((message) => message.name === `${ITEM_PREFIX}state`).map(({ data }) => data.cursor), [[20, 20, 300, 30]]);
+  assert.equal(run.held(), undefined, "the list session kept the window's keys");
+});
+
+test("I refuses on a start page, without the item feature, and on a login page, and no session holds the keys after", async () => {
+  for (const [name, setup] of [
+    ["start page", { options: { about: "about:home" } }],
+    ["no item feature", { files: [] }],
+    ["login page", {}],
+  ] as [string, Parameters<typeof item_run>[0]][]) {
+    const { run, list } = item_run(setup);
+    if (name === "login page") list.append(el("input", 400, 400, { type: "password" }));
+    assert.equal(run.hint_key("I"), true, name);
+    const reply = await run.collect(5, "item", undefined, { filter: "lists" });
+    assert.deepEqual([reply?.ok, reply?.error], [false, "This hint does not run on this page"], name);
+    assert.equal(run.held(), undefined, `${name} kept the window's keys`);
+  }
+});
+
+test("an item press on a restricted host marks the box and waits: a key a script made and an early Enter do nothing, and the user's Enter alone calls the press with confirmed", async () => {
+  const { run, core } = item_run();
+  const calls: unknown[][] = [];
+  let cleared = 0;
+  const remote = { pick: (id: number, confirmed: boolean) => (calls.push([id, confirmed]), Promise.resolve({ ok: true })), clear: () => void cleared++, on_gone: () => () => undefined };
+  const press = () => core.page_hints().press_content(run.chrome.win, run.chrome.browser, box(40, 120, 80, 20), remote);
+  assert.equal(press(), true);
+  assert.ok(run.marked());
+  assert.equal(run.held(), "chrome_hints");
+  run.chrome.press("Enter", { isTrusted: false });
+  run.chrome.press("Enter");
+  assert.deepEqual([calls, run.marked(), cleared], [[], false, 1], "an Enter inside the dwell confirmed");
+  assert.equal(press(), true);
+  run.chrome.clock.now += DWELL_MS;
+  assert.ok(run.chrome.press("Enter").prevented, "the page saw the Enter");
+  await run.flush();
+  assert.deepEqual(calls, [[0, true]]);
+  assert.equal(run.held(), undefined);
+  assert.equal(press(), true);
+  run.chrome.browser.innerWindowID = 11;
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.deepEqual(calls, [[0, true]], "an Enter on another document confirmed");
+  const elsewhere = item_run({ options: { about: "about:home" } });
+  assert.equal(elsewhere.core.page_hints().press_content(elsewhere.run.chrome.win, elsewhere.run.chrome.browser, box(0, 0), remote), false, "a start page took an item press");
 });

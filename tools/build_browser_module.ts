@@ -15,6 +15,7 @@ export const BROWSER_MODULE_BUNDLES: readonly Bundle[] = [
   { source: "sources/media.js", output: "desertfox-media.js" },
   { source: "sources/grab.js", output: "desertfox-grab.js", timers: true },
   { source: "sources/visual.js", output: "desertfox-visual.js" },
+  { source: "sources/item.js", output: "desertfox-item.js" },
 ];
 
 const banner = (source: string) => `// Generated from browser_module/${source} by tools/build_browser_module.ts (just browser-module). Do not edit: change the source and build again.`;
