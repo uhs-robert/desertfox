@@ -186,8 +186,9 @@
       if (!Array.isArray(listed) || !("ariaFocusedItem" in strip)) return undefined;
       const items = listed.filter((item) => label_is_shown(win, item));
       if (items.length === 0) return undefined;
-      const current = strip.ariaFocusedItem ?? win.gBrowser.selectedTab;
-      return { strip, items, index: Math.max(0, items.indexOf(current)), current };
+      // A focus left on a label that is now hidden (a workspace switch, Firefox's own arrows) counts as the selected tab.
+      const focused = items.includes(strip.ariaFocusedItem) ? strip.ariaFocusedItem : win.gBrowser.selectedTab;
+      return { strip, items, index: Math.max(0, items.indexOf(focused)), current: focused };
     }
 
     const strip_focus = (pick) => (win) => {

@@ -503,6 +503,34 @@ test("in the vertical strip j, k, gg and G pass the label of a hidden group", ()
   assert.equal(tab_container.ariaFocusedItem, label, "the label is back in the walk once its group shows");
 });
 
+test("gg and G pass a hidden label at either end of the list", () => {
+  const { strip_tabs, label, group, tab_container, focus, press } = setup({ vertical: true });
+  group.display = "none";
+  focus(strip_tabs[1]!);
+  tab_container.ariaFocusableItems = [label, ...strip_tabs];
+  tab_container.ariaFocusedItem = strip_tabs[1]!;
+  press("g");
+  press("g");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[0], "gg stopped on the hidden first label");
+  tab_container.ariaFocusableItems = [...strip_tabs, label];
+  press("G");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[2], "G stopped on the hidden last label");
+});
+
+test("a focus left on a label that is now hidden counts as the selected tab", () => {
+  const { win, strip_tabs, label, group, tab_container, focus, press } = setup({ vertical: true });
+  group.display = "none";
+  win.gBrowser.selectedTab = strip_tabs[2];
+  focus(strip_tabs[2]!);
+  tab_container.ariaFocusedItem = label;
+  press("k");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[1], "k moved from the hidden label's place, not from the first item");
+  tab_container.ariaFocusedItem = label;
+  win.gBrowser.selectedTab = strip_tabs[0];
+  press("Enter");
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[0], "Enter acted on the hidden label");
+});
+
 test("a window with no computed style keeps every label in the vertical walk", () => {
   const { win, strip_tabs, label, group, tab_container, focus, press } = setup({ vertical: true });
   group.display = "none";

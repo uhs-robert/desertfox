@@ -133,6 +133,15 @@ export async function run_cases(context) {
       await poll_until("j to move the strip's focus past the label", async () => (await strip()).focused === start.selected + 2, { timeout_ms: 4000 });
       await press_keys("k");
       await poll_until("k to move the strip's focus back past the label", async () => (await strip()).focused === start.selected, { timeout_ms: 4000 });
+      // With the tabs shown again the label is in the walk, so a walk that drops every label fails here.
+      await set_hidden(false);
+      await poll_until("the label to come back", async () => shown(await label_box()), { timeout_ms: 8000 });
+      await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab.focus(); w.gBrowser.tabContainer.ariaFocusedItem = w.gBrowser.selectedTab; })()`);
+      await press_keys("j");
+      await poll_until("j to land on the label of the shown group", async () => {
+        const now = await strip();
+        return now.label >= 0 && now.focused === now.label;
+      }, { timeout_ms: 4000 });
     } finally {
       await chrome(`(async () => { const tab = Services.desertfox_key_test_ws_after; if (tab) ${W}.gBrowser.removeTab(tab); Services.desertfox_key_test_ws_after = undefined; })()`);
       await remove_group();
