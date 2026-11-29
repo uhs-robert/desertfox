@@ -42,7 +42,7 @@ export function make_tab_act_handler(deps: TabActDeps) {
   async function close(window_id: number, tabs: ActTab[], force: boolean): Promise<void> {
     if (!force && tabs.length > CLOSE_LIMIT) throw new RuntimeRefusal(`Refused to close ${tabs.length} tabs, the limit is ${CLOSE_LIMIT}. Press D, or add --force`);
     const all = await deps.window_tabs(window_id);
-    if (tabs.length === all.length) throw new RuntimeRefusal("The range holds every tab in the window, use wc to close the window");
+    if (tabs.length === all.length) throw new RuntimeRefusal("The range holds every tab in the window, use Wc to close the window");
     const inside = new Set(tabs.map((tab) => tab.id));
     const active = tabs.find((tab) => tab.active);
     if (active) {

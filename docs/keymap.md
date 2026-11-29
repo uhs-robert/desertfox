@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 594 (normal 299, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 5)
+bound: 592 (normal 297, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 5)
 
 ### normal
 
@@ -169,30 +169,28 @@ bound: 594 (normal 299, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `tgl` | `tabgroup.color` (prompts) | Color tab group | yes |
 | `tgj` | `tabgroup.next` | Next tab group | yes |
 | `tgk` | `tabgroup.prev` | Previous tab group | yes |
-| `W` | `window.new` (prompts) | New window, edit current URL | yes |
-| `ww` | `window.new` (prompts) | New window, edit current URL | yes |
-| `wo` | `window.new` (prompts) | New window, enter URL | yes |
-| `wn` | `window.new` | New window | yes |
-| `wp` | `window.new --private` | New private window | yes |
-| `wc` | `window.close` | Close window | yes |
-| `wa` | `tab.attach` (prompts) | Attach tab to window | yes |
-| `wd` | `tab.duplicate` | Duplicate tab | yes |
-| `wD` | `tab.detach` | Detach tab | yes |
-| `wh` | `hint --window` | Click element in new window |  |
-| `wu` | `window.undo_close` | Reopen closed window | yes |
-| `wS` | `workspace.open` (prompts) | Open workspace | yes |
-| `ws1` | `workspace.slot 1` | Workspace 1 | yes |
-| `ws2` | `workspace.slot 2` | Workspace 2 | yes |
-| `ws3` | `workspace.slot 3` | Workspace 3 | yes |
-| `ws4` | `workspace.slot 4` | Workspace 4 | yes |
-| `ws5` | `workspace.slot 5` | Workspace 5 | yes |
-| `ws6` | `workspace.slot 6` | Workspace 6 | yes |
-| `ws7` | `workspace.slot 7` | Workspace 7 | yes |
-| `ws8` | `workspace.slot 8` | Workspace 8 | yes |
-| `ws9` | `workspace.slot 9` | Workspace 9 | yes |
-| `wsn` | `workspace.new` | New workspace | yes |
-| `wsr` | `workspace.rename` (prompts) | Rename workspace | yes |
-| `wsx` | `workspace.close` | Close workspace | yes |
+| `Ww` | `window.new` (prompts) | New window, edit current URL | yes |
+| `Wo` | `window.new` (prompts) | New window, enter URL | yes |
+| `Wn` | `window.new` | New window | yes |
+| `Wp` | `window.new --private` | New private window | yes |
+| `Wc` | `window.close` | Close window | yes |
+| `Wa` | `tab.attach` (prompts) | Attach tab to window | yes |
+| `WD` | `tab.detach` | Detach tab | yes |
+| `Wh` | `hint --window` | Click element in new window |  |
+| `Wu` | `window.undo_close` | Reopen closed window | yes |
+| `ww` | `workspace.open` (prompts) | Open workspace | yes |
+| `w1` | `workspace.slot 1` | Workspace 1 | yes |
+| `w2` | `workspace.slot 2` | Workspace 2 | yes |
+| `w3` | `workspace.slot 3` | Workspace 3 | yes |
+| `w4` | `workspace.slot 4` | Workspace 4 | yes |
+| `w5` | `workspace.slot 5` | Workspace 5 | yes |
+| `w6` | `workspace.slot 6` | Workspace 6 | yes |
+| `w7` | `workspace.slot 7` | Workspace 7 | yes |
+| `w8` | `workspace.slot 8` | Workspace 8 | yes |
+| `w9` | `workspace.slot 9` | Workspace 9 | yes |
+| `wn` | `workspace.new` | New workspace | yes |
+| `wr` | `workspace.rename` (prompts) | Rename workspace | yes |
+| `wx` | `workspace.close` | Close workspace | yes |
 | `U` | `window.undo_close` | Reopen closed window | yes |
 | `yy` | `copy` | Copy URL | yes |
 | `yc` | `copy --canonical` | Copy URL | yes |
@@ -348,8 +346,8 @@ Which-key group names:
 - `tg`: Tab groups
 - `tu`: Unload tabs
 - `tU`: Load tabs
-- `w`: Windows
-- `ws`: Workspaces
+- `W`: Windows
+- `w`: Workspaces
 - `e`: Pane
 - `y`: Copy
 - `b`: Bookmark

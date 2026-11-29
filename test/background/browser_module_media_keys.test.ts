@@ -38,8 +38,8 @@ test("the default keymap gives the media mode its own keys and the inherited med
   // `i` (the info line) goes only to a module with media_info, and reaches the page otherwise.
   assert.ok(!pairs(keys).includes("i=info"));
   assert.deepEqual(pairs(media_rows_of(keymap, tree_of(keymap), real_check, false, true)), [...DEFAULT_ROWS, "i=info"].sort());
-  assert.deepEqual(keys.pass, [":", ";", "A", "f", "s h", "t M", "w h"], "the groups of the hints and the line, and the exact paths sh, tM and wh");
-  assert.ok(!keys.pass.includes("w c") && !keys.pass.includes("w") && !keys.pass.includes("t"), "wc and the rest of the t and w groups stay the page's");
+  assert.deepEqual(keys.pass, [":", ";", "A", "f", "W h", "s h", "t M"], "the groups of the hints and the line, and the exact paths sh, tM and Wh");
+  assert.ok(!keys.pass.includes("W c") && !keys.pass.includes("W") && !keys.pass.includes("t"), "Wc and the rest of the t and W groups stay the page's");
   assert.deepEqual(media_keys_of(keys), keys);
 });
 

@@ -46,6 +46,13 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     })()`);
   });
 
+  // An earlier piece in the shard that turned the browser module on stored the choice, and the cases below need Firefox to ask.
+  await setup("Firefox has no stored Keep Tabs Hidden choice", () =>
+    evaluate_in_chrome(rdp, `(async () => {
+      const { ExtensionSettingsStore } = ChromeUtils.importESModule("resource://gre/modules/ExtensionSettingsStore.sys.mjs");
+      await ExtensionSettingsStore.initialize();
+      ExtensionSettingsStore.removeSetting("desertfox@uhs-robert", "tabHideNotification", "desertfox@uhs-robert");
+    })()`));
   await setup("the home page takes keys", () => settle_focus());
 
   let home_id;
@@ -98,8 +105,8 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await clear_notices();
   });
 
-  await run_case("wS opens the picker, which filters as you type, and Enter on a name no workspace holds creates it", async () => {
-    await press_keys("wS");
+  await run_case("ww opens the picker, which filters as you type, and Enter on a name no workspace holds creates it", async () => {
+    await press_keys("ww");
     await wait_cmdline((line) => line.open && line.value.startsWith("workspace.open"), "the picker to open");
     await type_in_line("wo", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("work"), what: "the list to narrow to work" });
     await type_in_line("zz", { until: (line) => line.row_texts.length === 0, what: "the list to empty" });
@@ -111,14 +118,14 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await settle_focus();
   });
 
-  await run_case("ws2 switches to the second workspace by slot, and ws1 back", async () => {
-    await press_keys("ws2");
+  await run_case("w2 switches to the second workspace by slot, and w1 back", async () => {
+    await press_keys("w2");
     await poll_until("the window to show work", async () => {
       const now = await read_window();
       return now.active === now.ids.work && tab_with(now, "p58_mail")?.hidden === false;
     });
     await settle_focus();
-    await press_keys("ws1");
+    await press_keys("w1");
     await poll_until("the window to show 1", async () => {
       const now = await read_window();
       return now.active === now.ids["1"] && tab_with(now, "home_p58")?.active === true;

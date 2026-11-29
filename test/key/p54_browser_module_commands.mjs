@@ -131,7 +131,7 @@ export async function run_cases(context) {
       await close_others();
     });
 
-    await run_case(`on ${page}: zi zooms, wn opens a window, and : opens the command line panel`, async () => {
+    await run_case(`on ${page}: zi zooms, Wn opens a window, and : opens the command line panel`, async () => {
       await two_tabs("bar");
       const zoom_before = await zoom();
       on_teardown(() => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) for (const tab of w.gBrowser.tabs) w.FullZoom.reset(tab.linkedBrowser); })()`));
@@ -151,8 +151,8 @@ export async function run_cases(context) {
       const windows = await window_count();
       const first_window = await chrome(`(async () => { Services.desertfox_key_test_first_window = ${W}; return true; })()`);
       expect(first_window, "the window was not kept");
-      await press_keys("wn");
-      await poll_until(`wn on ${page} to open a window`, async () => (await window_count()) === windows + 1);
+      await press_keys("Wn");
+      await poll_until(`Wn on ${page} to open a window`, async () => (await window_count()) === windows + 1);
       await chrome(`(async () => { const first = Services.desertfox_key_test_first_window; delete Services.desertfox_key_test_first_window; for (const w of Services.wm.getEnumerator("navigator:browser")) if (w !== first) w.close(); first.focus(); })()`);
       await poll_until("the new window to close", async () => (await window_count()) === windows);
       await focus_page();

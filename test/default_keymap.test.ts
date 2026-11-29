@@ -7,7 +7,7 @@ import { compile_config } from "../src/background/compile.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../src/shared/keys/default_keymap.ts";
 import { registry } from "../src/shared/registry/builtin.ts";
-import type { TreeBranch, TreeLeaf } from "../src/shared/prefix_tree.ts";
+import type { TreeBranch, TreeLeaf, TreeNode } from "../src/shared/prefix_tree.ts";
 
 const compiled = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: {} });
 const leaf_of = (mode: "normal", key: string) => compiled.compiled.modes[mode]!.children[key] as TreeLeaf;
@@ -34,4 +34,19 @@ test("normal mode: j and k send an arrow when a list item has the focus, and fal
     assert.match(leaf.when_present ?? "", /role=option.*role=menuitem.*role=listbox.*role=menu/);
     assert.deepEqual([leaf.otherwise?.steps[0]?.invocation.id, leaf.otherwise?.steps[0]?.invocation.args], ["scroll.lines", { count }]);
   }
+});
+
+test("normal mode: the window group is on W and the workspace group on w, with no leaf on a bare W or w", () => {
+  const children = compiled.compiled.modes["normal"]!.children;
+  assert.equal((children["w"] as TreeNode).kind, "branch");
+  assert.equal((children["W"] as TreeNode).kind, "branch");
+  assert.equal(leaf_at("normal", ["W", "w"]).steps[0]!.invocation.id, "window.new");
+});
+
+test("normal mode: ww is the workspace picker, w1 to w9 are slots, and wn, wr and wx are the other workspace keys", () => {
+  assert.equal(leaf_at("normal", ["w", "w"]).steps[0]!.invocation.id, "workspace.open");
+  for (let slot = 1; slot <= 9; slot += 1) assert.deepEqual(leaf_at("normal", ["w", String(slot)]).steps[0]!.invocation, { id: "workspace.slot", args: { slot } });
+  assert.equal(leaf_at("normal", ["w", "n"]).steps[0]!.invocation.id, "workspace.new");
+  assert.equal(leaf_at("normal", ["w", "r"]).steps[0]!.invocation.id, "workspace.rename");
+  assert.equal(leaf_at("normal", ["w", "x"]).steps[0]!.invocation.id, "workspace.close");
 });
