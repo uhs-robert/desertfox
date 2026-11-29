@@ -272,6 +272,7 @@
       if (!hold(started, win, KEY_OWNER)) return false;
       started.walk = core.key_walk(win, {
         group,
+        once: group === undefined,
         return_focus_to: core.focused_element(win) ?? target,
         on_reply: () => once === started && started.waiting && end(),
         on_line_taken: () => line_taken(started),

@@ -1,6 +1,7 @@
 // The status bar the browser module draws under the page area: it shows the mode, the half-typed keys and the scroll place of a locked page, it takes the corner badge's place, and it leaves with its setting.
 // Set DESERTFOX_SHOT_DIR to also save screenshots of the bar.
 import { createServer } from "node:http";
+import { ALT } from "./harness.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["ui", "keys"];
@@ -87,6 +88,22 @@ export async function run_cases(context) {
       return right.includes("All") || right.includes("Top");
     }, { timeout_ms: 8000 });
     await close_selected_tab();
+  });
+
+  await run_case("<A-o> on a DesertFox page shows the return mode in parentheses until its command runs", async () => {
+    await focus_page();
+    await press_keys(...ALT("o"));
+    await poll_until("(NORMAL) in the bar while <A-o> waits", left_is("(NORMAL)"), { timeout_ms: 5000 });
+    await press_keys("j");
+    await poll_until("NORMAL once the command ran", left_is("NORMAL"));
+    await press_keys("i");
+    await poll_until("INSERT in the bar", left_is("INSERT"));
+    await press_keys(...ALT("o"));
+    await poll_until("(INSERT) in the bar while <A-o> waits", left_is("(INSERT)"), { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("INSERT after the wait was cancelled", left_is("INSERT"));
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL after Escape", left_is("NORMAL"));
   });
 
   await run_case("the bar shows INSERT while a locked page's field has the focus, NORMAL after Escape, and NORMAL on a DesertFox page", async () => {

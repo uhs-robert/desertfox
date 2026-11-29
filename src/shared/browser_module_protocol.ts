@@ -324,8 +324,8 @@ export const MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS) as ModuleComm
 
 export type ModuleArgs = Record<string, number | string | DevtoolsKeyRow[] | DevtoolsVisualRow[]>;
 export type KeyRow = { key: string; id: ModuleCommandId; args: ModuleArgs };
-// What the status bar shows of a tab beyond its mode, all optional. `pending` holds the keys of a half-typed sequence (a held group included), `count` a typed count, `pass` that pass-next is armed, `site` the label of a site mode and `recording` the register a macro records into. A private tab never has `site`.
-export type BarFields = { pending?: string[]; count?: number; pass?: true; site?: string; recording?: string };
+// What the status bar shows of a tab beyond its mode, all optional. `pending` holds the keys of a half-typed sequence (a held group included), `count` a typed count, `pass` that pass-next is armed, `once` that <A-o> waits for its one normal command, `site` the label of a site mode and `recording` the register a macro records into. A private tab never has `site`.
+export type BarFields = { pending?: string[]; count?: number; pass?: true; once?: true; site?: string; recording?: string };
 // A message in the bar's slot for the tab: `until` is epoch milliseconds, and the module stops drawing it then. `id` counts up, so a repeat of the same text draws again. The extension writes it, and a page never reports one.
 export type BarToast = { id: number; text: string; kind: ToastKind; until: number };
 export type TabState = { mode: Mode; live: boolean; toast?: BarToast } & BarFields;
@@ -576,11 +576,12 @@ const is_color = (value: unknown): value is string => typeof value === "string" 
 // The bar fields a value carries. A field of the wrong shape is left out and never fails the tab, so a bad bar report cannot take the keys down.
 export function bar_fields_of(value: Record<string, unknown>): BarFields {
   const fields: BarFields = {};
-  const { pending, count, pass, site, recording } = value;
+  const { pending, count, pass, once, site, recording } = value;
   // A longer sequence shows its last keys.
   if (Array.isArray(pending) && pending.length > 0 && pending.length <= MAX_KEY_ROWS && pending.every((key) => is_key_token(key) && key.length <= MAX_PENDING_TOKEN_CHARS)) fields.pending = (pending as string[]).slice(-MAX_PENDING_KEYS);
   if (typeof count === "number" && Number.isInteger(count) && count > 0 && count <= MAX_COUNT) fields.count = count;
   if (pass === true) fields.pass = true;
+  if (once === true) fields.once = true;
   if (typeof site === "string" && site.length > 0 && site.length <= MAX_SITE_LABEL_CHARS && !/[\p{Cc}\p{Cf}]/u.test(site)) fields.site = site;
   if (typeof recording === "string" && /^[\p{L}\p{N}"]$/u.test(recording)) fields.recording = recording;
   return fields;
