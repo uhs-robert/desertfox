@@ -5,7 +5,8 @@ import { button } from "./transfer_page.ts";
 import { actions_of, create_keys_session, is_read_only, matches_filter, READ_ONLY_ROW_NOTE, RESERVED_CHORDS_NOTE, freed_keys } from "./keys_model.ts";
 import type { CheckView, Editor, KeysDeps, KeysSession } from "./keys_model.ts";
 import type { BindingRow } from "../shared/messages/page.ts";
-import { KEYMAP_MODES, UNLISTED_KEYMAP_MODES, type KeymapMode } from "../shared/keymap.ts";
+import type { KeymapMode } from "../shared/keymap.ts";
+import { LISTED_KEYMAP_MODES } from "./model.ts";
 import { event_to_token } from "../shared/keys/token.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
 
@@ -209,7 +210,7 @@ export function mount_keys(container: HTMLElement, deps: Omit<KeysDeps, "on_chan
     const keeps_place = open && editor_row.isConnected;
     status.textContent = session.state.error ?? "";
     names.replaceChildren(...session.state.names.map((name) => el("option", undefined, name)));
-    tables.replaceChildren(...KEYMAP_MODES.filter((mode) => !UNLISTED_KEYMAP_MODES.includes(mode)).map((mode) => mode_section(mode, open)));
+    tables.replaceChildren(...LISTED_KEYMAP_MODES.map((mode) => mode_section(mode, open)));
     // An open row the filter hides leaves the editor out of the page, and the draft stays in the session.
     if (open) sync_editor(open);
     // A new open moves the focus into the capture box. A redraw of the same editor gives it back to what had it.

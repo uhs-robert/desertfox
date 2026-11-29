@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import "../src/background/command_modules.ts";
-import { build_help_model, group_title, STYLE_VARIABLES } from "../src/help/model.ts";
+import { build_help_model, group_title, LISTED_KEYMAP_MODES, STYLE_VARIABLES } from "../src/help/model.ts";
+import { DEFAULT_KEYMAP } from "../src/shared/keys/default_keymap.ts";
+import { compile_config } from "../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../src/background/default_site_rows.ts";
+import { empty_config } from "../src/shared/config/config_load.ts";
 import { read_only_note } from "../src/help/settings_model.ts";
 import { command_help_url, parse_route } from "../src/shared/page/help_route.ts";
 import { DEFAULT_SETTINGS, effective_settings } from "../src/shared/config.ts";
@@ -285,4 +289,15 @@ test("every extension page that tags content.js also registers the bundle reques
       assert.match(page_script, /listen_for_bundle_requests\(\)/, `${folder.name}/${html_file} tags content.js, so ${folder.name}/main.ts must call listen_for_bundle_requests`);
     }
   }
+});
+
+test("the Keys and Commands pages leave out the unlisted popup mode: no section, no key row and no popup command", () => {
+  assert.ok(!LISTED_KEYMAP_MODES.includes("popup") && LISTED_KEYMAP_MODES.includes("sidebar"));
+  const commands = build_commands_file(builtin_registry).commands;
+  const compiled = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => builtin_registry.get(id), enum_sources: {} }).compiled;
+  const model = build_help_model(commands, compiled, []);
+  const rows = model.groups.flatMap((group) => group.commands);
+  assert.deepEqual(rows.filter((row) => row.id.startsWith("popup.")), []);
+  assert.deepEqual(rows.flatMap((row) => row.keys).filter((key) => key.mode === "popup"), []);
+  assert.ok(rows.find((row) => row.id === "help.whichkey")?.keys.some((key) => key.mode === "grab"), "help.whichkey lost its listed modes");
 });

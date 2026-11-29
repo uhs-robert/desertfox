@@ -1,6 +1,5 @@
 // Turns the three inputs of the help page into plain rows. No DOM here, so tests can read the rows.
 
-import { MODES } from "../shared/command.ts";
 import type { CommandMeta, ParamDef } from "../shared/command.ts";
 import { DEFAULT_SETTINGS } from "../shared/config.ts";
 import type { SearchEngine } from "../shared/config.ts";
@@ -11,7 +10,7 @@ import { ROLES } from "../shared/theme/roles.ts";
 import type { Role } from "../shared/theme/roles.ts";
 import { token_name } from "../shared/theme/tokens.ts";
 import type { KeymapMode } from "../shared/keymap.ts";
-import { UNLISTED_KEYMAP_MODES } from "../shared/keymap.ts";
+import { KEYMAP_MODES, UNLISTED_KEYMAP_MODES } from "../shared/keymap.ts";
 import type { Prompt } from "../shared/invocation.ts";
 import { LIVE_KEY, token_label } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeNode } from "../shared/prefix_tree.ts";
@@ -92,7 +91,8 @@ export type HelpModel = {
   site_rules_for: (address: string) => SiteRulesView;
 };
 
-const MODE_ORDER: readonly KeymapMode[] = ([...MODES, "browser"] as KeymapMode[]).filter((mode) => !UNLISTED_KEYMAP_MODES.includes(mode));
+// The modes the Keys page and the per-command key lists show. A command that runs only in the other modes leaves the Commands page too.
+export const LISTED_KEYMAP_MODES: readonly KeymapMode[] = KEYMAP_MODES.filter((mode) => !UNLISTED_KEYMAP_MODES.includes(mode));
 
 function param_row(param: ParamDef, subject: ParamDef | undefined, positional: readonly ParamDef[]): ParamRow {
   let values = "";
@@ -137,7 +137,7 @@ function collect_keys(node: TreeNode, path: string[], mode: KeymapMode, into: Ma
 function keys_by_command(compiled: CompiledKeymap | undefined, printing: Printing): Map<string, KeyRow[]> {
   const into = new Map<string, KeyRow[]>();
   const modes = compiled && resolve_mode_parents(compiled.modes, compiled.mode_parents);
-  for (const mode of MODE_ORDER) {
+  for (const mode of LISTED_KEYMAP_MODES) {
     const root = modes?.[mode];
     if (root) collect_keys(root, [], mode, into, printing);
   }
@@ -209,6 +209,7 @@ export function build_help_model(commands: CommandMeta[], compiled: CompiledKeym
   const keys = keys_by_command(compiled, { commands: new Map(commands.map((command) => [command.id, command])), sources });
   const groups = new Map<string, CommandRow[]>();
   for (const command of commands) {
+    if (command.modes?.length && !command.modes.some((mode) => LISTED_KEYMAP_MODES.includes(mode))) continue;
     const group_name = command.id.split(".")[0] ?? command.id;
     const row: CommandRow = {
       id: command.id,
