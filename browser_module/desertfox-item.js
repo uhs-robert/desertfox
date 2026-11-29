@@ -510,7 +510,8 @@
     const FOCUSABLE = `${CONTROLS}, [tabindex]`;
     const tab_stop = (list, element) => element.tabIndex >= 0 || list.deep && element.tabIndex === -1 && element.matches(CONTROLS);
     function step_focus(record, forward) {
-      const elements = query_all(record.list, record.item, FOCUSABLE).filter((element) => tab_stop(record.list, element) && !element.disabled && element.checkVisibility());
+      const stops = query_all(record.list, record.item, FOCUSABLE).filter((element) => tab_stop(record.list, element) && !element.disabled && element.checkVisibility());
+      const elements = stops.filter((element) => !stops.some((outer) => outer !== element && holds(outer, element)));
       if (elements.length === 0) return;
       const focused = core2.deep_active(record.doc);
       const at = elements.findIndex((element) => holds(element, focused));

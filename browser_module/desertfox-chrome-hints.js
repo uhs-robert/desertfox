@@ -391,7 +391,7 @@
       settings: {},
       downloads: {},
       firefoxview: {
-        grants: (element) => element.classList.contains("dismiss-button") || element.getAttribute("data-action") === "sync-tabs-disabled" || closest_of(element, (at) => at.localName === "panel-item" && (FXVIEW_DELETE_ITEMS.has(at.getAttribute("data-l10n-id")) || at.hasAttribute("device-id"))) !== null,
+        grants: (element) => closest_of(element, (at) => has_class(at, "dismiss-button")) !== null || element.getAttribute("data-action") === "sync-tabs-disabled" || closest_of(element, (at) => at.localName === "panel-item" && (FXVIEW_DELETE_ITEMS.has(at.getAttribute("data-l10n-id")) || at.hasAttribute("device-id"))) !== null,
       },
       opentabs: {},
       policies: {},

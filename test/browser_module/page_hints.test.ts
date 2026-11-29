@@ -970,6 +970,22 @@ test("on about:firefoxview a row's link and options button click at once, its di
   }
 });
 
+test("on about:firefoxview Enter on the button inside a dismiss button waits for the user's Enter, as the dismiss button does", () => {
+  const web = view_row(100, "https://a.test/x");
+  // The focus of a moz-button sits on the button in its own shadow root, and the class stays on the host.
+  const inner = el("button", 340, 100);
+  web.dismiss.openOrClosedShadowRoot = Object.assign(new Node("#shadow"), { host: web.dismiss });
+  web.dismiss.openOrClosedShadowRoot.append(inner);
+  const run = start_on("about:firefoxview", (root) => root.append(web.row));
+  const lent = run.core.page_hints() as unknown as { press(win: unknown, element: Node): boolean };
+  assert.equal(lent.press(run.chrome.win, inner), true);
+  assert.equal(inner.clicks, 0, "the inner button of a dismiss button clicked with no Enter");
+  assert.ok(run.marked(), "no mark on the dismiss button");
+  run.chrome.clock.now += DWELL_MS;
+  assert.ok(run.chrome.press("Enter").prevented);
+  assert.equal(inner.clicks, 1, "the user's Enter did not press it");
+});
+
 test("on about:unloads the Unload button waits for Enter and the rest of the allowlist's new pages click at once", async () => {
   const unload = el("button", 20, 20, { id: "button-unload" });
   const run = start_on("about:unloads", (root) => root.append(unload));
