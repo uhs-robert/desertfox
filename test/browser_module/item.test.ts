@@ -642,6 +642,36 @@ test("Ctrl+Enter opens a Firefox View row's link, which sits in the row's own sh
   assert.deepEqual(w.notices(), []);
 });
 
+test("Tab in a Firefox View row steps through the controls in the row's shadow root at tabindex -1, and skips a bare tabindex element", () => {
+  const w = world({ url: "about:firefoxview#opentabs" });
+  const { list, rows, html, document } = w.shown;
+  html.parentNode!.query["#fxview-tab-list[role=list]"] = [list];
+  list.query["[role=listitem]"] = rows;
+  const focusable = (node: Node) => Object.assign(node, { focus: () => void (document.activeElement = node) });
+  const main = focusable(new Node("a", { tabIndex: -1 }));
+  const bare = focusable(new Node("div", { tabIndex: -1 }));
+  const menu = focusable(new Node("moz-button", { tabIndex: -1 }));
+  const focus_selector = "a[href], button, input, select, textarea, moz-toggle, moz-button, moz-checkbox, [tabindex]";
+  rows[0]!.openOrClosedShadowRoot = new Node("#shadow-root", { query: { [focus_selector]: [main, bare, menu] } });
+  rows[0]!.query[focus_selector] = [];
+  w.run();
+  w.type("Tab");
+  assert.equal(document.activeElement, main, "Tab did not reach the row's first control");
+  w.type("Tab");
+  assert.equal(document.activeElement, menu, "Tab stopped on a bare tabindex element");
+  w.type("Tab");
+  assert.equal(document.activeElement, main, "Tab did not wrap");
+});
+
+test("Tab on another about: page still skips a control at tabindex -1", () => {
+  const w = world();
+  const [first] = w.shown.rows[0]!.querySelectorAll("button");
+  first!.tabIndex = -1;
+  w.run();
+  w.type("Tab");
+  assert.notEqual(w.shown.document.activeElement, first);
+});
+
 test("a range opens its first link here after the rest in background tabs, skips rows with no web link, and goes back to item mode", () => {
   const w = world({ table: BACKGROUND_TABLE, links: { 0: LINK, 2: "http://example.org/two", 3: "https://example.net/three" } });
   w.run();

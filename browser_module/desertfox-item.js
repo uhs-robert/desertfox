@@ -506,9 +506,11 @@
       if (typeof press_entry !== "function") return core2.log_once("item mode pressed nothing: chrome hints lend no press");
       press_entry(record.win, element);
     }
-    const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex], moz-toggle, moz-button, moz-checkbox";
+    const CONTROLS = "a[href], button, input, select, textarea, moz-toggle, moz-button, moz-checkbox";
+    const FOCUSABLE = `${CONTROLS}, [tabindex]`;
+    const tab_stop = (list, element) => element.tabIndex >= 0 || list.deep && element.tabIndex === -1 && element.matches(CONTROLS);
     function step_focus(record, forward) {
-      const elements = [...record.item.querySelectorAll(FOCUSABLE)].filter((element) => element.tabIndex >= 0 && !element.disabled && element.checkVisibility());
+      const elements = query_all(record.list, record.item, FOCUSABLE).filter((element) => tab_stop(record.list, element) && !element.disabled && element.checkVisibility());
       if (elements.length === 0) return;
       const focused = core2.deep_active(record.doc);
       const at = elements.findIndex((element) => holds(element, focused));
