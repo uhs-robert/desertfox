@@ -507,7 +507,7 @@
     const MAX_IMAGE_PIXELS = 1 << 24;
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     function allowed_pair(action, filter) {
-      if (filter === "media") return action === "follow" || action === "yank";
+      if (filter === "media") return action === "follow" || action === "yank" || action === "media_mode";
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
       if (action === "hover") return HOVER_FILTERS.includes(filter);
@@ -785,6 +785,11 @@
           return reply(href ? { ok: true, href } : { ok: false, error: "no_link" });
         }
         if (owner.filter === "media") {
+          // As for an inspect pick, the reference names the element in this process, for the media frame script to pin. It carries nothing else of the page.
+          if (owner.action === "media_mode") {
+            const { ContentDOMReference } = ChromeUtils.importESModule("resource://gre/modules/ContentDOMReference.sys.mjs");
+            return reply({ ok: true, ref: ContentDOMReference.get(element) });
+          }
           if (owner.action !== "yank") {
             const started = toggle_media(element);
             if (started === undefined) return reply({ ok: true });

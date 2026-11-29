@@ -1,5 +1,6 @@
 // The one-shot media keys on locked pages (browser_module/desertfox-media.js): on a restricted host (a test host that network.dns.localDomains points at this piece's server) ap plays a video with sound, which Firefox allows only from user input, and as, aV, al, aP, af, ]v, ;m and ;ym act on the page's media.
 // Reader View runs DesertFox's page code, which cannot reach the video, so ap there goes through the module too.
+// The media mode (aa, ;M) runs on the restricted host from the module's key claim: its keys act, a hint key from the mode keeps it, and Escape, a tab switch, a load and the last video leaving the page end it with nothing left claimed.
 import { createServer } from "node:http";
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -75,6 +76,23 @@ export async function run_cases(context) {
       if (case_error !== undefined) throw case_error;
     });
   const video = (id) => in_selected_page(`(win) => { const v = win.document.getElementById(${JSON.stringify(id)}) ?? win.document.querySelector(".moz-reader-content video"); return v && { paused: v.paused, muted: v.muted, rate: v.playbackRate, volume: v.volume, time: v.currentTime, ready: v.readyState, pip: win.document.pictureInPictureElement?.id ?? null, fullscreen: win.document.fullscreenElement?.id ?? null, src: v.currentSrc }; }`);
+  // The mode the status bar shows, and whether the tab's <browser> still carries the media mode.
+  const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-mode")?.textContent ?? null)()`);
+  const media_marked = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.hasAttribute("desertfox-module-media"))()`);
+  const wait_mode = (text) => poll_until(`the bar to show ${text}`, async () => (await bar_mode()) === text, { timeout_ms: 5000 });
+  async function enter_media() {
+    await press_keys("a", "a");
+    await wait_mode("MEDIA");
+  }
+  // Nothing of the mode is left: no badge, and `l` no longer seeks.
+  async function mode_gone(what) {
+    const why = () => chrome(`(async () => { const w = ${W}; const core = Services.desertfox_browser_module; return JSON.stringify({ owner: core.mode_owner?.(w), held: core.keys_held_by?.(w) ?? null, pending: core.module_pending?.(w) ?? null }); })()`);
+    try {
+      await poll_until(`${what}: the mode to end`, async () => !(await media_marked()) && (await bar_mode()) !== "MEDIA", { timeout_ms: 5000 });
+    } catch (error) {
+      throw new Error(`${error.message}, module ${await why()}, marked ${await media_marked()}, bar ${await bar_mode()}`);
+    }
+  }
   const wait_bar = (text) => poll_until(`the bar to say "${text}"`, async () => (await bar_message()) === text, { timeout_ms: 5000 });
   async function open_media() {
     await home("mk_media");
@@ -189,6 +207,79 @@ export async function run_cases(context) {
     await start_hints([";", "y", "m"], ";ym");
     await pick_page_element("picture");
     await poll_until("the copy", async () => (await chrome(clipboard_text)) === picture, { timeout_ms: 5000 });
+  });
+
+  await tab_case("aa starts the media mode: its keys seek, mute and play, the bar says MEDIA, and Escape ends it with nothing left claimed", async () => {
+    await open_media();
+    await enter_media();
+    await press_keys("l");
+    await poll_until("5 s in", async () => (await video("sound")).time >= 5, { timeout_ms: 5000 });
+    await sleep(300);
+    await press_keys("m");
+    await poll_until("muted", async () => (await video("sound")).muted === true, { timeout_ms: 5000 });
+    await sleep(300);
+    await press_keys("m");
+    await poll_until("unmuted", async () => (await video("sound")).muted === false, { timeout_ms: 5000 });
+    await sleep(300);
+    // Space plays with sound, which needs the mark of user input.
+    await press_keys("-k", "space");
+    await poll_until("the video to play", async () => (await video("sound")).paused === false, { timeout_ms: 5000 });
+    await sleep(300);
+    await press_keys("-k", "space");
+    await poll_until("the video to pause", async () => (await video("sound")).paused === true, { timeout_ms: 5000 });
+    // A second aa keeps the mode.
+    await press_keys("a", "a");
+    await sleep(300);
+    expect(await media_marked(), "a second aa ended the mode");
+    await press_keys("-k", "Escape");
+    await mode_gone("Escape");
+    const before = (await video("sound")).time;
+    await press_keys("l");
+    await sleep(500);
+    expect((await video("sound")).time === before, "l still seeks after the mode ended");
+  });
+
+  await tab_case("aa on a page with no video says so and starts nothing", async () => {
+    await open_media();
+    await in_selected_page(`(win) => { for (const v of win.document.querySelectorAll("video")) v.remove(); return true; }`);
+    await press_keys("a", "a");
+    await wait_bar("No video on this page");
+    expect(!(await media_marked()), "the mode started");
+  });
+
+  await tab_case("a tab switch, a load and the last video leaving the page each end the media mode", async () => {
+    await open_media();
+    await enter_media();
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[w.gBrowser.tabs.length - 1]; })()`);
+    await mode_gone("a tab switch");
+    await focus_page();
+    await enter_media();
+    await in_selected_page(`(win) => { win.location.reload(); return true; }`);
+    await mode_gone("a load");
+    await poll_until("the media to load again", async () => (await video("sound"))?.ready >= 3, { timeout_ms: 10000 });
+    await focus_page();
+    await enter_media();
+    await in_selected_page(`(win) => { for (const v of win.document.querySelectorAll("video")) v.remove(); return true; }`);
+    await mode_gone("the videos leaving the page");
+  });
+
+  await tab_case(";M starts the media mode on the picked video, whose keys then act on it alone, and a hint key from the mode keeps the mode", async () => {
+    await open_media();
+    await start_hints([";", "M"], ";M");
+    await pick_page_element("picture");
+    await wait_mode("MEDIA");
+    await press_keys("m");
+    await poll_until("the picked video to mute", async () => (await video("picture")).muted === true, { timeout_ms: 5000 });
+    expect((await video("sound")).muted === false, "the larger video muted too");
+    await sleep(300);
+    // ;m from the mode plays the other video, and the mode holds after the hints end.
+    await start_hints([";", "m"], ";m from the mode");
+    await pick_page_element("sound");
+    await poll_until("the sound video to play", async () => (await video("sound")).paused === false, { timeout_ms: 5000 });
+    await wait_mode("MEDIA");
+    await press_keys("-k", "Escape");
+    await mode_gone("Escape after the hints");
   });
 
   await tab_case("ap in Reader View plays the article's video through the module", async () => {

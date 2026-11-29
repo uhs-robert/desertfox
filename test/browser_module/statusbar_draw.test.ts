@@ -649,6 +649,27 @@ test("the mode attribute of the tab's browser draws INSERT, IGNORE and PASS with
   assert.deepEqual(fixture.firefox.errors, []);
 });
 
+test("the media feature's attribute draws MEDIA for the document it names, and a mode of the commands feature wins over it", () => {
+  const fixture = started_watching();
+  fixture.firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, bar: BAR_CONFIG });
+  const browser = fixture.tabs[0]!.browser;
+  const media = (inner: string | undefined) => {
+    if (inner === undefined) browser.removeAttribute("desertfox-module-media");
+    else browser.setAttribute("desertfox-module-media", inner);
+    fixture.mutate();
+    fixture.run_frames();
+    return fixture.widgets("left")[0];
+  };
+  assert.equal(media("10"), "MEDIA");
+  assert.equal(mark_mode(fixture, "ignore"), "IGNORE");
+  assert.equal(mark_mode(fixture, undefined), "MEDIA");
+  assert.equal(media("99"), "NORMAL", "a load ended the mode");
+  assert.equal(media(undefined), "NORMAL");
+  fixture.firefox.write_state(state_with({ live: true }));
+  assert.equal(media("10"), "NORMAL", "DesertFox is live there");
+  assert.deepEqual(fixture.firefox.errors, []);
+});
+
 test("the mode attribute is read through its own checks: another document, a value the module never sets, and a live tab show nothing", () => {
   const fixture = started_watching();
   fixture.firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, bar: BAR_CONFIG });
@@ -701,7 +722,7 @@ test("a change of the mode attribute draws: the bar watches the tab panels for i
   fixture.load();
   const watching = observed.filter((each) => each.options.attributeFilter !== undefined);
   assert.equal(watching.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify([watching[0]!.options.attributes, watching[0]!.options.subtree, watching[0]!.options.attributeFilter])), [true, true, ["desertfox-module-mode", "desertfox-module-document"]]);
+  assert.deepEqual(JSON.parse(JSON.stringify([watching[0]!.options.attributes, watching[0]!.options.subtree, watching[0]!.options.attributeFilter])), [true, true, ["desertfox-module-mode", "desertfox-module-document", "desertfox-module-media"]]);
   assert.equal(watching[0]!.target, (fixture.window.win.gBrowser as unknown as { tabpanels: unknown }).tabpanels);
   fixture.firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, bar: BAR_CONFIG });
   fixture.run_frames();

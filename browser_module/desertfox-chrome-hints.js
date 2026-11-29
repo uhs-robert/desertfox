@@ -460,6 +460,8 @@
     const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS, IMAGE_ACTION];
     // The action of `hint_inspect`: a pick on the frames filter opens the DevTools inspector on that frame element.
     const INSPECT_ACTION = "inspect";
+    // The action of `hint_media_mode` (`;M`): a pick on the media filter starts the media mode with the picked element pinned.
+    const MEDIA_MODE_ACTION = "media_mode";
     const MAX_COPY_BYTES = 65536;
     // The PNG of a picture is at most 8 MB, and the picture at most 16 million pixels, so a canvas never takes more than 64 MB.
     const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -1428,7 +1430,7 @@
     // `filter` and `rapid` come from an extension that runs the `hb` feature. An older one sends neither, and its yank is copied here (see `run_link`).
     // `focus` needs a filter of its own list. `follow` takes the links and element filters, never images. An action of links takes `links` or `images` or none.
     function allowed_pair(action, filter) {
-      if (filter === "media") return action === "follow" || action === "yank";
+      if (filter === "media") return action === "follow" || action === "yank" || action === MEDIA_MODE_ACTION;
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
       if (action === "hover") return HOVER_FILTERS.includes(filter);
@@ -2047,6 +2049,12 @@
       return started ? { ok: true } : { ok: false, error: "Caret and visual mode are not here" };
     }
 
+    // Starts the media mode on the picked element of the selected tab's page, through the media feature's own command. The reference came from the module's frame script, and the media frame script takes it only for a video or audio element of that page.
+    function start_media_mode(win, browser, ref) {
+      const started = core.run_command("media.act", { action: "enter" }, { window: win, browser, tab: tabs_of(win).selectedTab, pin: ref });
+      return started ? { ok: true } : { ok: false, error: "The media mode is not here" };
+    }
+
     // Opens the docked inspector on a frame element of this process's page, the same way `inspect_frame` does for a reference the frame script made.
     function inspect_own_frame(win, element, page) {
       const browser = tabs_of(win)?.selectedBrowser;
@@ -2114,6 +2122,7 @@
       if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
       if (page.action === INSPECT_ACTION) return inspect_frame(win, page.browser, picked.ref);
+      if (page.action === MEDIA_MODE_ACTION) return start_media_mode(win, page.browser, picked.ref);
       if (TEXT_ACTIONS.includes(page.action)) return copy_string(picked.text);
       if (page.action === IMAGE_ACTION) return copy_png(picked.png);
       return run_link(win, picked.href, page.action, keep);
