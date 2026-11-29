@@ -1519,6 +1519,22 @@ test("a walk that ends late leaves the mark of a newer walk, and a newer walk wi
   assert.equal(core.module_once(win), false, "a walk without once inherited the old mark");
 });
 
+test("a reset of the taker ends the one-shot mark, though the walk's own end is never called", () => {
+  const resets: [string, (world: ReturnType<typeof armed_world>) => void][] = [
+    ["a new tree", (world) => world.firefox.write_state(state({ normal_once_keys: ["<A-o>"], tree: { children: { J: DEFAULT_TREE.children["J"]! } } }))],
+  ];
+  for (const [name, reset] of resets) {
+    const world = armed_world();
+    const core = world.core as unknown as { module_once(win: unknown): boolean; key_walk(win: unknown, options: Record<string, unknown>): unknown };
+    const win = vm.runInContext("globalThis", world.window.win.context!);
+    // The sidebar's way: a walk from the core, held by its own feature, which the taker's reset does not end.
+    assert.ok(core.key_walk(win, { once: true }));
+    assert.equal(core.module_once(win), true, name);
+    reset(world);
+    assert.equal(core.module_once(win), false, name);
+  }
+});
+
 test("only the user's own chord arms: not an untrusted one, not with another feature holding the keys, not with no chord in the state", () => {
   const untrusted = armed_world();
   assert.equal(untrusted.chord({ isTrusted: false }).prevented, false);

@@ -1001,11 +1001,13 @@
     // Every half-typed key change goes through the taker's `key` or `reset`, so the watchers hear it after those.
     const pending_watchers = new Set();
     // Per window, the walk handle of the one-shot normal prefix (`key_walk` with `once`) that waits for its command. Only that handle clears it, so a walk that ended late leaves a newer walk's mark alone, and a closed window is not held.
-    const once_walks = new WeakMap();
+    let once_walks = new WeakMap();
     // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group.
     const PENDING_SOURCES = ["sidebar", "range", "devtools"];
     // Per window, the keys a feature set with set_pending_keys and the tab selected then.
     let outside_pending = new WeakMap();
+    // A taker reset ends every walk of the window (all windows without one), and the walk's own end is not called then.
+    const drop_once_marks = (win) => (win ? once_walks.delete(win) : (once_walks = new WeakMap()));
     const drop_outside_pending = (win) => (win ? outside_pending.delete(win) : (outside_pending = new WeakMap()));
     const command_watchers = [];
     // Runs a command a key named. The watchers see it first, so a watcher that asks the page for something has its question in before the command's own message.
@@ -1405,7 +1407,7 @@
       take_keys(taker) {
         if (key_taker) log_once("two feature files take keys, the first one does");
         // A key the taker sees went to a page, and a reset follows a refused key or the module turning off, so keys another feature set there are stale.
-        else if (typeof taker?.key === "function" && typeof taker.reset === "function") key_taker = { ...taker, key: (context) => (outside_pending.delete(context.window), after_pending(context.window, taker.key(context))), reset: (win) => (drop_outside_pending(win), after_pending(win, taker.reset(win))), ...(typeof taker.field_key === "function" && { field_key: (context) => (outside_pending.delete(context.window), after_pending(context.window, taker.field_key(context))) }) };
+        else if (typeof taker?.key === "function" && typeof taker.reset === "function") key_taker = { ...taker, key: (context) => (outside_pending.delete(context.window), after_pending(context.window, taker.key(context))), reset: (win) => (drop_outside_pending(win), drop_once_marks(win), after_pending(win, taker.reset(win))), ...(typeof taker.field_key === "function" && { field_key: (context) => (outside_pending.delete(context.window), after_pending(context.window, taker.field_key(context))) }) };
       },
       run_command(id, args, context) {
         const command = commands.get(id);
