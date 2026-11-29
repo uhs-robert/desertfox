@@ -1766,6 +1766,18 @@ test("a key no sidebar row binds runs its native leaf on the selected tab, the f
   assert.deepEqual([typed, scrolls().length], [["ArrowDown"], 1]);
 });
 
+test("n and N fall through to the page keys in a panel as before, while d there still does not", () => {
+  const tree = { ...FALL_TREE, children: { ...FALL_TREE.children, n: "forward", N: "forward", d: "forward" } };
+  const { panel_doc, focus, press, runs, run_timers } = fall_setup({ written: state({ tree, sidebar_keys: FIND_ROWS }) });
+  focus(panel_row(panel_doc));
+  assert.ok(press("n").prevented, "n did not reach the walk");
+  run_timers();
+  assert.ok(press("N").prevented, "N did not reach the walk");
+  assert.deepEqual(runs(), [{ keys: "n", count: 0 }, { keys: "N", count: 0 }]);
+  press("d");
+  assert.equal(runs().length, 2, "d in a panel reached the page tree");
+});
+
 test("a forwarded key goes out as a run, a prefix holds for its next key, and no root list stays up", async () => {
   const { win, firefox, panel_doc, focus, press, runs, held, told, answer_runs, run_timers } = fall_setup();
   focus(panel_row(panel_doc));
@@ -2389,6 +2401,21 @@ test("Escape in the strip clears the highlight too, and the text stays for n", a
   tab_container.ariaFocusedItem = strip_tabs[0]!;
   press("n");
   assert.equal(tab_container.ariaFocusedItem, strip_tabs[1]);
+});
+
+test("a line that closes with no Enter or Escape clears the highlight, and one that ends with Enter keeps it", async () => {
+  const env = find_setup();
+  let hide: (() => void) | undefined;
+  const line = { state: "open", addEventListener: (_type: string, listener: () => void) => void (hide = listener) };
+  Object.assign(env.main_doc, { getElementById: (id: string) => (id === "desertfox-cmdline-panel" ? line : null) });
+  await env.search("inbox", 0);
+  assert.deepEqual(env.marks(), ["match", "match", ""]);
+  hide!();
+  assert.deepEqual(env.marks(), ["", "", ""], "a click away left the highlight");
+  await env.search("inbox", 0);
+  await env.search("inbox", 1);
+  hide!();
+  assert.deepEqual(env.marks(), ["current", "match", ""], "Enter's highlight was cleared when the line hid");
 });
 
 test("a tab in a collapsed group and a hidden tab are skipped", async () => {

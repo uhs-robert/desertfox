@@ -120,7 +120,11 @@
       if (!row) return { take: false, unbound: true, held: pending };
       if (row.prefix) return place.field ? { take: false } : { take: true, pending: token };
       if (place.field && row.id !== LEAVE) return { take: false };
-      return runs_in(row.id, place) ? { take: true, id: row.id, keys: pair?.id ? [pending, token] : [token] } : { take: false };
+      if (!runs_in(row.id, place)) {
+        // n and N have no meaning outside the strip, so they stay unbound there and fall through to the page keys, as before the find. Any other row keeps shadowing its key: `d` in history must not close a tab.
+        return row.id === FIND_NEXT || row.id === FIND_PREV ? { take: false, unbound: true, held: pending } : { take: false };
+      }
+      return { take: true, id: row.id, keys: pair?.id ? [pending, token] : [token] };
     }
 
     // ---- The actions. Each returns false when it cannot act here, and the key then goes on to Firefox.
@@ -279,6 +283,22 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       if (line?.state === "open" || line?.state === "showing") line.addEventListener("popuphidden", () => tab.isConnected && (strip.ariaFocusedItem = tab), { once: true });
     }
 
+    // A line that closes with no Enter or Escape (a click away, a tab switch) leaves no `end` step, so its panel's hiding clears the highlight. Enter keeps it.
+    function clear_when_line_hides(win, find) {
+      const line = win.document.getElementById?.(LINE_PANEL_ID);
+      if (find.watching || !(line?.state === "open" || line?.state === "showing")) return;
+      find.watching = true;
+      find.committed = false;
+      line.addEventListener(
+        "popuphidden",
+        () => {
+          find.watching = false;
+          if (!find.committed) clear_highlight(win, find);
+        },
+        { once: true },
+      );
+    }
+
     const find_reply = (result, current, total) => ({ ok: true, value: JSON.stringify({ result, current, total, limit: FIND_LIMIT }) });
 
     function find_window_of(tab_id) {
@@ -309,6 +329,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       }
       find.text = cleaned_find_text(text);
       const matches = matches_in(where.items, find.text);
+      if (step === 0) clear_when_line_hides(win, find);
+      if (step === 1) find.committed = true;
       if (step === 1 && matches.length > 0) {
         highlight(win, find, matches, matches[0]);
         focus_match(win, matches[0]);
