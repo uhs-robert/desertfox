@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 11, hint 8, cmdline 19, caret 36, visual 44, visual_line 45, insert 5, ignore 1, browser 5)
+bound: 561 (normal 286, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 11, hint 8, cmdline 19, caret 36, visual 44, visual_line 45, insert 5, ignore 1, browser 5)
 
 ### normal
 
@@ -102,6 +102,7 @@ bound: 560 (normal 285, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `e=` | `pane.equalize` | Equal panes | yes |
 | `eh` | `pane.focus_side left` | Focus left | yes |
 | `el` | `pane.focus_side right` | Focus right | yes |
+| `ej` | `pane.focus_side down` | Focus down | yes |
 | `ek` | `pane.focus page` | Focus page | yes |
 | `ee` | `pane.focus sidebar` | Focus sidebar | yes |
 | `eD` | `pane.focus devtools` | Focus DevTools | yes |

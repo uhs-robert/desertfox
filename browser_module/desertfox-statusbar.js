@@ -984,7 +984,7 @@
       onLocationChange: schedule,
       onSecurityChange: schedule,
     };
-    win.gBrowser.addProgressListener(progress, Components.interfaces.nsIWebProgress.NOTIFY_LOCATION | Components.interfaces.nsIWebProgress.NOTIFY_SECURITY);
+    win.gBrowser.addProgressListener(progress);
     undo.push(() => win.gBrowser.removeProgressListener(progress));
     for (const name of [ENABLED_PREF, BAR_PREF]) {
       Services.prefs.addObserver(name, refresh);
