@@ -30,7 +30,7 @@ const LISTBOX = `<div role="listbox" style="position: absolute; left: 700px; top
 const OTHER = `<!doctype html><html><head><meta charset="utf-8"><title>other</title></head><body>other</body></html>`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, in_background } = context;
   const steps = module_steps(context);
   const { chrome, open_tab, focus_page, close_selected_tab, in_selected_page, selected_spec } = steps;
 
@@ -141,6 +141,28 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
     expect((await box_top()) === null, "the box stayed after Escape");
+  });
+
+  await item_case("qa j j q records the keys on a restricted host, and @a moves the box the same way in a new ITEM", async () => {
+    const register_a = () => in_background(`browser.storage.local.get("desertfox_register_a").then((items) => items.desertfox_register_a ?? null)`);
+    on_teardown(() => in_background(`browser.storage.session.remove(["desertfox_macro_recording", "desertfox_private_macro_recording"])`));
+    await in_background(`browser.storage.local.remove("desertfox_register_a")`);
+    await open_cards();
+    await start_item();
+    await box_on_card(0);
+    await press_keys("q", "a");
+    await poll_until("the tree to ask for the module's keys", async () => (await steps.session_value("desertfox_browser_module_state"))?.tree?.records_keys === true, { timeout_ms: 5000 });
+    await press_keys("j", "j");
+    await box_on_card(2);
+    await press_keys("q");
+    await poll_until("the macro in register a", async () => Array.isArray(await register_a()), { timeout_ms: 5000 });
+    const ids = (await register_a()).map((step) => step.id);
+    expect(JSON.stringify(ids) === JSON.stringify(["page.item", "page.item"]), `the macro holds ${JSON.stringify(ids)}, not j j`);
+    await press_keys("g", "g");
+    await box_on_card(0);
+    await press_keys("@", "a");
+    await box_on_card(2);
+    expect(await mode_is("ITEM")(), "the replay left ITEM");
   });
 
   await item_case("Enter on a card follows its link at once, and the load ends the mode", async () => {

@@ -6,6 +6,7 @@ import { mode_leaf_at } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
+import { item_rows_of } from "./browser_module_item_keys.ts";
 import { media_rows_of } from "./browser_module_media_keys.ts";
 
 // `record`: the keys whose leaf the extension records when the module reports them. `replay`: the keys a replay may send the module, a subset of `record`.
@@ -33,7 +34,13 @@ const media_table: MacroModeTable = (keymap, check_args) => {
   return keys && macro_rows_of(keymap, "media", keys);
 };
 
-export const MACRO_MODE_TABLES: Partial<Record<MacroMode, MacroModeTable>> = { media: media_table };
+// An item mode's rows are the ones in the state's `item_keys`. A row the module cannot run (op `none`) records and replays nothing.
+const item_table = (mode: "item" | "item_visual"): MacroModeTable => (keymap, check_args) => {
+  const rows = item_rows_of(keymap, check_args)?.[mode];
+  return rows && macro_rows_of(keymap, mode, rows.filter(({ op }) => op !== "none").map(({ keys }) => keys));
+};
+
+export const MACRO_MODE_TABLES: Partial<Record<MacroMode, MacroModeTable>> = { media: media_table, item: item_table("item"), item_visual: item_table("item_visual") };
 
 export function macro_mode_rows(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, tables = MACRO_MODE_TABLES): Partial<Record<MacroMode, MacroModeRows>> {
   const rows: Partial<Record<MacroMode, MacroModeRows>> = {};

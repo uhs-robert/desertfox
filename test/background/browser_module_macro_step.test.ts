@@ -242,9 +242,9 @@ test("a mode key is dropped unless its keys are a row of the table the extension
     media(Array(9).fill("a").join(" ")),
     media("l", 0, 99),
     { mode: "caret", keys: "l", count: 0, tab_id: NORMAL_TAB },
-    { mode: "item", keys: "j", count: 0, tab_id: NORMAL_TAB },
+    { mode: "item", keys: "q q", count: 0, tab_id: NORMAL_TAB },
   ]) await in_mode(args);
-  assert.deepEqual(await steps_of(), [], "the which-key row, keys of no row, an unbound Escape, bad shapes, a gone tab and the modes with no feature yet record nothing");
+  assert.deepEqual(await steps_of(), [], "the which-key row, keys of no row, an unbound Escape, bad shapes, a gone tab and the caret mode, which has no feature yet, record nothing");
 });
 
 test("a mode key goes to the recording of its tab's privacy only, and records nothing with no recording or during a replay", async () => {

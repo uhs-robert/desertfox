@@ -5,6 +5,7 @@
 // Ctrl+Enter opens the row's web link in a background tab. In a range, Enter opens the first link here and the rest in background tabs, and Space sets every toggle like the anchor's, except where a toggle waits for the user's Enter. Those refuse with a notice.
 // The box around the row is drawn in the browser window's own document, never in the page, so the page cannot see or move it. The page is only read. The writes are the focus that Tab moves, the downloads list's own selection and, with no chrome hints to draw with, an outline on the row that goes back at the end.
 // The mode ends on Escape, a tab switch, a page that goes away, a closing window, the window losing the focus, a text field taking the focus, the list leaving the page, a new DesertFox, the module or the setting turning off, and an error here.
+// While a macro records, each key the mode runs and its Escape go to the core's `macro_report`, and a replay runs a row of the mode through `define_mode_replay`. Both run the op through `run_op`, so a restricted host's replay goes down the same serial request chain as a typed key.
 // In a window it asks the core to load it into the core sandbox, where it defines the command once per process.
 
 import FRAME_SCRIPT from "./item_frame.js?frame_script";
@@ -393,8 +394,10 @@ function start(core) {
     }
     try {
       if (token === "<Escape>") {
+        const escaped_mode = record.mode;
         record.typed = fresh_typed();
         escape(record);
+        core.macro_report?.(win, browser, escaped_mode, [token], 0, event);
         return true;
       }
       const { prefix, prefix_event, count_events } = record.typed;
@@ -405,7 +408,8 @@ function start(core) {
         op = op_after(record, table_for("item"), token, event);
       }
       if (op === "count" || op === "prefix") return true;
-      const count = Math.max(1, record.typed.count);
+      const typed_count = record.typed.count;
+      const count = Math.max(1, typed_count);
       record.typed.count = 0;
       record.typed.count_events = [];
       if (op === undefined && (prefix !== undefined || count_events.length > 0)) {
@@ -413,13 +417,38 @@ function start(core) {
         return true;
       }
       if (op === undefined) return false;
-      return run_op(record, op, count) ?? true;
+      // The mode is read before the op, which can change it, and the keys are the row the table ended: the held prefix only when it made a row.
+      const row_mode = record.mode;
+      const row_keys = prefix !== undefined && table_for(row_mode).ops.has(`${prefix} ${token}`) ? [prefix, token] : [token];
+      const ran = run_op(record, op, count) ?? true;
+      if (op !== "none") core.macro_report?.(win, browser, row_mode, row_keys, typed_count, event);
+      return ran;
     } catch (error) {
       // An error ends the mode, so a broken move never keeps keys.
       core.log_once(`item mode ended after an error: ${error}`);
       leave(win);
     }
     return true;
+  }
+
+  // ---- Macro replay.
+
+  // The presses that open a link or press a page control, some of which wait for the user's own Enter (the rule of `press`). A replay cannot give that Enter, so the module refuses them whatever the extension sent.
+  const REFUSED_ON_REPLAY = ["open", "open_background", "toggle", "toggle_range", "open_range"];
+
+  // The row of the mode the record holds, run as the key does: an Escape row leaves as the claim does, every other row goes through `run_op`. The extension already sends no row that presses.
+  function replay_row(record, keys, count) {
+    const row_keys = keys.join(" ");
+    if (row_keys === "<Escape>") {
+      record.typed = fresh_typed();
+      escape(record);
+      return { ok: true };
+    }
+    const op = table_for(record.mode).ops.get(row_keys);
+    if (op === undefined || op === "none") return { ok: false, error: "The keys do not run here" };
+    if (REFUSED_ON_REPLAY.includes(op)) return { ok: false, error: "A macro cannot press a page control" };
+    run_op(record, op, Math.max(1, count));
+    return { ok: true };
   }
 
   // ---- The box: the cursor's row, and in item_visual the rows of the range, drawn in the browser window's document over the tab's page.
@@ -844,6 +873,27 @@ function start(core) {
       } catch (error) {
         core.log_once(`item mode ended after an error: ${error}`);
         leave_all();
+      }
+    },
+  });
+  // A replay runs a row of the mode only while the mode holds the tab, as a typed key does. The row is the one of the mode the record is in now.
+  core.define_mode_replay?.(MODE_OWNER, {
+    modes: ITEM_KEY_MODES,
+    run({ window: win, browser, rows, count }) {
+      const record = modes.get(win);
+      if (!record || record.browser !== browser) return { ok: false, error: "Not in item mode" };
+      if (record.content ? browser.innerWindowID !== record.inner : list_gone(record)) {
+        leave(win);
+        return { ok: false, error: "Not in item mode" };
+      }
+      const keys = rows.get(record.mode);
+      if (!keys) return { ok: false, error: `Not in ${[...rows.keys()][0].replace("_", " ")} mode` };
+      try {
+        return replay_row(record, keys, count);
+      } catch (error) {
+        core.log_once(`item mode ended after an error: ${error}`);
+        leave(win);
+        return { ok: false, error: "The step did not run" };
       }
     },
   });

@@ -12,7 +12,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, send_keys, in_background, in_active_tab, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, open_tab, focus_page, home, watch_switches, switch_count, page_scroll, close_selected_tab } = steps;
+  const { chrome, in_selected_page, session_value, open_tab, focus_page, home, watch_switches, switch_count, page_scroll, close_selected_tab } = steps;
 
   const selected_index = () => chrome(`(async () => ${W}.gBrowser.tabContainer.selectedIndex)()`);
   const select_index = (index) => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[${index}]; })()`);
@@ -180,6 +180,62 @@ export async function run_cases(context) {
     await poll_until("the stop key in the state's tree", async () => (await tree_q()) === "forward");
     await press_keys("q");
     await poll_until("q on the module page to end the recording", async () => (await recording()) === null);
+  });
+
+  await run_case("on about:downloads: j j and Escape in ITEM record, and @a replays them in a new ITEM", async () => {
+    await home("bmm_macro_item");
+    const box_top = () =>
+      chrome(`(async () => {
+        for (const host of ${W}.document.documentElement.children) {
+          const frame = host.openOrClosedShadowRoot && [...host.openOrClosedShadowRoot.querySelectorAll("div")].find((node) => /solid highlight/i.test(node.style.cssText));
+          if (frame) return Math.round(frame.getBoundingClientRect().top);
+        }
+        return null;
+      })()`);
+    const row_top = (index) => chrome(`(async () => { const w = ${W}; const row = w.gBrowser.selectedBrowser.contentDocument.querySelectorAll("#downloadsListBox > richlistitem")[${index}]; return row ? Math.round(row.getBoxQuads({ relativeTo: w.document })[0].getBounds().top) : null; })()`);
+    const box_on_row = (index) => poll_until(`the box on row ${index}`, async () => Math.abs((await box_top()) - (await row_top(index))) <= 2, { timeout_ms: 5000 });
+    const rows = 4;
+    await chrome(`(async () => {
+      const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+      const list = await Downloads.getList(Downloads.ALL);
+      Services.desertfox_key_test_downloads = [];
+      for (let index = 0; index < ${rows}; index++) {
+        const download = await Downloads.createDownload({ source: "http://127.0.0.1:9/desertfox-macro-" + index + ".txt", target: PathUtils.join(PathUtils.tempDir, "desertfox-macro-" + index + ".txt") });
+        await list.add(download);
+        Services.desertfox_key_test_downloads.push(download);
+      }
+    })()`);
+    on_teardown(() => chrome(`(async () => { const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs"); const list = await Downloads.getList(Downloads.ALL); for (const download of Services.desertfox_key_test_downloads ?? []) await list.remove(download); delete Services.desertfox_key_test_downloads; })()`));
+    await open_tab("about:downloads");
+    await poll_until("the download rows", () => in_selected_page(`(win) => win.document.querySelectorAll("#downloadsListBox > richlistitem").length === ${rows}`), { timeout_ms: 8000 });
+    await focus_page();
+    const start_item = async () => {
+      await press_keys("I");
+      await poll_until("the item box", async () => (await box_top()) !== null, { timeout_ms: 8000 });
+    };
+    await start_item();
+    await box_on_row(0);
+    await start_recording("a");
+    await press_keys("j", "j");
+    await box_on_row(2);
+    const moved = await stop_recording();
+    expect(JSON.stringify(moved.map((step) => step.id)) === JSON.stringify(["page.item", "page.item"]), `the macro holds ${JSON.stringify(moved)}, not j j`);
+    await press_keys("k", "k");
+    await box_on_row(0);
+    await press_keys("@", "a");
+    await box_on_row(2);
+    expect((await box_top()) !== null, "the replay left ITEM");
+
+    // Escape ends ITEM, so a macro of it needs ITEM to start in.
+    await start_recording("b");
+    await press_keys("-k", "Escape");
+    await poll_until("the box gone", async () => (await box_top()) === null, { timeout_ms: 5000 });
+    await press_keys("q");
+    await poll_until("q to end the recording", async () => (await recording()) === null);
+    await poll_until("the macro in register b", async () => Array.isArray(await in_background(`browser.storage.local.get("desertfox_register_b").then((items) => items.desertfox_register_b ?? null)`)));
+    await start_item();
+    await press_keys("@", "b");
+    await poll_until("the replayed Escape to end ITEM", async () => (await box_top()) === null, { timeout_ms: 5000 });
   });
 
   await run_case("a held J on about:preferences records one step", async () => {
