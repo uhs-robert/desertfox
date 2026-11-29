@@ -2211,21 +2211,24 @@
     // The user's Enter on the target. The source and the target are elements the two passes drew, and both must still be on the page the labels marked, which is still the selected tab's.
     function drop_grab(win, page, target) {
       const source = page.grab;
+      const tab = tabs_of(win)?.selectedTab;
       const doc = page_document(tabs_of(win)?.selectedBrowser);
       if (!doc || doc !== page.doc || !source?.isConnected || !target.isConnected || source.ownerDocument !== doc || target.ownerDocument !== doc) return core.log_once("a grab was left alone: the page changed");
       const grab = core.grab?.();
       if (!grab) return core.log_once("a grab was left alone: the grab feature is off");
       grab.drag(source, target).then(
-        (dropped) => tell_grab(win, dropped),
+        (dropped) => tell_grab(win, dropped, tab),
         (error) => core.log_once(`a grab failed: ${error}`),
       );
     }
 
     // The notice of a drop names a fixed text, as the web's toast does. The page's reaction is read only as whether it took the drop.
-    function tell_grab(win, dropped) {
+    // The notice belongs to the tab the grab started on, so it shows nothing when the user has switched tabs since.
+    function tell_grab(win, dropped, tab = tabs_of(win)?.selectedTab) {
       let tab_id;
       try {
-        tab_id = ExtensionParent.apiManager.global.tabTracker.getId(tabs_of(win).selectedTab);
+        if (tabs_of(win).selectedTab !== tab) return;
+        tab_id = ExtensionParent.apiManager.global.tabTracker.getId(tab);
       } catch (_) {
         return;
       }
