@@ -31,7 +31,7 @@ export type SetUnloadedOptions = {
 
 const NO_LOADED_TAB = "no other loaded tab to switch to";
 
-// The alternate tab when it is loaded and visible, else the first such tab after the current one, else the first loaded one before it.
+// The alternate tab when it is loaded and visible, else the first such tab after the current one, else the first such tab before it.
 function tab_to_switch_to(tabs: readonly DiscardTab[], current: DiscardTab, alternate_id: number | undefined, leaving: ReadonlySet<number>): number | undefined {
   const usable = (tab: DiscardTab) => !tab.discarded && counts_as_visible({ active: tab.active, hidden: tab.hidden === true }) && !leaving.has(tab.id) && tab.id !== current.id;
   const alternate = tabs.find((tab) => tab.id === alternate_id);

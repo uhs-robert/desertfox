@@ -60,6 +60,8 @@ export type ReconcilePlan = {
   active: string;
   // Untagged tabs that join `active`.
   tag: number[];
+  // Pinned tabs that still carry an id. A pinned tab belongs to every workspace, so after an unpin it joins the one shown.
+  untag: number[];
   show: number[];
   hide: number[];
   // Set when the active workspace has no tab left: the tab to activate first, after which the plan runs again.
@@ -78,11 +80,12 @@ export function plan_reconcile(window_active: string, tabs: readonly WorkspaceTa
   // A workspace ends when its last tab closes. With only pinned tabs in view, the window moves to the workspace used last.
   if (!tabs.some((tab) => !tab.pinned && own(tab))) {
     const next = last_used(tabs.filter((tab) => !tab.pinned && tab.workspace !== undefined));
-    if (next) return { active, tag: [], show: [], hide: [], activate: next.id };
+    if (next) return { active, tag: [], untag: [], show: [], hide: [], activate: next.id };
   }
   return {
     active,
     tag,
+    untag: tabs.filter((tab) => tab.pinned && tab.workspace !== undefined).map((tab) => tab.id),
     show: tabs.filter((tab) => tab.hidden && tab.workspace === active).map((tab) => tab.id),
     // Firefox refuses to hide the active tab without an error, so it stays out of the list.
     hide: tabs.filter((tab) => !tab.hidden && !tab.pinned && !tab.active && tab.workspace !== undefined && tab.workspace !== active).map((tab) => tab.id),

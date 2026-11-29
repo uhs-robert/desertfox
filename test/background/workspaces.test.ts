@@ -34,6 +34,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     window_values,
     local,
     granted: true,
+    reads: 0,
     before_hide: undefined as (() => void) | undefined,
     events: {
       tabs: { onActivated: on("tabs.onActivated"), onCreated: on("tabs.onCreated"), onAttached: on("tabs.onAttached"), onDetached: on("tabs.onDetached"), onRemoved: on("tabs.onRemoved"), onUpdated: on("tabs.onUpdated") },
@@ -63,6 +64,16 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       const next = left.find((other) => !other.hidden) ?? left[0];
       if (next) fake.activate(next.id);
     },
+    // A window close sends every tab's onRemoved with isWindowClosing, then the window's onRemoved a little later, while the window still answers.
+    async close_window(window_id: number) {
+      for (const gone of state.filter((other) => other.window_id === window_id)) {
+        state.splice(state.indexOf(gone), 1);
+        emit("tabs.onRemoved", gone.id, { windowId: window_id, isWindowClosing: true });
+      }
+      for (let turn = 0; turn < 50; turn += 1) await yield_now();
+      windows.splice(windows.findIndex((window) => window.id === window_id), 1);
+      emit("windows.onRemoved", window_id);
+    },
     open(extra: Partial<FakeTab> = {}): number {
       const id = (next_id += 1);
       state.push({ id, window_id: 1, active: false, pinned: false, hidden: false, discarded: false, last_accessed: (clock += 1), ...extra });
@@ -75,7 +86,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
   const deps: WorkspaceDeps = {
     window_of: async (window_id) => (await yield_now(), windows.find((window) => window.id === window_id)),
     normal_window_ids: async () => (await yield_now(), windows.filter((window) => !window.incognito).map((window) => window.id)),
-    tabs_of: async (window_id) => (await yield_now(), state.filter((other) => other.window_id === window_id).map(({ id, active, pinned, hidden, discarded, last_accessed }) => ({ id, active, pinned, hidden, discarded, last_accessed }))),
+    tabs_of: async (window_id) => (await yield_now(), (fake.reads += 1), state.filter((other) => other.window_id === window_id).map(({ id, active, pinned, hidden, discarded, last_accessed }) => ({ id, active, pinned, hidden, discarded, last_accessed }))),
     read_tag: async (id) => {
       await yield_now();
       const target = tab(id);
@@ -160,7 +171,7 @@ test("the plan follows the active tab, tags only visible loaded untagged tabs an
     plain(6, { workspace: undefined, hidden: true }),
     plain(7, { workspace: undefined, discarded: true }),
   ]);
-  assert.deepEqual(plan, { active: "b", tag: [5], show: [2], hide: [3] });
+  assert.deepEqual(plan, { active: "b", tag: [5], untag: [], show: [2], hide: [3] });
   assert.deepEqual(plan_reconcile("a", [plain(7, { workspace: undefined, discarded: true, active: true })], { tag_discarded: true }).tag, [7]);
 });
 
@@ -331,4 +342,89 @@ test("a tab dragged in from another window joins the shown workspace", async () 
   await settled();
   assert.equal(fake.value_of(dragged), id_of("two"));
   assert.equal(fake.state.find((tab) => tab.id === dragged)!.hidden, false);
+});
+
+test("a burst of activations queues one reconcile per window, not one per event", async () => {
+  const { fake, workspaces, settled } = await started([{}, {}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  await workspaces.switch_to(1, "1");
+  await settled();
+  const reads_before = fake.reads;
+  for (let press = 0; press < 40; press += 1) fake.activate(press % 2 === 0 ? 2 : 3);
+  await settled();
+  assert.ok(fake.reads - reads_before <= 6, `${fake.reads - reads_before} tab reads for 40 activations`);
+  assert_invariant(fake);
+});
+
+test("a pinned tab loses its workspace, so after an unpin it joins the workspace shown", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  await workspaces.switch_to(1, "1");
+  await settled();
+  const pinned = fake.state.find((tab) => tab.id === 2)!;
+  pinned.pinned = true;
+  await settled();
+  assert.equal(pinned.value, undefined);
+  await workspaces.switch_to(1, "two");
+  pinned.pinned = false;
+  fake.activate(fake.state.find((tab) => tab.active)!.id);
+  await settled();
+  assert.equal(pinned.value, id_of("two"));
+  assert.equal(pinned.hidden, false);
+});
+
+test("a tab whose restored value arrives during the reconcile is hidden in that same reconcile", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const late = fake.open({ reads_before_restore: 1, value: id_of("1") });
+  // The onCreated reconcile is waiting, so this call joins it and only one reconcile runs.
+  await workspaces.reconcile(1);
+  assert.equal(fake.state.find((tab) => tab.id === late)!.hidden, true);
+});
+
+test("default numbers skip only names an open tab holds, so a new window's first workspace is 1 again", async () => {
+  const { fake, workspaces, settled, names } = await started([{}]);
+  fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: [{ id: "closed1", name: "1" }, { id: "closed2", name: "2" }, { id: "closed3", name: "keep" }] });
+  await workspaces.create(1, "");
+  await settled();
+  assert.deepEqual(names(), ["keep", "1", "2"]);
+});
+
+test("closing a window keeps its workspace names", async () => {
+  const { fake, workspaces, settled, names } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await workspaces.create(1, "two");
+  await settled();
+  await fake.close_window(1);
+  await settled();
+  assert.deepEqual(names(), ["1", "two"]);
+});
+
+test("a workspace whose last tab here closes keeps its name while another window holds it", async () => {
+  const { fake, workspaces, settled, names, id_of } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await workspaces.create(1, "two");
+  await settled();
+  fake.open({ window_id: 2, value: id_of("two") });
+  fake.remove(fake.state.find((tab) => tab.window_id === 1 && tab.active)!.id);
+  await settled();
+  assert.deepEqual(names(), ["1", "two"]);
+});
+
+test("without the tabHide grant an attached tab keeps its workspace", async () => {
+  const { fake, workspaces } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  const moved = fake.open({ window_id: 2, value: "other" });
+  fake.granted = false;
+  fake.state.find((tab) => tab.id === moved)!.window_id = 1;
+  await workspaces.attached(moved, 1);
+  assert.equal(fake.value_of(moved), "other");
+});
+
+test("two windows that ask for one new name at once get one workspace of that name", async () => {
+  const { workspaces, settled, names } = await started([{}, { window_id: 2 }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  const results = await Promise.allSettled([workspaces.create(1, "x"), workspaces.create(2, "x")]);
+  await settled();
+  assert.deepEqual(results.map((result) => result.status).sort(), ["fulfilled", "rejected"]);
+  assert.equal(names().filter((name) => name === "x").length, 1);
 });

@@ -55,12 +55,18 @@ export function create_workspaces(deps: WorkspaceDeps) {
   }
 
   // Read again just before the write: session restore can fill a tab's value after the first read, and that value wins.
-  async function tag_if_untagged(tab_id: number, workspace: string): Promise<void> {
-    if ((await ignore_refusal(deps.read_tag(tab_id))) === undefined) await ignore_refusal(deps.write_tag(tab_id, workspace));
+  // Returns false when a value arrived, so the caller plans again with it.
+  async function tag_if_untagged(tab_id: number, workspace: string): Promise<boolean> {
+    if ((await ignore_refusal(deps.read_tag(tab_id))) !== undefined) return false;
+    await ignore_refusal(deps.write_tag(tab_id, workspace));
+    return true;
   }
 
+  // The ids a `create` has written to the registry but not yet given a tab, so no other window's name check takes their names.
+  const creating = new Set<string>();
+
   async function live_ids(skip_window?: number): Promise<Set<string>> {
-    const ids = new Set<string>();
+    const ids = new Set<string>(creating);
     for (const window_id of await deps.normal_window_ids()) if (window_id !== skip_window) for (const id of workspaces_in(await tagged_tabs(window_id))) ids.add(id);
     return ids;
   }
@@ -91,7 +97,13 @@ export function create_workspaces(deps: WorkspaceDeps) {
       tabs = await tagged_tabs(window_id);
       plan = plan_reconcile(window_active, tabs, options);
     }
-    for (const tab_id of plan.tag) await tag_if_untagged(tab_id, plan.active);
+    let tagged_all = true;
+    for (const tab_id of plan.tag) tagged_all = (await tag_if_untagged(tab_id, plan.active)) && tagged_all;
+    if (!tagged_all) {
+      tabs = await tagged_tabs(window_id);
+      plan = plan_reconcile(window_active, tabs, options);
+    }
+    for (const tab_id of plan.untag) await ignore_refusal(deps.remove_tag(tab_id));
     if (plan.active !== window_active) await deps.write_active(window_id, plan.active);
     if (plan.show.length > 0) await ignore_refusal(deps.show(plan.show));
     // A tab the user activated after the read is skipped by Firefox without an error. Its onActivated turn runs next and heals it.
@@ -115,10 +127,10 @@ export function create_workspaces(deps: WorkspaceDeps) {
   }
 
   // A name held only by a workspace with no open tab is free: the old entry drops, and a window reopened later names that workspace again.
-  async function free_name(entries: WorkspaceEntry[], name: string, own_id?: string): Promise<WorkspaceEntry[]> {
+  async function free_name(entries: WorkspaceEntry[], name: string, live: Set<string>, own_id?: string): Promise<WorkspaceEntry[]> {
     const holder = find_by_name(entries, name);
     if (!holder || holder.id === own_id) return entries;
-    if ((await live_ids()).has(holder.id)) throw new RuntimeRefusal(`A workspace named "${holder.name}" exists`);
+    if (live.has(holder.id)) throw new RuntimeRefusal(`A workspace named "${holder.name}" exists`);
     return entries.filter((entry) => entry !== holder);
   }
 
@@ -134,14 +146,29 @@ export function create_workspaces(deps: WorkspaceDeps) {
     await reconcile_now(window_id, { tag_discarded: true });
   }
 
-  return {
-    reconcile: (window_id: number) => in_window(window_id, () => reconcile_now(window_id)).catch(warn_and_go("workspace reconcile")),
+  // At most one reconcile waits per window: a reconcile reads everything fresh, so a burst of events (a held tab key) needs only one.
+  const waiting_reconcile = new Map<number, Promise<void>>();
+  function reconcile(window_id: number): Promise<void> {
+    const waiting = waiting_reconcile.get(window_id);
+    if (waiting) return waiting;
+    const queued = in_window(window_id, () => {
+      waiting_reconcile.delete(window_id);
+      return reconcile_now(window_id);
+    }).catch(warn_and_go("workspace reconcile"));
+    waiting_reconcile.set(window_id, queued);
+    return queued;
+  }
 
-    reconcile_all: async () => void (await Promise.all((await deps.normal_window_ids()).map((window_id) => in_window(window_id, () => reconcile_now(window_id)).catch(warn_and_go("workspace reconcile"))))),
+  return {
+    reconcile,
+
+    reconcile_all: async () => void (await Promise.all((await deps.normal_window_ids()).map(reconcile))),
 
     // A tab the user dragged in joins the window's shown workspace, or none in a window with no workspaces. Its old id means nothing here.
     attached: (tab_id: number, window_id: number) =>
       in_window(window_id, async () => {
+        const window = await deps.window_of(window_id);
+        if (!window || window.incognito || !(await deps.can_hide())) return;
         const active = await deps.read_active(window_id);
         await ignore_refusal(active === undefined ? deps.remove_tag(tab_id) : deps.write_tag(tab_id, active));
         await reconcile_now(window_id);
@@ -149,6 +176,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
     window_removed: (window_id: number) => {
       window_turns.delete(window_id);
+      waiting_reconcile.delete(window_id);
       return registry_turn(async () => {
         const seen = ((await deps.session.get(WORKSPACE_SEEN_STORAGE_KEY)) ?? {}) as SeenIds;
         if (!(window_id in seen)) return;
@@ -163,20 +191,29 @@ export function create_workspaces(deps: WorkspaceDeps) {
       return in_window(window_id, async () => {
         const window_active = await deps.read_active(window_id);
         const { first, next } = await registry_turn(async () => {
+          const live = await live_ids();
           let entries = await read_entries();
-          if (name !== "") entries = await free_name(entries, name);
-          // The asked name is held back, so the window's open tabs never take it.
-          const first = window_active === undefined ? { id: deps.new_id(), name: default_name(name === "" ? entries : [...entries, { id: "", name }]) } : undefined;
-          const with_first = first ? [...entries, first] : entries;
-          const next = { id: deps.new_id(), name: name === "" ? default_name(with_first) : name };
-          await write_entries([...with_first, next]);
+          if (name !== "") entries = await free_name(entries, name, live);
+          // Default numbers count only names a workspace with an open tab holds, and the asked name is held back from the open tabs.
+          const held = entries.filter((entry) => live.has(entry.id));
+          const first = window_active === undefined ? { id: deps.new_id(), name: default_name(name === "" ? held : [...held, { id: "", name }]) } : undefined;
+          const next = { id: deps.new_id(), name: name === "" ? default_name(first ? [...held, first] : held) : name };
+          const taken = [first, next].flatMap((entry) => (entry ? [entry] : []));
+          const kept = entries.filter((entry) => live.has(entry.id) || !find_by_name(taken, entry.name));
+          for (const entry of taken) creating.add(entry.id);
+          await write_entries([...kept, ...taken]);
           return { first, next };
         });
-        if (first) {
-          for (const tab_id of plan_switch(first.id, await tagged_tabs(window_id)).tag_left) await tag_if_untagged(tab_id, first.id);
-          await deps.write_active(window_id, first.id);
+        try {
+          if (first) {
+            for (const tab_id of plan_switch(first.id, await tagged_tabs(window_id)).tag_left) await tag_if_untagged(tab_id, first.id);
+            await deps.write_active(window_id, first.id);
+          }
+          await switch_now(window_id, next.id);
+        } finally {
+          creating.delete(next.id);
+          if (first) creating.delete(first.id);
         }
-        await switch_now(window_id, next.id);
         return next.name;
       });
     },
@@ -198,7 +235,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
       return in_window(window_id, async () => {
         const active = await active_of(window_id);
         return registry_turn(async () => {
-          const entries = await free_name(with_ids(await read_entries(), [active]), name, active);
+          const entries = await free_name(with_ids(await read_entries(), [active]), name, await live_ids(), active);
           const old_name = entries.find((entry) => entry.id === active)?.name ?? "";
           await write_entries(entries.map((entry) => (entry.id === active ? { ...entry, name } : entry)));
           return old_name;

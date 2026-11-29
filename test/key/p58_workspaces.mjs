@@ -33,7 +33,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     })()`);
   const tab_with = (state, text) => state.tabs.find((tab) => tab.url.includes(text));
 
-  // Firefox shows every tab an add-on hid when it loses tabHide. The values and names go too, so the next piece starts in a plain window.
+  // Revoking tabHide leaves the tabs hidden and tabs.show needs it, so the teardown shows them before it revokes. The values and names go too, so the next piece starts in a plain window.
   on_teardown(async () => {
     await in_background(`(async () => {
       const tabs = await browser.tabs.query({});

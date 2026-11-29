@@ -9,7 +9,7 @@ const NEW_NAME = { name: "name", type: "string", rest: true, main: true, pattern
 define("workspace.new", {
   label: "New workspace",
   intent:
-    "Start a workspace in this window and switch to it. It opens in a new tab, and the other tabs hide until you switch back. The first one in a window also puts the open tabs in a workspace of their own, named 1. Pinned tabs show in every workspace. With no name the workspace gets the next free number. Needs the tabHide permission, and private windows have no workspaces.",
+    "Start a workspace in this window and switch to it. It opens in a new tab, and the other tabs hide until you switch back. The first one in a window also puts the open tabs in a workspace of their own, named with the next free number. Pinned tabs show in every workspace. With no name the workspace gets the next free number. Needs the tabHide permission, and private windows have no workspaces.",
   params: [{ ...NEW_NAME, optional: true, description: "Name the new workspace." }],
   bridge: false,
   runs_in: "background",
