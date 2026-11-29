@@ -1,6 +1,8 @@
 // Text and picture copies on pages of Firefox's own, where only the browser module runs hints: ;yt, ;yh and ;yc copy a box's text, its markup and its selector into the clipboard, ;yi copies a loaded image as an image, and nothing of it goes to the extension.
 // A page of the parent process (about:support) and a host of the restricted list (offline, a test host that network.dns.localDomains points at this piece's server). The PDF viewer and Reader View run the same keys through DesertFox's page code and are checked in p54_browser_module_page_code.
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "keys"];
@@ -26,6 +28,19 @@ const clipboard_text = `(async () => {
   return data.value.QueryInterface(Ci.nsISupportsString).data;
 })()`;
 const set_clipboard = (text) => `(async () => Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(text)}))()`;
+
+const PASSWORD_HINT = "x-kde-passwordManagerHint";
+// The targets the clipboard offers, read by a client of the session's own display. Firefox's environment names it.
+async function clipboard_targets_of(chrome) {
+  const env = await chrome(`(async () => ({ WAYLAND_DISPLAY: Services.env.get("WAYLAND_DISPLAY"), XDG_RUNTIME_DIR: Services.env.get("XDG_RUNTIME_DIR") }))()`);
+  try {
+    const { stdout } = await promisify(execFile)("wl-paste", ["-l"], { env: { PATH: process.env.PATH, ...env }, timeout: 5000 });
+    return stdout.split("\n");
+  } catch (error) {
+    if (error.code === "ENOENT") throw new Error("wl-paste is not installed: this case needs the wl-clipboard package");
+    throw error;
+  }
+}
 
 const has_image = `(async () => Services.clipboard.hasDataMatchingFlavors(["image/png"], Services.clipboard.kGlobalClipboard))()`;
 // One red pixel: a picture the page loads from its own origin, and from another one for the refused copy.
@@ -167,6 +182,40 @@ export async function run_cases(context) {
     const selector = await copy_with([";", "y", "c"], heading, ";yc on about:support");
     const names_it = await in_selected_page(`(win) => { const found = win.document.querySelectorAll(${JSON.stringify(selector)}); return found.length === 1 && found[0] === win.document.querySelector("h1"); }`);
     expect(names_it, `;yc copied ${JSON.stringify(selector)}, which does not name the heading alone`);
+  });
+
+  // A copy of a private window is sensitive data: GTK adds the target `x-kde-passwordManagerHint`, which `wl-paste -l` lists from the nested session's display. A normal copy lists none.
+  await run_case(";yt in a private window copies the page's text as private data", async () => {
+    const EXTENSION_ID = "desertfox@uhs-robert";
+    const set_access = (allowed) =>
+      chrome(`(async () => {
+        const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+        const { extension } = WebExtensionPolicy.getByID("${EXTENSION_ID}");
+        const change = { permissions: ["internal:privateBrowsingAllowed"], origins: [] };
+        await (${allowed} ? ExtensionPermissions.add("${EXTENSION_ID}", change, extension) : ExtensionPermissions.remove("${EXTENSION_ID}", change, extension));
+      })()`);
+    const access_before = await chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").privateBrowsingAllowed)()`);
+    on_teardown(() => set_access(access_before));
+    await set_access(true);
+    on_teardown(() => steps.close_private_windows({ focus_main: true }));
+    await chrome(`(async () => {
+      const w = ${W}.OpenBrowserWindow({ private: true });
+      await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished"));
+    })()`);
+    await poll_until("the private window to be the newest", () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); return PrivateBrowsingUtils.isWindowPrivate(${W}); })()`), { timeout_ms: 10000 });
+    await poll_until("the private window to hold the focus", () => chrome(`(async () => Services.focus.activeWindow === ${W})()`), { timeout_ms: 10000 });
+    const clipboard_targets = () => clipboard_targets_of(chrome);
+    await open_tab("about:support");
+    await poll_until("about:support to load", () => in_selected_page(`(win) => win.document.readyState === "complete" && !!win.document.querySelector("h1")`), { timeout_ms: 10000 });
+    await focus_page();
+    const expected = (await in_selected_page(`(win) => win.document.querySelector("h1").textContent`)).trim();
+    const text = await copy_with([";", "y", "t"], "h1", ";yt in a private window");
+    expect(text.trim() === expected, `;yt copied ${JSON.stringify(text)}, not ${JSON.stringify(expected)}`);
+    expect((await clipboard_targets()).includes(PASSWORD_HINT), "the private copy did not offer the password manager hint");
+    await chrome(set_clipboard("a normal copy"));
+    await sleep(300);
+    const normal = await clipboard_targets();
+    expect(normal.includes("text/plain") && !normal.includes(PASSWORD_HINT), `a normal copy offered ${JSON.stringify(normal)}`);
   });
 
   // ;u types `hint --custom ` into the command line, and that command needs a page. The module claims no key for it, so nothing opens on a locked page.

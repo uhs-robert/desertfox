@@ -18,7 +18,7 @@ const HELPERS = `
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, config_copy, load_config_dir, config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, set_session_value, module_status } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, set_session_value, module_status } = steps;
 
   // The background writes the table with the state once the module is on.
   async function sidebar_table_ready() {
@@ -311,7 +311,7 @@ export async function run_cases(context) {
   await run_case("in the vertical tab strip j moves the strip's focus, Enter selects the tab and Escape goes back to the page", async () => {
     await sidebar_table_ready();
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`));
+    on_teardown(turn_vertical_tabs_off);
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     const strip = () =>
       chrome(`(async () => { ${HELPERS} const strip = w.gBrowser.tabContainer; return { focused: strip.ariaFocusableItems.indexOf(strip.ariaFocusedItem), selected: strip.ariaFocusableItems.indexOf(w.gBrowser.selectedTab), count: strip.ariaFocusableItems.length, window: name(w.document.commandDispatcher.focusedElement) }; })()`);

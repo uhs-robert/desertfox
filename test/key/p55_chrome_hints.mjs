@@ -41,7 +41,7 @@ const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, take_shot } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, set_session_value, module_status, set_pref, focus_page, home } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, set_session_value, module_status, set_pref, focus_page, home } = steps;
   const labels_now = () => chrome(LABELS);
   const layers = () => chrome(LAYER_COUNT);
   // The page's blocked pop-up count goes to Firefox's own handler as the content process would send it, so Firefox builds the popup-blocked bar and its Options menu itself. A real window.open from the test page is not blocked here: the debugger's script counts as allowed.
@@ -229,8 +229,7 @@ export async function run_cases(context) {
       await press_keys(...label_of(labels, "tab:0").split(""));
       await poll_until("the tab pick to select the first tab", () => chrome(`(async () => ${W}.gBrowser.tabContainer.selectedIndex === 0)()`));
     } finally {
-      await chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`);
-      await poll_until("the strip to turn horizontal", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === false)()`));
+      await turn_vertical_tabs_off();
     }
   });
 

@@ -227,7 +227,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     get stack() {
       return { filename: running_file };
     },
-    interfaces: { nsIWebProgress: { NOTIFY_LOCATION: 1, NOTIFY_SECURITY: 4 }, nsIWebProgressListener: { LOCATION_CHANGE_SAME_DOCUMENT: 1 }, nsIDOMWindowUtils: { IME_STATUS_DISABLED: IME_DISABLED, IME_STATUS_ENABLED: IME_ENABLED, IME_STATUS_PASSWORD: IME_PASSWORD } } as Record<string, unknown>,
+    interfaces: { nsIClipboardHelper: { NotSensitive: "not_sensitive", Sensitive: "sensitive" }, nsIWebProgress: { NOTIFY_LOCATION: 1, NOTIFY_SECURITY: 4 }, nsIWebProgressListener: { LOCATION_CHANGE_SAME_DOCUMENT: 1 }, nsIDOMWindowUtils: { IME_STATUS_DISABLED: IME_DISABLED, IME_STATUS_ENABLED: IME_ENABLED, IME_STATUS_PASSWORD: IME_PASSWORD } } as Record<string, unknown>,
     // XPCOM classes by contract id. A test adds the ones its feature file creates.
     classes: {} as Record<string, unknown>,
     utils: {

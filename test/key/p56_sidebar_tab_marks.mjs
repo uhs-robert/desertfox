@@ -9,7 +9,7 @@ const STATE_KEY = "desertfox_browser_module_state";
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown, sleep } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
 
   // The strip by the names the setup gave each tab (a to e), in strip order: the order, the active tab, the marked tabs, the tab with the strip's focus, and what holds the window's focus.
   const strip = () =>
@@ -52,11 +52,9 @@ export async function run_cases(context) {
     await open_page("page", "p56m_a", { new_tab: false });
     for (const page of ["p56m_b", "p56m_c", "p56m_d", "p56m_e"]) await open_page("page", page, { new_tab: true });
     await chrome(`(async () => { const w = ${W}; [...w.gBrowser.tabs].forEach((tab, index) => (tab.dfname = "abcde"[index])); Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    // One teardown, in this order: turning vertical tabs off drops the focus into the chrome, so the page takes it last.
     on_teardown(async () => {
-      await chrome(`(async () => { Services.prefs.clearUserPref("sidebar.verticalTabs"); ${W}.gBrowser.clearMultiSelectedTabs(); })()`);
-      await poll_until("the strip to turn horizontal", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === false)()`));
-      await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; w.focus(); w.gBrowser.selectedBrowser.focus(); })()`);
+      await chrome(`(async () => ${W}.gBrowser.clearMultiSelectedTabs())()`);
+      await turn_vertical_tabs_off();
     });
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     await poll_until("the state to carry the mark rows", async () => {
