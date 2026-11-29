@@ -662,6 +662,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_grab_move = false;
   // The same for `item_mode`: the `I` pick, `mode.item` and the item key tables.
   let hello_item_mode = false;
+  // The same for `item_keys_2`: the tree keys of item mode get a dead row.
+  let hello_item_keys_2 = false;
   // Whether that hello says the module reads the caret tables. An older module keeps its fixed table, so it gets none.
   let hello_caret_keys = false;
   // Whether that hello says the module starts hints for a typed `hint` line, so `;;` opens the line there.
@@ -893,12 +895,14 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_grab_move = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_grab_move");
     const had_item_mode = hello_item_mode;
     hello_item_mode = checked_hello.ok && has_hello_feature(checked_hello.value, "item_mode");
+    const had_item_keys_2 = hello_item_keys_2;
+    hello_item_keys_2 = checked_hello.ok && has_hello_feature(checked_hello.value, "item_keys_2");
     const had_caret_keys = hello_caret_keys;
     hello_caret_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "caret_keys");
     const had_cmdline_hints = hello_cmdline_hints;
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -931,6 +935,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_media_mode = false;
       hello_grab_move = false;
       hello_item_mode = false;
+      hello_item_keys_2 = false;
       hello_caret_keys = false;
       hello_cmdline_hints = false;
       devtools_keys_sent = false;
@@ -993,7 +998,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args) : undefined;
     const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args) : undefined;
     const grab_keys = hello_grab_move ? grab_rows_of(keymap, deps.check_args) : undefined;
-    const item_keys = hello_item_mode ? item_rows_of(keymap, deps.check_args) : undefined;
+    const item_keys = hello_item_mode ? item_rows_of(keymap, deps.check_args, hello_item_keys_2) : undefined;
     await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }) });
     request_hello_read();
     request_messages_read();

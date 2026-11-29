@@ -58,6 +58,7 @@ function page(url = "about:config", { rows = 6, sections = false, principal = tr
   const [list_tag, row_tag] = sections ? ["addon-list", "addon-card"] : ["table", "tr"];
   const listeners = new Map<string, Set<(event?: unknown) => void>>();
   const observers: { callback: () => void; live: boolean }[] = [];
+  const resizers: { callback: () => void; live: boolean }[] = [];
   const view = {
     innerWidth: 800,
     innerHeight: 200,
@@ -108,7 +109,21 @@ function page(url = "about:config", { rows = 6, sections = false, principal = tr
   const count = () => [...listeners.values()].reduce((sum, set) => sum + set.size, 0);
   const mutate = () => observers.filter((record) => record.live).forEach((record) => record.callback());
   const live_observers = () => observers.filter((record) => record.live).length;
-  return { document, view, html, list, rows: made, scrolled, fire, listener_count: count, mutate, live_observers };
+  const resize_observer = class {
+    record: { callback: () => void; live: boolean };
+    constructor(callback: () => void) {
+      this.record = { callback, live: true };
+      resizers.push(this.record);
+    }
+    observe() {}
+    disconnect() {
+      this.record.live = false;
+    }
+  };
+  // `resize` fires every callback ever made, live or not, so a test sees that a disconnected one draws nothing.
+  const resize = () => resizers.forEach((record) => record.callback());
+  const live_resizers = () => resizers.filter((record) => record.live).length;
+  return { document, view, html, list, rows: made, scrolled, fire, listener_count: count, mutate, live_observers, resize_observer, resize, live_resizers };
 }
 
 function world({ url = "about:config", rows = 6, sections = false, principal = true, files = [] as string[], drawing = true, press = true, table = TABLE as ItemKeys | undefined } = {}) {
@@ -133,6 +148,7 @@ function world({ url = "about:config", rows = 6, sections = false, principal = t
   Object.assign(key_window, {
     requestAnimationFrame: (fn: () => void) => (frames.set(++next_frame, fn), next_frame),
     cancelAnimationFrame: (id: number) => void frames.delete(id),
+    ResizeObserver: shown.resize_observer,
   });
   Object.assign(key_window.document as object, { documentElement: { ...((key_window.document as { documentElement: object }).documentElement), append: () => undefined }, createElementNS: () => ({ style: {} as Record<string, string> }) });
   const paint = () => [...frames.keys()].forEach((id) => (frames.get(id)?.(), frames.delete(id)));
@@ -166,7 +182,7 @@ function world({ url = "about:config", rows = 6, sections = false, principal = t
 test("the hello says item_mode, and the copies of the protocol's op and mode lists and row cap are the same", () => {
   const w = world();
   const hello = validate_module_hello(w.firefox.hello());
-  assert.ok(hello.ok && has_hello_feature(hello.value, "item_mode"));
+  assert.ok(hello.ok && has_hello_feature(hello.value, "item_mode") && has_hello_feature(hello.value, "item_keys_2"));
   const source = readFileSync(new URL(`../../browser_module/${FILE}`, import.meta.url), "utf8");
   const list = (name: string) => JSON.parse(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`).exec(source)![1]!);
   assert.deepEqual(list("ITEM_KEY_OPS"), [...ITEM_KEY_OPS]);
@@ -243,6 +259,36 @@ test("j k G gg and a count move the cursor, the box follows in chrome, and the p
   w.typed("z", "t");
   assert.equal(w.shown.scrolled.at(-1), "5:start");
   assert.equal(w.hosts.length, 1, "each move redrew one layer");
+});
+
+test("the box follows when the browser element moves with no window resize, and a resize after the end draws nothing", () => {
+  const w = world();
+  w.run();
+  w.paint();
+  assert.equal(w.hosts[0]!.nodes.length, 1);
+  w.hosts[0]!.nodes = [];
+  w.shown.resize();
+  w.paint();
+  assert.equal(w.hosts[0]!.nodes.length, 1, "the observer did not redraw the box");
+  assert.equal(w.shown.live_resizers(), 1);
+  w.type("Escape");
+  assert.equal(w.shown.live_resizers(), 0);
+});
+
+test("Escape drops a held prefix or count and keeps the mode, and the next Escape ends it", () => {
+  const w = world();
+  w.run();
+  w.type("g");
+  assert.equal(w.type("Escape"), true);
+  assert.equal(w.owner(), "item", "Escape with g held ended the mode");
+  w.typed("g", "g");
+  w.paint();
+  assert.equal(w.cursor(), 0);
+  w.typed("j", "3", "Escape" as never, "j");
+  w.paint();
+  assert.equal(w.cursor(), 2, "the dropped count still applied");
+  w.type("Escape");
+  assert.equal(w.owner(), undefined);
 });
 
 test("} and { step between sections", () => {
@@ -377,6 +423,11 @@ for (const [name, end] of ENDS) {
     assert.notEqual(w.owner(), "item", "the mode is still on");
     assert.equal(w.shown.listener_count(), base.page, "a page listener stayed");
     assert.equal(w.shown.live_observers(), 0, "the observer stayed");
+    assert.equal(w.shown.live_resizers(), 0, "the resize observer stayed");
+    const layers = w.hosts.length;
+    w.shown.resize();
+    w.paint();
+    assert.equal(w.hosts.length, layers, "a resize after the end drew a box");
     assert.equal(w.window.listener_count("deactivate"), base.deactivate, "a window listener stayed");
     assert.equal(w.hosts.every((host) => host.removed), true, "the box stayed");
     assert.equal(w.core.keys_held_by(w.key_window), undefined, "a feature holds the window's keys");
@@ -447,6 +498,8 @@ test("on about:downloads a move chooses the row in the list, and Enter and Space
   });
   box.append(...rows);
   const shown_rows: unknown[] = [];
+  const scrolled_rows: string[] = [];
+  rows.forEach((row, index) => Object.assign(row, { scrollIntoView: (options: { block: string }) => void scrolled_rows.push(`${index}:${options.block}`) }));
   Object.assign(box, { selectedItem: null, focus: () => void (w.shown.document.activeElement = box), ensureElementIsVisible: (row: unknown) => void shown_rows.push(row), querySelectorAll: (selector: string) => (selector === ":scope > richlistitem" ? box.children : []) });
   w.shown.list.remove();
   w.shown.html.append(box);
@@ -458,6 +511,9 @@ test("on about:downloads a move chooses the row in the list, and Enter and Space
   w.type("j");
   assert.equal((box as unknown as { selectedItem: unknown }).selectedItem, rows[1]);
   assert.ok(shown_rows.length === 2 && shown_rows[0] === rows[0] && shown_rows[1] === rows[1]);
+  w.typed("z", "t");
+  assert.deepEqual(scrolled_rows, ["1:start"], "zt did not align the downloads row");
+  assert.equal(shown_rows.length, 2, "zt used the list's keep-in-view call");
   const enter = w.window.press(key_event("Enter", { target: w.shown.html, originalTarget: w.shown.html } as never));
   assert.equal(enter.prevented || enter.stopped, false, "the list's own keypress lost the Enter");
   assert.equal(w.shown.document.activeElement, box, "the list did not get the focus");
