@@ -13,7 +13,7 @@ const unanswered = { ok: false, error: NEEDS_MODULE, unanswered: true };
 function make(status: ModuleStatus | undefined, send_ok = true, on_write?: (id: string) => Promise<void> | void) {
   const sent: { kind: string; args: unknown }[] = [];
   const withdrawn: string[] = [];
-  const timers: { run: () => void; cancelled: boolean }[] = [];
+  const timers: { run: () => void; cancelled: boolean; ms: number }[] = [];
   const deps: ModuleCallDeps = {
     send: async (kind, args, on_id) => {
       sent.push({ kind, args });
@@ -25,8 +25,7 @@ function make(status: ModuleStatus | undefined, send_ok = true, on_write?: (id: 
     withdraw: async (id) => void withdrawn.push(id),
     read_status: async () => status,
     later: (run, ms) => {
-      assert.equal(ms, MODULE_ANSWER_MS);
-      const timer = { run, cancelled: false };
+      const timer = { run, cancelled: false, ms };
       timers.push(timer);
       return () => void (timer.cancelled = true);
     },
@@ -46,6 +45,14 @@ test("a call resolves ok when the module answers ok, and cancels its timer", asy
   assert.deepEqual(sent, [{ kind: "pane.unsplit", args: {} }]);
   assert.deepEqual(withdrawn, [], "an answered request needs no withdrawal");
   assert.equal(timers[0]!.cancelled, true);
+});
+
+test("a call waits the default answer time, or the one it names for a kind whose answer waits on the page", async () => {
+  const { calls, timers } = make(matched);
+  void calls.call("pane.unsplit");
+  void calls.call("macro.replay_step", { tab_id: 1, keys: "j", count: 0 }, 10_000);
+  await flush();
+  assert.deepEqual(timers.map((timer) => timer.ms), [MODULE_ANSWER_MS, 10_000]);
 });
 
 test("a call hands on the text value of an ok answer", async () => {

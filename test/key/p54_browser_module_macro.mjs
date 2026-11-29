@@ -105,7 +105,7 @@ export async function run_cases(context) {
     await press_keys("g", "g");
     await poll_until("about:preferences at the top", async () => (await page_scroll()) === 0);
     await press_keys("@", "a");
-    // J runs only after j answered, so the switch shows the scroll ran first.
+    // The switch shows the replay ran through to J; the scroll check below shows j ran through the module.
     await poll_until("@a to replay j and J", async () => (await selected_index()) === 2);
     await select_index(1);
     expect((await page_scroll()) > 0, "the replayed j did not scroll about:preferences");

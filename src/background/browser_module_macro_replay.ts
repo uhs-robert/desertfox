@@ -10,12 +10,14 @@ import type { BoundInvocation } from "../shared/invocation.ts";
 import type { Refusal, RunResponse } from "../shared/messages/content.ts";
 import { ANY_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch, TreeNode } from "../shared/prefix_tree.ts";
-import { best_effort } from "../shared/swallow.ts";
-import { NEEDS_MODULE } from "./browser_module_call.ts";
+import { best_effort, refused_as } from "../shared/swallow.ts";
+import { MODULE_ANSWER_MS, NEEDS_MODULE } from "./browser_module_call.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import type { StepPlace } from "./macro_replay.ts";
 
 export const REPLAY_STEP_KIND = "macro.replay_step";
+// Past the module's worst case for one step: a mark or jump key waits twice on the frame script (`REPLY_MS`, 3 s, in browser_module/desertfox-page-keys.js) and once on the extension's `page_position` answer.
+export const REPLAY_STEP_ANSWER_MS = 2 * 3000 + 2 * MODULE_ANSWER_MS;
 
 // Keys sort, so two arg sets that differ only in order or in a default the validator fills compare equal.
 const args_text = (args: Record<string, unknown> | undefined): string | undefined => args && JSON.stringify(Object.entries(args).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -61,14 +63,15 @@ export type ModuleReplayDeps = {
   read_keymap: () => Promise<CompiledKeymap | undefined>;
   published_address_trees: () => Promise<readonly AddressTree[]>;
   check_args: CheckCommandArgs;
-  call: (kind: string, args: ModuleArgs) => Promise<CallResult>;
+  call: (kind: string, args: ModuleArgs, answer_ms: number) => Promise<CallResult>;
   show_refusal: (tab_id: number, refusal: Refusal) => Promise<unknown>;
 };
 
 // Runs one replay step through the module, or answers undefined to leave it to the router: a background step, a tab with page code, a module without `macro_replay`, or a step no native key of the page runs. The router then refuses those with "needs a page DesertFox runs on".
 // A refusal shows here, as the router shows its own. The module answers a mark or jump step once it moved the page, so the next step never overtakes it. A call that got no answer is not run again some other way, because the module may have run it.
 export function create_module_replay_step(deps: ModuleReplayDeps) {
-  return async (step: BoundInvocation, place: StepPlace): Promise<RunResponse | undefined> => {
+  // `lost_reply` is the replay's own question for a step whose answer was lost: true when the tab navigated, which makes the step done, as on the router path.
+  return async (step: BoundInvocation, place: StepPlace, lost_reply?: () => Promise<boolean>): Promise<RunResponse | undefined> => {
     const { tab_id } = place;
     const command = deps.get_command(step.id);
     if (tab_id === undefined || command?.runs_in !== "content") return undefined;
@@ -79,8 +82,8 @@ export function create_module_replay_step(deps: ModuleReplayDeps) {
     const keymap = keymap_for_page(await deps.read_keymap(), tab, await deps.published_address_trees());
     const keys = native_keys_of(keymap, step, deps.check_args, native_allowed_by(hello));
     if (!keys) return undefined;
-    const ran = await deps.call(REPLAY_STEP_KIND, { tab_id, keys: keys.join(" "), count: step.count ?? 0 });
-    if (ran.ok) return { ok: true };
+    const ran = await deps.call(REPLAY_STEP_KIND, { tab_id, keys: keys.join(" "), count: step.count ?? 0 }, REPLAY_STEP_ANSWER_MS);
+    if (ran.ok || (ran.unanswered === true && (await refused_as(lost_reply?.() ?? Promise.resolve(false), false)))) return { ok: true };
     if (ran.error === NEEDS_MODULE && ran.unanswered !== true) return undefined;
     // The module's text as it is, as the router shows a step's own refusal ("No mark a").
     const refusal = { id: step.id, message: ran.unanswered === true ? `Macro stopped at step ${place.step_number}: the browser module did not answer` : ran.error };

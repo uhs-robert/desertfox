@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { create_module_replay_step, native_keys_of, REPLAY_STEP_KIND } from "../../src/background/browser_module_macro_replay.ts";
+import { create_module_replay_step, native_keys_of, REPLAY_STEP_ANSWER_MS, REPLAY_STEP_KIND } from "../../src/background/browser_module_macro_replay.ts";
 import type { ModuleReplayDeps } from "../../src/background/browser_module_macro_replay.ts";
-import { NEEDS_MODULE } from "../../src/background/browser_module_call.ts";
+import { MODULE_ANSWER_MS, NEEDS_MODULE } from "../../src/background/browser_module_call.ts";
 import type { CallResult } from "../../src/background/browser_module_call.ts";
 import { create_macro_step } from "../../src/background/browser_module_macro_step.ts";
 import { create_macro_recorder } from "../../src/background/macro_recorder.ts";
@@ -51,6 +51,7 @@ const NEXT_TAB = step_of(["J"]);
 
 function module_world({ keymap = DEFAULT, hello = REPLAY_HELLO as ModuleHello | undefined, answer = (): CallResult => ({ ok: true }) } = {}) {
   const calls: ModuleArgs[] = [];
+  const waits: number[] = [];
   const refusals: string[] = [];
   const pages = new Map<number, { url: string; incognito: boolean; script: boolean }>([
     [LOCKED_TAB, { url: "about:preferences", incognito: false, script: false }],
@@ -65,15 +66,16 @@ function module_world({ keymap = DEFAULT, hello = REPLAY_HELLO as ModuleHello | 
     read_keymap: async () => keymap,
     published_address_trees: async () => address_trees_of_keymap(keymap, LOCKED, real_check),
     check_args: real_check,
-    call: async (kind, args) => {
+    call: async (kind, args, answer_ms) => {
       assert.equal(kind, REPLAY_STEP_KIND);
       calls.push(args);
+      waits.push(answer_ms);
       return answer();
     },
     show_refusal: async (_tab_id, refusal) => void refusals.push(refusal.message),
   };
   const place = (tab_id: number | undefined = LOCKED_TAB, step_number = 1): StepPlace => ({ tab_id, frame_id: 0, mode: "normal", step_number });
-  return { run: create_module_replay_step(deps), calls, refusals, pages, place };
+  return { run: create_module_replay_step(deps), calls, waits, refusals, pages, place };
 }
 
 test("a native step on a locked page goes to the module by its keys and count, never by its command", async () => {
@@ -88,7 +90,7 @@ test("a native step on a locked page goes to the module by its keys and count, n
   ]);
 });
 
-test("the router keeps a background step, a page with page code, an older module, a step no native key runs and a count over the limit", async () => {
+test("the router keeps a background step, a page with page code, an older module and a step no native key runs", async () => {
   const { run, calls, place } = module_world();
   assert.equal(await run(NEXT_TAB, place()), undefined, "tab.next runs in the background through the router");
   assert.equal(await run(SCROLL, place(WEB_TAB)), undefined, "the content script runs it");
@@ -111,6 +113,22 @@ test("a module refusal stops the replay with its text, an unanswered call is not
   const gone = module_world({ answer: () => ({ ok: false, error: NEEDS_MODULE }) });
   assert.equal(await gone.run(SCROLL, gone.place()), undefined);
   assert.deepEqual(gone.refusals, []);
+});
+
+test("the call waits past the module's own worst case for a step: two frame waits and the extension's answer", async () => {
+  const { run, waits, place } = module_world();
+  await run(MARK_B, place());
+  assert.deepEqual(waits, [REPLAY_STEP_ANSWER_MS]);
+  assert.ok(REPLAY_STEP_ANSWER_MS > 2 * 3000 + MODULE_ANSWER_MS);
+});
+
+test("an unanswered step whose tab navigated is done, as on the router path, and one whose tab stayed stops the replay", async () => {
+  const navigated = module_world({ answer: () => ({ ok: false, error: NEEDS_MODULE, unanswered: true }) });
+  assert.deepEqual(await navigated.run(SCROLL, navigated.place(), async () => true), { ok: true });
+  assert.deepEqual(navigated.refusals, []);
+  const stayed = module_world({ answer: () => ({ ok: false, error: NEEDS_MODULE, unanswered: true }) });
+  assert.equal((await stayed.run(SCROLL, stayed.place(LOCKED_TAB, 3), async () => false))?.ok, false);
+  assert.deepEqual(stayed.refusals, ["Macro stopped at step 3: the browser module did not answer"]);
 });
 
 test("the keys come from the page's own site rules", async () => {

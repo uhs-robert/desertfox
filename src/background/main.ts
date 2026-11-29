@@ -185,7 +185,7 @@ const module_replay_step = create_module_replay_step({
   published_address_trees: () => browser_module.published_address_trees(),
   // Defined further down, so read at call time.
   check_args: (id, args) => module_check_args(id, args),
-  call: (kind, args) => browser_module_call.call(kind, args),
+  call: (kind, args, answer_ms) => browser_module_call.call(kind, args, answer_ms),
   show_refusal: (tab_id, refusal) => router_deps.show_refusal(tab_id, refusal),
 });
 const macro_replay = create_macro_replay({
@@ -194,7 +194,7 @@ const macro_replay = create_macro_replay({
     return Array.isArray(value) ? value : undefined;
   },
   // No command line opens: the recorder stored each prompted step with its value.
-  run_step: async (step, place, lost_reply_is_done) => (await module_replay_step(step, place)) ?? router.run({ invocations: [step], mode: place.mode, frame_id: place.frame_id, instant: true, lost_reply_is_done, macro_step: place.step_number, ...(place.tab_id === undefined ? {} : { sender_tab_id: place.tab_id }) }),
+  run_step: async (step, place, lost_reply_is_done) => (await module_replay_step(step, place, lost_reply_is_done)) ?? router.run({ invocations: [step], mode: place.mode, frame_id: place.frame_id, instant: true, lost_reply_is_done, macro_step: place.step_number, ...(place.tab_id === undefined ? {} : { sender_tab_id: place.tab_id }) }),
   active_tab_id: async () => (await router_deps.active_tab())?.tab_id,
   is_loading: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.status === "loading",
   watch: watch_tab,
