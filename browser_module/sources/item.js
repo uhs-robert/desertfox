@@ -449,7 +449,7 @@ function start(core) {
     const op = table_for(record.mode).ops.get(row_keys);
     if (op === undefined || op === "none") return { ok: false, error: "The keys do not run here" };
     if (REFUSED_ON_REPLAY.includes(op)) return { ok: false, error: "A macro cannot press a page control" };
-    run_op(record, op, Math.max(1, count));
+    run_op(record, op, Math.min(MAX_COUNT, Math.max(1, count)));
     return { ok: true };
   }
 

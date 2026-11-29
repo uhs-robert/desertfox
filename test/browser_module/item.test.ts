@@ -1120,6 +1120,15 @@ test("a replay runs a row of the mode the record holds, records nothing, and mov
   assert.equal(w.owner(), "item");
 });
 
+test("a replayed count above the typed maximum moves by the maximum", async () => {
+  const w = world({ macro: true, rows: 120 });
+  const r = replayer(w);
+  w.run();
+  w.paint();
+  assert.deepEqual(await r.replay("item:j", 999999), { ok: true });
+  assert.equal(w.shown.scrolled.at(-1), "99:nearest");
+});
+
 test("a replay refuses every press that opens a link or presses a control, and presses nothing", async () => {
   const w = world({ macro: true, links: { 0: "https://example.org/" } });
   const r = replayer(w);

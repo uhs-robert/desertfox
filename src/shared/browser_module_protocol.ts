@@ -35,6 +35,8 @@ export const MAX_PENDING_KEYS = 8;
 export const MAX_PENDING_TOKEN_CHARS = 16;
 export const MAX_SITE_LABEL_CHARS = 24;
 export const MAX_COUNT = 999999;
+// The most a typed count takes in caret, visual and item modes (the media mode takes MAX_COUNT). A replayed step takes no more.
+export const MAX_MODE_KEY_COUNT = 99;
 // The extension reads the hello at most this often.
 export const HELLO_MIN_INTERVAL_MS = 1000;
 // The extension reads the module's message list at most this often. It is short because a call the module starts, such as a key on a locked page, must not wait a second. The list is capped, so a read is cheap.

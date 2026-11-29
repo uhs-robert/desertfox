@@ -229,7 +229,7 @@
     function run_row(record, row, count, replayed = false) {
       if (row.value === "percent" && count === 0) return Promise.resolve({ ok: true });
       const args = { action: row.action, ...row.value !== void 0 && { value: row.value }, ...count > 0 && { times: count } };
-      return act(record.browser, args, { gesture: true, reader_only: false }).then(
+      return act(record.browser, args, { gesture: !replayed, reader_only: false }).then(
         (notice) => outcome_of(record.win, record.tab, notice, replayed),
         (error) => {
           core2.log_once(`a media mode key failed: ${error}`);
@@ -301,12 +301,12 @@
     const TIMES_ARG = { type: "optional_int" };
     core2.define_command("media.act", {
       args: { action: ACTION_ARG, value: VALUE_ARG, times: TIMES_ARG },
-      // The core runs a command only for the user's own key, so a play or a picture-in-picture may count as user input here.
+      // A play or a picture-in-picture counts as user input only for the user's own key. A replay runs with `instant` and marks none.
       // `pin` comes only from a `;M` pick of chrome hints, which runs the command with the reference its frame script made. No key or request carries one.
       // The promise settles with the outcome once the act is done, so a macro replay's next step (a mode key after `aa`) finds the mode started, and a step that found no video stops the replay. A replay runs with `instant`.
       run({ window: win, browser, tab, args, pin, instant }) {
         if (!core2.may_act(win) || win.gBrowser?.selectedBrowser !== browser) return;
-        const done = args.action === "enter" ? enter(win, browser, tab, pin) : act(browser, args, { gesture: true, reader_only: false });
+        const done = args.action === "enter" ? enter(win, browser, tab, pin) : act(browser, args, { gesture: instant !== true, reader_only: false });
         return done.then(
           (notice) => outcome_of(win, tab, notice, instant === true),
           (error) => {

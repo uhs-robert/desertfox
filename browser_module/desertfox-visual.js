@@ -1068,7 +1068,7 @@
           const op = char === void 0 ? table.ops.get(keys) : find_op;
           if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op) || FIND_CHAR_OPS.has(op) && char === void 0) return { ok: false, error: "The keys do not run here" };
           try {
-            run_op(record, op, Math.max(1, count), char);
+            run_op(record, op, Math.min(MAX_COUNT, Math.max(1, count)), char);
           } catch (error) {
             core2.log_once(`visual mode ended after an error: ${error}`);
             leave(win);

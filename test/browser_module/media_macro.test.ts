@@ -124,10 +124,24 @@ test("a replayed row runs only while the media mode holds the tab, and sends no 
   await w.enter();
   const before = w.acts().length;
   assert.deepEqual(await w.replay({ tab_id: w.tab_id, rows: "media:l", count: 4 }), { ok: true });
-  assert.deepEqual(w.acts().slice(before).map((sent) => [sent.data["action"], sent.data["value"], sent.data["times"], sent.data["gesture"]]), [["seek", "up", 4, true]]);
+  assert.deepEqual(w.acts().slice(before).map((sent) => [sent.data["action"], sent.data["value"], sent.data["times"], sent.data["gesture"]]), [["seek", "up", 4, false]]);
   assert.deepEqual(await w.replay({ tab_id: w.tab_id, rows: "caret:l\nmedia:<C-[>", count: 0 }), { ok: true });
   assert.equal(w.in_mode(), false, "the leave row ends the mode");
   assert.deepEqual(w.reported(), []);
+});
+
+test("a replayed play marks no user input, and the typed key does", async () => {
+  const w = world();
+  await w.enter();
+  const gestures_since = (before: number) => w.acts().slice(before).map((sent) => sent.data["gesture"]);
+  let before = w.acts().length;
+  assert.deepEqual(await w.replay({ tab_id: w.tab_id, keys: "a p", count: 0 }, "macro.replay_step"), { ok: true });
+  assert.deepEqual(await w.replay({ tab_id: w.tab_id, rows: "media:a p", count: 0 }), { ok: true });
+  assert.deepEqual(gestures_since(before), [false, false]);
+  before = w.acts().length;
+  w.type("a");
+  w.type("p");
+  assert.deepEqual(gestures_since(before), [true]);
 });
 
 test("with no leave row in the table, Escape still leaves and records nothing", async () => {
