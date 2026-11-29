@@ -9,19 +9,19 @@ import type { CompiledKeymap, TreeLeaf, TreeNode } from "../shared/prefix_tree.t
 
 const MOVES: readonly string[] = ["down", "up", "left", "right", "first", "last", "next_section", "prev_section"];
 const ITEM_ACTIONS: readonly string[] = ["open", "open_background", "toggle", "toggle_range", "open_range"];
-// These keys run in normal mode, with no row: `I` picks another list, `?` shows the keys, and the tree keys (`za`) have no tree here yet.
-const NORMAL_COMMANDS: readonly string[] = ["hint.run", "help.whichkey", "page.tree"];
+// These keys run in normal mode, with no row: `I` picks another list and `?` shows the keys. The tree keys (`za`) have no tree here, so a module with `item_keys_2` gets a dead row for each, and an older one runs them in normal mode (`zo` zooms out).
+const NORMAL_COMMANDS: readonly string[] = ["hint.run", "help.whichkey"];
 
 // A site row's own item selector, link or extent names elements of a web page, which these lists are not.
 const plain_item_args = (args: Record<string, unknown>): boolean => !args["selector"] && !args["link"] && !args["extent"];
 
 // The op of a leaf of `mode`, "none" for a leaf the module cannot run here, or undefined for a key that runs in normal mode.
-function op_of(leaf: TreeLeaf, mode: ItemKeyMode, check_args: CheckCommandArgs): ItemKeyOp | undefined {
+function op_of(leaf: TreeLeaf, mode: ItemKeyMode, check_args: CheckCommandArgs, tree_keys_dead: boolean): ItemKeyOp | undefined {
   const steps = leaf.steps.filter((step) => !step.leave);
   const invocations = steps.map((step) => ({ id: step.invocation.id, args: check_args(step.invocation.id, step.invocation.args) }));
   const [first, second] = invocations;
   if (!first) return "none";
-  if (NORMAL_COMMANDS.includes(first.id)) return undefined;
+  if (NORMAL_COMMANDS.includes(first.id) || (first.id === "page.tree" && !tree_keys_dead)) return undefined;
   if (steps.some((step) => step.capture !== undefined || step.register !== undefined || step.invocation.prompt !== undefined) || invocations.some(({ args }) => args === undefined)) return "none";
   const one = invocations.length === 1;
   const args = first.args!;
@@ -48,7 +48,7 @@ function op_of(leaf: TreeLeaf, mode: ItemKeyMode, check_args: CheckCommandArgs):
 const warned_cuts = new Set<string>();
 
 // Each item mode's own keys of one or two tokens, in key order, Escape left out (the module always takes it). The keys item mode inherits from normal mode get no row and run there. Undefined with no current keymap, so the module starts item mode with Escape alone.
-export function item_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): ItemKeys | undefined {
+export function item_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, tree_keys_dead = false): ItemKeys | undefined {
   const current = current_keymap(keymap);
   if (current === undefined) return undefined;
   const tables: ItemKeys = {};
@@ -60,7 +60,7 @@ export function item_rows_of(keymap: CompiledKeymap | undefined, check_args: Che
         return;
       }
       if (node === undefined || keys.length === 0 || keys.includes("") || keys.includes("<Escape>")) return;
-      const op = op_of(without_list_guard(node), mode, check_args);
+      const op = op_of(without_list_guard(node), mode, check_args, tree_keys_dead);
       if (op !== undefined && (ITEM_KEY_OPS as readonly string[]).includes(op)) rows.push({ keys, op });
     };
     walk((current.modes as Record<string, TreeNode | undefined>)[mode], []);

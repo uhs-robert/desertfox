@@ -212,4 +212,54 @@ export async function run_cases(context) {
     await poll_until("NORMAL back on about:config", mode_is("NORMAL"), { timeout_ms: 5000 });
     await close_selected_tab();
   });
+
+  const zoom = () => chrome(`(async () => ${W}.ZoomManager.zoom)()`);
+  // The left edge of the item box and of the `index`th row matching `selector`, in the window's pixels.
+  const box_left = () =>
+    chrome(`(async () => {
+      for (const host of ${W}.document.documentElement.children) {
+        const root = host.openOrClosedShadowRoot;
+        const frame = root && [...root.querySelectorAll("div")].find((node) => /solid highlight/i.test(node.style.cssText));
+        if (frame) return Math.round(frame.getBoundingClientRect().left);
+      }
+      return null;
+    })()`);
+  const row_left = (selector, index) =>
+    chrome(`(async () => {
+      const w = ${W};
+      const row = w.gBrowser.selectedBrowser.contentDocument.querySelectorAll(${JSON.stringify(selector)})[${index}];
+      return row ? Math.round(row.getBoxQuads({ relativeTo: w.document })[0].getBounds().left) : null;
+    })()`);
+
+  await run_case("on about:config g Escape ends the mode as on a web page, za zc zo take the key and zoom nothing, and the box follows when a sidebar opens", async () => {
+    await config_rows();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    await box_on_row("#prefs > tr", 0);
+    await press_keys("g");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar after g Escape, as on a web page", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await press_keys("I");
+    await poll_until("ITEM in the bar again", mode_is("ITEM"), { timeout_ms: 8000 });
+    await box_on_row("#prefs > tr", 0);
+    const before = await zoom();
+    await press_keys("z", "o", "z", "c", "z", "a");
+    // The j after the tree keys shows that they were taken, so the zoom read below comes after any zoom they would have run.
+    await press_keys("j");
+    await box_on_row("#prefs > tr", 1);
+    expect((await zoom()) === before, "a tree key zoomed the page");
+    expect(await mode_is("ITEM")(), "a tree key ended the mode");
+    const left = await box_left();
+    await chrome(`(async () => { await ${W}.SidebarController.show("viewBookmarksSidebar"); })()`);
+    on_teardown(() => chrome(`(async () => { ${W}.SidebarController.hide(); })()`));
+    await poll_until("the box moved with the browser", async () => {
+      const [box, row] = [await box_left(), await row_left("#prefs > tr", 1)];
+      return box !== null && box !== left && Math.abs(box - row) <= 2;
+    }, { timeout_ms: 5000 });
+    await chrome(`(async () => { ${W}.SidebarController.hide(); })()`);
+    await focus_page();
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
 }
