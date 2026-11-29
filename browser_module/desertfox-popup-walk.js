@@ -24,7 +24,7 @@
   }
 
   function start(core) {
-    const missing = ["may_act", "on_shut_down", "type_key", "token_of", "chrome_hint_keys", "is_field", "focused_element", "ime_in_field", "keys_held_by"].find((name) => typeof core[name] !== "function");
+    const missing = ["may_act", "on_shut_down", "type_key", "token_of", "chrome_hint_keys", "is_field", "focused_element", "ime_in_field", "keys_held_by", "walking_panel"].find((name) => typeof core[name] !== "function");
     if (missing) throw new Error(`the core has no ${missing}`);
     // The fixed translation, the one place that names the walk's letters. They are the walk's own, not key rows of the extension: a menu has no DesertFox mode or keymap. Moving them onto keymap rows later replaces these two tables only.
     // WALK_KEYS: one key, one typed key. WALK_SEQUENCES: two keys in a row, one typed key. The first key of a sequence is noted (see `note_sequence_start`), so the timing stays apart from this table.
@@ -68,9 +68,19 @@
       return [...record.popups];
     }
 
-    // A panel walks when it holds a multi-view (the app menu and its subviews, the extensions panel) or is the downloads list.
-    // A permission prompt (`#notification-popup`) never does: with the focus in the page, an arrow key goes to the page.
-    const walking_panel = (panel) => panel.localName === "panel" && panel.id !== "notification-popup" && (panel.id === "downloadsPanel" || !!panel.querySelector("panelmultiview"));
+    // The core holds the rule for which panels walk, and the sidebar feature reads the same one.
+    const walking_panel = core.walking_panel;
+
+    // The More tools panel's button group moves on arrow keys only: it ignores Home and End. So G and gg focus its last and first button directly, as the group's own focus handling then tracks it.
+    const MORE_TOOLS_ID = "sidebar-tools-overflow";
+    function focus_more_tools_end(panel, typed) {
+      const group = panel.querySelector("#tools-overflow-list");
+      const items = [...(group?.children ?? [])].filter((item) => !item.hidden && !item.disabled && item.localName === "moz-button");
+      const target = typed === "Home" ? items[0] : items.at(-1);
+      if (!target) return;
+      group.activeChild = target;
+      target.focus();
+    }
 
     // Another extension's popup is that extension's page: its keys are its own.
     const in_extension_popup = (node) => node?.localName === "browser" && node.isRemoteBrowser && !!node.closest?.("panel");
@@ -141,7 +151,7 @@
       const focused = core.focused_element(win);
       if (in_field(win, event.originalTarget) || in_extension_popup(event.target) || in_extension_popup(focused)) return undefined;
       const panel = popups.find(walking_panel);
-      if (panel) return { still_holds: () => is_open(panel) && !field_focused(win), in_hint_place: hint_place(win) };
+      if (panel) return { panel, still_holds: () => is_open(panel) && !field_focused(win), in_hint_place: hint_place(win) };
       if (WALK_WINDOWS.has(record.type)) return { still_holds: () => !field_focused(win), in_hint_place: hint_place(win) };
       const list = dialog_list(win, focused);
       if (list) return { still_holds: () => core.focused_element(win) === list, in_hint_place: hint_place(win) };
@@ -149,7 +159,13 @@
     }
 
     // The core types the arrow key once the letter's event is over. A window or popup that closed meanwhile gets none, so it never lands on whatever was under the popup.
-    const walk = (win, arrow, { still_holds, menu_owns_keys = false }) => core.type_key(win, arrow, () => !stopped && attached.has(win) && still_holds(), { menu_owns_keys });
+    // The same checks and the same delay as the typed key, so a panel that closed meanwhile gets no focus either.
+    function walk(win, arrow, reason) {
+      const { still_holds, menu_owns_keys = false, panel } = reason;
+      if (panel?.id !== MORE_TOOLS_ID || (arrow !== "Home" && arrow !== "End")) return core.type_key(win, arrow, () => !stopped && attached.has(win) && still_holds(), { menu_owns_keys });
+      win.setTimeout(() => !stopped && attached.has(win) && !win.closed && still_holds() && focus_more_tools_end(panel, arrow), 0);
+      return true;
+    }
 
     const take = (event) => {
       event.preventDefault();
