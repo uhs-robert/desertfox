@@ -590,6 +590,22 @@
     // The drag routes and the drop guess are the web grab's, which the grab feature's frame script lends on the frame scripts' shared global (browser_module/sources/grab_frame.js).
     const grab_routes = () => globalThis.desertfox_grab_routes;
     let grab_source = null;
+    let grab_source_timer;
+    // The source waits for the target pass as long as a session may sit idle, and goes with its page. A new source collect drops it too, in the collect handler.
+    function release_grab_source() {
+      grab_source = null;
+      clearTimeout(grab_source_timer);
+      removeEventListener("pagehide", on_source_pagehide, true);
+    }
+    function on_source_pagehide(event) {
+      if (event.target === content?.document) release_grab_source();
+    }
+    function hold_grab_source(held) {
+      release_grab_source();
+      grab_source = held;
+      grab_source_timer = setTimeout(release_grab_source, IDLE_MS);
+      addEventListener("pagehide", on_source_pagehide, true);
+    }
     // The places the source can likely go, the web's guess, or undefined to label every element.
     function grab_drop_candidates(doc, filter) {
       if (filter !== "drop" || !grab_source) return undefined;
@@ -653,6 +669,9 @@
       if (!allowed_pair(action, options.filter)) return reply({ error: "not_here" });
       try {
         end_session();
+        // The target pass takes the source its own pass picked, and every other collect drops it, whatever it answers.
+        const held_source = grab_source;
+        release_grab_source();
         const win = content;
         const doc = win?.document;
         if (!module_on() || inner_of(win) !== inner) return reply({ error: "changed" });
@@ -661,19 +680,20 @@
         if (doc.visibilityState !== "visible") return reply({ error: "changed" });
         // A login form of a host that policy added, or of a listed one: hints never run where a password is typed.
         if (deep_all(doc, "input").some((element) => element.type === "password")) return reply({ error: "login_form" });
-        // The target pass takes the source its own pass picked, and every other collect drops it.
-        const held_source = grab_source;
-        grab_source = null;
         if (options.filter === "drop") {
           if (!grab_source_holds(held_source, inner) || !grab_routes()) return reply({ error: "changed" });
           grab_source = held_source;
         } else if (action === "grab" && !grab_routes()) return reply({ error: "not_here" });
         const found = collect_targets(win, doc, typeof action === "string" ? action : "follow", page, options.filter);
-        if (found.length === 0) return reply({ error: "nothing" });
+        if (found.length === 0) {
+          release_grab_source();
+          return reply({ error: "nothing" });
+        }
         reply({ dpr: win.devicePixelRatio, ...begin_session(req, inner, action, page, found, options) });
         // The target session holds the source from here, so its end lets the element go.
-        grab_source = null;
+        release_grab_source();
       } catch (_) {
+        release_grab_source();
         end_session();
         reply({ error: "changed" });
       }
@@ -848,7 +868,7 @@
     // The source pick keeps the element for the target pass. The drop runs only with `confirmed: true`, on a source that is still the one drawn, and answers only whether the page took it.
     function grab_pick(owner, target, confirmed, reply) {
       if (owner.filter === "draggable") {
-        grab_source = { element: target.element, inner: owner.inner, url: owner.url };
+        hold_grab_source({ element: target.element, inner: owner.inner, url: owner.url });
         return reply({ ok: true });
       }
       if (confirmed !== true) return reply({ ok: false, error: "needs_enter" });
