@@ -276,7 +276,7 @@
       else if (bottom > view.innerHeight) view.scrollBy(0, bottom - view.innerHeight);
     }
 
-    // A private tab's text goes on as private data: the core's `copy_text` marks it, and it still pastes after the private window closes.
+    // A private tab's text goes on as private data: the core's `copy_text` marks it through the clipboard helper's `Sensitive` flag, and it still pastes after the private window closes.
     function copy_text(record, text) {
       core.copy_text(text, record.doc.defaultView);
     }

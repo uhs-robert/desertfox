@@ -156,8 +156,8 @@ function start_on(options: Options = {}, build = listing().build, { state_hints 
   );
   run.firefox.extension!.privateBrowsingAllowed = options.private_access === true;
   const copied: string[] = [];
-  run.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string) => copied.push(text) }) };
-  Object.assign(run.firefox.Components.interfaces, { nsIClipboardHelper: {} });
+  const flags: string[] = [];
+  run.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string, _context: unknown, sensitivity: string) => (flags.push(sensitivity), copied.push(text)) }) };
   Object.assign(run.firefox.Services.scriptSecurityManager as object, { createNullPrincipal: (attrs: unknown) => ({ null_principal: attrs }) });
   Object.assign(run.firefox.Services, {
     io: {
@@ -205,7 +205,7 @@ function start_on(options: Options = {}, build = listing().build, { state_hints 
   const marked = () => page_layers().some((host) => host.shadow!.descendants().some((node) => node.className === "desertfox-confirm"));
   const label_nodes = () => page_layers().flatMap((host) => host.shadow!.descendants().filter((node) => node.className === "desertfox-hint"));
   const child_picks = () => child.received().filter((message) => message.name === `${PREFIX}pick`).map((message) => message.data);
-  return { ...run, chrome, child, core, copied, flush, hint_key, wants, collect, rows, id_of, label_all, pick, page_layers, marked, label_nodes, child_picks };
+  return { ...run, chrome, child, core, copied, flags, flush, hint_key, wants, collect, rows, id_of, label_all, pick, page_layers, marked, label_nodes, child_picks };
 }
 
 type Run = ReturnType<typeof start_on>;
@@ -2064,47 +2064,23 @@ test("the drop's reply is foreign input: only a boolean counts, extra fields are
 
 const LOAD_CONTEXT = { load_context_of_the_private_window: true };
 
-// Stands in for the parts of Firefox a private copy reaches: the window's load context and a transferable that remembers what it was given. `sets` lists each transferable the clipboard took.
-function with_private_clipboard(run: Run) {
-  const sets: { context: unknown; flavors: string[]; text: string | undefined }[] = [];
-  const { classes, interfaces } = run.firefox.Components;
-  classes["@mozilla.org/widget/transferable;1"] = {
-    createInstance: () => {
-      const entry = { context: undefined as unknown, flavors: [] as string[], text: undefined as string | undefined };
-      return { init: (context: unknown) => (entry.context = context), addDataFlavor: (flavor: string) => entry.flavors.push(flavor), setTransferData: (_flavor: string, value: { data: string }) => (entry.text = value.data), entry };
-    },
-  };
-  classes["@mozilla.org/supports-string;1"] = { createInstance: () => ({}) };
-  Object.assign(interfaces, { nsITransferable: {}, nsISupportsString: {}, nsILoadContext: {}, nsIClipboard: { kGlobalClipboard: 0 } });
-  Object.assign(run.chrome.win, { docShell: { QueryInterface: () => LOAD_CONTEXT } });
-  Object.assign(run.firefox.Services, { clipboard: { kGlobalClipboard: 0, setData: (transferable: { entry: (typeof sets)[number] }) => void sets.push(transferable.entry) } });
-  return sets;
-}
-
-test("a text copy from a private window goes on the clipboard as private data, and one from a normal window stays on the helper", async () => {
+test("a text copy from a private window asks the clipboard helper for Sensitive, and one from a normal window for NotSensitive", async () => {
   for (const private_window of [true, false]) {
     const note = prose(20, 20, "a private note", { id: "note" });
     const run = start_on({ private_window, private_access: true }, (root) => root.append(note, prose(20, 80, "another box of text")));
-    const sets = with_private_clipboard(run);
     const { pick } = await labelled(run, 5, "copy_text", { filter: "every" });
     assert.equal((await pick(note))?.ok, true);
-    if (private_window) {
-      assert.deepEqual(run.copied, [], "a private copy used the helper");
-      assert.deepEqual(sets, [{ context: LOAD_CONTEXT, flavors: ["text/plain"], text: "a private note" }]);
-    } else {
-      assert.deepEqual(run.copied, ["a private note"]);
-      assert.deepEqual(sets, [], "a normal copy was changed");
-    }
+    assert.deepEqual(run.copied, ["a private note"]);
+    assert.deepEqual(run.flags, [private_window ? "sensitive" : "not_sensitive"]);
   }
 });
 
-test("an older extension's yank from a private window is marked private too", async () => {
+test("an older extension's yank from a private window asks for Sensitive too", async () => {
   const run = start_on({ private_window: true, private_access: true }, listing().build);
-  const sets = with_private_clipboard(run);
   const { pick } = await labelled(run, 6, "yank");
   assert.equal((await pick(run.chrome.page_root.children[0]!))?.ok, true);
-  assert.deepEqual(run.copied, []);
-  assert.deepEqual(sets, [{ context: LOAD_CONTEXT, flavors: ["text/plain"], text: "https://addons.mozilla.org/en-US/firefox/addon/other/" }]);
+  assert.deepEqual(run.copied, ["https://addons.mozilla.org/en-US/firefox/addon/other/"]);
+  assert.deepEqual(run.flags, ["sensitive"]);
 });
 
 test("a picture copy from a private window gives the transferable the window's load context, and a normal window gives none", async () => {
@@ -2118,4 +2094,52 @@ test("a picture copy from a private window gives the transferable the window's l
     assert.equal(written.length, 1);
     assert.deepEqual(contexts, [private_window ? LOAD_CONTEXT : null]);
   }
+});
+
+// ---- Grab move (`;Gg`) and the other `;g` sources in a content process.
+
+test("the other ;g sources label what their filter names, with no text, and a target pass follows their pick as for ;gg", async () => {
+  const board = grab_board();
+  const button = el("button", 400, 40, { text: "Go" });
+  const run = start_on({}, (root) => (board.build(root), root.append(button)));
+  run.child.global.desertfox_grab_routes = board.routes;
+  const { pick } = await labelled(run, 5, "grab", { filter: "buttons" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, button)]);
+  assert.deepEqual(run.pushes("chrome_hints.texts"), [], "a grab sent the page's text");
+  const picked = (await pick(button)) as { ok?: boolean; value?: string } | undefined;
+  assert.equal(picked?.ok, true);
+  assert.equal((await run.collect(6, "grab", Number(picked!.value), { filter: "drop" }))?.ok, true);
+  for (const filter of ["links", "frames", "headings"]) {
+    const other = await grab_start(grab_board());
+    other.hint_key();
+    assert.equal((await other.collect(5, "grab_move", undefined, { filter }))?.ok, false, filter);
+  }
+});
+
+test("a ;Gg pick presses the source through the grab feature's frame script and hands the mode to chrome, with no target pass and no Enter wait", async () => {
+  const board = grab_board();
+  const held: Node[] = [];
+  const handed: unknown[] = [];
+  const run = await grab_start(board);
+  run.child.global.desertfox_grab_routes = { ...board.routes, hold: (element: Node) => (held.push(element), true) };
+  const core = run.core as unknown as { share_grab(grab: unknown): void };
+  core.share_grab({ drag: async () => true, hold: () => ({ ok: false }), hold_remote: (_win: unknown, browser: unknown, inner: number) => (handed.push([browser === run.chrome.browser, inner]), { ok: true }) });
+  const { pick } = await labelled(run, 5, "grab_move", { filter: "draggable" });
+  const picked = (await pick(board.cards[1]!)) as { ok?: boolean; value?: string } | undefined;
+  assert.equal(picked?.ok, true, JSON.stringify(picked));
+  assert.equal(picked?.value, undefined, "a grab move answered with a token");
+  assert.ok(held.length === 1 && held[0] === board.cards[1], "the frame script pressed another element");
+  assert.deepEqual(handed, [[true, 10]]);
+  assert.equal(run.marked(), false);
+  assert.ok(run.child_picks().every((data) => data.confirmed !== true));
+
+  // A page that refuses the press starts no mode.
+  const refusing_board = grab_board();
+  const refusing = await grab_start(refusing_board);
+  const no_hold: unknown[] = [];
+  refusing.child.global.desertfox_grab_routes = { ...refusing_board.routes, hold: () => false };
+  (refusing.core as unknown as { share_grab(grab: unknown): void }).share_grab({ drag: async () => true, hold: () => ({ ok: false }), hold_remote: () => (no_hold.push(true), { ok: true }) });
+  const refused = (await (await labelled(refusing, 5, "grab_move", { filter: "draggable" })).pick(refusing_board.cards[0]!)) as { ok?: boolean; error?: string } | undefined;
+  assert.deepEqual([refused?.ok, refused?.error], [false, "The page refused the drag"]);
+  assert.deepEqual(no_hold, []);
 });

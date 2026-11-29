@@ -906,7 +906,7 @@ test("y in visual and line visual mode copies the selection's plain text and goe
     Object.assign(w.shown.selection, { text: "some words", focusNode: { nodeType: 1 }, focusOffset: 7 });
     w.calls();
     assert.equal(w.type("y"), true);
-    assert.deepEqual(copied, [["some words"]], "the text alone");
+    assert.deepEqual(copied, [["some words", null, "not_sensitive"]], "the text, no window context, a normal copy");
     assert.deepEqual(w.calls(), ["collapse"], "the selection collapses");
     assert.equal(w.shown.selection.focusOffset, 7);
     assert.equal(w.reported().at(-1), "caret");
@@ -934,26 +934,16 @@ test("a copy sends one notice with the tab and the count and no text, and a seco
   assert.equal(w.notices().length, 1, "a held y cannot flood the bar");
 });
 
-test("a copy in a private tab goes on the clipboard as private data, never through the clipboard helper", () => {
-  const w = world();
-  const copied = with_clipboard(w);
-  Object.assign(w.shown.document.defaultView as object, { private_window: true });
-  const sets: unknown[] = [];
-  const fx = w.firefox as unknown as { Components: { classes: Record<string, unknown>; interfaces: Record<string, unknown> }; Services: Record<string, unknown> };
-  const transfer = { flavors: [] as string[], data: undefined as unknown, init(context: unknown) { this.context = context; }, context: undefined as unknown, addDataFlavor(flavor: string) { this.flavors.push(flavor); }, setTransferData(_flavor: string, value: unknown) { this.data = value; } };
-  fx.Components.classes["@mozilla.org/widget/transferable;1"] = { createInstance: () => transfer };
-  fx.Components.classes["@mozilla.org/supports-string;1"] = { createInstance: () => ({}) };
-  Object.assign(fx.Components.interfaces, { nsITransferable: {}, nsISupportsString: {}, nsILoadContext: {} });
-  Object.assign(w.shown.document.defaultView as object, { docShell: { QueryInterface: () => ({}) } });
-  Object.assign(fx.Services, { clipboard: { kGlobalClipboard: 1, setData: (...args: unknown[]) => void sets.push(args) } });
-  w.run("mode.visual");
-  w.shown.selection.text = "private words";
-  assert.equal(w.type("y"), true);
-  assert.deepEqual(copied, [], "not the helper");
-  assert.equal(sets.length, 1);
-  assert.ok(transfer.context, "the page's load context makes it private");
-  assert.deepEqual(transfer.flavors, ["text/plain"]);
-  assert.equal((transfer.data as { data: string }).data, "private words");
+test("a copy in a private tab asks the clipboard helper for Sensitive, and a normal tab for NotSensitive", () => {
+  for (const private_window of [true, false]) {
+    const w = world();
+    const copied = with_clipboard(w);
+    Object.assign(w.shown.document.defaultView as object, { private_window });
+    w.run("mode.visual");
+    w.shown.selection.text = "some words";
+    assert.equal(w.type("y"), true);
+    assert.deepEqual(copied, [["some words", null, private_window ? "sensitive" : "not_sensitive"]]);
+  }
 });
 
 test("a copy that throws keeps visual mode and the selection, so y can be tried again", () => {
@@ -1138,6 +1128,6 @@ test("swap and yank rows run only in a visual mode, and a pushed visual table mo
   assert.deepEqual(moves_of(w, ["n"]), ["extend forward line"]);
   w.shown.selection.text = "copied";
   moves_of(w, ["c"]);
-  assert.deepEqual(copied, [["copied"]]);
+  assert.deepEqual(copied, [["copied", null, "not_sensitive"]]);
   assert.deepEqual(w.reported().slice(-1), ["caret"], "the yank row copies and goes on in caret mode");
 });

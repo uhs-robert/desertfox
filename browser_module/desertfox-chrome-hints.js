@@ -1449,7 +1449,7 @@
     // `focus` needs a filter of its own list. `follow` takes the links and element filters, never images. An action of links takes `links` or `images` or none.
     function allowed_pair(action, filter) {
       if (action === ITEM_ACTION || filter === "lists") return action === ITEM_ACTION && filter === "lists";
-      if (action === GRAB_ACTION || filter === "draggable" || filter === "drop") return action === GRAB_ACTION && (filter === "draggable" || filter === "drop");
+      if (GRAB_ACTIONS.includes(action) || filter === "draggable" || filter === "drop") return (action === GRAB_ACTION && filter === "drop") || (GRAB_ACTIONS.includes(action) && GRAB_SOURCES.includes(filter));
       if (filter === "media") return action === "follow" || action === "yank" || action === MEDIA_MODE_ACTION;
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
@@ -1493,8 +1493,9 @@
       const { browser, inner, doc } = asked.page;
       if (tabs_of(win)?.selectedBrowser !== browser || browser.innerWindowID !== inner || page_document(browser) !== doc) return { ok: false, error: "The page changed" };
       core.keep_picked_links(tag, []);
-      if (action === GRAB_ACTION) {
-        const found = grab_targets(win, doc, asked.page.grab);
+      if (GRAB_ACTIONS.includes(action)) {
+        // On a page of Firefox's own only a `moz-reorderable-list` reacts to a drag, so a source filter other than its handles has nothing to grab here.
+        const found = options.filter === "draggable" || asked.page.grab !== undefined ? grab_targets(win, doc, asked.page.grab) : [];
         if (found.length === 0 && asked.page.grab === undefined) return { ok: false, error: GRAB_IGNORED };
         return open_session(tag, win, found, colors, { page: { doc, action, ...options, grab: asked.page.grab }, early_keys: asked.early_keys, keyed: true });
       }
@@ -1556,7 +1557,7 @@
       try {
         core.keep_picked_links(tag, []);
         // A grab sends no text of the page, so its targets take none for text mode.
-        const targets = action === GRAB_ACTION ? collected.targets.map((target) => ({ ...target, silent: true })) : collected.targets;
+        const targets = GRAB_ACTIONS.includes(action) ? collected.targets.map((target) => ({ ...target, silent: true })) : collected.targets;
         return open_session(tag, win, targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, early_keys: asked.early_keys, keyed: true });
       } catch (error) {
         collected.remote.clear();
@@ -2045,7 +2046,7 @@
         focus_target(element);
         return { ok: true };
       }
-      if (page?.action === GRAB_ACTION) return pick_grab(win, target, look, page, keyed);
+      if (GRAB_ACTIONS.includes(page?.action)) return pick_grab(win, target, look, page, keyed);
       if (VISUAL_ACTIONS.includes(page?.action)) return start_visual(win, element, page);
       if (page?.action === INSPECT_ACTION) return inspect_own_frame(win, element, page);
       if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(win, element, page.action) : { ok: false, error: "Type the hint key to pick this" };
@@ -2168,7 +2169,7 @@
     // A pick of a target in a content process: the route's frame script checks and runs it, and a link action brings back the link's address. A grant only marks it here.
     async function content_pick(win, target, look, page, remote, keep) {
       if (!remote) return { ok: false, error: "The hints have ended" };
-      if (page.action === GRAB_ACTION) return content_pick_grab(win, target, look, page, remote);
+      if (GRAB_ACTIONS.includes(page.action)) return content_pick_grab(win, target, look, page, remote);
       const always_enter = ALWAYS_ENTER_ACTIONS.includes(page.action);
       if ((target.grants && page.action === "follow") || always_enter) {
         // The frame script holds the same rule, so a pick sent without the Enter fails there too. After the Enter a download brings back the address, which is saved here.
@@ -2192,6 +2193,11 @@
     // ---- Grab: `;gg` in two passes, the source and then where it goes. Only the second pick changes the page, so only it waits for the user's Enter.
 
     const GRAB_ACTION = "grab";
+    // `grab_move` holds the source in the grab feature's mode, which moves it with the keys and drops it on the user's Enter.
+    const GRAB_MOVE_ACTION = "grab_move";
+    const GRAB_ACTIONS = [GRAB_ACTION, GRAB_MOVE_ACTION];
+    // What a grab starts from, GRAB_SOURCE_FILTERS of the protocol.
+    const GRAB_SOURCES = ["draggable", "buttons", "every", "prose", "inputs", "images", "media"];
     const GRAB_IGNORED = "This page ignores a synthetic drag";
     // Firefox's own pages reorder by drag only in a `moz-reorderable-list`, whose attributes name the items it moves and the part of each that starts a drag. about:addons has none, so `;gg` refuses there.
     const REORDER_LIST = "moz-reorderable-list";
@@ -2236,7 +2242,8 @@
 
     function pick_grab(win, target, look, page, keyed) {
       if (!keyed) return { ok: false, error: "Type the hint key to pick this" };
-      if (page.filter === "draggable") return begin_grab_target(win, page, target.element);
+      if (page.action === GRAB_MOVE_ACTION) return hold_grab(win, page, target.element);
+      if (page.filter !== "drop") return begin_grab_target(win, page, target.element);
       if (!begin_confirm(win, target, look, () => drop_grab(win, page, target.element))) return { ok: false, error: "Another feature holds the window's keys" };
       return { ok: true };
     }
@@ -2251,7 +2258,19 @@
       const reply = remote.pick(target.remote_id, false);
       remote.clear();
       const picked = await reply;
-      return picked.ok ? begin_grab_target(win, page, true) : { ok: false, error: picked.error };
+      if (!picked.ok) return { ok: false, error: picked.error };
+      if (page.action !== GRAB_MOVE_ACTION) return begin_grab_target(win, page, true);
+      // The frame script pressed the source. The mode takes the keys only while the tab still shows the page the labels marked, and lets it go otherwise.
+      const held = core.grab?.()?.hold_remote?.(win, page.browser, page.inner);
+      return held ?? { ok: false, error: GRAB_IGNORED };
+    }
+
+    // The source of `;Gg` on a page of this process, on the page the labels marked, still the selected tab's.
+    function hold_grab(win, page, element) {
+      const browser = tabs_of(win)?.selectedBrowser;
+      if (!browser || page_document(browser) !== page.doc || element.ownerDocument !== page.doc) return { ok: false, error: "The page changed" };
+      const held = core.grab?.()?.hold?.(win, browser, element);
+      return held ?? { ok: false, error: GRAB_IGNORED };
     }
 
     // The start of the target pass, made here on the user's own pick of the source, for the page the source is on. The extension gets only its token, as the pick's answer. `source` is the element here, or true where the frame script holds it.
