@@ -33,7 +33,7 @@ function page(text?: string) {
       if (alter === "extend") this.isCollapsed = false;
     },
     extend() {},
-    setBaseAndExtent() {},
+    setBaseAndExtent(_anchor: unknown, _anchor_offset: number, _focus: unknown, _focus_offset: number) {},
     removeAllRanges() {},
     toString() {
       return this.text;
@@ -212,6 +212,29 @@ test("a replayed find runs with the character and count of its row, ; after it r
   w.type("l");
   assert.equal(w.shown.selection.focusOffset, 8, "the replay dropped the half-typed find, so l moves");
 });
+test("v i w records as two rows, i w by visual mode, and a replayed i w picks the word and then grows it", async () => {
+  // "one two.three": two at 4-6, the dot at 7.
+  const w = world({ text: "one two.three" });
+  const node = (w.shown.document["body"] as { childNodes: { childNodes: unknown[] }[] }).childNodes[0]!.childNodes[0];
+  const ends: number[][] = [];
+  w.shown.selection.setBaseAndExtent = function (anchor: unknown, anchor_offset: number, focus: unknown, focus_offset: number) {
+    Object.assign(this, { anchorNode: anchor, anchorOffset: anchor_offset, focusNode: focus, focusOffset: focus_offset });
+    ends.push([anchor_offset, focus_offset]);
+  };
+  w.run("mode.caret");
+  w.type("v");
+  w.type("i");
+  w.type("w");
+  assert.deepEqual(w.reported_keys(), ["caret:v:0", "visual:i w:0"]);
+  Object.assign(w.shown.selection, { rangeCount: 1, anchorNode: node, anchorOffset: 5, focusNode: node, focusOffset: 6 });
+  ends.length = 0;
+  assert.deepEqual(await w.replay("visual:i w\nvisual_line:i w"), { ok: true });
+  assert.deepEqual(ends.at(-1), [4, 7], "iw takes two");
+  assert.deepEqual(await w.replay("visual:i w\nvisual_line:i w", 2), { ok: true });
+  assert.deepEqual(ends.at(-1), [4, 13], "a count of 2 grows by the dot and three");
+  assert.deepEqual(await w.replay("caret:i w"), { ok: false, error: "Not in caret mode" });
+});
+
 test("a replayed Escape ends the mode, and a replayed row clears a half-typed prefix and count", async () => {
   const w = world();
   w.run("mode.caret");

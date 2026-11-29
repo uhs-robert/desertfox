@@ -92,6 +92,62 @@
   }
   var repeated_find = (last, back) => ({ ...last, direction: back === (last.direction === "back") ? "forward" : "back" });
 
+  // src/shared/text_object.ts
+  function word_units(line, offset) {
+    const units = [];
+    for (let at = 0; at < line.length; ) {
+      const kind = char_class(line, at, false);
+      let end = at + 1;
+      while (end < line.length && char_class(line, end, false) === kind) end++;
+      units.push({ from: offset + at, to: offset + end, blank: kind === 0 });
+      at = end;
+    }
+    return units;
+  }
+  function sentence_units(line, offset) {
+    const units = [];
+    for (const { index, segment } of new Intl.Segmenter(void 0, { granularity: "sentence" }).segment(line)) {
+      const lead = segment.length - segment.trimStart().length;
+      const body_end = segment.trimEnd().length;
+      const parts = [
+        { from: 0, to: lead, blank: true },
+        { from: lead, to: body_end, blank: false },
+        { from: Math.max(body_end, lead), to: segment.length, blank: true }
+      ];
+      for (const part of parts) if (part.to > part.from) units.push({ from: offset + index + part.from, to: offset + index + part.to, blank: part.blank });
+    }
+    return units;
+  }
+  function around_end(units, at) {
+    const next = units[at + 1];
+    return (next && (units[at].blank || next.blank) ? next : units[at]).to - 1;
+  }
+  function pick(units, index, scope) {
+    const at = units.findIndex((unit2) => index >= unit2.from && index < unit2.to);
+    const unit = units[at];
+    if (scope === "inner") return { anchor: unit.from, caret: unit.to - 1 };
+    const next = units[at + 1];
+    const before = units[at - 1];
+    if (!unit.blank && !next?.blank && before?.blank) return { anchor: before.from, caret: unit.to - 1 };
+    return { anchor: unit.from, caret: around_end(units, at) };
+  }
+  function grow(units, cursor, scope) {
+    const first = Math.min(cursor.anchor, cursor.caret);
+    const next = Math.max(cursor.anchor, cursor.caret) + 1;
+    const at = units.findIndex((unit) => next >= unit.from && next < unit.to);
+    if (at < 0) return void 0;
+    return { anchor: first, caret: scope === "inner" ? units[at].to - 1 : around_end(units, at) };
+  }
+  function select_object(text, cursor, { object, scope }) {
+    const reach = Math.max(cursor.anchor, cursor.caret);
+    if (text[cursor.caret] === "\n" || cursor.anchor !== cursor.caret && text[reach + 1] === "\n") return void 0;
+    const start = text.lastIndexOf("\n", cursor.caret - 1) + 1;
+    const newline = text.indexOf("\n", cursor.caret);
+    const line = text.slice(start, newline < 0 ? text.length : newline);
+    const units = (object === "word" ? word_units : sentence_units)(line, start);
+    return cursor.anchor === cursor.caret ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
+  }
+
   // browser_module/sources/visual_text.js
   var SHOW_ELEMENT = 1;
   var SHOW_TEXT = 4;
@@ -390,7 +446,14 @@
       ]);
       const FIND_REPEATS = /* @__PURE__ */ new Map([["find_repeat", false], ["find_repeat_back", true]]);
       const MODE_SWITCHES = /* @__PURE__ */ new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
-      const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank"]);
+      const TEXT_OBJECTS = /* @__PURE__ */ new Map([
+        ["object_word", { object: "word", scope: "around" }],
+        ["object_word_inner", { object: "word", scope: "inner" }],
+        ["object_sentence", { object: "sentence", scope: "around" }],
+        ["object_sentence_inner", { object: "sentence", scope: "inner" }]
+      ]);
+      const MAX_OBJECT_LINE_CHARS = 2e4;
+      const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank", ...TEXT_OBJECTS.keys()]);
       const MAX_COUNT = 99;
       const SCROLLS = /^(auto|scroll)$/;
       const SHOW_TEXT2 = 4;
@@ -607,11 +670,10 @@
         const sent = core2.send("notice.show", { tab_id, notice: "copied_chars", n: count });
         if (!sent.ok) core2.log_once(`the copy notice was not sent: ${sent.problem}`);
       }
-      function switch_mode(record, mode) {
+      function switch_mode(record, mode, page_text = text_window_once(record)) {
         const from = record.mode;
         if (from === mode) return;
         const selection = record.doc.defaultView.getSelection();
-        const page_text = text_window_once(record);
         sync_visual_ends(record, selection, page_text);
         if (mode === "caret") {
           collapse_to_caret(record, selection, page_text);
@@ -705,7 +767,7 @@
       const KEYS_PAST_READING_MODES = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)>$/;
       const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
       const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
-      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back"];
+      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"];
       const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
       const MAX_KEY_ROWS = 32;
       const MAX_KEY_TOKENS = 2;
@@ -715,7 +777,7 @@
       const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
       const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"], ["f", "find_char_forward"], ["t", "find_till_forward"], ["F", "find_char_back"], ["T", "find_till_back"], [";", "find_repeat"], [",", "find_repeat_back"]];
       const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
-      const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
+      const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"], ["a w", "object_word"], ["i w", "object_word_inner"], ["a s", "object_sentence"], ["i s", "object_sentence_inner"]];
       const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
       const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of([...VISUAL_ROWS, ["V", "to_visual_line"]]), visual_line: fixed_table_of([...VISUAL_ROWS, ["v", "to_visual"], ["V", "to_caret"]]) };
       function table_of(rows) {
@@ -759,11 +821,50 @@
         const last = last_find_of(record.browser);
         if (last) move(record, op, count, { unit: "find", find: repeated_find(last, reverses), count: 1, again: true });
       }
+      function run_object(record, op, count) {
+        const selection = record.doc.defaultView.getSelection();
+        const page_text = text_window_once(record);
+        const text_window = page_text();
+        if (!text_window || selection.rangeCount === 0) return;
+        if (record.mode === "visual_line") {
+          const carets = record.anchor && record.focus ? [record.anchor, record.focus] : [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
+          const [anchor_index, focus_index] = carets.map(({ node, offset }) => text_window.index_at(node, offset));
+          if (anchor_index === void 0 || focus_index === void 0) return;
+          if (line_length_at(text_window.text, caret_of_boundary(text_window.text, focus_index)) > MAX_OBJECT_LINE_CHARS) return;
+          switch_mode(record, "visual", page_text);
+        }
+        sync_visual_ends(record, selection, page_text);
+        if (!(record.anchor && record.focus)) return;
+        const { text } = text_window;
+        const [anchor, caret] = [record.anchor, record.focus].map(({ node, offset }) => text_window.index_at(node, offset));
+        if (anchor === void 0 || caret === void 0) return;
+        const start2 = { anchor: clamp_index(text, anchor), caret: clamp_index(text, caret) };
+        let cursor = start2;
+        for (let step = 0; step < count; step++) {
+          const next = select_object_within_cap(text, cursor, TEXT_OBJECTS.get(op));
+          if (!next) break;
+          cursor = next;
+        }
+        if (cursor === start2) return;
+        [record.anchor, record.focus] = [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
+        paint_ends(record, selection, page_text);
+        show_focus(record.doc, selection);
+      }
+      function select_object_within_cap(text, cursor, object) {
+        if (line_length_at(text, cursor.caret) > MAX_OBJECT_LINE_CHARS) return void 0;
+        return select_object(text, cursor, object);
+      }
+      function line_length_at(text, index) {
+        const line_start = text.lastIndexOf("\n", index - 1) + 1;
+        const line_end = text.indexOf("\n", index);
+        return (line_end < 0 ? text.length : line_end) - line_start;
+      }
       function run_op(record, op, count, char) {
         if (op !== "line_up" && op !== "line_down") record.goal_x = void 0;
         if (FIND_CHAR_OPS.has(op) || FIND_REPEATS.has(op)) run_find(record, op, count, char);
         else if (op === "swap") swap_ends(record);
         else if (op === "yank") yank(record);
+        else if (TEXT_OBJECTS.has(op)) run_object(record, op, count);
         else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
         else move(record, op, count);
       }

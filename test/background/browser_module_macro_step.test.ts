@@ -294,6 +294,18 @@ test("a find records the find with its character and count, Space as a space, an
   ]);
 });
 
+test("a text object records its leaf, a and i as the prefixes of its two keys", async () => {
+  const { recorder, in_mode, steps_of } = world();
+  await recorder.start("a", false);
+  await in_mode(caret_mode("visual", "i w"));
+  await in_mode(caret_mode("visual_line", "a s", 2));
+  const kept = (await steps_of()).map(({ id, args, count }) => [id, args?.["object"], args?.["scope"] ?? null, count ?? null]);
+  assert.deepEqual(kept, [
+    ["visual.object", "word", "inner", null],
+    ["visual.object", "sentence", "around", 2],
+  ]);
+});
+
 test("an Escape bound to another mode records nothing, as the module leaves to normal", async () => {
   const remapped = compiled({ ...empty_config(), keymap: { caret: { "<Escape>": { id: "mode.set", args: { mode: "visual" } } } } } as never);
   const { recorder, in_mode, steps_of } = world({ keymap: remapped });

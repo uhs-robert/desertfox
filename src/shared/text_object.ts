@@ -2,9 +2,10 @@
 // A line is cut into units that alternate between text and blanks. `inner` is one unit, `around` adds the blank unit beside a text unit, or the text unit after a blank one.
 // Objects stay on the caret's line: a block edge is where a sentence on a page ends.
 
-import type { Cursor } from "./selection_state.ts";
-import { char_class } from "../../shared/text_motion.ts";
+import { char_class } from "./text_motion.ts";
 
+// The caret and the anchor of a visual selection as two character indexes. Visual mode selects both, and every character between.
+export type Cursor = { anchor: number; caret: number };
 export type TextObject = { object: "word" | "sentence"; scope: "around" | "inner" };
 
 type Unit = { from: number; to: number; blank: boolean };

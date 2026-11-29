@@ -338,4 +338,30 @@ export async function run_cases(context) {
     await poll_until("the replay to land after contains", async () => (await from_intro()) === 18, { timeout_ms: 8000 });
     await poll_until("the replayed Escape to give the pref back", async () => !(await caret_pref()), { timeout_ms: 5000 });
   });
+
+  await run_case("v v i w y typed on about:support record the text object in qa, and @a replays it to copy the same word", async () => {
+    await home("bmm_macro_object");
+    const caret_pref = () => chrome(`(async () => Services.prefs.getBoolPref("accessibility.browsewithcaret", false))()`);
+    const clipboard = () => chrome(`(async () => { const transfer = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable); transfer.init(null); transfer.addDataFlavor("text/plain"); Services.clipboard.getData(transfer, Services.clipboard.kGlobalClipboard, null); const data = {}; try { transfer.getTransferData("text/plain", data); } catch (_) { return ""; } return data.value.QueryInterface(Ci.nsISupportsString).data; })()`);
+    const set_clipboard = (text) => chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(text)}); })()`);
+    // The caret on the a of "This page contains", so i w takes page.
+    const intro_caret = () => in_selected_page(`(win) => { const walker = win.document.createTreeWalker(win.document.body, 4); for (let node = walker.nextNode(); node; node = walker.nextNode()) { if (/^\\s*This page contains/.test(node.data) && node.parentElement?.checkVisibility()) { win.getSelection().collapse(node, node.data.search(/\\S/) + 6); return true; } } return false; }`);
+    await open_tab("about:support");
+    await focus_page();
+    await poll_until("the caret at the intro on about:support", intro_caret, { timeout_ms: 5000 });
+    await start_recording("a");
+    await set_clipboard("macro-sentinel");
+    await press_keys("v", "v", "i", "w", "y");
+    await poll_until("y to copy the word i w took", async () => (await clipboard()) === "page", { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    const macro = await stop_recording();
+    const kept = macro.map((step) => `${step.id}${step.args?.object === undefined ? "" : `:${step.args.object}:${step.args.scope}`}`).join(" ");
+    expect(kept === "mode.set mode.set visual.object:word:inner visual.act mode.escape", `the macro holds ${JSON.stringify(macro)}`);
+    await poll_until("the caret back at the intro", intro_caret, { timeout_ms: 5000 });
+    await set_clipboard("macro-sentinel");
+    await press_keys("@", "a");
+    await poll_until("the replayed i w y to copy page", async () => (await clipboard()) === "page", { timeout_ms: 8000 });
+    await poll_until("the replayed Escape to give the pref back", async () => !(await caret_pref()), { timeout_ms: 5000 });
+  });
 }

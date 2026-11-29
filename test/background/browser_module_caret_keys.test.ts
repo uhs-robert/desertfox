@@ -25,13 +25,14 @@ const pairs = (rows: CaretKeyRow[] | undefined) => (rows ?? []).map((row) => `${
 
 const CARET_DEFAULTS = ["$=line_end", "0=line_start", "B=big_word_back", "E=big_word_end_forward", "G=text_end", "W=big_word_forward", "^=line_first", "b=word_back", "e=word_end_forward", "g E=big_word_end_back", "g e=word_end_back", "g g=text_start", "h=char_back", "j=line_down", "k=line_up", "l=char_forward", "w=word_forward"];
 const FIND_DEFAULTS = [",=find_repeat_back", ";=find_repeat", "F=find_char_back", "T=find_till_back", "f=find_char_forward", "t=find_till_forward"];
+const OBJECT_DEFAULTS = ["a s=object_sentence", "a w=object_word", "i s=object_sentence_inner", "i w=object_word_inner"];
 
-test("the default keymap gives each caret mode its moves, and the visual modes o and y", () => {
+test("the default keymap gives each caret mode its moves, and the visual modes o, y and the text objects", () => {
   const tables = caret_rows_of(compiled(), real_check)!;
   assert.deepEqual(pairs(tables.caret), [...CARET_DEFAULTS, ...FIND_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
-  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort());
-  assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort());
-  assert.deepEqual([tables.caret!.length, tables.visual!.length, tables.visual_line!.length], [25, 26, 27]);
+  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort());
+  assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort());
+  assert.deepEqual([tables.caret!.length, tables.visual!.length, tables.visual_line!.length], [25, 30, 31]);
   // The arrows stay Firefox's own moves, the page finds have no op, and the live repeat under f is no row.
   for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|live|^[nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
   assert.deepEqual(caret_keys_of(tables), tables);

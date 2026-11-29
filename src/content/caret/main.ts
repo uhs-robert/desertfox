@@ -12,7 +12,7 @@ import type { FindColors } from "./find_paint.ts";
 import type { FindView } from "./find_mode.ts";
 import { browser_find_deps, create_find, read_find_colors } from "./find_session.ts";
 import { create_page_text } from "./page_text.ts";
-import { select_object } from "./text_object.ts";
+import { select_object } from "../../shared/text_object.ts";
 import { scroll_to_index, screen_line_target } from "./screen_line.ts";
 import { create_selection_mirror, selections_of } from "./selection_mirror.ts";
 import { create_sessions, SESSION_MODES } from "./caret_session.ts";

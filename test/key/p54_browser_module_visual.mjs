@@ -338,11 +338,11 @@ export async function run_cases(context) {
   });
 
   // Two paragraphs at the top of about:support, "one two.three" and "four, five", and the caret at `offset` in the first, for the word moves the module runs on its text window.
-  const words_at_top = (offset) =>
+  const words_at_top = (offset, texts = ["one two.three", "four, five"]) =>
     in_selected_page(`(win) => {
       const box = win.document.createElement("div");
       box.id = "desertfox-words";
-      for (const text of ["one two.three", "four, five"]) box.append(Object.assign(win.document.createElement("p"), { textContent: text }));
+      for (const text of ${JSON.stringify(texts)}) box.append(Object.assign(win.document.createElement("p"), { textContent: text }));
       win.document.body.prepend(box);
       win.getSelection().collapse(box.firstChild.firstChild, ${offset});
       return true;
@@ -738,6 +738,49 @@ export async function run_cases(context) {
     await selection_settles("and e comes back to four's line only", second_only);
     await press_keys("-k", "Escape");
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("aw iw as is on about:support select the word or sentence at the caret, grow on repeat and with a count, and leave line visual mode for visual mode", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    // "one two. Three four.": two at 4-6, its dot at 7, Three at 9-13 and four. at 15-19.
+    const at_caret = async (offset) => {
+      await press_keys("v");
+      await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+      await in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").firstChild.firstChild, ${offset}); return true; }`);
+    };
+    // The next v waits for the bar to say NORMAL, so the extension no longer reads it as a key of the visual mode that ended.
+    const leave = async () => {
+      await press_keys("-k", "Escape");
+      await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 8000 });
+      await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    };
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await words_at_top(5, ["one two. Three four.", "five six"]);
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await press_keys("iw");
+    await word_ends_settle("i w takes two", [1, 7], [1, 4], (now) => now.text === "two");
+    await press_keys("iw");
+    await word_ends_settle("i w again takes the dot", [1, 8], [1, 4]);
+    await press_keys("aw");
+    await word_ends_settle("a w takes the space and Three", [1, 14], [1, 4], (now) => now.text === "two. Three");
+    await leave();
+    await at_caret(1);
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await press_keys("2as");
+    await word_ends_settle("2 a s takes both sentences of the line", [1, 20], [1, 0], (now) => now.text === "one two. Three four.");
+    await leave();
+    await at_caret(10);
+    await press_keys("V");
+    await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+    await press_keys("is");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await word_ends_settle("i s from line visual mode takes the sentence V started in", [1, 20], [1, 9], (now) => now.text === "Three four.");
+    await leave();
     await close_selected_tab();
   });
 
