@@ -132,6 +132,47 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("v in caret mode on about:support shows VISUAL, and l then extends the selection", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await press_keys("l");
+    await selection_settles("l extends the selection", (now) => !now.collapsed && now.text.length > 1);
+    expect((await bar_mode()) === "VISUAL", "the mode stays on");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("V after v j j j on about:support keeps the anchor and takes whole lines, and V V in line visual mode ends in caret mode with no highlight", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    const anchor_of = () => in_selected_page(`(win) => { const s = win.getSelection(); return { text: s.anchorNode?.textContent?.slice(0, 40), offset: s.anchorOffset, length: s.toString().length, collapsed: s.isCollapsed }; }`);
+    const start = await anchor_of();
+    await press_keys("j", "j", "j");
+    const grown = await selection_settles("j j j grow the selection", (now) => now.text.length > 1);
+    await press_keys("V");
+    await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+    const lines = await selection_settles("V takes whole lines", (now) => now.text.length >= grown.text.length);
+    const after = await anchor_of();
+    expect(after.text === start.text, `V moved the anchor from ${JSON.stringify(start)} to ${JSON.stringify(after)}`);
+    expect(lines.text.length >= grown.text.length, "V kept the lines the move had covered");
+    await press_keys("V");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    const ended = await anchor_of();
+    expect(ended.collapsed, `the highlight stayed in caret mode: ${JSON.stringify(ended)}`);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case(";V on about:support labels prose, and a pick starts VISUAL with the picked paragraph selected and no Enter", async () => {
     await pick_intro([";", "V"]);
     await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });

@@ -294,8 +294,8 @@ export type SidebarKeyRow = { keys: string[]; id: SidebarCommandId };
 export const TAB_RANGE_KEY_KINDS = ["move", "act", "end"] as const;
 export type TabRangeKeyKind = (typeof TAB_RANGE_KEY_KINDS)[number];
 export type TabRangeKeyRow = { keys: string[]; kind: TabRangeKeyKind };
-// The keys of caret and visual mode on a parent-process about: page, from the keymap's `caret`, `visual` and `visual_line` modes, one table per mode. Each op is a move or act the module runs itself: the `char`, `line` and `word` moves go back or forward, `line_start` and `line_end` are 0 and $, `text_start` and `text_end` are gg and G, and `swap` (o) and `yank` (y) run in a visual mode only. Rows of one or two key tokens, as in the sidebar table. Counts stay with the module: a digit from 1 to 9, and a 0 after one, is always a count.
-export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank"] as const;
+// The keys of caret and visual mode on a parent-process about: page, from the keymap's `caret`, `visual` and `visual_line` modes, one table per mode. Each op is a move or act the module runs itself: the `char`, `line` and `word` moves go back or forward, `line_start` and `line_end` are 0 and $, `text_start` and `text_end` are gg and G, and `swap` (o) and `yank` (y) run in a visual mode only, and `to_caret`, `to_visual` and `to_visual_line` are the `mode.set` switches (v and V). Rows of one or two key tokens, as in the sidebar table. Counts stay with the module: a digit from 1 to 9, and a 0 after one, is always a count.
+export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line"] as const;
 export type CaretKeyOp = (typeof CARET_KEY_OPS)[number];
 export const CARET_KEY_MODES = ["caret", "visual", "visual_line"] as const;
 export type CaretKeyMode = (typeof CARET_KEY_MODES)[number];
@@ -382,7 +382,8 @@ export const MAX_WHICH_KEY_MODE_PANELS = 16;
 export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>> };
 // The default table is about 13 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
-export const MAX_WHICH_KEY_PANELS = 64;
+export const MAX_WHICH_KEY_PANELS = 256;
+export const LEGACY_MAX_WHICH_KEY_PANELS = 64;
 export const MAX_WHICH_KEY_ROWS = 80;
 export const MAX_WHICH_KEY_TITLE_PARTS = MAX_SEQUENCE_KEYS;
 export const MAX_WHICH_KEY_LABEL_CHARS = 60;
@@ -407,12 +408,13 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `visual_hints`: a page session takes the `caret` and `visual` actions, each with the `prose` filter, on a parent-process about: page. A pick starts caret or visual mode on the picked element (`mode.caret`, `mode.visual`), so the extension sends them only to a module that also says `visual_mode`.
 // `hint_media`: a page session takes the `media` filter (the page's `video` and `audio` elements) with `follow`, which plays or pauses the picked element, and `yank`, which copies its web address.
 // `hint_grab`: a page session takes the `grab` action, first with the `draggable` filter, whose pick holds the source and answers with the token of the target pass, then with the `drop` filter, whose pick waits for the user's Enter and drags the source onto the target.
+// `which_key_256`: the module takes up to MAX_WHICH_KEY_PANELS (256) panels in the which-key table. A module without it takes LEGACY_MAX_WHICH_KEY_PANELS and drops the whole table over that, so the extension trims to that count for it.
 // `devtools_cmdline`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
 // `cmdline_hints`: the module answers `page_hints.start_line`, so the typed line `hint` (`;;`) starts a page hint session on a locked page.
-export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, hint_grab: 14 } as const;
+export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 15 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 16 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;

@@ -112,6 +112,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     module_exports: {} as Record<string, unknown>,
     // The prefs an enterprise policy locks, for `Services.prefs.prefIsLocked`.
     locked_prefs: new Set<string>(),
+    // How many times a bool pref was set or a pref cleared, so a test sees a give-back and take that ends with the same value.
+    pref_writes: 0,
     // The container service the status bar reads names from. Unset, as in a build with no containers.
     identity_service: undefined as unknown,
     errors,
@@ -175,6 +177,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       },
       // Setters change the value and tell the observers, as Firefox does.
       setBoolPref(name: string, value: boolean) {
+        firefox.pref_writes++;
         prefs.set(name, value);
         pref_observers.forEach((observer) => observer());
       },
@@ -184,6 +187,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       prefHasUserValue: (name: string) => prefs.has(name),
       prefIsLocked: (name: string) => firefox.locked_prefs.has(name),
       clearUserPref(name: string) {
+        firefox.pref_writes++;
         prefs.delete(name);
         pref_observers.forEach((observer) => observer());
       },

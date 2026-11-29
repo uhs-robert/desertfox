@@ -499,7 +499,7 @@ test("which-key reads Focus left and Focus right for eh and el, with the order i
   assert.equal(rows.find((row) => row.keys === "k")?.command, "Focus page");
   assert.equal(rows.find((row) => row.keys === "e")?.command, "Focus sidebar");
   assert.equal(rows.find((row) => row.keys === "D")?.command, "Focus DevTools");
-  assert.match(rows.find((row) => row.keys === "h")!.description, /^Focus the other pane, then DevTools, then the sidebar there\./);
+  assert.match(rows.find((row) => row.keys === "h")!.description, /^Focus DevTools, then the other pane, then the sidebar there\./);
 });
 
 test("which-key reads Move left, Move right and Dock DevTools at the bottom for eH, eL and eJ, and eK stays free", () => {

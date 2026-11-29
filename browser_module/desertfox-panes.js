@@ -257,13 +257,20 @@
       return done();
     }
 
-    // The page's neighbours on one side, nearest first: the other split pane, then DevTools docked on that side, then the sidebar on that side.
+    // The page's neighbours on one side, nearest first: DevTools docked on that side, then the other split pane, then the sidebar on that side.
     // From the right pane the sidebar on the left is two moves away, through the left pane.
     async function focus_direction({ direction }) {
       const where = focused_window();
       if (where.problem) return refuse(where.problem);
       const { win, gBrowser, tab } = where;
       if (!split_supported(tab)) return refuse(NOT_SUPPORTED);
+      const place = focus_place(where);
+      if (place.problem) return refuse(place.problem);
+      if (place.sidebar) return focus_page_from_sidebar(where, direction);
+      if (place.toolbox) return focus_page_from_toolbox(where, place.toolbox, direction);
+      // A side toolbox docks inside the page's own tab, so it is nearer than the other split pane.
+      const { toolbox, problem } = docked_toolbox(tab);
+      if (toolbox?.hostType === direction) return focus_toolbox(toolbox);
       if (tab.splitview) {
         const pane = pane_toward(win, tab, direction);
         if (pane.problem) return refuse(pane.problem);
@@ -273,14 +280,46 @@
           return done();
         }
       }
-      const { toolbox, problem } = docked_toolbox(tab);
+      // Without the shim, DevTools may sit on this side unseen, so the sidebar is not the answer.
       if (problem === NOT_SUPPORTED) return refuse(NOT_SUPPORTED);
-      if (toolbox?.hostType === direction) return focus_toolbox(toolbox);
       const sidebar_side = sidebar_side_of(win);
       if (sidebar_side === undefined) return refuse(NOT_SUPPORTED);
       if (sidebar_side !== direction) return refuse(`Nothing to focus on the ${direction}`);
       // A move never opens the sidebar, ee does.
       return focus_sidebar({ may_open: false });
+    }
+
+    // Only the direction away from the sidebar's side leads to the page. A move from the sidebar never refocuses it.
+    function focus_page_from_sidebar(where, direction) {
+      const sidebar_side = sidebar_side_of(where.win);
+      if (sidebar_side === undefined) return refuse(NOT_SUPPORTED);
+      if (sidebar_side === direction) return refuse(`Nothing to focus on the ${direction}`);
+      return focus_page_nearest(where, sidebar_side);
+    }
+
+    // DevTools docked at the bottom has no left or right direction toward the page, so it refuses both.
+    function focus_page_from_toolbox(where, toolbox, direction) {
+      if (toolbox.hostType === direction || !["left", "right"].includes(toolbox.hostType)) return refuse(`Nothing to focus on the ${direction}`);
+      // A side toolbox docks inside its own tab's browser container, so the page next to it is that tab's, never the other split pane.
+      return focus_tab_page(where.tab);
+    }
+
+    function focus_tab_page(tab) {
+      if (!has_function(tab.linkedBrowser, "focus")) return refuse(NOT_SUPPORTED);
+      tab.linkedBrowser.focus();
+      return done();
+    }
+
+    // The page the focus enters from `side`: in a split view, the pane on that side.
+    function focus_page_nearest({ win, gBrowser, tab }, side) {
+      let target = tab;
+      if (tab.splitview) {
+        const pane = pane_toward(win, tab, side);
+        if (pane.problem) return refuse(pane.problem);
+        if (pane.tab) target = pane.tab;
+      }
+      if (target !== tab) gBrowser.selectedTab = target;
+      return focus_tab_page(target);
     }
 
     // The panes by where they show, so a right-to-left window needs no special case.
