@@ -1275,14 +1275,15 @@ test("visual mode: is and as take the sentence at the caret, grow by the next on
   assert.deepEqual(w.ends_after(22, 23, ["i", "s"]), [21, 30], "the next line's sentence is its own");
 });
 
-test("visual mode: a sentence object on a line over 20,000 characters does nothing, and a word object still works there", () => {
+test("visual mode: no object runs on a line over 20,000 characters, so 99aw there costs no walks of the line", () => {
   const w = sentences_world(`${"word ".repeat(4_000)}end.`);
   w.run("mode.visual");
   assert.deepEqual(w.ends_after(1, 2, ["i", "s"]), [1, 2], "the selection stays");
-  assert.deepEqual(w.ends_after(1, 2, ["i", "w"]), [0, 4]);
+  assert.deepEqual(w.ends_after(1, 2, ["9", "9", "a", "w"]), [1, 2], "and 99aw takes no word");
   const short = sentences_world(`${"word ".repeat(3_999)}end.`);
   short.run("mode.visual");
   assert.deepEqual(short.ends_after(1, 2, ["i", "s"]), [0, 19_999], "a line of 19,999 characters takes its sentence");
+  assert.deepEqual(short.ends_after(1, 2, ["i", "w"]), [0, 4], "and its word");
 });
 
 test("line visual mode: a text object goes to charwise visual mode first, as on a web page, and picks from the caret's character", () => {
@@ -1313,6 +1314,14 @@ test("a text object on a page with no text window, or with its caret outside the
   line.run("mode.visual", { line: 1 });
   moves_of(line, ["a", "w"]);
   assert.deepEqual(line.reported(), ["visual_line"], "line visual mode stays");
+  const shadow_line = words_world();
+  shadow_line.run("mode.caret");
+  Object.assign(shadow_line.shown.selection, { rangeCount: 1, focusNode: { nodeType: 3, data: "shadow" }, focusOffset: 0 });
+  shadow_line.type("V");
+  const line_ends = [shadow_line.shown.selection.anchorOffset, shadow_line.shown.selection.focusOffset];
+  assert.deepEqual(moves_of(shadow_line, ["i", "w"]), [], "line visual mode with its carets in a shadow tree paints nothing");
+  assert.deepEqual([shadow_line.shown.selection.anchorOffset, shadow_line.shown.selection.focusOffset], line_ends);
+  assert.equal(shadow_line.reported().at(-1), "visual_line", "and keeps the mode");
   const shadow = words_world();
   shadow.run("mode.visual");
   Object.assign(shadow.shown.selection, { rangeCount: 1, anchorNode: { nodeType: 3, data: "shadow" }, anchorOffset: 0, focusNode: { nodeType: 3, data: "shadow" }, focusOffset: 1 });

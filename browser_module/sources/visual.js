@@ -211,8 +211,8 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       ["object_sentence", { object: "sentence", scope: "around" }],
       ["object_sentence_inner", { object: "sentence", scope: "inner" }],
     ]);
-    // Intl.Segmenter cuts the caret's whole line into sentences, so a longer line takes no sentence object.
-    const MAX_SENTENCE_LINE_CHARS = 20_000;
+    // Each step of a count cuts the caret's whole line into words or sentences again, so a longer line takes no object and a held count cannot stall chrome code.
+    const MAX_OBJECT_LINE_CHARS = 20_000;
     const VISUAL_ONLY_OPS = new Set(["swap", "yank", ...TEXT_OBJECTS.keys()]);
     const MAX_COUNT = 99;
     const SCROLLS = /^(auto|scroll)$/;
@@ -669,13 +669,18 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       if (last) move(record, op, count, { unit: "find", find: repeated_find(last, reverses), count: 1, again: true });
     }
 
-    // A text object leaves line visual mode for charwise visual mode first, as on the web page. Each step of the count picks or grows once (`select_object`), and a refusal keeps what the steps before took. A page with no text window, or a caret it cannot place, changes nothing.
+    // A text object leaves line visual mode for charwise visual mode first, as on the web page. Each step of the count picks or grows once (`select_object`), and a refusal keeps what the steps before took. A page with no text window, a caret it cannot place or a line over MAX_OBJECT_LINE_CHARS changes nothing.
     function run_object(record, op, count) {
       const selection = record.doc.defaultView.getSelection();
       const page_text = text_window_once(record);
       const text_window = page_text();
       if (!text_window || selection.rangeCount === 0) return;
-      if (record.mode === "visual_line") switch_mode(record, "visual", page_text);
+      if (record.mode === "visual_line") {
+        // A caret the window cannot place (a shadow tree) refuses here, before the switch, so line visual mode and its selection stay.
+        const carets = record.anchor && record.focus ? [record.anchor, record.focus] : [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
+        if (carets.some(({ node, offset }) => text_window.index_at(node, offset) === undefined)) return;
+        switch_mode(record, "visual", page_text);
+      }
       sync_visual_ends(record, selection, page_text);
       if (!(record.anchor && record.focus)) return;
       const { text } = text_window;
@@ -695,7 +700,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     }
 
     function select_object_within_cap(text, cursor, object) {
-      if (object.object === "sentence" && line_length_at(text, cursor.caret) > MAX_SENTENCE_LINE_CHARS) return undefined;
+      if (line_length_at(text, cursor.caret) > MAX_OBJECT_LINE_CHARS) return undefined;
       return select_object(text, cursor, object);
     }
 

@@ -452,7 +452,7 @@
         ["object_sentence", { object: "sentence", scope: "around" }],
         ["object_sentence_inner", { object: "sentence", scope: "inner" }]
       ]);
-      const MAX_SENTENCE_LINE_CHARS = 2e4;
+      const MAX_OBJECT_LINE_CHARS = 2e4;
       const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank", ...TEXT_OBJECTS.keys()]);
       const MAX_COUNT = 99;
       const SCROLLS = /^(auto|scroll)$/;
@@ -826,7 +826,11 @@
         const page_text = text_window_once(record);
         const text_window = page_text();
         if (!text_window || selection.rangeCount === 0) return;
-        if (record.mode === "visual_line") switch_mode(record, "visual", page_text);
+        if (record.mode === "visual_line") {
+          const carets = record.anchor && record.focus ? [record.anchor, record.focus] : [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
+          if (carets.some(({ node, offset }) => text_window.index_at(node, offset) === void 0)) return;
+          switch_mode(record, "visual", page_text);
+        }
         sync_visual_ends(record, selection, page_text);
         if (!(record.anchor && record.focus)) return;
         const { text } = text_window;
@@ -845,7 +849,7 @@
         show_focus(record.doc, selection);
       }
       function select_object_within_cap(text, cursor, object) {
-        if (object.object === "sentence" && line_length_at(text, cursor.caret) > MAX_SENTENCE_LINE_CHARS) return void 0;
+        if (line_length_at(text, cursor.caret) > MAX_OBJECT_LINE_CHARS) return void 0;
         return select_object(text, cursor, object);
       }
       function line_length_at(text, index) {
