@@ -1,12 +1,13 @@
 // The workspace sheet of the browser module: a tab group whose tabs are all hidden shows no label, on the horizontal and the vertical strip, and the label comes back with a shown tab.
 import { module_steps } from "./browser_module_steps.mjs";
+import { evaluate_in_background } from "./rdp.mjs";
 
 export const areas = ["tabs"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, on_teardown, rdp } = context;
   const steps = module_steps(context);
   const { chrome, home } = steps;
 
@@ -104,4 +105,40 @@ export async function run_cases(context) {
   await group_case("a group whose tabs are all hidden shows no label on the horizontal strip", false);
   await group_case("a group whose tabs are all hidden shows no label on the vertical strip", true);
   on_teardown(() => remove_group());
+  // The module stores Firefox's choice when the pref turns on and keeps it when the pref turns off, so the teardown removes it for the next piece.
+  on_teardown(() =>
+    chrome(`(async () => {
+      const { ExtensionSettingsStore } = ChromeUtils.importESModule("resource://gre/modules/ExtensionSettingsStore.sys.mjs");
+      await ExtensionSettingsStore.initialize();
+      ExtensionSettingsStore.removeSetting("desertfox@uhs-robert", "tabHideNotification", "desertfox@uhs-robert");
+    })()`));
+
+  // With the module on, Firefox's "Keep Tabs Hidden" notice is already accepted for DesertFox and for no other id, so tabs.hide opens no notice panel.
+  // The case checks the stored choice Firefox reads before it opens the panel, then hides a tab through the real tabs.hide.
+  await run_case("with the module on, tabs.hide from DesertFox opens no notice panel", async () => {
+    const confirmed = (id) =>
+      chrome(`(async () => {
+        const { ExtensionControlledPopup } = ChromeUtils.importESModule("resource:///modules/ExtensionControlledPopup.sys.mjs");
+        return new ExtensionControlledPopup({ confirmedType: "tabHideNotification" }).userHasConfirmed(${JSON.stringify(id)});
+      })()`);
+    await poll_until("the notice to be accepted for DesertFox", () => confirmed("desertfox@uhs-robert"), { timeout_ms: 8000 });
+    expect(!(await confirmed("someone.else@example.test")), "another id is not accepted");
+    expect((await evaluate_in_background(rdp, "desertfox@uhs-robert", `typeof browser.tabs.hide`)) === "function", "tabs.hide is available to DesertFox");
+    const tab_id = await chrome(`(async () => {
+      const w = ${W};
+      const tab = w.gBrowser.addTrustedTab("about:blank");
+      Services.desertfox_key_test_hide_tab = tab;
+      const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+      return ExtensionParent.apiManager.global.tabTracker.getId(tab);
+    })()`);
+    try {
+      const hidden = await evaluate_in_background(rdp, "desertfox@uhs-robert", `browser.tabs.hide(${tab_id})`);
+      expect(Array.isArray(hidden) && hidden.includes(tab_id), "the tab was hidden");
+      await steps.chrome(`(async () => new Promise((resolve) => ${W}.setTimeout(resolve, 600)))()`);
+      const state = await chrome(`(async () => ${W}.document.getElementById("extension-notification-panel")?.state ?? null)()`);
+      expect(state !== "open" && state !== "showing", `the notice panel is ${state}`);
+    } finally {
+      await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(Services.desertfox_key_test_hide_tab); Services.desertfox_key_test_hide_tab = undefined; })()`);
+    }
+  });
 }
