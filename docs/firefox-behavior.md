@@ -134,10 +134,15 @@ Result: yes, it still animates. Both runs gave 19 distinct positions and ended a
 These are Firefox defaults that the design relies on. Nobody has measured them in this project yet.
 
 - Events that a content script creates, such as the mouse and drag events of the grab keys (`;g`, `;G`), have `isTrusted` false. A page that checks `isTrusted` ignores them, so the drag does not work there. See [the grab keys](../src/content/grab/README.md).
+- When focus is in page content and not in a field, `/` starts Quick Find and `'` starts links-only Quick Find. DesertFox cancels both keys outside insert, ignore, hint and cmdline mode, see [Keys and modes](design/keys.md#keys-and-modes).
+
+## Grab on locked pages
+
+Measured in the grab spike.
+
 - Drag, pointer and mouse events built in chrome or in a frame script report `isTrusted` true to the page (measured in the grab spike).
 - about:addons has no drag reorder in Firefox 161.
 - about:preferences reorders its lists through `moz-reorderable-list`, with the attributes `itemselector` and `dragselector`.
-- When focus is in page content and not in a field, `/` starts Quick Find and `'` starts links-only Quick Find. DesertFox cancels both keys outside insert, ignore, hint and cmdline mode, see [Keys and modes](design/keys.md#keys-and-modes).
 
 ## Iframe color-scheme and the first paint (issue 243)
 
