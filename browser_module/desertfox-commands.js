@@ -341,6 +341,20 @@
     const branch = (node) => ({ kind: "branch", children: Object.fromEntries(Object.entries(node.children).map(([token, child]) => [token, typeof child === "string" || "native" in child ? { kind: "leaf", steps: [], scope: child } : branch(child)])) });
     return { format_version: COMPILED_KEYMAP_VERSION, modes: { normal: branch(tree) }, mode_indicator: "off", which_key_delay_ms: 0, toast_ms: 0, toast_error_ms: 0 };
   }
+  function rows_matcher_keymap_of(mode, rows) {
+    const root = { kind: "branch", children: {} };
+    const put = (at, token, node) => void Object.defineProperty(at.children, token, { value: node, enumerable: true, writable: true, configurable: true });
+    for (const { keys, op } of rows) {
+      let at = root;
+      for (const token of keys.slice(0, -1)) {
+        if (!Object.hasOwn(at.children, token)) put(at, token, { kind: "branch", children: {} });
+        at = at.children[token];
+      }
+      const leaf = { kind: "leaf", steps: [], op };
+      put(at, keys.at(-1), leaf);
+    }
+    return { format_version: COMPILED_KEYMAP_VERSION, modes: { [mode]: root }, mode_indicator: "off", which_key_delay_ms: 0, toast_ms: 0, toast_error_ms: 0 };
+  }
   var ANY_ELEMENT_FILTERS = [void 0, "all", "clickable"];
   var LINK_FILTERS = [...ANY_ELEMENT_FILTERS, "links"];
 
@@ -398,6 +412,7 @@
     const LINE_HOLD_MS = 1500;
     const MAX_HELD_CHARS = 32;
     let walks = /* @__PURE__ */ new WeakMap();
+    let mode_walks = /* @__PURE__ */ new WeakMap();
     const tree_texts = /* @__PURE__ */ new WeakMap();
     const ignored = /* @__PURE__ */ new WeakMap();
     const inserted = /* @__PURE__ */ new WeakMap();
@@ -949,6 +964,7 @@
         } else {
           walks = /* @__PURE__ */ new WeakMap();
           paste_armed = /* @__PURE__ */ new WeakMap();
+          mode_walks = /* @__PURE__ */ new WeakMap();
         }
         for (const held_win of win ? [win] : [...holds.keys()]) end_hold(held_win);
       },
@@ -958,5 +974,34 @@
       ignores: is_ignored,
       field_key
     });
+    const pending_source = (mode) => `keymap:${mode}`;
+    function end_mode_walk(win, mode) {
+      const walk = mode_walks.get(win);
+      if (!walk || mode !== void 0 && walk.mode !== mode) return;
+      mode_walks.delete(win);
+      core2.set_pending_keys(win, pending_source(walk.mode), void 0);
+    }
+    function feed_mode(win, mode, event) {
+      const token = event_to_token(event);
+      if (token === null) return void 0;
+      const rows = core2.keymap_mode_rows(win, mode);
+      if (!rows) return void end_mode_walk(win);
+      const text = JSON.stringify(rows);
+      let walk = mode_walks.get(win);
+      const lost_panel = walk?.pending === true && core2.module_pending(win)?.source !== pending_source(mode);
+      if (walk?.mode !== mode || walk.text !== text || lost_panel) {
+        end_mode_walk(win);
+        walk = { mode, text, matcher: create_matcher(rows_matcher_keymap_of(mode, rows)), pending: false };
+        mode_walks.set(win, walk);
+      }
+      const result = walk.matcher.feed(mode, token);
+      const held_match = result.kind_ === "match" && result.held_?.length > 0;
+      walk.pending = result.kind_ === "pending" || held_match;
+      if (walk.pending) core2.set_pending_keys(win, pending_source(mode), result.keys, { held: result.held_ !== void 0 });
+      else core2.set_pending_keys(win, pending_source(mode), void 0);
+      if (result.kind_ === "pending") return { pending: true };
+      return result.kind_ === "match" ? { op: result.leaf.op } : void 0;
+    }
+    core2.share_keymap_modes?.({ feed: feed_mode, reset: end_mode_walk });
   }
 })();

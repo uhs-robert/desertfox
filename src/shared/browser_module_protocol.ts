@@ -351,6 +351,17 @@ export const ITEM_KEY_MODES = ["item", "item_visual"] as const;
 export type ItemKeyMode = (typeof ITEM_KEY_MODES)[number];
 export type ItemKeyRow = { keys: string[]; op: ItemKeyOp };
 export type ItemKeys = Partial<Record<ItemKeyMode, ItemKeyRow[]>>;
+// The keymap modes the module matches on a surface of its own, one closed op list per mode. The module maps each op to an action of its own table, so a row never names a key to type or an element to act on. Rows may be chords and run up to MAX_SEQUENCE_KEYS tokens, the depth the shared matcher walks in the tree.
+// `popup` walks Firefox's menus and panels: the moves are the arrow keys and Home and End there, `activate` is Enter, `close` closes the menu and `which_key` shows the mode's root list. A row that binds `<Enter>` to `activate` or `<Escape>` to `close` leaves the key to Firefox, whose own Enter and Escape do that and more (Escape closes one submenu level).
+export const KEYMAP_MODE_OPS = { popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"] } as const;
+export type KeymapModeName = keyof typeof KEYMAP_MODE_OPS;
+// A list literal, not `Object.keys`, so a bundle that reads neither drops both. test/shared/browser_module_keymap_modes.test.ts keeps it whole.
+export const KEYMAP_MODE_NAMES = ["popup"] as const satisfies readonly KeymapModeName[];
+export type KeymapModeOp<M extends KeymapModeName = KeymapModeName> = (typeof KEYMAP_MODE_OPS)[M][number];
+export type KeymapModeRow<M extends KeymapModeName = KeymapModeName> = { keys: string[]; op: KeymapModeOp<M> };
+export type KeymapModes = { [M in KeymapModeName]?: KeymapModeRow<M>[] };
+// The hello feature that lets the extension send each mode's rows and panels.
+export const KEYMAP_MODE_FEATURES = { popup: "popup_keymap" } as const satisfies Record<KeymapModeName, HelloFeature>;
 // The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`WhichKeyTable.media`) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: a first key whose group runs in media mode too (`;` and the hints, `:`), and exact two-key paths such as `sh`, `tM` and `wh`, written with a space. Every other key goes to the page. Digits count, and Escape always ends the mode.
 export const MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"] as const;
 export type MediaKeyAction = (typeof MEDIA_KEY_ACTIONS)[number];
@@ -409,10 +420,11 @@ export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes };
 // `grab_step_px`: the `grab_step_px` setting, the start step of the grab mode on a locked page, for a module with the `hint_grab_move` feature. A value off the GRAB_STEPS_PX ladder is left out, and the module then starts at its default.
 // `grab_keys`: the keys of the grab mode on a locked page, for a module with the `hint_grab_move` feature. An older module ignores the field, and a module that finds none or a bad one keeps its fixed table.
 // `item_keys`: the keys of item mode on the module's about: pages, for a module with the `item_mode` feature. An older module ignores the field.
+// `keymap_modes`: the rows of each keymap mode (KEYMAP_MODE_OPS), for a module with that mode's feature (KEYMAP_MODE_FEATURES). An older module ignores the field, and a surface whose rows are missing or bad keeps its fixed keys.
 // `media_keys`: the keys of the media mode on a locked page, for a module with the `hint_media_mode` feature. An older module ignores the field.
 // `caret_keys`: the user's keys of caret and visual mode on a parent-process about: page, for a module with the `caret_keys` feature. An older module ignores the field and keeps its fixed table.
 // `tab_range_keys`: the keys of a tab range in the strip. An older module ignores the field, and its sidebar leaves the `sidebar.visual` key to Firefox.
@@ -447,7 +459,9 @@ export type WhichKeyTablePanel = { title: string[]; rows: WhichKeyTableRow[] };
 export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"] as const;
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>> };
+// `keymap_modes` holds each keymap mode's panels, apart from `modes` so a mode may share a set's name: `root`, which `show_root_list(win, "keymap:<name>")` draws, and the prefix panels keyed by path, which a feature picks with the source `keymap:<name>` of `set_pending_keys`. An older module ignores the field.
+export type WhichKeyModePanels = { root?: WhichKeyTablePanel; panels: Record<string, WhichKeyTablePanel> };
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName, WhichKeyModePanels>> };
 // The default table is about 13 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 256;
@@ -487,10 +501,11 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `cmdline_hints`: the module answers `page_hints.start_line`, so the typed line `hint` (`;;`) starts a page hint session on a locked page.
 // `item_mode`: the module runs item mode on its own about: pages: the `item` page hint action on the `lists` filter (`I`), `mode.item`, the state's `item_keys` tables and the `item` and `item_visual` modes of `visual.report`.
 // `item_keys_2`: the module takes the item mode key rows of the tree keys (`za`, `zc`, `zo`) as dead keys, aligns downloads rows on `zt`, `zz` and `zb`, and redraws the box when the browser moves. The extension sends the tree key rows only to a module with this feature.
-export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24 } as const;
+// `popup_keymap`: the module walks Firefox's menus and panels by the state's `keymap_modes.popup` rows and draws `which_key.keymap_modes.popup`. Each keymap mode has a bit of its own, so a module that runs one surface on rows gets no rows for another.
+export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 25 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 26 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -799,6 +814,29 @@ export function item_keys_of(value: unknown): ItemKeys | undefined {
   return Object.keys(tables).length > 0 ? tables : undefined;
 }
 
+// One keymap mode's rows, or undefined when any is bad: then that surface keeps its fixed keys, and the other modes keep their rows. A row with an op this version does not know is skipped, so its key goes to Firefox and a newer extension can add ops.
+function keymap_mode_table_of<M extends KeymapModeName>(name: M, value: unknown): KeymapModeRow<M>[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_KEY_ROWS) return undefined;
+  const ops: readonly string[] = KEYMAP_MODE_OPS[name];
+  const rows: KeymapModeRow<M>[] = [];
+  for (const row of value) {
+    if (!is_record(row) || typeof row.op !== "string" || !Array.isArray(row.keys) || row.keys.length === 0 || row.keys.length > MAX_SEQUENCE_KEYS || !row.keys.every(is_key_token)) return undefined;
+    if (ops.includes(row.op)) rows.push({ keys: [...(row.keys as string[])], op: row.op as KeymapModeOp<M> });
+  }
+  return one_begins_another(rows.map((row) => row.keys.join(" "))) ? undefined : rows;
+}
+
+// The rows of every keymap mode the value names, or undefined when none is left. A name this version does not know is ignored.
+export function keymap_modes_of(value: unknown): KeymapModes | undefined {
+  if (!is_record(value)) return undefined;
+  const modes: Record<string, unknown> = {};
+  for (const name of KEYMAP_MODE_NAMES) {
+    const rows = value[name] === undefined ? undefined : keymap_mode_table_of(name, value[name]);
+    if (rows) modes[name] = rows;
+  }
+  return Object.keys(modes).length > 0 ? (modes as KeymapModes) : undefined;
+}
+
 // The media mode table, or undefined when any part is bad: then the module starts no media mode. A row with an action or value this version does not know is skipped, so a newer extension can add some. The rows follow the sidebar table's rules.
 const is_media_pass_path = (value: unknown): value is string => typeof value === "string" && value.split(" ").length <= 2 && value.split(" ").every(is_key_token);
 
@@ -904,9 +942,22 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (value.root !== undefined && !root) return undefined;
   const hint = value.hint === undefined ? undefined : which_key_panel_of(value.hint);
   if (value.hint !== undefined && !hint) return undefined;
+  let keymap_modes: WhichKeyTable["keymap_modes"];
+  if (value.keymap_modes !== undefined) {
+    if (!is_record(value.keymap_modes)) return undefined;
+    keymap_modes = {};
+    for (const name of KEYMAP_MODE_NAMES) {
+      const given = value.keymap_modes[name];
+      if (given === undefined) continue;
+      const mode_panels = is_record(given) ? which_key_panels_of(given.panels, MAX_WHICH_KEY_MODE_PANELS) : undefined;
+      const mode_root = is_record(given) && given.root !== undefined ? which_key_panel_of(given.root) : undefined;
+      if (!mode_panels || (is_record(given) && given.root !== undefined && !mode_root)) return undefined;
+      keymap_modes[name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
+    }
+  }
   const media = value.media === undefined ? undefined : which_key_panel_of(value.media);
   if (value.media !== undefined && !media) return undefined;
-  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }), ...(media && { media }), ...(modes && Object.keys(modes).length > 0 && { modes }) };
+  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }), ...(media && { media }), ...(modes && Object.keys(modes).length > 0 && { modes }), ...(keymap_modes && Object.keys(keymap_modes).length > 0 && { keymap_modes }) };
 }
 
 // Panels keyed by path, or undefined when any is bad. A path is a key path with no capture key, which the module could never match.
@@ -988,7 +1039,8 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const grab_keys = grab_keys_of(value.grab_keys);
   const grab_step_px = (GRAB_STEPS_PX as readonly unknown[]).includes(value.grab_step_px) ? (value.grab_step_px as number) : undefined;
   const item_keys = item_keys_of(value.item_keys);
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }) } };
+  const keymap_modes = keymap_modes_of(value.keymap_modes);
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }) } };
 }
 
 // What the module writes. The value comes from chrome code, so the extension treats it as foreign input: a size cap first, then the fields it reads. An older or newer module may send more fields, which are ignored.
