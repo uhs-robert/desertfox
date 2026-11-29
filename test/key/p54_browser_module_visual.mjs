@@ -495,6 +495,42 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("f t F T ; and , on about:support find the typed character in caret and visual mode, a count picks the match, and a repeated till find goes on", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    // "one two.three" and "four, five": e at 2, 11 and 12 of the first, the f of four just after the first line's break.
+    await words_at_top(0);
+    await press_keys("fe");
+    await word_ends_settle("f e goes to the e of one", [1, 2]);
+    await press_keys("2fe");
+    await word_ends_settle("2f e takes the second e after it, the last of three", [1, 12]);
+    await press_keys("Fo");
+    await word_ends_settle("F o goes back to the o of two", [1, 6]);
+    await press_keys("tf");
+    await word_ends_settle("t f stops before the f of four, on the first line's end", [1, 12]);
+    await press_keys(";");
+    await word_ends_settle("; steps past the f of four and stops before the f of five", [2, 5]);
+    await press_keys("gg", "te");
+    await word_ends_settle("t e stops before the e of one", [1, 1]);
+    await press_keys(";");
+    await word_ends_settle("; steps past that e to before the e of three", [1, 10]);
+    await press_keys(",");
+    await word_ends_settle(", goes back to after the e of one", [1, 3]);
+    await press_keys("gg", "f");
+    await press_keys("-k", "space");
+    await word_ends_settle("f Space goes to the space after one", [1, 3]);
+    await start_visual_at(0, 8);
+    await press_keys("Fo");
+    expect((await word_ends_settle("v F o back past the anchor keeps its t", [1, 6], [1, 9])).text === "o.t", "the selection is o.t");
+    await press_keys(";");
+    expect((await word_ends_settle("; goes on back to the o of one", [1, 0], [1, 9])).text === "one two.t", "the selection is one two.t");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case("^ on about:support goes to the first non-blank of an indented line or a wrapped row, in caret, visual and line visual mode, and stays on an empty line", async () => {
     // One <pre>: "  one two" at 0-8, an empty line at 10, and "three" at 14-18 after a tab and two spaces.
     const indented_at_top = () =>

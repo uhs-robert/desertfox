@@ -24,14 +24,16 @@ const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
 const pairs = (rows: CaretKeyRow[] | undefined) => (rows ?? []).map((row) => `${row.keys.join(" ")}=${row.op}`);
 
 const CARET_DEFAULTS = ["$=line_end", "0=line_start", "B=big_word_back", "E=big_word_end_forward", "G=text_end", "W=big_word_forward", "^=line_first", "b=word_back", "e=word_end_forward", "g E=big_word_end_back", "g e=word_end_back", "g g=text_start", "h=char_back", "j=line_down", "k=line_up", "l=char_forward", "w=word_forward"];
+const FIND_DEFAULTS = [",=find_repeat_back", ";=find_repeat", "F=find_char_back", "T=find_till_back", "f=find_char_forward", "t=find_till_forward"];
 
 test("the default keymap gives each caret mode its moves, and the visual modes o and y", () => {
   const tables = caret_rows_of(compiled(), real_check)!;
-  assert.deepEqual(pairs(tables.caret), [...CARET_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
-  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort());
-  assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort());
-  // The arrows stay Firefox's own moves, and f and the finds have no op.
-  for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|^[ftFT;,nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
+  assert.deepEqual(pairs(tables.caret), [...CARET_DEFAULTS, ...FIND_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
+  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort());
+  assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort());
+  assert.deepEqual([tables.caret!.length, tables.visual!.length, tables.visual_line!.length], [25, 26, 27]);
+  // The arrows stay Firefox's own moves, the page finds have no op, and the live repeat under f is no row.
+  for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|live|^[nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
   assert.deepEqual(caret_keys_of(tables), tables);
 });
 
@@ -41,6 +43,12 @@ test("a remap follows: an unbound j takes no row and the key bound in its place 
   assert.ok(caret.includes("n=line_down") && caret.includes("g s=text_start") && caret.includes("g g=text_start") && caret.includes("_=line_first"), caret.join(","));
   assert.ok(!caret.some((row) => row.startsWith("j=")), caret.join(","));
   assert.ok(pairs(tables.visual).includes("j=line_down"), "the other modes keep their j");
+});
+
+test("a find is the row of its key with the character left to the module, whatever key holds it, and a find with a second step gets none", () => {
+  const caret = pairs(caret_rows_of(compiled({ caret: { x: { id: "caret.find", args: { till: true, direction: "back" } }, X: { id: "caret.move", args: { unit: "find_repeat", direction: "back" } }, f: [{ id: "caret.find" }, { id: "caret.move", args: { unit: "char" } }] } }), real_check)!.caret);
+  assert.ok(caret.includes("x=find_till_back") && caret.includes("X=find_repeat_back") && caret.includes("t=find_till_forward"), caret.join(","));
+  assert.ok(!caret.some((row) => row.startsWith("f")), caret.join(","));
 });
 
 test("each word and word end move gets its op in both directions and sizes, whatever key holds it", () => {
@@ -129,7 +137,7 @@ test("the state carries the caret tables only for a module whose hello says care
   await say_hello({ f: "v", b: "2" });
   assert.equal(state().caret_keys, undefined, "a module that runs the modes on its fixed table");
   await say_hello({ f: "v", b: "102" });
-  assert.deepEqual(pairs(state().caret_keys?.caret), [...CARET_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
+  assert.deepEqual(pairs(state().caret_keys?.caret), [...CARET_DEFAULTS, ...FIND_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
   await say_hello({ f: "v", b: "2" });
   assert.equal(state().caret_keys, undefined, "a module that went back to an older file");
 });

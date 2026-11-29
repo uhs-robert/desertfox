@@ -118,12 +118,19 @@ test("Escape reports as the mode's own key after the mode ended, a held key and 
   assert.deepEqual(w.reported_keys(), ["visual:<Escape>:0"]);
 });
 
-test("a key with no row in the table, such as one that waits for a following character, reports nothing, before or after its character", () => {
+test("a find reports once, after its character lands, with the count typed before it, and a find a key that is no character drops reports nothing", () => {
   const w = world();
   w.run("mode.caret");
   w.type("f");
+  assert.deepEqual(w.reported_keys(), [], "nothing before the character");
   w.type("x");
-  assert.deepEqual(w.reported_keys(), []);
+  w.type("3");
+  w.type("t");
+  w.type(" ");
+  w.type("F");
+  w.type("Enter");
+  w.type(";");
+  assert.deepEqual(w.reported_keys(), ["caret:f x:0", "caret:t <Space>:3", "caret:;:0"]);
 });
 
 test("a key that is typed without the recording or in a private window of another recording reports nothing", () => {
@@ -163,11 +170,24 @@ test("a replay refuses keys that are no row of the table, such as a pending-char
   const w = world();
   w.run("mode.caret");
   w.shown.selection.calls.length = 0;
-  for (const rows of ["caret:f", "caret:f x", "caret:t", "caret:z z z", "caret:<ArrowLeft>", "caret"]) assert.equal((await w.replay(rows))?.ok, false, rows);
+  for (const rows of ["caret:f", "caret:f x y", "caret:f <Enter>", "caret:t", "caret:z z z", "caret:<ArrowLeft>", "caret"]) assert.equal((await w.replay(rows))?.ok, false, rows);
   assert.equal((await w.replay("caret:l", -1))?.ok, false);
   assert.equal((await w.replay("caret:l", 0, w.b.tab))?.ok, false, "a tab that is not shown");
   assert.deepEqual(w.shown.selection.calls, []);
   assert.equal(w.core.mode_owner(w.win), "visual");
+});
+
+test("a replayed find runs with the character of its row, ; after it runs, and the half-typed find before it is dropped", async () => {
+  const w = world({ caret_keys: { caret: [{ keys: ["f"], op: "find_char_forward" }, { keys: [";"], op: "find_repeat" }, { keys: ["l"], op: "char_forward" }] } });
+  w.run("mode.caret");
+  w.type("f");
+  assert.deepEqual(await w.replay("caret:f x", 2), { ok: true });
+  assert.deepEqual(await w.replay("caret:f <Space>"), { ok: true });
+  assert.deepEqual(await w.replay("caret:;"), { ok: true });
+  assert.deepEqual(w.reported(), []);
+  w.shown.selection.calls.length = 0;
+  w.type("l");
+  assert.deepEqual(w.shown.selection.calls, ["move forward character"], "the replay dropped the half-typed find, so l moves");
 });
 
 test("a replayed Escape ends the mode, and a replayed row clears a half-typed prefix and count", async () => {

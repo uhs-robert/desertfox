@@ -3,7 +3,7 @@
 // Everything here is a copy rebuilt from stored data (the keymap, the disabled flag, the tab mode records), so a background restart loses nothing. An extension reload empties `storage.session`, and the module then claims nothing until the start writes the state again.
 
 import { resolve_mode_parents } from "../shared/keys/mode_parents.ts";
-import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
+import { ANY_KEY, COMPILED_KEYMAP_STORAGE_KEY, current_keymap, LIVE_KEY } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch, TreeNode } from "../shared/prefix_tree.ts";
 import type { CommandMeta, Mode } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
@@ -215,15 +215,17 @@ export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args
 
 // ---- Caret and visual mode on a parent-process about: page: the module runs the moves itself, from these tables.
 
-// The op the module runs for a leaf's checked args, or undefined for a command it has no op for (^, f, a find). A yank into a register stays out: registers live in the extension.
+// The op the module runs for a leaf's checked args, or undefined for a command it has no op for (a text object, a page find). A yank into a register stays out: registers live in the extension.
 function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | undefined {
   if (id === "visual.act") {
     if (args["action"] === "swap") return "swap";
     return args["action"] === "yank" && (args["register"] ?? "") === "" ? "yank" : undefined;
   }
   if (id === "mode.set") return args["mode"] === "caret" ? "to_caret" : args["mode"] === "visual" ? "to_visual" : args["mode"] === "visual_line" ? "to_visual_line" : undefined;
-  if (id !== "caret.move") return undefined;
   const back = args["direction"] === "back";
+  if (id === "caret.find") return args["till"] === true ? (back ? "find_till_back" : "find_till_forward") : back ? "find_char_back" : "find_char_forward";
+  if (id !== "caret.move") return undefined;
+  if (args["unit"] === "find_repeat") return back ? "find_repeat_back" : "find_repeat";
   const big = args["big"] === true;
   if (args["unit"] === "word" && big) return back ? "big_word_back" : "big_word_forward";
   if (args["unit"] === "word_end") return big ? (back ? "big_word_end_back" : "big_word_end_forward") : back ? "word_end_back" : "word_end_forward";
@@ -268,10 +270,13 @@ export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: Ch
       }
       if (node === undefined || keys.length === 0 || keys.some(is_reserved_caret_key) || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) return;
       const { invocation, capture } = node.steps[0]!;
-      if (capture !== undefined || invocation.prompt !== undefined) return;
-      const args = check_args(invocation.id, invocation.args);
+      // A find's leaf waits under ANY_KEY for its character, which the module reads itself, so the row is the keys before it. Its other child repeats a live find, which the module has no highlights for.
+      const captures_char = capture === "char" && invocation.id === "caret.find" && keys.at(-1) === ANY_KEY && keys.length > 1;
+      if ((capture !== undefined && !captures_char) || keys.includes(LIVE_KEY) || invocation.prompt !== undefined) return;
+      // The validator wants the character, and any one gives the same op.
+      const args = check_args(invocation.id, captures_char ? { ...invocation.args, char: "x" } : invocation.args);
       const op = args && caret_op_of(invocation.id, args);
-      if (op) rows.push({ keys, op });
+      if (op) rows.push({ keys: captures_char ? keys.slice(0, -1) : keys, op });
     };
     walk((current.modes as Record<string, TreeNode | undefined>)[mode], []);
     if (rows.length > MAX_KEY_ROWS && !warned_caret_cuts.has(mode)) {

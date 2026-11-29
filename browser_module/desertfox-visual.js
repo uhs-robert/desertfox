@@ -74,6 +74,23 @@
         return first_non_blank_of(text, text.length - 1);
     }
   }
+  function till_stop(text, match, step) {
+    const stop = match - step;
+    if (text[stop] !== "\n") return stop;
+    return step > 0 ? Math.max(stop - 1, 0) : match;
+  }
+  function find_char_hit(text, from, find, count, again = false) {
+    const step = find.direction === "forward" ? 1 : -1;
+    let remaining = count;
+    for (let at = from + step; at >= 0 && at < text.length; at += step) {
+      if (!text.startsWith(find.char, at)) continue;
+      const caret = find.till ? till_stop(text, at, step) : at;
+      if (again && caret === from) continue;
+      if (--remaining === 0) return { caret, match: at };
+    }
+    return void 0;
+  }
+  var repeated_find = (last, back) => ({ ...last, direction: back === (last.direction === "back") ? "forward" : "back" });
 
   // browser_module/sources/visual_text.js
   var SHOW_ELEMENT = 1;
@@ -365,6 +382,13 @@
         ["big_word_end_back", { unit: "word_end", direction: "back", big: true }],
         ["line_first", { unit: "line_first" }]
       ]);
+      const FIND_CHAR_OPS = /* @__PURE__ */ new Map([
+        ["find_char_forward", { direction: "forward", till: false }],
+        ["find_char_back", { direction: "back", till: false }],
+        ["find_till_forward", { direction: "forward", till: true }],
+        ["find_till_back", { direction: "back", till: true }]
+      ]);
+      const FIND_REPEATS = /* @__PURE__ */ new Map([["find_repeat", false], ["find_repeat_back", true]]);
       const MODE_SWITCHES = /* @__PURE__ */ new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
       const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank"]);
       const MAX_COUNT = 99;
@@ -431,7 +455,11 @@
         if (motion.unit === "char" && on_line_break) return motion.direction === "forward" ? Math.min(caret + 1, text.length - 1) : caret - 1;
         return step_once(text_window, selection, caret, motion);
       }
-      const step_once = (text_window, selection, caret, motion) => motion.unit === "line_first" ? line_first_of(text_window, selection, caret) : move_once(text_window.text, caret, motion);
+      function step_once(text_window, selection, caret, motion) {
+        if (motion.unit === "line_first") return line_first_of(text_window, selection, caret);
+        if (motion.unit === "find") return find_char_hit(text_window.text, caret, motion.find, motion.count, motion.again)?.caret ?? caret;
+        return move_once(text_window.text, caret, motion);
+      }
       function line_first_of(text_window, selection, caret) {
         const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
         const place = text_window.point_at(caret);
@@ -466,7 +494,7 @@
         if (selection.rangeCount > 0 && selection.focusNode?.nodeType !== TEXT_NODE2) selection.removeAllRanges();
         place_caret(record, selection);
       }
-      function move(record, op, count) {
+      function move(record, op, count, motion = TEXT_MOTIONS.get(op)) {
         const selection = record.doc.defaultView.getSelection();
         if (!place_caret(record, selection)) return;
         const page_text = text_window_once(record);
@@ -478,7 +506,7 @@
         const keeps_goal = from_carets && (op === "line_up" || op === "line_down");
         if (keeps_goal) record.goal_x ??= (exact_chars && char_rect(record.doc, record.focus) || focus_rect(record.doc, selection))?.left;
         const alter = record.mode === "caret" ? "move" : "extend";
-        const moved_on_text = TEXT_MOTIONS.has(op) && move_over_text(record, selection, TEXT_MOTIONS.get(op), op === "line_first" ? 1 : count, page_text);
+        const moved_on_text = motion !== void 0 && move_over_text(record, selection, motion, op === "line_first" ? 1 : count, page_text);
         const times = moved_on_text ? 0 : WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
         for (let step = 0; step < times; step++) {
           if (WHOLE_DOCUMENT_MOVES.has(op)) go_to_document_end(record, selection, op === "text_end");
@@ -677,7 +705,7 @@
       const KEYS_PAST_READING_MODES = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)>$/;
       const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
       const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
-      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first"];
+      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back"];
       const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
       const MAX_KEY_ROWS = 32;
       const MAX_KEY_TOKENS = 2;
@@ -685,7 +713,7 @@
       const ARROW_KEY = /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/;
       const is_reserved_key = (key) => ARROW_KEY.test(key) || key === "<Escape>";
       const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-      const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
+      const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"], ["f", "find_char_forward"], ["t", "find_till_forward"], ["F", "find_char_back"], ["T", "find_till_back"], [";", "find_repeat"], [",", "find_repeat_back"]];
       const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
       const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
       const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
@@ -716,18 +744,42 @@
       }
       let user_tables = /* @__PURE__ */ new Map();
       const table_for = (mode) => user_tables.get(mode) ?? FIXED_TABLES[mode];
-      function run_op(record, op, count) {
+      const last_finds = /* @__PURE__ */ new WeakMap();
+      const last_find_of = (browser) => {
+        const kept = last_finds.get(browser);
+        return kept?.inner_window_id === browser.innerWindowID ? kept.find : void 0;
+      };
+      function run_find(record, op, count, char) {
+        const reverses = FIND_REPEATS.get(op);
+        if (reverses === void 0) {
+          const search = { char, ...FIND_CHAR_OPS.get(op) };
+          last_finds.set(record.browser, { inner_window_id: record.browser.innerWindowID, find: search });
+          return move(record, op, 1, { unit: "find", find: search, count, again: false });
+        }
+        const last = last_find_of(record.browser);
+        if (last) move(record, op, count, { unit: "find", find: repeated_find(last, reverses), count: 1, again: true });
+      }
+      function run_op(record, op, count, char) {
         if (op !== "line_up" && op !== "line_down") record.goal_x = void 0;
-        if (op === "swap") swap_ends(record);
+        if (FIND_CHAR_OPS.has(op) || FIND_REPEATS.has(op)) run_find(record, op, count, char);
+        else if (op === "swap") swap_ends(record);
         else if (op === "yank") yank(record);
         else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
         else move(record, op, count);
       }
+      const captured_char_of = (token) => token === "<Space>" ? " " : [...token].length === 1 ? token : void 0;
       function claim_key({ window: win, browser, document, token, event }) {
         const record = modes.get(win);
         if (!record || record.browser !== browser || document !== record.doc && document !== record.top_doc) return false;
         const table = table_for(record.mode);
         const typed = record.typed;
+        const pending = typed.pending;
+        typed.pending = void 0;
+        const char = pending && captured_char_of(token);
+        if (char !== void 0) return take(() => {
+          run_op(record, pending.op, Math.max(1, pending.count), char);
+          core2.macro_report?.(win, browser, record.mode, [...pending.keys, token], pending.count, event);
+        });
         const prefix = typed.prefix;
         typed.prefix = void 0;
         const after_prefix = prefix === void 0 ? void 0 : table.ops.get(`${prefix} ${token}`);
@@ -747,6 +799,10 @@
         typed.count = 0;
         const op = after_prefix ?? table.ops.get(token);
         if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) return cancels_in_reading_mode(token);
+        if (FIND_CHAR_OPS.has(op)) {
+          typed.pending = { op, keys: after_prefix === void 0 ? [token] : [prefix, token], count: typed_count };
+          return true;
+        }
         const typed_in = record.mode;
         return take(() => {
           run_op(record, op, count);
@@ -842,7 +898,7 @@
         const { doc, element } = given ? { doc: given.ownerDocument, element: void 0 } : focus_of(top_doc);
         if (!given && core2.is_field(element)) return;
         leave(win, { quiet: true });
-        const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: void 0 } };
+        const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: void 0, pending: void 0 } };
         modes.set(win, record);
         core2.enter_mode?.(win, MODE_OWNER, () => leave(win));
         try {
@@ -895,18 +951,23 @@
           const [first_mode] = rows.keys();
           const name_of = (mode) => mode.replace("_", " ");
           if (!record || record.browser !== browser) return { ok: false, error: `Not in ${name_of(first_mode)} mode` };
-          const keys = rows.get(record.mode)?.join(" ");
-          if (keys === void 0) return { ok: false, error: `Not in ${name_of(first_mode)} mode` };
+          const row = rows.get(record.mode);
+          if (row === void 0) return { ok: false, error: `Not in ${name_of(first_mode)} mode` };
+          const keys = row.join(" ");
           record.typed.count = 0;
           record.typed.prefix = void 0;
+          record.typed.pending = void 0;
           if (keys === "<Escape>") {
             leave(win, { drop_selection: true });
             return { ok: true };
           }
-          const op = table_for(record.mode).ops.get(keys);
-          if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) return { ok: false, error: "The keys do not run here" };
+          const table = table_for(record.mode);
+          const find_op = row.length > 1 ? table.ops.get(row.slice(0, -1).join(" ")) : void 0;
+          const char = FIND_CHAR_OPS.has(find_op) ? captured_char_of(row.at(-1)) : void 0;
+          const op = char === void 0 ? table.ops.get(keys) : find_op;
+          if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op) || FIND_CHAR_OPS.has(op) && char === void 0) return { ok: false, error: "The keys do not run here" };
           try {
-            run_op(record, op, Math.max(1, count));
+            run_op(record, op, Math.max(1, count), char);
           } catch (error) {
             core2.log_once(`visual mode ended after an error: ${error}`);
             leave(win);

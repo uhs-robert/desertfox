@@ -1137,6 +1137,95 @@ test("visual mode: ^ takes the first non-blank from either side of the anchor, a
   assert.deepEqual([line.shown.selection.anchorOffset, line.shown.selection.focusOffset], [18, 14], "V ^ then v selects from three's t back to the e it started on");
 });
 
+// "one two.three" / "four, five": o at 0 and 6, e at 2, 11 and 12, the space at 3, the line break at 13, o at 15 on the second line.
+test("caret mode: f t F T go to the typed character, a count picks the match, and a character with fewer matches leaves the caret", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  assert.equal(w.caret_after(0, ["f", "o"]), 6);
+  assert.equal(w.caret_after(0, ["f", "e"]), 2);
+  assert.equal(w.caret_after(0, ["3", "f", "e"]), 12, "3fe takes the third e in one search");
+  assert.equal(w.caret_after(0, ["t", "e"]), 1);
+  assert.equal(w.caret_after(0, ["f", "o"]), 6);
+  assert.equal(w.caret_after(0, ["f", "f"]), 14, "a find crosses the line break");
+  assert.equal(w.caret_after(23, ["F", "o"]), 15);
+  assert.equal(w.caret_after(23, ["T", "o"]), 16);
+  assert.equal(w.caret_after(0, ["f", " "]), 3, "Space finds a space");
+  w.caret_at(0);
+  assert.deepEqual(moves_of(w, ["f", "z"]), [], "no z: the caret stays");
+  assert.deepEqual(moves_of(w, ["9", "f", "e"]), [], "nine e: the caret stays");
+});
+
+test("caret mode: ; and , repeat the last find either way, and a repeated till find steps past the match it stopped next to", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  w.caret_at(0);
+  assert.deepEqual(moves_of(w, [";"]), [], "; before any find does nothing");
+  assert.equal(w.caret_after(0, ["t", "e", ";"]), 10, "t e stops at 1 and ; goes on to the e of three");
+  assert.equal(w.caret_after(10, [","]), 3, ", goes back, stopping after the e of one");
+  assert.equal(w.caret_after(0, ["f", "e", "2", ";"]), 12, "a count repeats ;");
+  assert.equal(w.caret_after(23, ["F", "o", ","]), 15, ", after F goes forward, where no o is left");
+  assert.equal(w.caret_after(23, ["F", "o", ";"]), 6, "and ; goes on back");
+});
+
+test("caret mode: the key after f is its character, digits too, and a key that is no character drops the find and runs on its own", () => {
+  const w = world({ text_body: el("body", el("p", "café 3 olé w")) });
+  const node = (w.shown.document["body"] as FakeElement).childNodes.map((p) => (p as FakeElement).childNodes[0]!)[0]!;
+  const caret_after = (from: number, keys: string[]) => {
+    Object.assign(w.shown.selection, { rangeCount: 1, focusNode: node, focusOffset: from });
+    moves_of(w, keys);
+    return w.shown.selection.focusOffset;
+  };
+  w.run("mode.caret");
+  assert.equal(caret_after(0, ["f", "é"]), 3);
+  assert.equal(caret_after(3, [";"]), 9);
+  assert.equal(caret_after(0, ["f", "3"]), 5, "a digit after f is the character, no count");
+  assert.equal(caret_after(0, ["2", "f", "é"]), 9);
+  assert.equal(caret_after(0, ["f", "Enter", "w"]), 5, "Enter drops the find, so w moves by word");
+  assert.equal(caret_after(0, ["3", "f", "Enter", "w"]), 5, "and the count before f goes with it");
+  w.type("f");
+  w.window.press(page_escape(w.shown));
+  assert.equal(w.core.mode_owner(w.key_window), undefined, "Escape after f ends the mode");
+  w.run("mode.caret");
+  assert.equal(caret_after(0, ["w"]), 5, "and a new mode waits for no character");
+});
+
+test("the last find holds per tab across modes, and a new page in the tab starts with none", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  assert.equal(w.caret_after(0, ["f", "o"]), 6);
+  w.window.press(page_escape(w.shown));
+  w.run("mode.visual");
+  w.run("mode.caret");
+  assert.equal(w.caret_after(0, [";"]), 6, "; after the mode ended and started again");
+  Object.assign(w.a.browser, { innerWindowID: 11 });
+  w.caret_at(0);
+  assert.deepEqual(moves_of(w, [";"]), [], "a new page has no last find");
+});
+
+test("visual mode: f and F take the character into the selection from either side of the anchor, and line visual mode moves its caret there", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(4, 5, ["f", "e"]), [4, 12], "the e of three is in");
+  assert.deepEqual(w.ends_after(4, 12, ["F", "o"]), [4, 7], "back toward the anchor");
+  assert.deepEqual(w.ends_after(8, 9, ["F", "o"]), [9, 6], "past the anchor its t stays in");
+  assert.deepEqual(w.ends_after(9, 6, [";"]), [9, 0]);
+  assert.deepEqual(w.ends_after(9, 0, ["t", "h"]), [8, 9], "t back over the anchor ends on its own t");
+  const line = indented_world();
+  line.run("mode.caret");
+  line.caret_after(2, ["V", "f", "w", "v"]);
+  assert.deepEqual([line.shown.selection.anchorOffset, line.shown.selection.focusOffset], [2, 8], "V f w then v selects from one's o to two's w");
+  line.window.press(page_escape(line.shown));
+  line.run("mode.caret");
+  line.caret_after(8, ["V", "F", "o", "v"]);
+  assert.deepEqual([line.shown.selection.anchorOffset, line.shown.selection.focusOffset], [9, 2]);
+});
+
+test("f on a page with no text window moves nothing, as Firefox has no find to fall back to", () => {
+  const w = world();
+  w.run("mode.caret");
+  assert.deepEqual(moves_of(w, ["f", "x", ";"]).filter((call) => call !== "collapse"), []);
+});
+
 test("^ on a page with no text window falls back to Firefox's line start", () => {
   const w = world();
   w.run("mode.caret");
