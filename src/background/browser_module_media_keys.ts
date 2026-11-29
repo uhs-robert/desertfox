@@ -43,7 +43,7 @@ const scope_paths = (node: ScopeNode, keys: string[], into: string[]): string[] 
   return into;
 };
 
-// What the media mode leaves to the module's normal walk. A first key whose group mostly runs in the web page's media mode passes whole: the hints (`;`, `f`) and the line keys (`:`, `A`). The walk takes the whole group under it, so a key of the group that the web mode leaves out (`;fF`, `;fe`) runs here as well. Any other key that the web mode runs as a two-key path (`sh`, `tM`, `Wh`) passes as that exact path, so the rest of its group (`wc`, `td`) stays the page's. A first key of the mode's own section or of a row stays the mode's.
+// What the media mode leaves to the module's normal walk. A first key whose group mostly runs in the web page's media mode passes whole: the hints (`;`, `f`) and the line keys (`:`, `A`). The walk takes the whole group under it, so a key of the group that the web mode leaves out (`;fF`, `;fe`) runs here as well. Any other key that the web mode runs as a two-key path (`sh`, `tM`, `Wh`) passes as that exact path, so the rest of its group (`Wc`, `td`) stays the page's. A first key of the mode's own section or of a row stays the mode's.
 function pass_keys_of(tree: ScopeTree | undefined, media: TreeNode, own: ReadonlySet<string>): string[] {
   if (!tree || media.kind !== "branch") return [];
   const media_paths = new Set(leaf_paths(media, [], []));
