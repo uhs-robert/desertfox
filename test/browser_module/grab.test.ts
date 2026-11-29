@@ -9,7 +9,7 @@ const { drag } = (await import(GRAB_DRAG)) as { drag(source: unknown, target: un
 type Logged = { type: string; realm: string; drop_effect?: string };
 
 // A page window with its own event constructors, apart from this realm's globals, and two elements on it. The target cancels dragover when `accepts` says so, as a sortable list does.
-function page(accepts: boolean) {
+function page(accepts: boolean, cancels_drop = accepts) {
   const log: Logged[] = [];
   const realm_event = (realm: string) =>
     class {
@@ -37,7 +37,7 @@ function page(accepts: boolean) {
     return node;
   };
   const source = element(0);
-  const target = element(100, (type) => !(type === "dragover" && accepts));
+  const target = element(100, (type) => !((type === "dragover" && accepts) || (type === "drop" && cancels_drop)));
   doc.elementFromPoint = (_x: number, y: number) => (y >= 100 ? target : source);
   doc.body = source;
   return { source, target, log };
@@ -52,6 +52,9 @@ test("the drag builds every event with the page window's own constructors, and s
   const ignored = page(false);
   assert.equal(await drag(ignored.source, ignored.target), false);
   assert.ok(!ignored.log.some((entry) => entry.type === "drop"), "a drop went to a page that refused the dragover");
+  // A page that accepts the dragover but leaves the drop uncancelled ends the drag at effect none.
+  const half = page(true, false);
+  assert.equal(await drag(half.source, half.target), false, "an uncancelled drop counted as taken");
 });
 
 test("a drag across documents is refused before any event", async () => {
