@@ -93,7 +93,6 @@ const GOLDEN_LISTENERS = [
   "listen tabs.onRemoved from background/workspace_browser.ts",
   "listen windows.onCreated from background/workspace_browser.ts",
   "listen windows.onRemoved from background/workspace_browser.ts",
-  "listen permissions.onAdded from background/workspace_browser.ts",
   "listen runtime.onConnect from background/main.ts",
   // The locked page end, then the base channel of the browser module.
   "listen storage.onChanged from background/main.ts",

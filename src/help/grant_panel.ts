@@ -50,13 +50,6 @@ const COPY: Record<GrantablePermission, GrantCopy> = {
     granted: "Permission granted. The clear-and-reload keys work now.",
     declined: "Firefox did not grant the permission. Press the button again and choose Allow. The clear-and-reload keys stay off without it.",
   },
-  tabHide: {
-    title: "Allow workspaces",
-    ask: "Workspaces hide the tabs of the workspaces you are not in. Firefox asks you once to allow hiding tabs, and the workspace commands work at once after you allow it.",
-    button: "Allow hiding tabs",
-    granted: "Permission granted. The workspace commands work now.",
-    declined: "Firefox did not grant the permission. Press the button again and choose Allow. The workspace commands stay off without it.",
-  },
 };
 
 // Must run inside the click handler: any await before `request` can lose the user gesture.

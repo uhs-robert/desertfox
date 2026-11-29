@@ -3,7 +3,6 @@
 
 import { RuntimeRefusal } from "../shared/command.ts";
 import { WORKSPACE_SEEN_STORAGE_KEY, WORKSPACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
-import { grant_hint, PERMISSIONS_OF } from "../shared/permission_grant.ts";
 import { ignore_refusal, warn_and_go } from "../shared/swallow.ts";
 import type { SessionStorage } from "./session_store.ts";
 import { create_write_queue } from "./store_turns.ts";
@@ -25,7 +24,6 @@ export type WorkspaceDeps = {
   activate: (tab_id: number) => Promise<void>;
   create_tab: (window_id: number) => Promise<number>;
   remove: (tab_ids: number[]) => Promise<void>;
-  can_hide: () => Promise<boolean>;
   new_id: () => string;
   local: SessionStorage;
   session: SessionStorage;
@@ -88,7 +86,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
   async function reconcile_now(window_id: number, options: ReconcileOptions = {}): Promise<void> {
     const window = await deps.window_of(window_id);
-    if (!window || window.incognito || !(await deps.can_hide())) return;
+    if (!window || window.incognito) return;
     const window_active = await deps.read_active(window_id);
     if (window_active === undefined) return;
     let tabs = await tagged_tabs(window_id);
@@ -117,7 +115,6 @@ export function create_workspaces(deps: WorkspaceDeps) {
     const window = await deps.window_of(window_id);
     if (!window) throw new RuntimeRefusal("The window is gone");
     if (window.incognito) throw new RuntimeRefusal("Workspaces are not available in private windows");
-    if (!(await deps.can_hide())) throw new RuntimeRefusal(`Workspaces need the tabHide permission. ${grant_hint("tabHide")}`);
     return window_id;
   }
 
@@ -169,7 +166,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
     attached: (tab_id: number, window_id: number) =>
       in_window(window_id, async () => {
         const window = await deps.window_of(window_id);
-        if (!window || window.incognito || !(await deps.can_hide())) return;
+        if (!window || window.incognito) return;
         const active = await deps.read_active(window_id);
         await ignore_refusal(active === undefined ? deps.remove_tag(tab_id) : deps.write_tag(tab_id, active));
         await reconcile_now(window_id);
@@ -286,7 +283,6 @@ type WorkspaceEvents = {
     onCreated: { addListener: (listener: (window: { id?: number | undefined }) => void) => void };
     onRemoved: { addListener: (listener: (window_id: number) => void) => void };
   };
-  permissions: { onAdded: { addListener: (listener: () => void) => void } };
 };
 
 // No `tabs.onUpdated` listener: activating a hidden tab sends `hidden: false` before `onActivated`, and only the activation says
@@ -300,11 +296,8 @@ export function wire_workspace_events(events: WorkspaceEvents, workspaces: Works
   events.tabs.onRemoved.addListener((_tab_id, { windowId, isWindowClosing }) => reconcile(isWindowClosing ? undefined : windowId));
   events.windows.onCreated.addListener((window) => reconcile(window.id));
   events.windows.onRemoved.addListener((window_id) => void workspaces.window_removed(window_id));
-  events.permissions.onAdded.addListener(() => void workspaces.reconcile_all());
   return workspaces.reconcile_all();
 }
-
-const TAB_HIDE = { permissions: [...PERMISSIONS_OF.tabHide] } as browser.permissions.Permissions;
 
 export const browser_workspace_deps: WorkspaceDeps = {
   window_of: async (window_id) => {
@@ -330,7 +323,6 @@ export const browser_workspace_deps: WorkspaceDeps = {
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
   create_tab: async (window_id) => (await browser.tabs.create({ windowId: window_id, active: true })).id!,
   remove: (tab_ids) => browser.tabs.remove(tab_ids),
-  can_hide: () => browser.permissions.contains(TAB_HIDE),
   new_id: () => crypto.randomUUID(),
   local: { get: async (key) => (await browser.storage.local.get(key))[key], set: (key, value) => browser.storage.local.set({ [key]: value }) },
   session: { get: async (key) => (await browser.storage.session.get(key))[key], set: (key, value) => browser.storage.session.set({ [key]: value }) },
