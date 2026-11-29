@@ -52,6 +52,7 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.equal(constant_in(source, "FROM_MODULE_STORAGE_KEY"), JSON.stringify(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY));
   assert.equal(constant_in(source, "PROTOCOL_VERSION"), String(BROWSER_MODULE_PROTOCOL_VERSION));
   for (const name of ["MAX_KEY_ROWS", "MAX_STATE_TABS", "MAX_ADDRESS_TREES", "MAX_ADDRESS_TREE_SITES", "MAX_MESSAGES", "MAX_MESSAGE_LIST_BYTES", "MAX_ERROR_CHARS", "DEFAULT_MAX_AGE_MS", "MAX_KIND_BYTES", "MESSAGE_ENVELOPE_BYTES", "MAX_RESIZE_STEPS", "MAX_SIDEBAR_KEY_TOKENS", "MAX_DEVTOOLS_KEY_ROWS", "MAX_DEVTOOLS_VISUAL_ROWS", "MAX_NORMAL_ONCE_KEYS", "MAX_FOCUS_KEYS", "MAX_SEQUENCE_KEYS", "MAX_INSERT_KEY_ROWS", "MAX_HELLO_FEATURE_BIT_DIGITS"] as const) assert.equal(constant_in(source, name), String(protocol[name]), name);
+  assert.equal(constant_in(source, "CARET_KEY_ROWS"), String(protocol.MAX_HELLO_KEY_ROWS), "the hello says the limit the extension caps k at");
   assert.match(source, new RegExp(`\\{1,${protocol.MAX_MESSAGE_ID_CHARS}\\}`), "the message id pattern takes MAX_MESSAGE_ID_CHARS");
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_REGIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_REGIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_ACTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_ACTIONS);
@@ -84,6 +85,17 @@ test("every feature at once reads back through validate_module_hello, each from 
   assert.ok(checked.ok);
   assert.equal(checked.value.b, features.reduce((sum, name) => sum | (1 << protocol.HELLO_FEATURE_BITS[name]), 0).toString(16));
   for (const name of features) assert.ok(protocol.has_hello_feature(checked.value, name), name);
+});
+
+test("the hello says k only while the caret_keys feature runs, so it never promises rows a missing file does not read", () => {
+  const firefox = create_firefox();
+  firefox.make_window().load();
+  firefox.start_extension();
+  const core = firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
+  core.set_hello_flag("caret_keys", false);
+  assert.equal((plain(firefox.hello()) as Record<string, unknown>).k, undefined);
+  core.set_hello_flag("caret_keys", true);
+  assert.equal((plain(firefox.hello()) as Record<string, unknown>).k, protocol.MAX_HELLO_KEY_ROWS);
 });
 
 const LEGACY_MAX_HELLO_BYTES = 320;

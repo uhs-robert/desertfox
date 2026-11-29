@@ -182,6 +182,7 @@ function replay_world(macro: BoundInvocation[]) {
   // The module's push for a key it ran, as a module before `macro_replay` would send for a replayed key.
   const push = create_macro_steps({
     read_keymap: async () => DEFAULT,
+    read_hello: async () => REPLAY_HELLO,
     check_args: real_check,
     read_tab: async () => ({ url: "about:preferences", incognito: false }),
     recording_in: async (is_private) => (await recorder.register_of(is_private)) !== undefined,
@@ -482,6 +483,48 @@ test("item mode's real rows record the presses and Escape, and replay only the m
   assert.ok(keys(rows.item?.replay).includes("j"));
   assert.ok(keys(rows.item_visual?.record).includes("<Space>") && !keys(rows.item_visual?.replay).includes("<Space>"), "a range's toggle records and never replays");
   assert.deepEqual(mode_keys_of(DEFAULT, { id: "page.item", args: { direction: "down", hover: true } }, real_check, rows).map(({ mode }) => mode).includes("item"), true);
+});
+
+test("the caret mode record rows follow the row limit of the module's hello, 32 without k and 64 with it", () => {
+  const unbound = Object.fromEntries(Object.keys(DEFAULT_KEYMAP.caret!).map((key) => [key, ""]));
+  const many = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`<F${index + 1}>`, { id: "caret.move", args: { unit: "line" } }]));
+  const keymap = compiled({ ...empty_config(), keymap: { caret: { ...unbound, ...many } } as never });
+  const count_in = (hello?: ModuleHello) => macro_mode_rows(keymap, real_check, undefined, hello).caret!.record.filter((keys) => keys[0]!.startsWith("<F")).length;
+  assert.equal(count_in(undefined), 32);
+  assert.equal(count_in({ v: 1, module_version: "1", k: 64 }), 64);
+});
+
+test("with k 64 a caret key past row 32 records through mode_step and replays through the module, and with no k it does neither", async () => {
+  const unbound = Object.fromEntries(Object.keys(DEFAULT_KEYMAP.caret!).map((key) => [key, ""]));
+  const many = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`<F${index + 1}>`, index === 39 ? { id: "caret.move", args: { unit: "word" } } : { id: "caret.move", args: { unit: "line" } }]));
+  const keymap = compiled({ ...empty_config(), keymap: { caret: { ...unbound, ...many } } as never });
+  const wide: ModuleHello = { ...MODE_HELLO, k: 64 };
+  for (const [hello, recorded, rows] of [[wide, 1, "caret:<F40>\nvisual:w\nvisual_line:w"], [MODE_HELLO, 0, "visual:w\nvisual_line:w"]] as const) {
+    const values = new Map<string, unknown>();
+    const session = {
+      get: async (key: string) => (values.has(key) ? { [key]: structuredClone(values.get(key)) } : {}),
+      set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([key, value]) => values.set(key, structuredClone(value))),
+      remove: async (key: string) => void values.delete(key),
+    } as never;
+    const recorder = create_macro_recorder({ session: () => session, tell_tabs: async () => {}, get_command: (id) => registry.get(id), is_replaying: () => false });
+    const { mode_step } = create_macro_steps({
+      read_keymap: async () => keymap,
+      read_hello: async () => hello,
+      check_args: real_check,
+      read_tab: async () => ({ url: "about:preferences", incognito: false }),
+      recording_in: async (is_private) => (await recorder.register_of(is_private)) !== undefined,
+      published_address_trees: async () => [],
+      record: (steps, is_private) => recorder.record_page(steps, { ok: true }, { is_private }),
+      now: () => 0,
+    });
+    await recorder.start("a", false);
+    await mode_step({ mode: "caret", keys: "<F40>", count: 0, tab_id: LOCKED_TAB });
+    const steps = (await recorder.stop(false)).steps;
+    assert.equal(steps.length, recorded, `recorded with ${JSON.stringify(hello.k)}`);
+    const { run, calls, place } = module_world({ keymap, hello });
+    assert.deepEqual(await run({ id: "caret.move", args: { unit: "word" } }, place()), { ok: true });
+    assert.deepEqual(calls, [{ tab_id: LOCKED_TAB, rows, count: 0 }], `replayed with ${JSON.stringify(hello.k)}`);
+  }
 });
 
 test("rows past the request's room stop the replay with a reason and send nothing", async () => {

@@ -87,22 +87,33 @@ test("no keymap gives no tables, and a mode whose keys are all unbound gives an 
   assert.ok(tables.visual!.length > 0);
 });
 
-test("a mode with more than 32 op keys keeps the first 32 in key order and logs the cut once, naming the mode", (t) => {
+const many_line_keys = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`<F${index + 1}>`, { id: "caret.move", args: { unit: "line" } }]));
+
+test("a module that says k 64 gets up to 64 rows per mode, and the rest are cut in key order with one log naming the mode", (t) => {
   const warned: string[] = [];
   t.mock.method(console, "warn", (text: string) => void warned.push(text));
-  const many = Object.fromEntries([..."ABCDEFHIJKLMNOPQRSTUVWXYZ"].map((key) => [`<A-${key}>`, { id: "caret.move", args: { unit: "line" } }]));
-  const keymap = compiled({ visual_line: many });
-  assert.equal(caret_rows_of(keymap, real_check)!.visual_line!.length, 32);
-  caret_rows_of(keymap, real_check);
+  const keymap = compiled({ visual_line: many_line_keys(70) });
+  const rows = caret_rows_of(keymap, real_check, { k: 64 })!.visual_line!;
+  assert.equal(rows.length, 64);
+  assert.deepEqual(rows, [...rows].sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)));
+  caret_rows_of(keymap, real_check, { k: 64 });
   assert.equal(warned.length, 1, warned.join("\n"));
-  assert.match(warned[0]!, /visual_line mode/);
+  assert.match(warned[0]!, /first 64 visual_line mode keys/);
 });
 
-function setup() {
+test("a module whose hello has no k, or a k under 64, never gets more than 32 rows per mode", (t) => {
+  t.mock.method(console, "warn", () => {});
+  const keymap = compiled({ caret: many_line_keys(70), visual: many_line_keys(70), visual_line: many_line_keys(70) });
+  for (const hello of [undefined, {}, { k: 32 }, { k: 48 }] as const) {
+    const tables = caret_rows_of(keymap, real_check, hello)!;
+    for (const mode of ["caret", "visual", "visual_line"] as const) assert.equal(tables[mode]!.length, 32, `${mode} with ${JSON.stringify(hello)}`);
+  }
+});
+
+function setup(keymap: CompiledKeymap = compiled()) {
   const data = new Map<string, unknown>();
   let now = 10_000;
   const timers: (() => void)[] = [];
-  const keymap = compiled();
   const module = create_browser_module({
     session: {
       get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
@@ -141,4 +152,13 @@ test("the state carries the caret tables only for a module whose hello says care
   assert.deepEqual(pairs(state().caret_keys?.caret), [...CARET_DEFAULTS, ...FIND_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
   await say_hello({ f: "v", b: "2" });
   assert.equal(state().caret_keys, undefined, "a module that went back to an older file");
+});
+
+test("a module that restarts with caret_keys but no k gets its caret tables written again at 32 rows", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { state, say_hello } = setup(compiled({ caret: many_line_keys(70) }));
+  await say_hello({ f: "v", b: "102", k: 64 });
+  assert.equal(state().caret_keys?.caret?.length, 64);
+  await say_hello({ f: "v", b: "102" });
+  assert.equal(state().caret_keys?.caret?.length, 32);
 });
