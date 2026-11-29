@@ -274,7 +274,7 @@ test("the panel, then the address bar, stand in for the command line only on a t
 });
 
 test("the panel kind takes a whole tab id and nothing else", () => {
-  assert.deepEqual(EXTENSION_TO_MODULE_KINDS["cmdline_panel.open"], { args: { tab_id: "int" }, reply: true, max_bytes: 256 });
+  assert.deepEqual(EXTENSION_TO_MODULE_KINDS["cmdline_panel.open"], { args: { tab_id: "int", strip: "optional_int" }, reply: true, max_bytes: 256 });
   assert.ok(validate_message({ v: 1, id: "a", kind: "cmdline_panel.open", args: { tab_id: 7 } }, EXTENSION_TO_MODULE_KINDS).ok);
   for (const tab_id of [1.5, "7", undefined, null]) assert.equal(validate_message({ v: 1, id: "a", kind: "cmdline_panel.open", args: { tab_id } }, EXTENSION_TO_MODULE_KINDS).ok, false, String(tab_id));
   // An extra field such as an address is dropped, never passed on.

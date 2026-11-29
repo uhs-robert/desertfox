@@ -51,8 +51,8 @@ import { create_macro_replay, wire_macro_replay } from "./macro_replay.ts";
 import { check_play_step } from "../commands/macro.ts";
 import { wire_repeat } from "../commands/command.ts";
 import { wire_tab_insert } from "../commands/mode.ts";
-import { wire_find_line } from "../commands/find.ts";
-import { find_mode_of } from "../shared/find_line.ts";
+import { make_strip_find_handlers, wire_find_line, wire_strip_find_line } from "../commands/find.ts";
+import { find_mode_of, STRIP_FIND_MODE } from "../shared/find_line.ts";
 import { tab_visual } from "../commands/tab_visual.ts";
 import { wire_before_own_load } from "../commands/open_target.ts";
 import { create_media_quality } from "./media_quality.ts";
@@ -162,6 +162,7 @@ const cmdline_panel = create_cmdline_panel({
   },
 });
 wire_find_line((tab_id, direction) => cmdline_panel.open(tab_id, "", find_mode_of(direction)));
+wire_strip_find_line((tab_id) => cmdline_panel.open(tab_id, "", STRIP_FIND_MODE));
 const run_headings_without_page = create_run_without_page((kind, args) => browser_module_call.call(kind, args));
 const run_line_hints = create_line_hints({ read_hello: read_module_hello, call: (kind, args) => browser_module_call.call(kind, args), start: (start, chosen) => chrome_hints.start_line(start, chosen) });
 const router_deps = { ...make_router_deps(get_config, repeat_memory, cmdline_panel.open), record_step, run_without_page: async (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean) => (await run_headings_without_page(command_id, args, tab_id)) ?? run_line_hints(command_id, args, tab_id, from_panel) };
@@ -402,7 +403,7 @@ const browser_module = create_browser_module({
       const window_id = (await router_deps.active_tab())?.window_id;
       return window_id === undefined ? undefined : tab_visual.range_anchor(window_id);
     },
-  }), ...chrome_hints.handlers, ...create_devtools_cmdline_handlers({ open: (tab_id) => cmdline_panel.open(tab_id, ""), refuse: (tab_id, message) => router_deps.show_refusal(tab_id, { id: "devtools.cmdline", message }) }) },
+  }), ...chrome_hints.handlers, ...create_devtools_cmdline_handlers({ open: (tab_id) => cmdline_panel.open(tab_id, ""), refuse: (tab_id, message) => router_deps.show_refusal(tab_id, { id: "devtools.cmdline", message }) }), ...make_strip_find_handlers((tab_id, message) => router_deps.show_refusal(tab_id, { id: "find.strip", message })) },
   on_reply: (reply) => {
     browser_module_rpc.push_answered(reply);
     browser_module_call.hear(reply);

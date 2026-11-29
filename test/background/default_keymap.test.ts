@@ -462,6 +462,8 @@ test("the sidebar mode binds the keys of the browser module, and ,e focuses the 
     "/ sidebar.filter",
     "<Escape> sidebar.leave",
     "v sidebar.visual",
+    "n sidebar.find_next",
+    "N sidebar.find_prev",
   ]);
   const normal = DEFAULT_KEYMAP.normal! as Record<string, { id: string; args?: Record<string, unknown> }>;
   assert.deepEqual(normal[",e"], { id: "pane.focus", args: { region: "sidebar" }, label: "Focus the sidebar" });
@@ -475,6 +477,14 @@ test("the default keymap gives the browser module one sidebar row per sidebar ke
     const checked = command && check_args(command, args);
     return checked?.ok ? checked.args : undefined;
   });
+  // A module without the `strip_find` feature gets neither n nor N.
+  assert.ok(!rows.some((row) => row.id.startsWith("sidebar.find_")));
+  const with_find = sidebar_rows_of(compiled, (id, args) => {
+    const command = registry.get(id);
+    const checked = command && check_args(command, args);
+    return checked?.ok ? checked.args : undefined;
+  }, true);
+  assert.deepEqual(with_find.filter((row) => row.id.startsWith("sidebar.find_")).map((row) => `${row.keys.join(" ")} ${row.id}`).sort(), ["N sidebar.find_prev", "n sidebar.find_next"]);
   assert.deepEqual(rows.map((row) => `${row.keys.join(" ")} ${row.id}`).sort(), [
     "<Enter> sidebar.open",
     "<Escape> sidebar.leave",

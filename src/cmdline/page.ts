@@ -9,7 +9,8 @@ import type { CompiledKeymap, TreeLeaf } from "../shared/prefix_tree.ts";
 import { check_args_shape } from "../shared/registry/check_shape.ts";
 import { parse_command_line } from "../shared/registry/command_line.ts";
 import type { CmdlineOpened, PanelCmdlineOpened, CompleteItemsAnswer, ContentToBackground, HeadingItem, TabRowsActionAnswer, TabModelMessage, TabModelRequest } from "../shared/messages/index.ts";
-import { cleaned_find_text, find_direction_of } from "../shared/find_line.ts";
+import { cleaned_find_text, find_direction_of, STRIP_FIND_MODE } from "../shared/find_line.ts";
+import type { StripFindStep } from "../shared/find_line.ts";
 import { TAB_MODEL_PORT_NAME } from "../shared/tab_model_port.ts";
 import { RANK_PORT_NAME } from "../shared/rank_port.ts";
 import type { RankPush } from "../shared/rank_port.ts";
@@ -108,7 +109,12 @@ async function panel_line(): Promise<void> {
     ask_background<PanelCmdlineOpened | undefined>({ type: "open_panel_cmdline" }),
   ]);
   if (!opened) return window.close();
-  const search = find_direction_of(opened.mode);
+  // The strip find line searches the tabs of the vertical strip and has no direction: its prompt is `/`.
+  const strip_find = opened.mode === STRIP_FIND_MODE;
+  const search = strip_find ? "forward" : find_direction_of(opened.mode);
+  // Each step reaches the module in the order it was typed: a text sent late would highlight for old text.
+  let strip_steps: Promise<unknown> = Promise.resolve();
+  const strip_step = (step: StripFindStep, text: string) => (strip_steps = strip_steps.then(() => ask_background({ type: "run", invocations: [{ id: "find.strip", args: { step, text } }], mode: "normal", from_line: true })));
   // Firefox sizes the panel to the page's height, so the page takes only the height of its line and list.
   for (const element of [document.documentElement, document.body]) element.style.height = "auto";
   let to_line: ((message: HostToPage) => void) | undefined;
@@ -116,11 +122,15 @@ async function panel_line(): Promise<void> {
   tell_host = (message) => {
     // The keys go straight to this page, so the line takes them as soon as it opened.
     if (message.kind === "opened") to_line?.({ kind: "focused" });
-    // The line closes whether or not the background heard it.
-    else if (message.kind === "close") void ask_background({ type: "close_panel_cmdline" }).then(close_window, close_window);
+    // The line closes whether or not the background heard it. Escape in the strip find clears the highlight first.
+    else if (message.kind === "close") void (strip_find ? strip_step("end", "").then(() => ask_background({ type: "close_panel_cmdline" })) : ask_background({ type: "close_panel_cmdline" })).then(close_window, close_window);
+    else if (message.kind === "find_text" && strip_find) void strip_step("type", cleaned_find_text(message.text));
     else if (message.kind === "submit") {
       void ask_background({ type: "run", invocations: [message.invocation], mode: "normal", from_line: true });
       window.close();
+    } else if (message.kind === "find_commit" && strip_find) {
+      const text = cleaned_find_text(input.value);
+      void (text === "" ? strip_step("end", "") : strip_step("commit", text)).then(close_window, close_window);
     } else if (message.kind === "find_commit") {
       const text = cleaned_find_text(input.value);
       if (text !== "") void ask_background({ type: "run", invocations: [{ id: "find.page_text", args: { text, direction: search } }], mode: "normal", from_line: true });

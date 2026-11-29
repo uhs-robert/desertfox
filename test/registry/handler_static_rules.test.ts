@@ -54,6 +54,7 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // Find goes through the browser module's Finder, which the stub lacks.
   "find.page": [/needs the browser module's command line panel/, /The browser module could not read the selection here/],
   "find.page_text": [/needs the browser module/i],
+  "find.strip": [/needs the browser module/i],
   "find.page_next": [/needs the browser module/i],
   "find.page_prev": [/needs the browser module/i],
   // The browser module runs these in the sidebar. The extension has no focus there.
@@ -68,6 +69,8 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "sidebar.filter": [/Works only with focus in the sidebar/],
   "sidebar.visual": [/Works only with focus in the sidebar/],
   "sidebar.leave": [/Works only with focus in the sidebar/],
+  "sidebar.find_next": [/Works only with focus in the sidebar/],
+  "sidebar.find_prev": [/Works only with focus in the sidebar/],
   "tabgroup.remove": [/no group/],
   "tabgroup.close": [/no group/],
   "tabgroup.name": [/no group/],
