@@ -106,6 +106,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
   });
 
   await run_case("ww opens the picker, which filters as you type, and Enter on a name no workspace holds creates it", async () => {
+    await settle_focus();
     await press_keys("ww");
     await wait_cmdline((line) => line.open && line.value.startsWith("workspace.open"), "the picker to open");
     await type_in_line("wo", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("work"), what: "the list to narrow to work" });
@@ -115,10 +116,11 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       const now = await read_window();
       return now.names.join() === "1,work,wozz" && now.active === now.ids.wozz;
     });
-    await settle_focus();
   });
 
   await run_case("w2 switches to the second workspace by slot, and w1 back", async () => {
+    // The new workspace holds a blank tab, which takes no keys, so a page opens in it first.
+    await open_page("page", "p58_wozz", { new_tab: true });
     await press_keys("w2");
     await poll_until("the window to show work", async () => {
       const now = await read_window();
