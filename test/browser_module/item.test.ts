@@ -37,6 +37,7 @@ const TABLE: ItemKeys = {
     { keys: ["<C-Enter>"], op: "open_background" },
     { keys: ["<Space>"], op: "toggle" },
     { keys: ["<Tab>"], op: "focus_next" },
+    { keys: ["<S-Tab>"], op: "focus_prev" },
     { keys: ["v"], op: "visual" },
     { keys: ["<C-[>"], op: "escape" },
     { keys: ["x"], op: "none" },
@@ -642,34 +643,64 @@ test("Ctrl+Enter opens a Firefox View row's link, which sits in the row's own sh
   assert.deepEqual(w.notices(), []);
 });
 
-test("Tab in a Firefox View row steps through the controls in the row's shadow root at tabindex -1, and skips a bare tabindex element", () => {
+// A moz-button as Firefox View builds it: the host takes tabindex -1 until the row is active, and its own shadow root holds the button that takes the focus.
+function moz_button(document: Record<string, unknown>) {
+  const inner = Object.assign(new Node("button", { tabIndex: 0 }), { focus: () => void (document.activeElement = inner) });
+  const host = Object.assign(new Node("moz-button", { tabIndex: -1 }), { focus: () => inner.focus() });
+  host.openOrClosedShadowRoot = new Node("#shadow-root", { host });
+  host.openOrClosedShadowRoot.append(inner);
+  return { host, inner };
+}
+
+function firefox_view_world() {
   const w = world({ url: "about:firefoxview#opentabs" });
   const { list, rows, html, document } = w.shown;
   html.parentNode!.query["#fxview-tab-list[role=list]"] = [list];
   list.query["[role=listitem]"] = rows;
-  const focusable = (node: Node) => Object.assign(node, { focus: () => void (document.activeElement = node) });
-  const main = focusable(new Node("a", { tabIndex: -1 }));
-  const bare = focusable(new Node("div", { tabIndex: -1 }));
-  const menu = focusable(new Node("moz-button", { tabIndex: -1 }));
   const focus_selector = "a[href], button, input, select, textarea, moz-toggle, moz-button, moz-checkbox, [tabindex]";
-  rows[0]!.openOrClosedShadowRoot = new Node("#shadow-root", { query: { [focus_selector]: [main, bare, menu] } });
+  const main = Object.assign(new Node("a", { tabIndex: -1 }), { focus: () => void (document.activeElement = main) });
+  const bare = Object.assign(new Node("div", { tabIndex: -1 }), { focus: () => void (document.activeElement = bare) });
+  bare.setAttribute("tabindex", "-1");
+  const [options, dismiss] = [moz_button(document), moz_button(document)];
+  dismiss.host.className = "fxview-tab-row-button dismiss-button";
+  const shadow = new Node("#shadow-root", { host: rows[0]! });
+  shadow.append(main, bare, options.host, dismiss.host);
+  rows[0]!.openOrClosedShadowRoot = shadow;
   rows[0]!.query[focus_selector] = [];
+  return { w, main, bare, options, dismiss, document };
+}
+
+test("Tab in a Firefox View row steps through its controls at tabindex -1, stops once on a moz-button, skips a bare tabindex element and wraps", () => {
+  const { w, main, options, dismiss, document } = firefox_view_world();
   w.run();
-  w.type("Tab");
-  assert.equal(document.activeElement, main, "Tab did not reach the row's first control");
-  w.type("Tab");
-  assert.equal(document.activeElement, menu, "Tab stopped on a bare tabindex element");
-  w.type("Tab");
-  assert.equal(document.activeElement, main, "Tab did not wrap");
+  const stops: unknown[] = [];
+  for (let step = 0; step < 4; step++) {
+    w.type("Tab");
+    stops.push(document.activeElement);
+  }
+  const names = new Map<unknown, string>([[main, "link"], [options.inner, "options"], [dismiss.inner, "dismiss"]]);
+  assert.deepEqual(stops.map((stop) => names.get(stop) ?? "other"), ["link", "options", "dismiss", "link"], "Tab did not walk link, options, dismiss, then wrap");
+  for (const expected of [dismiss.inner, options.inner, main]) {
+    w.type("Tab", { shiftKey: true });
+    assert.equal(document.activeElement, expected, "Shift+Tab did not step back");
+  }
 });
 
-test("Tab on another about: page still skips a control at tabindex -1", () => {
+test("Tab on another about: page skips a control at tabindex -1 and steps to the next control at 0", () => {
   const w = world();
-  const [first] = w.shown.rows[0]!.querySelectorAll("button");
-  first!.tabIndex = -1;
+  const row = w.shown.rows[0]!;
+  const document = w.shown.document;
+  const [first] = row.querySelectorAll("button");
+  const focusable = (node: Node) => Object.assign(node, { focus: () => void (document.activeElement = node) });
+  const [skipped, second] = [focusable(new Node("button", { tabIndex: -1 })), focusable(new Node("button", { tabIndex: 0 }))];
+  row.append(skipped, second);
   w.run();
   w.type("Tab");
-  assert.notEqual(w.shown.document.activeElement, first);
+  assert.equal(document.activeElement, first);
+  w.type("Tab");
+  assert.equal(document.activeElement, second, "Tab stopped on a control at tabindex -1");
+  w.type("Tab", { shiftKey: true });
+  assert.equal(document.activeElement, first);
 });
 
 test("a range opens its first link here after the rest in background tabs, skips rows with no web link, and goes back to item mode", () => {
