@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { create_macro_step, create_module_turns } from "../../src/background/browser_module_macro_step.ts";
+import { create_macro_steps, create_module_turns } from "../../src/background/browser_module_macro_step.ts";
 import { create_macro_recorder } from "../../src/background/macro_recorder.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
@@ -42,7 +42,7 @@ function world({ keymap = DEFAULT, wait_ms = 1000, replaying = false } = {}) {
   } as never;
   const recorder = create_macro_recorder({ session: () => session, tell_tabs: async () => {}, get_command: (id) => registry.get(id), is_replaying: () => replaying });
   const tabs: Record<number, { url: string; incognito: boolean }> = { [NORMAL_TAB]: { url: "about:preferences", incognito: false }, [PRIVATE_TAB]: { url: "about:preferences", incognito: true } };
-  const step = create_macro_step({
+  const steps = create_macro_steps({
     read_keymap: async () => keymap,
     check_args: real_check,
     read_tab: async (tab_id) => tabs[tab_id],
@@ -64,9 +64,10 @@ function world({ keymap = DEFAULT, wait_ms = 1000, replaying = false } = {}) {
     await recorder.record([{ id }], { ok: true }, { is_private: false });
   });
   const stop_run = turns.runs(() => recorder.stop(false));
-  const native = turns.steps(step);
+  const native = turns.steps(steps.step);
+  const in_mode = turns.steps(steps.mode_step);
   const steps_of = async (is_private = false) => (await recorder.stop(is_private)).steps;
-  return { recorder, run, stop_run, native, steps_of, tabs, clock };
+  return { recorder, run, stop_run, native, in_mode, steps_of, tabs, clock };
 }
 
 test("a native key is recorded from the keymap, with its count, into the recording of the tab's privacy", async () => {
@@ -196,4 +197,93 @@ test("the extension takes at most 20 steps a second, whatever the module sends",
   const steps = await steps_of();
   assert.equal(steps.length, 21);
   assert.equal(steps.at(-1)?.id, "tab.next", "a new second takes steps again");
+});
+
+// ---- The keys of the module's own modes (`macro.mode_step`).
+
+const media = (keys: string, count = 0, tab_id = NORMAL_TAB) => ({ mode: "media", keys, count, tab_id });
+const kept_of = (steps: readonly { id: string; args?: Record<string, unknown>; count?: number }[]) => steps.map(({ id, args, count }) => [id, args?.["action"] ?? null, args?.["value"] ?? null, count ?? null]);
+
+test("a media mode key records the leaf of the keymap's media mode with its count, and Escape records the mode's own leave", async () => {
+  const { recorder, in_mode, steps_of } = world();
+  await recorder.start("a", false);
+  await in_mode(media("l", 3));
+  await in_mode(media("m"));
+  await in_mode(media("a p"));
+  await in_mode(media("<Escape>"));
+  assert.deepEqual(kept_of(await steps_of()), [
+    ["media.act", "seek", "up", 3],
+    ["media.act", "mute", null, null],
+    ["media.act", "play_pause", null, null],
+    ["mode.escape", null, null, null],
+  ]);
+});
+
+test("a remap in the keymap's media mode decides what the key records, never the message", async () => {
+  const remapped = compiled({ ...empty_config(), keymap: { media: { l: { id: "media.act", args: { action: "mute" } } } } } as never);
+  const { recorder, in_mode, steps_of } = world({ keymap: remapped });
+  await recorder.start("a", false);
+  await in_mode(media("l"));
+  assert.deepEqual(kept_of(await steps_of()), [["media.act", "mute", null, null]]);
+});
+
+test("a mode key is dropped unless its keys are a row of the table the extension sends for that mode", async () => {
+  const unbound = compiled({ ...empty_config(), keymap: { media: { "<Escape>": null } } } as never);
+  const { recorder, in_mode, steps_of } = world({ keymap: unbound });
+  await recorder.start("a", false);
+  for (const args of [
+    media("?"),
+    media("z z"),
+    media("j j"),
+    media("<Escape>"),
+    media("l", -1),
+    media("l", 1_000_000),
+    media("l  l"),
+    media(Array(9).fill("a").join(" ")),
+    media("l", 0, 99),
+    { mode: "caret", keys: "l", count: 0, tab_id: NORMAL_TAB },
+    { mode: "item", keys: "j", count: 0, tab_id: NORMAL_TAB },
+  ]) await in_mode(args);
+  assert.deepEqual(await steps_of(), [], "the which-key row, keys of no row, an unbound Escape, bad shapes, a gone tab and the modes with no feature yet record nothing");
+});
+
+test("a mode key goes to the recording of its tab's privacy only, and records nothing with no recording or during a replay", async () => {
+  const { recorder, in_mode, steps_of } = world();
+  await in_mode(media("m"));
+  await recorder.start("b", true);
+  await in_mode(media("m"));
+  await in_mode(media("l", 0, PRIVATE_TAB));
+  assert.deepEqual(kept_of(await steps_of(true)), [["media.act", "seek", "up", null]]);
+  const replaying = world({ replaying: true });
+  await replaying.recorder.start("a", false);
+  await replaying.in_mode(media("m"));
+  assert.deepEqual(await replaying.steps_of(), []);
+});
+
+test("a mode key waits for a run that arrived before it, and shares the native keys' 20 a second", async () => {
+  const { recorder, run, in_mode, native, steps_of, clock } = world();
+  await recorder.start("a", false);
+  const slow = gate();
+  const running = run({ id: "tab.goto", until: slow.promise } as never);
+  const stepped = in_mode(media("m"));
+  await turns_done();
+  slow.open();
+  await Promise.all([running, stepped]);
+  for (let index = 0; index < 19; index++) await native({ keys: "j", count: 0, tab_id: NORMAL_TAB });
+  await in_mode(media("l"));
+  clock.now = 1000;
+  await in_mode(media("l"));
+  const steps = await steps_of();
+  assert.deepEqual([steps[0]?.id, steps[1]?.id, steps.length], ["tab.goto", "media.act", 22]);
+  assert.equal(steps.filter((kept) => kept.id === "media.act").length, 2, "the 21st step of the second is dropped");
+});
+
+test("a parent's key that the media mode takes with a leave step records the key's own step, as the module ran it", async () => {
+  const media_parent = DEFAULT.mode_parents!.media!;
+  const leave_step = { ...DEFAULT.mode_parents!.item_visual!.leave!, invocation: { id: "mode.set", args: { mode: "normal" } } };
+  const leaving: CompiledKeymap = { ...DEFAULT, mode_parents: { ...DEFAULT.mode_parents, media: { ...media_parent, leave: leave_step } } };
+  const { recorder, in_mode, steps_of } = world({ keymap: leaving });
+  await recorder.start("a", false);
+  await in_mode(media("a p"));
+  assert.deepEqual(kept_of(await steps_of()), [["media.act", "play_pause", null, null]]);
 });

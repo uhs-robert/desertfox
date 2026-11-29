@@ -1,6 +1,7 @@
 // DesertFox browser module, the media feature: the one-shot media keys (`ap`, `as`, `al`, `av`, `aP`, `af` and the rest) and the media mode (`aa`, `;M`) on locked pages, on the top frame of the selected tab. See docs/design/browser_module.md, "Media on locked pages".
 // tools/build_browser_module.ts bundles this file into browser_module/desertfox-media.js, with its frame script (sources/media_frame.js) as text. The frame script holds the extension's own scan, chooser and player code, so the media keys act here as they do on a web page.
 // A key runs the native `media.act`. Reader View runs DesertFox's page code, which cannot reach the video, so the extension asks for the same act there through `media.apply`.
+// While a macro records, each row the mode runs and its Escape go to the core's `macro_report`, and a replay runs a row of the mode through `define_mode_replay`.
 // The media mode takes its keys through the core's mode key claim, from the state's `media_keys` table. The tab's <browser> carries the mode for the status bar, which shows MEDIA. Escape, a tab switch, a load, a closing window, a text field taking the focus and the last video leaving the page end it.
 // The frame script's reply is foreign input: it counts only from the browser and document asked, in the fixed shape below, with each number capped. What the user reads is a notice id and a count, whose text the extension holds.
 
@@ -168,6 +169,9 @@ function define(core) {
   const MAX_MEDIA_KEY_ROWS = 64;
   const MAX_MEDIA_PASS_KEYS = 16;
   const MEDIA_APPLY_NOT_MINE = "The browser module has no media on this page";
+  // Copies of MEDIA_REFUSAL_NOTICES and the prefix of `notice_refusal` in the protocol, which test/browser_module/media_macro.test.ts keeps equal.
+  const MEDIA_REFUSAL_NOTICES = ["media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "media_no_captions", "media_no_quality"];
+  const NOTICE_REFUSAL_PREFIX = "notice:";
   const MAX_KEY_TOKENS = 2;
   const MAX_COUNT = 999999;
   const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
@@ -273,12 +277,23 @@ function define(core) {
   }
 
   // The key the row runs, with the count typed before it. `act` refuses a count on a key with no step word, and a percent with no count has nothing to go to.
-  function run_row(record, row, count) {
-    if (row.value === "percent" && count === 0) return;
+  // What an act found, as a command's outcome: a notice that says the act did not happen is a refusal, so a macro replay stops at it as a web replay does. A replayed refusal shows as the replay's stop, not as a notice too.
+  function outcome_of(win, tab, notice, replayed) {
+    const refused = !!notice && MEDIA_REFUSAL_NOTICES.includes(notice.notice);
+    if (notice && !(replayed && refused)) show_notice(win, tab, notice);
+    return refused ? { ok: false, error: NOTICE_REFUSAL_PREFIX + notice.notice } : { ok: true };
+  }
+
+  // The promise settles with the outcome once the notice went out, so a macro replay's next step waits for it.
+  function run_row(record, row, count, replayed = false) {
+    if (row.value === "percent" && count === 0) return Promise.resolve({ ok: true });
     const args = { action: row.action, ...(row.value !== undefined && { value: row.value }), ...(count > 0 && { times: count }) };
-    act(record.browser, args, { gesture: true, reader_only: false }).then(
-      (notice) => notice && show_notice(record.win, record.tab, notice),
-      (error) => core.log_once(`a media mode key failed: ${error}`),
+    return act(record.browser, args, { gesture: true, reader_only: false }).then(
+      (notice) => outcome_of(record.win, record.tab, notice, replayed),
+      (error) => {
+        core.log_once(`a media mode key failed: ${error}`);
+        return { ok: false, error: NOTICE_REFUSAL_PREFIX + "media_failed" };
+      },
     );
   }
 
@@ -303,8 +318,11 @@ function define(core) {
       leave(win);
       return false;
     }
+    // Escape leaves whatever the table binds to it, so it records as the table's first leave row, and as nothing when the table has none.
     if (token === "<Escape>") {
       leave(win);
+      const leave_keys = [...table.rows].find(([, row]) => row.action === "leave")?.[0];
+      if (leave_keys !== undefined) core.macro_report?.(win, browser, MODE_OWNER, leave_keys.split(" "), 0, event);
       return true;
     }
     // The one-shot normal chord arms the commands feature's walk, as it does in the web page's mode.
@@ -331,7 +349,8 @@ function define(core) {
     if (row === undefined) return table.pass.has(token) ? false : "page";
     if (row.action === "leave") leave(win);
     else if (row.action === "which_key") return core.show_root_list(win, "media") === true ? true : "page";
-    else run_row(record, row, count);
+    else void run_row(record, row, count);
+    core.macro_report?.(win, browser, MODE_OWNER, after_prefix === undefined ? [token] : [prefix, token], count, event);
     return true;
   }
 
@@ -352,12 +371,16 @@ function define(core) {
     args: { action: ACTION_ARG, value: VALUE_ARG, times: TIMES_ARG },
     // The core runs a command only for the user's own key, so a play or a picture-in-picture may count as user input here.
     // `pin` comes only from a `;M` pick of chrome hints, which runs the command with the reference its frame script made. No key or request carries one.
-    run({ window: win, browser, tab, args, pin }) {
+    // The promise settles with the outcome once the act is done, so a macro replay's next step (a mode key after `aa`) finds the mode started, and a step that found no video stops the replay. A replay runs with `instant`.
+    run({ window: win, browser, tab, args, pin, instant }) {
       if (!core.may_act(win) || win.gBrowser?.selectedBrowser !== browser) return;
       const done = args.action === "enter" ? enter(win, browser, tab, pin) : act(browser, args, { gesture: true, reader_only: false });
-      done.then(
-        (notice) => notice && show_notice(win, tab, notice),
-        (error) => core.log_once(`a media key failed: ${error}`),
+      return done.then(
+        (notice) => outcome_of(win, tab, notice, instant === true),
+        (error) => {
+          core.log_once(`a media key failed: ${error}`);
+          return { ok: false, error: NOTICE_REFUSAL_PREFIX + "media_failed" };
+        },
       );
     },
   });
@@ -419,6 +442,22 @@ function define(core) {
     core.on_hello?.(() => {
       table = undefined;
       leave_all();
+    });
+    // A macro replay runs a row of the mode only while the mode holds the tab, as a typed key does.
+    core.define_mode_replay?.(MODE_OWNER, {
+      modes: [MODE_OWNER],
+      run({ window: win, browser, rows, count }) {
+        const record = modes.get(win);
+        if (!record || record.browser !== browser || browser.innerWindowID !== record.inner || !table) return { ok: false, error: "Not in media mode" };
+        const keys = rows.get(MODE_OWNER).join(" ");
+        const row = table.rows.get(keys);
+        if (!row || row.action === "which_key") return { ok: false, error: "The keys do not run here" };
+        if (row.action === "leave") {
+          leave(win);
+          return { ok: true };
+        }
+        return run_row(record, row, count, true);
+      },
     });
   }
   Services.mm.addMessageListener(MESSAGE_PREFIX + "done", reply_listener);

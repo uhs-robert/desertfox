@@ -44,7 +44,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -85,6 +85,11 @@ export const FIREFOX_PAGE_WHERE = ["tab", "here"] as const;
 // The modes the module reports for a locked tab, for the status bar's badge. `normal` ends the report.
 export const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"] as const;
 export type VisualReportMode = (typeof VISUAL_REPORT_MODES)[number];
+// The modes whose keys a macro records and replays on a locked page (`macro.mode_step`, `macro.mode_replay_step`): the modes the module runs itself with keys of its own.
+export const MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"] as const;
+export type MacroMode = (typeof MACRO_MODES)[number];
+// The module's answer to a `macro.mode_replay_step` whose modes no feature of the module replays (one that failed to start, or a mode a newer extension sends). The extension then leaves the step to the router, which stops the replay with "needs a page DesertFox runs on".
+export const MODE_REPLAY_NOT_HERE = "No mode of the module replays the step";
 // The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
 // A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
 // The ids alone, so a bundle that checks a message's shape (the locked page shim) carries no notice text. MODULE_NOTICES gives each its text.
@@ -150,6 +155,16 @@ export const MODULE_NOTICES = {
   grab_step: { kind: "info", text: (n: number | undefined) => (n === undefined ? undefined : `Grab step ${n} px`) },
   grab_step_range: { kind: "info", text: () => "A range input keeps its own step" },
 } as const satisfies Record<ModuleNoticeId, { kind: ToastKind; text: (n: number | undefined, more?: readonly number[]) => string | undefined }>;
+// The media notices that say an act did not happen. A macro replay of a media key stops at one, as the web page's refusal stops it. The module answers it as `notice_refusal(id)`, and the extension shows its text (`refusal_text_of`).
+// A list literal, not a filter of MODULE_NOTICES, so a bundle that reads neither (the locked page shim) drops both. test/shared/browser_module_protocol.test.ts keeps it equal to the media warnings.
+export const MEDIA_REFUSAL_NOTICES: readonly ModuleNoticeId[] = ["media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "media_no_captions", "media_no_quality"];
+const NOTICE_REFUSAL_PREFIX = "notice:";
+export const notice_refusal = (id: ModuleNoticeId): string => NOTICE_REFUSAL_PREFIX + id;
+// A module refusal as the user reads it: a notice's text for a `notice_refusal`, else the text as it came.
+export function refusal_text_of(error: string): string {
+  const id = error.startsWith(NOTICE_REFUSAL_PREFIX) ? error.slice(NOTICE_REFUSAL_PREFIX.length) : undefined;
+  return (id !== undefined && is_notice_id(id) && MODULE_NOTICES[id].text(undefined, undefined)) || error;
+}
 
 // The module copies at most this many characters, so a larger count is refused.
 export const MAX_NOTICE_COUNT = 1_000_000;
@@ -517,11 +532,12 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `item_ranges`: item mode on the module's about: pages runs `open_background`, `open_range` and `toggle_range`. A module without it answers those keys with the `item_not_here` notice, and the extension sends the same rows to both.
 // `popup_keymap`: the module walks Firefox's menus and panels by the state's `keymap_modes.popup` rows and draws `which_key.keymap_modes.popup`. Each keymap mode has a bit of its own, so a module that runs one surface on rows gets no rows for another.
 // `macro_replay_stop`: on a tab the state's `replay` lists, the module holds the keys the tree binds until the replay ends and sends Escape as `macro.replay_stop`. Without it a replay on a locked page runs to its end or its first refusal.
+// `macro_mode_keys`: the module answers `macro.mode_replay_step`, so a macro replayed on a locked page runs a key of the mode the module holds the tab in (the media mode first). Without it such a step stops the replay with "needs a page DesertFox runs on". A module reports mode keys while a macro records (`macro.mode_step`) with no bit, because an older extension drops a kind it does not know.
 // `macro_replay`: the module answers `macro.replay_step`, so a macro replayed on a locked page runs its native steps (the scrolls, the marks, the page keys) there. Without it such a step stops the replay with "needs a page DesertFox runs on".
-export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28 } as const;
+export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 29 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 30 and 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -567,7 +583,7 @@ const is_record = (value: unknown): value is Record<string, unknown> => typeof v
 export const is_module_command_id = (id: unknown): id is ModuleCommandId => typeof id === "string" && Object.hasOwn(MODULE_COMMAND_ARGS, id);
 const is_message_id = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= MAX_MESSAGE_ID_CHARS && /^[A-Za-z0-9_-]+$/.test(id);
 // One normalized key token: a character, or a name in angle brackets. No spaces or control characters.
-const is_key_token = (key: unknown): key is string => typeof key === "string" && key.length > 0 && key.length <= MAX_KEY_CHARS && !/[\s\p{Cc}\p{Cf}]/u.test(key);
+export const is_key_token = (key: unknown): key is string => typeof key === "string" && key.length > 0 && key.length <= MAX_KEY_CHARS && !/[\s\p{Cc}\p{Cf}]/u.test(key);
 
 // A plain loop, because `every` skips the holes of a sparse array and `undefined` is a scalar the count check accepts.
 function is_every_count(list: unknown[]): boolean {
@@ -594,6 +610,7 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? undefined : `must be one of ${MODULE_MODES.join(", ")}`;
   if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? undefined : "must be a page from the list";
   if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? undefined : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
+  if (kind === "macro_mode") return MACRO_MODES.some((mode) => mode === value) ? undefined : `must be one of ${MACRO_MODES.join(", ")}`;
   if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.some((where) => where === value) ? undefined : `must be one of ${FIREFOX_PAGE_WHERE.join(", ")}`;
   if (kind === "optional_text") return value === undefined || typeof value === "string" ? undefined : "must be text";
   if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? undefined : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
@@ -1105,6 +1122,8 @@ const PAGE_GONE_BYTES = 256;
 const PAGE_GONE_MAX_AGE_MS = 60000;
 const PANE_CALL_BYTES = 256;
 const RUN_BYTES = 512;
+// Six candidate rows of two key tokens each, with the envelope. The extension checks the `rows` text against this less MESSAGE_ENVELOPE_BYTES before it sends, so a long remap stops the replay with a reason, not a size error.
+const MODE_REPLAY_BYTES = 1024;
 // 1000 characters at up to 4 bytes each, with the escapes and the envelope of the reply.
 const SELECTION_REPLY_BYTES = 8192;
 // The command text a prompt key prints, with a selection or clipboard text it may take.
@@ -1165,6 +1184,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: POSITION_BYTES },
   // A native leaf ran on the tab `tab_id` (a fact chrome reads, before the leaf ran) while the tree says `records_keys` or `records_private_keys` for the window's privacy. `keys` holds the tokens of its path, a captured key last, and `count` the typed count or 0. The extension matches the keys again against its own keymap and records the leaf's steps, never anything the message names. A push: only a copy read again after a background restart, within the default age, records twice.
   "macro.step": { args: { keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: RUN_BYTES },
+  // A key of the module's own mode `mode` ran on the tab `tab_id` (a fact chrome reads), under the same recording flags as `macro.step`. `keys` holds the tokens of the mode's key row, and `count` the typed count or 0. The extension records the leaf of its own keymap's `mode` at those keys, and only for keys that are a row of the table it sent for that mode. A kind of its own, not a field of `macro.step`: an older extension ignores an unknown arg, and would record `l` of the media mode as the normal key `l`, but drops an unknown kind.
+  "macro.mode_step": { args: { mode: "macro_mode", keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: RUN_BYTES },
   // Escape on the tab `tab_id` (a fact chrome reads) while the state's `replay` lists it. The extension stops the replay only when it reached that tab. A reply, so a copy read again after a restart cannot stop a later replay.
   "macro.replay_stop": { args: { tab_id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
 };
@@ -1242,7 +1263,11 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // One step of a macro replay on the selected tab `tab_id` with no page code, for a module whose hello says `macro_replay`. `keys` are the tokens of a key path the extension found for the step in its own keymap for the page, a captured key last, and `count` the step's count or 0. The module matches them against its own tree for the tab and runs only a native leaf, with no `macro.step` report. The reply refuses a tab that is gone or not selected and keys that reach no native leaf there.
   "macro.replay_step": { args: { tab_id: "int", keys: "text", count: "int" }, reply: true, max_bytes: RUN_BYTES },
+  // One step of a macro replay on the selected tab `tab_id` that no normal key runs there, for a module whose hello says `macro_mode_keys`. `rows` holds one `mode:keys` line per mode whose key row runs the step (`mode_replay_rows_text`), because a mode the module entered may not have reached the extension yet. The module runs the row of the mode it holds the tab in, with the count, and refuses when it holds the tab in none of them. It sends no `macro.mode_step`.
+  "macro.mode_replay_step": { args: { tab_id: "int", rows: "text", count: "int" }, reply: true, max_bytes: MODE_REPLAY_BYTES },
 };
+// The `rows` text of `macro.mode_replay_step`: a line per mode, the mode name, a colon and the row's key tokens joined by one space. A key token holds no white space, so a line break parts the rows.
+export const mode_replay_rows_text = (rows: readonly { mode: MacroMode; keys: readonly string[] }[]): string => rows.map(({ mode, keys }) => `${mode}:${keys.join(" ")}`).join("\n");
 
 // The module core's fixed refusal of a request whose arg has the wrong shape (`checked_message` in browser_module/desertfox-browser.js). An older module that knows the kind but not a newer value of an arg answers with it.
 export const wrong_shape_refusal = (kind: string, arg: string): string => `${kind} ${arg} has the wrong shape`;

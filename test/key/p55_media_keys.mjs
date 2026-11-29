@@ -1,6 +1,7 @@
 // The one-shot media keys on locked pages (browser_module/desertfox-media.js): on a restricted host (a test host that network.dns.localDomains points at this piece's server) ap plays a video with sound, which Firefox allows only from user input, and as, aV, al, aP, af, ]v, ;m and ;ym act on the page's media.
 // Reader View runs DesertFox's page code, which cannot reach the video, so ap there goes through the module too.
 // The media mode (aa, ;M) runs on the restricted host from the module's key claim: its keys act, a hint key from the mode keeps it, a line key such as tM reaches the normal walk, and Escape, a tab switch, a load and the last video leaving the page end it with nothing left claimed.
+// A macro records the mode's keys there (`macro.mode_step`) and replays them in the mode (`macro.mode_replay_step`).
 import { createServer } from "node:http";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
@@ -46,7 +47,7 @@ const PANEL_NOW = `(async () => {
 })()`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, url_of, run_line } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, url_of, run_line, in_background } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
   const { chrome, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page, bar_message, wait_main_window_focus } = steps;
@@ -348,6 +349,36 @@ export async function run_cases(context) {
     await wait_mode("MEDIA");
     await press_keys("-k", "Escape");
     await mode_gone("Escape after the hints");
+  });
+
+  await tab_case("a macro of media mode keys on a restricted host records each key, and @a replays them there in the mode", async () => {
+    const recording = () => in_background(`browser.storage.session.get("desertfox_macro_recording").then((items) => items.desertfox_macro_recording?.register ?? null)`);
+    const macro_a = () => in_background(`browser.storage.local.get("desertfox_register_a").then((items) => items.desertfox_register_a ?? null)`);
+    on_teardown(() => in_background(`browser.storage.session.remove("desertfox_macro_recording")`));
+    await open_media();
+    await in_background(`browser.storage.local.remove("desertfox_register_a")`);
+    // q is the quality key in the media mode, so the recording starts and stops outside it.
+    await press_keys("q", "a");
+    await poll_until("the recording into a", async () => (await recording()) === "a");
+    await poll_until("the tree to ask for the module's keys", async () => (await session_value("desertfox_browser_module_state"))?.tree?.records_keys === true);
+    await enter_media();
+    await press_keys("l");
+    await poll_until("5 s in", async () => (await video("sound")).time >= 5, { timeout_ms: 5000 });
+    await press_keys("m");
+    await poll_until("muted", async () => (await video("sound")).muted === true, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await mode_gone("Escape");
+    await press_keys("q");
+    await poll_until("the macro in register a", async () => Array.isArray(await macro_a()), { timeout_ms: 5000 });
+    const kept = (await macro_a()).map((step) => [step.id, step.args?.action ?? null, step.args?.value ?? null]);
+    expect(JSON.stringify(kept) === JSON.stringify([["media.act", "enter", null], ["media.act", "seek", "up"], ["media.act", "mute", null], ["mode.escape", null, null]]), `the macro holds ${JSON.stringify(kept)}`);
+
+    await in_selected_page(`(win) => { const v = win.document.getElementById("sound"); v.muted = false; v.currentTime = 0; return true; }`);
+    await poll_until("the video back at the start", async () => (await video("sound")).time < 1 && (await video("sound")).muted === false, { timeout_ms: 5000 });
+    await press_keys("@", "a");
+    await poll_until("@a to mute the video in the mode", async () => (await video("sound")).muted === true, { timeout_ms: 5000 });
+    expect((await video("sound")).time >= 5, "the replay did not seek");
+    await mode_gone("the replayed Escape");
   });
 
   await tab_case("ap in Reader View plays the article's video through the module", async () => {

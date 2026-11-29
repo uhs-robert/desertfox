@@ -3,13 +3,14 @@
 
 import type { CommandDef } from "./command.ts";
 import type { BoundInvocation } from "./invocation.ts";
-import type { AddressTree, NativeLeaf, PageHintAction, PageHintFilter, ScopeNode, ScopeTree, TabRangeKeyKind } from "./browser_module_protocol.ts";
+import type { AddressTree, MacroMode, NativeLeaf, PageHintAction, PageHintFilter, ScopeNode, ScopeTree, TabRangeKeyKind } from "./browser_module_protocol.ts";
 import { CAPTURE_NATIVES, check_module_args, GRAB_SOURCE_FILTERS, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
 import type { ModuleHello } from "./browser_module_protocol.ts";
 import { keymap_while_recording, with_stop_for_record } from "./macro_stop_key.ts";
 import { create_matcher } from "./keys/matcher.ts";
+import { resolve_mode_parents } from "./keys/mode_parents.ts";
 import { COMPILED_KEYMAP_VERSION, current_keymap } from "./prefix_tree.ts";
 import type { CompiledKeymap, LeafStep, TreeBranch, TreeLeaf, TreeNode } from "./prefix_tree.ts";
 
@@ -417,6 +418,22 @@ function leaf_at(node: TreeNode | undefined, keys: readonly string[]): TreeLeaf 
   let at = node;
   for (const key of keys) at = at?.kind === "branch" && Object.hasOwn(at.children, key) ? at.children[key] : undefined;
   return plain_leaf(at) ? at : undefined;
+}
+
+// ---- Macro steps of the module's own modes (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
+
+// The tree of a mode as the table of that mode reads it: the media mode with its parent's keys resolved in (`media_rows_of`), the caret and item modes as compiled (`caret_rows_of`, `item_rows_of`).
+function mode_tree_of(keymap: CompiledKeymap | undefined, mode: MacroMode): TreeNode | undefined {
+  const current = current_keymap(keymap);
+  if (!current) return undefined;
+  return mode === "media" ? resolve_mode_parents(current.modes, current.mode_parents).media : (current.modes as Record<string, TreeNode | undefined>)[mode];
+}
+
+// The leaf at `keys` of a mode's tree, with an item list guard taken off as `item_rows_of` takes it. The caller checks that the keys are a row of the table it sent.
+export function mode_leaf_at(keymap: CompiledKeymap | undefined, mode: MacroMode, keys: readonly string[]): TreeLeaf | undefined {
+  let at = mode_tree_of(keymap, mode);
+  for (const key of keys) at = at?.kind === "branch" && Object.hasOwn(at.children, key) ? at.children[key] : undefined;
+  return at?.kind === "leaf" && keys.length > 0 ? without_list_guard(at) : undefined;
 }
 
 // The trees a key of the strip's tab range comes from: `sidebar` for the key that starts it, `tab_visual` for a key of the range.

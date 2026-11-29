@@ -78,7 +78,7 @@ import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
 import { create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
-import { create_macro_step, create_module_turns } from "./browser_module_macro_step.ts";
+import { create_macro_steps, create_module_turns } from "./browser_module_macro_step.ts";
 import { create_module_replay_step } from "./browser_module_macro_replay.ts";
 import { create_cmdline_panel, create_devtools_cmdline_handlers } from "./cmdline_panel.ts";
 import { HINT_LINE_WORD, locked_page_command_ids } from "../shared/browser_module_scope.ts";
@@ -404,7 +404,7 @@ const page_position_handler = create_page_position({
 });
 // A forwarded key records when its run ends and a native key when the module reports it, so both take a turn in the order they came.
 const module_turns = create_module_turns();
-const macro_step = create_macro_step({
+const macro_steps = create_macro_steps({
   read_keymap: () => stored_keymap(browser.storage.local),
   check_args: module_check_args,
   read_tab: async (tab_id) => {
@@ -425,7 +425,7 @@ const browser_module = create_browser_module({
   check_args: module_check_args,
   locked_commands,
   find_command: (id) => registry.get(id),
-  handlers: { ...browser_module_rpc.handlers, page_position: page_position_handler, "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), "macro.step": module_turns.steps(macro_step), "macro.replay_stop": async ({ tab_id }) => macro_replay.stop_from(tab_id as number), run: module_turns.runs(create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands: new Set([...locked_commands, HINT_LINE_WORD]), recording_in: async (incognito) => (await browser_macro_recorder.register_of(incognito)) !== undefined, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
+  handlers: { ...browser_module_rpc.handlers, page_position: page_position_handler, "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), "macro.step": module_turns.steps(macro_steps.step), "macro.mode_step": module_turns.steps(macro_steps.mode_step), "macro.replay_stop": async ({ tab_id }) => macro_replay.stop_from(tab_id as number), run: module_turns.runs(create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands: new Set([...locked_commands, HINT_LINE_WORD]), recording_in: async (incognito) => (await browser_macro_recorder.register_of(incognito)) !== undefined, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
     const tab = await router_deps.active_tab();
     // Keys typed fast behind a one-shot line key in the sidebar: the module held them, and the line in the page never saw them.
     const held = tab && (await has_content_script(tab.tab_id)) ? await take_held_keys((kind, args) => browser_module_call.call(kind, args)) : "";

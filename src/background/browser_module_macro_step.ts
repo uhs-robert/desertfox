@@ -1,12 +1,15 @@
-// The background end of macro recording on a locked page for the keys the browser module runs itself: the `macro.step` push (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
+// The background end of macro recording on a locked page for the keys the browser module runs itself: the `macro.step` push for a normal key and the `macro.mode_step` push for a key of the module's own mode (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
 // The push is foreign input from chrome code. It names keys, a count and a tab, and the steps come from the stored keymap, never from the message, so chrome cannot record a command the user has not bound to those keys.
 
-import type { AddressTree, ModuleArgs } from "../shared/browser_module_protocol.ts";
+import type { AddressTree, MacroMode, ModuleArgs } from "../shared/browser_module_protocol.ts";
+import { MAX_COUNT } from "../shared/browser_module_protocol.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
-import { counted_steps, keymap_for_page, native_leaf_of } from "../shared/browser_module_scope.ts";
+import { counted_steps, keymap_for_page, mode_leaf_at, native_leaf_of } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
+import { keymap_while_recording } from "../shared/macro_stop_key.ts";
 import { keep_chain } from "../shared/swallow.ts";
+import { macro_mode_rows } from "./browser_module_macro_modes.ts";
 
 // How long a step or a run waits on the ones that came before it. A run that hangs (a page that never answers `yy`) then lets the later step record out of order, not never.
 export const TURN_WAIT_MS = 5000;
@@ -54,20 +57,41 @@ export type MacroStepDeps = {
 const MAX_STEPS = 20;
 const WINDOW_MS = 1000;
 
-// The handler of the `macro.step` kind. It drops what it cannot match in silence: a push has no reply, and the key already ran.
-export function create_macro_step(deps: MacroStepDeps) {
+// The handlers of the `macro.step` and `macro.mode_step` kinds, which share one rate window. They drop what they cannot match in silence: a push has no reply, and the key already ran.
+export function create_macro_steps(deps: MacroStepDeps) {
   let window_start = Number.NEGATIVE_INFINITY;
   let in_window = 0;
-  return async (args: ModuleArgs): Promise<void> => {
+  const over_rate = (): boolean => {
     const now = deps.now();
     if (now - window_start >= WINDOW_MS) [window_start, in_window] = [now, 0];
-    if (++in_window > MAX_STEPS) return;
+    return ++in_window > MAX_STEPS;
+  };
+  const recording_tab = async (tab_id: number) => {
+    const tab = await deps.read_tab(tab_id);
+    return tab && (await deps.recording_in(tab.incognito)) ? tab : undefined;
+  };
+  const step = async (args: ModuleArgs): Promise<void> => {
+    if (over_rate()) return;
     // The kind row checked the shapes: `keys` is text, `count` and `tab_id` whole numbers.
     const { keys, count, tab_id } = args as { keys: string; count: number; tab_id: number };
-    const tab = await deps.read_tab(tab_id);
-    if (!tab || !(await deps.recording_in(tab.incognito))) return;
+    const tab = await recording_tab(tab_id);
+    if (!tab) return;
     const keymap = keymap_for_page(await deps.read_keymap(), tab, await deps.published_address_trees(), true);
     const native = native_leaf_of(keymap, keys, count, deps.check_args);
     if (native) await deps.record(Promise.resolve(counted_steps(native.leaf.steps, native.count)), tab.incognito);
   };
+  // The kind row checked `mode` against MACRO_MODES. The keys must equal a record row of that mode, built from the keymap the state holds while a macro records, so a module records no leaf it never runs and needs no token check of its own.
+  // A parent's key that the mode takes carries a leave step, which says how it runs there, not what it does, so it records as the module ran it.
+  const mode_step = async (args: ModuleArgs): Promise<void> => {
+    if (over_rate()) return;
+    const { mode, keys, count, tab_id } = args as { mode: MacroMode; keys: string; count: number; tab_id: number };
+    if (count < 0 || count > MAX_COUNT) return;
+    const tab = await recording_tab(tab_id);
+    if (!tab) return;
+    const keymap = keymap_while_recording(await deps.read_keymap(), true);
+    if (!macro_mode_rows(keymap, deps.check_args)[mode]?.record.some((row) => row.join(" ") === keys)) return;
+    const leaf = mode_leaf_at(keymap, mode, keys.split(" "));
+    if (leaf) await deps.record(Promise.resolve(counted_steps(leaf.steps.filter((each) => !each.leave), count === 0 ? undefined : count)), tab.incognito);
+  };
+  return { step, mode_step };
 }
