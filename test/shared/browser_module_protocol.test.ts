@@ -43,10 +43,14 @@ import {
   MAX_INSERT_KEY_ROWS,
   insert_keys_of,
   tab_range_keys_of,
+  sidebar_keys_of,
+  item_keys_of,
+  keymap_modes_of,
   caret_keys_of,
   media_keys_of,
   CARET_KEY_OPS,
   validate_scope_tree,
+  MAX_HELLO_KEY_ROWS,
   MAX_KEY_ROWS,
   MAX_MESSAGE_LIST_BYTES,
   MAX_KIND_BYTES,
@@ -986,16 +990,27 @@ test("the caret tables take rows per mode: an unknown op or an arrow key skips i
     [{ keys: ["g"], op: "text_end" }, { keys: ["g", "g"], op: "text_start" }],
     [{ keys: ["g", "g"], op: "text_start" }, { keys: ["g"], op: "text_end" }],
     [{ keys: ["n"], op: "line_down" }, { keys: ["n"], op: "line_up" }],
-    Array.from({ length: MAX_KEY_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], op: "line_down" })),
+    Array.from({ length: MAX_HELLO_KEY_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], op: "line_down" })),
   ];
   for (const bad of bad_tables) assert.deepEqual(caret_keys_of({ caret: bad, visual }), { visual }, JSON.stringify(bad).slice(0, 60));
   assert.equal(caret_keys_of({ caret: "n" }), undefined);
   assert.equal(caret_keys_of([caret]), undefined);
-  assert.deepEqual(caret_keys_of({ caret: Array.from({ length: MAX_KEY_ROWS }, (_, index) => ({ keys: [`<F${index + 1}>`], op: CARET_KEY_OPS[index % CARET_KEY_OPS.length] })) })?.caret?.length, MAX_KEY_ROWS);
+  assert.deepEqual(caret_keys_of({ caret: Array.from({ length: MAX_HELLO_KEY_ROWS }, (_, index) => ({ keys: [`<F${index + 1}>`], op: CARET_KEY_OPS[index % CARET_KEY_OPS.length] })) })?.caret?.length, MAX_HELLO_KEY_ROWS);
   const kept = validate_module_state(state({ caret_keys: { caret, visual_line: [{ keys: ["n"], op: "fly" }] } }));
   assert.deepEqual(kept.ok && kept.value.caret_keys, { caret, visual_line: [] });
   const without = validate_module_state(state({ caret_keys: { caret: "n" } }));
   assert.ok(without.ok && without.value.caret_keys === undefined, "a bad field is left out and the state stays");
+});
+
+test("only the caret tables take more than 32 rows: every other table drops a 33rd", () => {
+  const fkeys = (count: number) => Array.from({ length: count }, (_, index) => [`<F${index + 1}>`]);
+  const rows_of = (count: number, row: (keys: string[]) => object) => fkeys(count).map(row);
+  assert.equal(sidebar_keys_of(rows_of(MAX_KEY_ROWS, (keys) => ({ keys, id: "sidebar.down" })))?.length, MAX_KEY_ROWS);
+  assert.equal(sidebar_keys_of(rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, id: "sidebar.down" }))), undefined);
+  assert.equal(tab_range_keys_of(rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, kind: "move" }))), undefined);
+  assert.equal(item_keys_of({ item: rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, op: "next" })) }), undefined);
+  assert.equal(keymap_modes_of({ popup: rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, op: "close" })) }), undefined);
+  assert.equal(caret_keys_of({ caret: rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, op: "line_down" })) })?.caret?.length, MAX_KEY_ROWS + 1);
 });
 
 test("the caret_keys feature reads back from its bit 8 and has no frozen code", () => {

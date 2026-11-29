@@ -1,7 +1,7 @@
 // The background end of macro recording on a locked page for the keys the browser module runs itself: the `macro.step` push for a normal key and the `macro.mode_step` push for a key of the module's own mode (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
 // The push is foreign input from chrome code. It names keys, a count and a tab, and the steps come from the stored keymap, never from the message, so chrome cannot record a command the user has not bound to those keys.
 
-import type { AddressTree, MacroMode, ModuleArgs } from "../shared/browser_module_protocol.ts";
+import type { AddressTree, MacroMode, ModuleArgs, ModuleHello } from "../shared/browser_module_protocol.ts";
 import { MAX_COUNT } from "../shared/browser_module_protocol.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
@@ -43,6 +43,7 @@ export function create_module_turns(wait_ms = TURN_WAIT_MS) {
 
 export type MacroStepDeps = {
   read_keymap: () => Promise<CompiledKeymap | undefined>;
+  read_hello: () => Promise<ModuleHello | undefined>;
   check_args: CheckCommandArgs;
   // The tab's address and privacy, read by the extension, or undefined for a tab that is gone.
   read_tab: (tab_id: number) => Promise<{ url: string | undefined; incognito: boolean } | undefined>;
@@ -90,7 +91,7 @@ export function create_macro_steps(deps: MacroStepDeps) {
     if (!tab) return;
     const keymap = keymap_while_recording(await deps.read_keymap(), true);
     const typed = keys.split(" ");
-    if (!macro_mode_rows(keymap, deps.check_args)[mode]?.record.some((row) => is_row_of(row, typed))) return;
+    if (!macro_mode_rows(keymap, deps.check_args, undefined, await deps.read_hello())[mode]?.record.some((row) => is_row_of(row, typed))) return;
     const leaf = mode_leaf_at(keymap, mode, typed);
     if (leaf) await deps.record(Promise.resolve(counted_steps(leaf.steps.filter((each) => !each.leave), count === 0 ? undefined : count)), tab.incognito);
   };

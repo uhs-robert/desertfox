@@ -44,6 +44,7 @@ function world({ keymap = DEFAULT, wait_ms = 1000, replaying = false } = {}) {
   const tabs: Record<number, { url: string; incognito: boolean }> = { [NORMAL_TAB]: { url: "about:preferences", incognito: false }, [PRIVATE_TAB]: { url: "about:preferences", incognito: true } };
   const steps = create_macro_steps({
     read_keymap: async () => keymap,
+    read_hello: async () => undefined,
     check_args: real_check,
     read_tab: async (tab_id) => tabs[tab_id],
     recording_in: async (is_private) => (await recorder.register_of(is_private)) !== undefined,

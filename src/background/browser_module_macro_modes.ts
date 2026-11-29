@@ -2,7 +2,7 @@
 // A mode joins `MACRO_MODE_TABLES` with the module feature that reports and replays its keys. Until then its keys record nothing, and its steps stop a locked replay with "needs a page DesertFox runs on".
 
 import { CARET_KEY_MODES, FIND_CHAR_OPS } from "../shared/browser_module_protocol.ts";
-import type { CaretKeyRow, MacroMode } from "../shared/browser_module_protocol.ts";
+import type { CaretKeyRow, MacroMode, ModuleHello } from "../shared/browser_module_protocol.ts";
 import { mode_leaf_at } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
@@ -14,7 +14,8 @@ import { media_rows_of } from "./browser_module_media_keys.ts";
 
 // `record`: the keys whose leaf the extension records when the module reports them. `replay`: the keys a replay may send the module, a subset of `record`.
 export type MacroModeRows = { record: string[][]; replay: string[][] };
-export type MacroModeTable = (keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs) => MacroModeRows | undefined;
+// `hello` is the module's, so a table has the rows that module was sent.
+export type MacroModeTable = (keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, hello?: ModuleHello) => MacroModeRows | undefined;
 
 // The item presses that may wait for the user's own Enter on a page control, which a replay cannot give. They record, so the macro replays whole on a web page, and a locked replay stops at them.
 const WAITS_FOR_USER_ENTER: Readonly<Record<string, readonly unknown[]>> = { "page.item_action": ["open", "open_background", "toggle", "toggle_range", "open_range"] };
@@ -46,14 +47,14 @@ const item_table = (mode: "item" | "item_visual"): MacroModeTable => (keymap, ch
 
 // The caret, visual and line visual modes read the tables the module runs (`caret_rows_of`), which hold only the keys with a module op. A find row (`f`) waits for its character, so its record row ends in ANY_KEY, the character the module reports with it.
 const caret_keys_of_row = ({ keys, op }: CaretKeyRow): string[] => (FIND_CHAR_OPS.includes(op) ? [...keys, ANY_KEY] : keys);
-const caret_tables = Object.fromEntries(CARET_KEY_MODES.map((mode): [MacroMode, MacroModeTable] => [mode, (keymap, check_args) => macro_rows_of(keymap, mode, caret_rows_of(keymap, check_args)?.[mode]?.map(caret_keys_of_row) ?? [])]));
+const caret_tables = Object.fromEntries(CARET_KEY_MODES.map((mode): [MacroMode, MacroModeTable] => [mode, (keymap, check_args, hello) => macro_rows_of(keymap, mode, caret_rows_of(keymap, check_args, hello)?.[mode]?.map(caret_keys_of_row) ?? [])]));
 
 export const MACRO_MODE_TABLES: Partial<Record<MacroMode, MacroModeTable>> = { ...caret_tables, media: media_table, item: item_table("item"), item_visual: item_table("item_visual") };
 
-export function macro_mode_rows(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, tables = MACRO_MODE_TABLES): Partial<Record<MacroMode, MacroModeRows>> {
+export function macro_mode_rows(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, tables = MACRO_MODE_TABLES, hello?: ModuleHello): Partial<Record<MacroMode, MacroModeRows>> {
   const rows: Partial<Record<MacroMode, MacroModeRows>> = {};
   for (const [mode, table] of Object.entries(tables) as [MacroMode, MacroModeTable][]) {
-    const found = table(keymap, check_args);
+    const found = table(keymap, check_args, hello);
     if (found) rows[mode] = found;
   }
   return rows;

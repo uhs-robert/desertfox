@@ -406,6 +406,7 @@ const page_position_handler = create_page_position({
 const module_turns = create_module_turns();
 const macro_steps = create_macro_steps({
   read_keymap: () => stored_keymap(browser.storage.local),
+  read_hello: read_module_hello,
   check_args: module_check_args,
   read_tab: async (tab_id) => {
     const tab = await ignore_refusal(browser.tabs.get(tab_id));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, FIND_CHAR_OPS, has_hello_feature, MAX_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, FIND_CHAR_OPS, has_hello_feature, MAX_HELLO_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import { el, text_document } from "./text_dom.ts";
@@ -1748,7 +1748,7 @@ test("the module's copy of the ops, the modes and the row cap matches the protoc
   assert.deepEqual(list("CARET_KEY_MODES"), CARET_KEY_MODES);
   const find_ops = /const FIND_CHAR_OPS = .*?new Map\(\[([\s\S]*?)\]\);/.exec(source)![1]!;
   assert.deepEqual([...find_ops.matchAll(/\["(\w+)",/g)].map((match) => match[1]), FIND_CHAR_OPS);
-  assert.equal(Number(/const MAX_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_KEY_ROWS);
+  assert.equal(Number(/const MAX_CARET_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_HELLO_KEY_ROWS);
   assert.equal(Number(/const NOTICE_MIN_GAP_MS = (\d+);/.exec(source)![1]), NOTICE_MIN_GAP_MS, "the module sends no faster than the extension shows");
 });
 
@@ -1820,7 +1820,7 @@ test("the module checks a pushed table itself: each bad table leaves the fixed o
     [{ keys: ["g"], op: "text_end" }, { keys: ["g", "g"], op: "text_start" }],
     [{ keys: ["g", "g"], op: "text_start" }, { keys: ["g"], op: "text_end" }],
     [{ keys: ["n"], op: "line_down" }, { keys: ["n"], op: "line_up" }],
-    Array.from({ length: MAX_KEY_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], op: "line_down" })),
+    Array.from({ length: MAX_HELLO_KEY_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], op: "line_down" })),
   ];
   const w = world();
   w.run("mode.caret");
@@ -1834,6 +1834,25 @@ test("the module checks a pushed table itself: each bad table leaves the fixed o
   for (const key of ["n", "m"]) assert.equal(w.type(key), true, key);
   assert.deepEqual(w.calls(), [], "no prototype name made a row");
   assert.deepEqual(moves_of(w, ["j"]), [], "the caret table is the pushed one, so j has no row");
+});
+
+test("a table of 64 rows is read and one of 65 is dropped whole, so the fixed table stays", () => {
+  const filler = (count: number) => Array.from({ length: count }, (_, index) => ({ keys: [`<F${index + 1}>`], op: "line_up" }));
+  const w = world();
+  push_tables(w, { caret: [...filler(MAX_HELLO_KEY_ROWS - 1), { keys: ["n"], op: "line_down" }] });
+  w.run("mode.caret");
+  w.calls();
+  assert.deepEqual(moves_of(w, ["n"]), ["move forward line"], "the 64th row runs");
+  assert.deepEqual(moves_of(w, ["j"]), [], "j has no row in the pushed table");
+  push_tables(w, { caret: [...filler(MAX_HELLO_KEY_ROWS), { keys: ["n"], op: "line_down" }] });
+  assert.deepEqual(moves_of(w, ["n"]), [], "the 65-row table is dropped");
+  assert.deepEqual(moves_of(w, ["j"]), ["move forward line"], "the fixed table is back");
+});
+
+test("the hello says k as the caret table limit of this file", () => {
+  const { firefox } = world();
+  const checked = validate_module_hello(firefox.hello());
+  assert.ok(checked.ok && checked.value.k === MAX_HELLO_KEY_ROWS);
 });
 
 test("an Escape row is ignored, so Escape still ends the mode", () => {
