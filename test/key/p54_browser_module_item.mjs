@@ -328,4 +328,70 @@ export async function run_cases(context) {
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
     await close_selected_tab();
   });
+
+  await run_case("on about:support Ctrl+Enter opens the row's web link in a background tab and leaves the selected tab, and a row with no link opens nothing", async () => {
+    await open_tab("about:support");
+    await poll_until("the support tables", () => in_selected_page(`(win) => win.document.querySelectorAll("#contents > table tr").length > 50`), { timeout_ms: 15000 });
+    // The page holds no web link in its first rows, so the first row gets one, and the second one about: link.
+    await in_selected_page(`(win) => {
+      const [first, second] = win.document.querySelectorAll("#contents > table > * > tr");
+      for (const [row, href] of [[first, "https://example.com/"], [second, "about:config"]]) {
+        const link = win.document.createElement("a");
+        link.href = href;
+        link.textContent = href;
+        row.querySelector("td")?.append(link);
+      }
+      return true;
+    }`);
+    const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+    const [tabs_before, selected_before] = [await tab_count(), await steps.selected_spec()];
+    await focus_page();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    await press_keys("-M", "ctrl", "-k", "Return", "-m", "ctrl");
+    await poll_until("the background tab", async () => (await tab_count()) === tabs_before + 1, { timeout_ms: 8000 });
+    expect((await steps.selected_spec()) === selected_before, "the selected tab changed");
+    // The new tab shows about:blank until its load starts.
+    const newest_spec = () => chrome(`(async () => ${W}.gBrowser.tabs[${W}.gBrowser.tabs.length - 1].linkedBrowser.currentURI.spec)()`);
+    await poll_until("the new tab on the row's link", async () => (await newest_spec()).startsWith("https://example.com"), { timeout_ms: 8000 });
+    await press_keys("j");
+    await press_keys("-M", "ctrl", "-k", "Return", "-m", "ctrl");
+    await sleep(500);
+    expect((await tab_count()) === tabs_before + 1, "an about: link opened a tab");
+    expect(await mode_is("ITEM")(), "the key ended the mode");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.tabs[w.gBrowser.tabs.length - 1]); })()`);
+    await close_selected_tab();
+  });
+
+  await run_case("on about:support Enter on a range opens the first link in this tab and the rest in background tabs", async () => {
+    await open_tab("about:support");
+    await poll_until("the support tables", () => in_selected_page(`(win) => win.document.querySelectorAll("#contents > table tr").length > 50`), { timeout_ms: 15000 });
+    await in_selected_page(`(win) => {
+      const [first, second] = win.document.querySelectorAll("#contents > table > * > tr");
+      for (const [row, href] of [[first, "https://example.com/one"], [second, "https://example.com/two"]]) {
+        const link = win.document.createElement("a");
+        link.href = href;
+        link.textContent = href;
+        row.querySelector("td")?.append(link);
+      }
+      return true;
+    }`);
+    const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+    const tab_specs = () => chrome(`(async () => [...${W}.gBrowser.tabs].map((tab) => tab.linkedBrowser.currentURI.spec))()`);
+    const tabs_before = await tab_count();
+    await focus_page();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    await press_keys("v", "j");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 5000 });
+    await press_keys("-k", "Return");
+    await poll_until("the background tab and this tab on the links", async () => {
+      const specs = await tab_specs();
+      return specs.length === tabs_before + 1 && specs.at(-1).startsWith("https://example.com/two") && specs.some((spec, at) => at < specs.length - 1 && spec.startsWith("https://example.com/one"));
+    }, { timeout_ms: 10000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.tabs[w.gBrowser.tabs.length - 1]); })()`);
+    await close_selected_tab();
+  });
 }

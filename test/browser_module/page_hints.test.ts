@@ -2248,3 +2248,28 @@ test("on about:addons item mode's press clicks a category button at once, and ma
   assert.equal(enable.clicks, 1);
   assert.equal(run.held(), undefined, "the keys stayed held after the Enter");
 });
+
+test("item mode's open_link opens only the web address of a link on an allowlisted page of the system principal, in a background tab or here, and refuses every other address, page and place", () => {
+  const parts = { web: link("https://example.com/a", 20, 20), plain: link("http://example.org/b", 20, 60), about: link("about:config", 20, 100), file: link("file:///etc/passwd", 20, 140), script: link("javascript:alert(1)", 20, 180), button: el("button", 20, 220, { href: "https://example.com/c" }) };
+  const build = (root: Node) => root.append(...Object.values(parts));
+  const open_link = (run: ReturnType<typeof start_on>, element: Node, where: string) => (run.core.page_hints() as unknown as { open_link(win: unknown, element: Node, where: string): boolean }).open_link(run.chrome.win, element, where);
+  const run = start_on("about:preferences", build);
+  const opened_in: unknown[][] = [];
+  Object.assign(run.chrome.win, { openLinkIn: (...args: unknown[]) => void opened_in.push(args) });
+  assert.equal(open_link(run, parts.web, "background"), true);
+  assert.equal(open_link(run, parts.plain, "background"), true);
+  assert.deepEqual(run.chrome.opened.map(({ address, options }) => [address, options.inBackground]), [["https://example.com/a", true], ["http://example.org/b", true]]);
+  assert.equal(open_link(run, parts.web, "here"), true);
+  assert.deepEqual(opened_in.map(([address, where]) => [address, where]), [["https://example.com/a", "current"]]);
+  assert.deepEqual(plain((opened_in[0]![2] as { triggeringPrincipal: unknown }).triggeringPrincipal), { null_principal: { userContextId: 0 } }, "the page was not opened with a null principal");
+  for (const refused of [parts.about, parts.file, parts.script, parts.button]) for (const where of ["background", "here"]) assert.equal(open_link(run, refused, where), false, `${String(refused.href)} ${where}`);
+  assert.equal(open_link(run, parts.web, "tab"), false, "a foreground tab was opened");
+  assert.equal(open_link(run, parts.web, "window"), false, "a window was opened");
+  assert.equal(run.chrome.opened.length, 2);
+  assert.equal(opened_in.length, 1);
+  for (const [url, options] of [["about:logins", {}], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
+    const other = start_on(url, build, options);
+    assert.equal(open_link(other, parts.web, "background"), false, `${url} opened a tab`);
+    assert.equal(other.chrome.opened.length, 0);
+  }
+});

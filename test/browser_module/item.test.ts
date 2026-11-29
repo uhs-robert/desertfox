@@ -126,7 +126,7 @@ function page(url = "about:config", { rows = 6, sections = false, principal = tr
   return { document, view, html, list, rows: made, scrolled, fire, listener_count: count, mutate, live_observers, resize_observer, resize, live_resizers };
 }
 
-function world({ url = "about:config", rows = 6, sections = false, principal = true, files = [] as string[], drawing = true, press = true, table = TABLE as ItemKeys | undefined } = {}) {
+function world({ url = "about:config", rows = 6, sections = false, principal = true, files = [] as string[], drawing = true, press = true, table = TABLE as ItemKeys | undefined, links = {} as Record<number, string>, lend = { open_link: true, grants: false as boolean | undefined } } = {}) {
   const firefox = create_firefox({ extra_files: Object.fromEntries([FILE, ...files].map((name) => [name, source_of(name)])) });
   firefox.start_extension();
   const window = firefox.make_window();
@@ -163,7 +163,12 @@ function world({ url = "about:config", rows = 6, sections = false, principal = t
     });
   }
   const pressed: Node[] = [];
-  if (press) core.share_page_hints({ press: (_win: unknown, element: Node) => void pressed.push(element) });
+  const opened: { href: string; where: string }[] = [];
+  for (const [index, href] of Object.entries(links)) {
+    const link = Object.assign(new Node("a"), { href });
+    shown.rows[Number(index)]!.query["a[href]"] = [link];
+  }
+  if (press) core.share_page_hints({ press: (_win: unknown, element: Node) => void pressed.push(element), ...(lend.open_link && { open_link: (_win: unknown, element: Node & { href: string }, where: string) => void opened.push({ href: element.href, where }) }), ...(lend.grants !== undefined && { grants: () => lend.grants }) });
   const run = (target: unknown = shown.list, extra: Record<string, unknown> = {}) => core.run_command("mode.item", {}, { window: key_window, browser: a.browser, tab: a.tab, target, ...extra });
   const from_module = () => (firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: { mode?: string; notice?: string } }[];
   const reported = () => from_module().filter((message) => message.kind === "visual.report").map((message) => message.args!.mode);
@@ -176,13 +181,13 @@ function world({ url = "about:config", rows = 6, sections = false, principal = t
   const typed = (...keys: string[]) => keys.map((key) => type(key));
   const cursor = () => shown.rows.findIndex((row) => hosts.at(-1)?.nodes.at(-1)?.["css"]?.includes(`top: ${row.box.top + 80}px`));
   const owner = () => core.mode_owner(key_window);
-  return { firefox, window, key_window, a, b, core, shown, run, reported, notices, type, typed, paint, hosts, cursor, pressed, owner };
+  return { firefox, window, key_window, a, b, core, shown, run, reported, notices, type, typed, paint, hosts, cursor, pressed, opened, owner };
 }
 
 test("the hello says item_mode, and the copies of the protocol's op and mode lists and row cap are the same", () => {
   const w = world();
   const hello = validate_module_hello(w.firefox.hello());
-  assert.ok(hello.ok && has_hello_feature(hello.value, "item_mode") && has_hello_feature(hello.value, "item_keys_2"));
+  assert.ok(hello.ok && has_hello_feature(hello.value, "item_mode") && has_hello_feature(hello.value, "item_keys_2") && has_hello_feature(hello.value, "item_ranges"));
   const source = readFileSync(new URL(`../../browser_module/${FILE}`, import.meta.url), "utf8");
   const list = (name: string) => JSON.parse(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`).exec(source)![1]!);
   assert.deepEqual(list("ITEM_KEY_OPS"), [...ITEM_KEY_OPS]);
@@ -344,7 +349,7 @@ test("the tables follow the state: a bad table leaves Escape alone, and a row wi
   assert.equal(bad.owner(), undefined, "Escape did not end the mode");
 });
 
-test("Enter presses the row's main element and Space its toggle through chrome hints' press, the focused element first, and a range action says it does not run here", () => {
+test("Enter presses the row's main element and Space its toggle through chrome hints' press, the focused element first", () => {
   const w = world();
   w.run();
   w.type("Enter");
@@ -359,8 +364,6 @@ test("Enter presses the row's main element and Space its toggle through chrome h
   assert.equal(focused, w.shown.rows[2]!.querySelector("button"), "Tab did not focus the row's button");
   w.type("Enter");
   assert.equal(w.pressed.at(-1), focused);
-  w.type("Enter", { ctrlKey: true });
-  assert.deepEqual(w.notices(), ["item_not_here"]);
   assert.equal(w.owner(), "item");
 });
 
@@ -383,8 +386,6 @@ test("v marks a range from the anchor, o swaps its ends, v ends it, and a key th
   w.typed("o");
   w.paint();
   assert.equal(w.cursor(), 1);
-  w.type(" ");
-  assert.deepEqual(w.notices(), ["item_not_here"]);
   w.typed("v");
   assert.deepEqual(w.reported(), ["item", "item_visual", "item"]);
   w.typed("v", "G");
@@ -598,4 +599,89 @@ test("a tab the state shows in item mode still runs the normal rows, and one in 
     w.type("J");
     assert.deepEqual([...w.window.tab_moves], moves, mode);
   }
+});
+
+const LINK = "https://example.com/";
+const BACKGROUND_TABLE: ItemKeys = { item: [{ keys: ["<C-Enter>"], op: "open_background" }, { keys: ["v"], op: "visual" }, { keys: ["j"], op: "down" }], item_visual: [{ keys: ["j"], op: "down" }, { keys: ["<Enter>"], op: "open_range" }, { keys: ["<C-Enter>"], op: "open_background" }, { keys: ["<Space>"], op: "toggle_range" }] };
+
+test("Ctrl+Enter opens the row's web link in a background tab, and a row with no web link says so and opens nothing", () => {
+  const w = world({ table: BACKGROUND_TABLE, links: { 0: LINK, 1: "javascript:alert(1)", 2: "about:config", 3: "http://example.org/x" } });
+  w.run();
+  w.type("Enter", { ctrlKey: true });
+  assert.deepEqual(w.opened.map((tab) => [tab.href, tab.where]), [[LINK, "background"]]);
+  for (const _ of [1, 2]) {
+    w.typed("j");
+    w.type("Enter", { ctrlKey: true });
+  }
+  assert.equal(w.opened.length, 1, "a javascript: or about: link was handed to chrome");
+  assert.deepEqual(w.notices(), ["item_no_link"]);
+  assert.equal(w.owner(), "item");
+});
+
+test("a range opens its first link here after the rest in background tabs, skips rows with no web link, and goes back to item mode", () => {
+  const w = world({ table: BACKGROUND_TABLE, links: { 0: LINK, 2: "http://example.org/two", 3: "https://example.net/three" } });
+  w.run();
+  w.typed("v", "j", "j", "j");
+  w.type("Enter");
+  assert.deepEqual(w.opened.map((tab) => [tab.href, tab.where]), [["http://example.org/two", "background"], ["https://example.net/three", "background"], [LINK, "here"]]);
+  assert.deepEqual(w.reported().slice(-2), ["item_visual", "item"]);
+  const background = world({ table: BACKGROUND_TABLE, links: { 0: LINK, 2: "http://example.org/two" } });
+  background.run();
+  background.typed("v", "j", "j");
+  background.type("Enter", { ctrlKey: true });
+  assert.deepEqual(background.opened.map((tab) => [tab.href, tab.where]), [[LINK, "background"], ["http://example.org/two", "background"]]);
+});
+
+test("a hidden link, and a support link of a card, are no link of the row, and with no open_link lent the key says it does not run", () => {
+  const w = world({ table: BACKGROUND_TABLE, links: { 0: LINK, 1: LINK } });
+  const [first] = [0, 1].map((index) => w.shown.rows[index]!);
+  const hidden = Object.assign(new Node("a"), { href: "https://support.example.com/badge", hidden: true, visible: false });
+  const support = Object.assign(new Node("a"), { href: "https://support.example.com/more" });
+  support.attrs.set("is", "moz-support-link");
+  const shown = first!.query["a[href]"]![0]!;
+  first!.query["a[href]"] = [hidden, support, shown];
+  w.run();
+  w.type("Enter", { ctrlKey: true });
+  assert.deepEqual(w.opened.map((tab) => tab.href), [LINK], "a hidden or support link opened");
+  const none = world({ table: BACKGROUND_TABLE, links: { 0: LINK }, lend: { open_link: false, grants: false } });
+  none.run();
+  none.type("Enter", { ctrlKey: true });
+  assert.deepEqual(none.notices(), ["item_range_refused"]);
+});
+
+test("a long range opens every linked row, as the web does", () => {
+  const w = world({ rows: 30, table: BACKGROUND_TABLE, links: Object.fromEntries(Array.from({ length: 30 }, (_, index) => [index, LINK])) });
+  w.run();
+  w.typed("v", "2", "5", "j");
+  w.type("Enter", { ctrlKey: true });
+  assert.equal(w.opened.length, 26);
+  assert.deepEqual(w.notices(), []);
+});
+
+test("Space in a range sets every toggle to the opposite of the anchor's, one press each from the last row, and presses a toggle that already matches no more", () => {
+  const w = world({ rows: 5, table: BACKGROUND_TABLE });
+  const toggles = [0, 2, 4].map((index) => w.shown.rows[index]!.querySelector(".button-toggle")! as Node & { pressed: boolean });
+  toggles[0]!.pressed = false;
+  toggles[1]!.pressed = true;
+  toggles[2]!.pressed = false;
+  w.run();
+  w.typed("v", "j", "j", "j", "j");
+  w.type(" ");
+  assert.deepEqual(w.pressed, [toggles[2]!, toggles[0]!], "the toggle already on was pressed, or the order is not last to first");
+  assert.deepEqual(w.notices(), []);
+  assert.equal(w.owner(), "item");
+});
+
+test("a range toggle where a toggle waits for the user's Enter, outside a range or with no grants lent presses nothing", () => {
+  const waits = world({ rows: 5, table: BACKGROUND_TABLE, lend: { open_link: true, grants: true } });
+  waits.run();
+  waits.typed("v", "j", "j");
+  waits.type(" ");
+  assert.equal(waits.pressed.length, 0);
+  assert.deepEqual(waits.notices(), ["item_range_refused"]);
+  const unknown = world({ rows: 5, table: BACKGROUND_TABLE, lend: { open_link: true, grants: undefined } });
+  unknown.run();
+  unknown.typed("v", "j", "j");
+  unknown.type(" ");
+  assert.deepEqual([unknown.pressed.length, unknown.notices()], [0, ["item_range_refused"]]);
 });
