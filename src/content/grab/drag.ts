@@ -106,6 +106,7 @@ function send_pointer(held: Held, phase: "down" | "move" | "up", target: Element
   if (!held.no_mouse && !fire(target, new view.MouseEvent(`mouse${phase}`, init)) && phase === "down") held.cancelled_down = true;
 }
 
+// In a frame script or the chrome sandbox these events are trusted, and a trusted mousedown, mouseup, pointerdown or pointerup lets a page's handler open one popup per drop. The bounds: the drop waits for the user's Enter, no user activation is granted, and no chrome data crosses.
 // A press comes first on every route but the range, as a browser presses before it drags, and the route is read after it. A library such as SortableJS sets `draggable` in its own pointerdown handler, so the element is not draggable until then.
 // Undefined when the page cancels the start of a drag.
 export function press(element: Element, step: number): Held | undefined {

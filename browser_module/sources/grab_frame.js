@@ -11,5 +11,5 @@ function drop_targets(source) {
   return found && keeps_narrowing(found.size) ? [...found] : undefined;
 }
 
-// A later load of the module defines it again, so it stays configurable. It is never writable, so no other script swaps one function.
+// A later load of the module defines it again, so it stays configurable. The property is configurable, and only privileged code can redefine it, which a page cannot reach.
 Object.defineProperty(globalThis, "desertfox_grab_routes", { value: Object.freeze({ draggable: (element) => is_draggable(element), drop_targets, drag }), configurable: true });

@@ -2030,7 +2030,7 @@ test("the source pick holds the element in the module and answers with a token t
   const target_token = await grab_source(third, handles[0]!);
   await grab_target(third, target_token);
   assert.deepEqual(third.rows(6).map(([id]) => id).sort(), [third.id_of(6, items[1]!), third.id_of(6, items[2]!)].sort(), "the target pass labelled the source's own item or a handle");
-  assert.equal(run.marked(), false);
+  assert.equal(third.marked(), false);
 });
 
 test("a page's own key cannot open the target pass: a key's token with the drop filter is refused", async () => {
