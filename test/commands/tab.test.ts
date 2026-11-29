@@ -21,6 +21,7 @@ function make_tabs(count: number, overrides: Partial<TabInfo>[] = []): TabInfo[]
     id: 100 + index,
     index,
     pinned: false,
+    hidden: false,
     split_id: -1,
     // Every fixture tab counts as active unless a test says otherwise, so the focus rules apply to whichever tab a test closes.
     active: true,
@@ -92,6 +93,29 @@ test("next and prev wrap", async () => {
   await handlers.next(ctx_at(102));
   await handlers.prev(ctx_at(100));
   assert.deepEqual(log, ["activate 100", "activate 102"]);
+});
+
+test("next and prev step over a hidden neighbour", async () => {
+  const { handlers, log } = make_fake(make_tabs(4, [{}, {}, { hidden: true }]));
+  await handlers.next(ctx_at(101));
+  await handlers.prev(ctx_at(103));
+  assert.deepEqual(log, ["activate 103", "activate 101"]);
+});
+
+test("next and prev wrap past hidden tabs at the ends", async () => {
+  const { handlers, log } = make_fake(make_tabs(4, [{ hidden: true }, {}, {}, { hidden: true }]));
+  await handlers.next(ctx_at(102));
+  await handlers.prev(ctx_at(101));
+  assert.deepEqual(log, ["activate 101", "activate 102"]);
+});
+
+test("tab.goto counts visible tabs only", async () => {
+  const { handlers, log } = make_fake(make_tabs(5, [{ hidden: true }, {}, { hidden: true }, {}, { hidden: true }]));
+  await handlers.goto(ctx_at(101), { index: 1 });
+  await handlers.goto(ctx_at(101), { index: 2 });
+  await handlers.goto(ctx_at(101), { index: -1 });
+  await handlers.goto(ctx_at(101), { index: 0 });
+  assert.deepEqual(log, ["activate 101", "activate 103", "activate 103", "activate 103"]);
 });
 
 const move_args = (over: Partial<{ tab: string; offset: number }> = {}) => ({ tab: "", offset: 0, ...over });

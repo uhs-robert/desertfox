@@ -21,6 +21,8 @@ export type TabInfo = {
   id: number;
   index: number;
   pinned: boolean;
+  // Hidden by an extension. Firefox's own tab switch steps over these.
+  hidden: boolean;
   // -1 for a tab in no split view.
   split_id: number;
   active: boolean;
@@ -65,6 +67,13 @@ export function make_tab_handlers(deps: TabDeps) {
     const current = tabs.find((tab) => tab.id === ctx.tab_id);
     if (!current) throw new RuntimeRefusal("the active tab is gone");
     return { tabs, current };
+  }
+
+  // The tabs a position command counts, as Firefox's Ctrl+Tab does. The current tab stays in the list so a position always exists.
+  async function visible_position_of(ctx: CommandContext): Promise<{ visible: TabInfo[]; place: number }> {
+    const { tabs, current } = await position_of(ctx);
+    const visible = tabs.filter((tab) => !tab.hidden || tab.id === current.id);
+    return { visible, place: visible.indexOf(current) };
   }
 
   async function activate_at(tabs: TabInfo[], index: number): Promise<void> {
@@ -129,17 +138,17 @@ export function make_tab_handlers(deps: TabDeps) {
 
   return {
     next: async (ctx: CommandContext) => {
-      const { tabs, current } = await position_of(ctx);
-      await activate_at(tabs, wrap_index(current.index + 1, tabs.length));
+      const { visible, place } = await visible_position_of(ctx);
+      await activate_at(visible, wrap_index(place + 1, visible.length));
     },
     prev: async (ctx: CommandContext) => {
-      const { tabs, current } = await position_of(ctx);
-      await activate_at(tabs, wrap_index(current.index - 1, tabs.length));
+      const { visible, place } = await visible_position_of(ctx);
+      await activate_at(visible, wrap_index(place - 1, visible.length));
     },
     goto: async (ctx: CommandContext, args: { index: number }) => {
-      const { tabs, current } = await position_of(ctx);
-      if (args.index === NEXT_TAB_INDEX) return activate_at(tabs, wrap_index(current.index + 1, tabs.length));
-      await activate_at(tabs, goto_target_index(args.index, tabs.length));
+      const { visible, place } = await visible_position_of(ctx);
+      if (args.index === NEXT_TAB_INDEX) return activate_at(visible, wrap_index(place + 1, visible.length));
+      await activate_at(visible, goto_target_index(args.index, visible.length));
     },
     move: async (ctx: CommandContext, args: { tab: string; offset: number }) => {
       const { tabs, current } = await position_of(ctx);
@@ -324,6 +333,7 @@ function to_tab_info(tab: browser.tabs.Tab): TabInfo {
     id: tab.id ?? -1,
     index: tab.index,
     pinned: tab.pinned,
+    hidden: tab.hidden ?? false,
     split_id: tab.splitViewId ?? -1,
     active: tab.active,
     audible: tab.audible ?? false,
