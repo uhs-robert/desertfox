@@ -21,12 +21,14 @@ const page = window as unknown as WhichKeyWindow;
 const relayed = create_relayed_panel(show_panel, hide_panel);
 let relayed_seq = performance.timeOrigin;
 let relayed_open = false;
+// Set by each call from content.js. A manual panel before the first call reads false.
+let bar_on = false;
 const draw = (panel: WhichKeyPanel): void => {
-  if (window === window.top) return relayed.show_own_(panel);
+  if (window === window.top) return relayed.show_own_(panel, bar_on);
   relayed_open = true;
   const mine = ++relayed_seq;
   // A top frame that does not answer leaves the panel here, unless a newer draw or an erase came since.
-  void relay("top", "whichkey.draw", { panel, seq: mine }).then((shown) => shown || mine !== relayed_seq || show_panel(panel));
+  void relay("top", "whichkey.draw", { panel, seq: mine, bar_on }).then((shown) => shown || mine !== relayed_seq || show_panel(panel, bar_on));
 };
 const erase = (): void => {
   hide_panel();
@@ -57,7 +59,7 @@ const follow_prefix = create_which_key_timer(
 if (!page.desertfox_whichkey_ready) {
   page.desertfox_whichkey_ready = true;
   page.desertfox_host.register_handler_("whichkey", (args) => {
-    ({ delay_ms, skip } = args);
+    ({ delay_ms, skip, bar_on = false } = args);
     follow_prefix(args.prefix, args.at_once);
     // A prefix with no keys is the root, which the one-shot normal prefix shows at once. The timer lists only typed keys.
     if (delay_ms && args.prefix?.typed_.length === 0) void session.show_manual_(args.prefix.mode).catch(warn_and_go("whichkey.root"));
