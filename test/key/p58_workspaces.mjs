@@ -1,11 +1,11 @@
-// Key test cases of the workspace commands: the refusal without the tabHide grant, the first new, a tab opened in a workspace, switch,
+// Key test cases of the workspace commands: the first new, a tab opened in a workspace, switch,
 // a hidden tab that something else activates, and rename. run.mjs calls run_cases with its helpers.
 
 import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["tabs", "cmdline"];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, open_page, settle_focus, run_line, on_teardown, set_optional_permissions, in_background, in_active_tab, clear_notices }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, open_page, settle_focus, run_line, on_teardown, in_background, in_active_tab, clear_notices }) {
   // The debugger client does not carry undefined, so a missing value reads null.
   // Not `in_background`, which turns a script error into undefined.
   const read_window = () =>
@@ -33,7 +33,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     })()`);
   const tab_with = (state, text) => state.tabs.find((tab) => tab.url.includes(text));
 
-  // Revoking tabHide leaves the tabs hidden and tabs.show needs it, so the teardown shows them before it revokes. The values and names go too, so the next piece starts in a plain window.
+  // The teardown shows the hidden tabs, since the window outlives the piece. The values and names go too, so the next piece starts in a plain window.
   on_teardown(async () => {
     await in_background(`(async () => {
       const tabs = await browser.tabs.query({});
@@ -44,7 +44,6 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       await browser.storage.local.remove("desertfox_workspaces");
       await browser.storage.session.remove("desertfox_workspace_seen");
     })()`);
-    await set_optional_permissions("remove", ["tabHide"]);
   });
 
   // An earlier piece in the shard that turned the browser module on stored the choice, and the cases below need Firefox to ask.
@@ -56,17 +55,8 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     })()`));
   await setup("the home page takes keys", () => settle_focus());
 
-  await run_case("without the tabHide grant workspace.new refuses, names the grant and changes nothing", async () => {
-    await run_line(":workspace.new");
-    await poll_until("the refusal toast to name the grant", async () => /:permissions\.grant tabHide/.test(await toast_text()));
-    const state = await read_window();
-    expect(state.active === null && state.tabs.every((tab) => !tab.hidden && tab.workspace === null), `a refused new changed the window: ${JSON.stringify(state)}`);
-    await clear_notices();
-  });
-
   let home_id;
   await run_case("the first workspace.new puts the open tab in workspace 1, opens a tab for the new one and hides the home tab", async () => {
-    await set_optional_permissions("grant", ["tabHide"]);
     home_id = tab_with(await read_window(), "home_p58").id;
     await run_line(":workspace.new mail");
     await poll_until("the home tab to hide in workspace 1", async () => {
@@ -113,5 +103,15 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await poll_until("the refusal toast", async () => /A workspace named "1" exists/.test(await toast_text()));
     expect((await read_window()).names.join() === "1,work", "a refused rename changed the names");
     await clear_notices();
+  });
+
+  // Firefox 161 resolves remove with true for a required permission and still holds it, so nothing can strand the hidden tabs.
+  await run_case("permissions.remove of the required tabHide changes nothing", async () => {
+    const outcome = await evaluate_in_background(rdp, extension_id, `(async () => {
+      let removed;
+      try { removed = await browser.permissions.remove({ permissions: ["tabHide"] }); } catch (error) { removed = "rejected: " + error.message; }
+      return { removed, held: await browser.permissions.contains({ permissions: ["tabHide"] }) };
+    })()`);
+    expect(outcome.held === true, `tabHide was removed: ${JSON.stringify(outcome)}`);
   });
 }
