@@ -213,6 +213,29 @@ test("I's lists are the table's lists that show a row, only on Firefox's own pag
   assert.equal(lists(page("about:config", { rows: 0 }).document).length, 0);
 });
 
+// A page document that answers each root selector with the given roots, and a root that answers its row selector with rows that show or hide.
+function table_page(url: string, roots: Record<string, Record<string, boolean[]>>) {
+  const made = new Map<string, unknown[]>();
+  for (const [root_selector, by_rows] of Object.entries(roots)) {
+    made.set(root_selector, [{ root_selector, querySelectorAll: (rows: string) => (by_rows[rows] ?? []).map((shows) => ({ checkVisibility: () => shows })) }]);
+  }
+  return { documentURI: url, nodePrincipal: { isSystemPrincipal: true }, querySelectorAll: (selector: string) => made.get(selector) ?? [] };
+}
+
+test("about:processes, about:support, about:profiles and about:policies list the rows probed on Firefox's own pages, and a list with no row that shows is no list", () => {
+  const w = world();
+  const lists = (doc: unknown) => [...w.core.item_lists()!.lists(doc)] as { root_selector: string }[];
+  const rows_of = (doc: unknown) => lists(doc).map(({ root_selector }) => root_selector);
+  assert.deepEqual(rows_of(table_page("about:processes", { "#process-tbody": { ":scope > tr": [true, true] } })), ["#process-tbody"]);
+  assert.deepEqual(rows_of(table_page("about:support", { "#contents": { ":scope > table > * > tr": [true, false, true] } })), ["#contents"]);
+  assert.deepEqual(rows_of(table_page("about:profiles", { "#profiles": { ":scope > div": [true] } })), ["#profiles"]);
+  const policies = table_page("about:policies#active", { "moz-page-nav": { "moz-page-nav-button": [true, true, false] }, "#activeContent": { ":scope > tr": [true] }, "#documentationContent": { ":scope > tbody.collapsible > tr": [true] }, "#errorsContent": { ":scope > tr": [false] } });
+  assert.deepEqual(rows_of(policies), ["moz-page-nav", "#activeContent", "#documentationContent"], "the errors list has no row that shows");
+  for (const url of ["about:processes", "about:support", "about:profiles", "about:policies"]) assert.equal(lists(table_page(url, {})).length, 0, `${url} listed with no root`);
+  assert.equal(lists({ ...table_page("about:processes", { "#process-tbody": { ":scope > tr": [true] } }), nodePrincipal: { isSystemPrincipal: false } }).length, 0, "a page that is not Firefox's own listed");
+  assert.equal(lists(table_page("about:telemetry", { "#process-tbody": { ":scope > tr": [true] } })).length, 0, "a page outside the table listed");
+});
+
 test("mode.item starts only on a list of the table that the pick named, on the selected tab of a window the module may act in", () => {
   const w = world();
   assert.equal(w.run(w.shown.rows[0]), true);
@@ -401,6 +424,8 @@ const ENDS: [string, (w: ReturnType<typeof world>) => void][] = [
   ["the module shutting down", (w) => w.core.shut_down()],
   ["the list leaving the page, at the next paint", (w) => (w.shown.list.remove(), w.shown.mutate(), w.paint())],
   ["the list leaving the page, at the next key", (w) => (w.shown.list.remove(), w.type("j"))],
+  ["the list staying attached but hidden, at the next key", (w) => ((w.shown.list.visible = false), w.type("j"))],
+  ["the list staying attached but hidden, at the next paint", (w) => ((w.shown.list.visible = false), w.shown.mutate(), w.paint())],
   ["an error in a move", (w) => ((w.shown.rows[1]!.getBoundingClientRect = () => { throw new Error("layout changed"); }), w.type("j"))],
   ["another feature's mode", (w) => w.core.enter_mode(w.key_window, "media", () => undefined)],
 ];
