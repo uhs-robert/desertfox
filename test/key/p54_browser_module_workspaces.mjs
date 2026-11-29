@@ -123,7 +123,7 @@ export async function run_cases(context) {
       })()`);
     await poll_until("the notice to be accepted for DesertFox", () => confirmed("desertfox@uhs-robert"), { timeout_ms: 8000 });
     expect(!(await confirmed("someone.else@example.test")), "another id is not accepted");
-    expect((await evaluate_in_background(rdp, "desertfox@uhs-robert", `typeof browser.tabs.hide`)) === "function", "tabs.hide is there after the grant");
+    expect((await evaluate_in_background(rdp, "desertfox@uhs-robert", `typeof browser.tabs.hide`)) === "function", "tabs.hide is available to DesertFox");
     const tab_id = await chrome(`(async () => {
       const w = ${W};
       const tab = w.gBrowser.addTrustedTab("about:blank");
