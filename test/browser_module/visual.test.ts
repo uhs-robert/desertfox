@@ -1286,6 +1286,20 @@ test("visual mode: no object runs on a line over 20,000 characters, so 99aw ther
   assert.deepEqual(short.ends_after(1, 2, ["i", "w"]), [0, 4], "and its word");
 });
 
+test("line visual mode on a line over 20,000 characters: an object keeps the mode and the selection, and a short line still switches", () => {
+  const w = sentences_world(`${"word ".repeat(4_000)}end.`);
+  w.run("mode.caret");
+  w.ends_after(1, 1, ["V"]);
+  const line_ends = [w.shown.selection.anchorOffset, w.shown.selection.focusOffset];
+  assert.deepEqual(moves_of(w, ["i", "w"]), [], "nothing is painted");
+  assert.deepEqual([w.shown.selection.anchorOffset, w.shown.selection.focusOffset], line_ends);
+  assert.equal(w.reported().at(-1), "visual_line");
+  const short = sentences_world();
+  short.run("mode.caret");
+  short.ends_after(1, 1, ["V", "i", "w"]);
+  assert.equal(short.reported().at(-1), "visual", "a short line leaves V for v");
+});
+
 test("line visual mode: a text object goes to charwise visual mode first, as on a web page, and picks from the caret's character", () => {
   const w = words_world();
   w.run("mode.caret");

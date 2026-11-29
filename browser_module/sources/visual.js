@@ -676,9 +676,11 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const text_window = page_text();
       if (!text_window || selection.rangeCount === 0) return;
       if (record.mode === "visual_line") {
-        // A caret the window cannot place (a shadow tree) refuses here, before the switch, so line visual mode and its selection stay.
+        // A caret the window cannot place (a shadow tree), or a caret on a line over the cap, refuses here, before the switch, so line visual mode and its selection stay.
         const carets = record.anchor && record.focus ? [record.anchor, record.focus] : [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
-        if (carets.some(({ node, offset }) => text_window.index_at(node, offset) === undefined)) return;
+        const [anchor_index, focus_index] = carets.map(({ node, offset }) => text_window.index_at(node, offset));
+        if (anchor_index === undefined || focus_index === undefined) return;
+        if (line_length_at(text_window.text, caret_of_boundary(text_window.text, focus_index)) > MAX_OBJECT_LINE_CHARS) return;
         switch_mode(record, "visual", page_text);
       }
       sync_visual_ends(record, selection, page_text);

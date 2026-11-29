@@ -828,7 +828,9 @@
         if (!text_window || selection.rangeCount === 0) return;
         if (record.mode === "visual_line") {
           const carets = record.anchor && record.focus ? [record.anchor, record.focus] : [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
-          if (carets.some(({ node, offset }) => text_window.index_at(node, offset) === void 0)) return;
+          const [anchor_index, focus_index] = carets.map(({ node, offset }) => text_window.index_at(node, offset));
+          if (anchor_index === void 0 || focus_index === void 0) return;
+          if (line_length_at(text_window.text, caret_of_boundary(text_window.text, focus_index)) > MAX_OBJECT_LINE_CHARS) return;
           switch_mode(record, "visual", page_text);
         }
         sync_visual_ends(record, selection, page_text);
