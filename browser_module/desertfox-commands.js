@@ -126,6 +126,11 @@
   var MODULE_MODES = ["ignore", "insert"];
   var MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"];
   var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
+  var MAX_REPLAY_TABS = 32;
+  function replay_of(value) {
+    if (!is_record(value) || !Array.isArray(value.tabs) || value.tabs.length > MAX_REPLAY_TABS || !value.tabs.every((tab) => Number.isSafeInteger(tab) && tab >= 0)) return void 0;
+    return { tabs: [...value.tabs], ...value.finished === true && { finished: true } };
+  }
   var MAX_SEQUENCE_KEYS = 8;
   var MAX_TREE_BYTES = 32 * 1024;
   var HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
@@ -650,6 +655,7 @@
       const { window: win, browser: browser2, event, tree } = context;
       const token = event_to_token(event);
       if (token === null) return void 0;
+      if (token === "<Escape>" && stop_replay(win, browser2, event)) return true;
       paste_armed.delete(browser2);
       const held = line_hold_key(win, browser2, event);
       if (held !== void 0) return held;
@@ -669,6 +675,7 @@
       }
       const text = tree === void 0 ? "" : tree_text(tree);
       const walk = text === "" ? void 0 : walk_for(win, browser2, text, hint_notice_of(browser2, win));
+      if (hold_for_replay(context, walk, token)) return true;
       if (!walk && context.row_runs) return void 0;
       const idle = walk === void 0 || walk.pending === void 0;
       if (idle && token === IGNORE_TOGGLE_KEY && !walk?.matcher.binds_after_("normal", [], token)) {
@@ -900,6 +907,7 @@
       const { window: win, browser: browser2, event } = context;
       const token = event_to_token(event);
       if (token === null) return void 0;
+      if (token === "<Escape>") stop_replay(win, browser2, event);
       if (core2.keys_held_by(win) !== void 0) {
         reset_walk(win);
         end_once(win);
@@ -1002,6 +1010,73 @@
       return { ok: false, error: "The keys do not run here" };
     });
     core2.set_hello_flag("macro_replay", true);
+    const MODULE_STATE_KEY = "desertfox_browser_module_state";
+    const MAX_REPLAY_HELD = 64;
+    let replay;
+    const replay_holds = /* @__PURE__ */ new Map();
+    function replay_tab_of(win) {
+      if (!replay || replay.finished) return void 0;
+      try {
+        const tab_id = selected_tab_id(win);
+        return replay.tabs.includes(tab_id) ? tab_id : void 0;
+      } catch (_) {
+        return void 0;
+      }
+    }
+    function stop_replay(win, browser2, event) {
+      const tab_id = replay_tab_of(win);
+      if (tab_id === void 0) return false;
+      replay_holds.delete(browser2);
+      if (event.repeat) return true;
+      const sent = core2.send("macro.replay_stop", { tab_id });
+      if (!sent.ok) core2.log_once(`Escape did not reach the macro replay: ${sent.problem}`);
+      return true;
+    }
+    const kept_event = (event) => ({ key: event.key, code: event.code, keyCode: event.keyCode, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey, repeat: event.repeat, isTrusted: true, target: event.target, originalTarget: event.originalTarget, preventDefault() {
+    }, stopPropagation() {
+    } });
+    function hold_for_replay(context, walk, token) {
+      const { window: win, browser: browser2, event } = context;
+      const tab_id = replay_tab_of(win);
+      if (tab_id === void 0) return false;
+      let hold = replay_holds.get(browser2);
+      if (hold?.inner !== browser2.innerWindowID) hold = void 0;
+      const keys = hold?.keys ?? [];
+      const ahead = keys.slice(keys.findLastIndex((held) => held.token === void 0) + 1).map((held) => held.token);
+      const waits = token === "<Backspace>" || keys.some((held) => held.token === "<Backspace>") || token === IGNORE_TOGGLE_KEY || token === ADDRESS_BAR_KEY || walk?.matcher.binds_after_("normal", ahead, token) === true;
+      if (!waits) {
+        if (keys.length > 0 && keys.at(-1).token !== void 0 && keys.length < MAX_REPLAY_HELD) keys.push({ token: void 0 });
+        return false;
+      }
+      if (!hold) {
+        hold = { win, inner: browser2.innerWindowID, tab_id, keys: [] };
+        replay_holds.set(browser2, hold);
+      }
+      if (hold.keys.length < MAX_REPLAY_HELD) hold.keys.push({ token, event: kept_event(event), insert_keys: context.insert_keys });
+      return true;
+    }
+    function run_held(browser2, hold) {
+      const { win } = hold;
+      for (const { token, event, insert_keys } of hold.keys) {
+        if (win.closed || win.gBrowser.selectedBrowser !== browser2 || browser2.innerWindowID !== hold.inner || !core2.may_act(win) || core2.keys_held_by(win) !== void 0 || core2.ime_in_field?.(win) === true) return;
+        if (token === void 0) walks.delete(win);
+        else take_key({ window: win, browser: browser2, tab: win.gBrowser.selectedTab, event, tree: core2.walk_tree(win), row_runs: false, in_field: false, insert_keys });
+      }
+    }
+    function replay_changed(field) {
+      replay = field;
+      for (const [browser2, hold] of [...replay_holds]) {
+        const listed = replay?.tabs.includes(hold.tab_id) === true;
+        if (listed && !replay.finished) continue;
+        replay_holds.delete(browser2);
+        if (listed) run_held(browser2, hold);
+      }
+    }
+    if (typeof core2.watch_session === "function") {
+      core2.watch_session([MODULE_STATE_KEY], (_key, state) => replay_changed(state?.enabled === true ? replay_of(state.replay) : void 0));
+      core2.on_shut_down(() => replay_changed(void 0));
+      core2.set_hello_flag("macro_replay_stop", true);
+    }
     function shown_tab(tab_id) {
       let tab = null;
       try {
@@ -1034,6 +1109,7 @@
           mode_walks = /* @__PURE__ */ new WeakMap();
         }
         for (const held_win of win ? [win] : [...holds.keys()]) end_hold(held_win);
+        if (!win) replay_holds.clear();
       },
       pending: pending_in,
       take_held,

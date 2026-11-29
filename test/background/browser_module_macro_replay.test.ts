@@ -336,3 +336,22 @@ test("with no module step the page step stops at the router's refusal, as before
   assert.equal(await world.replay.play(world.start), false);
   assert.deepEqual(world.log.filter((line) => line !== "wait"), [`router tab.next in ${LOCKED_TAB}`, "router refuses hint.run"]);
 });
+
+test("Escape while a module step waits for its answer ends the replay at once, sends the step once and runs nothing after it", async () => {
+  const { replay, log, start, auto, pending, settle } = replay_world([SCROLL, SCROLL]);
+  auto.answer = false;
+  const played = replay.play(start);
+  await settle();
+  replay.stop_from(LOCKED_TAB);
+  assert.equal(await played, false, "the replay ends with no answer from the module");
+  assert.equal(replay.reached_tabs(), undefined, "the module's hold clears with it");
+  pending.shift()!({ ok: true });
+  await settle();
+  assert.deepEqual(log, [`module j 0 in ${LOCKED_TAB}`], "a late answer runs nothing, and the step went out once");
+});
+
+test("Escape that lands before the step is sent sends no step", async () => {
+  const { run, calls, place } = module_world();
+  assert.deepEqual(await run(SCROLL, { ...place(), is_stopped: () => true }), { ok: true, cancelled: true });
+  assert.deepEqual(calls, []);
+});
