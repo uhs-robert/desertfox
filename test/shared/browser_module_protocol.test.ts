@@ -927,12 +927,13 @@ test("a scope tree keeps register_keys only as true", () => {
 
 // ---- The tab range in the vertical strip.
 
-test("the strip's range kinds carry key text only, and a run keeps its old shape", () => {
+test("the strip's range kinds carry key text only, and a run grows only the optional repeat", () => {
   for (const kind of ["tab_range.start", "tab_range.key"]) {
     assert.deepEqual(validate_message({ v: V, id: "r1", kind, args: { keys: "g a", later: 1 } }, MODULE_TO_EXTENSION_KINDS), { ok: true, value: { v: V, id: "r1", kind, args: { keys: "g a" } } });
     assert.equal(validate_message({ v: V, id: "r1", kind, args: { keys: 3 } }, MODULE_TO_EXTENSION_KINDS).ok, false, kind);
   }
-  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS["run"]!.args), ["keys", "count"]);
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS["run"]!.args), ["keys", "count", "repeat"]);
+  assert.equal(validate_message({ v: V, id: "r1", kind: "run", args: { keys: "u", count: 0 } }, MODULE_TO_EXTENSION_KINDS).ok, true);
 });
 
 test("the range table takes key rows of a known kind, and a bad row, a kind it does not know or a row that begins another refuses it whole", () => {

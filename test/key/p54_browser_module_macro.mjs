@@ -1,5 +1,5 @@
 // Macro recording on a page the browser module serves (about:preferences): qa starts the recording through the module's key path, the steps the router runs are kept, q stops it, and @a replays them.
-// A key the module takes itself (J, j, a native command) reaches the macro through the module's `macro.step`, in the order typed, and a held key records once.
+// A key the module takes itself (J, j, a native command) reaches the macro through the module's `macro.step`, in the order typed, and a held key records once, a key the module forwards to the router (u) included.
 // A replay on such a page runs its page steps (j) through the module's `macro.replay_step`, in order with the router's steps.
 // While it runs, the module holds the keys typed on the page, and Escape stops it through `macro.replay_stop`.
 import { module_steps } from "./browser_module_steps.mjs";
@@ -12,7 +12,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, send_keys, in_background, in_active_tab, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, open_tab, focus_page, home, watch_switches, switch_count, page_scroll } = steps;
+  const { chrome, session_value, open_tab, focus_page, home, watch_switches, switch_count, page_scroll, close_selected_tab } = steps;
 
   const selected_index = () => chrome(`(async () => ${W}.gBrowser.tabContainer.selectedIndex)()`);
   const select_index = (index) => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[${index}]; })()`);
@@ -200,5 +200,27 @@ export async function run_cases(context) {
     await focus_page();
     const kept = await stop_recording();
     expect(kept.length === 1 && kept[0].id === "tab.next", `the held key recorded ${JSON.stringify(kept)} over ${switches} switches, not one J`);
+  });
+
+  await run_case("a held forwarded u on about:preferences records one step", async () => {
+    await home("bmm_macro_hold_forward");
+    // Closed tabs for u to bring back: more of them than the hold repeats.
+    const closed = 12;
+    for (let index = 0; index < closed; index++) {
+      await open_tab("about:robots");
+      await close_selected_tab();
+    }
+    await open_tab("about:preferences");
+    await focus_page();
+    const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+    const before = await tab_count();
+    await start_recording("a");
+    await send_keys("-P", "u", "-s", "800", "-p", "u");
+    await poll_until("the held u to reopen more than one tab", async () => (await tab_count()) > before + 1, { timeout_ms: 3000 });
+    const reopened = (await tab_count()) - before;
+    expect(reopened < closed, `the held u reopened ${reopened} tabs, all of the closed ones`);
+    await focus_page();
+    const kept = await stop_recording();
+    expect(kept.length === 1 && kept[0].id === "tab.undo_close", `the held forwarded key recorded ${JSON.stringify(kept)} over ${reopened} reopened tabs, not one u`);
   });
 }

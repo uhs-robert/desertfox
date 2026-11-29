@@ -242,10 +242,10 @@ function define(core) {
   }
 
   // The register tokens go first in `keys`: the extension matches the whole text again and fills the register into the steps that take one.
-  function forward(result, path, walk, win, on_reply) {
+  function forward(result, path, walk, win, on_reply, repeat) {
     const keys = path.join(" ");
     const register_tokens = result.register_keys_ === undefined ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
-    const sent = core.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0 }, on_reply);
+    const sent = core.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...(repeat && { repeat: 1 }) }, on_reply);
     if (!sent.ok) core.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
     else if (walk.line_keys.has(keys)) start_hold(win, walk.browser);
     return sent.ok;
@@ -425,7 +425,7 @@ function define(core) {
       if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
       // Without the tree's flag the extension takes no register, so the keys do nothing as before.
       if (result.register_keys_ !== undefined && !walk.sends_register) return true;
-      return forward(result, path, walk, context.window, on_reply);
+      return forward(result, path, walk, context.window, on_reply, context.event.repeat === true);
     }
     // A hint key with a register does nothing, as before: a hint yank takes no register on a locked page.
     if (result.register_keys_ !== undefined && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;

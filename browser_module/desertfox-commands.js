@@ -562,10 +562,10 @@
       const counted = count !== void 0 && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
       return { native, args: counted, times: count !== void 0 && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1 };
     }
-    function forward(result, path, walk, win, on_reply) {
+    function forward(result, path, walk, win, on_reply, repeat) {
       const keys = path.join(" ");
       const register_tokens = result.register_keys_ === void 0 ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
-      const sent = core2.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0 }, on_reply);
+      const sent = core2.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...repeat && { repeat: 1 } }, on_reply);
       if (!sent.ok) core2.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
       else if (walk.line_keys.has(keys)) start_hold(win, walk.browser);
       return sent.ok;
@@ -706,7 +706,7 @@
         if (walk.caller?.forward?.(path.join(" "), result.count ?? 0, result.register_keys_ !== void 0) === true) return true;
         if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
         if (result.register_keys_ !== void 0 && !walk.sends_register) return true;
-        return forward(result, path, walk, context.window, on_reply);
+        return forward(result, path, walk, context.window, on_reply, context.event.repeat === true);
       }
       if (result.register_keys_ !== void 0 && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
       if (leaf === NOTICE_LEAF) return notice_once(path, context.browser);

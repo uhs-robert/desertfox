@@ -54,9 +54,9 @@ export function create_module_run(deps: ModuleRunDeps) {
     throw new Error(message);
   };
   return async (args: ModuleArgs): Promise<void> => {
-    // The kind row checked the shapes: `keys` is text and `count` a whole number.
-    const { keys, count } = args as { keys: string; count: number };
-    // The tab the rules were read for runs the binding, even when the focus moves on before the router reads the active tab.
+    // The kind row checked the shapes: `keys` is text and `count` a whole number. `repeat` is 1 for the repeat of a held key, which the router records once, as on a web page.
+    const { keys, count, repeat } = args as { keys: string; count: number; repeat?: number };
+    // The tab the rules were read for runs the binding, even when the focus moves on before the router reads the active tab. A held key's repeat runs in the active tab instead.
     const page = await deps.active_page?.();
     const keymap = await deps.read_keymap();
     const recording = page !== undefined && (await deps.recording_in?.(page.incognito)) === true;
@@ -70,7 +70,7 @@ export function create_module_run(deps: ModuleRunDeps) {
     }
     if (deps.take_held && prompts_or_opens_find(resolved.leaf)) await deps.take_held();
     // The tab is the one the background found active, never one the module names, so a module cannot aim the binding at another tab. The router shows its own refusals, a count over a step's `repeat_limit` among them.
-    const response = await deps.run({ invocations: counted_steps(resolved.leaf.steps, resolved.count), mode: "normal", may_prompt: true, ...(page && { sender_tab_id: page.tab_id }) });
+    const response = await deps.run({ invocations: counted_steps(resolved.leaf.steps, resolved.count), mode: "normal", may_prompt: true, ...(page && { sender_tab_id: page.tab_id }), ...(repeat === 1 && { repeat: true as const }) });
     if (!response.ok) throw new Error(response.refusal.message);
   };
 }
