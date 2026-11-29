@@ -1,5 +1,7 @@
 // The browser module's popup walk with real keys: j, k, h, l, gg and G in the app menu, a context menu, a menu bar menu, a select popup, the Library and Page Info, and the keys it leaves alone.
-// Also j and k in the address bar's results once Tab or Down moved into them.
+// Also j and k in the address bar's results once Tab or Down moved into them, a key remapped in the keymap's popup mode and the popup root list on ?.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["keys"];
@@ -7,12 +9,19 @@ export const areas = ["keys"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const LIBRARY = `Services.wm.getMostRecentWindow("Places:Organizer")`;
 const PAGE_INFO = `Services.wm.getMostRecentWindow("Browser:page-info")`;
+const STATE_KEY = "desertfox_browser_module_state";
+// The module's which-key panel in the newest window, read through its closed shadow root, or null while none is up.
+const PANEL_ROWS = `(async () => {
+  const host = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
+  const root = host?.openOrClosedShadowRoot;
+  return root ? [...root.querySelectorAll(".row")].map((row) => row.textContent) : null;
+})()`;
 const wait = (ms) => `await new Promise((resolve) => setTimeout(resolve, ${ms}));`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, run_line } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, run_line, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, set_pref, open_tab, focus_page, close_selected_tab, home, page_scroll } = steps;
+  const { chrome, set_pref, open_tab, focus_page, close_selected_tab, home, page_scroll, session_value } = steps;
 
   // The open menu or panel item that has the keyboard's attention, as a short name.
   const app_menu_focus = () =>
@@ -142,6 +151,66 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await poll_until("Escape to close the context menu", async () => (await menu_item("#contentAreaContextMenu")).state === "closed");
     await close_selected_tab();
+  });
+
+  const open_context_menu = async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("-M", "shift", "-k", "F10", "-m", "shift");
+    await poll_until("the context menu to open", async () => (await menu_item("#contentAreaContextMenu")).state === "open");
+    await sleep(300);
+  };
+  const close_context_menu = async () => {
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to close the context menu", async () => (await menu_item("#contentAreaContextMenu")).state === "closed");
+    await close_selected_tab();
+  };
+  const popup_rows = async () => (await session_value(STATE_KEY))?.keymap_modes?.popup ?? [];
+
+  await walk_case("with n remapped to down and j unbound in the popup mode, n walks a context menu and j does not", async () => {
+    await home("pw_remap");
+    const dir = config_copy();
+    writeFileSync(join(dir, "keymap.d", "90-popup-walk.toml"), '[popup]\nj = ""\nn = "popup.move --direction=down"\n');
+    try {
+      await load_config_dir(dir);
+      await poll_until("the popup rows to hold n and not j", async () => {
+        const rows = await popup_rows();
+        return rows.some((row) => row.keys.join(" ") === "n" && row.op === "down") && !rows.some((row) => row.keys.join(" ") === "j");
+      }, { timeout_ms: 8000 });
+      await open_context_menu();
+      await press_keys("n");
+      await sleep(200);
+      const first = (await menu_item("#contentAreaContextMenu")).active;
+      expect(first !== null, "n did not walk the context menu");
+      await press_keys("j");
+      await sleep(NO_EFFECT_MS);
+      const after_j = await menu_item("#contentAreaContextMenu");
+      expect(after_j.state === "open" && after_j.active === first, `j acted with no row for it: ${JSON.stringify(after_j)}`);
+      await press_keys("n");
+      await sleep(200);
+      const after_n = await menu_item("#contentAreaContextMenu");
+      expect(after_n.state === "open" && after_n.active !== null && after_n.active !== first, `a second n did not move on: ${JSON.stringify(after_n)}`);
+      await close_context_menu();
+    } finally {
+      await close_popups();
+      await load_config_dir(config_dir);
+      // The next case starts only once the module has the default keys back.
+      await poll_until("the popup rows to hold j again", async () => (await popup_rows()).some((row) => row.keys.join(" ") === "j"), { timeout_ms: 8000 });
+    }
+  });
+
+  await walk_case("? in a context menu shows the popup root list, and the next walk key hides it and walks", async () => {
+    await home("pw_whichkey");
+    await poll_until("the module to hold the popup rows", async () => (await popup_rows()).some((row) => row.op === "which_key"), { timeout_ms: 8000 });
+    await open_context_menu();
+    await press_keys("?");
+    await poll_until("the popup root list", async () => (await chrome(PANEL_ROWS))?.some((row) => row.includes("Next item")) === true, { timeout_ms: 3000 });
+    expect((await menu_item("#contentAreaContextMenu")).state === "open", "? closed the context menu");
+    await press_keys("j");
+    await poll_until("the root list to go", async () => (await chrome(PANEL_ROWS)) === null, { timeout_ms: 2000 });
+    await sleep(200);
+    expect((await menu_item("#contentAreaContextMenu")).active !== null, "j did not walk after the list");
+    await close_context_menu();
   });
 
   // Every injected field and frame sits fixed at the page's top left, so one point reaches it.

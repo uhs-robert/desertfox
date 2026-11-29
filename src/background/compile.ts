@@ -22,7 +22,7 @@ import type { StoredTheme } from "../shared/theme/apply.ts";
 import { parse_font_family } from "../shared/theme/font_family.ts";
 import type { Registry } from "../shared/registry/index.ts";
 import { make_entry_resolver, site_bind_resolver } from "../shared/config_build/resolve_binding.ts";
-import { compile_keymap } from "../shared/keys/compiler.ts";
+import { compile_keymap, keeps_empty_root } from "../shared/keys/compiler.ts";
 import { COUNT_MODES } from "../shared/keys/matcher.ts";
 import { default_rows_left_on } from "./default_site_rows.ts";
 import type { DefaultSiteRow } from "./default_site_rows.ts";
@@ -156,7 +156,7 @@ export function compile_config(input: CompileInput): CompileOutput {
 
   for (const [mode, root] of Object.entries(compiled.modes) as [string, TreeBranch][]) {
     check_branch(root, [], mode, input, warnings);
-    if (Object.keys(root.children).length === 0) delete compiled.modes[mode as keyof CompiledKeymap["modes"]];
+    if (Object.keys(root.children).length === 0 && !keeps_empty_root(mode)) delete compiled.modes[mode as keyof CompiledKeymap["modes"]];
   }
   for (const [child, link] of Object.entries(compiled.mode_parents ?? {})) {
     // The leave step runs in the child mode, before the parent's key.
