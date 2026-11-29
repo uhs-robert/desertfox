@@ -3,7 +3,7 @@
 // Objects stay on the caret's line: a block edge is where a sentence on a page ends.
 
 import type { Cursor } from "./selection_state.ts";
-import { char_class } from "./motion.ts";
+import { char_class } from "../../shared/text_motion.ts";
 
 export type TextObject = { object: "word" | "sentence"; scope: "around" | "inner" };
 

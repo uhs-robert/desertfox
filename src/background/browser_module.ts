@@ -215,15 +215,19 @@ export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args
 
 // ---- Caret and visual mode on a parent-process about: page: the module runs the moves itself, from these tables.
 
-// The op the module runs for a leaf's checked args, or undefined for a command it has no op for (e, W, ^, f, a find). A yank into a register stays out: registers live in the extension.
+// The op the module runs for a leaf's checked args, or undefined for a command it has no op for (^, f, a find). A yank into a register stays out: registers live in the extension.
 function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | undefined {
   if (id === "visual.act") {
     if (args["action"] === "swap") return "swap";
     return args["action"] === "yank" && (args["register"] ?? "") === "" ? "yank" : undefined;
   }
   if (id === "mode.set") return args["mode"] === "caret" ? "to_caret" : args["mode"] === "visual" ? "to_visual" : args["mode"] === "visual_line" ? "to_visual_line" : undefined;
-  if (id !== "caret.move" || args["big"] === true) return undefined;
+  if (id !== "caret.move") return undefined;
   const back = args["direction"] === "back";
+  const big = args["big"] === true;
+  if (args["unit"] === "word" && big) return back ? "big_word_back" : "big_word_forward";
+  if (args["unit"] === "word_end") return big ? (back ? "big_word_end_back" : "big_word_end_forward") : back ? "word_end_back" : "word_end_forward";
+  if (big) return undefined;
   switch (args["unit"]) {
     case "char":
       return back ? "char_back" : "char_forward";

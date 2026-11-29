@@ -1,6 +1,6 @@
 // Caret and visual mode on a parent-process about: page through the browser module: v shows CARET and turns caret browsing on, V shows VISUAL and selects, Escape gives the user's pref back, and a tab switch does too.
 // y in visual mode copies the selection's plain text and goes on in caret mode, and about:config takes the modes like any parent-process about: page.
-// The moves inside a mode (h j k l w b 0 $ gg G, counts, o) move Firefox's caret or the end of the selection, and never scroll the page as normal-mode keys would. A field that takes the focus ends the mode and gets its keys.
+// The moves inside a mode (h j k l w b W B e E ge gE 0 $ gg G, counts, o) move Firefox's caret or the end of the selection, and never scroll the page as normal-mode keys would. A field that takes the focus ends the mode and gets its keys.
 // The moves follow the user's keymap: a caret key remapped in keymap.d moves the caret, and the key it replaced moves nothing.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -332,6 +332,137 @@ export async function run_cases(context) {
     // The caret goes to the first text that shows, and the page scrolls just far enough to show it, so a margin above may stay hidden.
     await poll_until("gg goes back to the top and shows the caret there", async () => (await page_scroll()) < bottom / 2 && (await focus_in_view()), { timeout_ms: 3000 });
     expect((await bar_mode()) === "CARET", "the mode stays on through the moves");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  // Two paragraphs at the top of about:support, "one two.three" and "four, five", and the caret at `offset` in the first, for the word moves the module runs on its text window.
+  const words_at_top = (offset) =>
+    in_selected_page(`(win) => {
+      const box = win.document.createElement("div");
+      box.id = "desertfox-words";
+      for (const text of ["one two.three", "four, five"]) box.append(Object.assign(win.document.createElement("p"), { textContent: text }));
+      win.document.body.prepend(box);
+      win.getSelection().collapse(box.firstChild.firstChild, ${offset});
+      return true;
+    }`);
+  // Which paragraph holds each end of the selection, 1 or 2, and the end's offset in it.
+  const word_ends = () =>
+    in_selected_page(`(win) => {
+      const s = win.getSelection();
+      const [first, second] = [...win.document.getElementById("desertfox-words").children].map((p) => p.firstChild);
+      const which = (node) => (node === first ? 1 : node === second ? 2 : 0);
+      return { focus: [which(s.focusNode), s.focusOffset], anchor: [which(s.anchorNode), s.anchorOffset], text: s.toString() };
+    }`);
+  const word_ends_settle = async (what, focus, anchor) => {
+    let last;
+    const same = (a, b) => a[0] === b[0] && a[1] === b[1];
+    try {
+      await poll_until(what, async () => {
+        last = await word_ends();
+        return same(last.focus, focus) && (anchor === undefined || same(last.anchor, anchor));
+      }, { timeout_ms: 3000 });
+    } catch (error) {
+      throw new Error(`${error.message}, the ends are ${JSON.stringify(last)}`);
+    }
+    return last;
+  };
+
+  await run_case("caret mode on about:support: W B E e ge gE and counts move the caret by the web page's word rules, over the line break and from a line's end", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await words_at_top(0);
+    await press_keys("W");
+    await word_ends_settle("W goes to two.three", [1, 4]);
+    await press_keys("E");
+    await word_ends_settle("E goes to the end of two.three, past the dot", [1, 12]);
+    await press_keys("e");
+    await word_ends_settle("e goes over the line break to the r of four", [2, 3]);
+    await press_keys("ge");
+    await word_ends_settle("ge goes back to the end of three", [1, 12]);
+    await press_keys("gE");
+    await word_ends_settle("gE goes back to the end of one", [1, 2]);
+    await press_keys("B");
+    await word_ends_settle("B goes to the start of one", [1, 0]);
+    await press_keys("2W");
+    await word_ends_settle("2W goes to four", [2, 0]);
+    await press_keys("e");
+    await word_ends_settle("e stops before the comma", [2, 3]);
+    await press_keys("E");
+    await word_ends_settle("E takes the comma", [2, 4]);
+    // Firefox lets the caret rest after a line's last character, where the web page's caret is on that character.
+    await in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").firstChild.firstChild, 13); return true; }`);
+    await press_keys("e");
+    await word_ends_settle("e from the line's end goes to the r of four", [2, 3]);
+    expect((await bar_mode()) === "CARET", "the mode stays on through the moves");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("visual mode on about:support: e and E take the word end into the selection, and ge and gE back past the anchor keep the anchor's character", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await words_at_top(0);
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await word_ends_settle("visual mode takes the o", [1, 1], [1, 0]);
+    await press_keys("e");
+    expect((await word_ends_settle("e takes one", [1, 3], [1, 0])).text === "one", "the selection is one");
+    await press_keys("E");
+    expect((await word_ends_settle("E takes two.three", [1, 13], [1, 0])).text === "one two.three", "the selection ends at three");
+    await press_keys("e");
+    expect((await word_ends_settle("e takes four over the line break", [2, 4], [1, 0])).text.endsWith("four"), "the selection ends at four");
+    await press_keys("3ge");
+    expect((await word_ends_settle("3ge gives back to the o of two", [1, 7], [1, 0])).text === "one two", "the selection is one two");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL again", async () => (await bar_mode()) !== "VISUAL", { timeout_ms: 5000 });
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").firstChild.firstChild, 8); return true; }`);
+    await press_keys("v");
+    await word_ends_settle("visual mode takes the t of three", [1, 9], [1, 8]);
+    await press_keys("ge");
+    expect((await word_ends_settle("ge goes back to the dot, and the t stays in", [1, 7], [1, 9])).text === ".t", "the selection is .t");
+    await press_keys("gE");
+    expect((await word_ends_settle("gE goes back to the end of one", [1, 2], [1, 9])).text === "e two.t", "the selection is e two.t");
+    await press_keys("W");
+    expect((await word_ends_settle("W goes forward to two, and the t stays in", [1, 4], [1, 9])).text === "two.t", "the selection is two.t");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("line visual mode on about:support: ge then e, and gE then W, come back to the line V started on, and o keeps the other end", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await words_at_top(0);
+    await in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").children[1].firstChild, 0); return true; }`);
+    await press_keys("V");
+    await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+    const both = (now) => now.text.includes("one") && now.text.includes("four");
+    const second_only = (now) => !now.text.includes("one") && now.text.includes("four, five");
+    await press_keys("ge");
+    await selection_settles("ge takes the line above", both);
+    await press_keys("e");
+    await selection_settles("e back on four's line leaves only that line", second_only);
+    await press_keys("gE");
+    await selection_settles("gE takes the line above", both);
+    await press_keys("W");
+    await selection_settles("W back to four leaves only that line", second_only);
+    await press_keys("e");
+    await press_keys("o");
+    await press_keys("ge");
+    await selection_settles("after o, ge takes the line above", both);
+    await press_keys("e");
+    await selection_settles("and e comes back to four's line only", second_only);
     await press_keys("-k", "Escape");
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();

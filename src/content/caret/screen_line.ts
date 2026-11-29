@@ -1,7 +1,7 @@
 // Motions along the screen line, answered by Firefox's Selection.modify because only layout knows where text wraps.
 // The text model lets us ask from any character and read the answer back as a character.
 
-import type { Direction, ScreenMotion } from "./motion.ts";
+import type { Direction, ScreenMotion } from "../../shared/text_motion.ts";
 import { scroll_delta } from "./scroll_delta.ts";
 import type { TextModel, TreeRun } from "./text_model.ts";
 

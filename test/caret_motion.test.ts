@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { find_char, find_char_hit, find_char_matches, move_once } from "../src/content/caret/motion.ts";
-import type { TextMotion } from "../src/content/caret/motion.ts";
+import { find_char, find_char_hit, find_char_matches, move_once } from "../src/shared/text_motion.ts";
+import type { TextMotion } from "../src/shared/text_motion.ts";
 import { selected_span, selected_text, swap_ends, with_caret } from "../src/content/caret/selection_state.ts";
 
 // Indexes: "foo bar.baz" is 0-10, its "\n" is 11, the empty line is 12, "  qux quux" is 13-22, "\n" is 23, "last" is 24-27.
@@ -30,6 +30,12 @@ test("b walks back to word starts", () => {
 test("e walks to word ends across lines", () => {
   assert.deepEqual([0, 2, 6, 8, 10].map((from) => move_once(TEXT, from, motion("word_end"))), [2, 6, 7, 10, 17]);
   assert.equal(move_once(TEXT, 4, motion("word_end", { big: true })), 10);
+});
+
+test("ge and gE walk back to word ends, stop on the empty line and go on past it", () => {
+  const back_end = (from: number, big = false) => move_once(TEXT, from, motion("word_end", { direction: "back", big }));
+  assert.deepEqual([8, 7, 4, 2, 15, 14, 12, 24, 0].map((from) => back_end(from)), [7, 6, 2, 0, 12, 12, 10, 22, 0]);
+  assert.deepEqual([8, 15, 24].map((from) => back_end(from, true)), [2, 12, 22]);
 });
 
 test("h and l stay on their line", () => {
