@@ -91,7 +91,7 @@ async function module_focuses_down(): Promise<boolean> {
 
 define("pane.focus_side", {
   label: "Focus left, right or down",
-  intent: "Left and right focus DevTools, then the other pane, then the sidebar there. Down focuses DevTools docked at the bottom, from the page. Needs the browser module.",
+  intent: "Focus DevTools, a pane or the sidebar on that side. Down focuses DevTools docked at the bottom, from the page. Needs the browser module.",
   params: [{ name: "direction", type: "enum", values: PANE_DIRECTIONS, description: { left: "Focus what is on the left.", right: "Focus what is on the right.", down: "Focus DevTools docked at the bottom." } }],
   bridge: false,
   runs_in: "background",
