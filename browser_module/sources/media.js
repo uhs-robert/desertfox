@@ -124,9 +124,9 @@ function define(core) {
     if (action === "mute") return { notice: state.muted ? "media_muted" : "media_unmuted" };
     if (action === "loop") return { notice: state.loop ? "media_loop_on" : "media_loop_off" };
     if (action === "captions") return { notice: state.captions === "none" ? "media_no_captions" : state.captions === "on" ? "media_captions_on" : "media_captions_off" };
-    // The web page says the place in hundredths of a second. A place past what a count carries says the whole seconds instead.
     // The numbers of the info line, with the length 0 for a live stream, as MODULE_NOTICES.media_info reads them. The text is the extension's.
     if (action === "info") return { notice: "media_info", n: Math.min(Math.floor(state.position), MAX_NOTICE_COUNT), ns: [Math.floor(state.duration), Math.round(state.rate * 100), Math.round(state.volume * 100), state.muted + 2 * state.loop + 4 * state.paused, acted] };
+    // The web page says the place in hundredths of a second. A place past what a count carries says the whole seconds instead.
     if (action === "frame") return Math.round(state.position * 100) <= MAX_NOTICE_COUNT ? { notice: "media_frame", n: Math.round(state.position * 100) } : { notice: "media_seek", n: Math.floor(state.position) };
     return { notice: state.fullscreen ? "media_fullscreen_on" : "media_fullscreen_off" };
   }

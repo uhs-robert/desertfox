@@ -289,7 +289,7 @@ export const CAPTURE_NATIVES: Readonly<Record<string, { param: string; sample: s
 // The directions of the jump list: `<C-o>` is older and `<C-i>` newer.
 export const JUMP_DIRECTIONS = ["older", "newer"] as const;
 
-// The media keys the module runs itself on a locked page (`media.act`), on the top frame of the selected tab. The values are the step words of the default keys. A number value, `info` and `quality` need DesertFox's page code.
+// The media keys the module runs itself on a locked page (`media.act`), on the top frame of the selected tab. The values are the step words of the default keys. A number value and `quality` need DesertFox's page code.
 // `enter` starts the media mode and the actions after it are its keys: they go only to a module whose hello says `hint_media_mode` (MEDIA_MODE_ACTIONS).
 export const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"] as const;
 // The error `media.apply` answers for a page that is neither Reader View nor a restricted host. The extension then runs its own web path, so a page with no content script yet still gets the media bundle.
@@ -489,7 +489,7 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 23 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 24 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -537,6 +537,11 @@ const is_message_id = (id: unknown): id is string => typeof id === "string" && i
 // One normalized key token: a character, or a name in angle brackets. No spaces or control characters.
 const is_key_token = (key: unknown): key is string => typeof key === "string" && key.length > 0 && key.length <= MAX_KEY_CHARS && !/[\s\p{Cc}\p{Cf}]/u.test(key);
 
+// A plain loop, because `every` skips the holes of a sparse array and `undefined` is a scalar the count check accepts.
+function is_every_count(list: unknown[]): boolean {
+  for (let index = 0; index < list.length; index++) if (typeof list[index] !== "number" || arg_problem("notice_count", list[index]) !== undefined) return false;
+  return true;
+}
 function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "devtools_keys") return devtools_keys_problem(value);
   if (kind === "devtools_visual_keys") return devtools_visual_keys_problem(value);
@@ -563,7 +568,7 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.some((each) => each === value) ? undefined : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
   if (kind === "module_notice") return is_notice_id(value) ? undefined : "must be a notice from the list";
   if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_NOTICE_COUNT) ? undefined : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
-  if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && value.every((each) => arg_problem("notice_count", each) === undefined)) ? undefined : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;
+  if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && is_every_count(value)) ? undefined : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;
   if (kind === "optional_int" && value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isFinite(value)) return "must be a number";
   if (kind === "step") return Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_RESIZE_STEPS ? undefined : `must be a whole number of 1 to ${MAX_RESIZE_STEPS} steps, either way`;

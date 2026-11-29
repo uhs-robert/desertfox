@@ -563,6 +563,9 @@ test("a notice is a small push of a listed id and a capped count, so no page tex
   for (const notice of ["Copied some words", "toString", "__proto__", "", undefined, 1]) assert.equal(show({ tab_id: 3, notice, n: 1 }).ok, false, String(notice));
   for (const tab_id of ["3", 3.5, undefined, null]) assert.equal(show({ tab_id, notice: "copied_chars", n: 1 }).ok, false, String(tab_id));
   for (const ns of [[], [1, 2, 3, 4, 5, 6], [0, MAX_NOTICE_COUNT]]) assert.deepEqual(show({ tab_id: 3, notice: "media_info", n: 1, ns }).ok && (show({ tab_id: 3, notice: "media_info", n: 1, ns }) as { value: { args: { ns?: number[] } } }).value.args.ns, ns, JSON.stringify(ns));
+  // `every` skips the holes of a sparse array and the count check takes undefined, so a list is read index by index.
+  const sparse = [60, , 80]; // eslint-disable-line no-sparse-arrays
+  for (const ns of [[60, undefined, 80], sparse]) assert.equal(show({ tab_id: 3, notice: "media_info", n: 1, ns }).ok, false, String(ns));
   for (const ns of [[1, 2, 3, 4, 5, 6, 7], [1.5], [-1], [MAX_NOTICE_COUNT + 1], ["1"], [null], "1", 1, {}]) assert.equal(show({ tab_id: 3, notice: "media_info", n: 1, ns }).ok, false, JSON.stringify(ns));
   const extra = show({ tab_id: 3, notice: "copied_chars", n: 1, text: "page words" });
   assert.ok(extra.ok && "args" in extra.value && !("text" in extra.value.args), "a field the kind does not take is dropped");

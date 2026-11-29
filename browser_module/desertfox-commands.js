@@ -133,6 +133,10 @@
   var is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
   var is_module_command_id = (id) => typeof id === "string" && Object.hasOwn(MODULE_COMMAND_ARGS, id);
   var is_key_token = (key) => typeof key === "string" && key.length > 0 && key.length <= MAX_KEY_CHARS && !/[\s\p{Cc}\p{Cf}]/u.test(key);
+  function is_every_count(list) {
+    for (let index = 0; index < list.length; index++) if (typeof list[index] !== "number" || arg_problem("notice_count", list[index]) !== void 0) return false;
+    return true;
+  }
   function arg_problem(kind, value) {
     if (kind === "devtools_keys") return devtools_keys_problem(value);
     if (kind === "devtools_visual_keys") return devtools_visual_keys_problem(value);
@@ -159,7 +163,7 @@
     if (kind === "media_value") return value === void 0 || MODULE_MEDIA_VALUES.some((each) => each === value) ? void 0 : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
     if (kind === "module_notice") return is_notice_id(value) ? void 0 : "must be a notice from the list";
     if (kind === "notice_count") return value === void 0 || Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT ? void 0 : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
-    if (kind === "notice_counts") return value === void 0 || Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && value.every((each) => arg_problem("notice_count", each) === void 0) ? void 0 : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;
+    if (kind === "notice_counts") return value === void 0 || Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && is_every_count(value) ? void 0 : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;
     if (kind === "optional_int" && value === void 0) return void 0;
     if (typeof value !== "number" || !Number.isFinite(value)) return "must be a number";
     if (kind === "step") return Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_RESIZE_STEPS ? void 0 : `must be a whole number of 1 to ${MAX_RESIZE_STEPS} steps, either way`;

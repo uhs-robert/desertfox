@@ -1102,7 +1102,7 @@
       if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.includes(value);
       if (kind === "module_notice") return MODULE_NOTICE_IDS.includes(value);
       if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT);
-      if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && value.every((each) => Number.isInteger(each) && each >= 0 && each <= MAX_NOTICE_COUNT));
+      if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && Array.from(value).every((each) => Number.isInteger(each) && each >= 0 && each <= MAX_NOTICE_COUNT));
       if (kind === "optional_open_where") return value === undefined || FIREFOX_PAGE_WHERE.includes(value);
       if (kind === "optional_text") return value === undefined || typeof value === "string";
       if (kind === "optional_int" && value === undefined) return true;

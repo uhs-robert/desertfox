@@ -786,7 +786,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const { tab_id, notice, n, ns } = args;
     if (!deps.show_notice || !deps.tab_exists || typeof tab_id !== "number" || !Number.isInteger(tab_id) || typeof notice !== "string" || !Object.hasOwn(MODULE_NOTICES, notice)) return;
     if (n !== undefined && (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > MAX_NOTICE_COUNT)) return;
-    if (ns !== undefined && (!Array.isArray(ns) || ns.length > MAX_NOTICE_COUNTS || !ns.every((each) => typeof each === "number" && Number.isInteger(each) && each >= 0 && each <= MAX_NOTICE_COUNT))) return;
+    if (ns !== undefined && (!Array.isArray(ns) || ns.length > MAX_NOTICE_COUNTS || Array.from(ns as unknown[]).some((each) => typeof each !== "number" || !Number.isInteger(each) || each < 0 || each > MAX_NOTICE_COUNT))) return;
     const { kind, text: template } = MODULE_NOTICES[notice as ModuleNoticeId];
     const text = template(n, ns as number[] | undefined);
     if (text === undefined) return;
