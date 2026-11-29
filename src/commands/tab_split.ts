@@ -3,7 +3,7 @@ import { browser_tab_split_deps, focus_other_pane, swap_panes } from "../backgro
 import { browser_module_call, read_module_hello } from "../background/browser_module_call.ts";
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
-import { MAX_RESIZE_STEPS, PANE_DIRECTIONS, PANE_MOVE_DIRECTIONS, PANE_REGIONS } from "../shared/browser_module_protocol.ts";
+import { has_hello_feature, MAX_RESIZE_STEPS, PANE_DIRECTIONS, PANE_MOVE_DIRECTIONS, PANE_REGIONS } from "../shared/browser_module_protocol.ts";
 import { require_tab_id } from "./open_target.ts";
 
 define("tab.split_other", {
@@ -83,13 +83,22 @@ define("pane.equalize", {
   run: () => pane_call("pane.equalize"),
 });
 
+// A module from before the `pane_focus_down` bit would read down as no direction, so the extension refuses for it. With no hello at all, the call gives the usual "Needs the browser module".
+async function module_focuses_down(): Promise<boolean> {
+  const hello = await read_module_hello();
+  return hello === undefined || has_hello_feature(hello, "pane_focus_down");
+}
+
 define("pane.focus_side", {
-  label: "Focus left or right",
-  intent: "Focus DevTools, then the other pane, then the sidebar there. Needs the browser module.",
-  params: [{ name: "direction", type: "enum", values: PANE_DIRECTIONS, description: { left: "Focus what is on the left.", right: "Focus what is on the right." } }],
+  label: "Focus left, right or down",
+  intent: "Left and right focus DevTools, then the other pane, then the sidebar there. Down focuses DevTools docked at the bottom, from the page. Needs the browser module.",
+  params: [{ name: "direction", type: "enum", values: PANE_DIRECTIONS, description: { left: "Focus what is on the left.", right: "Focus what is on the right.", down: "Focus DevTools docked at the bottom." } }],
   bridge: false,
   runs_in: "background",
-  run: (_ctx, args) => pane_call("pane.focus_direction", { direction: args.direction }),
+  run: async (_ctx, args) => {
+    if (args.direction === "down" && !(await module_focuses_down())) throw new RuntimeRefusal("The browser module is too old to focus down. Rerun its install script.");
+    await pane_call("pane.focus_direction", { direction: args.direction });
+  },
 });
 
 // A module from before `pane.move` does not know the kind, so the extension refuses for it with a clear reason. With no hello at all, the call gives the usual "Needs the browser module".

@@ -29,6 +29,7 @@
     // DevTools' switchHost settles on its own "host-changed" event, which never comes when the move fails inside DevTools. The extension stops waiting at 2 s, so this answers first.
     const SWITCH_HOST_WAIT_MS = 1800;
 
+    const NOTHING_BELOW = "Nothing to focus below";
     const NOT_SUPPORTED = "Not supported in this Firefox version";
     const refuse = (error) => ({ ok: false, error });
     const done = () => ({ ok: true });
@@ -266,6 +267,7 @@
       if (!split_supported(tab)) return refuse(NOT_SUPPORTED);
       const place = focus_place(where);
       if (place.problem) return refuse(place.problem);
+      if (direction === "down") return focus_down(tab, place);
       if (place.sidebar) return focus_page_from_sidebar(where, direction);
       if (place.toolbox) return focus_page_from_toolbox(where, place.toolbox, direction);
       // A side toolbox docks inside the page's own tab, so it is nearer than the other split pane.
@@ -287,6 +289,14 @@
       if (sidebar_side !== direction) return refuse(`Nothing to focus on the ${direction}`);
       // A move never opens the sidebar, ee does.
       return focus_sidebar({ may_open: false });
+    }
+
+    // Down reaches only the bottom-docked DevTools of the page's own tab. From the sidebar or from DevTools nothing is below.
+    function focus_down(tab, place) {
+      if (place.sidebar || place.toolbox) return refuse(NOTHING_BELOW);
+      const { toolbox, problem } = docked_toolbox(tab);
+      if (problem === NOT_SUPPORTED) return refuse(NOT_SUPPORTED);
+      return toolbox?.hostType === "bottom" ? focus_toolbox(toolbox) : refuse(NOTHING_BELOW);
     }
 
     // Only the direction away from the sidebar's side leads to the page. A move from the sidebar never refocuses it.
@@ -470,6 +480,9 @@
     core.register_kind("pane.move", move);
     core.register_kind("pane.focus_region", ({ region }) => (Object.hasOwn(focus_by_region, region) ? focus_by_region[region]() : refuse(NOT_SUPPORTED)));
     // An older core has no flag for it, and the extension then refuses the move itself.
-    if (has_function(core, "set_hello_flag")) core.set_hello_flag("pane_moves", true);
+    if (has_function(core, "set_hello_flag")) {
+      core.set_hello_flag("pane_moves", true);
+      core.set_hello_flag("pane_focus_down", true);
+    }
   }
 })(this);
