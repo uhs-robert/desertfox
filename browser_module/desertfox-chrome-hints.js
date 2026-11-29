@@ -2143,6 +2143,19 @@
       return true;
     }
 
+    // A key of item mode opens the web link of a row: in a background tab, or here (this tab's page goes). Only a web address of an `a` element on a page of this file's allowlist, and only the user's own key reaches it.
+    function open_link(win, element, where) {
+      if (!core.may_act(win) || win.closed || !element?.isConnected || !page_row(element.ownerDocument) || (where !== "here" && where !== "background")) return false;
+      const address = web_address(element);
+      if (address === undefined) return false;
+      if (where === "background") return run_link(win, address, "background").ok;
+      const open_in = win.openLinkIn ?? win.wrappedJSObject?.openLinkIn;
+      if (typeof open_in !== "function") return false;
+      const user_context_id = tabs_of(win)?.selectedTab?.userContextId ?? 0;
+      open_in.call(win, address, "current", { triggeringPrincipal: Services.scriptSecurityManager.createNullPrincipal({ userContextId: user_context_id }), userContextId: user_context_id, private: PrivateBrowsingUtils.isWindowPrivate(win) });
+      return true;
+    }
+
     // Starts the media mode on the picked element of the selected tab's page, through the media feature's own command. The reference came from the module's frame script, and the media frame script takes it only for a video or audio element of that page.
     function start_media_mode(win, browser, ref) {
       const started = core.run_command("media.act", { action: "enter" }, { window: win, browser, tab: tabs_of(win).selectedTab, pin: ref });
@@ -2683,7 +2696,7 @@
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
     core.register_kind("page_hints.start_line", start_line);
-    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page, start_place, in_place: (win) => free_place(win) !== undefined, claim_places, press });
+    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page, start_place, in_place: (win) => free_place(win) !== undefined, claim_places, press, open_link, grants });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("cmdline_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
