@@ -116,6 +116,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `browser_module_grab_keys.ts`: the grab mode's key table on a locked page (`grab_keys`): one-key rows from the keymap's `grab` mode.
 - `browser_module_positions.ts`: the `page_position` reply: the module's mark and jump keys on a page with no page code, run on the mark and jump stores from the tab's own address, rate capped.
 - `browser_module_run.ts`: the module's `run` requests on locked pages, checked against the stored keymap, and the panel or address bar standing in for the command line.
+- `browser_module_macro_step.ts`: the module's `macro.step` pushes, which record its native keys in a macro from the stored keymap, and the arrival order of runs and steps.
 - `native_client.ts`: the client for the native host.
 - `host_update.ts`, `host_update_browser.ts`: the host updater.
 - `bridge.ts`, `bridge_browser.ts`, `bridge_run.ts`: publish the mode to the bridge host over one `connectNative` port and answer its `run`, `list` and `theme` requests.

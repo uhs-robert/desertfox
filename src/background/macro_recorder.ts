@@ -12,11 +12,12 @@ import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from
 import { create_write_queue } from "./store_turns.ts";
 import { is_replaying } from "./macro_replay.ts";
 import { best_effort, refused_as } from "../shared/swallow.ts";
-import { send_to_tab } from "./browser_deps.ts";
+import { send_to_tab, show_toast_on_tab } from "./browser_deps.ts";
 
 declare const browser: MessagingBrowser;
 
-export type Recording = { register: string; steps: BoundInvocation[] };
+// `full`: a request no longer fit, so later steps are dropped too and the toast shows once.
+export type Recording = { register: string; steps: BoundInvocation[]; full?: true };
 
 type SessionArea = Pick<typeof browser.storage.session, "get" | "set" | "remove">;
 
@@ -26,7 +27,12 @@ export type MacroRecorderDeps = {
   tell_tabs: () => Promise<void>;
   get_command?: (id: string) => CommandDef | undefined;
   is_replaying?: () => boolean;
+  // Says once per recording that a request did not fit.
+  tell_full?: (is_private: boolean) => Promise<void>;
 };
+
+// A recording takes no more steps past this, so a long session cannot grow `storage.session` without end.
+export const MAX_RECORDED_STEPS = 1000;
 
 const key_of = (is_private: boolean) => (is_private ? MACRO_RECORDING_PRIVATE_STORAGE_KEY : MACRO_RECORDING_STORAGE_KEY);
 
@@ -62,7 +68,14 @@ export function create_macro_recorder(deps: MacroRecorderDeps) {
     if (!recording) return;
     const reached = outcome.failed_step === undefined ? steps : steps.slice(0, outcome.failed_step + 1);
     const kept = reached.filter((step) => !NEVER_RECORDED.has(step.id) && !refuses_replay(step) && (step.id !== "hint.run" || origin.from_pick === true)).map(as_stored);
-    if (kept.length > 0) await deps.session().set({ [key_of(origin.is_private)]: { register: recording.register, steps: [...recording.steps, ...kept] } });
+    if (kept.length === 0 || recording.full === true) return;
+    // A request that does not fit whole is dropped whole, so a replay never runs half a binding.
+    if (recording.steps.length + kept.length > MAX_RECORDED_STEPS) {
+      await deps.session().set({ [key_of(origin.is_private)]: { ...recording, full: true } });
+      if (deps.tell_full) void best_effort(deps.tell_full(origin.is_private));
+      return;
+    }
+    await deps.session().set({ [key_of(origin.is_private)]: { register: recording.register, steps: [...recording.steps, ...kept] } });
   }
 
   const record: RecordStep = (steps, outcome, origin) => (replay_running() ? Promise.resolve() : in_turn(() => record_now(steps, outcome, origin)));
@@ -118,5 +131,9 @@ export const browser_macro_recorder = create_macro_recorder({
     const tabs = await browser.tabs.query({});
     // Not awaited: a locked tab answers through the browser module, which can take a while or never, and a recording must not wait on it.
     for (const tab of tabs) if (tab.id !== undefined) void best_effort(send_to_tab(tab.id, { type: "tree_updated" }));
+  },
+  tell_full: async (is_private) => {
+    const [tab] = (await browser.tabs.query({ active: true, lastFocusedWindow: true })).filter((each) => each.incognito === is_private);
+    await show_toast_on_tab({ tab_id: tab?.id }, "macro.full", `The macro is full at ${MAX_RECORDED_STEPS} steps, so it records no more`, "error");
   },
 });

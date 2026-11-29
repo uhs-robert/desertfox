@@ -441,7 +441,8 @@ export type ScopeNode = "forward" | NativeLeaf | ScopeTree;
 // `find_keys`, on the root only: the key paths of the forward leaves that open the find line (`/` and `?`). In a private window the module leaves them to Firefox, so its own quick find works there, because DesertFox find is refused in private tabs. An older module ignores the field.
 // `hint_keys`, on the root only: the key paths of the hint leaves, which need page code and so are not in the tree. Where hints cannot run now, the module claims them and sends the first one as a `run`, so the extension says why. An older module ignores the field.
 // `register_keys`, on the root only: the extension accepts a register (`"a`) before the keys of a `run`. A module that sees no flag keeps a register typed on a locked page silent. An older module ignores the field.
-export type ScopeTree = { children: Record<string, ScopeNode>; line_keys?: string[]; hint_keys?: string[]; find_keys?: string[]; register_keys?: true };
+// `records_keys` and `records_private_keys`, on the root only: a macro records in the normal windows or in the private ones, and the module reports each native leaf it ran in a window of that privacy as a `macro.step`. An older module ignores the fields.
+export type ScopeTree = { children: Record<string, ScopeNode>; line_keys?: string[]; hint_keys?: string[]; find_keys?: string[]; register_keys?: true; records_keys?: true; records_private_keys?: true };
 // The longest key sequence the tree holds and a run request names. A count is no key of it.
 export const MAX_SEQUENCE_KEYS = 8;
 // The default keymap's tree is about 7 KB as JSON and one with 400 more three-key sequences about 18 KB (test/browser_module_scope.test.ts measures both). The cap leaves room above that.
@@ -663,8 +664,8 @@ export function validate_scope_tree(value: unknown): Checked<ScopeTree> {
   const root = value as { line_keys?: unknown; hint_keys?: unknown; find_keys?: unknown };
   const problem = tree_problem(value, 0) ?? key_paths_problem(root.line_keys, "line") ?? key_paths_problem(root.hint_keys, "hint") ?? key_paths_problem(root.find_keys, "find");
   if (problem !== undefined) return bad(problem);
-  const { register_keys, ...rest } = kept_tree(value as ScopeTree);
-  return { ok: true, value: { ...rest, ...(register_keys === true && { register_keys }) } };
+  const { register_keys, records_keys, records_private_keys, ...rest } = kept_tree(value as ScopeTree);
+  return { ok: true, value: { ...rest, ...(register_keys === true && { register_keys }), ...(records_keys === true && { records_keys }), ...(records_private_keys === true && { records_private_keys }) } };
 }
 
 const is_color = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-fA-F]{3,8}$/.test(value);
@@ -1146,6 +1147,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: REGISTER_REPLY_BYTES },
   // A mark or jump key on a page with no DesertFox page code (`m`, `'`, `]'`, `<C-o>` and the rest, see `POSITION_OPS`). `tab_id` is a fact chrome reads, and the extension reads the tab's address itself, so no address crosses. `left` and `top` are the page's scroll offset in whole pixels. `key` is the mark's letter for `mark.set` and `mark.jump`, and `steps` the count for the others. The reply value is JSON text `{"left":0,"top":0}` of where to scroll, or none when the key moves nothing here. The extension checks every field again, caps the rate and refuses what the store refuses.
   page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: POSITION_BYTES },
+  // A native leaf ran on the tab `tab_id` (a fact chrome reads, before the leaf ran) while the tree says `records_keys` or `records_private_keys` for the window's privacy. `keys` holds the tokens of its path, a captured key last, and `count` the typed count or 0. The extension matches the keys again against its own keymap and records the leaf's steps, never anything the message names. A push: only a copy read again after a background restart, within the default age, records twice.
+  "macro.step": { args: { keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: RUN_BYTES },
 };
 export const SIDEBAR_ONCE_KIND = "sidebar.normal_once";
 export const HELD_KEYS_TAKE_KIND = "held_keys.take";

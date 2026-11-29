@@ -203,7 +203,7 @@ function define(core) {
     const tree = notice === undefined ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
     const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
     const find_keys = new Set(Array.isArray(tree.find_keys) ? tree.find_keys : []);
-    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, find_keys, sends_register: tree.register_keys === true, pending: undefined, typed: [], held: false, once: false };
+    const fresh = { text, notice, browser, inner: browser.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, find_keys, sends_register: tree.register_keys === true, records_keys: tree.records_keys === true, records_private_keys: tree.records_private_keys === true, pending: undefined, typed: [], held: false, once: false };
     walks.set(win, fresh);
     return fresh;
   }
@@ -223,9 +223,10 @@ function define(core) {
 
   // `typed` is the key that matched. A capture leaf takes it as its arg, and a key that fits no mark is spent: it reaches neither the command nor the page.
   // `run` is the core's `run_command`, or the one a walk's caller gave, which runs the command on its own target.
+  const captures = ({ native, capture }, typed) => capture === undefined || (Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed));
   function run_native(leaf, result, context, typed, run = core.run_command) {
     const { native, count_rule, capture } = leaf;
-    if (capture !== undefined && !(Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed))) return true;
+    if (!captures(leaf, typed)) return true;
     const args = capture === undefined ? leaf.args : { ...leaf.args, [capture]: typed };
     const count = result.count;
     const counted = count !== undefined && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
@@ -428,7 +429,36 @@ function define(core) {
       return true;
     }
     if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
-    return run_native(leaf, result, context, token, walk.caller?.run_native);
+    // A caller's own runner (the print dialog) runs the leaf away from the tab, so it records nothing.
+    const records = walk.caller?.run_native === undefined && (PrivateBrowsingUtils.isWindowPrivate(context.window) ? walk.records_private_keys : walk.records_keys);
+    // Read before the leaf runs: J selects the next tab, and the extension matches the keys by the rules of the page they were typed on.
+    const tab_id = records ? typed_on_tab(context.window) : undefined;
+    const ran = run_native(leaf, result, context, token, walk.caller?.run_native);
+    if (ran && tab_id !== undefined && captures(leaf, token)) report_step(result, path, context, tab_id);
+    return ran;
+  }
+
+  const typed_on_tab = (win) => {
+    try {
+      return selected_tab_id(win);
+    } catch (error) {
+      // The key still runs: a lost step must not turn into a refused key.
+      core.log_once(`a key was not recorded in the macro: ${error}`);
+      return undefined;
+    }
+  };
+
+  // While a macro records in the window's privacy (the tree's `records_keys` or `records_private_keys`), each native leaf that ran goes to the extension as a `macro.step`, which rebuilds the steps from its own keymap. Only the first press counts, as on a web page, and at most MACRO_STEPS_PER_SECOND a second.
+  const MACRO_STEPS_PER_SECOND = 20;
+  let macro_window = { at: 0, sent: 0 };
+  function report_step(result, path, context, tab_id) {
+    if (context.event.repeat || result.register_keys_ !== undefined) return;
+    const now = Date.now();
+    if (now - macro_window.at >= 1000) macro_window = { at: now, sent: 0 };
+    if (macro_window.sent >= MACRO_STEPS_PER_SECOND) return;
+    macro_window.sent += 1;
+    const sent = core.send("macro.step", { keys: path.join(" "), count: result.count ?? 0, tab_id });
+    if (!sent.ok) core.log_once(`a key was not recorded in the macro: ${sent.problem}`);
   }
 
   // One key sequence of the selected tab's tree, fed from a place that holds the window's keys itself: the sidebar's one-shot prefix and its e group. The core's `key_walk` hands it out.
