@@ -276,12 +276,17 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // One step of a text motion from a caret. ^ needs the page's layout, so it is no motion of the string alone.
     const step_once = (text_window, selection, caret, motion) => (motion.unit === "line_first" ? line_first_of(text_window, selection, caret) : move_once(text_window.text, caret, motion));
 
-    // ^ goes to the first non-blank of the screen line, as the web page's does (`modify_target` in src/content/caret/screen_line.ts): Firefox finds the start of the line the caret's character shows on, a wrapped row included, and the blanks after it are skipped. The caller sets the selection after its steps, so this collapse leaves no trace.
+    // ^ goes to the first non-blank of the screen line, as the web page's does (`modify_target` in src/content/caret/screen_line.ts): Firefox finds the start of the line the caret's character shows on, a wrapped row included, and the blanks after it are skipped. A line start the window cannot place (a shadow tree) leaves the caret, as on the web page.
+    // The move needs the live selection, so its ends go back after it. A caret move that lands where it started sets no selection of its own.
     function line_first_of(text_window, selection, caret) {
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
       const place = text_window.point_at(caret);
       selection.collapse(place.node, place.offset);
       selection.modify("move", "backward", "lineboundary");
-      let index = text_window.index_at(selection.focusNode, selection.focusOffset) ?? caret;
+      const line_start = text_window.index_at(selection.focusNode, selection.focusOffset);
+      selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+      if (line_start === undefined) return caret;
+      let index = line_start;
       while (text_window.text[index] === " ") index++;
       return index;
     }

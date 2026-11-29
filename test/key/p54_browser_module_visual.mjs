@@ -518,6 +518,8 @@ export async function run_cases(context) {
       ["^ from two's t goes to one's o", 6, ["^"], [1, 2]],
       ["3^ from three's e goes to its t once", 17, ["3", "^"], [1, 14]],
       ["^ on the empty line stays", 10, ["^"], [1, 10]],
+      ["^ on one's o, the first non-blank, stays", 2, ["^"], [1, 2]],
+      ["^ on three's t stays", 14, ["^"], [1, 14]],
     ]) {
       await caret_at(0, offset);
       await press_keys(...keys);

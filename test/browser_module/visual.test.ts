@@ -1107,6 +1107,8 @@ test("caret mode: ^ goes to the first non-blank of the line, ignores a count and
   w.run("mode.caret");
   assert.equal(w.caret_after(6, ["^"]), 2, "from two's t to one's o");
   assert.equal(w.caret_after(0, ["^"]), 2, "and from the indent too");
+  assert.equal(w.caret_after(2, ["^"]), 2, "on one's o it stays");
+  assert.equal(w.caret_after(14, ["^"]), 14, "and on three's t");
   assert.equal(w.caret_after(17, ["3", "^"]), 14, "a count does not repeat it");
   assert.equal(w.caret_after(10, ["^"]), 10, "an empty line keeps the caret");
 });

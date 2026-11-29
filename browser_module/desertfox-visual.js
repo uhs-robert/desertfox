@@ -433,10 +433,14 @@
       }
       const step_once = (text_window, selection, caret, motion) => motion.unit === "line_first" ? line_first_of(text_window, selection, caret) : move_once(text_window.text, caret, motion);
       function line_first_of(text_window, selection, caret) {
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
         const place = text_window.point_at(caret);
         selection.collapse(place.node, place.offset);
         selection.modify("move", "backward", "lineboundary");
-        let index = text_window.index_at(selection.focusNode, selection.focusOffset) ?? caret;
+        const line_start = text_window.index_at(selection.focusNode, selection.focusOffset);
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+        if (line_start === void 0) return caret;
+        let index = line_start;
         while (text_window.text[index] === " ") index++;
         return index;
       }
