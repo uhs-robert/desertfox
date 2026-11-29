@@ -238,6 +238,8 @@ function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | un
     // The page ignores the direction of the line and text ends, so the module does too.
     case "line_start":
       return "line_start";
+    case "line_first":
+      return "line_first";
     case "line_end":
       return "line_end";
     case "start":

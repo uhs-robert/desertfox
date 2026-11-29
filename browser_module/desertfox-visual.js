@@ -347,7 +347,9 @@
         ["line_up", ["backward", "line"]],
         ["word_back", ["backward", "word"]],
         ["line_start", ["backward", "lineboundary"]],
-        ["line_end", ["forward", "lineboundary"]]
+        ["line_end", ["forward", "lineboundary"]],
+        // ^ with no text window has no blanks to skip, so it is 0.
+        ["line_first", ["backward", "lineboundary"]]
       ]);
       const WHOLE_DOCUMENT_MOVES = /* @__PURE__ */ new Set(["text_start", "text_end"]);
       const TEXT_MOTIONS = /* @__PURE__ */ new Map([
@@ -360,7 +362,8 @@
         ["word_end_forward", { unit: "word_end", direction: "forward", big: false }],
         ["word_end_back", { unit: "word_end", direction: "back", big: false }],
         ["big_word_end_forward", { unit: "word_end", direction: "forward", big: true }],
-        ["big_word_end_back", { unit: "word_end", direction: "back", big: true }]
+        ["big_word_end_back", { unit: "word_end", direction: "back", big: true }],
+        ["line_first", { unit: "line_first" }]
       ]);
       const MODE_SWITCHES = /* @__PURE__ */ new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
       const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank"]);
@@ -407,7 +410,7 @@
           const past_line_end = from2 < focus;
           const steps = past_line_end && motion.unit === "char" && motion.direction === "back" ? count - 1 : count;
           let caret = from2;
-          for (let step = 0; step < steps; step++) caret = move_once(text, caret, motion);
+          for (let step = 0; step < steps; step++) caret = step_once(text_window, selection, caret, motion);
           if (caret === from2 && steps === count) return true;
           const place = text_window.point_at(caret);
           selection.collapse(place.node, place.offset);
@@ -417,15 +420,29 @@
         if (anchor === void 0) return false;
         const caret_at = record.mode === "visual_line" ? caret_of_boundary : clamp_index;
         const ends = { anchor: caret_at(text, anchor), focus: caret_at(text, focus) };
-        for (let step = 0; step < count; step++) ends.focus = visual_step(text, ends.focus, motion);
+        for (let step = 0; step < count; step++) ends.focus = visual_step(text_window, selection, ends.focus, motion);
         const [from, to] = [text_window.point_at(ends.anchor), text_window.point_at(ends.focus)];
         selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
         return true;
       }
-      function visual_step(text, caret, motion) {
+      function visual_step(text_window, selection, caret, motion) {
+        const { text } = text_window;
         const on_line_break = text[caret] === "\n" && caret > 0 && text[caret - 1] !== "\n";
         if (motion.unit === "char" && on_line_break) return motion.direction === "forward" ? Math.min(caret + 1, text.length - 1) : caret - 1;
-        return move_once(text, caret, motion);
+        return step_once(text_window, selection, caret, motion);
+      }
+      const step_once = (text_window, selection, caret, motion) => motion.unit === "line_first" ? line_first_of(text_window, selection, caret) : move_once(text_window.text, caret, motion);
+      function line_first_of(text_window, selection, caret) {
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+        const place = text_window.point_at(caret);
+        selection.collapse(place.node, place.offset);
+        selection.modify("move", "backward", "lineboundary");
+        const line_start = text_window.index_at(selection.focusNode, selection.focusOffset);
+        selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+        if (line_start === void 0) return caret;
+        let index = line_start;
+        while (/[ \t]/.test(text_window.text[index])) index++;
+        return index;
       }
       function go_to_document_end(record, selection, forward) {
         const place = document_end(record.doc, forward);
@@ -461,7 +478,7 @@
         const keeps_goal = from_carets && (op === "line_up" || op === "line_down");
         if (keeps_goal) record.goal_x ??= (exact_chars && char_rect(record.doc, record.focus) || focus_rect(record.doc, selection))?.left;
         const alter = record.mode === "caret" ? "move" : "extend";
-        const moved_on_text = TEXT_MOTIONS.has(op) && move_over_text(record, selection, TEXT_MOTIONS.get(op), count, page_text);
+        const moved_on_text = TEXT_MOTIONS.has(op) && move_over_text(record, selection, TEXT_MOTIONS.get(op), op === "line_first" ? 1 : count, page_text);
         const times = moved_on_text ? 0 : WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
         for (let step = 0; step < times; step++) {
           if (WHOLE_DOCUMENT_MOVES.has(op)) go_to_document_end(record, selection, op === "text_end");
@@ -660,7 +677,7 @@
       const KEYS_PAST_READING_MODES = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)>$/;
       const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
       const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
-      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward"];
+      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first"];
       const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
       const MAX_KEY_ROWS = 32;
       const MAX_KEY_TOKENS = 2;
@@ -668,7 +685,7 @@
       const ARROW_KEY = /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/;
       const is_reserved_key = (key) => ARROW_KEY.test(key) || key === "<Escape>";
       const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-      const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
+      const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
       const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
       const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
       const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));

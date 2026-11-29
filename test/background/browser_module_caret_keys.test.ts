@@ -23,22 +23,22 @@ const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
   compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
 const pairs = (rows: CaretKeyRow[] | undefined) => (rows ?? []).map((row) => `${row.keys.join(" ")}=${row.op}`);
 
-const CARET_DEFAULTS = ["$=line_end", "0=line_start", "B=big_word_back", "E=big_word_end_forward", "G=text_end", "W=big_word_forward", "b=word_back", "e=word_end_forward", "g E=big_word_end_back", "g e=word_end_back", "g g=text_start", "h=char_back", "j=line_down", "k=line_up", "l=char_forward", "w=word_forward"];
+const CARET_DEFAULTS = ["$=line_end", "0=line_start", "B=big_word_back", "E=big_word_end_forward", "G=text_end", "W=big_word_forward", "^=line_first", "b=word_back", "e=word_end_forward", "g E=big_word_end_back", "g e=word_end_back", "g g=text_start", "h=char_back", "j=line_down", "k=line_up", "l=char_forward", "w=word_forward"];
 
 test("the default keymap gives each caret mode its moves, and the visual modes o and y", () => {
   const tables = caret_rows_of(compiled(), real_check)!;
   assert.deepEqual(pairs(tables.caret), [...CARET_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
   assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort());
   assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort());
-  // The arrows stay Firefox's own moves, and ^, f and the finds have no op.
-  for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|^[\^ftFT;,nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
+  // The arrows stay Firefox's own moves, and f and the finds have no op.
+  for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|^[ftFT;,nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
   assert.deepEqual(caret_keys_of(tables), tables);
 });
 
 test("a remap follows: an unbound j takes no row and the key bound in its place moves by line", () => {
-  const tables = caret_rows_of(compiled({ caret: { j: "", n: { id: "caret.move", args: { unit: "line" } }, gs: { id: "caret.move", args: { unit: "start" } } } }), real_check)!;
+  const tables = caret_rows_of(compiled({ caret: { j: "", n: { id: "caret.move", args: { unit: "line" } }, gs: { id: "caret.move", args: { unit: "start" } }, _: { id: "caret.move", args: { unit: "line_first" } } } }), real_check)!;
   const caret = pairs(tables.caret);
-  assert.ok(caret.includes("n=line_down") && caret.includes("g s=text_start") && caret.includes("g g=text_start"), caret.join(","));
+  assert.ok(caret.includes("n=line_down") && caret.includes("g s=text_start") && caret.includes("g g=text_start") && caret.includes("_=line_first"), caret.join(","));
   assert.ok(!caret.some((row) => row.startsWith("j=")), caret.join(","));
   assert.ok(pairs(tables.visual).includes("j=line_down"), "the other modes keep their j");
 });

@@ -1071,6 +1071,78 @@ test("v then V turns the selection's ends into the characters they cover, so the
   assert.equal(moved_ends(backward, ["g", "e"]), "ends 11 7", "a backward selection's anchor is the character before its boundary");
 });
 
+// ---- ^: the first non-blank of the line, where Firefox finds the line's start.
+
+// One pre text, "  one two" at 0-8, an empty line at 10 and "   three" at 11-18, with Firefox's lineboundary moves going to its line breaks.
+function indented_world() {
+  const w = world({ text_body: el("body", el("pre", { white_space: "pre" }, "  one two\n\n   three")) });
+  const node = (w.shown.document["body"] as FakeElement).childNodes.map((pre) => (pre as FakeElement).childNodes[0]!)[0]!;
+  const data = (node as { data: string }).data;
+  const selection = w.shown.selection;
+  const modify = selection.modify.bind(selection);
+  selection.modify = (alter: string, direction: string, granularity: string) => {
+    if (granularity !== "lineboundary") return modify(alter, direction, granularity);
+    selection.calls.push(`${alter} ${direction} ${granularity}`);
+    const from = selection.focusOffset;
+    const end = data.indexOf("\n", from);
+    Object.assign(selection, { focusNode: node, focusOffset: direction === "backward" ? data.lastIndexOf("\n", from - 1) + 1 : end < 0 ? data.length : end });
+    if (alter === "move") Object.assign(selection, { anchorNode: node, anchorOffset: selection.focusOffset, isCollapsed: true });
+    else selection.isCollapsed = selection.anchorOffset === selection.focusOffset;
+  };
+  const caret_after = (from: number, keys: string[]) => {
+    Object.assign(selection, { rangeCount: 1, focusNode: node, focusOffset: from });
+    moves_of(w, keys);
+    return selection.focusOffset;
+  };
+  const ends_after = (from: number, to: number, keys: string[]) => {
+    Object.assign(selection, { rangeCount: 1, anchorNode: node, anchorOffset: from, focusNode: node, focusOffset: to });
+    moves_of(w, keys);
+    return [selection.anchorOffset, selection.focusOffset];
+  };
+  return { ...w, node, caret_after, ends_after };
+}
+
+test("caret mode: ^ goes to the first non-blank of the line, ignores a count and stays on an empty line", () => {
+  const w = indented_world();
+  w.run("mode.caret");
+  assert.equal(w.caret_after(6, ["^"]), 2, "from two's t to one's o");
+  assert.equal(w.caret_after(0, ["^"]), 2, "and from the indent too");
+  assert.equal(w.caret_after(2, ["^"]), 2, "on one's o it stays");
+  assert.equal(w.caret_after(14, ["^"]), 14, "and on three's t");
+  assert.equal(w.caret_after(17, ["3", "^"]), 14, "a count does not repeat it");
+  assert.equal(w.caret_after(10, ["^"]), 10, "an empty line keeps the caret");
+});
+
+test("caret mode: ^ skips the tabs of an indent too, as on a web page", () => {
+  const w = world({ text_body: el("body", el("pre", { white_space: "pre" }, "\t foo")) });
+  const node = (w.shown.document["body"] as FakeElement).childNodes.map((pre) => (pre as FakeElement).childNodes[0]!)[0]!;
+  w.shown.selection.modify = function (_alter: string, _direction: string, granularity: string) {
+    if (granularity === "lineboundary") this.focusOffset = 0;
+  };
+  w.run("mode.caret");
+  Object.assign(w.shown.selection, { rangeCount: 1, anchorNode: node, anchorOffset: 4, focusNode: node, focusOffset: 4 });
+  moves_of(w, ["^"]);
+  assert.equal(w.shown.selection.focusOffset, 2, "on the f, past the tab and the space");
+});
+
+test("visual mode: ^ takes the first non-blank from either side of the anchor, and line visual mode moves its caret there", () => {
+  const w = indented_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(6, 7, ["^"]), [7, 2], "back past the anchor keeps two's t");
+  assert.deepEqual(w.ends_after(12, 17, ["^"]), [12, 15], "a caret on the far side stops at three's t");
+  assert.deepEqual(w.ends_after(18, 15, ["^"]), [18, 14], "a backward selection grows to it");
+  const line = indented_world();
+  line.run("mode.caret");
+  line.caret_after(17, ["V", "^", "v"]);
+  assert.deepEqual([line.shown.selection.anchorOffset, line.shown.selection.focusOffset], [18, 14], "V ^ then v selects from three's t back to the e it started on");
+});
+
+test("^ on a page with no text window falls back to Firefox's line start", () => {
+  const w = world();
+  w.run("mode.caret");
+  assert.deepEqual(moves_of(w, ["^"]), ["move backward lineboundary"]);
+});
+
 test("a caret the window cannot place, as in a shadow tree, does not move, and a pushed table can bind the word moves", () => {
   const w = words_world();
   w.run("mode.caret");

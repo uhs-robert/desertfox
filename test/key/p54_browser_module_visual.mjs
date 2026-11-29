@@ -495,6 +495,71 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("^ on about:support goes to the first non-blank of an indented line or a wrapped row, in caret, visual and line visual mode, and stays on an empty line", async () => {
+    // One <pre>: "  one two" at 0-8, an empty line at 10, and "three" at 14-18 after a tab and two spaces.
+    const indented_at_top = () =>
+      in_selected_page(`(win) => {
+        const box = win.document.createElement("div");
+        box.id = "desertfox-words";
+        box.append(Object.assign(win.document.createElement("pre"), { textContent: "  one two\\n\\n\\t  three" }));
+        win.document.body.prepend(box);
+        return true;
+      }`);
+    const caret_at = (paragraph, offset) => in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").children[${paragraph}].firstChild, ${offset}); return true; }`);
+    const in_caret_mode = async () => {
+      await press_keys("v");
+      await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    };
+    await open_tab("about:support");
+    await focus_page();
+    await in_caret_mode();
+    await indented_at_top();
+    for (const [what, offset, keys, focus] of [
+      ["^ from two's t goes to one's o", 6, ["^"], [1, 2]],
+      ["3^ from three's e goes to its t once", 17, ["3", "^"], [1, 14]],
+      ["^ on the empty line stays", 10, ["^"], [1, 10]],
+      ["^ on one's o, the first non-blank, stays", 2, ["^"], [1, 2]],
+      ["^ on three's t stays", 14, ["^"], [1, 14]],
+    ]) {
+      await caret_at(0, offset);
+      await press_keys(...keys);
+      await word_ends_settle(what, focus, focus);
+    }
+    for (const [what, offset, keys, focus, anchor] of [
+      ["v ^ back past the anchor keeps two's t", 6, ["^"], [1, 2], [1, 7]],
+      ["v on three's e, h h, ^ grows back to its t", 17, ["h", "h", "^"], [1, 14], [1, 18]],
+      ["v on the indent, l l l l, ^ stops at three's t", 12, ["l", "l", "l", "l", "^"], [1, 15], [1, 12]],
+    ]) {
+      await start_visual_at(0, offset);
+      await press_keys(...keys);
+      await word_ends_settle(what, focus, anchor);
+      await back_to_caret();
+    }
+    await caret_at(0, 17);
+    await press_keys("V");
+    await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+    await press_keys("^", "v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await word_ends_settle("V ^ v selects from three's t to the e V started on", [1, 14], [1, 18]);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+    await open_tab("about:support");
+    await focus_page();
+    await in_caret_mode();
+    // "klm nopqrstu" wraps after its space at ten columns, so its second row starts at n.
+    await columns_at_top(["klm nopqrstu"], 10);
+    await caret_at(0, 10);
+    await press_keys("^");
+    await word_ends_settle("^ from t on the second row goes to n, the row's start", [1, 4], [1, 4]);
+    await start_visual_at(0, 10);
+    await press_keys("^");
+    await word_ends_settle("v ^ from t takes the row back to n", [1, 4], [1, 11]);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case("visual mode on about:support: $ and j stop at a soft-wrapped row's last character, k keeps the column of the next row's first, and j j come back to the column past a shorter line", async () => {
     const visual_rows = async (rows) => {
       for (const [what, [paragraph, offset], keys, focus, anchor] of rows) {
