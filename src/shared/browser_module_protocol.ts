@@ -68,12 +68,13 @@ export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // `window` is a module with the `hint_links` feature (`HELLO_FEATURE_BITS`) only, `focus` a module with `hint_filters`, and `hover`, `double_click` and `download` a module with `hint_states`, and `copy_text`, `copy_html`, `copy_selector` and `copy_image` a module with `hint_texts`, and `caret` and `visual` a module with `visual_hints` and `visual_mode`. Those two take the `prose` filter only, and the module starts its own caret or visual mode on the picked element, so no text crosses.
 // `grab` is a module with `hint_grab`. It goes with `draggable` to pick the source and then with `drop` to pick where it goes. Only the target pick waits for the user's Enter, and nothing of either element crosses.
 // `grab_move` is a module with `hint_grab_move`. Its pick holds the source, and the module's grab mode then moves it with h j k l and drops it on the user's Enter. A module with `hint_grab_move` also takes the source filters of GRAB_SOURCE_FILTERS for `grab` and `grab_move`.
+// `item` is a module with `item_mode`. It goes with `lists`, whose targets are the lists of the module's own row table, and a pick starts item mode on the picked list (`mode.item`). One list starts at once.
 // The four copy actions of `hint_texts` carry no text or pixels: the module copies the target's text, markup, selector or picture into the clipboard itself, and nothing of it crosses the channel or fills a register.
-export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "grab_move"] as const;
+export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "grab_move", "item"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
-// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only, and with `inspect` for a module that also has `hint_inspect`. `media` needs `hint_media` and goes with `follow` (play or pause) and `yank`, and with `media_mode` (`;M`) for a module that also has `hint_media_mode`. `draggable` and `drop` need `hint_grab` and go with `grab` only.
-export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop"] as const;
+// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only, and with `inspect` for a module that also has `hint_inspect`. `media` needs `hint_media` and goes with `follow` (play or pause) and `yank`, and with `media_mode` (`;M`) for a module that also has `hint_media_mode`. `draggable` and `drop` need `hint_grab` and go with `grab` only. `lists` needs `item_mode` and goes with `item` only.
+export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop", "lists"] as const;
 export type PageHintFilter = (typeof PAGE_HINT_FILTERS)[number];
 // What a grab starts from, as the web's `;g` and `;G` variants label it. A link is no grab source, as on the web.
 export const GRAB_SOURCE_FILTERS = ["draggable", "buttons", "every", "prose", "inputs", "images", "media"] as const satisfies readonly PageHintFilter[];
@@ -82,12 +83,12 @@ export const PICKED_LINKS_SCOPE = "picked:";
 // Where the module opens a Firefox page: a tab after the one that asked, or that tab itself.
 export const FIREFOX_PAGE_WHERE = ["tab", "here"] as const;
 // The modes the module reports for a locked tab, for the status bar's badge. `normal` ends the report.
-export const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"] as const;
+export const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"] as const;
 export type VisualReportMode = (typeof VISUAL_REPORT_MODES)[number];
 // The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
 // A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
 // The ids alone, so a bundle that checks a message's shape (the locked page shim) carries no notice text. MODULE_NOTICES gives each its text.
-export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "grab_keys", "grab_step", "grab_step_range"] as const;
+export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "grab_keys", "grab_step", "grab_step_range", "item_not_here"] as const;
 export type ModuleNoticeId = (typeof MODULE_NOTICE_IDS)[number];
 const is_notice_id = (value: unknown): value is ModuleNoticeId => (MODULE_NOTICE_IDS as readonly unknown[]).includes(value);
 // Each text is a plain function, never a call that makes one, so a bundle that leaves the table unread drops it whole.
@@ -127,6 +128,8 @@ export const MODULE_NOTICES = {
   media_no_quality: { kind: "warning", text: () => "No quality control on this page" },
   // The typed line `media enter` on a restricted host, where the key `aa` starts the mode with no notice.
   media_mode_on: { kind: "info", text: () => "Media mode on" },
+  // An item mode key whose action runs on web pages only for now: a background tab and the range actions.
+  item_not_here: { kind: "warning", text: () => "This item key does not run on this page" },
   // The drop of `;gg`: the page took the drop, or no drag handler cancelled the dragover, so it refused the drag.
   grab_dropped: { kind: "success", text: () => "Grab dropped" },
   grab_ignored: { kind: "warning", text: () => "This page ignores a synthetic drag" },
@@ -328,6 +331,13 @@ export const CARET_KEY_MODES = ["caret", "visual", "visual_line"] as const;
 export type CaretKeyMode = (typeof CARET_KEY_MODES)[number];
 export type CaretKeyRow = { keys: string[]; op: CaretKeyOp };
 export type CaretKeys = Partial<Record<CaretKeyMode, CaretKeyRow[]>>;
+// The keys of item mode on an about: page of the module's row table, from the keymap's `item` and `item_visual` modes, one table per mode. Each op is a step the module runs on its own list: the moves (in `item_visual` they extend the range), `align_*` (zt zz zb), `open` (Enter) and `toggle` (Space), the focus steps (Tab), `visual` and `end_visual` (v), `other_end` (o) and `escape` (a key bound to `mode.escape`). `none` takes the key and does nothing, so a key the mode binds never falls through to normal mode. A key with no row falls through to the normal keys, and Escape always leaves the mode. Counts stay with the module, as in the caret tables.
+export const ITEM_KEY_OPS = ["down", "up", "left", "right", "first", "last", "next_section", "prev_section", "align_top", "align_center", "align_bottom", "open", "open_background", "toggle", "focus_next", "focus_prev", "visual", "end_visual", "other_end", "toggle_range", "open_range", "escape", "none"] as const;
+export type ItemKeyOp = (typeof ITEM_KEY_OPS)[number];
+export const ITEM_KEY_MODES = ["item", "item_visual"] as const;
+export type ItemKeyMode = (typeof ITEM_KEY_MODES)[number];
+export type ItemKeyRow = { keys: string[]; op: ItemKeyOp };
+export type ItemKeys = Partial<Record<ItemKeyMode, ItemKeyRow[]>>;
 // The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, and `quality` says the page has no quality control, since no site player runs here. `pass` lists what the mode leaves to the module's normal walk: a first key whose group runs in media mode too (`;` and the hints, `:`), and exact two-key paths such as `sh`, `tM` and `wh`, written with a space. Every other key goes to the page. Digits count, and Escape always ends the mode.
 export const MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality"] as const;
 export type MediaKeyAction = (typeof MEDIA_KEY_ACTIONS)[number];
@@ -386,9 +396,10 @@ export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[] };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys };
 // `grab_step_px`: the `grab_step_px` setting, the start step of the grab mode on a locked page, for a module with the `hint_grab_move` feature. A value off the GRAB_STEPS_PX ladder is left out, and the module then starts at its default.
 // `grab_keys`: the keys of the grab mode on a locked page, for a module with the `hint_grab_move` feature. An older module ignores the field, and a module that finds none or a bad one keeps its fixed table.
+// `item_keys`: the keys of item mode on the module's about: pages, for a module with the `item_mode` feature. An older module ignores the field.
 // `media_keys`: the keys of the media mode on a locked page, for a module with the `hint_media_mode` feature. An older module ignores the field.
 // `caret_keys`: the user's keys of caret and visual mode on a parent-process about: page, for a module with the `caret_keys` feature. An older module ignores the field and keeps its fixed table.
 // `tab_range_keys`: the keys of a tab range in the strip. An older module ignores the field, and its sidebar leaves the `sidebar.visual` key to Firefox.
@@ -458,10 +469,11 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `devtools_cmdline`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
 // `strip_find`: `/` in the vertical tab strip opens the command line as an incremental find of the strip's tabs (`strip_find.ask`, then `strip_find.search` on each key, Enter and Escape), and n and N move between the matches (`strip_find.report`). The extension sends the `sidebar.find_next` and `sidebar.find_prev` rows only to a module with this feature.
 // `cmdline_hints`: the module answers `page_hints.start_line`, so the typed line `hint` (`;;`) starts a page hint session on a locked page.
-export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, hint_grab_move: 19 } as const;
+// `item_mode`: the module runs item mode on its own about: pages: the `item` page hint action on the `lists` filter (`I`), `mode.item`, the state's `item_keys` tables and the `item` and `item_visual` modes of `visual.report`.
+export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, hint_grab_move: 20 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 20 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 21 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -742,6 +754,28 @@ export function caret_keys_of(value: unknown): CaretKeys | undefined {
   return Object.keys(tables).length > 0 ? tables : undefined;
 }
 
+// The item tables, or undefined when none is left. A bad mode table is dropped alone, and that mode starts with no keys but Escape. A row with an op this version does not know is kept as `none`, so a newer extension's key still stays out of normal mode.
+function item_mode_keys_of(value: unknown): ItemKeyRow[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_KEY_ROWS) return undefined;
+  const rows: ItemKeyRow[] = [];
+  for (const row of value) {
+    if (!is_record(row) || typeof row.op !== "string" || !Array.isArray(row.keys) || row.keys.length === 0 || row.keys.length > MAX_SIDEBAR_KEY_TOKENS || !row.keys.every(is_key_token)) return undefined;
+    if ((row.keys as string[]).includes("<Escape>")) continue;
+    rows.push({ keys: [...(row.keys as string[])], op: (ITEM_KEY_OPS as readonly string[]).includes(row.op) ? (row.op as ItemKeyOp) : "none" });
+  }
+  return one_begins_another(rows.map((row) => row.keys.join(" "))) ? undefined : rows;
+}
+
+export function item_keys_of(value: unknown): ItemKeys | undefined {
+  if (!is_record(value)) return undefined;
+  const tables: ItemKeys = {};
+  for (const mode of ITEM_KEY_MODES) {
+    const rows = value[mode] === undefined ? undefined : item_mode_keys_of(value[mode]);
+    if (rows) tables[mode] = rows;
+  }
+  return Object.keys(tables).length > 0 ? tables : undefined;
+}
+
 // The media mode table, or undefined when any part is bad: then the module starts no media mode. A row with an action or value this version does not know is skipped, so a newer extension can add some. The rows follow the sidebar table's rules.
 const is_media_pass_path = (value: unknown): value is string => typeof value === "string" && value.split(" ").length <= 2 && value.split(" ").every(is_key_token);
 
@@ -928,7 +962,8 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const media_keys = media_keys_of(value.media_keys);
   const grab_keys = grab_keys_of(value.grab_keys);
   const grab_step_px = (GRAB_STEPS_PX as readonly unknown[]).includes(value.grab_step_px) ? (value.grab_step_px as number) : undefined;
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }) } };
+  const item_keys = item_keys_of(value.item_keys);
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }) } };
 }
 
 // What the module writes. The value comes from chrome code, so the extension treats it as foreign input: a size cap first, then the fields it reads. An older or newer module may send more fields, which are ignored.

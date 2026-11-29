@@ -32,6 +32,8 @@ export type ChromeHintSession = {
   copy_notice?: string;
   // `grab_source`: the source pass of `;gg` or another `;g` key. The pick's answer is the module's token for the target pass, which starts at once.
   grab_source?: true;
+  // `one_pick`: a lone target is picked at once with no label, as the item mode list pick of a web page does.
+  one_pick?: true;
   // The tab the page session started on, which holds the picks of a copy until the extension reads them.
   tab_id?: number;
   // Each part of the targets as it came, until the labels are made from all of them.
@@ -276,7 +278,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     // The module keeps a content page's session open after a pick only when its collect said rapid, so a toggleable session asks for it and each pick then says whether it stays.
     const toggles = chosen.rapid_toggle === true && RAPID_TOGGLE_ACTIONS.includes(chosen.action);
     const grab_source = chosen.action === "grab" && chosen.filter !== "drop";
-    const fields = { ...(grab_source && { grab_source: true as const }), ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(copy_notice !== undefined && { copy_notice }), ...(tab_id !== undefined && { tab_id }) };
+    const fields = { ...(grab_source && { grab_source: true as const }), ...(chosen.action === "item" && { one_pick: true as const }), ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(copy_notice !== undefined && { copy_notice }), ...(tab_id !== undefined && { tab_id }) };
     const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...((chosen.rapid || toggles) && { rapid: 1 }) };
     return begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));
   }
@@ -298,6 +300,12 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         session.labels = ordered.map(([id], index) => [id, labels[index]!]);
         session.targets = {};
         session.gen = 1;
+        if (session.one_pick && ordered.length === 1) {
+          await drop();
+          // Not awaited in the turn, as a typed pick: the next session's messages must not wait for this reply.
+          void pick(session, ordered[0]![0]);
+          return;
+        }
         if (await deps.key_line()) session.key_line = true;
         await write(session);
         await send_draw(session, { typed: "", ids: session.labels.map(([id]) => id) });

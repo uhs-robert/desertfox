@@ -492,7 +492,7 @@
     }
 
     // The filters of `hf` and what each goes with (the same lists as chrome hints, which holds the other copy of this table). The request names a filter only.
-    const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop"];
+    const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop", "lists"];
     const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
     const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable", "frames"];
     // The actions of `hx`. A double click and a download wait for the user's Enter on every target, so `pick` forces the grant for them.

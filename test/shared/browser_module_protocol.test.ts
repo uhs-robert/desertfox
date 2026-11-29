@@ -549,7 +549,7 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
 test("a notice is a small push of a listed id and a capped count, so no page text fits", () => {
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count" }, reply: false, max_bytes: 256 });
   const show = (args: unknown) => validate_message({ v: V, id: "n1", kind: "notice.show", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS);
-  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range"]);
+  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range", "item_not_here"]);
   assert.deepEqual([MODULE_NOTICES.grab_dropped.text(), MODULE_NOTICES.grab_ignored.text()], ["Grab dropped", "This page ignores a synthetic drag"]);
   // The grab mode's notices are the web grab's words (src/content/grab/main.ts).
   assert.deepEqual([MODULE_NOTICES.grab_keys.text(), MODULE_NOTICES.grab_step.text(12), MODULE_NOTICES.grab_step.text(undefined), MODULE_NOTICES.grab_step_range.text()], ["Grab: h j k l move, [ ] step, Enter drops, Escape cancels", "Grab step 12 px", undefined, "A range input keeps its own step"]);

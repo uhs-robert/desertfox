@@ -663,3 +663,23 @@ test("a grab's source pick starts the target pass on the token it answers with, 
     assert.deepEqual(run.notes, ["The grab did not start"], String(value));
   }
 });
+
+test("an item list pick with one list picks it at once with no label, and two lists get labels as any page session", async () => {
+  const page_action: ChromeHintDeps["page_action"] = async () => ({ ok: true, action: "item", filter: "lists" });
+  const one = make({ page_action });
+  await one.hints.handlers["page_hints.want"]({ start: 90, keys: "I", count: 0 });
+  const session = one.session()!.session;
+  assert.deepEqual(one.called.at(-1)!.args, { session, start: 90, action: "item", colors: "", filter: "lists" });
+  await one.hints.handlers["chrome_hints.targets"](targets(session, [row(4, 10, 10)]));
+  await flush();
+  assert.deepEqual(one.draws(), [], "a lone list was drawn");
+  assert.deepEqual(one.called.at(-1), { kind: "chrome_hints.pick", args: { session, id: 4 } });
+  assert.equal(one.session(), undefined, "the session stayed after the pick");
+
+  const two = make({ page_action });
+  await two.hints.handlers["page_hints.want"]({ start: 91, keys: "I", count: 0 });
+  await two.hints.handlers["chrome_hints.targets"](targets(two.session()!.session, [row(4, 10, 10), row(5, 10, 300)]));
+  await flush();
+  assert.equal(two.draws().length, 1);
+  assert.ok(!two.called.some((sent) => sent.kind === "chrome_hints.pick"));
+});
