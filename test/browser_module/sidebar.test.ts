@@ -2781,5 +2781,5 @@ test("with no marks d still closes the focused tab, and the module says the stri
   assert.ok(env.press("d").prevented);
   assert.deepEqual(env.removed, [env.by_name("t3")]);
   const hello = env.firefox.hello() as { b?: string } | undefined;
-  assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-5) ?? "0", 16) & 0x8) !== 0, "bit 19 is missing from the hello");
+  assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-6) ?? "0", 16) & 0x1) !== 0, "bit 20 is missing from the hello");
 });
