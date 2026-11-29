@@ -347,9 +347,12 @@
     // The commands feature sets these on the tab's <browser> while the tab is in insert or ignore mode or has pass-next armed. The document id says which load it was set in, so a flag a load ended shows nothing.
     const MODULE_MODE_ATTRIBUTE = "desertfox-module-mode";
     const MODULE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
+    // The media feature sets its own while the tab is in the media mode, with the document it started in as the value.
+    const MODULE_MEDIA_ATTRIBUTE = "desertfox-module-media";
     function module_mode_of(browser, record) {
       if (record?.live === true) return undefined;
       const mode = browser.getAttribute(MODULE_MODE_ATTRIBUTE);
+      if (mode === null && browser.getAttribute(MODULE_MEDIA_ATTRIBUTE) === String(browser.innerWindowID)) return "media";
       if (mode !== "insert" && mode !== "ignore" && mode !== "pass") return undefined;
       return browser.getAttribute(MODULE_DOCUMENT_ATTRIBUTE) === String(browser.innerWindowID) ? mode : undefined;
     }
@@ -641,7 +644,7 @@
       // The module's own mode wins over the field inference: INSERT from `i` stays with no field, and IGNORE shows at all.
       const held = module_mode_of(browser, record);
       if (view.mode === "normal" && page_hints_shown()) view.mode = "hint";
-      else if (view.mode === "normal" && (held === "insert" || held === "ignore")) view.mode = held;
+      else if (view.mode === "normal" && (held === "insert" || held === "ignore" || held === "media")) view.mode = held;
       else if (view.mode === "normal" && field_has_focus(browser, record)) view.mode = "insert";
       if (held === "pass") view.pass = true;
       return {
@@ -956,7 +959,7 @@
     const tab_panels = win.gBrowser.tabpanels;
     if (typeof win.MutationObserver === "function" && tab_panels) {
       const modes = new win.MutationObserver(schedule);
-      modes.observe(tab_panels, { attributes: true, subtree: true, attributeFilter: [MODULE_MODE_ATTRIBUTE, MODULE_DOCUMENT_ATTRIBUTE] });
+      modes.observe(tab_panels, { attributes: true, subtree: true, attributeFilter: [MODULE_MODE_ATTRIBUTE, MODULE_DOCUMENT_ATTRIBUTE, MODULE_MEDIA_ATTRIBUTE] });
       undo.push(() => modes.disconnect());
     }
     // The focus edge follows focus changes, which only ask for a draw. activate covers a window that comes back to the front.

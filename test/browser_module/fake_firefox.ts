@@ -333,6 +333,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     const timers = new Map<number, () => void>();
     let next_timer = 0;
     const tab_select_listeners = new Set<Listener>();
+    const progress_listeners = new Set<{ onLocationChange?: (browser: unknown, progress: unknown, request: unknown, location: unknown, flags: number) => void }>();
     const window_type = devtools_window ? "devtools:toolbox" : "navigator:browser";
     // A window that is still loading has no type yet and shows the finished about:blank that Firefox opens first.
     let loaded = true;
@@ -366,6 +367,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
           return selected ?? [...tabs.values()][0];
         },
         getTabForBrowser: (browser: unknown) => [...tabs.values()].find((tab) => tab.browser === browser) ?? null,
+        addTabsProgressListener: (listener: never) => void progress_listeners.add(listener),
+        removeTabsProgressListener: (listener: never) => void progress_listeners.delete(listener),
         tabContainer: {
           addEventListener: (type: string, listener: Listener) => void (type === "TabSelect" && tab_select_listeners.add(listener)),
           removeEventListener: (type: string, listener: Listener) => void tab_select_listeners.delete(listener),
@@ -424,6 +427,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     const select = (tab: { browser: unknown }) => void (selected = tab);
     // A window event with no data, as `deactivate` when the window loses the focus.
     const fire = (type: string) => [...(listeners.get(type) ?? [])].forEach((listener) => listener(key_event(type)));
+    // A tab's location change as Firefox's progress listeners hear it. `flags` 1 is a change in the same document (a pushState).
+    const change_location = (browser: unknown, flags = 0) => [...progress_listeners].forEach((listener) => listener.onLocationChange?.(browser, {}, {}, {}, flags));
     const fire_tab_select = () => [...tab_select_listeners].forEach((listener) => listener(key_event("TabSelect")));
     const run_timers = () => [...timers.keys()].forEach((timer) => (timers.get(timer)?.(), timers.delete(timer)));
     // A DevTools window opens as Firefox opens one: the observers hear it, then its document loads.
@@ -511,7 +516,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       return { browser, dispatched, toolbox_element: element(toolbox_doc, "div"), panel_element: element(panel_doc, "div") };
     };
     if (!devtools_window) browser_windows.push(win);
-    return { win, load, add_tab, select, press, close, fire, fire_tab_select, run_timers, timer_count: () => timers.size, open, open_while_loading, finish_loading, devtools_document, devtools_tab_document, tab_moves, address_bar, listener_count: (type: string) => listeners.get(type)?.size ?? 0 };
+    return { win, load, add_tab, select, press, close, fire, fire_tab_select, change_location, progress_listener_count: () => progress_listeners.size, run_timers, timer_count: () => timers.size, open, open_while_loading, finish_loading, devtools_document, devtools_tab_document, tab_moves, address_bar, listener_count: (type: string) => listeners.get(type)?.size ?? 0 };
   };
 
   // A frame script's `sendAsyncMessage` as the parent hears it.

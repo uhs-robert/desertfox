@@ -1828,6 +1828,27 @@ test("on a restricted host ;ym labels only media with a web address, so a blob: 
   assert.equal(kept(other, 6), undefined);
 });
 
+test("on a restricted host ;M starts the media mode through the media feature's command, with the reference the frame script made and nothing else", async () => {
+  const log: string[] = [];
+  const player = media_of(20, 20, "https://cdn.test/talk.webm", log);
+  const run = start_on({}, (root) => root.append(player));
+  const pins: unknown[] = [];
+  (run.firefox.Services.desertfox_browser_module as { define_command(id: string, spec: unknown): void }).define_command("media.act", { args: { action: { type: "enum", values: ["enter"] } }, run: (context: { pin: unknown; browser: unknown }) => void pins.push([context.pin, context.browser === run.chrome.browser]) });
+  const { pick } = await labelled(run, 5, "media_mode", { filter: "media" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, player)!]);
+  assert.equal((await pick(player))?.ok, true);
+  assert.deepEqual(plain(pins), [[{ browsingContextId: 7, id: 0.25 }, true]], "the reference held a field the frame script did not mean to send");
+  assert.deepEqual(log, [], "the pick plays nothing");
+});
+
+test("a ;M pick says so when no media feature runs the mode", async () => {
+  const player = media_of(20, 20, "https://cdn.test/talk.webm", []);
+  const run = start_on({}, (root) => root.append(player));
+  const { pick } = await labelled(run, 5, "media_mode", { filter: "media" });
+  const picked = await pick(player);
+  assert.deepEqual([picked?.ok, picked?.error], [false, "The media mode is not here"]);
+});
+
 test("the frame script takes the media filter with a play or pause and a copy only", async () => {
   const run = start_on({}, (root) => root.append(media_of(20, 20, "https://cdn.test/talk.webm", [])));
   for (const action of ["focus", "hover", "tab", "background", "window", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image"]) {

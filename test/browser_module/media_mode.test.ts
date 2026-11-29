@@ -1,0 +1,464 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import vm from "node:vm";
+import { BROWSER_MODULE_PROTOCOL_VERSION, MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MEDIA_APPLY_NOT_MINE, MEDIA_KEY_ACTIONS } from "../../src/shared/browser_module_protocol.ts";
+import type { MediaKeys } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
+
+const FILE = "desertfox-media.js";
+const PREFIX = "desertfox-browser-module:media-";
+const ATTRIBUTE = "desertfox-module-media";
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+const turns = async (count = 5) => {
+  for (let turn = 0; turn < count; turn++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+const TABLE: MediaKeys = {
+  rows: [
+    { keys: ["l"], action: "seek", value: "up" },
+    { keys: ["0"], action: "seek", value: "reset" },
+    { keys: ["%"], action: "seek", value: "percent" },
+    { keys: ["m"], action: "mute" },
+    { keys: ["<Space>"], action: "play_pause" },
+    { keys: ["a", "p"], action: "play_pause" },
+    { keys: ["q"], action: "quality" },
+    { keys: ["<C-[>"], action: "leave" },
+  ],
+  pass: [";", ":", "s h"],
+};
+
+// A stand-in for the commands feature: it records the keys its walk gets, and a test sets what it holds half typed.
+const TAKER = `(function (scope) {
+  const core = Services.desertfox_browser_module;
+  if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) return void core.adopt(Components.stack.filename.split(" -> ").pop());
+  Services.desertfox_test_taker = { pending: undefined, walked: [], fed: [], ended: 0 };
+  // It takes only the keys of its own walk, so a key the mode leaves to the page reaches the page.
+  core.take_keys({ key: ({ event }) => ([";", "m", "l", "o"].includes(event.key) ? (Services.desertfox_test_taker.walked.push(event.key), true) : undefined), reset() {}, pending: () => Services.desertfox_test_taker.pending, walk: () => ({ feed: (event) => (Services.desertfox_test_taker.fed.push(event.key), { kind: "pending" }), end: () => Services.desertfox_test_taker.ended++, matcher: {} }) });
+})(this);`;
+
+type Sent = { browser: unknown; name: string; data: Record<string, unknown> };
+type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; mode_owner(win: unknown): string | undefined; enter_mode(win: unknown, owner: string, leave: () => void): boolean; hold_keys(win: unknown, owner: string): boolean; release_keys(win: unknown, owner: string): void };
+
+// `table: null` writes a state with no media table.
+function world({ table = TABLE as unknown }: { table?: unknown } = {}) {
+  const firefox = create_firefox({ extra_files: { [FILE]: source_of(FILE), "desertfox-taker.js": TAKER } });
+  firefox.start_extension();
+  const write = (patch: Record<string, unknown> = {}) => firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, ...(table !== null && { media_keys: table }), ...patch });
+  write();
+  const window = firefox.make_window();
+  const a = window.add_tab();
+  const b = window.add_tab();
+  window.load();
+  // The extension writes the state again once the hello says the mode, so the table reaches a feature that started before it.
+  write();
+  for (const tab of [a.tab, b.tab]) Object.assign(tab, { closing: false });
+  window.select(a.tab);
+  // The window as the core sees it: the global of the context the loader ran it in.
+  const win = vm.runInContext("this", window.win.context!) as unknown;
+  const services = firefox.Services as unknown as Record<string, unknown> & { desertfox_test_taker: { pending: unknown; walked: string[]; fed: string[]; ended: number } };
+  const core = services.desertfox_browser_module as Core;
+  const asked = () => (firefox.sent_to_frames as Sent[]).filter((each) => each.name === PREFIX + "act");
+  const left = () => (firefox.sent_to_frames as Sent[]).filter((each) => each.name === PREFIX + "leave");
+  const answer = (sent: Sent, fields: Record<string, unknown>) => firefox.emit_message(PREFIX + "done", sent.browser, { req: sent.data.req, inner: sent.data.inner, ...fields });
+  const notices = () => ((firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: Record<string, unknown> }[]).filter((each) => each.kind === "notice.show").map((each) => plain(each.args));
+  // A key typed on the remote page: Firefox gives the parent window the keydown with the tab's <browser> as its target.
+  const type = (key: string, patch: Record<string, unknown> = {}) => window.press(key_event(key, { target: a.browser, originalTarget: a.browser, ...patch } as never));
+  // `aa`, answered by the frame script: `acted` 1 says the page holds a video.
+  async function enter(acted = 1, context: Record<string, unknown> = {}) {
+    core.run_command("media.act", { action: "enter" }, { window: win, browser: a.browser, tab: a.tab, ...context });
+    const sent = asked().at(-1)!;
+    answer(sent, { result: { acted } });
+    await turns();
+    return sent;
+  }
+  const in_mode = () => a.browser.getAttribute(ATTRIBUTE) === "10";
+  return { firefox, window, win, a, b, core, services, write, asked, left, answer, notices, type, enter, in_mode };
+}
+
+type World = ReturnType<typeof world>;
+
+test("the copies of the protocol's media mode lists match it", () => {
+  const source = source_of("sources/media.js");
+  const list = (name: string) => plain(vm.runInNewContext(new RegExp(`const ${name} = (\\[[^\\]]*\\]);`).exec(source)![1]!));
+  assert.deepEqual(list("MEDIA_KEY_ACTIONS"), MEDIA_KEY_ACTIONS);
+  assert.equal(Number(/const MAX_MEDIA_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_MEDIA_KEY_ROWS);
+  assert.equal(Number(/const MAX_MEDIA_PASS_KEYS = (\d+);/.exec(source)![1]), MAX_MEDIA_PASS_KEYS);
+  assert.equal(/const MEDIA_APPLY_NOT_MINE = "([^"]*)";/.exec(source)![1], MEDIA_APPLY_NOT_MINE);
+});
+
+test("aa on a page with a video starts the mode: the badge names the document and the window's mode is the media feature's", async () => {
+  const w = world();
+  const sent = await w.enter();
+  assert.deepEqual(plain(sent.data), { req: sent.data.req, inner: 10, action: "enter", gesture: false, reader_only: false });
+  assert.ok(w.in_mode());
+  assert.equal(w.core.mode_owner(w.win), "media");
+  assert.deepEqual(w.notices(), []);
+});
+
+test("aa on a page with no video starts nothing and says so", async () => {
+  const w = world();
+  await w.enter(0);
+  assert.equal(w.in_mode(), false);
+  assert.equal(w.core.mode_owner(w.win), undefined);
+  assert.deepEqual(w.notices(), [{ tab_id: 1, notice: "media_no_video" }]);
+  assert.equal(w.type("p").prevented, false, "no mode takes the key");
+});
+
+test("with no table from the extension, aa starts no mode and asks no frame script", async () => {
+  const w = world({ table: null });
+  w.core.run_command("media.act", { action: "enter" }, { window: w.win, browser: w.a.browser, tab: w.a.tab });
+  await turns();
+  assert.equal(w.asked().length, 0);
+  assert.equal(w.in_mode(), false);
+});
+
+test("a row runs its media key as user input, a count goes to a step word, and a prefix waits for its second key", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  for (const key of ["3", "l", "a", "p", " "]) assert.ok(w.type(key).prevented, key);
+  const acts = w.asked().slice(before).map((sent) => plain(sent.data));
+  assert.deepEqual(acts.map(({ action, value, times, gesture }) => ({ action, value, times, gesture })), [
+    { action: "seek", value: "up", times: 3, gesture: true },
+    { action: "play_pause", value: undefined, times: undefined, gesture: true },
+    { action: "play_pause", value: undefined, times: undefined, gesture: true },
+  ]);
+});
+
+test("0 is the start unless a count is under way, and a percent needs its count", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  w.type("0");
+  w.type("%");
+  w.type("5");
+  w.type("0");
+  w.type("%");
+  const acts = w.asked().slice(before).map((sent) => plain(sent.data));
+  assert.deepEqual(acts.map(({ value, times }) => [value, times]), [["reset", undefined], ["percent", 50]]);
+});
+
+test("a count before a key with no step word is refused as the web page refuses it", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  w.type("2");
+  w.type("m");
+  await turns();
+  assert.equal(w.asked().length, before);
+  assert.deepEqual(w.notices(), [{ tab_id: 1, notice: "media_count_refused" }]);
+});
+
+test("a pass key goes on to the normal walk, and every other key goes to the page untouched", async () => {
+  const w = world();
+  await w.enter();
+  const passed = w.type(";");
+  assert.equal(passed.prevented, true, "the walk took it");
+  assert.deepEqual(plain(w.services.desertfox_test_taker.walked), [";"]);
+  // While the walk holds `;`, the mode is not asked, so `;m` stays a hint and not a mute.
+  w.services.desertfox_test_taker.pending = { keys: [";"] };
+  w.type("m");
+  assert.deepEqual(plain(w.services.desertfox_test_taker.walked), [";", "m"]);
+  w.services.desertfox_test_taker.pending = undefined;
+  const page = w.type("d");
+  assert.equal(page.prevented, false);
+  assert.deepEqual(plain(w.services.desertfox_test_taker.walked), [";", "m"], "the walk never saw d");
+  assert.ok(w.in_mode());
+});
+
+test("the one-shot normal chord goes on to the normal walk and does not end the mode", async () => {
+  const w = world();
+  w.write({ normal_once_keys: ["<A-o>"] });
+  await w.enter();
+  assert.equal(w.type("o").prevented, false, "a plain o is the page's");
+  const chord = w.type("o", { altKey: true });
+  assert.equal(chord.prevented, true, "the walk took it");
+  assert.deepEqual(plain(w.services.desertfox_test_taker.walked), ["o"]);
+  assert.ok(w.in_mode());
+});
+
+test("an exact pass path holds its first key and feeds both keys to a walk, and the rest of its group stays the page's", async () => {
+  const w = world();
+  await w.enter();
+  assert.equal(w.type("s").prevented, true, "the claim holds s");
+  assert.equal(w.type("h").prevented, true);
+  assert.deepEqual(plain(w.services.desertfox_test_taker.fed), ["s", "h"]);
+  assert.equal(w.services.desertfox_test_taker.ended, 1);
+  const other = w.type("s");
+  assert.equal(other.prevented, true);
+  const page = w.type("x");
+  assert.equal(page.prevented, false, "sx is not a pass path, so x goes to the page");
+  assert.deepEqual(plain(w.services.desertfox_test_taker.fed), ["s", "h"]);
+  assert.ok(w.in_mode());
+});
+
+test("Escape and a leave row end the mode, and nothing is claimed after", async () => {
+  for (const leave_key of [{ key: "Escape" }, { key: "[", ctrlKey: true }]) {
+    const w = world();
+    await w.enter();
+    assert.ok(w.type(leave_key.key, leave_key).prevented);
+    assert.equal(w.in_mode(), false);
+    assert.equal(w.core.mode_owner(w.win), undefined);
+    assert.equal(w.left().length, 1, "the frame script stops its watch");
+    const before = w.asked().length;
+    assert.equal(w.type("l").prevented, true, "the walk takes l again");
+    assert.equal(w.asked().length, before, "no media key ran");
+  }
+});
+
+// Every way out leaves no claim, no badge, no listener and no watch behind.
+const EXITS: [string, (w: World) => void | Promise<void>][] = [
+  ["a tab switch", (w) => (w.window.select(w.b.tab), w.window.fire_tab_select())],
+  ["a load in the tab", (w) => w.window.change_location(w.a.browser)],
+  // The next key finds the new document and ends the mode, and the bar already reads the document id.
+  ["a new document before the mode heard of it", (w) => (Object.assign(w.a.browser, { innerWindowID: 11 }), void w.type("l"), Object.assign(w.a.browser, { innerWindowID: 10 }))],
+  ["the window closing", (w) => w.window.close()],
+  ["the player leaving the page", (w) => w.firefox.emit_message(PREFIX + "ended", w.a.browser, { inner: 10, reason: "gone" })],
+  ["a text field taking the focus", (w) => w.firefox.emit_message(PREFIX + "ended", w.a.browser, { inner: 10, reason: "field" })],
+  ["the state turning the module off", (w) => w.write({ enabled: false })],
+  ["a state with no table", (w) => w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {} })],
+  ["a new hello", (w) => w.firefox.start_extension()],
+  ["the module shutting down", (w) => (w.core as unknown as { shut_down(): void }).shut_down()],
+  ["caret or visual mode taking the window", (w) => void w.core.enter_mode(w.win, "visual", () => {})],
+];
+for (const [name, exit] of EXITS) {
+  test(`after ${name} the mode takes no key and leaves nothing claimed`, async () => {
+    const w = world();
+    await w.enter();
+    w.type("2");
+    w.type("a");
+    await exit(w);
+    w.window.select(w.a.tab);
+    assert.equal(w.a.browser.getAttribute(ATTRIBUTE), null, "the badge is gone");
+    assert.notEqual(w.core.mode_owner(w.win), "media");
+    assert.equal(w.window.progress_listener_count(), 0, "the load listener is gone");
+    const before = w.asked().length;
+    for (const key of ["p", "l", "m"]) w.type(key);
+    assert.equal(w.asked().length, before, "no media key ran");
+  });
+}
+
+test("a location change the page makes itself keeps the mode, as on a web page", async () => {
+  const w = world();
+  await w.enter();
+  w.window.change_location(w.a.browser, 1);
+  w.window.change_location(w.b.browser);
+  assert.ok(w.in_mode());
+});
+
+test("an end the frame script says for another document or browser is dropped", async () => {
+  const w = world();
+  await w.enter();
+  w.firefox.emit_message(PREFIX + "ended", w.a.browser, { inner: 9 });
+  w.firefox.emit_message(PREFIX + "ended", w.b.browser, { inner: 10 });
+  w.firefox.emit_message(PREFIX + "ended", w.a.browser, "gone");
+  assert.ok(w.in_mode());
+});
+
+test("a second aa keeps the mode and its watch, and a start answered after a tab switch starts nothing", async () => {
+  const w = world();
+  await w.enter();
+  await w.enter();
+  assert.ok(w.in_mode());
+  assert.equal(w.left().length, 0);
+  const late = world();
+  late.core.run_command("media.act", { action: "enter" }, { window: late.win, browser: late.a.browser, tab: late.a.tab });
+  late.window.select(late.b.tab);
+  late.answer(late.asked().at(-1)!, { result: { acted: 1 } });
+  await turns();
+  assert.equal(late.in_mode(), false);
+  assert.equal(late.core.mode_owner(late.win), undefined);
+});
+
+test("a start while a hint session holds the window's keys waits for the session: the mode takes keys once it ends", async () => {
+  const w = world();
+  assert.ok(w.core.hold_keys(w.win, "chrome_hints"));
+  // `;M`: the pick runs the command with the element reference its frame script made.
+  const sent = await w.enter(1, { pin: { browsingContextId: 7, id: 3 } });
+  assert.deepEqual(plain(sent.data).pin, { browsingContextId: 7, id: 3 });
+  assert.ok(w.in_mode());
+  const before = w.asked().length;
+  w.type("l");
+  assert.equal(w.asked().length, before, "the session's keys are its own");
+  w.core.release_keys(w.win, "chrome_hints");
+  assert.ok(w.type("l").prevented);
+  assert.equal(w.asked().length, before + 1);
+});
+
+test("a pin comes only from a pick: a key's context carries none", async () => {
+  const w = world();
+  w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [{ key: "Q", id: "media.act", args: { action: "enter" } }], tabs: {}, media_keys: TABLE });
+  w.type("Q");
+  assert.equal(plain(w.asked().at(-1)!.data).pin, undefined);
+});
+
+test("a table that breaks its rules starts no mode", async () => {
+  for (const table of [{ rows: [{ keys: ["a"], action: "mute" }, { keys: ["a", "p"], action: "play_pause" }], pass: [] }, { rows: [{ keys: [";"], action: "mute" }], pass: [";"] }, { rows: [], pass: Array(MAX_MEDIA_PASS_KEYS + 1).fill("x") }, { rows: "l" }]) {
+    const w = world({ table });
+    w.core.run_command("media.act", { action: "enter" }, { window: w.win, browser: w.a.browser, tab: w.a.tab });
+    await turns();
+    assert.equal(w.in_mode(), false, JSON.stringify(table));
+  }
+});
+
+// ---- The frame script.
+
+type Element = Record<string, unknown> & { localName: string; isConnected: boolean };
+function frame_child(firefox: World["firefox"], players: Element[]) {
+  const url = firefox.frame_scripts.find((each) => decodeURIComponent(each).includes(PREFIX));
+  assert.ok(url);
+  const listeners = new Map<string, (message: { data: unknown }) => Promise<void> | void>();
+  const events = new Map<string, Set<(event: unknown) => void>>();
+  const sent: { name: string; data: Record<string, unknown> }[] = [];
+  const timers: (() => void)[] = [];
+  const observers: { callback: () => void; connected: boolean }[] = [];
+  const document = { nodePrincipal: { isSystemPrincipal: false }, documentURI: "https://support.mozilla.org/kb/video", querySelectorAll: () => players.filter((player) => player.isConnected), pictureInPictureElement: null, fullscreenElement: null };
+  const references = new Map<number, unknown>();
+  const content = {
+    document,
+    innerWidth: 800,
+    innerHeight: 600,
+    windowGlobalChild: { innerWindowId: 10 },
+    windowUtils: { setHandlingUserInput: () => ({ destruct() {} }) },
+    MutationObserver: class {
+      entry: { callback: () => void; connected: boolean };
+      constructor(callback: () => void) {
+        this.entry = { callback, connected: false };
+        observers.push(this.entry);
+      }
+      observe() {
+        this.entry.connected = true;
+      }
+      disconnect() {
+        this.entry.connected = false;
+      }
+    },
+  };
+  const context = vm.createContext({
+    content,
+    WeakRef,
+    Services: { prefs: { getBoolPref: () => true } },
+    ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.push(run), timers.length), clearTimeout() {}, ContentDOMReference: { resolve: ({ id }: { id: number }) => references.get(id) } }) },
+    addMessageListener: (name: string, listener: (message: { data: unknown }) => Promise<void>) => listeners.set(name, listener),
+    addEventListener: (type: string, listener: (event: unknown) => void) => events.set(type, (events.get(type) ?? new Set()).add(listener)),
+    removeEventListener: (type: string, listener: (event: unknown) => void) => events.get(type)?.delete(listener),
+    sendAsyncMessage: (name: string, data: Record<string, unknown>) => sent.push({ name, data: plain(data) }),
+  });
+  vm.runInContext(decodeURIComponent(url.slice(url.indexOf(",") + 1)), context);
+  const ask = async (data: Record<string, unknown>) => {
+    await listeners.get(PREFIX + "act")!({ data: { req: 1, inner: 10, ...data } });
+    return sent.at(-1)?.data;
+  };
+  // A page change: the observer hears it, and the delay runs out.
+  const mutate = () => {
+    for (const observer of observers) if (observer.connected) observer.callback();
+    for (const run of timers.splice(0)) run();
+  };
+  const fire = (type: string, event: unknown) => [...(events.get(type) ?? [])].forEach((listener) => listener(event));
+  const ended = () => sent.filter((each) => each.name === PREFIX + "ended").map((each) => each.data);
+  const leave = () => listeners.get(PREFIX + "leave")!({ data: { inner: 10 } });
+  return { ask, mutate, fire, ended, leave, references, document, observers, events };
+}
+
+const element = (localName: string, patch: Record<string, unknown> = {}): Element => ({
+  localName,
+  isConnected: true,
+  paused: true,
+  ended: false,
+  loop: false,
+  muted: false,
+  volume: 1,
+  playbackRate: 1,
+  currentTime: 0,
+  duration: 30,
+  ownerDocument: undefined,
+  checkVisibility: () => true,
+  getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, bottom: 300 }),
+  pause() {},
+  ...patch,
+});
+
+test("the frame script starts the mode only on a page with a video, or on the video or audio a pick names in the top document", async () => {
+  const { firefox } = world();
+  assert.deepEqual(await frame_child(firefox, []).ask({ action: "enter" }), { req: 1, inner: 10, result: { acted: 0 } });
+  assert.deepEqual(await frame_child(firefox, [element("audio")]).ask({ action: "enter" }), { req: 1, inner: 10, result: { acted: 0 } }, "audio alone has no picture to watch");
+  assert.deepEqual(await frame_child(firefox, [element("video")]).ask({ action: "enter" }), { req: 1, inner: 10, result: { acted: 1 } });
+  const child = frame_child(firefox, []);
+  const audio = element("audio", { ownerDocument: child.document });
+  child.references.set(3, audio);
+  child.references.set(4, element("div", { ownerDocument: child.document }));
+  child.references.set(5, element("video", { ownerDocument: {} }));
+  assert.equal(((await child.ask({ action: "enter", pin: { browsingContextId: 1, id: 4 } }))!.result as { acted: number }).acted, 0, "no media element");
+  assert.equal(((await child.ask({ action: "enter", pin: { browsingContextId: 1, id: 5 } }))!.result as { acted: number }).acted, 0, "another document's");
+  assert.equal(((await child.ask({ action: "enter", pin: { browsingContextId: "1", id: 3 } }))!.result as { acted: number }).acted, 0, "a forged reference");
+  assert.equal(((await child.ask({ action: "enter", pin: { browsingContextId: 1, id: 3 } }))!.result as { acted: number }).acted, 1);
+});
+
+test("the pinned element acts for the mode's keys, and a pin that left the page acts no more", async () => {
+  const { firefox } = world();
+  const big = element("video", { getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 600 }) });
+  const child = frame_child(firefox, []);
+  const small = element("video", { ownerDocument: child.document, getBoundingClientRect: () => ({ left: 0, top: 0, right: 10, bottom: 10 }) });
+  const players = [big, small];
+  child.document.querySelectorAll = () => players.filter((player) => player.isConnected);
+  child.references.set(3, small);
+  await child.ask({ action: "enter", pin: { browsingContextId: 1, id: 3 } });
+  await child.ask({ action: "mute" });
+  assert.deepEqual([big.muted, small.muted], [false, true]);
+  small.isConnected = false;
+  await child.ask({ action: "mute" });
+  assert.deepEqual([big.muted, small.muted], [true, true]);
+});
+
+test("the watch ends the mode when the last video and the pin are gone, or a text field takes the focus, and says so once", async () => {
+  const { firefox } = world();
+  const video = element("video");
+  const child = frame_child(firefox, [video]);
+  await child.ask({ action: "enter" });
+  child.mutate();
+  assert.deepEqual(child.ended(), [], "the video is still there");
+  video.isConnected = false;
+  child.mutate();
+  assert.deepEqual(child.ended(), [{ inner: 10, reason: "gone" }]);
+  assert.ok(child.observers.every((observer) => !observer.connected), "the observer is gone");
+  assert.ok([...child.events.values()].every((listeners) => listeners.size === 0), "the listeners are gone");
+  child.mutate();
+  assert.equal(child.ended().length, 1);
+  const typing = frame_child(firefox, [element("video")]);
+  await typing.ask({ action: "enter" });
+  typing.fire("focusin", { target: { localName: "button" } });
+  typing.fire("focusin", { target: { localName: "input", type: "search" } });
+  assert.deepEqual(typing.ended(), [{ inner: 10, reason: "field" }]);
+});
+
+test("leave stops the watch with no end said, and the mode's new actions answer with their flags", async () => {
+  const { firefox } = world();
+  const video = element("video", { textTracks: [] });
+  const child = frame_child(firefox, [video]);
+  await child.ask({ action: "enter" });
+  await child.leave();
+  video.isConnected = false;
+  child.mutate();
+  assert.deepEqual(child.ended(), []);
+  const looped = frame_child(firefox, [element("video")]);
+  const reply = await looped.ask({ action: "loop" });
+  assert.deepEqual((reply!.result as { state: Record<string, unknown> }).state, { rate: 1, volume: 1, muted: false, position: 0, paused: true, pip: false, fullscreen: false, loop: true, captions: "none" });
+});
+
+test("each mode action says its own notice from the numbers alone", async () => {
+  const shown = { rate: 1, volume: 1, muted: false, position: 3, paused: false, pip: false, fullscreen: false, loop: false, captions: "none" };
+  const cases: [string, Record<string, unknown>, Record<string, unknown>][] = [
+    ["m", { ...shown, muted: true }, { notice: "media_muted" }],
+    ["q", shown, { notice: "media_no_quality" }],
+  ];
+  for (const [key, state, notice] of cases) {
+    const w = world();
+    await w.enter();
+    const before = w.asked().length;
+    w.type(key);
+    if (w.asked().length > before) w.answer(w.asked().at(-1)!, { result: { acted: 1, state } });
+    await turns();
+    assert.deepEqual(w.notices(), [{ tab_id: 1, ...notice }], key);
+  }
+});

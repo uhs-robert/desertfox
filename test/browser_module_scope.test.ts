@@ -70,11 +70,12 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: {} });
   // Hints and the page's own Escape need DesertFox's page code.
   for (const keys of [["f"], [";", "l"], ["<Esc>"], ["<Escape>"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
-  // The bare command line key stays, so the background opens the line as a panel. A line with typed text stays only when its command runs with no page (`tM`) or through the module (`sh`), not for `A` or `;;`.
+  // The bare command line key stays, so the background opens the line as a panel. A line with typed text stays only when its command runs with no page (`tM`) or through the module (`sh`, `A`), not for `;;`.
   assert.equal(node_at(DEFAULT_TREE, [":"]), "forward");
   assert.equal(node_at(DEFAULT_TREE, ["t", "M"]), "forward");
   assert.equal(node_at(DEFAULT_TREE, ["s", "h"]), "forward");
-  for (const keys of [["A"], [";", ";"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
+  assert.equal(node_at(DEFAULT_TREE, ["A"]), "forward");
+  assert.equal(node_at(DEFAULT_TREE, [";", ";"]), undefined);
   assert.ok(validate_scope_tree(DEFAULT_TREE).ok);
 });
 
@@ -92,7 +93,7 @@ test("the page keys run in the module's frame script, with the count in `steps` 
   for (const keys of [["g", "F"], [";", "f", "F"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "frame.exit", args: {} }, keys.join(" "));
 });
 
-test("the one-shot media keys run in the module, and the media mode keys and a number value stay the page's", () => {
+test("the media keys run in the module, and a number value stays the page's", () => {
   const at = (keys: string[]) => JSON.parse(JSON.stringify(node_at(DEFAULT_TREE, keys)));
   const media = (action: string, value?: string, times?: number) => ({ native: "media.act", args: { action, ...(value !== undefined && { value }), ...(times !== undefined && { times }) }, count_rule: { param: "times" } });
   assert.deepEqual(at(["a", "p"]), media("play_pause"));
@@ -103,12 +104,12 @@ test("the one-shot media keys run in the module, and the media mode keys and a n
   assert.deepEqual(at(["a", "P"]), media("pip"));
   assert.deepEqual(at(["a", "f"]), media("fullscreen"));
   assert.deepEqual(at(["]", "v"]), media("skip", "next"));
-  // `aa` starts the media mode and `A` types a media command, which both need DesertFox's page code. media.act never goes to the extension from a locked page.
-  assert.equal(node_at(DEFAULT_TREE, ["a", "a"]), undefined);
-  assert.equal(node_at(DEFAULT_TREE, ["A"]), undefined);
-  const numbered = scope_tree_of(compiled({ normal: { Q: { id: "media.act", args: { action: "seek", value: "+30" } }, W: { id: "media.act", args: { action: "mute" } } } }), allowed, real_check);
+  // `aa` starts the module's media mode. The background keeps it, and the mode's actions, from a module that does not say `hint_media_mode`. media.act never goes to the extension from a locked page.
+  assert.deepEqual(at(["a", "a"]), media("enter"));
+  const numbered = scope_tree_of(compiled({ normal: { Q: { id: "media.act", args: { action: "seek", value: "+30" } }, W: { id: "media.act", args: { action: "mute" } }, E: { id: "media.act", args: { action: "info" } } } }), allowed, real_check);
   assert.equal(node_at(numbered, ["Q"]), undefined);
-  assert.equal(node_at(numbered, ["W"]), undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(node_at(numbered, ["W"]))), media("mute"));
+  assert.equal(node_at(numbered, ["E"]), undefined, "info needs a web page's media code");
 });
 
 test("the marks and the jump list run in the module: a capture leaf takes the typed key, and the rest take a count in `steps`", () => {
@@ -330,7 +331,7 @@ test("a forged, stale or page key, a typed count or register and junk are refuse
   // Not bound, a prefix only, a sequence broken and retried as a first key, past the leaf.
   for (const keys of ["Q Q Q", "g", "g J", "x x x", "<C-S-F12>"]) assert.equal(refused(keys)?.shown, true, keys);
   // Bound, but to page code: hints, find, the command line, a mark.
-  for (const keys of ["f", "A", "m a"]) assert.match(refused(keys)!.problem, /needs a page/, keys);
+  for (const keys of ["f", "m a"]) assert.match(refused(keys)!.problem, /needs a page/, keys);
   // A count or a hold belongs in `count` or nowhere, never in the keys. A register name the pattern refuses, or a register with no command, runs nothing.
   for (const keys of ["5 x x", "t <Space> n", "\" ! x x", "\"", "\" a", "x \" a x"]) refused(keys);
   // Junk keys text is no sequence and is not shown.
@@ -651,8 +652,10 @@ test("a module with the hint_media feature maps ;m and ;ym to the media filter, 
   const action = (keys: string, media: boolean) => page_hint_action_of(keymap, keys, true, true, true, true, true, false, media);
   assert.deepEqual(action("; m", true), { ok: true, action: "follow", filter: "media" });
   assert.deepEqual(action("; y m", true), { ok: true, action: "yank", filter: "media" });
-  assert.deepEqual(action("; M", true), refused);
+  assert.deepEqual(action("; M", true), refused, "a module without the media mode");
   for (const keys of ["; m", "; y m"]) assert.deepEqual(action(keys, false), refused, keys);
+  assert.deepEqual(page_hint_action_of(keymap, "; M", true, true, true, true, true, false, true, false, false, true), { ok: true, action: "media_mode", filter: "media" });
+  assert.deepEqual(page_hint_action_of(keymap, "; M", true, true, true, true, true, false, false, false, false, true), refused, "the mode needs the media filter too");
 });
 
 test("a module with the hint_grab feature maps ;gg to the grab of a draggable element, and nothing maps the target pass, the other ;g variants or ;Gg", () => {

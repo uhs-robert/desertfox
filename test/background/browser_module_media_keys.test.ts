@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import "../../src/background/command_modules.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { media_rows_of } from "../../src/background/browser_module_media_keys.ts";
+import { create_browser_module } from "../../src/background/browser_module.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS } from "../../src/shared/browser_module_protocol.ts";
+import type { ModuleState, ScopeNode } from "../../src/shared/browser_module_protocol.ts";
+import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
+import { media_keys_of } from "../../src/shared/browser_module_protocol.ts";
+import type { MediaKeys } from "../../src/shared/browser_module_protocol.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
+import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
+
+const find_command = (id: string) => registry.get(id);
+const real_check = (id: string, args: Record<string, unknown> | undefined) => {
+  const command = registry.get(id);
+  const checked = command && check_args(command, args);
+  return checked?.ok ? checked.args : undefined;
+};
+const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
+  compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
+const tree_of = (keymap: CompiledKeymap) => scope_tree_of(keymap, new Set([...locked_page_command_ids(registry.list()), "hint"]), real_check);
+const pairs = (keys: MediaKeys | undefined) => (keys?.rows ?? []).map((row) => `${row.keys.join(" ")}=${row.action}${row.value ? `:${row.value}` : ""}`);
+
+const DEFAULT_ROWS = ["$=seek:end", "%=seek:percent", ",=frame:down", ".=frame:up", "0=seek:reset", "<=speed:down", "<C-[>=leave", "<Escape>=leave", "<Space>=play_pause", "==speed:reset", ">=speed:up", "F=fullscreen", "H=skip:previous", "L=skip:next", "[ v=skip:previous", "] v=skip:next", "a P=pip", "a S=speed:down", "a V=volume:down", "a f=fullscreen", "a h=seek:down", "a l=seek:up", "a p=play_pause", "a r=speed:reset", "a s=speed:up", "a v=volume:up", "c=captions", "h=seek:down", "j=volume:down", "k=volume:up", "l=seek:up", "m=mute", "p=pip", "q=quality", "r=loop"];
+
+test("the default keymap gives the media mode its own keys and the inherited media keys, and leaves the hints and the line to the walk", () => {
+  const keymap = compiled();
+  const keys = media_rows_of(keymap, tree_of(keymap), real_check)!;
+  assert.deepEqual(pairs(keys), DEFAULT_ROWS);
+  // `?` and `i` are the mode's own (the keys panel and the info line), which need a web page, so they reach the page. `aa` is unbound in the mode.
+  assert.deepEqual(keys.pass, [":", ";", "A", "f", "s h", "t M", "w h"], "the groups of the hints and the line, and the exact paths sh, tM and wh");
+  assert.ok(!keys.pass.includes("w c") && !keys.pass.includes("w") && !keys.pass.includes("t"), "wc and the rest of the t and w groups stay the page's");
+  assert.deepEqual(media_keys_of(keys), keys);
+});
+
+test("a remap in the media section follows, and an unbound key takes no row", () => {
+  const keymap = compiled({ media: { m: "", M: { id: "media.act", args: { action: "mute" } }, x: { id: "mode.escape" } } });
+  const rows = pairs(media_rows_of(keymap, tree_of(keymap), real_check));
+  assert.ok(rows.includes("M=mute") && rows.includes("x=leave"), rows.join(" "));
+  assert.ok(!rows.includes("m=mute"));
+});
+
+const setup = () => {
+  const data = new Map<string, unknown>();
+  let now = 10_000;
+  const timers: (() => void)[] = [];
+  const keymap = compiled();
+  const module = create_browser_module({
+    session: {
+      get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
+      set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value))),
+      remove: async (keys: string | string[]) => void [keys].flat().forEach((key) => data.delete(key)),
+    } as never,
+    is_on: async () => true,
+    read_disabled: async () => false,
+    read_keymap: async () => keymap,
+    read_tab_records: async () => ({}),
+    check_args: real_check,
+    locked_commands: locked_page_command_ids(registry.list()),
+    find_command,
+    handlers: {},
+    now: () => now,
+    later: (run) => void timers.push(run),
+  });
+  const state = () => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as ModuleState;
+  const say_hello = async (bits: number[]) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", mode_keys: true, b: bits.reduce((sum, bit) => sum + 2 ** bit, 0).toString(16) });
+    now += HELLO_MIN_INTERVAL_MS + 1;
+    module.read_hello();
+    timers.splice(0).forEach((run) => run());
+    for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
+  };
+  return { module, state, say_hello };
+};
+const aa_of = (state: ModuleState) => ((state.tree?.children["a"] as { children?: Record<string, ScopeNode> } | undefined)?.children ?? {})["a"];
+
+test("the table, aa and the mode's actions go only to a module whose hello says hint_media_mode, so an older module keeps its whole tree", async () => {
+  const { module, state, say_hello } = setup();
+  await module.sync();
+  assert.equal(state().media_keys, undefined, "no hello yet");
+  assert.equal(aa_of(state()), undefined);
+  await say_hello([HELLO_FEATURE_BITS.hint_media]);
+  assert.equal(state().media_keys, undefined, "a module with the one-shot keys only");
+  assert.equal(aa_of(state()), undefined);
+  assert.ok(state().tree?.children["a"], "the one-shot keys stay");
+  await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode]);
+  assert.deepEqual(pairs(state().media_keys), DEFAULT_ROWS);
+  assert.deepEqual(JSON.parse(JSON.stringify(aa_of(state()))), { native: "media.act", args: { action: "enter" }, count_rule: { param: "times" } });
+});
