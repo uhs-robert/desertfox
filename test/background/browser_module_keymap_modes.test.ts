@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import "../../src/background/command_modules.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
+import { create_browser_module, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, json_bytes } from "../../src/shared/browser_module_protocol.ts";
+import type { KeymapModes, ModuleState } from "../../src/shared/browser_module_protocol.ts";
+import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
+import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
+
+const find_command = (id: string) => registry.get(id);
+const real_check = (id: string, args: Record<string, unknown> | undefined) => {
+  const command = registry.get(id);
+  const checked = command && check_args(command, args);
+  return checked?.ok ? checked.args : undefined;
+};
+const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
+  compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
+const pairs = (modes: KeymapModes | undefined) => (modes?.popup ?? []).map((row) => `${row.keys.join(" ")}=${row.op}`);
+
+const DEFAULT_POPUP = ["<Enter>=activate", "<Escape>=close", "?=which_key", "G=last", "g g=first", "h=left", "j=down", "k=up", "l=right"];
+
+test("the default keymap gives the popup mode a row for each of its keys", () => {
+  assert.deepEqual(pairs(keymap_mode_rows_of(compiled(), real_check, ["popup"])), DEFAULT_POPUP);
+});
+
+test("a remap follows, a chord and a long sequence are rows, and a leaf the module cannot run is left out", () => {
+  const rows = pairs(keymap_mode_rows_of(compiled({ popup: { j: "", n: { id: "popup.move", args: { direction: "down" } }, "<C-p>": { id: "popup.move", args: { direction: "up" } }, abc: { id: "popup.close" }, x: { id: "tab.next" }, q: [{ id: "popup.close" }, { id: "popup.activate" }] } }), real_check, ["popup"]));
+  assert.ok(rows.includes("n=down") && rows.includes("<C-p>=up") && rows.includes("a b c=close"), rows.join(" "));
+  assert.ok(!rows.some((row) => row.startsWith("j=") || row.startsWith("x=") || row.startsWith("q=")), rows.join(" "));
+});
+
+test("no rows without the mode's feature or a keymap", () => {
+  assert.equal(keymap_mode_rows_of(compiled(), real_check, []), undefined);
+  assert.equal(keymap_mode_rows_of(undefined, real_check, ["popup"]), undefined);
+});
+
+test("the which-key table carries the popup root list and its g panel, and stays under the byte cap", () => {
+  const keymap = compiled();
+  const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
+  const keymap_modes = keymap_mode_rows_of(keymap, real_check, ["popup"]);
+  const table = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) });
+  const popup = table?.keymap_modes?.popup;
+  assert.ok(popup?.root?.rows.some((row) => row.keys === "j" && row.command === "Next item"), JSON.stringify(popup?.root));
+  assert.deepEqual(popup?.panels["g"]?.rows.map((row) => row.keys), ["g"]);
+  assert.ok((json_bytes(table) ?? Infinity) <= MAX_WHICH_KEY_BYTES);
+  const without = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [] });
+  assert.equal(without?.keymap_modes, undefined);
+});
+
+test("the popup rows and panels go only to a module whose hello says popup_keymap", async () => {
+  const data = new Map<string, unknown>();
+  let now = 10_000;
+  const timers: (() => void)[] = [];
+  const keymap = compiled();
+  const module = create_browser_module({
+    session: {
+      get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
+      set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value))),
+      remove: async (keys: string | string[]) => void [keys].flat().forEach((key) => data.delete(key)),
+    } as never,
+    is_on: async () => true,
+    read_disabled: async () => false,
+    read_keymap: async () => keymap,
+    read_tab_records: async () => ({}),
+    check_args: real_check,
+    locked_commands: locked_page_command_ids(registry.list()),
+    find_command,
+    handlers: {},
+    now: () => now,
+    later: (run) => void timers.push(run),
+  });
+  const state = () => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as ModuleState;
+  const say_hello = async (bits: number[]) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", mode_keys: true, b: bits.reduce((sum, bit) => sum + 2 ** bit, 0).toString(16) });
+    now += HELLO_MIN_INTERVAL_MS + 1;
+    module.read_hello();
+    timers.splice(0).forEach((run) => run());
+    for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
+  };
+  await module.sync();
+  assert.equal(state().keymap_modes, undefined, "no hello yet");
+  await say_hello([HELLO_FEATURE_BITS.visual_mode]);
+  assert.equal(state().keymap_modes, undefined, "an older module");
+  assert.equal(state().which_key?.keymap_modes, undefined, "an older module got panels");
+  await say_hello([HELLO_FEATURE_BITS.visual_mode, HELLO_FEATURE_BITS.popup_keymap]);
+  assert.deepEqual(pairs(state().keymap_modes), DEFAULT_POPUP);
+  assert.ok(state().which_key?.keymap_modes?.popup?.root);
+});

@@ -59,6 +59,7 @@
 //   sidebar_row(win, keys)     In the sandbox: the sidebar table's row for `keys` (one or two key tokens) as { id }, { prefix: true } when they begin a longer row, else undefined. Undefined too whenever may_act(win) is false.
 //   insert_row(win, token)     In the sandbox: the command id the state's insert table binds to the key `token` (as the taker's field_key reads it), else undefined. Undefined with no insert table, and whenever may_act(win) is false.
 //   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }.
+//   keymap_mode_rows(win, mode)  In the sandbox: the state's frozen rows [{ keys, op }] of the keymap mode `mode` (KEYMAP_MODE_OPS below), each op one of that mode's list. Undefined when the state has no good table for it, and whenever may_act(win) is false: the surface then keeps its fixed keys.
 //   sidebar_keys_for(win, id)  In the sandbox: the keys of the sidebar table's first row that runs the command `id`, or undefined, and undefined whenever may_act(win) is false.
 //   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
 //   scope_tree(win)            In the sandbox: the state's raw tree of the keys a locked page runs, or undefined, and undefined whenever may_act(win) is false. A feature reads it as data, never trusting its shape.
@@ -100,6 +101,10 @@
 //   grab()                     In the sandbox: that drag, or undefined while no feature lent one.
 //   share_item_lists(lists)    In the sandbox: the item feature lends its row table's lists, lists = { lists(doc) }, the list roots of a page of its table, so chrome hints label them for `I`. The first one stays.
 //   item_lists()               In the sandbox: those lists, or undefined while no feature lent them.
+//   share_keymap_modes(matcher)  In the sandbox: the commands feature lends the shared matcher for the keymap modes, matcher = { feed(win, mode, event), reset(win, mode?) }, so a surface walks the state's rows of its mode.
+//                              feed gives { op } for a row the key ends, { pending: true } for keys that begin a longer row, and undefined for a key no row takes or a mode with no rows. It reports the half-typed keys itself (set_pending_keys with the mode as the source).
+//                              reset drops what `win` holds half typed, of `mode` only when given. The first one stays.
+//   keymap_modes()             In the sandbox: that matcher, or undefined while no feature lent one.
 //   keep_picked_links(tag, pairs, tab)  In the sandbox: a copy pick of a page hint session leaves its [address, text] pairs here, under the session's number and the tab it was picked in. A later call replaces them.
 //   take_picked_links(tag, tab)  In the sandbox: those pairs once, for `page_links.read` with the scope `picked:<tag>`, only for the same session and tab, or undefined.
 // A feature file either lets an error in its start throw, and the core then turns the module off for the session, or undoes its own start and stays off alone. Either way no half of a feature takes keys.
@@ -198,6 +203,7 @@
     const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
     const MAX_NOTICE_COUNT = 1000000;
     const TAB_RANGE_KEY_KINDS = ["move", "act", "end"];
+    const KEYMAP_MODE_OPS = { popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"] };
     const EXTENSION_TO_MODULE_KINDS = {
       page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       "pane.split_new_tab": { args: {}, reply: true, max_bytes: 256 },
@@ -347,7 +353,27 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)), keymap_modes: read_keymap_modes(value.keymap_modes) };
+    }
+
+    // keymap_modes_of: per mode, rows of 1 to MAX_SEQUENCE_KEYS key tokens with an op of that mode's own list, frozen, so a feature that gets them cannot change the state. A row with an op this version does not know is skipped. A bad table leaves that mode out, and its surface keeps the fixed keys. A name not on the list is ignored.
+    function read_keymap_modes(value) {
+      const modes = new Map();
+      if (!is_record(value)) return modes;
+      for (const [name, ops] of Object.entries(KEYMAP_MODE_OPS)) {
+        const given = value[name];
+        if (!Array.isArray(given) || given.length > MAX_KEY_ROWS) continue;
+        const rows = [];
+        const fits = given.every((row) => {
+          const keys = is_record(row) && Array.isArray(row.keys) ? row.keys : [];
+          if (typeof row?.op !== "string" || keys.length === 0 || keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => typeof key === "string" && KEY_TOKEN.test(key))) return false;
+          if (ops.includes(row.op)) rows.push(Object.freeze({ keys: Object.freeze([...keys]), op: row.op }));
+          return true;
+        });
+        const joined = rows.map((row) => row.keys.join(" "));
+        if (fits && !joined.some((keys, index) => joined.some((other, other_index) => other_index !== index && (other === keys || other.startsWith(`${keys} `))))) modes.set(name, Object.freeze(rows));
+      }
+      return modes;
     }
 
     // address_trees_of: an entry that fails is left out and its pages keep `tree`, as with an extension that sends none. The taker checks each tree itself.
@@ -453,7 +479,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21 };
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, popup_keymap: 22 };
     // The extension drops a longer `b` whole.
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
@@ -1027,8 +1053,8 @@
     const pending_watchers = new Set();
     // Per window, the walk handle of the one-shot normal prefix (`key_walk` with `once`) that waits for its command. Only that handle clears it, so a walk that ended late leaves a newer walk's mark alone, and a closed window is not held.
     let once_walks = new WeakMap();
-    // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group.
-    const PENDING_SOURCES = ["sidebar", "range", "devtools"];
+    // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group. Then each keymap mode, whose panels sit in `which_key.keymap_modes`.
+    const PENDING_SOURCES = ["sidebar", "range", "devtools", "popup"];
     // Per window, the keys a feature set with set_pending_keys and the tab selected then.
     let outside_pending = new WeakMap();
     // A taker reset ends every walk of the window (all windows without one), and the walk's own end is not called then.
@@ -1327,6 +1353,7 @@
     let content_pages;
     let grab;
     let item_lists;
+    let keymap_modes;
     // The addresses a page hint session's copy picks kept, read once (`take_picked_links`). The cap is the page links feature's.
     let picked_links;
     const MAX_PICKED_LINKS = 500;
@@ -1562,6 +1589,7 @@
       sidebar_row: (win, keys) => state_for(win)?.sidebar_keys.get(keys.join(" ")),
       insert_row: (win, token) => state_for(win)?.insert_keys?.get(token),
       tab_range_row: (win, keys) => state_for(win)?.tab_range_keys.get(keys.join(" ")),
+      keymap_mode_rows: (win, mode) => state_for(win)?.keymap_modes.get(mode),
       sidebar_keys_for(win, id) {
         for (const [keys, row] of state_for(win)?.sidebar_keys ?? []) if (row.id === id) return keys.split(" ");
         return undefined;
@@ -1654,6 +1682,11 @@
         else item_lists = Object.freeze({ ...lent });
       },
       item_lists: () => item_lists,
+      share_keymap_modes(lent) {
+        if (keymap_modes) log_once("two feature files share a keymap mode matcher, the first one stays");
+        else keymap_modes = Object.freeze({ ...lent });
+      },
+      keymap_modes: () => keymap_modes,
       keep_picked_links(tag, pairs, tab) {
         picked_links = Number.isSafeInteger(tag) && Array.isArray(pairs) ? { tag, tab, pairs: pairs.slice(0, MAX_PICKED_LINKS) } : undefined;
       },

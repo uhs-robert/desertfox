@@ -68,6 +68,7 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.deepEqual(table_in(source, "EXTENSION_TO_MODULE_KINDS"), protocol.EXTENSION_TO_MODULE_KINDS);
   assert.deepEqual(table_in(source, "MODULE_TO_EXTENSION_KINDS"), protocol.MODULE_TO_EXTENSION_KINDS);
   assert.deepEqual(table_in(source, "HELLO_FEATURE_BITS"), protocol.HELLO_FEATURE_BITS);
+  assert.deepEqual(table_in(source, "KEYMAP_MODE_OPS"), protocol.KEYMAP_MODE_OPS);
   assert.deepEqual(table_in(source, "HELLO_FEATURES"), protocol.HELLO_FEATURES);
 });
 

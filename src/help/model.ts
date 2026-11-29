@@ -264,6 +264,7 @@ const GROUP_TITLES: Record<string, string> = {
   page: "Page",
   pane: "Panes",
   permissions: "Permissions",
+  popup: "Menus and panels",
   quickmark: "Quickmarks",
   register: "Registers",
   scroll: "Scroll",

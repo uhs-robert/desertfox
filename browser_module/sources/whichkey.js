@@ -41,6 +41,7 @@ function start(win, core, undo) {
   const MAX_WHICH_KEY_PANELS = 256;
   const MAX_WHICH_KEY_MODE_PANELS = 16;
   const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
+  const KEYMAP_MODE_NAMES = ["popup"];
   const MAX_WHICH_KEY_ROWS = 80;
   const MAX_WHICH_KEY_TITLE_PARTS = 8;
   const MAX_WHICH_KEY_LABEL_CHARS = 60;
@@ -128,7 +129,19 @@ function start(win, core, undo) {
     if (value.root !== undefined && !root) return undefined;
     const hint = value.hint === undefined ? undefined : read_panel(value.hint);
     if (value.hint !== undefined && !hint) return undefined;
-    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, modes, root, hint };
+    // Each keymap mode's prefix panels join `modes` under the mode's name, and its root list sits apart.
+    if (value.keymap_modes !== undefined && !is_record(value.keymap_modes)) return undefined;
+    const mode_roots = new Map();
+    for (const name of KEYMAP_MODE_NAMES) {
+      const given = value.keymap_modes?.[name];
+      if (given === undefined) continue;
+      const set = is_record(given) ? read_panels(given.panels, MAX_WHICH_KEY_MODE_PANELS) : undefined;
+      const mode_root = is_record(given) && given.root !== undefined ? read_panel(given.root) : undefined;
+      if (!set || (given.root !== undefined && !mode_root)) return undefined;
+      modes.set(name, set);
+      if (mode_root) mode_roots.set(name, mode_root);
+    }
+    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, modes, root, hint, mode_roots };
   }
 
   // The state is read when a sequence starts, not watched. The extension's bucket keeps the holder it wrote until the next write, so the same holder means the same table.
@@ -242,7 +255,7 @@ function start(win, core, undo) {
     stop_root_close?.();
     stop_root_close = undefined;
   };
-  // `which` names the panel: "hint" is the hint mode key list, anything else the root list.
+  // `which` names the panel: "hint" is the hint mode key list, a keymap mode's name that mode's root list, anything else the root list.
   const show_root = (target, shown_now, which) => {
     if (target !== win) return;
     if (!shown_now) {
@@ -251,7 +264,7 @@ function start(win, core, undo) {
       return end_sequence();
     }
     const shown = table_and_theme();
-    const panel = which === "hint" ? shown?.table?.hint : shown?.table?.root;
+    const panel = which === "hint" ? shown?.table?.hint : KEYMAP_MODE_NAMES.includes(which) ? shown?.table?.mode_roots.get(which) : shown?.table?.root;
     if (!panel) return;
     end_sequence();
     close_root();

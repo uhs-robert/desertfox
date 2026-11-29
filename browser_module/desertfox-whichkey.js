@@ -138,6 +138,7 @@
     const MAX_WHICH_KEY_PANELS = 256;
     const MAX_WHICH_KEY_MODE_PANELS = 16;
     const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
+    const KEYMAP_MODE_NAMES = ["popup"];
     const MAX_WHICH_KEY_ROWS = 80;
     const MAX_WHICH_KEY_TITLE_PARTS = 8;
     const MAX_WHICH_KEY_LABEL_CHARS = 60;
@@ -214,7 +215,18 @@
       if (value.root !== void 0 && !root) return void 0;
       const hint = value.hint === void 0 ? void 0 : read_panel(value.hint);
       if (value.hint !== void 0 && !hint) return void 0;
-      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint };
+      if (value.keymap_modes !== void 0 && !is_record(value.keymap_modes)) return void 0;
+      const mode_roots = /* @__PURE__ */ new Map();
+      for (const name of KEYMAP_MODE_NAMES) {
+        const given = value.keymap_modes?.[name];
+        if (given === void 0) continue;
+        const set = is_record(given) ? read_panels(given.panels, MAX_WHICH_KEY_MODE_PANELS) : void 0;
+        const mode_root = is_record(given) && given.root !== void 0 ? read_panel(given.root) : void 0;
+        if (!set || given.root !== void 0 && !mode_root) return void 0;
+        modes.set(name, set);
+        if (mode_root) mode_roots.set(name, mode_root);
+      }
+      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, mode_roots };
     }
     let cached = { holder: void 0, table: void 0, theme: void 0 };
     function table_and_theme() {
@@ -314,7 +326,7 @@
         return end_sequence();
       }
       const shown = table_and_theme();
-      const panel = which === "hint" ? shown?.table?.hint : shown?.table?.root;
+      const panel = which === "hint" ? shown?.table?.hint : KEYMAP_MODE_NAMES.includes(which) ? shown?.table?.mode_roots.get(which) : shown?.table?.root;
       if (!panel) return;
       end_sequence();
       close_root();
