@@ -697,7 +697,7 @@
         else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
         else move(record, op, count);
       }
-      function claim_key({ window: win, browser, document, token }) {
+      function claim_key({ window: win, browser, document, token, event }) {
         const record = modes.get(win);
         if (!record || record.browser !== browser || document !== record.doc && document !== record.top_doc) return false;
         const table = table_for(record.mode);
@@ -716,11 +716,16 @@
             return true;
           }
         }
-        const count = Math.max(1, typed.count);
+        const typed_count = typed.count;
+        const count = Math.max(1, typed_count);
         typed.count = 0;
         const op = after_prefix ?? table.ops.get(token);
         if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) return cancels_in_reading_mode(token);
-        return take(() => run_op(record, op, count));
+        const typed_in = record.mode;
+        return take(() => {
+          run_op(record, op, count);
+          core2.macro_report?.(win, browser, typed_in, after_prefix === void 0 ? [token] : [prefix, token], typed_count, event);
+        });
         function take(run) {
           try {
             run();
@@ -795,7 +800,9 @@
         if (!record || !from_page(record, event) || event.key !== "Escape" || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
         event.preventDefault();
         event.stopPropagation();
+        const typed_in = record.mode;
         leave(win, { drop_selection: true });
+        core2.macro_report?.(win, record.browser, typed_in, ["<Escape>"], 0, event);
       }
       function enter(context, mode) {
         const { window: win, browser, tab, target } = context;
@@ -855,6 +862,33 @@
         }
       };
       core2.claim_mode_keys(claim_key);
+      core2.define_mode_replay?.(MODE_OWNER, {
+        modes: CARET_KEY_MODES,
+        run({ window: win, browser, rows, count }) {
+          const record = modes.get(win);
+          const [first_mode] = rows.keys();
+          const name_of = (mode) => mode.replace("_", " ");
+          if (!record || record.browser !== browser) return { ok: false, error: `Not in ${name_of(first_mode)} mode` };
+          const keys = rows.get(record.mode)?.join(" ");
+          if (keys === void 0) return { ok: false, error: `Not in ${name_of(first_mode)} mode` };
+          record.typed.count = 0;
+          record.typed.prefix = void 0;
+          if (keys === "<Escape>") {
+            leave(win, { drop_selection: true });
+            return { ok: true };
+          }
+          const op = table_for(record.mode).ops.get(keys);
+          if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) return { ok: false, error: "The keys do not run here" };
+          try {
+            run_op(record, op, Math.max(1, count));
+          } catch (error) {
+            core2.log_once(`visual mode ended after an error: ${error}`);
+            leave(win);
+            return { ok: false, error: "The step did not run" };
+          }
+          return { ok: true };
+        }
+      });
       core2.define_command("mode.caret", { args: {}, run: (context) => run_mode(context, "caret") });
       core2.define_command("mode.visual", { args: { line: { type: "optional_int" } }, run: (context) => run_mode(context, context.args.line === 1 ? "visual_line" : "visual") });
       core2.on_hello(() => {
