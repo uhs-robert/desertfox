@@ -94,6 +94,12 @@ export function text_document(body: FakeElement) {
       };
       return {
         nextNode: () => wanted[++at] ?? null,
+        // Enough of a walker for gg and G, which walk the text alone: a text node has no children, so the root's last child is its last text.
+        previousNode: () => (at > 0 ? wanted[--at]! : null),
+        lastChild: () => (at < 0 ? move_to(wanted.at(-1)) : null),
+        get currentNode() {
+          return at < 0 ? root : wanted[at]!;
+        },
         nextSibling: () => {
           const node = wanted[at]!;
           const siblings = node.parentNode!.childNodes;
@@ -111,6 +117,7 @@ export function text_document(body: FakeElement) {
         setStart(node: unknown, offset: number) {
           start = key_of(node, offset);
         },
+        setEnd() {},
         collapse() {},
         getClientRects: () => [{ left: 0, top: 10, bottom: 30 }],
         getBoundingClientRect: () => ({ left: 0, top: 10, bottom: 30 }),

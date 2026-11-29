@@ -303,11 +303,11 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       sync_visual_ends(record, selection, page_text);
       const exact_lines = record.mode === "visual_line" && record.anchor && record.focus;
       const exact_chars = record.mode === "visual" && record.anchor && record.focus;
-      // Line visual mode, and a text move in charwise visual mode, move the two carets and paint after. Firefox's own moves in charwise visual mode run on the painted selection, as Firefox draws it.
-      const from_carets = exact_lines || (exact_chars && TEXT_MOTIONS.has(op));
+      // Both visual modes move their two carets and paint after, so a move that crosses the anchor keeps its character and j and k keep the caret's column.
+      const from_carets = exact_lines || exact_chars;
       if (from_carets) selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
-      const keeps_goal = (exact_lines || exact_chars) && (op === "line_up" || op === "line_down");
-      if (keeps_goal) record.goal_x ??= focus_rect(record.doc, selection)?.left;
+      const keeps_goal = from_carets && (op === "line_up" || op === "line_down");
+      if (keeps_goal) record.goal_x ??= ((exact_chars && char_rect(record.doc, record.focus)) || focus_rect(record.doc, selection))?.left;
       const alter = record.mode === "caret" ? "move" : "extend";
       const moved_on_text = TEXT_MOTIONS.has(op) && move_over_text(record, selection, TEXT_MOTIONS.get(op), count, page_text);
       const times = moved_on_text ? 0 : WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
@@ -325,23 +325,24 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         show_focus(record.doc, selection);
         return_to_goal_column(record, selection);
       }
-      if (exact_lines || exact_chars) {
-        record.focus = from_carets ? { node: selection.focusNode, offset: selection.focusOffset } : caret_of_painted_focus(record, selection, op, page_text);
+      if (from_carets) {
+        const focus = { node: selection.focusNode, offset: selection.focusOffset };
+        const firefox_moved_chars = exact_chars && !moved_on_text;
+        // A j or k onto a shorter line leaves the focus after the line's last character.
+        if (!firefox_moved_chars) record.focus = focus;
+        else record.focus = op === "line_end" || op === "text_end" ? caret_before_focus(page_text(), focus) : caret_on_char(page_text(), focus);
         paint_ends(record, selection, page_text);
       }
       show_focus(record.doc, selection);
     }
 
-    // The caret after Firefox's own move of the painted selection's focus. 0 and gg leave the focus before the character they go to, and $ and G after it, unless the line is empty. j and k keep the painted side: the character before the focus once it is past the anchor's character, else the one after it. A focus the window cannot place stays the caret.
-    function caret_of_painted_focus(record, selection, op, page_text) {
-      const focus_point = { node: selection.focusNode, offset: selection.focusOffset };
-      const text_window = page_text();
-      const [anchor, focus] = [record.anchor, focus_point].map(({ node, offset }) => text_window?.index_at(node, offset));
-      if (anchor === undefined || focus === undefined) return focus_point;
-      const { text } = text_window;
-      const focus_follows_a_char = focus > 0 && text[focus - 1] !== "\n";
-      const caret_before_focus = op === "line_start" || op === "text_start" ? false : op === "line_end" || op === "text_end" ? focus_follows_a_char : focus > anchor;
-      return text_window.point_at(clamp_index(text, caret_before_focus ? focus - 1 : focus));
+    // The box of the character after a caret. At a soft wrap the caret's own boundary draws at the end of the row above, and this box on the row the character is on.
+    function char_rect(doc, caret) {
+      if (caret.node.nodeType !== TEXT_NODE || caret.offset >= caret.node.data.length) return undefined;
+      const range = doc.createRange();
+      range.setStart(caret.node, caret.offset);
+      range.setEnd(caret.node, caret.offset + 1);
+      return range.getClientRects()[0];
     }
 
     function focus_rect(doc, selection) {
@@ -360,8 +361,11 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const middle = (line.top + line.bottom) / 2;
       const place = record.doc.caretPositionFromPoint?.(record.goal_x, middle);
       if (place?.offsetNode?.nodeType !== TEXT_NODE) return;
+      // A hit past the end of a soft-wrapped row gives the boundary before the next row's first character. In charwise mode the caret is then the row's last character.
+      const next_row_char = record.mode === "visual" && place.offset > 0 && char_rect(record.doc, { node: place.offsetNode, offset: place.offset })?.top >= line.bottom;
+      const offset = next_row_char ? place.offset - 1 : place.offset;
       const firefox_focus = { node: selection.focusNode, offset: selection.focusOffset };
-      selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, place.offsetNode, place.offset);
+      selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, place.offsetNode, offset);
       const landed = focus_rect(record.doc, selection);
       if (landed && Math.abs((landed.top + landed.bottom) / 2 - middle) <= line.bottom - line.top) return;
       selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, firefox_focus.node, firefox_focus.offset);
@@ -446,7 +450,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         extend_to_lines(selection);
       } else if (record.anchor && record.focus) {
         record.mode = mode;
-        [record.anchor, record.focus] = [record.anchor, record.focus].map((caret) => line_caret_as_char(page_text(), caret));
+        [record.anchor, record.focus] = [record.anchor, record.focus].map((caret) => caret_on_char(page_text(), caret));
         paint_ends(record, selection, page_text);
       }
       if (mode === "caret" || (mode === "visual" && from === "caret")) record.anchor = record.focus = record.painted = undefined;
@@ -454,8 +458,16 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       report(record, mode);
     }
 
-    // Line visual mode reads a caret at a line's end as on the line's last character, so v from there takes that character, not the line's break.
-    function line_caret_as_char(text_window, caret) {
+    // $ and G leave the focus after the character they went to. That holds at a soft wrap too, where the text window has no line break to read. On an empty line the focus is already on its break.
+    function caret_before_focus(text_window, focus) {
+      const index = text_window?.index_at(focus.node, focus.offset);
+      if (index === undefined) return focus;
+      const { text } = text_window;
+      return text_window.point_at(index > 0 && text[index - 1] !== "\n" ? index - 1 : clamp_index(text, index));
+    }
+
+    // A caret at a line's end, after its last character, goes onto that character, as the web page's caret rests on a line break only on an empty line. So v from line visual mode takes that character, not the break. A caret the window cannot place stays.
+    function caret_on_char(text_window, caret) {
       const index = text_window?.index_at(caret.node, caret.offset);
       return index === undefined ? caret : text_window.point_at(caret_of_boundary(text_window.text, index));
     }
@@ -478,6 +490,8 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       if (record.mode !== "visual" || same_ends(selection, record.painted)) return;
       [record.anchor, record.focus] = caret_ends_of(page_text, selection) ?? [];
       record.painted = undefined;
+      // New ends, from a drag or a find, start a new column for j and k.
+      record.goal_x = undefined;
     }
 
     // Line visual mode paints whole lines from its carets, and charwise visual mode both end characters.

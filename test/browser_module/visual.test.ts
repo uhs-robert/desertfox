@@ -763,7 +763,39 @@ function words_world() {
       Object.assign(w.shown.selection, { focusNode: place.node, focusOffset: place.offset });
     };
   };
-  return { ...w, caret_after, ends_after, ends_then, caret_at, no_goal_column, line_boundaries };
+  // Firefox's j and k keep the column on the other line, and on the last or first line go to its end or start.
+  const line_moves = () => {
+    const modify = w.shown.selection.modify.bind(w.shown.selection);
+    w.shown.selection.modify = (alter: string, direction: string, granularity: string) => {
+      if (granularity !== "line") return modify(alter, direction, granularity);
+      const from = focus();
+      const to = direction === "forward" ? (from <= 13 ? Math.min(from + 14, 24) : 24) : from >= 14 ? Math.min(from - 14, 13) : 0;
+      Object.assign(w.shown.selection, { focusNode: at(to).node, focusOffset: at(to).offset });
+    };
+  };
+  // Each character 10 px wide and each line 20 px high, the first line at the top, so j and k hit-test their goal column on the text.
+  const geometry = () => {
+    const make_range = w.shown.document["createRange"] as () => Record<string, unknown>;
+    w.shown.document["createRange"] = () => {
+      const range = make_range();
+      const set_start = range["setStart"] as (node: unknown, offset: number) => void;
+      let start = { node: undefined as unknown, offset: 0 };
+      const rect = () => ({ left: start.offset * 10, top: start.node === first ? 0 : 20, bottom: start.node === first ? 20 : 40 });
+      return Object.assign(range, {
+        setStart: (node: unknown, offset: number) => {
+          start = { node, offset };
+          set_start(node, offset);
+        },
+        getClientRects: () => [rect()],
+        getBoundingClientRect: rect,
+      });
+    };
+    w.shown.document["caretPositionFromPoint"] = (x: number, y: number) => {
+      const node = y < 20 ? first! : second!;
+      return { offsetNode: node, offset: Math.min(Math.round(x / 10), (node as { data: string }).data.length) };
+    };
+  };
+  return { ...w, caret_after, ends_after, ends_then, caret_at, no_goal_column, line_boundaries, line_moves, geometry };
 }
 
 test("caret mode: W B E e ge gE move the caret to the web page's stops, in both directions and over the line break", () => {
@@ -873,28 +905,25 @@ test("visual mode: the anchor's character stays in when Firefox's own moves cros
     const w = words_world();
     w.run("mode.visual");
     w.no_goal_column();
+    w.line_moves();
     w.ends_after(8, 9, []);
     return w.ends_then(keys);
   };
   const b_j = words_world();
   b_j.run("mode.visual");
   b_j.no_goal_column();
+  b_j.line_moves();
   assert.deepEqual(b_j.ends_after(8, 9, ["b"]), [9, 7]);
-  // Firefox moves the painted focus, which sat before the caret's character, so past the anchor the caret is the character before it.
-  assert.deepEqual(b_j.ends_then(["3", "j"]), [8, 10], "v b j keeps the t of three");
-  assert.deepEqual(from_t(["h", "3", "j"]), [8, 10], "v h j keeps it");
+  assert.deepEqual(b_j.ends_then(["3", "j"]), [8, 24], "v b j keeps the t of three");
+  assert.deepEqual(from_t(["h", "3", "j"]), [8, 24], "v h j keeps it");
   const b_end = words_world();
   b_end.run("mode.visual");
   b_end.line_boundaries();
   b_end.ends_after(8, 9, ["b"]);
   assert.deepEqual(b_end.ends_then(["$"]), [8, 13], "v b $ keeps it");
   assert.deepEqual(b_end.ends_then(["h"]), [8, 12]);
-  const k_w = words_world();
-  k_w.run("mode.visual");
-  k_w.no_goal_column();
-  k_w.ends_after(8, 9, []);
-  assert.deepEqual(k_w.ends_then(["3", "k"]), [9, 6], "v k keeps the t in");
-  assert.deepEqual(k_w.ends_then(["2", "w"]), [8, 9], "and w forward onto the t does not take the dot before it");
+  assert.deepEqual(from_t(["3", "k"]), [9, 0], "v k keeps the t in");
+  assert.deepEqual(from_t(["3", "k", "3", "w"]), [8, 9], "and w forward onto the t does not take the dot before it");
 });
 
 test("visual mode: 0 toward the far side of the anchor takes the line's first character", () => {
@@ -909,6 +938,50 @@ test("visual mode: $ toward the far side of the anchor takes the line's last cha
   w.run("mode.visual");
   w.line_boundaries();
   assert.deepEqual(w.ends_after(21, 8, ["$"]), [21, 12], "from the i of five back to three, $ keeps the e of three");
+});
+
+test("visual mode: j and k land on the web page's column, also when they cross the anchor", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  w.no_goal_column();
+  w.line_moves();
+  assert.deepEqual(w.ends_after(2, 5, ["j"]), [2, 19], "from one's e to the t of two, j goes to five's f");
+  assert.deepEqual(w.ends_after(16, 4, ["j"]), [15, 19], "from four's o back to two's t, j crosses to the comma and keeps the o");
+  assert.deepEqual(w.ends_after(4, 17, ["k"]), [5, 2], "from two's t to four's u, k crosses back to one's e and keeps the t");
+  assert.deepEqual(w.ends_after(21, 16, ["k"]), [21, 2], "from five's f back to four's u, k goes to one's e");
+});
+
+test("visual mode: j onto a shorter line takes its last character, and k back returns to the goal column", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  w.geometry();
+  w.line_moves();
+  w.ends_after(8, 13, []);
+  assert.deepEqual(w.ends_then(["j"]), [8, 24], "from three's e, j goes to five's e, not past it");
+  assert.deepEqual(w.ends_then(["k"]), [8, 13], "and k goes back to three's e, the column j started at");
+});
+
+test("visual mode: a new selection, as a drag makes, drops the column of the last j", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  w.geometry();
+  w.line_moves();
+  w.ends_after(8, 13, ["j"]);
+  assert.deepEqual(w.ends_after(14, 15, ["k"]), [15, 0], "k from four's f aims at the f's column, not at three's e");
+});
+
+test("visual mode: 0 $ gg and G from either side of the anchor take the character they go to", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  w.line_boundaries();
+  assert.deepEqual(w.ends_after(4, 9, ["0"]), [5, 0], "0 back past the anchor keeps two's t");
+  assert.deepEqual(w.ends_after(21, 17, ["0"]), [21, 14]);
+  assert.deepEqual(w.ends_after(9, 6, ["$"]), [8, 13], "$ on past the anchor keeps three's t and takes its e");
+  assert.deepEqual(w.ends_after(8, 9, ["$"]), [8, 13]);
+  assert.deepEqual(w.ends_after(8, 11, ["g", "g"]), [9, 0], "gg back past the anchor keeps three's t");
+  assert.deepEqual(w.ends_after(21, 17, ["g", "g"]), [21, 0]);
+  assert.deepEqual(w.ends_after(9, 4, ["G"]), [8, 24], "G on past the anchor keeps three's t and takes five's e");
+  assert.deepEqual(w.ends_after(14, 16, ["G"]), [14, 24]);
 });
 
 test("line visual mode: v from a caret at a line's end selects the line's last character, not its break", () => {
