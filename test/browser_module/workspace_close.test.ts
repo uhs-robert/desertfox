@@ -44,6 +44,8 @@ function make_browser_window(firefox: ReturnType<typeof create_firefox>, specs: 
     fail_hide: new Set<string>(),
     adopt_returns_null: new Set<string>(),
     lazy: new Set<string>(),
+    // Another script opens a tab in this window while an adopt runs.
+    opens_during_adopt: false,
     names: () => tabs.map((tab) => `${tab.name}${tab.hidden ? " hidden" : ""}${tab.group ? ` in ${tab.group.id}` : ""}`),
   };
   const adopt_one = (tab: FakeTab) => {
@@ -52,6 +54,7 @@ function make_browser_window(firefox: ReturnType<typeof create_firefox>, specs: 
     if (browser.adopt_returns_null.has(tab.name)) return null;
     if (browser.lazy.has(tab.name)) Object.assign(moved, { hidden: tab.hidden, hidden_by: undefined, values: {} });
     take_from_source(tab);
+    if (browser.opens_during_adopt) tabs.push({ name: "stray", hidden: false, pinned: false, closing: false, hidden_by: undefined, values: {}, group: null });
     tabs.push(moved);
     return moved;
   };
@@ -242,14 +245,14 @@ test("a group that another add-on's hidden tab shares stays, and only DesertFox'
   assert.deepEqual(other_windows[0]!.names(), ["b0", "g2 hidden"]);
 });
 
-test("a tab that fails to move is logged and stays to close with the window, and the others still move", () => {
+test("a refused tab is logged and stays to close with the window, and the move stops there", () => {
   const { closing_window, other_windows, close, firefox } = fixture({ closing: [hidden_here("a1"), hidden_here("a2"), hidden_here("a3")] });
-  other_windows[0]!.fail_adopt.add("a1");
   other_windows[0]!.adopt_returns_null.add("a2");
   close();
-  assert.deepEqual(closing_window.names(), ["a0", "a1 hidden", "a2 hidden"]);
-  assert.deepEqual(other_windows[0]!.names(), ["b0", "a3 hidden"]);
-  assert.deepEqual(firefox.errors, ["DesertFox workspace close: could not move a tab: Error: adopt a1 failed", "DesertFox workspace close: Firefox refused to move a tab"]);
+  assert.deepEqual(closing_window.names(), ["a0", "a2 hidden", "a3 hidden"]);
+  assert.deepEqual(other_windows[0]!.names(), ["b0", "a1 hidden"]);
+  assert.deepEqual(other_windows[0]!.calls.filter((call) => call.startsWith("adopt")), ["adoptTab a1 at 1", "adoptTab a2 at 2"]);
+  assert.deepEqual(firefox.errors, ["DesertFox workspace close: Firefox refused to move a tab", "DesertFox workspace close: stopped: Firefox moves no tab out of this window, so its hidden tabs stay with it"]);
   // The refused swap took the values with the blank tab, so the move puts them back for the window's undo entry.
   const refused = closing_window.tabs.find((tab) => tab.name === "a2")!;
   assert.equal(refused.hidden_by, DESERTFOX);
@@ -323,4 +326,23 @@ test("a start that fails adds no close listener and logs", () => {
   assert.equal(removed, 0);
   assert.equal(browser.window.listener_count("SSWindowClosing"), 0);
   assert.match(firefox.errors.join("\n"), /DesertFox workspace close: did not start: Error: no observer/);
+});
+
+test("an adopt that throws before any tab moves is logged and ends the move, and the tab keeps its values", () => {
+  const { closing_window, other_windows, close, firefox } = fixture({ closing: [hidden_here("a1"), hidden_here("a2")] });
+  other_windows[0]!.fail_adopt.add("a1");
+  close();
+  assert.deepEqual(closing_window.names(), ["a0", "a1 hidden", "a2 hidden"]);
+  assert.deepEqual(closing_window.tabs[1]!.values, { [WORKSPACE_KEY]: '"w-a1"' });
+  assert.match(firefox.errors.join("\n"), /could not move a tab: Error: adopt a1 failed\n.*stopped/);
+});
+
+test("a tab another script opens during the adopt gets no saved values", () => {
+  const { other_windows, close } = fixture({ closing: [hidden_here("a1")] });
+  other_windows[0]!.lazy.add("a1");
+  other_windows[0]!.opens_during_adopt = true;
+  close();
+  const stray = other_windows[0]!.tabs.find((tab) => tab.name === "stray")!;
+  assert.deepEqual(stray.values, {});
+  assert.equal(stray.hidden_by, undefined);
 });

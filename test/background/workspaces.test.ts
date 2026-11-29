@@ -519,7 +519,7 @@ test("a dormant window wakes only after a window close, never on its own tab eve
   assert.deepEqual(names(), ["1", "2"]);
 });
 
-test("a dormant window wakes when every moved tab arrived shown, and the reconcile hides them", async () => {
+test("a dormant window stays dormant when every moved tab arrived shown, and the tabs keep their workspace", async () => {
   const { fake, workspaces, settled, id_of } = await started([{}, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
   await workspaces.create(1, "two");
   await settled();
@@ -529,9 +529,9 @@ test("a dormant window wakes when every moved tab arrived shown, and the reconci
   for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
   const moved = fake.state.filter((tab) => tab.window_id === 2 && tab.value === one);
   assert.equal(moved.length, 1);
-  assert.equal(moved[0]!.hidden, true);
-  assert.equal(fake.window_values.get(2), id_of("2"));
-  assert_invariant(fake, 2);
+  assert.equal(moved[0]!.hidden, false);
+  assert.equal(fake.window_values.get(2), undefined);
+  assert.equal(id_of("2"), undefined);
 });
 
 test("a wake leaves a discarded untagged tab untagged, for its restored value", async () => {

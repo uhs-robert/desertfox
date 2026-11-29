@@ -89,6 +89,7 @@
 
   // Adopted tabs arrive shown and in their sources' order, so the n-th new tab in the target is the n-th source that left.
   // Reading the new tabs after the adopt, not its return value, also covers the tabs a group adopt moved before it threw.
+  // Returns false when nothing moved, which is how Firefox refuses.
   const move_and_hide = (target, SessionStore, sources, adopt, what) => {
     const saved = new Map(sources.map((tab) => [tab, values_of(SessionStore, tab)]));
     const before = new Set(target.gBrowser.tabs);
@@ -101,14 +102,17 @@
     const left = sources.filter((tab) => !still_here(tab));
     // A source that stayed closes with the window, so its values go into the window's undo entry.
     for (const tab of sources) if (still_here(tab)) put_back(SessionStore, tab, saved.get(tab));
+    // Counts that differ mean some other code opened a tab during the adopt, so the pairing cannot be trusted.
+    const paired = arrived.length === left.length;
     arrived.forEach((tab, at) => {
-      if (left[at]) put_back(SessionStore, tab, saved.get(left[at]));
+      if (paired) put_back(SessionStore, tab, saved.get(left[at]));
       try {
         if (SessionStore.getCustomTabValue(tab, HIDDEN_BY_KEY) === EXTENSION_ID) target.gBrowser.hideTab(tab, EXTENSION_ID);
       } catch (error) {
         report(`could not hide a moved tab: ${error}`);
       }
     });
+    return arrived.length > 0;
   };
 
   // Everything runs before this returns: SessionStore collects the window right after the event.
@@ -144,8 +148,19 @@
       if (group && [...group.tabs].every((member) => moving_set.has(member))) groups.add(group);
       else loose.push(tab);
     }
-    for (const group of groups) move_and_hide(target, firefox.SessionStore, [...group.tabs], () => target.gBrowser.adoptTabGroup(group, { elementIndex: target.gBrowser.tabContainer.dragAndDropElements.length }), "a tab group");
-    for (const tab of loose) move_and_hide(target, firefox.SessionStore, [tab], () => target.gBrowser.adoptTab(tab, { tabIndex: target.gBrowser.tabs.length }), "a tab");
+    const moves = [
+      ...[...groups].map((group) => () => move_and_hide(target, firefox.SessionStore, [...group.tabs], () => target.gBrowser.adoptTabGroup(group, { elementIndex: target.gBrowser.tabContainer.dragAndDropElements.length }), "a tab group")),
+      ...loose.map((tab) => () => move_and_hide(target, firefox.SessionStore, [tab], () => target.gBrowser.adoptTab(tab, { tabIndex: target.gBrowser.tabs.length }), "a tab")),
+    ];
+    // A window closed by its last shown tab gives no sign of it here, and tabbrowser refuses every adopt out of it, each one after it
+    // opened and dropped a blank tab in the target. So the first move that gets nowhere ends the move, and the rest stay with the
+    // closed window, values and all.
+    for (const move of moves) {
+      if (!move()) {
+        report("stopped: Firefox moves no tab out of this window, so its hidden tabs stay with it");
+        return;
+      }
+    }
   };
   const on_quit_granted = () => {
     quit_granted = true;

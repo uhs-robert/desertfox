@@ -94,12 +94,13 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
   // The windows the next reconcile may wake: only a window close sets them, because only the browser module's close move brings
   // another workspace's tabs into a dormant window, and reading every tab's value on each event there would cost every user.
+  // It lives only in memory on purpose: it is set and used within one close's handling, and losing it leaves the window dormant until the next close.
   const wake_wanted = new Set<number>();
 
-  // A dormant window that holds a tab of some workspace starts workspaces as its first `create` would, with the default name.
-  // Undefined when it holds none. A moved tab whose re-hide failed arrives shown and counts too.
+  // A dormant window that holds a hidden tab of some workspace starts workspaces as its first `create` would, with the default name.
+  // Undefined when it holds none. A shown tagged tab alone never wakes it: a closed tab reopened there brings its value back.
   async function wake_if_holding(window_id: number): Promise<string | undefined> {
-    if (!(await tagged_tabs(window_id)).some((tab) => tab.workspace !== undefined && !tab.pinned)) return undefined;
+    if (!(await tagged_tabs(window_id)).some((tab) => tab.hidden && tab.workspace !== undefined)) return undefined;
     const first = await registry_turn(async () => {
       const live = await live_ids();
       const entries = await read_entries();

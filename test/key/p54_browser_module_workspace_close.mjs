@@ -192,10 +192,16 @@ export async function run_cases(context) {
   await run_case("closing the window's last shown tab keeps its hidden workspace, values included, in the closed window", async () => {
     const tag = "p54wc_last_tab";
     const { closing_id, workspace } = await window_with_hidden_workspace(tag);
+    // Each refused adopt opens and drops a blank tab in the target, so the move stops at the first one.
+    const main_id = await background(`browser.windows.getAll().then((windows) => windows.find((win) => win.id !== ${closing_id}).id)`);
+    on_teardown(() => chrome(`(async () => { Services.desertfox_key_test_unwatch_opens?.(); delete Services.desertfox_key_test_unwatch_opens; delete Services.desertfox_key_test_opens; })()`));
+    await in_window(main_id, `Services.desertfox_key_test_opens = 0; const count = () => Services.desertfox_key_test_opens++; win.gBrowser.tabContainer.addEventListener("TabOpen", count); Services.desertfox_key_test_unwatch_opens = () => win.gBrowser.tabContainer.removeEventListener("TabOpen", count);`);
     await in_window(closing_id, `win.BrowserCommands.closeTabOrWindow();`);
     await poll_until("the closed window to go", async () => !(await background(`browser.windows.getAll().then((windows) => windows.some((win) => win.id === ${closing_id}))`)), { timeout_ms: 8000 });
     await steps.wait_main_window_focus();
     expect((await tabs_with(tag)).length === 0, "the hidden tabs moved, so this Firefox lets an adopt out of a window closed by its last tab");
+    const opens = await chrome(`(async () => Services.desertfox_key_test_opens)()`);
+    expect(opens === 1, `the move did not stop at the first refused adopt: ${opens} tabs opened in the main window`);
     await background(`browser.sessions.getRecentlyClosed({ maxResults: 1 }).then(([closed]) => browser.sessions.restore(closed.window.sessionId))`);
     await poll_until(
       "the reopened window's hidden tabs with their workspace",
