@@ -42,11 +42,11 @@ test("the default keymap gives the media mode its own keys and the inherited med
 });
 
 test("a remapped which-key key follows, and an unbound one takes no row", () => {
-  const remapped = compiled({ media: { "?": "", W: { id: "help.whichkey" } } });
+  const remapped = compiled({ media: { "?": null, W: { id: "help.whichkey" } } });
   assert.ok(pairs(media_rows_of(remapped, tree_of(remapped), real_check, true)).includes("W=which_key"));
   assert.ok(!pairs(media_rows_of(remapped, tree_of(remapped), real_check, true)).includes("?=which_key"));
-  const unbound = compiled({ media: { "?": "" } });
-  assert.deepEqual(pairs(media_rows_of(unbound, tree_of(unbound), real_check, true)).filter((row) => row.endsWith("=which_key")), ["<A-?>=which_key"]);
+  const unbound = compiled({ media: { "?": null, "<A-?>": null } });
+  assert.deepEqual(pairs(media_rows_of(unbound, tree_of(unbound), real_check, true)).filter((row) => row.endsWith("=which_key")), []);
 });
 
 test("a remap in the media section follows, and an unbound key takes no row", () => {
@@ -112,4 +112,5 @@ test("a module without media_which_key gets no which_key row, so ? stays the pag
   assert.equal(state().which_key?.media, undefined);
   await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode, HELLO_FEATURE_BITS.media_which_key]);
   assert.ok(pairs(state().media_keys).includes("?=which_key"));
+  assert.ok(state().which_key?.media);
 });
