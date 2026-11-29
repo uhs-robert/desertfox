@@ -8,6 +8,7 @@
 // Digits before a key are a count, read here and not by the extension: before j, k, h or l it repeats the move, up to 100 times. Before G, gg and the other rows it is dropped. Before a key that falls through, the digits go into the walk, so `3gt` and `3:` run as on a page. Digits typed in a search box stay text.
 // `/` in the strip opens the extension's command line as a find of the strip's tabs (`strip_find.ask`). Each key, Enter and Escape reach this file as `strip_find.search`, which matches tab titles and addresses and highlights them. n and N move between the matches.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
+// Space in the strip marks the focused tab in Firefox's own tab selection, so the tab keys of the range (d, yy, p and the rest) act on the marks with no range, and J and K move the focused tab or the marked tabs. The first Escape clears the marks.
 // The first keys of a longer row, of the sidebar table, a `hint.browser` binding or the range, go to the core (`set_pending_keys`), so the which-key panel lists what can follow.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
 
@@ -42,6 +43,8 @@
     if (once_missing) core.log_once(`the core has no ${once_missing}, so <A-o> stays off in the sidebar`);
     const range_missing = ["tab_range_row", "tab_range_end", "send"].find((name) => typeof core[name] !== "function");
     if (range_missing) core.log_once(`the core has no ${range_missing}, so v starts no tab range in the strip`);
+    // The tab keys act on the marks through a range the module starts itself, which needs the keys of the `v` row.
+    const marks_route_missing = range_missing || typeof core.sidebar_keys_for !== "function";
 
     // The keys of a text field in a panel come from the insert table, as on a page. An older core lacks the calls, and the field keeps only the Escape of the sidebar table.
     const field_keys_missing = ["insert_row", "show_root_list", "hide_root_list"].find((name) => typeof core[name] !== "function");
@@ -65,6 +68,11 @@
     const VISUAL = "sidebar.visual";
     const FIND_NEXT = "sidebar.find_next";
     const FIND_PREV = "sidebar.find_prev";
+    const MARK = "sidebar.mark";
+    const MOVE_DOWN = "sidebar.move_down";
+    const MOVE_UP = "sidebar.move_up";
+    // The rows that mean something in the strip only. Outside it they stay unbound, so J and Space fall through to the page keys.
+    const STRIP_ONLY = new Set([FIND_NEXT, FIND_PREV, MARK, MOVE_DOWN, MOVE_UP]);
     const ESCAPE = "<Escape>";
     const { is_field, deep_active } = core;
     const has_function = (object, name) => typeof object?.[name] === "function";
@@ -106,7 +114,7 @@
     const runs_in = (id, place) => {
       if (!Object.hasOwn(ACTIONS, id)) return false;
       if (id === "sidebar.close_item") return place.kind === "strip" || place.panel === "opentabs";
-      if (id === VISUAL || id === FIND_NEXT || id === FIND_PREV) return place.kind === "strip";
+      if (id === VISUAL || STRIP_ONLY.has(id)) return place.kind === "strip";
       return true;
     };
 
@@ -121,8 +129,8 @@
       if (row.prefix) return place.field ? { take: false } : { take: true, pending: token };
       if (place.field && row.id !== LEAVE) return { take: false };
       if (!runs_in(row.id, place)) {
-        // n and N have no meaning outside the strip, so they stay unbound there and fall through to the page keys, as before the find. Any other row keeps shadowing its key: `d` in history must not close a tab.
-        return row.id === FIND_NEXT || row.id === FIND_PREV ? { take: false, unbound: true, held: pending } : { take: false };
+        // n, N, Space, J and K have no meaning outside the strip, so they stay unbound there and fall through to the page keys, as before the find. Any other row keeps shadowing its key: `d` in history must not close a tab.
+        return STRIP_ONLY.has(row.id) ? { take: false, unbound: true, held: pending } : { take: false };
       }
       return { take: true, id: row.id, keys: pair?.id ? [pending, token] : [token] };
     }
@@ -201,6 +209,74 @@
       win.gBrowser.removeTab(where.current);
       return true;
     }
+
+    // ---- The marks. Firefox's own tab selection holds them, so `tab.act` acts on them and the tabs wear the native look. The active tab is always in the selection, so it alone is no mark.
+
+    const marked_tabs = (win) => {
+      const tabs = win.gBrowser.selectedTabs;
+      return Array.isArray(tabs) && tabs.length > 1 ? tabs : [];
+    };
+
+    // Space. A group label takes no mark. The active tab stays in the selection, since taking it out would switch tabs.
+    function strip_mark(win) {
+      const where = strip_items(win);
+      const { gBrowser } = win;
+      if (!where || !has_function(gBrowser, "addToMultiSelectedTabs") || !has_function(gBrowser, "removeFromMultiSelectedTabs")) return false;
+      const tab = where.current;
+      if (!is_tab(tab) || tab === gBrowser.selectedTab) return true;
+      if (tab.multiselected) gBrowser.removeFromMultiSelectedTabs(tab);
+      else gBrowser.addToMultiSelectedTabs(tab);
+      return true;
+    }
+
+    // The first Escape clears the marks. Returns whether it did.
+    function clear_marks(win) {
+      if (marked_tabs(win).length === 0 || !has_function(win.gBrowser, "clearMultiSelectedTabs")) return false;
+      win.gBrowser.clearMultiSelectedTabs();
+      return true;
+    }
+
+    // The moves of `moving` one place on, as { tab, target } steps in the order to run them, or undefined when any tab cannot step.
+    // A tab never changes group: it steps over a whole group in its way, and stops at the edge of its own. It never crosses between the pinned and the other tabs.
+    // The marked tabs step one by one, the one nearest the end first, so each keeps the gap it had. One that cannot step stops the whole move.
+    function plan_move(items, moving, down) {
+      const layout = [...items];
+      const steps = [];
+      for (const tab of down ? [...moving].reverse() : moving) {
+        const at = layout.indexOf(tab);
+        const next = layout[at + (down ? 1 : -1)];
+        if (!next || Boolean(next.pinned) !== Boolean(tab.pinned)) return undefined;
+        const group = next.group ?? null;
+        // A label of the tab's own group is the edge of that group, which the tab never leaves.
+        const same_group = is_tab(next) && group === (tab.group ?? null);
+        if (!same_group && tab.group) return undefined;
+        layout.splice(at, 1);
+        if (same_group) {
+          layout.splice(at + (down ? 1 : -1), 0, tab);
+          steps.push({ tab, target: next });
+          continue;
+        }
+        const span = layout.map((item, index) => (item.group === group ? index : -1)).filter((index) => index >= 0);
+        layout.splice(down ? span.at(-1) + 1 : span[0], 0, tab);
+        steps.push({ tab, target: group });
+      }
+      return steps;
+    }
+
+    // J and K: the marked tabs, else the focused tab. The focus stays on the row it had, which moves with its tab.
+    const strip_move = (down) => (win) => {
+      const where = strip_items(win);
+      const { gBrowser } = win;
+      if (!where || !has_function(gBrowser, down ? "moveTabsAfter" : "moveTabsBefore")) return false;
+      if (!is_tab(where.current)) return true;
+      const marked = marked_tabs(win);
+      const moving = marked.length > 0 ? where.items.filter((item) => marked.includes(item)) : [where.current];
+      const steps = plan_move(where.items, moving, down);
+      if (!steps) return true;
+      for (const { tab, target } of steps) gBrowser[down ? "moveTabsAfter" : "moveTabsBefore"]([tab], target);
+      where.strip.ariaFocusedItem = where.current;
+      return true;
+    };
 
     function all_tabs_panel(win) {
       if (!has_function(win.gTabsPanel, "showAllTabsPanel")) return false;
@@ -391,6 +467,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
     function leave(win, place) {
       // The highlight ends with the strip's Escape too, and the text stays for n and N.
       if (place.kind === "strip" && finds.has(win)) clear_highlight(win, finds.get(win));
+      // Marks go first, and a second Escape leaves.
+      if (place.kind === "strip" && clear_marks(win)) return true;
       if (place.field) {
         const list = list_of(place.doc);
         if (has_function(list, "focus")) {
@@ -413,6 +491,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       "sidebar.filter": { panel: panel_filter, strip: strip_filter },
       [FIND_NEXT]: { panel: () => false, strip: strip_find_again(false) },
       [FIND_PREV]: { panel: () => false, strip: strip_find_again(true) },
+      [MARK]: { panel: () => false, strip: strip_mark },
+      [MOVE_DOWN]: { panel: () => false, strip: strip_move(true) },
+      [MOVE_UP]: { panel: () => false, strip: strip_move(false) },
       [LEAVE]: { panel: leave, strip: leave },
       [VISUAL]: { panel: () => false, strip: (win, place, keys) => start_range(win, keys) },
     };
@@ -573,6 +654,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
     const snapshot = (event) => ({ key: event.key, code: event.code, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey });
     function drop_held(record) {
       record.pending = undefined;
+      record.mark_held = undefined;
       record.hint_held = [];
       record.count = [];
       record.held_event = undefined;
@@ -777,13 +859,28 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
     // The reply's `value` says when the extension's range is over: after an action, or for a key that came once it was. A refused start leaves no range either. A refused action keeps it.
     const RANGE_OFF = "off";
 
+    // The extension's start and each move set the selection to the range alone. A range that holds marks puts them back after each reply, and sends the next key only then, so an action never reads a selection without them.
+    // An `implicit` range is one the module starts for a tab key typed with marks and no range. It ends with the reply to that key, whether the action ran or not.
+    function restore_marks(win, marks) {
+      for (const tab of marks) if (tab.isConnected && !tab.closing && !tab.multiselected && has_function(win.gBrowser, "addToMultiSelectedTabs")) win.gBrowser.addToMultiSelectedTabs(tab);
+    }
+
     function send_range_key(win, range, request, keys) {
+      const holds_marks = range?.marks !== undefined;
+      if (holds_marks && range.sending) return void range.queue.push([request, keys]);
+      if (holds_marks) range.sending = true;
       const sent = core.send(request, { keys: keys.join(" ") }, (reply) => {
         if (range === undefined || ranges.get(win) !== range) return;
-        if (reply.value === RANGE_OFF || (!reply.ok && request === RANGE_START)) {
+        if (reply.value === RANGE_OFF || (!reply.ok && request === RANGE_START) || (range.implicit && request === RANGE_KEY)) {
           ranges.delete(win);
           retell_pending(win);
+          return;
         }
+        if (!holds_marks) return;
+        restore_marks(win, range.marks);
+        range.sending = false;
+        const next = range.queue.shift();
+        if (next) send_range_key(win, range, ...next);
       });
       if (sent.ok) return;
       core.log_once(`a tab range key was not sent to DesertFox: ${sent.problem}`);
@@ -794,12 +891,42 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       const where = strip_items(win);
       if (range_missing || !where || !is_tab(where.current) || !core.tab_range_end(win)) return false;
       // Firefox moves the focus to the new tab only from the old one. From the strip's container it blurs it, and the focus would leave the strip.
+      // The switch clears the selection, so the marks are read first and put back once the extension has started the range.
+      const marks = marked_tabs(win);
       if (has_function(where.current, "focus")) where.current.focus();
       win.gBrowser.selectedTab = where.current;
-      const range = { pending: undefined };
+      const range = { pending: undefined, ...(marks.length > 0 && { marks, sending: false, queue: [] }) };
       ranges.set(win, range);
       send_range_key(win, range, RANGE_START, keys);
       return true;
+    }
+
+    // A tab key of the range table (d, yy, p) typed in the strip with marks and no range: the module starts a range at the active tab and sends the key behind the start, so the extension's action reads the marks. The first key of a two-key row waits in `record.mark_held`, or in the sidebar's own held key when both tables begin with it (g of gg and ga).
+    // True when the key is taken.
+    function marks_key(win, record, place, token) {
+      const held = record.mark_held;
+      record.mark_held = undefined;
+      if (place.kind !== "strip" || marks_route_missing || record.hint_held.length > 0) return false;
+      const marks = marked_tabs(win);
+      const start_keys = marks.length > 0 ? core.sidebar_keys_for(win, VISUAL) : undefined;
+      if (!start_keys) return false;
+      const first = record.pending ?? held;
+      const pair = first === undefined ? undefined : core.tab_range_row(win, [first, token]);
+      const keys = pair?.kind === "act" ? [first, token] : [token];
+      const row = pair?.kind === "act" ? pair : core.tab_range_row(win, [token]);
+      if (row?.kind === "act") {
+        drop_held(record);
+        const range = { pending: undefined, implicit: true, marks, sending: false, queue: [] };
+        ranges.set(win, range);
+        send_range_key(win, range, RANGE_START, start_keys);
+        send_range_key(win, range, RANGE_KEY, keys);
+        return true;
+      }
+      if (row?.prefix && !core.sidebar_row(win, [token])) {
+        record.mark_held = token;
+        return true;
+      }
+      return false;
     }
 
     // `tell` sends the extension the range table's end, for an end the extension did not see: a key off the table, a focus move.
@@ -944,6 +1071,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       }
       const range = ranges.get(win);
       if (range && range_key(win, range, place, token)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (marks_key(win, record, place, token)) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1153,6 +1285,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
           ranges.clear();
           for (const win of records.keys()) retell_pending(win);
         });
+      // Space, J and K in the strip are plain actions of this file, so the flag needs nothing from the core but the flag call.
+      if (typeof core.set_hello_flag === "function") core.set_hello_flag("strip_marks", true);
       if (!find_missing) {
         core.register_kind("strip_find.search", strip_find_search);
         // Said last, so the extension sends the n and N rows only to a module that runs them.

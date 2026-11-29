@@ -18,6 +18,9 @@ const SIDEBAR_COMMANDS = {
   "sidebar.visual": { name: "sidebar_visual", label: "Select a range of tabs", intent: "Start a tab range at the focused tab of vertical tabs." },
   "sidebar.find_next": { name: "sidebar_find_next", label: "Next tab match", intent: "Go to the next tab that matches the strip find." },
   "sidebar.find_prev": { name: "sidebar_find_prev", label: "Previous tab match", intent: "Go to the previous tab that matches the strip find." },
+  "sidebar.mark": { name: "sidebar_mark", label: "Mark the tab", intent: "Mark or unmark the focused tab of vertical tabs." },
+  "sidebar.move_down": { name: "sidebar_move_down", label: "Move the tabs down", intent: "Move the focused or marked vertical tabs one place down." },
+  "sidebar.move_up": { name: "sidebar_move_up", label: "Move the tabs up", intent: "Move the focused or marked vertical tabs one place up." },
 } as const satisfies Record<SidebarCommandId, { name: string; label: string; intent: string }>;
 
 for (const [id, { name, label, intent }] of Object.entries(SIDEBAR_COMMANDS)) {
