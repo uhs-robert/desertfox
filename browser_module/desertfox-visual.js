@@ -118,13 +118,15 @@
     const START_POINTS = [[0.25, 0.25], [0.5, 0.3], [0.3, 0.5], [0.5, 0.5], [0.2, 0.15], [0.6, 0.2], [0.4, 0.7], [0.15, 0.4]];
 
     // Puts Firefox's own selection where visual mode starts: the target's contents, the selection that exists, or the text at a point of the view. Gives false when there is none, so no mode starts.
-    function select_for_visual(doc, target, line) {
+    // `started`, when given, receives the caret the selection grew from, so line visual mode can keep its exact character.
+    function select_for_visual(doc, target, line, started) {
       const selection = doc.defaultView.getSelection();
       if (target) {
         selection.selectAllChildren(target);
         return !selection.isCollapsed;
       }
       // A caret that sits on no text (about:config leaves it in its toolbar after a search) extends over nothing, so the points below take over.
+      if (started && selection.rangeCount > 0) started.caret = { node: selection.focusNode, offset: selection.focusOffset };
       if (selection.rangeCount > 0 && extend_here(selection, line)) return true;
       // No text to extend over: try a few points of the view until one has some.
       const view = doc.defaultView;
@@ -132,6 +134,7 @@
         const place = doc.caretPositionFromPoint?.(view.innerWidth * x, view.innerHeight * y);
         if (!place) continue;
         selection.collapse(place.offsetNode, place.offset);
+        if (started) started.caret = { node: place.offsetNode, offset: place.offset };
         if (extend_here(selection, line)) return true;
       }
       return false;
@@ -597,7 +600,11 @@
         if (doc !== top_doc) listen(record, doc.defaultView, "focusin", focus_moved, true);
         if (mode === "caret") {
           if (!(given && caret_at_first_text(doc, given))) start_caret_on_text(record);
-        } else if (!select_for_visual(doc, given, mode === "visual_line")) return void leave(win);
+        } else {
+          const started = {};
+          if (!select_for_visual(doc, given, mode === "visual_line", started)) return void leave(win);
+          if (mode === "visual_line" && started.caret) record.anchor = record.focus = started.caret;
+        }
         report(record, mode);
       } catch (error) {
         core.log_once(`visual mode ended after an error: ${error}`);
