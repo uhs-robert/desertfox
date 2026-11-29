@@ -1,4 +1,4 @@
-// The browser module's popup walk with real keys: j, k, h and l in the app menu, a context menu, a menu bar menu, a select popup, the Library and Page Info, and the keys it leaves alone.
+// The browser module's popup walk with real keys: j, k, h, l, gg and G in the app menu, a context menu, a menu bar menu, a select popup, the Library and Page Info, and the keys it leaves alone.
 // Also j and k in the address bar's results once Tab or Down moved into them.
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
@@ -112,6 +112,33 @@ export async function run_cases(context) {
     }
     expect(seen[0] !== null && seen[0] !== seen[1], `j did not move through the context menu: ${seen.join(", ")}`);
     expect((await page_scroll()) === before, "j scrolled the page under the context menu");
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to close the context menu", async () => (await menu_item("#contentAreaContextMenu")).state === "closed");
+    await close_selected_tab();
+  });
+
+  await walk_case("in a context menu G moves to the last item and gg to the first, and a g with another key after it does not", async () => {
+    await home("pw_context");
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("-M", "shift", "-k", "F10", "-m", "shift");
+    await poll_until("the context menu to open", async () => (await menu_item("#contentAreaContextMenu")).state === "open");
+    await sleep(300);
+    const active = async () => {
+      await sleep(200);
+      return (await menu_item("#contentAreaContextMenu")).active;
+    };
+    await press_keys("-M", "shift", "-k", "g", "-m", "shift");
+    const last = await active();
+    await press_keys("g");
+    await press_keys("g");
+    const first = await active();
+    expect(last !== null && first !== null && first !== last, `G and gg did not reach two ends: ${first}, ${last}`);
+    await press_keys("-M", "shift", "-k", "g", "-m", "shift");
+    expect((await active()) === last, "G did not return to the last item");
+    await press_keys("g");
+    await press_keys("j");
+    await sleep(200);
     await press_keys("-k", "Escape");
     await poll_until("Escape to close the context menu", async () => (await menu_item("#contentAreaContextMenu")).state === "closed");
     await close_selected_tab();
@@ -337,6 +364,15 @@ export async function run_cases(context) {
       }
     });
 
+  await results_case("pw_results_end", "in the address bar G selects the last row after Tab and stays there, and a g types", async () => {
+    await type_into_results();
+    await result_step(["-k", "Tab"], "Tab to move into the results", (now) => now.row === 1);
+    await result_step(["G"], "G to select the last row", (now) => now.row > 1 && now.row >= now.rows - 2);
+    const last = (await results()).row;
+    await result_step(["G"], "G to stay on the last row", (now) => now.row === last);
+    await result_step(["g"], "g to type into the address", (now) => now.value.endsWith("g"));
+  });
+
   await results_case("pw_results", "in the address bar j and k type until Tab or Down moves into the results, then walk them", async () => {
     await type_into_results();
     await result_step(["-k", "Tab"], "Tab to move into the results", (now) => now.row === 1);
@@ -470,6 +506,50 @@ export async function run_cases(context) {
     await sleep(300);
     await press_keys("-k", "Escape");
     await poll_until("Escape to close the Library", async () => (await library_state()) === null);
+  });
+
+  // Chrome hints and the walk run together here: the walk holds the g of gg and gB, and starts chrome hints through the lent start for gB.
+  const library_layers = () => chrome(`(async () => ${LIBRARY}?.document.querySelectorAll(".desertfox-chrome-hints").length ?? 0)()`);
+  await walk_case("in the Library G goes to the last row, gg to the first, and gB still starts chrome hints", async () => {
+    await home("pw_library_ends");
+    await open_library();
+    await press_keys("G");
+    await poll_until("G to reach a later row", async () => (await library_state()).row > 0);
+    const last = (await library_state()).row;
+    await press_keys("g", "g");
+    await poll_until("gg to go back to the first row", async () => (await library_state()).row === 0);
+    await press_keys("G");
+    await poll_until("G to reach the last row again", async () => (await library_state()).row === last);
+    expect((await library_layers()) === 0, "a g key started chrome hints before gB");
+    await press_keys("g", "B");
+    await poll_until("gB to start chrome hints in the Library", async () => (await library_layers()) > 0, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to end the labels", async () => (await library_layers()) === 0);
+    await press_keys("g", "j");
+    await sleep(300);
+    expect((await library_layers()) === 0, "g then j started chrome hints");
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to close the Library", async () => (await library_state()) === null);
+  });
+
+  await walk_case("in the app menu G goes to the last item and gg to the first", async () => {
+    await home("pw_app_menu_ends");
+    await focus_page();
+    await chrome(`(async () => { ${W}.PanelUI.show(); })()`);
+    await poll_until("the app menu to open", async () => (await app_menu_focus()).state === "open");
+    await sleep(300);
+    await press_keys("j");
+    await sleep(150);
+    const second = (await app_menu_focus()).focused;
+    await press_keys("G");
+    await sleep(300);
+    const last = (await app_menu_focus()).focused;
+    await press_keys("g", "g");
+    await sleep(300);
+    const first = (await app_menu_focus()).focused;
+    expect(last !== first && last !== second && first !== null, `G and gg did not reach the ends: ${first}, ${second}, ${last}`);
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to close the app menu", async () => (await app_menu_focus()).state === "closed");
   });
 
   await walk_case("in Page Info j moves to the next section and k back, and Escape closes it", async () => {

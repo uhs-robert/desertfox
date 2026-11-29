@@ -34,8 +34,8 @@ bound: 566 (normal 286, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `l` | `scroll.pixels --dx=50` | Scroll right | yes |
 | `j` | `scroll 10` (while a list item holds the focus: `page.send_key --key=ArrowDown --key_code=40`) | Scroll down | yes |
 | `k` | `scroll -10` (while a list item holds the focus: `page.send_key --key=ArrowUp --key_code=38`) | Scroll up | yes |
-| `gg` | `scroll.to 0` | Scroll to top | yes |
-| `G` | `scroll.to 100` | Scroll to bottom | yes |
+| `gg` | `scroll.to 0` (while a list item holds the focus: `page.send_key --key=Home --key_code=36`) | First item, or scroll to top | yes |
+| `G` | `scroll.to 100` (while a list item holds the focus: `page.send_key --key=End --key_code=35`) | Last item, or scroll to bottom | yes |
 | `$` | `scroll.to --x 100` | Scroll to right edge | yes |
 | `^` | `scroll.to --x 0` | Scroll to left edge | yes |
 | `<C-d>` | `scroll.pages --fraction=0.5` | Scroll half page down | yes |
