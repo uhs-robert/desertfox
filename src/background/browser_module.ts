@@ -2,6 +2,7 @@
 // the toolbar switch, the single-key bindings and the locked-page key tree the module may run, and per tab the mode and whether DesertFox is live there. It also reads the module's hello and records what became of it.
 // Everything here is a copy rebuilt from stored data (the keymap, the disabled flag, the tab mode records), so a background restart loses nothing. An extension reload empties `storage.session`, and the module then claims nothing until the start writes the state again.
 
+import { resolve_mode_parents } from "../shared/keys/mode_parents.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch, TreeNode } from "../shared/prefix_tree.ts";
 import type { CommandMeta, Mode } from "../shared/command.ts";
@@ -75,6 +76,7 @@ import {
   validate_message,
   validate_message_list,
   VISUAL_REPORT_MODES,
+  MAX_NOTICE_COUNTS,
   MEDIA_MODE_ACTIONS,
   validate_module_state,
   validate_scope_tree,
@@ -448,7 +450,7 @@ function drop_deepest_panels(panels: Record<string, WhichKeyTablePanel>, max: nu
 }
 
 // The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. Over the panel or byte limit, the deepest panels are left out first. Undefined when which-key is off or the table still fails.
-export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false, hint_inspect = false, max_panels = LEGACY_MAX_WHICH_KEY_PANELS, hint_grab = false, hint_media_mode = false, hint_grab_move = false, hint_items = false): WhichKeyTable | undefined {
+export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false, hint_inspect = false, max_panels = LEGACY_MAX_WHICH_KEY_PANELS, hint_grab = false, hint_media_mode = false, hint_grab_move = false, hint_items = false, media_which_key = false): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
   if (!normal || !(delay_ms >= 0)) return undefined;
@@ -497,7 +499,11 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   // The hint mode key list is the `hint` tree whole: the scope tree cuts the normal keys only, and a session lists all its keys.
   const hint_branch = current_keymap(keymap)?.modes.hint;
   const hint = hint_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(hint_branch, [], find_command, border)) : undefined;
-  const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }) };
+  // The media mode's list is its own keys with the parent's resolved in, as the web page's panel shows them.
+  const current = current_keymap(keymap);
+  const media_branch = media_which_key ? current && resolve_mode_parents(current.modes, current.mode_parents).media : undefined;
+  const media = media_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(media_branch, [], find_command, border)) : undefined;
+  const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }), ...(media && { media }) };
   // The mode sets stay while the trim below fits the table. They go only in the fallback for a table that fails for another reason.
   const candidate = Object.keys(modes).length > 0 ? { ...table, modes } : table;
   // Panels at real density pass the panel limit and then the byte limit, so the deepest go on until the table fits, not the whole table.
@@ -660,8 +666,14 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_media_mode = false;
   // The same for `hint_grab_move`: the `;G` keys, the other `;g` sources and the grab mode's start step.
   let hello_grab_move = false;
+  // The same for `media_which_key`: `?` in the media mode and its key list.
+  let hello_media_which_key = false;
+  // The same for `media_info`: `i` in the media mode.
+  let hello_media_info = false;
   // The same for `item_mode`: the `I` pick, `mode.item` and the item key tables.
   let hello_item_mode = false;
+  // The same for `item_keys_2`: the tree keys of item mode get a dead row.
+  let hello_item_keys_2 = false;
   // Whether that hello says the module reads the caret tables. An older module keeps its fixed table, so it gets none.
   let hello_caret_keys = false;
   // Whether that hello says the module starts hints for a typed `hint` line, so `;;` opens the line there.
@@ -773,11 +785,12 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   // A tab whose `tab_exists` lookup is still pending. The gap's expiry never touches it, so no second notice for the tab starts while the first waits.
   const notice_lookups = new Set<number>();
   const show_module_notice = async (args: ModuleArgs): Promise<void> => {
-    const { tab_id, notice, n } = args;
+    const { tab_id, notice, n, ns } = args;
     if (!deps.show_notice || !deps.tab_exists || typeof tab_id !== "number" || !Number.isInteger(tab_id) || typeof notice !== "string" || !Object.hasOwn(MODULE_NOTICES, notice)) return;
     if (n !== undefined && (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > MAX_NOTICE_COUNT)) return;
+    if (ns !== undefined && (!Array.isArray(ns) || ns.length > MAX_NOTICE_COUNTS || Array.from(ns as unknown[]).some((each) => typeof each !== "number" || !Number.isInteger(each) || each < 0 || each > MAX_NOTICE_COUNT))) return;
     const { kind, text: template } = MODULE_NOTICES[notice as ModuleNoticeId];
-    const text = template(n);
+    const text = template(n, ns as number[] | undefined);
     if (text === undefined) return;
     const now = deps.now();
     for (const [id, at] of delivered_notice_at) if (now - at >= NOTICE_MIN_GAP_MS) delivered_notice_at.delete(id);
@@ -889,16 +902,22 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_strip_marks = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_marks");
     const had_media_mode = hello_media_mode;
     hello_media_mode = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_media_mode");
+    const had_media_info = hello_media_info;
+    hello_media_info = checked_hello.ok && has_hello_feature(checked_hello.value, "media_info");
+    const had_media_which_key = hello_media_which_key;
+    hello_media_which_key = checked_hello.ok && has_hello_feature(checked_hello.value, "media_which_key");
     const had_grab_move = hello_grab_move;
     hello_grab_move = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_grab_move");
     const had_item_mode = hello_item_mode;
     hello_item_mode = checked_hello.ok && has_hello_feature(checked_hello.value, "item_mode");
+    const had_item_keys_2 = hello_item_keys_2;
+    hello_item_keys_2 = checked_hello.ok && has_hello_feature(checked_hello.value, "item_keys_2");
     const had_caret_keys = hello_caret_keys;
     hello_caret_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "caret_keys");
     const had_cmdline_hints = hello_cmdline_hints;
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -929,8 +948,11 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_which_key_256 = false;
       hello_hint_media = false;
       hello_media_mode = false;
+      hello_media_which_key = false;
+      hello_media_info = false;
       hello_grab_move = false;
       hello_item_mode = false;
+      hello_item_keys_2 = false;
       hello_caret_keys = false;
       hello_cmdline_hints = false;
       devtools_keys_sent = false;
@@ -966,13 +988,14 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const locked_keys = (check_args: CheckCommandArgs) => {
       const scope = keymap && line_commands && scope_tree_of(keymap, line_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode) : undefined, check_args };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key) : undefined, check_args };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
-    // An older module refuses the whole tree for one `media.act` action it does not know, so the media mode's actions wait for `hint_media_mode`.
-    const with_media_mode: CheckCommandArgs = hello_media_mode ? deps.check_args : (id, args) => {
+    // An older module refuses the whole tree for one `media.act` action it does not know, so the media mode's actions wait for `hint_media_mode`, and `info` for `media_info`.
+    const with_media_mode: CheckCommandArgs = (id, args) => {
       const checked = deps.check_args(id, args);
-      return id === "media.act" && MEDIA_MODE_ACTIONS.includes(String(checked?.["action"])) ? undefined : checked;
+      const action = String(checked?.["action"]);
+      return id === "media.act" && ((!hello_media_mode && MEDIA_MODE_ACTIONS.includes(action)) || (!hello_media_info && action === "info")) ? undefined : checked;
     };
     const with_visual: CheckCommandArgs = hello_visual ? with_media_mode : (id, args) => {
       const checked = with_media_mode(id, args);
@@ -991,9 +1014,9 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
     const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args) : undefined;
-    const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args) : undefined;
+    const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
     const grab_keys = hello_grab_move ? grab_rows_of(keymap, deps.check_args) : undefined;
-    const item_keys = hello_item_mode ? item_rows_of(keymap, deps.check_args) : undefined;
+    const item_keys = hello_item_mode ? item_rows_of(keymap, deps.check_args, hello_item_keys_2) : undefined;
     await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }) });
     request_hello_read();
     request_messages_read();

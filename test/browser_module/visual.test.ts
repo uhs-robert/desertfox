@@ -363,6 +363,62 @@ test("line visual mode keeps the character the caret sat on through j, o and v, 
   assert.deepEqual(ends(w.shown.selection), [7, 2], "the selection starts at the character j reached");
 });
 
+// Line visual mode with a scripted focus x. `hits` holds the x each hit test got, and `at.left` is where the focus shows.
+const goal_world = (hit: (x: number) => unknown = () => ({ offsetNode: TEXT[1], offset: 8 })) => {
+  const w = line_world();
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 2, focusNode: TEXT[1], focusOffset: 6 });
+  w.type("V");
+  const hits: number[] = [];
+  const at = w.shown.focus_place as { left?: number };
+  at.left = 200;
+  w.shown.document.caretPositionFromPoint = (x: number) => (hits.push(x), hit(x));
+  return { w, hits, at };
+};
+
+test("line visual mode hit-tests the x the first j started at, not the end of a shorter line", () => {
+  const { w, hits, at } = goal_world();
+  w.shown.selection.calls.length = 0;
+  w.type("j");
+  const first = w.shown.selection.calls.filter((call) => call.startsWith("ends "));
+  assert.ok(first.includes("ends 2 8"), `the focus went to the hit place, ends calls: ${first}`);
+  at.left = 40;
+  w.type("j");
+  assert.deepEqual(ends(w.shown.selection), [0, 9], "the screen still shows whole lines");
+  w.type("k");
+  assert.deepEqual(hits, [200, 200, 200]);
+});
+
+test("a move that is not j or k, o, and a mode switch drop the line visual x goal", () => {
+  for (const clear of [["l"], ["o"], ["v", "V"]]) {
+    const { w, hits, at } = goal_world();
+    w.type("j");
+    at.left = 70;
+    clear.forEach((key) => w.type(key));
+    w.type("j");
+    assert.deepEqual(hits, [200, 70], `after ${clear.join(" ")} the x is read again`);
+  }
+});
+
+test("a hit that lands more than a line from the focus line keeps the place Firefox chose", () => {
+  // The mock line is 20 high, so a rect 100 lower is five lines away.
+  const { w } = goal_world(() => {
+    Object.assign(w.shown.focus_place, { top: 110, bottom: 130 });
+    return { offsetNode: TEXT[1], offset: 8 };
+  });
+  w.shown.selection.calls.length = 0;
+  w.type("j");
+  const ends_calls = w.shown.selection.calls.filter((call) => call.startsWith("ends "));
+  assert.ok(ends_calls.includes("ends 2 8") && ends_calls.includes("ends 2 7"), `the hit was tried, then Firefox's place restored: ${ends_calls}`);
+});
+
+test("a hit test with no place keeps the move Firefox made", () => {
+  const { w, hits } = goal_world(() => null);
+  assert.doesNotThrow(() => w.type("j"));
+  assert.deepEqual(ends(w.shown.selection), [0, 9]);
+  assert.deepEqual(hits, [200]);
+});
+
 test("line visual mode entered directly keeps the caret character, so j, o and v land where the web does", () => {
   const w = line_world();
   const { selection } = w.shown;

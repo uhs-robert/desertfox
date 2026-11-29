@@ -4,6 +4,9 @@ import { MAX_PAGE_LINKS, MAX_PAGE_LINKS_BYTES } from "../../src/shared/browser_m
 import { MODULE_FIREFOX_PAGES } from "../../src/shared/firefox_pages.ts";
 import {
   media_notice_of,
+  MEDIA_KEY_ACTIONS,
+  MEDIA_MODE_ACTIONS,
+  MODULE_MEDIA_ACTIONS,
   BROWSER_MODULE_PROTOCOL_VERSION as V,
   MAX_NOTICE_COUNT,
   MODULE_NOTICES,
@@ -547,7 +550,7 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
 });
 
 test("a notice is a small push of a listed id and a capped count, so no page text fits", () => {
-  assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count" }, reply: false, max_bytes: 256 });
+  assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count", ns: "notice_counts" }, reply: false, max_bytes: 256 });
   const show = (args: unknown) => validate_message({ v: V, id: "n1", kind: "notice.show", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS);
   assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range", "item_not_here"]);
   assert.deepEqual([MODULE_NOTICES.grab_dropped.text(), MODULE_NOTICES.grab_ignored.text()], ["Grab dropped", "This page ignores a synthetic drag"]);
@@ -559,6 +562,11 @@ test("a notice is a small push of a listed id and a capped count, so no page tex
   for (const n of [-1, 1.5, MAX_NOTICE_COUNT + 1, "12", Number.NaN, Number.POSITIVE_INFINITY, null]) assert.equal(show({ tab_id: 3, notice: "copied_chars", n }).ok, false, String(n));
   for (const notice of ["Copied some words", "toString", "__proto__", "", undefined, 1]) assert.equal(show({ tab_id: 3, notice, n: 1 }).ok, false, String(notice));
   for (const tab_id of ["3", 3.5, undefined, null]) assert.equal(show({ tab_id, notice: "copied_chars", n: 1 }).ok, false, String(tab_id));
+  for (const ns of [[], [1, 2, 3, 4, 5, 6], [0, MAX_NOTICE_COUNT]]) assert.deepEqual(show({ tab_id: 3, notice: "media_info", n: 1, ns }).ok && (show({ tab_id: 3, notice: "media_info", n: 1, ns }) as { value: { args: { ns?: number[] } } }).value.args.ns, ns, JSON.stringify(ns));
+  // `every` skips the holes of a sparse array and the count check takes undefined, so a list is read index by index.
+  const sparse = [60, , 80]; // eslint-disable-line no-sparse-arrays
+  for (const ns of [[60, undefined, 80], sparse]) assert.equal(show({ tab_id: 3, notice: "media_info", n: 1, ns }).ok, false, String(ns));
+  for (const ns of [[1, 2, 3, 4, 5, 6, 7], [1.5], [-1], [MAX_NOTICE_COUNT + 1], ["1"], [null], "1", 1, {}]) assert.equal(show({ tab_id: 3, notice: "media_info", n: 1, ns }).ok, false, JSON.stringify(ns));
   const extra = show({ tab_id: 3, notice: "copied_chars", n: 1, text: "page words" });
   assert.ok(extra.ok && "args" in extra.value && !("text" in extra.value.args), "a field the kind does not take is dropped");
 });
@@ -566,13 +574,34 @@ test("a notice is a small push of a listed id and a capped count, so no page tex
 test("a media answer is a media notice and its count only, and the media notices read the numbers the module sends", () => {
   assert.deepEqual(media_notice_of(JSON.stringify({ notice: "media_speed", n: 125 })), { notice: "media_speed", n: 125 });
   assert.deepEqual(media_notice_of(JSON.stringify({ notice: "media_none", text: "page words" })), { notice: "media_none" });
-  for (const text of [JSON.stringify({ notice: "copied_chars", n: 3 }), JSON.stringify({ notice: "media_toString" }), JSON.stringify({ notice: "media_seek", n: -1 }), JSON.stringify({ notice: "media_seek", n: 1.5 }), "{", "[]", JSON.stringify({ notice: "media_none", pad: "x".repeat(80) }), undefined]) assert.equal(media_notice_of(text), undefined, String(text));
+  for (const text of [JSON.stringify({ notice: "copied_chars", n: 3 }), JSON.stringify({ notice: "media_toString" }), JSON.stringify({ notice: "media_seek", n: -1 }), JSON.stringify({ notice: "media_seek", n: 1.5 }), "{", "[]", JSON.stringify({ notice: "media_none", pad: "x".repeat(120) }), undefined]) assert.equal(media_notice_of(text), undefined, String(text));
   assert.equal(MODULE_NOTICES.media_speed.text(125), "Speed 1.25x");
   assert.equal(MODULE_NOTICES.media_volume_muted.text(35), "Volume 35%, muted");
   assert.equal(MODULE_NOTICES.media_seek.text(3725), "1:02:05");
   assert.equal(MODULE_NOTICES.media_playing.text(1), "Playing");
   assert.equal(MODULE_NOTICES.media_paused.text(3), "Paused, 3 players");
   for (const id of MODULE_NOTICE_IDS.filter((each) => each.startsWith("media_"))) assert.ok(["info", "warning"].includes(MODULE_NOTICES[id].kind), id);
+});
+
+test("the info notice reads its position and five numbers into the web page's line, and takes no other shape", () => {
+  const info = (n: number | undefined, more?: number[]) => MODULE_NOTICES.media_info.text(n, more);
+  assert.equal(MODULE_NOTICES.media_info.kind, "info");
+  assert.equal(info(83, [3725, 125, 80, 0, 1]), "1:23 of 1:02:05, 1.25x, volume 80%");
+  assert.equal(info(5, [0, 100, 100, 7, 1]), "0:05, 1x, volume 100%, muted, loop, paused");
+  assert.equal(info(5, [60, 100, 35, 4, 2]), "0:05 of 1:00, 1x, volume 35%, paused, 2 players");
+  assert.equal(info(5, [60, 100, 35, 0, 1]), "0:05 of 1:00, 1x, volume 35%");
+  for (const bad of [undefined, [], [1, 2, 3, 4], [1, 2, 3, 4, 5, 6], [60, 100, 35, 8, 1]]) assert.equal(info(5, bad), undefined, JSON.stringify(bad));
+  assert.equal(info(undefined, [60, 100, 35, 0, 1]), undefined);
+  assert.deepEqual(media_notice_of(JSON.stringify({ notice: "media_info", n: 5, ns: [60, 100, 35, 4, 2], text: "page words" })), { notice: "media_info", n: 5, ns: [60, 100, 35, 4, 2] });
+  for (const ns of [[1, 2, 3, 4, 5, 6, 7], [1.5], [-1], "1", [MAX_NOTICE_COUNT + 1]]) assert.equal(media_notice_of(JSON.stringify({ notice: "media_info", n: 5, ns })), undefined, JSON.stringify(ns));
+  assert.equal(media_notice_of(JSON.stringify({ notice: "media_info", n: 1_000_000, ns: [1_000_000, 1600, 100, 7, 1000] })) !== undefined, true, "the largest answer fits its size cap");
+  assert.ok(MODULE_MEDIA_ACTIONS.includes("info") && MEDIA_KEY_ACTIONS.includes("info") && MEDIA_MODE_ACTIONS.includes("info"));
+  assert.equal(HELLO_FEATURE_BITS.media_info, 23);
+  // An extension from before `ns` has no such arg in its kind, so it drops the list and keeps the rest.
+  const older = { "notice.show": { ...MODULE_TO_EXTENSION_KINDS["notice.show"]!, args: { tab_id: "int", notice: "module_notice", n: "notice_count" } as const } };
+  const dropped = validate_message({ v: V, id: "n1", kind: "notice.show", args: { tab_id: 3, notice: "media_info", n: 5, ns: [1, 2, 3, 4, 5] }, sent_at: Date.now() }, older as never);
+  assert.ok(dropped.ok && "args" in dropped.value && !("ns" in dropped.value.args));
+  assert.deepEqual(media_keys_of({ rows: [{ keys: ["i"], action: "info" }, { keys: ["z"], action: "future" }], pass: [] }), { rows: [{ keys: ["i"], action: "info" }], pass: [] });
 });
 
 test("each notice has a toast kind and a template that builds the text from the count alone", () => {
@@ -660,6 +689,13 @@ test("a which-key hint panel rides along when it is valid, and a bad one leaves 
     const refused = validate_module_state(state({ which_key: { ...WHICH_KEY, hint: bad } }));
     assert.ok(refused.ok && refused.value.which_key === undefined, JSON.stringify(bad));
   }
+});
+
+test("the table's media panel is kept, and a bad one refuses the table", () => {
+  const media = { title: ["keys"], rows: [{ keys: "l", command: "Seek forward" }] };
+  assert.deepEqual(which_key_table_of({ ...WHICH_KEY, media })?.media, media);
+  assert.equal(which_key_table_of({ ...WHICH_KEY, media: { title: ["keys"], rows: [{ keys: "l", command: "x\u202ey" }] } }), undefined);
+  assert.equal(which_key_table_of({ ...WHICH_KEY, media: "keys" }), undefined);
 });
 
 test("a which-key table with a delay of 0 is kept, for the root list alone", () => {
@@ -966,7 +1002,7 @@ test("page_hints.start_line names a tab and nothing else, and only the extension
 test("the media mode table keeps its rows and pass keys, skips a row it does not know, and is refused whole when a row hides another or a pass key is a row's", () => {
   const rows = [{ keys: ["l"], action: "seek", value: "up" }, { keys: ["a", "p"], action: "play_pause" }, { keys: ["<Escape>"], action: "leave" }];
   assert.deepEqual(media_keys_of({ rows, pass: [";", ":"] }), { rows, pass: [";", ":"] });
-  assert.deepEqual(media_keys_of({ rows: [...rows, { keys: ["i"], action: "info" }, { keys: ["Q"], action: "seek", value: "+30" }], pass: [] }), { rows, pass: [] }, "a newer action or a number value is skipped");
+  assert.deepEqual(media_keys_of({ rows: [...rows, { keys: ["i"], action: "future" }, { keys: ["Q"], action: "seek", value: "+30" }], pass: [] }), { rows, pass: [] }, "a newer action or a number value is skipped");
   for (const bad of [
     { rows: [{ keys: ["a"], action: "mute" }, { keys: ["a", "p"], action: "play_pause" }], pass: [] },
     { rows, pass: ["a"] },

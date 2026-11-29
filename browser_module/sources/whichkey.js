@@ -128,7 +128,9 @@ function start(win, core, undo) {
     if (value.root !== undefined && !root) return undefined;
     const hint = value.hint === undefined ? undefined : read_panel(value.hint);
     if (value.hint !== undefined && !hint) return undefined;
-    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, modes, root, hint };
+    const media = value.media === undefined ? undefined : read_panel(value.media);
+    if (value.media !== undefined && !media) return undefined;
+    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, modes, root, hint, media };
   }
 
   // The state is read when a sequence starts, not watched. The extension's bucket keeps the holder it wrote until the next write, so the same holder means the same table.
@@ -242,7 +244,7 @@ function start(win, core, undo) {
     stop_root_close?.();
     stop_root_close = undefined;
   };
-  // `which` names the panel: "hint" is the hint mode key list, anything else the root list.
+  // `which` names the panel: "hint" is the hint mode key list, "media" the media mode key list, anything else the root list.
   const show_root = (target, shown_now, which) => {
     if (target !== win) return;
     if (!shown_now) {
@@ -251,7 +253,7 @@ function start(win, core, undo) {
       return end_sequence();
     }
     const shown = table_and_theme();
-    const panel = which === "hint" ? shown?.table?.hint : shown?.table?.root;
+    const panel = which === "media" ? shown?.table?.media : which === "hint" ? shown?.table?.hint : shown?.table?.root;
     if (!panel) return;
     end_sequence();
     close_root();

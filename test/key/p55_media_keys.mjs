@@ -35,6 +35,14 @@ ${Array.from({ length: 12 }, (_, index) => `<p>Paragraph ${index + 1}. The deser
 ${Array.from({ length: 12 }, (_, index) => `<p>More text ${index + 1}. It hunts small animals and eats fruit when it finds some, and it rests in a burrow through the heat.</p>`).join("\n")}
 </article></body></html>`;
 
+// The module's which-key panel in the newest window, read through its closed shadow root, or null while none is up.
+const PANEL_NOW = `(async () => {
+  const host = [...Services.wm.getMostRecentWindow("navigator:browser").document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
+  const root = host?.openOrClosedShadowRoot;
+  if (!root) return null;
+  return { rows: [...root.querySelectorAll(".row")].map((row) => row.textContent) };
+})()`;
+
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, url_of, run_line } = context;
   const steps = module_steps(context);
@@ -238,6 +246,42 @@ export async function run_cases(context) {
     await press_keys("l");
     await sleep(500);
     expect((await video("sound")).time === before, "l still seeks after the mode ended");
+  });
+
+  await tab_case("? in the media mode shows the mode's key list in the module's panel, and the next key closes it and still acts", async () => {
+    await open_media();
+    await enter_media();
+    await press_keys("?");
+    await poll_until("the media key list", async () => (await chrome(PANEL_NOW))?.rows.some((row) => row.includes("Seek forward")) === true, { timeout_ms: 5000 });
+    expect(await media_marked(), "the list ended the mode");
+    await press_keys("m");
+    await poll_until("the list to close", async () => (await chrome(PANEL_NOW)) === null, { timeout_ms: 5000 });
+    await poll_until("muted by the key that closed the list", async () => (await video("sound")).muted === true, { timeout_ms: 5000 });
+    expect(await media_marked(), "the mode ended");
+  });
+
+  const wait_info = async (pattern) => {
+    try {
+      await poll_until(`the info line ${pattern}`, async () => pattern.test((await bar_message()) ?? ""), { timeout_ms: 5000 });
+    } catch (error) {
+      throw new Error(`${error.message}, the bar said ${JSON.stringify(await bar_message())}`);
+    }
+  };
+  await tab_case("i in the media mode says the time, speed and volume of the video in the bar, and the count of players when two play", async () => {
+    await open_media();
+    await enter_media();
+    await press_keys("l");
+    await poll_until("5 s in", async () => (await video("sound")).time >= 5, { timeout_ms: 5000 });
+    await sleep(300);
+    await press_keys("i");
+    await wait_info(/^0:0[5-9] of \d+:\d\d, 1x, volume 100%(, loop)?, paused$/);
+    // Two playing videos: the line gets the count, and the numbers are the first one's.
+    await in_selected_page(`(win) => { for (const id of ["sound", "picture"]) { const v = win.document.getElementById(id); v.muted = true; v.play(); } return true; }`);
+    await poll_until("both videos to play", async () => (await video("sound")).paused === false && (await video("picture")).paused === false, { timeout_ms: 8000 });
+    await sleep(300);
+    await press_keys("i");
+    await wait_info(/^\d+:\d\d of \d+:\d\d, 1x, volume 100%, muted(, loop)?, 2 players$/);
+    expect(await media_marked(), "the mode went on");
   });
 
   await tab_case("tM in the media mode opens the command line panel with tab.move --offset= typed in, as it does out of the mode", async () => {

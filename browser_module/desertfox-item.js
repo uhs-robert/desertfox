@@ -1,4 +1,4 @@
-// DesertFox browser module, the item feature: item mode on Firefox's own about: pages that run in this process (about:addons, about:downloads, about:config). See docs/design/browser_module.md, "Item mode on about: pages".
+// DesertFox browser module, the item feature: item mode on Firefox's own about: pages that run in this process (about:addons, about:downloads, about:config, about:processes, about:support, about:profiles, about:policies). See docs/design/browser_module.md, "Item mode on about: pages".
 // `I` labels the lists of a fixed row table (ITEM_PAGES), and the pick runs `mode.item` with the list as its `target`. One list starts at once. The mode moves a cursor over the list's rows, and the bar shows ITEM, or VISUAL while a range is marked.
 // The keys come from the state's `item_keys` tables, through the core's mode key claim. A key with no row runs as in normal mode, as on a web page. Enter and Space press an element of the row through chrome hints' own pick (`press` of the page hint entry), so a control that grants waits for the user's Enter.
 // The box around the row is drawn in the browser window's own document, never in the page, so the page cannot see or move it. The page is only read. The writes are the focus that Tab moves, the downloads list's own selection and, with no chrome hints to draw with, an outline on the row that goes back at the end.
@@ -41,6 +41,16 @@
       ],
       downloads: [{ root: "#downloadsListBox", items: ":scope > richlistitem", selects: true }],
       config: [{ root: "#prefs", items: ":scope > tr", main: ".cell-edit button", toggle: ".button-toggle" }],
+      processes: [{ root: "#process-tbody", items: ":scope > tr" }],
+      // about:support has no stable table ids, so one list takes the rows of every top-level table, and each is a section. A feature row holds nested tables, which stay out of the list.
+      support: [{ root: "#contents", items: ":scope > table > * > tr", sections: ":scope > table" }],
+      profiles: [{ root: "#profiles", items: ":scope > div" }],
+      policies: [
+        { root: "moz-page-nav", items: "moz-page-nav-button" },
+        { root: "#activeContent", items: ":scope > tr" },
+        { root: "#documentationContent", items: ":scope > tbody.collapsible > tr" },
+        { root: "#errorsContent", items: ":scope > tr" },
+      ],
     };
     const ABOUT_NAME = /^about:([a-z]+)(?:[?#]|$)/i;
 
@@ -143,7 +153,9 @@
       record.item = item;
       if (record.list.selects) {
         record.root.selectedItem = item;
-        record.root.ensureElementIsVisible?.(item);
+        // A move only keeps the row in view. An align key puts it where it names, which the list's own scroll call cannot do.
+        if (block === "nearest") record.root.ensureElementIsVisible?.(item);
+        else item.scrollIntoView({ block });
       } else item.scrollIntoView({ block });
       schedule_draw(record);
     }
@@ -324,10 +336,13 @@
       }
     }
 
+    // about:policies hides a list in place when its tab changes, so a root that stays attached but shows nothing ends the mode too.
+    const list_gone = (record) => !record.root.isConnected || !record.root.checkVisibility();
+
     function claim_key({ window: win, browser, document, token, event }) {
       const record = modes.get(win);
       if (!record || record.browser !== browser || document !== record.doc) return false;
-      if (!record.root.isConnected) {
+      if (list_gone(record)) {
         leave(win);
         return false;
       }
@@ -369,11 +384,11 @@
     const MARK_STYLE = "position: fixed; box-sizing: border-box; background: color-mix(in srgb, Highlight 18%, transparent);";
 
     function schedule_draw(record) {
-      if (record.frame) return;
+      if (record.frame || modes.get(record.win) !== record) return;
       record.frame = record.win.requestAnimationFrame(() => {
         record.frame = 0;
         if (modes.get(record.win) !== record) return;
-        if (!record.root.isConnected) return void leave(record.win);
+        if (list_gone(record)) return void leave(record.win);
         try {
           draw(record);
         } catch (error) {
@@ -500,6 +515,10 @@
         const redraw = () => schedule_draw(record);
         listen(record, view, "scroll", redraw, true);
         listen(record, win, "resize", redraw);
+        // A sidebar or a docked DevTools moves the browser element with no window resize.
+        const resize_observer = new win.ResizeObserver(redraw);
+        resize_observer.observe(browser);
+        record.undo.push(() => resize_observer.disconnect());
         // about:addons swaps its list for a detail view in the same document, and the mode ends with its list.
         const observer = new view.MutationObserver(redraw);
         observer.observe(doc.documentElement, { childList: true, subtree: true });
@@ -546,5 +565,6 @@
     });
     // Said last, so the extension sends `I` only to a module that runs it.
     core.set_hello_flag("item_mode", true);
+    core.set_hello_flag("item_keys_2", true);
   }
 })(this);

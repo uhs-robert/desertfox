@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MEDIA_APPLY_NOT_MINE, MEDIA_KEY_ACTIONS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MEDIA_APPLY_NOT_MINE, MEDIA_KEY_ACTIONS, HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
 import type { MediaKeys } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
@@ -23,6 +23,8 @@ const TABLE: MediaKeys = {
     { keys: ["<Space>"], action: "play_pause" },
     { keys: ["a", "p"], action: "play_pause" },
     { keys: ["q"], action: "quality" },
+    { keys: ["?"], action: "which_key" },
+    { keys: ["i"], action: "info" },
     { keys: ["<C-[>"], action: "leave" },
   ],
   pass: [";", ":", "s h"],
@@ -191,6 +193,60 @@ test("an exact pass path holds its first key and feeds both keys to a walk, and 
   assert.equal(page.prevented, false, "sx is not a pass path, so x goes to the page");
   assert.deepEqual(plain(w.services.desertfox_test_taker.fed), ["s", "h"]);
   assert.ok(w.in_mode());
+});
+
+test("? shows the media key list and is taken, and with no list drawn the key goes to the page and the mode stays", async () => {
+  const w = world();
+  await w.enter();
+  const calls: unknown[][] = [];
+  const core = w.core as unknown as { show_root_list: (...args: unknown[]) => unknown };
+  core.show_root_list = (...args) => (calls.push(args), true);
+  assert.equal(w.type("?").prevented, true);
+  assert.deepEqual(calls, [[w.win, "media"]]);
+  assert.equal(w.asked().length, 1, "only the enter went to the frame script");
+  core.show_root_list = (...args) => (calls.push(args), false);
+  assert.equal(w.type("?").prevented, false, "nothing drawn: the page gets the key");
+  assert.equal(calls.length, 2);
+  assert.ok(w.in_mode());
+});
+
+test("i asks for the info line and sends the first player's numbers in whole units, with 0 for a live stream, and no text", async () => {
+  const shown = { rate: 1.25, volume: 0.8, muted: false, position: 83.9, duration: 3725.5, paused: false, pip: false, fullscreen: false, loop: false, captions: "none" };
+  const cases: [Record<string, unknown>, number, Record<string, unknown>][] = [
+    [shown, 1, { n: 83, ns: [3725, 125, 80, 0, 1] }],
+    [{ ...shown, muted: true, loop: true, paused: true }, 3, { n: 83, ns: [3725, 125, 80, 7, 3] }],
+    [{ ...shown, duration: null }, 1, { n: 83, ns: [0, 125, 80, 0, 1] }],
+    [{ ...shown, position: 9_000_000, duration: 9_999_999 }, 1, { n: 1_000_000, ns: [1_000_000, 125, 80, 0, 1] }],
+  ];
+  for (const [state, acted, sent] of cases) {
+    const w = world();
+    await w.enter();
+    const before = w.asked().length;
+    assert.ok(w.type("i").prevented);
+    const act = plain(w.asked().at(-1)!.data);
+    assert.deepEqual([w.asked().length - before, act.action, act.gesture], [1, "info", true]);
+    w.answer(w.asked().at(-1)!, { result: { acted, state } });
+    await turns();
+    assert.deepEqual(w.notices(), [{ tab_id: 1, notice: "media_info", ...sent }]);
+  }
+});
+
+test("a bad number in the info answer drops the answer, and the notice says the player failed", async () => {
+  const shown = { rate: 1, volume: 1, muted: false, position: 3, duration: 30, paused: false, pip: false, fullscreen: false, loop: false, captions: "none" };
+  for (const patch of [{ duration: -1 }, { duration: "30" }, { duration: Number.POSITIVE_INFINITY }, { position: Number.NaN }, { volume: 2e9 }]) {
+    const w = world();
+    await w.enter();
+    w.type("i");
+    w.answer(w.asked().at(-1)!, { result: { acted: 1, state: { ...shown, ...patch } } });
+    await turns();
+    assert.deepEqual(w.notices().map((each) => each["notice"]), patch.volume === undefined ? ["media_failed"] : ["media_info"], JSON.stringify(patch));
+  }
+});
+
+test("the module says media_info in its hello, next to the mode", () => {
+  const w = world();
+  const { b } = w.firefox.hello() as { b: string };
+  assert.ok(BigInt(`0x${b}`) & (1n << BigInt(HELLO_FEATURE_BITS.media_info)));
 });
 
 test("Escape and a leave row end the mode, and nothing is claimed after", async () => {
@@ -443,7 +499,7 @@ test("leave stops the watch with no end said, and the mode's new actions answer 
   assert.deepEqual(child.ended(), []);
   const looped = frame_child(firefox, [element("video")]);
   const reply = await looped.ask({ action: "loop" });
-  assert.deepEqual((reply!.result as { state: Record<string, unknown> }).state, { rate: 1, volume: 1, muted: false, position: 0, paused: true, pip: false, fullscreen: false, loop: true, captions: "none" });
+  assert.deepEqual((reply!.result as { state: Record<string, unknown> }).state, { rate: 1, volume: 1, muted: false, position: 0, duration: 30, paused: true, pip: false, fullscreen: false, loop: true, captions: "none" });
 });
 
 test("each mode action says its own notice from the numbers alone", async () => {

@@ -214,7 +214,9 @@
       if (value.root !== void 0 && !root) return void 0;
       const hint = value.hint === void 0 ? void 0 : read_panel(value.hint);
       if (value.hint !== void 0 && !hint) return void 0;
-      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint };
+      const media = value.media === void 0 ? void 0 : read_panel(value.media);
+      if (value.media !== void 0 && !media) return void 0;
+      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, media };
     }
     let cached = { holder: void 0, table: void 0, theme: void 0 };
     function table_and_theme() {
@@ -314,7 +316,7 @@
         return end_sequence();
       }
       const shown = table_and_theme();
-      const panel = which === "hint" ? shown?.table?.hint : shown?.table?.root;
+      const panel = which === "media" ? shown?.table?.media : which === "hint" ? shown?.table?.hint : shown?.table?.root;
       if (!panel) return;
       end_sequence();
       close_root();
