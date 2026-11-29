@@ -8,7 +8,7 @@ import { page_keymap_of } from "../src/shared/site/page_keymap_resolve.ts";
 import { site_columns_for } from "../src/shared/site/site_columns.ts";
 import { check_module_args, MAX_ADDRESS_TREES, MAX_COUNT, MAX_SEQUENCE_KEYS, MAX_TREE_BYTES, validate_module_state, validate_scope_tree } from "../src/shared/browser_module_protocol.ts";
 import type { ScopeNode, ScopeTree } from "../src/shared/browser_module_protocol.ts";
-import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, keymap_for_page, locked_page_command_ids, matcher_keymap_of, native_allowed_by, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
+import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, keymap_for_page, line_text_of, locked_page_command_ids, matcher_keymap_of, native_allowed_by, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
 import type { MatcherLeaf } from "../src/shared/browser_module_scope.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import type { KeymapConfig } from "../src/shared/keymap.ts";
@@ -749,4 +749,13 @@ test("a module with hint_inspect maps ;of to the inspect action on frames, and o
   // The typed `hint --inspect --frames` line takes the same choice.
   assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, false, true), { ok: true, action: "inspect", filter: "frames" });
   assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, false, false), refused);
+});
+
+test("a hint line opens the panel only as the bare word, so `;u` stays with the page and an older module admits no hint line", () => {
+  const grown = new Set([...allowed, HINT_LINE_WORD]);
+  const line_leaf = (text: string): TreeLeaf => ({ kind: "leaf", steps: [{ invocation: { id: "cmdline.open", args: { text } }, runs_in: "background", count_rule: "ignore" }] });
+  assert.equal(line_text_of(line_leaf("hint "), grown), "hint ");
+  assert.equal(line_text_of(line_leaf("hint --links "), grown), undefined);
+  assert.equal(line_text_of(line_leaf("hint --custom "), grown), undefined);
+  assert.equal(line_text_of(line_leaf("hint "), allowed), undefined);
 });

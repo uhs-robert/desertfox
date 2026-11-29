@@ -60,7 +60,9 @@ export const line_text_of = (leaf: TreeLeaf, allowed: ReadonlySet<string>): stri
   const text = step.invocation.args?.["text"];
   if (text === undefined || text === "") return "";
   const word = typeof text === "string" ? text.split(" ", 1)[0]! : undefined;
-  return word !== undefined && (allowed.has(word) || MODULE_LINE_WORDS.includes(word)) ? (text as string) : undefined;
+  if (word === undefined || !(allowed.has(word) || MODULE_LINE_WORDS.includes(word))) return undefined;
+  // Args after `hint` (`;u` types `hint --custom `) may map to no page hint, and the panel would open only to refuse on Enter. The text alone cannot say, so only the bare word opens the line.
+  return word === HINT_LINE_WORD && (text as string).trim() !== word ? undefined : (text as string);
 };
 
 // The mode command and the modes the module enters itself, as native commands. Item and insert mode stay out: they need DesertFox's page code.
