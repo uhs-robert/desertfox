@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES, NOTICE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, MEDIA_APPLY_NOT_MINE, MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES, NOTICE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, source_of } from "./fake_firefox.ts";
 
@@ -161,7 +161,7 @@ test("only the fixed fields of a reply cross, and an error name off the list is 
 test("Reader View's request acts only on Reader View or a restricted host, and counts as user input only when the extension says the user typed it", async () => {
   const each = world();
   Object.assign(each.a.browser, { currentURI: { spec: "https://example.com/" } });
-  assert.deepEqual(await each.apply({ tab_id: each.ids.a, action: "play_pause", gesture: 1 }), { ok: true, value: JSON.stringify({ notice: "media_none" }) }, "a page with no media the module reaches says so, as the web page's scan does");
+  assert.deepEqual(await each.apply({ tab_id: each.ids.a, action: "play_pause", gesture: 1 }), { ok: false, error: MEDIA_APPLY_NOT_MINE }, "a page the module has no media on is left to the extension's own path");
   assert.deepEqual(each.asked(), []);
   Object.assign(each.a.browser, { currentURI: { spec: "about:reader?url=https%3A%2F%2Fexample.com%2F" } });
   const typed = await each.apply({ tab_id: each.ids.a, action: "play_pause", gesture: 1 }, (sent) => each.answer(sent, { result: { acted: 1, state: { ...shown_state, paused: true } } }));

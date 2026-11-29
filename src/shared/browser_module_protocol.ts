@@ -265,6 +265,8 @@ export const JUMP_DIRECTIONS = ["older", "newer"] as const;
 // The media keys the module runs itself on a locked page (`media.act`), on the top frame of the selected tab. The values are the step words of the default keys. A number value, `info` and `quality` need DesertFox's page code.
 // `enter` starts the media mode and the actions after it are its keys: they go only to a module whose hello says `hint_media_mode` (MEDIA_MODE_ACTIONS).
 export const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame"] as const;
+// The error `media.apply` answers for a page that is neither Reader View nor a restricted host. The extension then runs its own web path, so a page with no content script yet still gets the media bundle.
+export const MEDIA_APPLY_NOT_MINE = "The browser module has no media on this page";
 export const MEDIA_MODE_ACTIONS: readonly string[] = ["enter", "mute", "loop", "captions", "frame"];
 export const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"] as const;
 // The answer of `media.apply`, JSON text: a notice of MODULE_NOTICES whose id starts `media_`, and its count. Undefined for anything else.

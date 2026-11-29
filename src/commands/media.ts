@@ -9,7 +9,7 @@ import { step_target, tab_steps } from "../background/tab_steps.ts";
 import { ignore_refusal } from "../shared/swallow.ts";
 import { has_content_script, is_locked_page, show_toast_on_tab } from "../background/browser_deps.ts";
 import { browser_module_call, read_module_hello } from "../background/browser_module_call.ts";
-import { has_hello_feature, media_notice_of, MEDIA_MODE_ACTIONS, MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES, MODULE_NOTICES } from "../shared/browser_module_protocol.ts";
+import { has_hello_feature, media_notice_of, MEDIA_APPLY_NOT_MINE, MEDIA_MODE_ACTIONS, MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES, MODULE_NOTICES } from "../shared/browser_module_protocol.ts";
 
 declare const browser: MessagingBrowser;
 
@@ -37,6 +37,8 @@ const module_media: MediaDeps["module_media"] = async (tab_id, args, by_key) => 
   if (!reader && !(mode && !(await has_content_script(tab_id)))) return undefined;
   if (args.value !== undefined && !is_one_of(MODULE_MEDIA_VALUES, args.value)) return { text: "This media value does not run on this page", refused: true };
   const read = await browser_module_call.call("media.apply", { tab_id, action: args.action, ...(args.value !== undefined && { value: args.value }), ...(args.times !== undefined && { times: args.times }), gesture: by_key ? 1 : 0 });
+  // A web page the module has no media on: the extension's own path runs, as with no module.
+  if (!read.ok && read.error === MEDIA_APPLY_NOT_MINE) return undefined;
   if (!read.ok) return { text: read.error, refused: true };
   const notice = media_notice_of(read.value);
   const text = notice && MODULE_NOTICES[notice.notice].text(notice.n);
