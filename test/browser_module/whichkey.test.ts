@@ -442,6 +442,20 @@ test("show_root_list with \"hint\" draws the hint mode key list, and the same ca
   assert.deepEqual(firefox.errors, []);
 });
 
+test("show_root_list with \"media\" draws the media mode key list, and draws nothing when the table has none", () => {
+  const media = { title: ["keys"], rows: [{ keys: "l", command: "Seek forward" }] };
+  const { core, window, shown, firefox } = started({ written: state({ which_key: { ...TABLE, media } }) });
+  const win = vm.runInContext("globalThis", window.win.context!);
+  (core.show_root_list as (win: unknown, which?: string) => void)(win, "media");
+  assert.deepEqual(shown()?.rows, ["l➜Seek forward"]);
+  core.hide_root_list(win);
+  const without = started();
+  const other_win = vm.runInContext("globalThis", without.window.win.context!);
+  (without.core.show_root_list as (win: unknown, which?: string) => void)(other_win, "media");
+  assert.equal(without.shown(), undefined);
+  assert.deepEqual(firefox.errors, []);
+});
+
 test("a hint list with no hint panel in the table draws nothing, and an unknown panel name falls back to the root list", () => {
   const { core, window, shown, firefox } = started({ written: state({ which_key: { ...TABLE, hint: undefined } }) });
   const win = vm.runInContext("globalThis", window.win.context!);

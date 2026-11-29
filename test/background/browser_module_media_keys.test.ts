@@ -33,10 +33,20 @@ test("the default keymap gives the media mode its own keys and the inherited med
   const keymap = compiled();
   const keys = media_rows_of(keymap, tree_of(keymap), real_check)!;
   assert.deepEqual(pairs(keys), DEFAULT_ROWS);
-  // `?` and `i` are the mode's own (the keys panel and the info line), which need a web page, so they reach the page. `aa` is unbound in the mode.
+  assert.ok(!pairs(keys).includes("?=which_key"), "no row for ? without the media_which_key bit");
+  assert.deepEqual([...pairs(media_rows_of(keymap, tree_of(keymap), real_check, true))].sort(), [...DEFAULT_ROWS, "<A-?>=which_key", "?=which_key"].sort());
+  // `i` is the mode's own (the info line), which needs a web page, so it reaches the page. `aa` is unbound in the mode.
   assert.deepEqual(keys.pass, [":", ";", "A", "f", "s h", "t M", "w h"], "the groups of the hints and the line, and the exact paths sh, tM and wh");
   assert.ok(!keys.pass.includes("w c") && !keys.pass.includes("w") && !keys.pass.includes("t"), "wc and the rest of the t and w groups stay the page's");
   assert.deepEqual(media_keys_of(keys), keys);
+});
+
+test("a remapped which-key key follows, and an unbound one takes no row", () => {
+  const remapped = compiled({ media: { "?": null, W: { id: "help.whichkey" } } });
+  assert.ok(pairs(media_rows_of(remapped, tree_of(remapped), real_check, true)).includes("W=which_key"));
+  assert.ok(!pairs(media_rows_of(remapped, tree_of(remapped), real_check, true)).includes("?=which_key"));
+  const unbound = compiled({ media: { "?": null, "<A-?>": null } });
+  assert.deepEqual(pairs(media_rows_of(unbound, tree_of(unbound), real_check, true)).filter((row) => row.endsWith("=which_key")), []);
 });
 
 test("a remap in the media section follows, and an unbound key takes no row", () => {
@@ -92,4 +102,15 @@ test("the table, aa and the mode's actions go only to a module whose hello says 
   await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode]);
   assert.deepEqual(pairs(state().media_keys), DEFAULT_ROWS);
   assert.deepEqual(JSON.parse(JSON.stringify(aa_of(state()))), { native: "media.act", args: { action: "enter" }, count_rule: { param: "times" } });
+});
+
+test("a module without media_which_key gets no which_key row, so ? stays the page's, and one with it gets the row and the panel", async () => {
+  const { module, state, say_hello } = setup();
+  await module.sync();
+  await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode]);
+  assert.ok(!pairs(state().media_keys).includes("?=which_key"));
+  assert.equal(state().which_key?.media, undefined);
+  await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode, HELLO_FEATURE_BITS.media_which_key]);
+  assert.ok(pairs(state().media_keys).includes("?=which_key"));
+  assert.ok(state().which_key?.media);
 });

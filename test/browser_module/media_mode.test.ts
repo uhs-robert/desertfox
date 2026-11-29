@@ -23,6 +23,7 @@ const TABLE: MediaKeys = {
     { keys: ["<Space>"], action: "play_pause" },
     { keys: ["a", "p"], action: "play_pause" },
     { keys: ["q"], action: "quality" },
+    { keys: ["?"], action: "which_key" },
     { keys: ["<C-[>"], action: "leave" },
   ],
   pass: [";", ":", "s h"],
@@ -190,6 +191,21 @@ test("an exact pass path holds its first key and feeds both keys to a walk, and 
   const page = w.type("x");
   assert.equal(page.prevented, false, "sx is not a pass path, so x goes to the page");
   assert.deepEqual(plain(w.services.desertfox_test_taker.fed), ["s", "h"]);
+  assert.ok(w.in_mode());
+});
+
+test("? shows the media key list and is taken, and with no list drawn the key goes to the page and the mode stays", async () => {
+  const w = world();
+  await w.enter();
+  const calls: unknown[][] = [];
+  const core = w.core as unknown as { show_root_list: (...args: unknown[]) => unknown };
+  core.show_root_list = (...args) => (calls.push(args), true);
+  assert.equal(w.type("?").prevented, true);
+  assert.deepEqual(calls, [[w.win, "media"]]);
+  assert.equal(w.asked().length, 1, "only the enter went to the frame script");
+  core.show_root_list = (...args) => (calls.push(args), false);
+  assert.equal(w.type("?").prevented, false, "nothing drawn: the page gets the key");
+  assert.equal(calls.length, 2);
   assert.ok(w.in_mode());
 });
 

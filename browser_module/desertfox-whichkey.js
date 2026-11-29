@@ -226,7 +226,9 @@
         modes.set(name, set);
         if (mode_root) mode_roots.set(name, mode_root);
       }
-      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, mode_roots };
+      const media = value.media === void 0 ? void 0 : read_panel(value.media);
+      if (value.media !== void 0 && !media) return void 0;
+      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, mode_roots, media };
     }
     let cached = { holder: void 0, table: void 0, theme: void 0 };
     function table_and_theme() {
@@ -326,7 +328,7 @@
         return end_sequence();
       }
       const shown = table_and_theme();
-      const panel = which === "hint" ? shown?.table?.hint : KEYMAP_MODE_NAMES.includes(which) ? shown?.table?.mode_roots.get(which) : shown?.table?.root;
+      const panel = which === "media" ? shown?.table?.media : which === "hint" ? shown?.table?.hint : KEYMAP_MODE_NAMES.includes(which) ? shown?.table?.mode_roots.get(which) : shown?.table?.root;
       if (!panel) return;
       end_sequence();
       close_root();
