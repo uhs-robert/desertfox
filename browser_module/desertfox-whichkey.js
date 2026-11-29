@@ -133,7 +133,7 @@
     const STATE_STORAGE_KEY = "desertfox_browser_module_state";
     const PROTOCOL_VERSION = 1;
     const MAX_WHICH_KEY_BYTES = 49152;
-    const MAX_WHICH_KEY_PANELS = 64;
+    const MAX_WHICH_KEY_PANELS = 256;
     const MAX_WHICH_KEY_MODE_PANELS = 16;
     const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
     const MAX_WHICH_KEY_ROWS = 80;
@@ -360,5 +360,6 @@
       }
     }, { once: true });
     core2.set_hello_flag("which_key_root", true);
+    core2.set_hello_flag("which_key_256", true);
   }
 })();

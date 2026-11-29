@@ -611,6 +611,42 @@ test("pane.focus_direction from side-docked DevTools in a split view focuses the
   }
 });
 
+test("pane.focus_direction from a page stops at a side-docked DevTools before the other pane or the sidebar", async () => {
+  // Pane a shows on the left, pane b on the right, and the sidebar at the start, the left.
+  for (const split of [true, false]) {
+    for (const [host, other] of [["left", "right"], ["right", "left"]] as const) {
+      const label = `${host} ${split ? "split" : "single"}`;
+      const world = pane_world();
+      world.sidebar.isOpen = true;
+      if (split) {
+        world.split_first_two();
+        world.select(world.tab(1));
+      }
+      world.toolbox.hostType = host;
+      assert.deepEqual(await world.ask("pane.focus_direction", { direction: host }), OK, label);
+      assert.deepEqual(world.calls, ["focus tool webconsole"], label);
+      world.calls.length = 0;
+      // The other way, the pane or sidebar there is still next.
+      assert.deepEqual(await world.ask("pane.focus_direction", { direction: other }), other === "left" ? OK : refused("Nothing to focus on the right"), label);
+      assert.deepEqual(world.calls, other === "left" ? [split ? "select a" : "focus sidebar", ...(split ? ["focus page a"] : [])] : [], label);
+    }
+  }
+  // Pane a with DevTools docked left reaches DevTools, not the sidebar behind it.
+  const left_pane = pane_world();
+  left_pane.sidebar.isOpen = true;
+  left_pane.split_first_two();
+  left_pane.toolbox.hostType = "left";
+  assert.deepEqual(await left_pane.ask("pane.focus_direction", { direction: "left" }), OK);
+  assert.deepEqual(left_pane.calls, ["focus tool webconsole"]);
+  // The sidebar at the end sits behind DevTools docked right.
+  const at_end = pane_world();
+  at_end.win.RTL_UI = true;
+  at_end.sidebar.isOpen = true;
+  at_end.toolbox.hostType = "right";
+  assert.deepEqual(await at_end.ask("pane.focus_direction", { direction: "right" }), OK);
+  assert.deepEqual(at_end.calls, ["focus tool webconsole"]);
+});
+
 test("pane.focus_direction refuses a closed sidebar and opens nothing, but reaches a strip or launcher that shows", async () => {
   const world = pane_world();
   world.shim.initialized = false;
