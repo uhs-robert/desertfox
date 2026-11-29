@@ -49,6 +49,14 @@ test("while the tree says records_keys, a native leaf that ran is reported with 
   assert.deepEqual(sent("run"), [{ keys: "x x", count: 0 }], "the forward leaf goes as a run, which the router records");
 });
 
+test("a forward key's repeat goes as a run with the repeat flag, and its first press does not", () => {
+  const { press, sent } = started(true);
+  press("H");
+  press("H", { repeat: true });
+  press("H", { repeat: true });
+  assert.deepEqual(sent("run"), [{ keys: "H", count: 0 }, { keys: "H", count: 0, repeat: 1 }, { keys: "H", count: 0, repeat: 1 }]);
+});
+
 test("a captured mark key is reported with the letter typed, and a key that names no mark reports nothing", () => {
   const { type, sent } = started(true);
   type("m", "a");

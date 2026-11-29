@@ -248,7 +248,7 @@
     const MODULE_TO_EXTENSION_KINDS = {
       page_call: { args: { tab_id: "int", document_id: "int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       page_gone: { args: { tab_id: "int", document_id: "int" }, reply: false, max_bytes: 256, max_age_ms: 60000 },
-      run: { args: { keys: "text", count: "int" }, reply: true, max_bytes: 512 },
+      run: { args: { keys: "text", count: "int", repeat: "optional_int" }, reply: true, max_bytes: 512 },
       "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text" }, reply: false, max_bytes: 4096 },
       "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text" }, reply: false, max_bytes: 256 },
       "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text" }, reply: false, max_bytes: 4096 },

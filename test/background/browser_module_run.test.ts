@@ -63,6 +63,14 @@ test("a run request runs its binding in the active tab, in normal mode, with the
   assert.deepEqual(shown, []);
 });
 
+test("a run with the repeat flag reaches the router as a held key's repeat, and one without does not", async () => {
+  const { run, runs } = run_setup();
+  await run({ keys: "H", count: 0 });
+  await run({ keys: "H", count: 0, repeat: 1 });
+  assert.equal(runs[0]!.repeat, undefined);
+  assert.equal(runs[1]!.repeat, true);
+});
+
 test("a prompt or find key takes the module's held keys before it runs, so the page's line gets the focus, and a plain key does not", async () => {
   const { run, runs, takes } = run_setup();
   await run({ keys: "o", count: 0 });
