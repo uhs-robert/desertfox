@@ -149,19 +149,23 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
   });
 
-  await run_case("eD puts the focus in the docked toolbox", async () => {
+  await run_case("eD puts the focus in the bottom-docked toolbox and ek brings it back to the page", async () => {
     await select_page("p55_a");
     on_teardown(() => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`));
     // The first toolbox takes longer than one debugger call may run, so the call starts it and the case waits for it.
-    await chrome(`(async () => { ${DEVTOOLS} void gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: "webconsole", hostType: "bottom" }); })()`);
-    await poll_until("the docked console to open", () => chrome(`(async () => { ${DEVTOOLS} const toolbox = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return toolbox?.hostType === "bottom" && !!toolbox.getPanel("webconsole"); })()`), { timeout_ms: 15000 });
-    // A new toolbox takes the focus, and the key goes to the page.
+    await chrome(`(async () => { ${DEVTOOLS} void gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: "inspector", hostType: "bottom" }); })()`);
+    await poll_until("the docked Inspector to open", () => chrome(`(async () => { ${DEVTOOLS} const toolbox = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return toolbox?.hostType === "bottom" && !!toolbox.getPanel("inspector"); })()`), { timeout_ms: 15000 });
+    // The Inspector, not the console: the console input takes e as text, so ek would type there. A new toolbox takes the focus, and the key goes to the page.
     await chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
     await settle_focus();
     const focused = () => chrome(`(async () => String(${W}.document.commandDispatcher.focusedWindow?.location?.href ?? ""))()`);
     expect(!/devtools/.test(await focused()), `the focus is in DevTools before eD: ${await focused()}`);
     await press_keys("eD");
     await poll_until("the focus to move into DevTools", async () => /devtools/.test(await focused()));
+    await press_keys("ek");
+    await poll_until("the focus to return to the page", async () => !/devtools/.test(await focused())).catch(async (error) => { throw new Error(`${error.message} (focus ${await focused()}, last reply ${JSON.stringify(await last_reply())})`); });
+    const page_has_focus = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return ${W}.document.commandDispatcher.focusedElement === b; })()`);
+    expect(page_has_focus, "ek left the focus outside the page's browser");
   });
 
   await run_case("ee opens the closed sidebar and puts the focus in it", async () => {
