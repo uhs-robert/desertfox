@@ -543,3 +543,28 @@ test("in Reader View the module's answer stands in for the frames: its text show
   await run_media(tab.deps, ctx, { action: "speed", value: "up", times: 1 });
   assert.deepEqual(tab.applied.map(({ frame_id }) => frame_id), [0]);
 });
+
+test("in Reader View a module answer of enter_here starts the page code's mode and shows no notice, and a refusal still throws", async () => {
+  const tab = fake_tab({ 0: { resident: true, scan: scan(0, { video_area: 10 }), apply: () => acted(1) } });
+  let answer = { text: "Media mode on", refused: false, enter_here: true };
+  tab.deps.module_media = async () => answer;
+  await run_media(tab.deps, { ...ctx, from_page: true }, { action: "enter" });
+  assert.deepEqual([tab.entered, tab.toasts, tab.scanned], [[{ tab_id: 4, frame_id: 0 }], [], []]);
+  answer = { text: "No video on this page", refused: true, enter_here: false };
+  await assert.rejects(run_media(tab.deps, ctx, { action: "enter" }), /No video/);
+  assert.equal(tab.entered.length, 1);
+});
+
+test("a rejected step resends through the module for a locked page only, and a web tab rethrows without a resend", async () => {
+  const { send_step_or_locked } = await import("../../src/background/tab_steps.ts");
+  const refused = new Error("the document was replaced");
+  const resent: string[] = [];
+  const rejects = () => Promise.reject(refused);
+  const resend = () => (resent.push("resent"), Promise.resolve("sent"));
+  await assert.rejects(send_step_or_locked(rejects, async () => false, resend), refused);
+  assert.deepEqual(resent, []);
+  assert.equal(await send_step_or_locked(rejects, async () => true, resend), "sent");
+  assert.deepEqual(resent, ["resent"]);
+  assert.equal(await send_step_or_locked(() => Promise.resolve("direct"), async () => true, resend), "direct");
+  assert.deepEqual(resent, ["resent"]);
+});

@@ -22,6 +22,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `find.ts`: the page text search (`find.open`, `find.next`, `find.prev`, code in the `caret` bundle) and its locked-page variants `find.page*`.
 - `firefox_page.ts`: the handler of `browser.open_firefox_page`: the route order (browser module, native host, clipboard) and the rule for when a module refusal falls back.
 - `grab.ts`: the keys of grab mode (`grab.move`, `grab.step`, `grab.drop`, `grab.cancel`). The `grab` bundle runs them.
+- `popup.ts`: the `popup.*` commands of the popup mode. The browser module walks Firefox's menus and panels by them. The extension refuses them.
 - `sidebar.ts`: the `sidebar.*` commands of the sidebar mode. The browser module runs them in Firefox's own sidebar. The extension refuses them.
 - `heading.ts`: `heading.go`. The code sits in a bundle.
 - `help.ts`: `help.open`, `help.key` and `help.whichkey`. It builds the `:help` choices from the registry, so `command_modules.ts` imports it last.

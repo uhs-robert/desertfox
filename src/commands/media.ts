@@ -5,9 +5,9 @@ import { MEDIA_VALUE_PATTERNS } from "../shared/media_values.ts";
 import { run_media, type MediaDeps } from "../background/media_actions.ts";
 import { ask_quality_in_tab } from "../background/quality_levels.ts";
 import { create_tab_media } from "../background/tab_media.ts";
-import { step_target, tab_steps } from "../background/tab_steps.ts";
+import { send_step_or_locked, step_target, tab_steps } from "../background/tab_steps.ts";
 import { ignore_refusal } from "../shared/swallow.ts";
-import { has_content_script, is_locked_page, show_toast_on_tab } from "../background/browser_deps.ts";
+import { has_content_script, is_locked_page, send_to_tab, show_toast_on_tab } from "../background/browser_deps.ts";
 import { browser_module_call, read_module_hello } from "../background/browser_module_call.ts";
 import { has_hello_feature, media_notice_of, MEDIA_APPLY_NOT_MINE, MEDIA_MODE_ACTIONS, MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES, MODULE_NOTICES } from "../shared/browser_module_protocol.ts";
 
@@ -17,7 +17,11 @@ declare const browser: MessagingBrowser;
 export const tab_media = create_tab_media({
   // Read at call time: Node tools import this module, where there is no `browser`.
   storage: { get: (keys) => browser.storage.session.get(keys), set: (items) => browser.storage.session.set(items), remove: (keys) => browser.storage.session.remove(keys) },
-  send_step: (tab_id, on, frame_id, from, document_id) => browser.tabs.sendMessage(tab_id, { type: "media", on, from } satisfies MediaStep, step_target(frame_id, document_id)),
+  // A Reader View page is no tab the extension can message, so its step goes through the module, which `send_to_tab` does.
+  send_step: (tab_id, on, frame_id, from, document_id) => {
+    const step = { type: "media", on, from } satisfies MediaStep;
+    return send_step_or_locked(() => browser.tabs.sendMessage(tab_id, step, step_target(frame_id, document_id)), () => is_locked_page(tab_id), () => send_to_tab(tab_id, step, frame_id));
+  },
   steps: tab_steps,
   frame_alive: (tab_id, frame_id) => browser.tabs.sendMessage(tab_id, { type: "ping" } satisfies Ping, { frameId: frame_id }).then(Boolean),
   set_timer: (callback, delay_ms) => setTimeout(callback, delay_ms),
@@ -45,6 +49,7 @@ const module_media: MediaDeps["module_media"] = async (tab_id, args, by_key) => 
   const notice = media_notice_of(read.value);
   const text = notice && MODULE_NOTICES[notice.notice].text(notice.n, notice.ns);
   if (!notice || text === undefined) return { text: "The browser module gave no media answer", refused: true };
+  if (reader && args.action === "enter" && notice.notice === "media_mode_on") return { text, refused: false, enter_here: true };
   return { text, refused: MODULE_NOTICES[notice.notice].kind === "warning" };
 };
 

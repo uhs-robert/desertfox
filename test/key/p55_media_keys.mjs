@@ -77,6 +77,8 @@ export async function run_cases(context) {
         await close_selected_tab();
         // The aP case's picture-in-picture window takes the focus, and the next piece types with none until the main window and its page have it back.
         await chrome(`(async () => { for (const w of Services.wm.getEnumerator(null)) if (w.document?.documentElement?.getAttribute("windowtype") === "Toolkit:PictureInPicture") w.close(); })()`);
+        // After a Reader View media key a desktop notification window with the toast text sometimes opens and takes the focus. The cause is open and tracked as its own fix, so the cleanup closes the window.
+        await chrome(`(async () => { for (const w of [...Services.wm.getEnumerator("alert:alert")]) w.close(); })()`);
         await wait_main_window_focus();
       } catch (cleanup_error) {
         if (case_error === undefined) throw cleanup_error;
@@ -347,5 +349,27 @@ export async function run_cases(context) {
     await press_keys("a", "p");
     await poll_until("the video to play", async () => (await video("sound")).paused === false, { timeout_ms: 5000 });
     expect((await video("sound")).muted === false, "the video plays muted");
+  });
+
+  await tab_case("aa in Reader View starts the page code's media mode, which plays and seeks through the module and ends on Escape", async () => {
+    await home("mk_reader_mode");
+    await run_line(":set browser_module_pages true");
+    await poll_until("the config snapshot with the setting on", async () => (await session_value(CONFIG_SNAPSHOT_KEY))?.value?.settings?.browser_module_pages === true, { timeout_ms: 5000 });
+    await open_tab(`about:reader?url=${encodeURIComponent(`${origin}/article`)}`, { loaded: (spec) => spec.startsWith("about:reader") });
+    await poll_until("the article's video to load", async () => (await video("sound"))?.ready >= 3, { timeout_ms: 10000 });
+    await focus_page();
+    await sleep(500);
+    await enter_media();
+    expect(!(await media_marked()), "the module ran its own mode next to the page code's");
+    // The seek runs while paused, so only the key can move the position.
+    await press_keys("l");
+    await poll_until("5 s in", async () => (await video("sound")).time >= 5, { timeout_ms: 5000 });
+    await press_keys("-k", "space");
+    await poll_until("the video to play", async () => (await video("sound")).paused === false, { timeout_ms: 5000 });
+    await press_keys("?");
+    await poll_until("the page's key list", async () => (await in_selected_page(`(win) => [...win.document.documentElement.children].some((child) => child.hasAttribute("data-desertfox-whichkey") && child.isConnected)`)) === true, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await press_keys("-k", "Escape");
+    await mode_gone("Escape in Reader View");
   });
 }
