@@ -22,6 +22,7 @@ import {
   DEVTOOLS_CMDLINE_KEY,
   DEVTOOLS_FLAGGED_KEYS,
   has_hello_feature,
+  module_key_rows,
   DEVTOOLS_HINT_KEY,
   DEVTOOLS_HINT_SEMICOLON_KEY,
   DEVTOOLS_SEARCH_KEYS,
@@ -168,6 +169,23 @@ test("check_module_args checks the shape of each arg and ignores others", () => 
   assert.equal(check_module_args("scroll.to", { percent: 5 }).ok, false);
   assert.equal(check_module_args("scroll.to", undefined).ok, false);
   assert.equal(check_module_args("scroll.lines", { count: Number.NaN }).ok, false);
+});
+
+test("a hello's k is a whole number of 1 up, cut to the extension's own limit, and anything else means 32", () => {
+  const read = (k: unknown) => {
+    const checked = validate_module_hello({ v: V, module_version: "1", k });
+    assert.ok(checked.ok);
+    return module_key_rows(checked.value);
+  };
+  assert.equal(module_key_rows(undefined), 32);
+  assert.equal(read(undefined), 32);
+  assert.equal(read(64), 64);
+  assert.equal(read(48), 48);
+  assert.equal(read(1), 1);
+  assert.equal(read(65), 64);
+  assert.equal(read(1e9), 64);
+  for (const bad of [0, -3, 2.5, NaN, Infinity, "64", true, null, [64], { k: 64 }]) assert.equal(read(bad), 32, JSON.stringify(bad));
+  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", k: 9999 }), { ok: true, value: { v: V, module_version: "1", k: 64 } });
 });
 
 test("a hello is checked as foreign input", () => {
@@ -794,7 +812,7 @@ test("the hello's f keeps the known codes once each, skips unknown ones and drop
   assert.equal(f_of("zz hk q hk"), "hk", "an unknown code or a repeat was kept");
   assert.equal(f_of("zz q"), undefined, "a list of unknown codes left an empty f");
   for (const bad of ["HK", "hkx", " hk", "hk ", "hk  zz", "hk,zz", "h\u202ek", "", ["hk"], 1, true, `hk ${"zz ".repeat(30)}zz`]) assert.equal(f_of(bad), undefined, JSON.stringify(bad));
-  assert.match((validate_module_hello({ v: V, module_version: "1", f: "z".repeat(400) }) as { problem: string }).problem, /^hello is \d+ bytes, over the 320 byte cap: a browser module newer than this DesertFox sends more, so update DesertFox$/);
+  assert.match((validate_module_hello({ v: V, module_version: "1", f: "z".repeat(1100) }) as { problem: string }).problem, /^hello is \d+ bytes, over the 1024 byte cap: a browser module newer than this DesertFox sends more, so update DesertFox$/);
 });
 
 test("the hello says mode_keys only when it is true", () => {
