@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { first_workspace_notice } from "../../src/commands/workspace.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { first_workspace_notice, slot_one_key } from "../../src/commands/workspace.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 
 test("workspace.close is not repeatable, so a replay never closes the next workspace", () => {
@@ -12,6 +15,12 @@ test("workspace.close names no confirmation it does not have", () => {
   assert.doesNotMatch(registry.get("workspace.close")?.intent ?? "", /confirmation/);
 });
 
-test("the first workspace of a window says where the old tabs went and which key returns", () => {
-  assert.equal(first_workspace_notice("1"), "Your other tabs are in workspace 1. w1 shows them");
+const keymap_with = (user: Record<string, unknown>) => compile_config({ config: { ...empty_config(), keymap: { normal: user } as never }, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+
+test("the first workspace of a window names the key bound to slot 1, and the typed command when none is", () => {
+  assert.equal(slot_one_key(keymap_with({}), registry.list()), "w1");
+  assert.equal(slot_one_key(keymap_with({ w1: "", "<A-1>": { id: "workspace.slot", args: { slot: 1 } } }), registry.list()), "<A-1>");
+  assert.equal(slot_one_key(keymap_with({ w1: "" }), registry.list()), undefined);
+  assert.equal(first_workspace_notice("1", "w1"), "Your other tabs are in workspace 1. w1 shows them");
+  assert.equal(first_workspace_notice("1", undefined), "Your other tabs are in workspace 1. :workspace switch 1 shows them");
 });

@@ -1,5 +1,9 @@
 import { RuntimeRefusal } from "../shared/command.ts";
-import { define } from "../shared/registry/builtin.ts";
+import { key_paths } from "../shared/bound_keys.ts";
+import type { CommandMeta } from "../shared/command.ts";
+import type { CompiledKeymap } from "../shared/prefix_tree.ts";
+import { define, registry } from "../shared/registry/builtin.ts";
+import { stored_keymap } from "../background/keymap_source.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { NEW_NAME_PATTERN, normalize_session_name } from "../background/session_store.ts";
 import { browser_workspaces } from "../background/workspace_browser.ts";
@@ -7,14 +11,18 @@ import { browser_workspaces } from "../background/workspace_browser.ts";
 // A workspace name follows the session name rule, so a name picked from a list later runs again as typed.
 const NEW_NAME = { name: "name", type: "string", rest: true, main: true, pattern: NEW_NAME_PATTERN } as const;
 
+// The key is the one bound to slot 1, which switches back to the old tabs. Without a key the typed command says the same.
+export const first_workspace_notice = (first: string, slot_one_key: string | undefined) => `Your other tabs are in workspace ${first}. ${slot_one_key ?? `:workspace switch ${first}`} shows them`;
+
+export const slot_one_key = (compiled: CompiledKeymap | undefined, commands: CommandMeta[]): string | undefined => key_paths(compiled, commands, { mode: "normal", id: "workspace.slot", args: { slot: 1 } })[0]?.join("");
+
 // A window's first workspace hides its tabs at once, so a user who never asked for workspaces needs to hear where they went.
 // The asking tab is hidden by then, so the toast goes to the tab the window shows now, and falls back to the bar or a notification.
-export const first_workspace_notice = (first: string) => `Your other tabs are in workspace ${first}. w1 shows them`;
-
 async function tell_where_tabs_went(window_id: number | undefined, first: string | undefined): Promise<void> {
   if (first === undefined || window_id === undefined) return;
   const [shown] = await browser.tabs.query({ windowId: window_id, active: true });
-  await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", first_workspace_notice(first), "info");
+  const key = slot_one_key(await stored_keymap(browser.storage.local), registry.list());
+  await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", first_workspace_notice(first, key), "info");
 }
 
 define("workspace.new", {

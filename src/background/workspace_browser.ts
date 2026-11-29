@@ -296,9 +296,13 @@ export function create_workspaces(deps: WorkspaceDeps) {
         if (!plan) throw new RuntimeRefusal(`"${entry.name}" is the only workspace in this window`);
         if (plan.show_first !== undefined) await switch_now(window_id, plan.show_first);
         // The switch tagged the tabs opened since the last reconcile with the workspace it left, so the tabs to close are read again.
+        // An unloaded tab with no readable value may still get its workspace from session restore, so it is never closed.
+        const unreadable = new Set(tabs.filter((tab) => !tab.pinned && tab.workspace === undefined && tab.discarded).map((tab) => tab.id));
+        const still_closing = async () => (await tagged_tabs(window_id)).filter((tab) => !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id));
         // One tab at a time: a tab that closed meanwhile makes Firefox refuse a whole batch, and nothing would close.
-        const closing = (await tagged_tabs(window_id)).filter((tab) => !tab.pinned && tab.workspace === entry.id);
-        for (const tab of closing) await ignore_refusal(deps.remove([tab.id]));
+        for (const tab of await still_closing()) await ignore_refusal(deps.remove([tab.id]));
+        const left = await still_closing();
+        if (left.length > 0) throw new RuntimeRefusal(`${left.length} ${left.length === 1 ? "tab" : "tabs"} of "${entry.name}" stayed open`);
         return entry.name;
       });
     },

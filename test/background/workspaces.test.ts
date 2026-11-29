@@ -37,6 +37,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     reads: 0,
     before_hide: undefined as (() => void) | undefined,
     before_remove: undefined as (() => void) | undefined,
+    refused_removes: new Set<number>(),
     events: {
       tabs: { onActivated: on("tabs.onActivated"), onCreated: on("tabs.onCreated"), onAttached: on("tabs.onAttached"), onDetached: on("tabs.onDetached"), onRemoved: on("tabs.onRemoved"), onUpdated: on("tabs.onUpdated") },
       windows: { onCreated: on("windows.onCreated"), onRemoved: on("windows.onRemoved") },
@@ -142,7 +143,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       fake.before_remove?.();
       fake.before_remove = undefined;
       // Firefox refuses the whole batch when one id names no tab.
-      if (ids.some((id) => !tab(id))) throw new Error("Invalid tab ID");
+      if (ids.some((id) => !tab(id) || fake.refused_removes.has(id))) throw new Error("Invalid tab ID");
       for (const id of ids) fake.remove(id);
     },
     new_id: () => `w${(ids += 1)}`,
@@ -645,7 +646,7 @@ test("the first workspace of a window reports the name its old tabs took, and a 
   assert.deepEqual(await workspaces.create(1, "news"), { name: "news", first: undefined });
 });
 
-test("close takes a lazy untagged tab of the shown workspace and one opened since the last reconcile", async () => {
+test("close takes a tab opened since the last reconcile and leaves a lazy untagged tab, whose workspace session restore may still give", async () => {
   const { fake, workspaces, settled, id_of } = await started([{}, {}]);
   await workspaces.create(1, "two");
   await settled();
@@ -654,8 +655,8 @@ test("close takes a lazy untagged tab of the shown workspace and one opened sinc
   assert.equal(fake.value_of(lazy), undefined);
   await workspaces.close(1, "");
   await settled();
-  assert.equal(fake.state.some((tab) => tab.id === lazy || tab.id === fresh), false);
-  assert.equal(id_of("two"), undefined);
+  assert.equal(fake.state.some((tab) => tab.id === fresh), false);
+  assert.equal(fake.state.some((tab) => tab.id === lazy), true);
   assert_invariant(fake);
 });
 
@@ -672,4 +673,14 @@ test("close goes on when a tab of the workspace closes while it runs, as Firefox
   await workspaces.close(1, "");
   await settled();
   assert.deepEqual(fake.state.filter((tab) => mine.includes(tab.id)), []);
+});
+
+test("close reports a refusal when a tab of the workspace stays open", async () => {
+  const { fake, workspaces, settled } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const stuck = fake.open();
+  await settled();
+  fake.refused_removes.add(stuck);
+  await assert.rejects(workspaces.close(1, ""), /1 tab of "two" stayed open/);
 });
