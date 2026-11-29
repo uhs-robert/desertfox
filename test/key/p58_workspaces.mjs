@@ -47,6 +47,13 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await set_optional_permissions("remove", ["tabHide"]);
   });
 
+  // An earlier piece in the shard that turned the browser module on stored the choice, and the cases below need Firefox to ask.
+  await setup("Firefox has no stored Keep Tabs Hidden choice", () =>
+    evaluate_in_chrome(rdp, `(async () => {
+      const { ExtensionSettingsStore } = ChromeUtils.importESModule("resource://gre/modules/ExtensionSettingsStore.sys.mjs");
+      await ExtensionSettingsStore.initialize();
+      ExtensionSettingsStore.removeSetting("desertfox@uhs-robert", "tabHideNotification", "desertfox@uhs-robert");
+    })()`));
   await setup("the home page takes keys", () => settle_focus());
 
   await run_case("without the tabHide grant workspace.new refuses, names the grant and changes nothing", async () => {

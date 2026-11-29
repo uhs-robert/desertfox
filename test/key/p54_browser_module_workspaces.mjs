@@ -105,6 +105,13 @@ export async function run_cases(context) {
   await group_case("a group whose tabs are all hidden shows no label on the horizontal strip", false);
   await group_case("a group whose tabs are all hidden shows no label on the vertical strip", true);
   on_teardown(() => remove_group());
+  // The module stores Firefox's choice when the pref turns on and keeps it when the pref turns off, so the teardown removes it for the next piece.
+  on_teardown(() =>
+    chrome(`(async () => {
+      const { ExtensionSettingsStore } = ChromeUtils.importESModule("resource://gre/modules/ExtensionSettingsStore.sys.mjs");
+      await ExtensionSettingsStore.initialize();
+      ExtensionSettingsStore.removeSetting("desertfox@uhs-robert", "tabHideNotification", "desertfox@uhs-robert");
+    })()`));
 
   // With the module on, Firefox's "Keep Tabs Hidden" notice is already accepted for DesertFox and for no other id, so tabs.hide opens no notice panel.
   // The case checks the stored choice Firefox reads before it opens the panel, then hides a tab through the real tabs.hide.
