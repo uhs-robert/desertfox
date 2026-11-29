@@ -1,12 +1,12 @@
 # The browser module
 
-The browser module is an optional Linux add-on to the add-on. It is a set of small scripts that you install yourself, with administrator rights, into the folder where Firefox loads its own startup scripts. DesertFox never installs or loads it. Without it, DesertFox works as the README describes, except on the pages where Firefox blocks extensions.
+The browser module is an optional Linux part of DesertFox. It is a set of small scripts that you install yourself, with administrator rights, into the folder where Firefox loads its own startup scripts. DesertFox never installs or loads it. Without it, DesertFox works as the README describes, except on the pages where Firefox blocks extensions.
 
 This page is the user guide: install, uninstall, what it unlocks, its settings and how to recover. For what the module sends and reads, see [the privacy policy](privacy.md#the-optional-browser-module). For how it works, see [the design](design/browser_module.md).
 
 ## What you need
 
-- Linux and Firefox from your distribution, installed in a folder that you can write to as root. The default is `/usr/lib/firefox`. Set `DESERTFOX_FIREFOX_DIR` to use another folder.
+- Linux and a Firefox install folder that root can write to. The default is `/usr/lib/firefox`. Set `DESERTFOX_FIREFOX_DIR` to use another folder.
 - DesertFox 1.0.3, or a beta after 1.0.2.88. An older DesertFox refuses the module's hello (its first message) as too large.
 - A loader that is already in place. The module needs two things from it: Firefox AutoConfig (an `autoconfig.js` file in `defaults/pref` that names a `mozilla.cfg` file) and a `mozilla.cfg` that runs every `*.js` file in the `chrome.d` folder once per browser window. This repository does not ship a loader. `install.sh` never makes one, never touches `mozilla.cfg` and never creates `chrome.d`. Oasis Dots is one optional source of such a loader. Any loader with the same contract works.
 - The `chrome.d` folder must be a real folder, owned by root and not writable by group or others. The loader skips a folder that anyone else can write, and `install.sh` refuses it too.
@@ -19,7 +19,7 @@ From a checkout of the repository, run:
 sudo browser_module/install.sh
 ```
 
-Run it again after every pull that adds module files. The script copies each `desertfox-*.js` file into `chrome.d` as root with mode 0644, and it removes installed `desertfox-*.js` files that the checkout no longer has.
+Run it again, and restart Firefox, after every pull that changes `browser_module/`. The script copies each `desertfox-*.js` file into `chrome.d` as root with mode 0644, and it removes installed `desertfox-*.js` files that the checkout no longer has.
 
 Then turn on both switches and restart Firefox:
 
@@ -55,29 +55,18 @@ On a locked page (an `about:` page, the PDF viewer, Reader View, `view-source:`,
 
 The settings page and `:set` show the full help text of each one.
 
-| Setting                  | Default                           | What it does                                                                                              |
-| ------------------------ | --------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `browser_module`         | `false`                           | Lets DesertFox share state with the module and lets the module take keys on locked pages.                 |
-| `browser_module_pages`   | `true`                            | Needs `browser_module`. Runs DesertFox page code in the PDF viewer, Reader View, view-source, JSON viewer and `blob:` pages. |
-| `browser_bar`            | `true`                            | The status bar in the Firefox window. Needs the module.                                                   |
-| `browser_bar_left`       | `["mode","pending","recording"]`  | Items at the left. Choices: mode, pending, recording, container, scroll, tabs, url.                        |
-| `browser_bar_right`      | `["container","scroll","tabs"]`   | Items at the right. Same choices. The url is off by default.                                              |
-| `browser_bar_border`     | `none`                            | Bar border: none, auto, square, round or chamfer.                                                         |
-| `browser_bar_mode_style` | `text`                            | Show the mode as text or as a badge.                                                                      |
-| `browser_focus_edge`     | `true`                            | A colored edge on the focused sidebar, vertical tab strip or docked DevTools. Needs the module and the bar. |
+| Setting                  | Default                          | What it does                                                                                                                 |
+| ------------------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `browser_module`         | `false`                          | Lets DesertFox share state with the module and lets the module take keys on locked pages.                                    |
+| `browser_module_pages`   | `true`                           | Needs `browser_module`. Runs DesertFox page code in the PDF viewer, Reader View, view-source, JSON viewer and `blob:` pages. |
+| `browser_bar`            | `true`                           | The status bar in the Firefox window. Needs the module.                                                                      |
+| `browser_bar_left`       | `["mode","pending","recording"]` | Items at the left. Choices: mode, pending, recording, container, scroll, tabs, url.                                          |
+| `browser_bar_right`      | `["container","scroll","tabs"]`  | Items at the right. Same choices. The url is off by default.                                                                 |
+| `browser_bar_border`     | `none`                           | Bar border: none, auto, square, round or chamfer.                                                                            |
+| `browser_bar_mode_style` | `text`                           | Show the mode as text or as a badge.                                                                                         |
+| `browser_focus_edge`     | `true`                           | A colored edge on the focused sidebar, vertical tab strip or docked DevTools. Needs the module and the bar.                  |
 
-Some newer settings work without the module:
-
-| Setting            | Default   | What it does                                                                             |
-| ------------------ | --------- | ---------------------------------------------------------------------------------------- |
-| `focus_on_load`    | empty     | A CSS selector that gets the cursor when a page loads. Set it in a site rule.                              |
-| `blur_on_load`     | off       | Takes the cursor out of a text box on load and when you switch to the tab.                |
-| `font_family`      | empty     | The font of what DesertFox draws, except the command line, key caps and hint labels.                                           |
-| `font_family_mono` | empty     | The monospace font for the command line, key caps and hint labels.                       |
-| `font_scale`       | `100`     | Text size in percent, 50 to 300.                                                         |
-| `item_navigator`   | `shipped` | Start item mode on list pages: `shipped`, `true` or `false`. Set it in a site rule.     |
-| `item_hover`       | `true`    | Send hover events to a boxed thumbnail so previews start.                                |
-| `item_select`      | `off`     | Set it to `arrows` in a site rule so item keys move the site's own selection.                  |
+Other settings, such as the font, item mode and `focus_on_load`, work without the module. The settings page documents them.
 
 ## Recovery
 
@@ -89,6 +78,8 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
    ```
    user_pref("desertfox.browser_module.enabled", false);
    ```
+
+   Remove that line once Firefox works again. Firefox applies `user.js` at each start, so the line keeps the module off.
 
 3. Remove the module files. Safe mode does not turn off AutoConfig, so only removing files helps. Run `sudo browser_module/install.sh --uninstall` from the checkout, or delete them by hand:
 
@@ -102,7 +93,7 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
 ## Known gaps
 
 - The Browser Toolbox and the sidebar of another add-on get no keys.
-- `about:addons` and `about:preferences` get the tab and scroll keys and `gB` hints. Other `about:` pages show "Hints do not run on this page" for page hints.
+- Hints do not run on a few `about:` pages: `about:memory`, `about:crashes` and `about:profiling` (they write files, send reports or restart Firefox), and `about:protections`, `about:logins` and `about:certificate`. They show "Hints do not run on this page".
 - The loader does not check who owns the module files. Install them with `install.sh`, which sets root as the owner.
 - If the status bar fails to draw, every bar stays off until you restart Firefox.
 - Panes are tested on Firefox 161. Firefox 153 to 160 are not tested.

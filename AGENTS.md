@@ -19,7 +19,7 @@ Read the design for an area before you change it. Read a folder's README before 
 | Code map, one line per source folder                             | [`src/README.md`](src/README.md)                       |
 | Task checklists                                                  | [`docs/tasks.md`](docs/tasks.md)                       |
 | Privacy policy, what the add-on sends                            | [`docs/privacy.md`](docs/privacy.md)                   |
-| The browser module as a user sees it: install, recovery         | [`docs/browser-module.md`](docs/browser-module.md)     |
+| The browser module as a user sees it: install, recovery          | [`docs/browser-module.md`](docs/browser-module.md)     |
 | The addons.mozilla.org listing                                   | [`amo/README.md`](amo/README.md)                       |
 
 If the behavior of the code and the design disagree, stop and ask the maintainer. Do not change the design to match the code without the maintainer's approval. Where only a number or a path is stale, fix it in the same PR.
