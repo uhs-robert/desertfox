@@ -2,6 +2,7 @@
 // The panel's page has no tab of its own, so the background records the panel the module opened, and every message of that page reads the tab from the record.
 
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
+import { STRIP_FIND_MODE } from "../shared/find_line.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import type { CmdlineOpened, PanelCmdlineOpened } from "../shared/messages/content.ts";
 import { keep_chain } from "../shared/swallow.ts";
@@ -87,7 +88,8 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
       in_turn(async () => {
         const tab = await deps.get_tab(tab_id);
         if (!tab) return false;
-        const answer = await deps.call("cmdline_panel.open", { tab_id });
+        // The strip find line asks the module to give the focus back to the strip, not to the page.
+        const answer = await deps.call("cmdline_panel.open", mode === STRIP_FIND_MODE ? { tab_id, strip: 1 } : { tab_id });
         const reply = answer.ok ? panel_reply_of(answer.value) : undefined;
         if (!reply) return false;
         await write({ tab_id, window_id: tab.window_id, incognito: tab.incognito, mode, text: text + reply.typed, url: `${deps.page_url}?panel=${reply.key}`, opened: false });

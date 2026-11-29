@@ -6,6 +6,7 @@
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`e` by default) there starts the same hold inside the group, so eH, eL and eJ run from the sidebar.
 // A key the sidebar table does not bind falls through to that walk when it begins a path of the tree, so `gt`, `J`, `t`, `:` and the scrolls run as on a locked page, with the focus left in the sidebar. A mode key (`i`, `V`) stays Firefox's.
 // Digits before a key are a count, read here and not by the extension: before j, k, h or l it repeats the move, up to 100 times. Before G, gg and the other rows it is dropped. Before a key that falls through, the digits go into the walk, so `3gt` and `3:` run as on a page. Digits typed in a search box stay text.
+// `/` in the strip opens the extension's command line as a find of the strip's tabs (`strip_find.ask`). Each key, Enter and Escape reach this file as `strip_find.search`, which matches tab titles and addresses and highlights them. n and N move between the matches.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // The first keys of a longer row, of the sidebar table, a `hint.browser` binding or the range, go to the core (`set_pending_keys`), so the which-key panel lists what can follow.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
@@ -62,6 +63,8 @@
     const REPEATED = new Set(["sidebar.down", "sidebar.up", "sidebar.expand", "sidebar.collapse"]);
     const LEAVE = "sidebar.leave";
     const VISUAL = "sidebar.visual";
+    const FIND_NEXT = "sidebar.find_next";
+    const FIND_PREV = "sidebar.find_prev";
     const ESCAPE = "<Escape>";
     const { is_field, deep_active } = core;
     const has_function = (object, name) => typeof object?.[name] === "function";
@@ -99,11 +102,11 @@
 
     // ---- What a key does. Pure: the place, the key, the key held from before and the table give the choice.
 
-    // Which commands work where. d closes only an open tab, never a bookmark or a history entry. The strip has no search box, so / opens the all tabs panel. A tab range lives in the strip only.
+    // Which commands work where. d closes only an open tab, never a bookmark or a history entry. The strip has no search box, so / finds tabs on the command line, or opens the all tabs panel for an extension without the strip find. A tab range lives in the strip only.
     const runs_in = (id, place) => {
       if (!Object.hasOwn(ACTIONS, id)) return false;
       if (id === "sidebar.close_item") return place.kind === "strip" || place.panel === "opentabs";
-      if (id === VISUAL) return place.kind === "strip";
+      if (id === VISUAL || id === FIND_NEXT || id === FIND_PREV) return place.kind === "strip";
       return true;
     };
 
@@ -117,7 +120,11 @@
       if (!row) return { take: false, unbound: true, held: pending };
       if (row.prefix) return place.field ? { take: false } : { take: true, pending: token };
       if (place.field && row.id !== LEAVE) return { take: false };
-      return runs_in(row.id, place) ? { take: true, id: row.id, keys: pair?.id ? [pending, token] : [token] } : { take: false };
+      if (!runs_in(row.id, place)) {
+        // n and N have no meaning outside the strip, so they stay unbound there and fall through to the page keys, as before the find. Any other row keeps shadowing its key: `d` in history must not close a tab.
+        return row.id === FIND_NEXT || row.id === FIND_PREV ? { take: false, unbound: true, held: pending } : { take: false };
+      }
+      return { take: true, id: row.id, keys: pair?.id ? [pending, token] : [token] };
     }
 
     // ---- The actions. Each returns false when it cannot act here, and the key then goes on to Firefox.
@@ -195,10 +202,171 @@
       return true;
     }
 
-    function strip_filter(win) {
+    function all_tabs_panel(win) {
       if (!has_function(win.gTabsPanel, "showAllTabsPanel")) return false;
       win.gTabsPanel.showAllTabsPanel(null, "desertfox");
       return true;
+    }
+
+    // ---- The find in the vertical strip. The extension's command line takes the typed text and sends it back as `strip_find.search`. This file holds the text, the matches and the highlight.
+
+    // Without these the find stays off and `/` opens the all tabs panel as before.
+    const find_missing = ["register_kind", "send", "set_hello_flag"].find((name) => typeof core[name] !== "function");
+    const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+    const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+    // The same cap as the extension's, which cleans the text first.
+    const MAX_FIND_CHARS = 256;
+    // The Finder's codes, which the extension turns into the page find's toast.
+    const FIND_FOUND = 0;
+    const FIND_NOT_FOUND = 1;
+    const FIND_WRAPPED = 2;
+    const FIND_LIMIT = 1000000;
+    const FIND_ATTRIBUTE = "desertfox-strip-find";
+    const FIND_SHEET = `data:text/css,${encodeURIComponent(
+      `tab[${FIND_ATTRIBUTE}] .tab-background { background-color: color-mix(in srgb, Highlight 45%, transparent) !important; }
+tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight !important; outline-offset: -2px; }`,
+    )}`;
+    // Per window: the last text, the tabs now carrying the attribute and whether the sheet is loaded. The text outlives the highlight, for n and N after Escape.
+    const finds = new Map();
+    const find_of = (win) => {
+      if (!finds.has(win)) finds.set(win, { text: "", shown: new Set(), sheet: false });
+      return finds.get(win);
+    };
+
+    const cleaned_find_text = (text) => [...String(text).replace(/[\p{Cc}\p{Cf}]/gu, "")].slice(0, MAX_FIND_CHARS).join("");
+
+    // The page find's case rule: a capital letter in the text makes it match case.
+    function tab_matches(tab, text) {
+      const exact = text !== text.toLowerCase();
+      const texts = [tab.label, tab.linkedBrowser?.currentURI?.spec];
+      return texts.some((each) => typeof each === "string" && (exact ? each : each.toLowerCase()).includes(exact ? text : text.toLowerCase()));
+    }
+
+    // The tabs the strip shows, in its order. A hidden tab and a tab in a collapsed group are skipped, since the strip does not show them.
+    const shown_tabs = (items) => items.filter((item) => is_tab(item) && item.hidden !== true && item.closing !== true && item.group?.collapsed !== true);
+    const matches_in = (items, text) => (text === "" ? [] : shown_tabs(items).filter((tab) => tab_matches(tab, text)));
+
+    function clear_highlight(win, find) {
+      for (const tab of find.shown) {
+        try {
+          tab.removeAttribute(FIND_ATTRIBUTE);
+        } catch (_) {
+          // The tab is gone with its window.
+        }
+      }
+      find.shown.clear();
+      if (!find.sheet) return;
+      find.sheet = false;
+      try {
+        win.windowUtils.removeSheetUsingURIString(FIND_SHEET, win.windowUtils.USER_SHEET);
+      } catch (_) {
+        // The window is closing.
+      }
+    }
+
+    function highlight(win, find, matches, current) {
+      clear_highlight(win, find);
+      if (matches.length === 0) return;
+      win.windowUtils.loadSheetUsingURIString(FIND_SHEET, win.windowUtils.USER_SHEET);
+      find.sheet = true;
+      for (const tab of matches) {
+        tab.setAttribute(FIND_ATTRIBUTE, tab === current ? "current" : "match");
+        find.shown.add(tab);
+      }
+    }
+
+    // Firefox's own focus after the line closes can come after this: the line panel gives the focus back when it hides, so the match is set again then.
+    function focus_match(win, tab) {
+      const strip = win.gBrowser.tabContainer;
+      strip.ariaFocusedItem = tab;
+      const line = win.document.getElementById?.(LINE_PANEL_ID);
+      if (line?.state === "open" || line?.state === "showing") line.addEventListener("popuphidden", () => tab.isConnected && (strip.ariaFocusedItem = tab), { once: true });
+    }
+
+    // A line that closes with no Enter or Escape (a click away, a tab switch) leaves no `end` step, so its panel's hiding clears the highlight. Enter keeps it.
+    function clear_when_line_hides(win, find) {
+      const line = win.document.getElementById?.(LINE_PANEL_ID);
+      if (find.watching || !(line?.state === "open" || line?.state === "showing")) return;
+      find.watching = true;
+      find.committed = false;
+      line.addEventListener(
+        "popuphidden",
+        () => {
+          find.watching = false;
+          if (!find.committed) clear_highlight(win, find);
+        },
+        { once: true },
+      );
+    }
+
+    const find_reply = (result, current, total) => ({ ok: true, value: JSON.stringify({ result, current, total, limit: FIND_LIMIT }) });
+
+    function find_window_of(tab_id) {
+      let tab = null;
+      try {
+        tab = ExtensionParent.apiManager.global.tabTracker.getTab(tab_id, null);
+      } catch (_) {
+        tab = null;
+      }
+      if (!tab || tab.closing) return undefined;
+      const win = [...attached.keys()].find((each) => !each.closed && each.gBrowser.getTabForBrowser(tab.linkedBrowser) === tab);
+      return win ? { win, tab } : undefined;
+    }
+
+    // `step` is 0 for a typed key, 1 for Enter and 2 for Escape. The reply names the first match at Enter.
+    function strip_find_search({ tab_id, text, step }) {
+      const found = find_window_of(tab_id);
+      if (!found) return { ok: false, error: "The tab that asked is gone" };
+      const { win, tab } = found;
+      if (!core.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
+      if (PrivateBrowsingUtils.isBrowserPrivate(tab.linkedBrowser)) return { ok: false, error: "Find is off in private tabs" };
+      const where = vertical_strip(win) ? strip_items(win) : undefined;
+      if (!where) return { ok: false, error: "The vertical tab strip is not on" };
+      const find = find_of(win);
+      if (step === 2) {
+        clear_highlight(win, find);
+        return find_reply(FIND_FOUND, 0, 0);
+      }
+      find.text = cleaned_find_text(text);
+      const matches = matches_in(where.items, find.text);
+      if (step === 0) clear_when_line_hides(win, find);
+      if (step === 1) find.committed = true;
+      if (step === 1 && matches.length > 0) {
+        highlight(win, find, matches, matches[0]);
+        focus_match(win, matches[0]);
+        return find_reply(FIND_FOUND, 1, matches.length);
+      }
+      highlight(win, find, matches, undefined);
+      return find_reply(matches.length > 0 ? FIND_FOUND : FIND_NOT_FOUND, 0, matches.length);
+    }
+
+    // n and N: from the strip's focused item, the next or previous match, round the ends. Escape cleared the highlight, and these show none again.
+    const strip_find_again = (reverse) => (win) => {
+      if (find_missing) return false;
+      const where = strip_items(win);
+      if (!where) return false;
+      const find = find_of(win);
+      const matches = matches_in(where.items, find.text);
+      const position = (tab) => where.items.indexOf(tab);
+      const ahead = reverse ? matches.filter((tab) => position(tab) < where.index).at(-1) : matches.find((tab) => position(tab) > where.index);
+      const target = ahead ?? (reverse ? matches.at(-1) : matches[0]);
+      if (target) {
+        focus_match(win, target);
+        if (find.shown.size > 0) highlight(win, find, matches, target);
+      }
+      const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
+      const wrapped = target !== undefined && ahead === undefined;
+      const sent = core.send("strip_find.report", { tab_id, result: target === undefined ? FIND_NOT_FOUND : wrapped ? FIND_WRAPPED : FIND_FOUND, current: target === undefined ? 0 : matches.indexOf(target) + 1, total: matches.length });
+      if (!sent.ok) core.log_once(`a strip find report was not sent: ${sent.problem}`);
+      return true;
+    };
+
+    // `/`: the extension opens the line. An extension before the strip find refuses the kind, and the all tabs panel opens then.
+    function strip_filter(win) {
+      if (find_missing) return all_tabs_panel(win);
+      const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
+      const sent = core.send("strip_find.ask", { tab_id }, (reply) => reply.ok || all_tabs_panel(win));
+      return sent.ok || all_tabs_panel(win);
     }
 
     function panel_filter(win, place) {
@@ -221,6 +389,8 @@
     // Escape in the search box goes to the list. Anywhere else it goes back to the page region that had the focus before the sidebar.
     // An empty list, or a row that cannot take the focus, leaves the focus in the box, and Firefox does nothing with Escape there. Then it goes to the page too.
     function leave(win, place) {
+      // The highlight ends with the strip's Escape too, and the text stays for n and N.
+      if (place.kind === "strip" && finds.has(win)) clear_highlight(win, finds.get(win));
       if (place.field) {
         const list = list_of(place.doc);
         if (has_function(list, "focus")) {
@@ -241,6 +411,8 @@
       "sidebar.collapse": { panel: typed("ArrowLeft"), strip: strip_fold(true) },
       "sidebar.close_item": { panel: panel_close, strip: strip_close },
       "sidebar.filter": { panel: panel_filter, strip: strip_filter },
+      [FIND_NEXT]: { panel: () => false, strip: strip_find_again(false) },
+      [FIND_PREV]: { panel: () => false, strip: strip_find_again(true) },
       [LEAVE]: { panel: leave, strip: leave },
       [VISUAL]: { panel: () => false, strip: (win, place, keys) => start_range(win, keys) },
     };
@@ -913,6 +1085,8 @@
     }
 
     function detach(win) {
+      if (finds.has(win)) clear_highlight(win, finds.get(win));
+      finds.delete(win);
       end_once(win);
       focus_after_switch.delete(win);
       ranges.delete(win);
@@ -979,6 +1153,11 @@
           ranges.clear();
           for (const win of records.keys()) retell_pending(win);
         });
+      if (!find_missing) {
+        core.register_kind("strip_find.search", strip_find_search);
+        // Said last, so the extension sends the n and N rows only to a module that runs them.
+        core.set_hello_flag("strip_find", true);
+      }
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(BROWSER)) attach_when_loaded(win);
     } catch (error) {

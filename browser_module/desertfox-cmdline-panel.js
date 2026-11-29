@@ -5,6 +5,7 @@
 // so no other copy of the page can act as the panel.
 // Over DevTools it opens for the tab the toolbox inspects, in the browser window of a docked toolbox or of a toolbox in a tab, anchored to the tab's whole browser container. A toolbox in a tab names the tab in its address, which the core reads (`tab_of_toolbox_address`).
 // From a DevTools window of its own it opens over the inspected tab's page, in that tab's browser window, and the focus goes back to the DevTools window when the line closes.
+// The strip find line (`strip: 1`) opens the same way over the tab in front, and Escape or Enter gives the focus back to the strip item that had it.
 // The tab comes from DevToolsShim's public calls, by the window that has the focus, so the request still names nothing but the tab.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process.
 
@@ -89,7 +90,8 @@
     // The element the line is placed against. Over DevTools it is the tab's whole browser container, so the line sits at the window's bottom below a docked toolbox.
     const anchor_of = (win, devtools) => (devtools ? win.gBrowser.getBrowserContainer?.(win.gBrowser.selectedBrowser) ?? win.gBrowser.selectedBrowser : win.gBrowser.selectedBrowser);
 
-    function open(win, extension, devtools, devtools_window) {
+    // `from_strip` is the strip find line: the focus goes back to the strip item that had it, as it does to a DevTools element.
+    function open(win, extension, devtools, devtools_window, from_strip = false) {
       const doc = win.document;
       const popup_set = doc.getElementById("mainPopupSet");
       if (load_failed) return { ok: false, error: "The command line page did not load in this session" };
@@ -99,7 +101,7 @@
       const opener_tab = win.gBrowser.selectedTab;
       const anchor = anchor_of(win, devtools);
       // Escape gives the focus back to the DevTools element that had it, not to the page.
-      const focus_before = devtools ? core.focused_element(win) : devtools_window ? core.focused_element(devtools_window) : null;
+      const focus_before = devtools || from_strip ? core.focused_element(win) : devtools_window ? core.focused_element(devtools_window) : null;
       const key = Services.uuid.generateUUID().toString().slice(1, -1);
       const panel = doc.createXULElement("panel");
       panel.id = PANEL_ID;
@@ -244,7 +246,7 @@
       }
     }
 
-    core.register_kind("cmdline_panel.open", async ({ tab_id }) => {
+    core.register_kind("cmdline_panel.open", async ({ tab_id, strip }) => {
       const found = window_selecting(tab_id);
       if (!found) return { ok: false, error: "The tab that asked is no longer selected" };
       // The pref, DesertFox running, private window access and the toolbar switch, as for a key.
@@ -252,7 +254,7 @@
       if (!core.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
       const extension = ExtensionParent.GlobalManager.getExtension(EXTENSION_ID);
       if (!extension) return { ok: false, error: "DesertFox is not running" };
-      if (!devtools_window) return open(win, extension, devtools);
+      if (!devtools_window) return open(win, extension, devtools, undefined, strip === 1);
       const active = await bring_forward(win);
       // The wait gave the user time to close the DevTools window, switch the tab or turn the module off.
       const still_asked = !devtools_window.closed && !win.closed && win.gBrowser.selectedTab === tab && core.may_act(win);

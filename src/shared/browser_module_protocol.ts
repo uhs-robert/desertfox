@@ -301,7 +301,9 @@ export const MAX_INSERT_KEY_ROWS = 8;
 export type InsertKeyRow = { key: string; id: InsertKeyCommandId };
 
 // The commands of Firefox's own sidebar. The module runs them only with the focus in the vertical tab strip or in the history, bookmarks or open tabs panel. None takes args.
-export const SIDEBAR_COMMAND_IDS = ["sidebar.down", "sidebar.up", "sidebar.first", "sidebar.last", "sidebar.open", "sidebar.expand", "sidebar.collapse", "sidebar.close_item", "sidebar.filter", "sidebar.leave", "sidebar.visual"] as const;
+export const SIDEBAR_COMMAND_IDS = ["sidebar.down", "sidebar.up", "sidebar.first", "sidebar.last", "sidebar.open", "sidebar.expand", "sidebar.collapse", "sidebar.close_item", "sidebar.filter", "sidebar.leave", "sidebar.visual", "sidebar.find_next", "sidebar.find_prev"] as const;
+// The commands of the `strip_find` hello feature: a module without it knows neither id, so the extension leaves their rows out.
+export const STRIP_FIND_COMMAND_IDS: readonly SidebarCommandId[] = ["sidebar.find_next", "sidebar.find_prev"];
 export type SidebarCommandId = (typeof SIDEBAR_COMMAND_IDS)[number];
 export const is_sidebar_command_id = (id: unknown): id is SidebarCommandId => (SIDEBAR_COMMAND_IDS as readonly unknown[]).includes(id);
 // `gg` needs two keys. The module holds one pending key, so no row is longer.
@@ -438,11 +440,12 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `hint_grab`: a page session takes the `grab` action, first with the `draggable` filter, whose pick holds the source and answers with the token of the target pass, then with the `drop` filter, whose pick waits for the user's Enter and drags the source onto the target.
 // `which_key_256`: the module takes up to MAX_WHICH_KEY_PANELS (256) panels in the which-key table. A module without it takes LEGACY_MAX_WHICH_KEY_PANELS and drops the whole table over that, so the extension trims to that count for it.
 // `devtools_cmdline`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
+// `strip_find`: `/` in the vertical tab strip opens the command line as an incremental find of the strip's tabs (`strip_find.ask`, then `strip_find.search` on each key, Enter and Escape), and n and N move between the matches (`strip_find.report`). The extension sends the `sidebar.find_next` and `sidebar.find_prev` rows only to a module with this feature.
 // `cmdline_hints`: the module answers `page_hints.start_line`, so the typed line `hint` (`;;`) starts a page hint session on a locked page.
-export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17 } as const;
+export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 18 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 19 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -983,6 +986,10 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   "devtools_hints.ask": { args: { ask: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The user typed the `cmdline.open` key in DevTools. `tab_id` is the tab the toolbox inspects, read by chrome from the toolbox address and the tab list, never from DevTools content. It is absent when chrome cannot map the toolbox to a tab, and the extension then refuses with a notice. A reply, so an ask read twice opens one panel.
   "devtools_cmdline.ask": { args: { tab_id: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // The user typed the find key (`sidebar.filter`) in the vertical tab strip. `tab_id` is the selected tab of the window, read by chrome. The extension opens the command line panel as a strip find line over that tab, or refuses with a notice. A refused kind or reply makes the module open Firefox's all tabs panel as before.
+  "strip_find.ask": { args: { tab_id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // The user typed n or N in the strip. `result` is the Finder's code (0 found, 1 none, 2 wrapped), `current` the place of the focused match and `total` the count of matches. The extension shows the same toast as a page find. A push: it presses no key.
+  "strip_find.report": { args: { tab_id: "int", result: "int", current: "int", total: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // The user typed a hint key on one of Firefox's own pages that the module labels. `start` is a token the module made for that key, as for `chrome_hints.want`. `keys` holds the tokens of the hint leaf's path, joined by one space, and `count` the typed count or 0, which a page session ignores. The extension matches the keys against its own tree and names the action, or refuses. The session's targets, keys and end come on the chrome_hints rows.
   "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: RUN_BYTES },
   // The module's caret or visual mode of a tab changed (`normal` when it ended). The extension shows it in the bar's badge for a tab with no DesertFox page code, and forgets it when the tab closes.
@@ -1019,7 +1026,7 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, so the text never lands in a window the user switched to. An older extension leaves it out.
   "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: ADDRESS_BAR_BYTES },
   // The command line on a locked page: the module opens DesertFox's own `cmdline.html` in a panel over the tab, at a fixed address with the extension's principal. It refuses when `tab_id` is no longer the selected tab of its window, so a late request never opens over another page.
-  "cmdline_panel.open": { args: { tab_id: "int" }, reply: true, max_bytes: PANEL_CALL_BYTES },
+  "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int" }, reply: true, max_bytes: PANEL_CALL_BYTES },
   // Starts a session in the window, which must be in front. `colors` is JSON text of the theme's dark and light hex colors, or "". The reply refuses when there is nothing to hint.
   "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
   // Starts a session where the user typed the binding, for a `chrome_hints.want`. The module takes its own `start` token once, while fresh, and only in the window that made it, so this names no window.
@@ -1061,6 +1068,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "find.search": { args: { tab_id: "int", text: "text", backwards: "int" }, reply: true, max_bytes: FIND_BYTES },
   // n and N: the module repeats the window's last search the way it started, or the other way with `reverse` 1. The module keeps the text and the direction, so nothing but the tab and the turn crosses.
   "find.again": { args: { tab_id: "int", reverse: "int" }, reply: true, max_bytes: PANEL_CALL_BYTES },
+  // The strip find, only to a module with `strip_find`: the module matches `text` (data, never a pattern) against the titles and addresses of the vertical strip's tabs in the window of `tab_id`. `step` is 0 for a key typed in the line (the matches highlight), 1 for Enter (the first match takes the strip's focus) and 2 for Escape (the highlight clears and the text stays for n and N). The reply value is the find's JSON text of whole numbers, as for `find.search`. A private window is refused.
+  "strip_find.search": { args: { tab_id: "int", text: "text", step: "int" }, reply: true, max_bytes: FIND_BYTES },
   // The headings of a page for the command line list of `sh`: the reply value is JSON text of `[level, text]` pairs in page order, capped by the module and checked again by the extension. It also makes the module's snapshot, which `page_heading.go` indexes.
   "page_headings.read": { args: { tab_id: "int" }, reply: true, max_bytes: HEADINGS_REPLY_BYTES },
   // Scrolls the heading at `index` (from 0) of the snapshot the last `page_headings.read` made, as `heading` does on a page with page code. The reply refuses a missing snapshot, an index past it and a heading that left the page.

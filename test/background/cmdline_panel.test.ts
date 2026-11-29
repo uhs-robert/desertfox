@@ -55,6 +55,14 @@ test("a find line records its mode, and the page that claims it gets the mode an
   assert.deepEqual(lines, [[7, PANEL_FRAME_ID, "find_backward"]]);
 });
 
+test("a strip find line asks the module to give the focus back to the strip, and no other line does", async () => {
+  const { panel, store, calls } = make({ answers: [opened_with(KEY), opened_with(KEY)] });
+  assert.equal(await panel.open(7, "", "strip_find"), true);
+  assert.equal((store.get(CMDLINE_PANEL_STORAGE_KEY) as { mode: string }).mode, "strip_find");
+  assert.equal(await panel.open(7, "", "find_forward"), true);
+  assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7, strip: 1 }], ["cmdline_panel.open", { tab_id: 7 }]]);
+});
+
 test("a refusal, a module with no handler or a bad answer records nothing and keeps the record before it, so the caller falls back to the address bar", async () => {
   const { panel, store } = make({ answers: [opened_with(KEY), { ok: false, error: "The command line is already open" }, { ok: true }, opened_with("../popup.html"), { ok: true, value: "not json" }] });
   await panel.open(7, "first");
