@@ -6,6 +6,7 @@ import { resolve_mode_parents } from "../shared/keys/mode_parents.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch, TreeNode } from "../shared/prefix_tree.ts";
 import type { CommandMeta, Mode } from "../shared/command.ts";
+import { RuntimeRefusal } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
@@ -105,7 +106,7 @@ import { grab_rows_of } from "./browser_module_grab_keys.ts";
 import { media_rows_of } from "./browser_module_media_keys.ts";
 import { item_rows_of } from "./browser_module_item_keys.ts";
 import { keymap_mode_rows_of } from "./browser_module_keymap_modes.ts";
-import { is_reply } from "../shared/browser_module_protocol.ts";
+import { is_reply, MAX_ERROR_CHARS } from "../shared/browser_module_protocol.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
 import { keep_chain, warn_and_go } from "../shared/swallow.ts";
 import { mode_of_record } from "./tab_modes.ts";
@@ -832,8 +833,9 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     try {
       const answered = reply(true, undefined, (await handler(request.args)) ?? undefined);
       return answered === undefined || reply_fits(answered, row) ? answered : reply(false, "the answer is too large");
-    } catch {
-      return reply(false, "the request failed");
+    } catch (error) {
+      // A refusal is our own text for the user, and any other error stays out of the reply.
+      return reply(false, error instanceof RuntimeRefusal ? error.message.slice(0, MAX_ERROR_CHARS) : "the request failed");
     }
   };
 

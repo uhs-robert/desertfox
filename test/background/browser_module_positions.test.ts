@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { RuntimeRefusal } from "../../src/shared/command.ts";
 import { create_page_position } from "../../src/background/browser_module_positions.ts";
 import { create_jump_step } from "../../src/background/jump_step.ts";
 import { create_jump_store } from "../../src/background/jump_store.ts";
@@ -166,8 +167,17 @@ test("the module's fields are checked again, and a bad request touches no store"
 
 test("requests past the rate are refused until the window passes", async () => {
   const { run, clock } = make();
-  for (let each = 0; each < 20; each++) await run({ op: "jump.push", y: each * 100 });
-  await assert.rejects(run({ op: "jump.push", y: 5000 }), /too many/);
+  for (let each = 0; each < 20; each++) await run({ op: "mark.set", key: "a", y: each * 100 });
+  // A refusal, so a macro replay stops with its text and never drops the key in silence.
+  await assert.rejects(run({ op: "mark.set", key: "a", y: 5000 }), (error) => error instanceof RuntimeRefusal && /Too many mark and jump keys/.test(error.message));
+  assert.equal(await run({ op: "jump.push", y: 5000 }), undefined, "a scroll key's jump has a budget of its own");
   clock.at = 1000;
-  assert.equal(await run({ op: "jump.push", y: 5000 }), undefined);
+  assert.equal(await run({ op: "mark.set", key: "a", y: 5000 }), undefined);
+});
+
+test("the jumps a scroll key leaves count apart from the mark and jump keys, with a budget of their own", async () => {
+  const { run } = make();
+  for (let each = 0; each < 100; each++) await run({ op: "jump.push", y: each * 10 });
+  await assert.rejects(run({ op: "jump.push", y: 5000 }), (error) => error instanceof RuntimeRefusal && /Too many jumps/.test(error.message));
+  assert.equal(await run({ op: "mark.set", key: "a", y: 5 }), undefined, "a mark key still has its budget");
 });

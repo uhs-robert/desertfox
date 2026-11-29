@@ -1,5 +1,6 @@
 // Macro recording on a page the browser module serves (about:preferences): qa starts the recording through the module's key path, the steps the router runs are kept, q stops it, and @a replays them.
 // A key the module takes itself (J, j, a native command) reaches the macro through the module's `macro.step`, in the order typed, and a held key records once.
+// A replay on such a page runs its page steps (j) through the module's `macro.replay_step`, in order with the router's steps.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
@@ -10,7 +11,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, send_keys, in_background, in_active_tab, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, open_tab, focus_page, home, watch_switches, switch_count } = steps;
+  const { chrome, session_value, open_tab, focus_page, home, watch_switches, switch_count, page_scroll } = steps;
 
   const selected_index = () => chrome(`(async () => ${W}.gBrowser.tabContainer.selectedIndex)()`);
   const select_index = (index) => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[${index}]; })()`);
@@ -82,6 +83,32 @@ export async function run_cases(context) {
     await poll_until("the web page at the top", async () => (await in_active_tab("Math.round(scrollY)")) === 0);
     await press_keys("@", "a");
     await poll_until("@a to scroll the web page", async () => (await in_active_tab("Math.round(scrollY)")) > 0);
+  });
+
+  await run_case("on about:preferences: @a replays a scroll there through the module, then the tab switch after it", async () => {
+    await home("bmm_macro_replay");
+    await open_tab("about:preferences");
+    await open_tab("about:robots");
+    await select_index(1);
+    await focus_page();
+    await start_recording("a");
+    await press_keys("j");
+    await poll_until("j to scroll about:preferences", async () => (await page_scroll()) > 0);
+    await press_keys("J");
+    await poll_until("J to select tab 2", async () => (await selected_index()) === 2);
+    await focus_page();
+    const macro = await stop_recording();
+    expect(JSON.stringify(macro.map((step) => step.id)) === JSON.stringify(["scroll.lines", "tab.next"]), `the macro holds ${JSON.stringify(macro)}, not j then J`);
+
+    await select_index(1);
+    await focus_page();
+    await press_keys("g", "g");
+    await poll_until("about:preferences at the top", async () => (await page_scroll()) === 0);
+    await press_keys("@", "a");
+    // The switch shows the replay ran through to J; the scroll check below shows j ran through the module.
+    await poll_until("@a to replay j and J", async () => (await selected_index()) === 2);
+    await select_index(1);
+    expect((await page_scroll()) > 0, "the replayed j did not scroll about:preferences");
   });
 
   await run_case("a recording started on a web page ends with q on about:preferences", async () => {

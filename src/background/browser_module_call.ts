@@ -44,7 +44,8 @@ export function create_module_call(deps: ModuleCallDeps) {
     status_changed(status: ModuleStatus | undefined): void {
       if (status?.result !== "matched") this.clear();
     },
-    async call(kind: string, args: ModuleArgs = {}): Promise<CallResult> {
+    // `answer_ms` is for a kind whose answer waits on the page, longer than the module's own waits, so the call never gives up on a step the module still runs.
+    async call(kind: string, args: ModuleArgs = {}, answer_ms = MODULE_ANSWER_MS): Promise<CallResult> {
       if (EXTENSION_TO_MODULE_KINDS[kind]?.reply === false) return { ok: false, error: `${kind} is a push and never gets a reply` };
       if ((await deps.read_status())?.result !== "matched") return { ok: false, error: NEEDS_MODULE };
       return new Promise<CallResult>((resolve) => {
@@ -52,7 +53,7 @@ export function create_module_call(deps: ModuleCallDeps) {
         // The wait is registered before the request is written, so a reply that comes at once finds it.
         const on_id = (made: string): void => {
           id = made;
-          const cancel = deps.later(() => settle(made, { ok: false, error: NEEDS_MODULE, unanswered: true }, true), MODULE_ANSWER_MS);
+          const cancel = deps.later(() => settle(made, { ok: false, error: NEEDS_MODULE, unanswered: true }, true), answer_ms);
           waiting.set(made, (result) => {
             cancel();
             resolve(result);

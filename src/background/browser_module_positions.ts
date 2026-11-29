@@ -8,9 +8,12 @@ import type { JumpAnswerer } from "./jump_step.ts";
 import type { MarkSender } from "./mark_store.ts";
 import { is_global_mark, MARK_ADD_KEY, MARK_JUMP_KEY } from "../shared/mark_names.ts";
 import type { JumpRequest, MarkAnswer, MarkRequest, MarkStep } from "../shared/messages/content.ts";
+import { RuntimeRefusal } from "../shared/command.ts";
 
 // A key repeats about 30 times a second, and a person presses far fewer mark keys.
 const MAX_REQUESTS = 20;
+// The jump a scroll key leaves (`gg`, `G`, a heading) counts apart, so a replay of them neither uses up the mark keys' budget nor loses a jump below this.
+const MAX_JUMP_PUSHES = 100;
 const WINDOW_MS = 1000;
 
 export type PositionDeps = {
@@ -26,18 +29,21 @@ const is_offset = (value: unknown): value is number => Number.isInteger(value) &
 
 // The stores' answer as the reply value: where to scroll, or nothing when the key moves nothing on this page (a jump that switched tabs, a mark that was set).
 const scroll_target = (answer: MarkAnswer, scrolls: boolean): string | undefined => {
-  if (!answer.ok) throw new Error(answer.message);
+  // The store's own refusal ("No mark a") goes back as the reply's error, so a replay stops with the text a web page shows.
+  if (!answer.ok) throw new RuntimeRefusal(answer.message);
   return scrolls && answer.x !== undefined ? JSON.stringify({ left: answer.x, top: answer.y }) : undefined;
 };
 
 // The handler of the `page_position` kind. A mark jump and a mark step also record the place they leave in the jump list, once the store has answered, as the router does on a web page for a command that says `jumps`.
 export function create_page_position(deps: PositionDeps) {
-  let seen: number[] = [];
+  const windows = { keys: [] as number[], pushes: [] as number[] };
   return async (args: ModuleArgs): Promise<string | undefined> => {
     const { tab_id, op, key, steps, left, top } = args as { tab_id: number; op: PositionOp; key?: string; steps?: number; left: number; top: number };
     const now = deps.now();
-    seen = seen.filter((at) => now - at < WINDOW_MS);
-    if (seen.length >= MAX_REQUESTS) throw new Error("too many position requests");
+    const window = op === "jump.push" ? "pushes" : "keys";
+    const seen = (windows[window] = windows[window].filter((at) => now - at < WINDOW_MS));
+    // A replay that runs more marks and jumps than this stops with the refusal, never drops one in silence.
+    if (seen.length >= (window === "pushes" ? MAX_JUMP_PUSHES : MAX_REQUESTS)) throw new RuntimeRefusal(window === "pushes" ? "Too many jumps in one second" : "Too many mark and jump keys in one second");
     seen.push(now);
     if (!is_offset(left) || !is_offset(top)) throw new Error("not a scroll offset");
     const counted = steps ?? 1;

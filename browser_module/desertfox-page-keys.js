@@ -159,31 +159,37 @@
       }
     };
     // The question to the frame script is sent before the first `await`, so it reaches the page ahead of anything a command sends after it: a scroll that follows never moves the offset first.
+    // It settles with { ok, error? } once the page moved or nothing moves, so a macro replay waits for it and stops at the extension's refusal ("No mark a").
     async function position_key(context, op, fields) {
       const { window: win, browser, tab } = context;
       const tab_id = tab_id_of(tab);
       const inner = browser.innerWindowID;
+      const changed = { ok: false, error: "The page changed" };
       const here = await ask(browser, "position", {});
-      if (!Number.isInteger(tab_id) || !here || here.inner !== inner || browser.innerWindowID !== inner || !is_offset(here.x) || !is_offset(here.y)) return;
-      core.send("page_position", { tab_id, op, ...fields, left: here.x, top: here.y }, (reply) => {
-        if (!reply.ok || typeof reply.value !== "string") return;
-        let target = null;
-        try {
-          target = JSON.parse(reply.value);
-        } catch (_) {
-          return;
-        }
-        // The answer is for the page the key was typed on: another page or tab gets nothing.
-        if (typeof target !== "object" || target === null || !is_offset(target.left) || !is_offset(target.top)) return;
-        if (browser.innerWindowID !== inner || win.gBrowser?.selectedTab !== tab || !core.may_act(win)) return;
-        void ask(browser, "scroll_to", { x: target.left, y: target.top });
+      if (!Number.isInteger(tab_id) || !here || here.inner !== inner || browser.innerWindowID !== inner || !is_offset(here.x) || !is_offset(here.y)) return changed;
+      const reply = await new Promise((resolve) => {
+        const sent = core.send("page_position", { tab_id, op, ...fields, left: here.x, top: here.y }, resolve);
+        if (!sent.ok) resolve({ ok: false, error: "DesertFox was not reached" });
       });
+      if (!reply.ok) return { ok: false, error: typeof reply.error === "string" ? reply.error : "DesertFox refused the key" };
+      if (typeof reply.value !== "string") return { ok: true };
+      let target = null;
+      try {
+        target = JSON.parse(reply.value);
+      } catch (_) {
+        return changed;
+      }
+      // The answer is for the page the key was typed on: another page or tab gets nothing.
+      if (typeof target !== "object" || target === null || !is_offset(target.left) || !is_offset(target.top)) return changed;
+      if (browser.innerWindowID !== inner || win.gBrowser?.selectedTab !== tab || !core.may_act(win)) return changed;
+      await ask(browser, "scroll_to", { x: target.left, y: target.top });
+      return { ok: true };
     }
     const whole_steps = (value) => (Number.isInteger(value) ? Math.min(Math.max(value, 1), MAX_POSITION_STEPS) : 1);
-    core.define_command("mark.add", { args: { key: enum_of(MARK_ADD_KEYS) }, run: (context) => void position_key(context, "mark.set", { key: context.args.key }) });
-    core.define_command("mark.jump", { args: { key: enum_of(MARK_JUMP_KEYS) }, run: (context) => void position_key(context, "mark.jump", { key: context.args.key }) });
-    core.define_command("mark.step", { args: { direction: enum_of(FIELD_DIRECTIONS), steps: int }, run: (context) => void position_key(context, context.args.direction === "next" ? "mark.next" : "mark.prev", { steps: whole_steps(context.args.steps) }) });
-    core.define_command("page.jump", { args: { direction: enum_of(JUMP_DIRECTIONS), steps: int }, run: (context) => void position_key(context, context.args.direction === "older" ? "jump.older" : "jump.newer", { steps: whole_steps(context.args.steps) }) });
+    core.define_command("mark.add", { args: { key: enum_of(MARK_ADD_KEYS) }, run: (context) => position_key(context, "mark.set", { key: context.args.key }) });
+    core.define_command("mark.jump", { args: { key: enum_of(MARK_JUMP_KEYS) }, run: (context) => position_key(context, "mark.jump", { key: context.args.key }) });
+    core.define_command("mark.step", { args: { direction: enum_of(FIELD_DIRECTIONS), steps: int }, run: (context) => position_key(context, context.args.direction === "next" ? "mark.next" : "mark.prev", { steps: whole_steps(context.args.steps) }) });
+    core.define_command("page.jump", { args: { direction: enum_of(JUMP_DIRECTIONS), steps: int }, run: (context) => position_key(context, context.args.direction === "older" ? "jump.older" : "jump.newer", { steps: whole_steps(context.args.steps) }) });
     // The commands the module runs itself that move the view in a way the web path records as a jump (`jumps` in the registry): the place they leave goes in the jump list, so `<C-o>` comes back. A held key records once.
     core.watch_commands((id, args, context) => {
       if (context.repeat !== true && ((id === "scroll.to" && args.axis === "y") || id === "page.heading")) void position_key(context, "jump.push", {});

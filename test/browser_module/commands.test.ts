@@ -608,13 +608,13 @@ test("address_bar.open refuses with no focused window, a private window DesertFo
 test("set_hello_flag puts bar in the hello, takes it out again, and refuses other names and values", () => {
   const { firefox, core } = started();
   assert.equal(core.set_hello_flag("bar", true), true);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c", b: "8" });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c", b: "8000008" });
   const checked = validate_module_hello(firefox.hello());
   assert.ok(checked.ok && checked.value.bar === true);
   for (const [name, on] of [["keys", true], ["bar", "yes"], ["bar", 1]] as const) assert.equal(core.set_hello_flag(name, on), false, `${name} ${on}`);
   assert.equal(firefox.errors.filter((line) => line.includes("refused the hello flag")).length, 2);
   core.set_hello_flag("bar", false);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, f: "c", b: "8" });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, f: "c", b: "8000008" });
 });
 
 test("a flag set while the pref is off goes in the hello when it comes on", () => {
@@ -623,7 +623,7 @@ test("a flag set while the pref is off goes in the hello when it comes on", () =
   core.set_hello_flag("bar", true);
   assert.equal(firefox.hello(), undefined);
   firefox.set_pref(true);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c", b: "8" });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c", b: "8000008" });
 });
 
 // A page in this process (about:preferences) whose search box holds the focus, and the key target that reaches it.
@@ -1247,6 +1247,7 @@ test("' and a letter, '' and the backtick ask for a mark jump, and the answer sc
   assert.deepEqual(position_requests(world.firefox).map(({ args }) => [args.op, args.key]), [["mark.jump", "a"], ["mark.jump", "'"], ["mark.jump", "B"]]);
   const [first] = position_requests(world.firefox);
   answer_extension(world, first!.id, { ok: true, value: JSON.stringify({ left: 3, top: 777 }) });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(frame_asks(world.firefox, "scroll_to").map(({ x, y }) => [x, y]), [[3, 777]]);
 });
 

@@ -8,9 +8,10 @@
 // The one-shot prefix on a locked page is this file's own: its chord arms one sequence of that walk, in a text field too (`once_key`).
 // Where hints cannot run now (the locked pages feature's rule), it claims the tree's `hint_keys` too, and sends the first one per document as a `run`, which the extension refuses with the reason.
 // On a page chrome hints label themselves (the rule says "page_hints"), each hint key starts those hints instead, through the core's `page_hints`.
+// It answers `macro.replay_step`, a native step of a macro replayed on a locked page, matched against the same tree.
 // It lends the same matcher for the keymap modes (`share_keymap_modes`), so a surface such as the popup walk matches the state's rows of its mode as a page matches the tree.
 
-import { validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import { MAX_COUNT, MAX_SEQUENCE_KEYS, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "../../src/shared/mark_names.ts";
 import { matcher_keymap_of, rows_matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
@@ -225,16 +226,19 @@ function define(core) {
   // `run` is the core's `run_command`, or the one a walk's caller gave, which runs the command on its own target.
   const captures = ({ native, capture }, typed) => capture === undefined || (Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed));
   function run_native(leaf, result, context, typed, run = core.run_command) {
-    const { native, count_rule, capture } = leaf;
     if (!captures(leaf, typed)) return true;
-    const args = capture === undefined ? leaf.args : { ...leaf.args, [capture]: typed };
-    const count = result.count;
-    const counted = count !== undefined && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
-    const times = count !== undefined && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1;
+    const { native, args, times } = native_call(leaf, result.count, typed);
     for (let time = 0; time < times; time++) {
-      if (!run(native, counted, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat })) return false;
+      if (!run(native, args, { window: context.window, browser: context.browser, tab: context.tab, repeat: context.event.repeat })) return false;
     }
     return true;
+  }
+
+  // The command, args and number of runs of a native leaf for the count and the key typed.
+  function native_call({ native, count_rule, capture, args: leaf_args }, count, typed) {
+    const args = capture === undefined ? leaf_args : { ...leaf_args, [capture]: typed };
+    const counted = count !== undefined && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
+    return { native, args: counted, times: count !== undefined && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1 };
   }
 
   // The register tokens go first in `keys`: the extension matches the whole text again and fills the register into the steps that take one.
@@ -760,6 +764,54 @@ function define(core) {
     if (tab_id !== undefined && selected_tab_id(win) !== tab_id) return { ok: false, error: "The tab that asked is no longer selected" };
     return open_address_bar(win, OMNIBOX_PREFIX + text);
   });
+  // One native step of a macro replay on a tab with no DesertFox page code. The extension found the keys in its own keymap for the page, and they run only when they reach a native leaf of this module's tree for the tab, so a request runs nothing the tab's own keys do not.
+  // The step scrolls at once, as a replay step does on a web page, so a mark after it saves where it ended, and it still counts as a first press, so `gg` pushes its jump. It sends no `macro.step`, because a replay records nothing.
+  // Each run that returns a promise (a mark or jump key) is awaited before the next and before the answer, so the next step never overtakes it, and its refusal is the answer's error.
+  core.register_kind("macro.replay_step", async ({ tab_id, keys, count }) => {
+    const shown = shown_tab(tab_id);
+    if (!shown.ok) return shown;
+    const { win, tab } = shown;
+    const tree = core.walk_tree(win);
+    const text = tree === undefined ? "" : tree_text(tree);
+    const tokens = keys.split(" ");
+    if (text === "" || tokens.length > MAX_SEQUENCE_KEYS || count < 0 || count > MAX_COUNT) return { ok: false, error: "The keys do not run here" };
+    const matcher = create_matcher(matcher_keymap_of(JSON.parse(text)));
+    for (const [index, token] of tokens.entries()) {
+      const result = matcher.feed("normal", token);
+      const last = index === tokens.length - 1;
+      if (!last && result.kind_ === "pending" && result.count === undefined && result.held_ === undefined) continue;
+      const leaf = result.kind_ === "match" ? result.leaf.scope : undefined;
+      const native = last && result.count === undefined && result.held_ === undefined && result.keys?.length === tokens.length && typeof leaf === "object" && leaf !== null && typeof leaf.native === "string";
+      if (!native || !captures(leaf, token)) break;
+      const call = native_call(leaf, count === 0 ? undefined : count, token);
+      for (let time = 0; time < call.times; time++) {
+        const ran = core.run_command(call.native, call.args, { window: win, browser: tab.linkedBrowser, tab, repeat: false, instant: true });
+        const settled = typeof ran?.then === "function" ? await ran : ran;
+        if (settled === false) return { ok: false, error: "The step did not run" };
+        if (settled?.ok === false) return { ok: false, error: typeof settled.error === "string" ? settled.error : "The step did not run" };
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: "The keys do not run here" };
+  });
+  core.set_hello_flag("macro_replay", true);
+
+  // The tab of `tab_id` when it is the selected tab of a window the module may act in, so a late request never runs on a tab the user left.
+  function shown_tab(tab_id) {
+    let tab = null;
+    try {
+      tab = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent.apiManager.global.tabTracker.getTab(tab_id, null);
+    } catch (_) {
+      tab = null;
+    }
+    if (!tab || tab.closing) return { ok: false, error: "The tab is gone" };
+    // Not `tab.ownerGlobal`: the window as the sandbox sees it through that path hides `gBrowser`.
+    const win = [...Services.wm.getEnumerator("navigator:browser")].find((each) => !!each && !each.closed && each.gBrowser?.getTabForBrowser(tab.linkedBrowser) === tab);
+    if (!win || !core.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
+    if (win.gBrowser.selectedTab !== tab) return { ok: false, error: "The tab is no longer selected" };
+    return { ok: true, win, tab };
+  }
+
   const end_every_once = () => {
     for (const win of [...onces.keys()]) end_once(win);
   };
