@@ -241,10 +241,52 @@ test("a mode key is dropped unless its keys are a row of the table the extension
     media("l  l"),
     media(Array(9).fill("a").join(" ")),
     media("l", 0, 99),
-    { mode: "caret", keys: "l", count: 0, tab_id: NORMAL_TAB },
+    { mode: "caret", keys: "y", count: 0, tab_id: NORMAL_TAB },
+    { mode: "visual", keys: "f", count: 0, tab_id: NORMAL_TAB },
+    { mode: "visual", keys: "f x", count: 0, tab_id: NORMAL_TAB },
     { mode: "item", keys: "q q", count: 0, tab_id: NORMAL_TAB },
   ]) await in_mode(args);
-  assert.deepEqual(await steps_of(), [], "the which-key row, keys of no row, an unbound Escape, bad shapes, a gone tab and the caret mode, which has no feature yet, record nothing");
+  assert.deepEqual(await steps_of(), [], "the which-key row, keys of no row, an unbound Escape, bad shapes, a gone tab and a caret key that is no row of its mode, a pending-character key record nothing");
+});
+
+const caret_mode = (mode: string, keys: string, count = 0) => ({ mode, keys, count, tab_id: NORMAL_TAB });
+const kept_caret = (steps: readonly { id: string; args?: Record<string, unknown>; count?: number }[]) => steps.map(({ id, args, count }) => [id, args?.["unit"] ?? args?.["action"] ?? args?.["mode"] ?? null, count ?? null]);
+
+test("caret, visual and line visual keys record the leaf of their own mode, and Escape records the mode's leave", async () => {
+  const { recorder, in_mode, steps_of } = world();
+  await recorder.start("a", false);
+  await in_mode(caret_mode("caret", "l", 3));
+  await in_mode(caret_mode("caret", "v"));
+  await in_mode(caret_mode("visual", "w"));
+  await in_mode(caret_mode("visual", "y"));
+  await in_mode(caret_mode("caret", "V"));
+  await in_mode(caret_mode("visual_line", "j", 2));
+  await in_mode(caret_mode("visual_line", "<Escape>"));
+  assert.deepEqual(kept_caret(await steps_of()), [
+    ["caret.move", "char", 3],
+    ["mode.set", "visual", null],
+    ["caret.move", "word", null],
+    ["visual.act", "yank", null],
+    ["mode.set", "visual_line", null],
+    ["caret.move", "line", 2],
+    ["mode.escape", null, null],
+  ]);
+});
+
+test("an Escape bound to another mode records nothing, as the module leaves to normal", async () => {
+  const remapped = compiled({ ...empty_config(), keymap: { caret: { "<Escape>": { id: "mode.set", args: { mode: "visual" } } } } } as never);
+  const { recorder, in_mode, steps_of } = world({ keymap: remapped });
+  await recorder.start("a", false);
+  await in_mode(caret_mode("caret", "<Escape>"));
+  assert.deepEqual(await steps_of(), []);
+});
+
+test("a key only another caret mode binds records nothing: y in caret mode, v in visual mode", async () => {
+  const { recorder, in_mode, steps_of } = world();
+  await recorder.start("a", false);
+  await in_mode(caret_mode("caret", "y"));
+  await in_mode(caret_mode("caret", "o"));
+  assert.deepEqual(await steps_of(), []);
 });
 
 test("a mode key goes to the recording of its tab's privacy only, and records nothing with no recording or during a replay", async () => {

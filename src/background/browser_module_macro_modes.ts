@@ -1,12 +1,14 @@
 // The key rows of the module's own modes that a macro records and replays on a locked page (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
 // A mode joins `MACRO_MODE_TABLES` with the module feature that reports and replays its keys. Until then its keys record nothing, and its steps stop a locked replay with "needs a page DesertFox runs on".
 
+import { CARET_KEY_MODES } from "../shared/browser_module_protocol.ts";
 import type { MacroMode } from "../shared/browser_module_protocol.ts";
 import { mode_leaf_at } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { item_rows_of } from "./browser_module_item_keys.ts";
+import { caret_rows_of } from "./browser_module.ts";
 import { media_rows_of } from "./browser_module_media_keys.ts";
 
 // `record`: the keys whose leaf the extension records when the module reports them. `replay`: the keys a replay may send the module, a subset of `record`.
@@ -18,7 +20,8 @@ const WAITS_FOR_USER_ENTER: Readonly<Record<string, readonly unknown[]>> = { "pa
 const waits_for_user_enter = ({ id, args }: BoundInvocation): boolean => WAITS_FOR_USER_ENTER[id]?.includes(args?.["action"]) === true;
 
 const ESCAPE: readonly string[] = ["<Escape>"];
-const leaves_mode = ({ id }: BoundInvocation): boolean => id === "mode.escape" || id === "mode.set";
+// The module ends the mode on Escape, so a leaf that enters another mode (`mode.set visual`) is no leave and records nothing.
+const leaves_mode = ({ id, args }: BoundInvocation): boolean => id === "mode.escape" || (id === "mode.set" && args?.["mode"] === "normal");
 
 // The rows of a mode from its table's key lists. A mode whose table leaves out Escape, because the module always takes it, records Escape when the keymap's mode binds it to a leave. No replay row holds a press that waits for the user's Enter.
 export function macro_rows_of(keymap: CompiledKeymap | undefined, mode: MacroMode, table_keys: readonly string[][]): MacroModeRows {
@@ -40,7 +43,10 @@ const item_table = (mode: "item" | "item_visual"): MacroModeTable => (keymap, ch
   return rows && macro_rows_of(keymap, mode, rows.filter(({ op }) => op !== "none").map(({ keys }) => keys));
 };
 
-export const MACRO_MODE_TABLES: Partial<Record<MacroMode, MacroModeTable>> = { media: media_table, item: item_table("item"), item_visual: item_table("item_visual") };
+// The caret, visual and line visual modes read the tables the module runs (`caret_rows_of`), which hold only the keys with a module op. A key that waits for a following character has none, so it is no row and records nothing.
+const caret_tables = Object.fromEntries(CARET_KEY_MODES.map((mode): [MacroMode, MacroModeTable] => [mode, (keymap, check_args) => macro_rows_of(keymap, mode, caret_rows_of(keymap, check_args)?.[mode]?.map((row) => row.keys) ?? [])]));
+
+export const MACRO_MODE_TABLES: Partial<Record<MacroMode, MacroModeTable>> = { ...caret_tables, media: media_table, item: item_table("item"), item_visual: item_table("item_visual") };
 
 export function macro_mode_rows(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, tables = MACRO_MODE_TABLES): Partial<Record<MacroMode, MacroModeRows>> {
   const rows: Partial<Record<MacroMode, MacroModeRows>> = {};

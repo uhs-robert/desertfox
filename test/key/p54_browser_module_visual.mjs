@@ -228,8 +228,8 @@ export async function run_cases(context) {
     await selection_settles("o swaps the ends", (now) => now.anchor !== taken.anchor || now.focus !== taken.focus);
     await press_keys("v");
     await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
-    // The third line starts at offset 64 (60, the newline, bb, the newline), so column 30 there is 94.
-    const reached = await selection_settles("the ends are the characters of column 30", (now) => !now.collapsed && now.anchor === 94);
+    // The third line starts at offset 64 (60, the newline, bb, the newline), so column 30 there is 94. The selection runs back from there and takes that character, so its anchor sits after it, at 95.
+    const reached = await selection_settles("the ends are the characters of column 30", (now) => !now.collapsed && now.anchor === 95);
     expect(reached.focus === 30, `the start moved to ${reached.focus}, not column 30`);
     await press_keys("-k", "Escape");
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
@@ -355,13 +355,14 @@ export async function run_cases(context) {
       const which = (node) => (node === first ? 1 : node === second ? 2 : 0);
       return { focus: [which(s.focusNode), s.focusOffset], anchor: [which(s.anchorNode), s.anchorOffset], text: s.toString() };
     }`);
-  const word_ends_settle = async (what, focus, anchor) => {
+  // `focus` and `anchor` are [paragraph, offset] pairs, either left out, and `also` any other test of the ends.
+  const word_ends_settle = async (what, focus, anchor, also = () => true) => {
     let last;
     const same = (a, b) => a[0] === b[0] && a[1] === b[1];
     try {
       await poll_until(what, async () => {
         last = await word_ends();
-        return same(last.focus, focus) && (anchor === undefined || same(last.anchor, anchor));
+        return (focus === undefined || same(last.focus, focus)) && (anchor === undefined || same(last.anchor, anchor)) && also(last);
       }, { timeout_ms: 3000 });
     } catch (error) {
       throw new Error(`${error.message}, the ends are ${JSON.stringify(last)}`);
@@ -438,6 +439,96 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("visual mode on about:support: the anchor's character stays in when j, $ or k cross it after b, h or w", async () => {
+    const start_visual_at = async (paragraph, offset) => {
+      await in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").children[${paragraph}].firstChild, ${offset}); return true; }`);
+      await press_keys("v");
+      await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    };
+    // Escape ends visual mode, and v starts caret mode again.
+    const back_to_caret = async () => {
+      await press_keys("-k", "Escape");
+      await poll_until("VISUAL gone from the bar", async () => (await bar_mode()) !== "VISUAL", { timeout_ms: 5000 });
+      await press_keys("v");
+      await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    };
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await words_at_top(0);
+    for (const [first, what] of [["b", "v b j"], ["h", "v h j"]]) {
+      await start_visual_at(0, 8);
+      await press_keys(first);
+      await word_ends_settle(`${what}: the move back keeps the t`, [1, 7], [1, 9]);
+      await press_keys("j");
+      const below = await word_ends_settle(`${what}: j goes below the anchor`, undefined, undefined, (now) => now.focus[0] === 2);
+      expect(below.anchor[0] === 1 && below.anchor[1] === 8 && below.text.startsWith("three"), `${what} keeps the t of three: ${JSON.stringify(below)}`);
+      await back_to_caret();
+    }
+    await start_visual_at(0, 8);
+    await press_keys("b");
+    await word_ends_settle("v b: the move back keeps the t", [1, 7], [1, 9]);
+    await press_keys("$");
+    expect((await word_ends_settle("v b $ keeps the t", undefined, [1, 8], (now) => now.text.startsWith("three"))).text.startsWith("three"), "the selection starts with three");
+    await back_to_caret();
+    await start_visual_at(1, 2);
+    await press_keys("k");
+    await word_ends_settle("v k goes above the anchor", undefined, undefined, (now) => now.focus[0] === 1);
+    await press_keys("5w");
+    expect((await word_ends_settle("5w back past the anchor keeps the u of four and not the o before it", [2, 5], [2, 2])).text === "ur,", "the selection is ur,");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("caret mode on about:support: after $ the caret takes one h back, and l stays at the line's end", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await words_at_top(0);
+    await press_keys("$");
+    await word_ends_settle("$ goes after three", [1, 13]);
+    await press_keys("l");
+    await sleep(300);
+    await word_ends_settle("l stays at the line's end", [1, 13]);
+    await press_keys("h");
+    await word_ends_settle("h goes one back, before the last e", [1, 12]);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("w and b on about:support follow the web page's word rule in caret and visual mode, l after a move back keeps the anchor's character, and V back to v keeps both ends", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await words_at_top(4);
+    await press_keys("w");
+    await word_ends_settle("w stops at the dot of two.three", [1, 7]);
+    await press_keys("2w");
+    await word_ends_settle("2w goes over three and the line break to four", [2, 0]);
+    await press_keys("b");
+    await word_ends_settle("b goes back to three", [1, 8]);
+    await press_keys("v");
+    await word_ends_settle("visual mode takes the t of three", [1, 9], [1, 8]);
+    await press_keys("b");
+    expect((await word_ends_settle("b goes back to the dot, and the t stays in", [1, 7], [1, 9])).text === ".t", "the selection is .t");
+    await press_keys("l");
+    await press_keys("l");
+    expect((await word_ends_settle("l l come back past the anchor and keep its t", [1, 10], [1, 8])).text === "th", "the selection is th");
+    await press_keys("V");
+    await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    expect((await word_ends_settle("v keeps both end characters", [1, 10], [1, 8])).text === "th", "the selection is th again");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case("line visual mode on about:support: ge then e, and gE then W, come back to the line V started on, and o keeps the other end", async () => {
     await open_tab("about:support");
     await focus_page();
@@ -468,7 +559,7 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("visual mode on about:support: l and 3l grow the selection, h shrinks it, o swaps its ends, and Escape drops it", async () => {
+  await run_case("visual mode on about:support: l and 3l grow the selection, h shrinks it, o swaps its ends so l moves the other end, and Escape drops it", async () => {
     await open_tab("about:support");
     await focus_page();
     await caret_at_intro();
@@ -483,8 +574,9 @@ export async function run_cases(context) {
     const grown = await selection_settles("h gives one back", (now) => now.text.length === 4);
     await press_keys("o");
     await selection_settles("o swaps the ends", (now) => now.text === grown.text && now.focus === first.anchor && now.anchor === grown.focus);
-    await press_keys("h");
-    await selection_settles("a move after o moves the other end", (now) => now.text.length > 4);
+    // The selection starts a line, and h stays on its line as on a web page, so l shows the move.
+    await press_keys("l");
+    await selection_settles("a move after o moves the other end", (now) => now.text.length === 3 && grown.text.endsWith(now.text));
     await press_keys("-k", "Escape");
     await poll_until("the selection dropped", async () => (await selection()).collapsed, { timeout_ms: 3000 });
     await close_selected_tab();

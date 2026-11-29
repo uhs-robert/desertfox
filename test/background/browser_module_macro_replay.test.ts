@@ -375,7 +375,7 @@ test("a step no normal key runs goes to the module as the row of each mode that 
   assert.deepEqual(kinds, [MODE_REPLAY_STEP_KIND, MODE_REPLAY_STEP_KIND, MODE_REPLAY_STEP_KIND]);
   assert.deepEqual(calls, [
     { tab_id: LOCKED_TAB, rows: "media:m", count: 0 },
-    { tab_id: LOCKED_TAB, rows: "item:<C-[>\nitem_visual:<C-[>\nmedia:<C-[>", count: 0 },
+    { tab_id: LOCKED_TAB, rows: "caret:<Escape>\nvisual:<Escape>\nvisual_line:<Escape>\nitem:<C-[>\nitem_visual:<C-[>\nmedia:<C-[>", count: 0 },
     { tab_id: LOCKED_TAB, rows: "media:%", count: 40 },
   ]);
 });
@@ -394,15 +394,27 @@ test("a step a normal key runs natively stays a normal step, the media keys incl
 test("the router keeps a mode step for a module without macro_mode_keys, a page with page code, a step no row runs and a module that replays no such mode", async () => {
   const older = module_world();
   assert.equal(await older.run(MUTE, older.place()), undefined, "an older module keeps the needs-a-page stop");
+  assert.equal(await older.run({ id: "caret.move", args: { unit: "char", direction: "forward" } }, older.place()), undefined, "and for a caret key");
   assert.deepEqual(older.calls, []);
   const { run, calls, place } = module_world({ hello: MODE_HELLO });
   assert.equal(await run(MUTE, place(WEB_TAB)), undefined, "the content script runs it");
   assert.equal(await run({ id: "media.act", args: { action: "quality", value: "1080" } }, place()), undefined, "no row picks a quality");
-  assert.equal(await run({ id: "caret.move", args: { unit: "char", direction: "forward" } }, place()), undefined, "the caret modes have no feature that replays them yet");
+  assert.equal(await run({ id: "caret.move", args: { unit: "find", direction: "forward" } }, place()), undefined, "a move that waits for a following character is no row");
+  assert.equal(await run({ id: "caret.find_char", args: { direction: "forward" } }, place()), undefined, "and neither is a command with no module op");
   assert.deepEqual(calls, []);
   const not_here = module_world({ hello: MODE_HELLO, answer: () => ({ ok: false, error: MODE_REPLAY_NOT_HERE }) });
   assert.equal(await not_here.run(MUTE, not_here.place()), undefined, "a module whose media feature did not start hands the step back");
   assert.deepEqual(not_here.refusals, []);
+});
+
+test("a caret move goes to the module as the row of each caret mode that binds it", async () => {
+  const { run, calls, place } = module_world({ hello: MODE_HELLO });
+  assert.deepEqual(await run({ id: "caret.move", args: { unit: "char", direction: "forward" }, count: 2 }, place()), { ok: true });
+  assert.deepEqual(await run({ id: "visual.act", args: { action: "yank" } }, place()), { ok: true });
+  assert.deepEqual(calls, [
+    { tab_id: LOCKED_TAB, rows: "caret:l\nvisual:l\nvisual_line:l", count: 2 },
+    { tab_id: LOCKED_TAB, rows: "visual:y\nvisual_line:y", count: 0 },
+  ]);
 });
 
 test("the module's refusal of a mode step stops the replay with its text", async () => {

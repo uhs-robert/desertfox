@@ -10,12 +10,12 @@ export const MAX_WINDOW_CHARS = 200_000;
 // The raw text a walk reads before it gives up, with room for blanks that collapse. A node that would pass it is never scanned.
 const MAX_READ_CHARS = 2 * MAX_WINDOW_CHARS;
 // The tags the web page's text model (src/content/caret/text_model.ts) leaves out.
-const SKIPPED = "script,style,noscript,template,textarea,input,select,head";
+const SKIPPED_TAGS = new Set(["script", "style", "noscript", "template", "textarea", "input", "select", "head"]);
 const KEEPS_BLANKS = /^(pre|pre-wrap|break-spaces)$/;
 const KEEPS_NEWLINES = /^(pre|pre-wrap|pre-line|break-spaces)$/;
 
-// The window over `doc`, or undefined for a page with no text or more than MAX_WINDOW_CHARS. `point_at(index)` is the boundary before the character at `index`, and `index_at(node, offset)` the first character at or after a boundary, undefined for one the window cannot place (inside a shadow tree).
-export function text_window_of(doc) {
+// The window over `doc`, or undefined for a page with no text or more than MAX_WINDOW_CHARS, where `on_over_cap` runs too. `point_at(index)` is the boundary before the character at `index`, and `index_at(node, offset)` the first character at or after a boundary, undefined for one the window cannot place (inside a shadow tree).
+export function text_window_of(doc, on_over_cap = () => {}) {
   const view = doc.defaultView;
   const root = doc.body ?? doc.documentElement;
   if (!root) return undefined;
@@ -49,7 +49,7 @@ export function text_window_of(doc) {
   // A `display: contents` element has no box, so the check asks the nearest ancestor with one. Visibility is inherited, so the element's own computed value says whether its text shows.
   const box_of = (element) => (style_of(element).display === "contents" && element.parentElement ? box_of(element.parentElement) : element);
   const shows = (element) => {
-    if (!shown_of.has(element)) shown_of.set(element, !element.closest(SKIPPED) && style_of(element).visibility === "visible" && box_of(element).checkVisibility());
+    if (!shown_of.has(element)) shown_of.set(element, style_of(element).visibility === "visible" && box_of(element).checkVisibility());
     return shown_of.get(element);
   };
   const enter_block_of = (element) => {
@@ -58,10 +58,26 @@ export function text_window_of(doc) {
     last_block = block;
   };
 
+  // An element that hides its whole subtree is skipped whole, so a page of hidden rows (about:config after a search) costs only its shown part. checkVisibility comes first because it is cheaper than a computed style.
+  const hides_subtree = (element) => SKIPPED_TAGS.has(element.localName) || (!element.checkVisibility() && style_of(element).display === "none");
   const walker = doc.createTreeWalker(root, SHOW_ELEMENT | SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (chars.length > MAX_WINDOW_CHARS) return undefined;
+  const past_subtree = () => {
+    for (;;) {
+      const next = walker.nextSibling();
+      if (next) return next;
+      if (!walker.parentNode()) return null;
+    }
+  };
+  const over_cap = () => void on_over_cap();
+  let skip_subtree = false;
+  for (let node = walker.nextNode(); node; node = skip_subtree ? past_subtree() : walker.nextNode()) {
+    skip_subtree = false;
+    if (chars.length > MAX_WINDOW_CHARS) return over_cap();
     if (node.nodeType !== TEXT_NODE) {
+      if (hides_subtree(node)) {
+        skip_subtree = true;
+        continue;
+      }
       // A block that holds only a <br> still makes its empty line. The point (br, 0) sorts right after the boundary before the <br>, and `point_at` gives that boundary.
       if (node.localName === "br" && shows(node)) {
         enter_block_of(node);
@@ -73,7 +89,7 @@ export function text_window_of(doc) {
     const parent = node.parentElement;
     if (!parent || node.data.length === 0 || !shows(parent)) continue;
     read += node.data.length;
-    if (read > MAX_READ_CHARS) return undefined;
+    if (read > MAX_READ_CHARS) return over_cap();
     const white_space = style_of(parent).whiteSpace;
     const keeps_blanks = KEEPS_BLANKS.test(white_space);
     const keeps_newlines = KEEPS_NEWLINES.test(white_space);
@@ -94,7 +110,8 @@ export function text_window_of(doc) {
     }
   }
   while (chars.at(-1) === " " || chars.at(-1) === "\n") for (const list of [chars, nodes, offsets]) list.pop();
-  if (chars.length === 0 || chars.length > MAX_WINDOW_CHARS) return undefined;
+  if (chars.length > MAX_WINDOW_CHARS) return over_cap();
+  if (chars.length === 0) return undefined;
   const text = chars.join("");
   const end_point = { node: nodes.at(-1), offset: offsets.at(-1) + 1 };
 

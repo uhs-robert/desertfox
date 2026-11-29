@@ -282,4 +282,36 @@ export async function run_cases(context) {
     const kept = await stop_recording();
     expect(kept.length === 1 && kept[0].id === "tab.undo_close", `the held forwarded key recorded ${JSON.stringify(kept)} over ${reopened} reopened tabs, not one u`);
   });
+
+  await run_case("caret and visual keys typed on about:preferences record in qa, and @a replays them in the modes on about:support", async () => {
+    await home("bmm_macro_caret");
+    const clipboard = () => chrome(`(async () => { const transfer = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable); transfer.init(null); transfer.addDataFlavor("text/plain"); Services.clipboard.getData(transfer, Services.clipboard.kGlobalClipboard, null); const data = {}; try { transfer.getTransferData("text/plain", data); } catch (_) { return ""; } return data.value.QueryInterface(Ci.nsISupportsString).data; })()`);
+    const set_clipboard = (text) => chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(text)}); })()`);
+    const caret_pref = () => chrome(`(async () => Services.prefs.getBoolPref("accessibility.browsewithcaret", false))()`);
+    await open_tab("about:preferences");
+    await focus_page();
+    // The search box takes the focus as the page opens, and a key there types.
+    await press_keys("-k", "Escape");
+    // Visual mode starts only on text: the caret goes into the first visible run of words, as a click there would.
+    const doc_text_caret = (pattern) => in_selected_page(`(win) => { const walker = win.document.createTreeWalker(win.document.body, 4); for (let node = walker.nextNode(); node; node = walker.nextNode()) { if (${pattern}.test(node.data) && node.parentElement?.checkVisibility()) { win.getSelection().collapse(node, node.data.search(/\\S/)); return true; } } return false; }`);
+    await poll_until("the caret in text on about:preferences", () => doc_text_caret("/\\S.{12}/"), { timeout_ms: 5000 });
+    await start_recording("a");
+    // v starts caret mode (a normal key), the second v starts visual mode, l l l extend, y copies and goes on in caret mode, Escape ends it.
+    await press_keys("v", "v", "l", "l", "l", "y");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    const macro = await stop_recording();
+    const ids = macro.map((step) => step.id).join(" ");
+    expect(ids === "mode.set mode.set caret.move caret.move caret.move visual.act mode.escape", `the macro holds ${JSON.stringify(macro)}`);
+
+    await open_tab("about:support");
+    await focus_page();
+    await poll_until("the caret at the intro on about:support", () => doc_text_caret("/^\\s*This page contains/"), { timeout_ms: 5000 });
+    await set_clipboard("macro-sentinel");
+    await press_keys("@", "a");
+    await poll_until("the replayed y to copy the selection", async () => (await clipboard()) !== "macro-sentinel", { timeout_ms: 8000 });
+    const copied = await clipboard();
+    expect(copied.length >= 4 && /^This/.test(copied), `the replay copied ${JSON.stringify(copied)}, not the text under the caret`);
+    await poll_until("the replayed Escape to give the pref back", async () => !(await caret_pref()), { timeout_ms: 5000 });
+  });
 }
