@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { crosses_frame_or_block_host, line_target } from "../src/content/caret/screen_line.ts";
+import { crosses_frame_or_block_host, line_target, screen_line_target } from "../src/content/caret/screen_line.ts";
 import type { TextModel, TextTree, TreeRun } from "../src/content/caret/text_model.ts";
 
 type FakeDocument = { nodeType: 9; defaultView: { getComputedStyle: (host: unknown) => { display: string } } };
@@ -54,4 +54,20 @@ test("line_target takes the model line only when the step crossed a frame or a b
   assert.equal(line_target(model_with([run_in(page)]), 2, 7, "forward"), 7);
   assert.equal(line_target(model_with([run_in(page), run_in(shadow_in(page, "inline"))]), 2, 7, "forward"), 7);
   assert.equal(line_target(model_with([run_in(page), run_in(shadow_in(page, "block"))]), 2, 7, "forward"), 5);
+});
+
+// One text node, offset equal to model index, whose selection's lineboundary move goes to the start of the offset's line.
+function line_first_model(text: string): TextModel {
+  const selection = { focusNode: null as unknown, focusOffset: 0, collapse(node: unknown, offset: number) {
+    Object.assign(this, { focusNode: node, focusOffset: offset });
+  }, modify() {
+    this.focusOffset = text.lastIndexOf("\n", this.focusOffset - 1) + 1;
+  } };
+  const node = { nodeType: 3, ownerDocument: { getSelection: () => selection } };
+  return { text, point_at_: (index: number) => ({ node, offset: index }), index_of_: (_node: unknown, offset: number) => offset } as unknown as TextModel;
+}
+
+test("^ skips the tabs and spaces of an indent, and stops at the line break of a blank line", () => {
+  assert.equal(screen_line_target(line_first_model("x\n\t foo"), 6, { unit: "line_first", direction: "back" }).index, 4);
+  assert.equal(screen_line_target(line_first_model("x\n\t\t\nbar"), 3, { unit: "line_first", direction: "back" }).index, 4);
 });

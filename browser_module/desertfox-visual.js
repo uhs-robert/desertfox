@@ -441,7 +441,7 @@
         selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
         if (line_start === void 0) return caret;
         let index = line_start;
-        while (text_window.text[index] === " ") index++;
+        while (/[ \t]/.test(text_window.text[index])) index++;
         return index;
       }
       function go_to_document_end(record, selection, forward) {

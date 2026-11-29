@@ -1113,6 +1113,18 @@ test("caret mode: ^ goes to the first non-blank of the line, ignores a count and
   assert.equal(w.caret_after(10, ["^"]), 10, "an empty line keeps the caret");
 });
 
+test("caret mode: ^ skips the tabs of an indent too, as on a web page", () => {
+  const w = world({ text_body: el("body", el("pre", { white_space: "pre" }, "\t foo")) });
+  const node = (w.shown.document["body"] as FakeElement).childNodes.map((pre) => (pre as FakeElement).childNodes[0]!)[0]!;
+  w.shown.selection.modify = function (_alter: string, _direction: string, granularity: string) {
+    if (granularity === "lineboundary") this.focusOffset = 0;
+  };
+  w.run("mode.caret");
+  Object.assign(w.shown.selection, { rangeCount: 1, anchorNode: node, anchorOffset: 4, focusNode: node, focusOffset: 4 });
+  moves_of(w, ["^"]);
+  assert.equal(w.shown.selection.focusOffset, 2, "on the f, past the tab and the space");
+});
+
 test("visual mode: ^ takes the first non-blank from either side of the anchor, and line visual mode moves its caret there", () => {
   const w = indented_world();
   w.run("mode.visual");

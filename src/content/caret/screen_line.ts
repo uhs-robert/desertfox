@@ -142,7 +142,7 @@ function modify_target(model: TextModel, from: number, motion: ScreenMotion): nu
   const found = node && model.index_of_(node, offset);
   if (found === undefined || found === null) return from;
   let index = found;
-  if (motion.unit === "line_first") while (model.text[index] === " ") index++;
+  if (motion.unit === "line_first") while (/[ \t]/.test(model.text[index]!)) index++;
   if (motion.unit === "line_end") {
     // The boundary sits after the last character, but the model clamps a position past the end of its node onto that character.
     if (model.point_at_(index).offset >= offset && model.text[index - 1] !== "\n" && index > 0) index--;

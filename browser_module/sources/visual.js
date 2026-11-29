@@ -287,7 +287,8 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
       if (line_start === undefined) return caret;
       let index = line_start;
-      while (text_window.text[index] === " ") index++;
+      // Spaces and tabs, as the web page's ^ skips.
+      while (/[ \t]/.test(text_window.text[index])) index++;
       return index;
     }
 

@@ -496,12 +496,12 @@ export async function run_cases(context) {
   });
 
   await run_case("^ on about:support goes to the first non-blank of an indented line or a wrapped row, in caret, visual and line visual mode, and stays on an empty line", async () => {
-    // One <pre>: "  one two" at 0-8, an empty line at 10, "   three" at 11-18.
+    // One <pre>: "  one two" at 0-8, an empty line at 10, and "three" at 14-18 after a tab and two spaces.
     const indented_at_top = () =>
       in_selected_page(`(win) => {
         const box = win.document.createElement("div");
         box.id = "desertfox-words";
-        box.append(Object.assign(win.document.createElement("pre"), { textContent: "  one two\\n\\n   three" }));
+        box.append(Object.assign(win.document.createElement("pre"), { textContent: "  one two\\n\\n\\t  three" }));
         win.document.body.prepend(box);
         return true;
       }`);
