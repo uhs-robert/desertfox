@@ -998,8 +998,8 @@
     const session_watchers = new Map();
     // Every half-typed key change goes through the taker's `key` or `reset`, so the watchers hear it after those.
     const pending_watchers = new Set();
-    // Windows whose one-shot normal prefix (`key_walk` with `once`) waits for its command.
-    const once_windows = new Set();
+    // Per window, the walk handle of the one-shot normal prefix (`key_walk` with `once`) that waits for its command. Only that handle clears it, so a walk that ended late leaves a newer walk's mark alone, and a closed window is not held.
+    const once_walks = new WeakMap();
     // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group.
     const PENDING_SOURCES = ["sidebar", "range", "devtools"];
     // Per window, the keys a feature set with set_pending_keys and the tab selected then.
@@ -1465,29 +1465,33 @@
         // The holder stops the keydown before the which-key feature's own listener hears it, so the list closes here.
         let root_shown = options?.group === undefined && options?.root_list !== false;
         if (root_shown) tell_root_list(win, true);
-        // The bar shows the return mode in parentheses while the one-shot prefix waits for its command.
-        if (options?.once === true) once_windows.add(win);
-        after_pending(win);
+        // A new walk resets the old one, so its mark goes too.
+        once_walks.delete(win);
         const close_root = () => {
           if (!root_shown) return;
           root_shown = false;
           tell_root_list(win, false);
         };
-        return {
+        const clear_mark = () => once_walks.get(win) === handle && once_walks.delete(win);
+        const handle = {
           feed: (event) => {
             close_root();
             const step = walk.feed(event);
-            if (step?.kind !== "pending") once_windows.delete(win);
+            if (step?.kind !== "pending") clear_mark();
             return after_pending(win, step);
           },
           end: () => {
             close_root();
-            once_windows.delete(win);
+            clear_mark();
             return after_pending(win, walk.end());
           },
         };
+        // The bar shows the return mode in parentheses while the one-shot prefix waits for its command.
+        if (options?.once === true) once_walks.set(win, handle);
+        after_pending(win);
+        return handle;
       },
-      module_once: (win) => once_windows.has(win),
+      module_once: (win) => once_walks.has(win),
       take_held_keys(win, end) {
         if (typeof key_taker?.take_held !== "function") return "";
         return key_taker.take_held(win, end === true);

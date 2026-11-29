@@ -1501,6 +1501,24 @@ test("module_once is true from the chord until the command runs, and after every
   }
 });
 
+test("a walk that ends late leaves the mark of a newer walk, and a newer walk without once shows none", () => {
+  const world = armed_world();
+  const core = world.core as unknown as { module_once(win: unknown): boolean; key_walk(win: unknown, options: Record<string, unknown>): { end(): void } | undefined };
+  const win = vm.runInContext("globalThis", world.window.win.context!);
+  world.chord();
+  assert.equal(core.module_once(win), true);
+  // The chord's walk is still held by the commands feature when another feature starts its own.
+  const second = core.key_walk(win, { once: true });
+  assert.ok(second);
+  world.window.run_timers();
+  assert.equal(core.module_once(win), true, "the first walk's timeout cleared the second walk's mark");
+  second.end();
+  assert.equal(core.module_once(win), false);
+  world.chord();
+  assert.ok(core.key_walk(win, { group: "g" }));
+  assert.equal(core.module_once(win), false, "a walk without once inherited the old mark");
+});
+
 test("only the user's own chord arms: not an untrusted one, not with another feature holding the keys, not with no chord in the state", () => {
   const untrusted = armed_world();
   assert.equal(untrusted.chord({ isTrusted: false }).prevented, false);
