@@ -42,8 +42,6 @@
     // In these windows every list, tree and radio group walks, so no open popup is needed.
     const PAGE_INFO = "Browser:page-info";
     const WALK_WINDOWS = new Set([LIBRARY, PAGE_INFO, "Toolkit:PictureInPicture"]);
-    // The windows chrome hints label as a whole.
-    const HINT_WINDOWS = new Set([LIBRARY, PAGE_INFO]);
     // No DevTools window: the DevTools feature types the arrow keys there, which a context menu open in it takes ahead of the tree.
     const ATTACHED_TYPES = new Set([BROWSER, ...WALK_WINDOWS]);
     const DIALOG_LISTS = new Set(["tree", "richlistbox", "listbox", "radiogroup", "radio"]);
@@ -82,7 +80,6 @@
       for (let at = node; at; at = at.parentNode ?? at.host) if (at === root) return true;
       return false;
     }
-    const nothing_focused = (win, focused) => focused === win.document.documentElement || focused === win.document.body;
 
     // A list, tree or radio group with the focus in a dialog that Firefox shows inside the browser window (a settings sub-dialog).
     function dialog_list(win, focused) {
@@ -128,16 +125,13 @@
       return true;
     }
 
-    // Whether chrome hints can start here, as they read it, once they lend that. `own_reading` stands in with an older chrome hints.
-    const hint_place = (win, own_reading) => {
-      const lent = typeof core.page_hints === "function" ? core.page_hints() : undefined;
-      return typeof lent?.in_place === "function" ? lent.in_place(win) === true : own_reading;
-    };
+    // Whether chrome hints can start here, as they read it. The two files ship together, so no hints lent means no place.
+    const hint_place = (win) => core.page_hints?.()?.in_place?.(win) === true;
 
     // Why the walk takes this key here, or undefined to leave the key alone. `still_holds` must still be true when the arrow key goes out.
     // `menu_owns_keys` marks the open menu that takes the window's keys, a focused field's too.
     // `select` walks the address bar's results through Firefox's own selection, in place of a typed arrow key. `results_walk` is the window's flag as it stood before this key.
-    // `in_hint_place` marks a focus where chrome hints can start, as their `chrome_place` reads it: the Library, Page Info, a dialog frame or inside an open panel.
+    // `in_hint_place` marks a focus where chrome hints can start, as their `in_place` reads it: the Library, Page Info, a dialog frame or inside an open panel.
     function walk_reason(win, record, event, typed, results_walk) {
       const popups = open_popups(record);
       const menu = popups.find(takes_keys);
@@ -147,10 +141,10 @@
       const focused = core.focused_element(win);
       if (in_field(win, event.originalTarget) || in_extension_popup(event.target) || in_extension_popup(focused)) return undefined;
       const panel = popups.find(walking_panel);
-      if (panel) return { still_holds: () => is_open(panel) && !field_focused(win), in_hint_place: hint_place(win, nothing_focused(win, focused) || holds(panel, focused)) };
-      if (WALK_WINDOWS.has(record.type)) return { still_holds: () => !field_focused(win), in_hint_place: hint_place(win, HINT_WINDOWS.has(record.type)) };
+      if (panel) return { still_holds: () => is_open(panel) && !field_focused(win), in_hint_place: hint_place(win) };
+      if (WALK_WINDOWS.has(record.type)) return { still_holds: () => !field_focused(win), in_hint_place: hint_place(win) };
       const list = dialog_list(win, focused);
-      if (list) return { still_holds: () => core.focused_element(win) === list, in_hint_place: hint_place(win, true) };
+      if (list) return { still_holds: () => core.focused_element(win) === list, in_hint_place: hint_place(win) };
       return undefined;
     }
 
@@ -163,7 +157,7 @@
     };
 
     // ---- Two-key sequences. The note holds the first key for a wait, apart from the table above.
-    // It is set when the key arrives, not when the key acts: chrome hints can hold the first key of a binding such as gB and give the window back on the next key, and the walk must still have seen the first key.
+    // It is set when the key arrives, not when the key acts. Where chrome hints can start, `place_prefix_key` holds the first key instead.
     const SEQUENCE_WAIT_MS = 1000;
     function clear_sequence_start(win, record) {
       if (record.sequence_start) win.clearTimeout(record.sequence_start.timer);
@@ -173,7 +167,7 @@
       clear_sequence_start(win, record);
       record.sequence_start = { key, timer: win.setTimeout(() => (record.sequence_start = undefined), SEQUENCE_WAIT_MS) };
     }
-    // The key typed for this key press: a sequence this key ends, else the key's own entry. 
+    // The key typed for this key press: a sequence this key ends, else the key's own entry.
     function typed_key_of(pending, event) {
       const sequence = pending ? pending.key + event.key : undefined;
       if (sequence !== undefined && Object.hasOwn(WALK_SEQUENCES, sequence)) return WALK_SEQUENCES[sequence];
@@ -192,10 +186,20 @@
     }
     function owns_place(win, record) {
       const focused = core.focused_element(win);
-      return walk_reason(win, record, { originalTarget: focused, target: focused }, "End", false)?.in_hint_place === true;
+      return walk_reason(win, record, { originalTarget: focused, target: focused }, undefined, false)?.in_hint_place === true;
+    }
+    // Chrome hints take no key in a place the walk owns once it claims the places. The walk tries at each window and each key until the claim is made, so the order the two files load in does not matter.
+    let claimed = false;
+    function claim_places() {
+      if (claimed) return;
+      const lend = core.page_hints?.()?.claim_places;
+      if (typeof lend !== "function") return;
+      lend((win) => records.has(win) && core.may_act(win) && owns_place(win, records.get(win)));
+      claimed = true;
     }
     // True when the key is taken.
     function place_prefix_key(win, record, event) {
+      claim_places();
       const held_before = record.place_held?.tokens ?? [];
       drop_place_held(win, record);
       const lent = place_starts();
@@ -211,7 +215,7 @@
       }
       const keys = step.keys.join(" ");
       if (Object.hasOwn(TYPED_BY_TOKENS, keys)) {
-        const reason = walk_reason(win, record, event, "End", false);
+        const reason = walk_reason(win, record, event, undefined, false);
         if (reason) walk(win, TYPED_BY_TOKENS[keys], reason);
       } else {
         lent.start_place({ window: win, event, keys });
@@ -224,25 +228,19 @@
       const arrow = typed_key_of(pending, event);
       if (arrow) {
         const reason = walk_reason(win, record, event, arrow, results_walk);
-        return reason && { act: () => (reason.select ? reason.select() : walk(win, arrow, reason)), in_hint_place: reason.in_hint_place === true };
+        return reason && { act: () => (reason.select ? reason.select() : walk(win, arrow, reason)) };
       }
       if (SEQUENCE_STARTS.has(event.key) && !event.shiftKey) {
         const reason = walk_reason(win, record, event, undefined, results_walk);
         if (!reason) return undefined;
         note_sequence_start(win, record, event.key);
         // The first key of a sequence goes on, except in an open menu, where it would start the menu's access key. With the focus in the page under a panel the page's content script may need it for its own gB, so it stays there and a gg leaves the page a pending g.
-        return { act: () => reason.menu_owns_keys === true, in_hint_place: reason.in_hint_place === true };
+        return { act: () => reason.menu_owns_keys === true };
       }
       if (event.key !== "Escape" || event.shiftKey || record.type !== LIBRARY) return undefined;
       if (in_field(win, event.originalTarget) || !library_closes_on_escape(win, record)) return undefined;
-      return { act: () => (win.setTimeout(() => win.close(), 0), true), in_hint_place: true };
+      return { act: () => (win.setTimeout(() => win.close(), 0), true) };
     }
-
-    // Chrome hints match the first key of a `hint.browser` binding on the window root too, and in a window opened after startup they hear it after the walk.
-    const may_start_hints = (win, event) => {
-      const token = core.token_of(event);
-      return core.chrome_hint_keys(win).some((keys) => keys[0] === token);
-    };
 
     // ---- Hint keys in the results. The walk owns them there as it owns j and k, so no listener order splits a binding, and chrome hints start through the starts they lend.
     // A binding's first keys wait for the rest. Any key off the binding, a pause or a click in the field types them back into the field at the caret, ahead of that key, so the user loses no letter.
@@ -318,14 +316,12 @@
       if (!Object.hasOwn(WALK_KEYS, event.key) && !SEQUENCE_STARTS.has(event.key) && event.key !== "Escape") return;
       const action = action_for(win, record, event, results_walk, pending);
       if (!action) return;
-      // A hold can end within this key: chrome hints drop a binding's first keys on a key off the binding and leave that key alone.
-      const waits = core.keys_held_by(win) !== undefined || (action.in_hint_place && may_start_hints(win, event));
-      if (waits) record.waiting = { event, act: action.act };
+      // A key another feature holds the window for waits: the hold can end within this key.
+      if (core.keys_held_by(win) !== undefined) record.waiting = { event, act: action.act };
       else if (action.act()) take(event);
     }
 
-    // A key that waits gets here after the window root's listeners, chrome hints' among them. Chrome hints stop a key they take, so it never gets here, and their first keys hold the window.
-    // On a browser window the core's listener runs before this one, so the core's own row for the key comes first. A key waits only where chrome hints can start, so an open menu and a panel the page's focus sits outside of keep the key from the core.
+    // A key that waits gets here after the window root's listeners. A feature that takes the key stops it, so it never gets here, and a feature's hold on the window ends the wait.
     function on_key_after_root(win, record, event) {
       const waiting = record.waiting;
       record.waiting = undefined;
@@ -345,6 +341,7 @@
 
     function attach(win) {
       if (stopped || attached.has(win) || !ATTACHED_TYPES.has(window_type(win))) return;
+      claim_places();
       const record = { type: window_type(win), popups: new Set(), waiting: undefined, results_walk: false, hint_held: undefined, sequence_start: undefined, place_held: undefined };
       records.set(win, record);
       for (const popup of win.document.querySelectorAll("menupopup, panel")) if (is_tracked(popup) && is_open(popup)) record.popups.add(popup);
@@ -442,15 +439,16 @@
       } catch (_) {
         // It was never registered: the start failed before it.
       }
-      core.page_hints?.()?.claim_places?.(null);
+      if (claimed) core.page_hints?.()?.claim_places?.(null);
       for (const win of [...attached.keys()]) detach(win);
       for (const undo_load of loading.values()) undo_load();
       loading.clear();
+      claimed = false;
     }
 
     try {
       core.on_shut_down(stop_all);
-      core.page_hints?.()?.claim_places?.((win) => records.has(win) && core.may_act(win) && owns_place(win, records.get(win)));
+      claim_places();
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(null)) attach_when_loaded(win);
     } catch (error) {

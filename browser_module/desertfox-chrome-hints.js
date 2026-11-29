@@ -1221,8 +1221,13 @@
 
     // The popup walk (desertfox-popup-walk.js) claims the places it walks, so its `gg` and a `hint.browser` binding that starts with `g` split no prefix between two listeners.
     // `claim` answers whether the walk owns the window's keys right now. There `on_free_key` takes none, and the walk starts hints through `start_place`.
+    // Like the core's `share_*` slots, the first claim stays. A null claim gives the slot back.
     let place_claim = null;
-    const claim_places = (claim) => void (place_claim = typeof claim === "function" ? claim : null);
+    function claim_places(claim) {
+      if (typeof claim !== "function") place_claim = null;
+      else if (place_claim) core.log_once("two features claim the hint places, the first one stays");
+      else place_claim = claim;
+    }
     function walk_owns(win) {
       try {
         return place_claim?.(win) === true;
@@ -1252,9 +1257,8 @@
       const holder = core.keys_held_by(win);
       const bindings = core.chrome_hint_keys(win);
       // The menu test reads every menu of the window, so it goes last: most keys are typed in a page, which `chrome_place` turns away cheaply.
-      const place = (holder === undefined || holder === PREFIX_OWNER) && bindings.length > 0 ? chrome_place(win) : undefined;
-      // The sidebar's listener owns the binding in its panels and the strip, see `start_sidebar`, and the print dialog's listener in its settings, see `start_print`.
-      const free = place && !place.sidebar && !place.strip && !place.print && !field_focused(win) && !menu_open(win.document) && !walk_owns(win);
+      const place = (holder === undefined || holder === PREFIX_OWNER) && bindings.length > 0 ? free_place(win) : undefined;
+      const free = place && !walk_owns(win);
       const step = free ? match_binding(bindings, record.held, event) : { take: false, held: [] };
       record.held = step.held;
       if (step.held.length > 0) core.hold_keys(win, PREFIX_OWNER);

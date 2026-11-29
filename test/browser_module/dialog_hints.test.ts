@@ -179,6 +179,8 @@ test("in a window opened after startup, the walk holds a binding's first j in an
     (run.firefox.Services.focus as { activeWindow: unknown }).activeWindow = other.win;
     assert.ok(other.press("j").prevented, focus_on);
     assert.equal(run.held(other.win), undefined, `${focus_on}: chrome hints took the binding's first key from the walk, which owns it`);
+    assert.ok(other.press("B").prevented, `${focus_on}: the binding's second key was left to the panel`);
+    assert.equal(run.tokens().length, 1, `${focus_on}: the binding did not start chrome hints`);
     other.fire_timers();
     assert.deepEqual(run.typed, [], `${focus_on}: the walk typed an arrow key for a key of the binding`);
   }
@@ -196,6 +198,45 @@ test("in a window opened after startup, a key off a binding's held first j walks
   assert.equal(run.held(other.win), undefined);
   other.fire_timers();
   assert.deepEqual(run.typed, ["ArrowUp"]);
+});
+
+test("the lent start_place refuses an untrusted event, keys off the bindings, a field or page focus and a holder of the keys", () => {
+  type Lent = { start_place(args: { window: unknown; event: unknown; keys: string }): boolean };
+  const lent = (run: ReturnType<typeof started>) => (run.firefox.Services.desertfox_browser_module as { page_hints(): Lent }).page_hints();
+  const ask = (run: ReturnType<typeof started>, patch: { isTrusted?: boolean } = {}, keys = "g B") => lent(run).start_place({ window: run.chrome.win, event: key_event("B", patch), keys });
+
+  const accepted = started(library);
+  assert.equal(ask(accepted), true, "a trusted listed binding in the Library did not start");
+  assert.equal(accepted.tokens().length, 1);
+
+  const untrusted = started(library);
+  assert.equal(ask(untrusted, { isTrusted: false }), false);
+  const unlisted = started(library);
+  assert.equal(ask(unlisted, {}, "g x"), false);
+  const field = started(library);
+  field.chrome.focus((field.chrome as unknown as { search: Node }).search);
+  assert.equal(ask(field), false);
+  const page = started((firefox) => {
+    const window = chrome_window(firefox, "navigator:browser", (root) => root.append(button("reload-button", 10)));
+    window.focus(new Node("browser", { isRemoteBrowser: true } as never));
+    return window;
+  });
+  assert.equal(ask(page), false);
+  const held = started(library);
+  (held.firefox.Services.desertfox_browser_module as { hold_keys(win: unknown, owner: string): boolean }).hold_keys(held.chrome.win, "another_feature");
+  assert.equal(ask(held), false);
+  assert.deepEqual([...untrusted.tokens(), ...unlisted.tokens(), ...field.tokens(), ...page.tokens(), ...held.tokens()], [], "a refused start asked the extension");
+});
+
+test("the first claim of the hint places stays, a second one is logged, and a null claim gives the slot back", () => {
+  const run = started(library);
+  const lent = (run.firefox.Services.desertfox_browser_module as { page_hints(): { claim_places(claim: unknown): void } }).page_hints();
+  lent.claim_places(() => true);
+  lent.claim_places(() => true);
+  assert.equal(run.firefox.errors.filter((line: string) => line.includes("claim the hint places")).length, 1);
+  lent.claim_places(null);
+  lent.claim_places(() => false);
+  assert.equal(run.firefox.errors.filter((line: string) => line.includes("claim the hint places")).length, 1, "a claim after the slot was given back was logged");
 });
 
 test("a start whose hold the core refuses asks the extension nothing and holds nothing", () => {

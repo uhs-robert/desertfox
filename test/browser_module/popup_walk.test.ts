@@ -354,17 +354,6 @@ test("with a hint binding that starts with j, an open panel the page's focus sit
   assert.deepEqual(typed.map(({ key }) => key), ["ArrowDown", "ArrowDown"]);
 });
 
-test("a key that waits for chrome hints is not walked when the core took it meanwhile, as in a list of a dialog inside a page", () => {
-  const { firefox, browser, tab, typed, run_timers } = setup({ state: J_SCROLL_AND_J_HINTS });
-  const frame = { classList: { contains: (name: string) => name === "dialogFrame" } };
-  const dialog_doc = { defaultView: { browsingContext: { isContent: true, top: { embedderElement: tab.browser }, embedderElement: frame } } };
-  browser.focus({ localName: "richlistbox", ownerDocument: dialog_doc });
-  browser.press("j");
-  run_timers();
-  assert.equal(firefox.sent_to_frames.length, 1, "the core did not take its row");
-  assert.deepEqual(typed, [], "the walk typed an arrow key for a key the core took");
-});
-
 test("menu_owns_keys finds a menu open in a dialog's own document, where the focused field is", () => {
   const { firefox, browser, typed, run_timers } = setup();
   type TypeKey = (win: unknown, key: string, still_holds: () => boolean, options?: { menu_owns_keys?: boolean }) => boolean;
@@ -709,7 +698,7 @@ test("a select popup walks whatever its ignorekeys says, except true, in the wal
 const HINT_STATE = { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [["g", "B"]] };
 
 // Lends starts as chrome hints do, with a matcher of the same rules for one-letter keys, and records each start. `refuse` makes each start answer false. `results` false lends an older entry with no results starts.
-function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results = true } = {}) {
+function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results = true, in_place = true } = {}) {
   const starts: string[] = [];
   const match_binding = (bindings: string[][], held: string[], event: FakeEvent) => {
     const step = (keys: string[]) => {
@@ -720,7 +709,7 @@ function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results =
     return step([...held, event.key]) ?? (held.length > 0 ? step([event.key]) : undefined) ?? { take: false, held: [] };
   };
   const start = (kind: string) => ({ keys }: { keys: string }) => (starts.push(`${kind} ${keys}`), !refuse);
-  const entry = { handles: () => false, start: () => false, match_binding, sidebar_page_keys: () => [["f"]], start_place: start("place"), in_place: () => true, ...(results && { start_urlbar: start("browser"), start_urlbar_page: start("page") }) };
+  const entry = { handles: () => false, start: () => false, match_binding, sidebar_page_keys: () => [["f"]], start_place: start("place"), in_place: () => in_place, ...(results && { start_urlbar: start("browser"), start_urlbar_page: start("page") }) };
   (walk.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints(entry);
   return starts;
 }
@@ -770,6 +759,20 @@ test("in the Library and Page Info gg types Home and gB starts chrome hints thro
     walk.run_timers();
     assert.equal(walk.typed.length, 2, `${type}: a g after the wait finished gg`);
   }
+});
+
+test("with chrome hints lent but no hint place under the focus (a panel open, the focus in the page), gg types Home and gB is left to the page", () => {
+  const walk = setup({ state: HINT_STATE });
+  const starts = lend_starts(walk, { in_place: false });
+  walk.browser.focus(walk.tab.browser as Node);
+  walk.browser.show(popup("panel", "appMenu-popup", {}, true));
+  assert.equal(walk.browser.press("g").prevented, false, "the first g was taken where chrome hints cannot start");
+  assert.equal(walk.browser.press("B", { shiftKey: true }).prevented, false, "B was taken");
+  walk.browser.press("g");
+  assert.ok(walk.browser.press("g").prevented, "gg did not walk the panel");
+  walk.run_timers();
+  assert.deepEqual(walk.typed.map(({ key }) => key), ["Home"]);
+  assert.deepEqual(starts, [], "the walk started chrome hints outside a hint place");
 });
 
 test("a remapped binding that starts with g still starts chrome hints in a hint place, and a refused start is still taken", () => {
