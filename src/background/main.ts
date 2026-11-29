@@ -4,7 +4,7 @@ import type { Handlers } from "./message_table.ts";
 import { page_handlers } from "./page_messages.ts";
 import { content_handlers } from "./content_messages.ts";
 import { best_effort, ignore_refusal, refused_as, warn_and_go } from "../shared/swallow.ts";
-import type { BackgroundToContent, DevtoolsHello, FocusedFrameMode, MediaStep, ToBackground } from "../shared/messages/index.ts";
+import type { BackgroundToContent, DevtoolsHello, FocusedFrameMode, ToBackground } from "../shared/messages/index.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import { effective_settings } from "../shared/config.ts";
 import { container_names, read_disabled, container_stores, make_router_deps, page_of, reinject_deps } from "./browser_deps.ts";
@@ -62,7 +62,7 @@ import { create_media_discovery } from "./tab_media.ts";
 import { MEDIA_PANEL_HANDLER } from "../shared/bundles.ts";
 import { create_tab_insert } from "./tab_insert.ts";
 import { ask_item_start, create_tab_item } from "./tab_item.ts";
-import { step_target, tab_steps } from "./tab_steps.ts";
+import { mode_step_sender, tab_steps } from "./tab_steps.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, SLOT_TABLE_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { attach_browser_module, browser_module_call, read_module_hello } from "./browser_module_call.ts";
 import type { CheckedArgs } from "../shared/command.ts";
@@ -75,7 +75,7 @@ import { arm_sidebar_once, create_browser_module, take_held_keys, read_bar_confi
 import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
-import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab } from "./browser_deps.ts";
+import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
 import { create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
 import { create_macro_step, create_module_turns } from "./browser_module_macro_step.ts";
@@ -122,7 +122,7 @@ const tab_insert = create_tab_insert({
 wire_tab_insert(tab_insert.enter);
 const tab_item = create_tab_item({
   storage: browser.storage.session,
-  send_step: (tab_id, on, frame_id, from, document_id) => browser.tabs.sendMessage(tab_id, { type: "media", on, from, item: true } satisfies MediaStep, step_target(frame_id, document_id)),
+  send_step: mode_step_sender(step_routes, true),
   steps: tab_steps,
   takes_carried_mode: async (tab_id) => {
     const top = await refused_as(browser.webNavigation.getFrame({ tabId: tab_id, frameId: 0 }), null);

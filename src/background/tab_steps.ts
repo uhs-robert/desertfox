@@ -3,6 +3,7 @@
 // The caller's shared queue never waits on them.
 
 import { best_effort } from "../shared/swallow.ts";
+import type { MediaStep } from "../shared/messages/tab.ts";
 
 // `from` names the reporter that a step to every frame skips. With `document_id` the step reaches that document of the frame only.
 export type SendStep = (tab_id: number, on: boolean, frame_id?: number, from?: number, document_id?: string) => Promise<unknown>;
@@ -16,6 +17,26 @@ export async function send_step_or_locked(send: () => Promise<unknown>, is_locke
     throw error;
   }
 }
+
+// The send of one mode's steps, for `create_tab_media` and `create_tab_item`. `item` marks the item mode's step, which a frame in either mode takes.
+export type StepRoutes = {
+  send_message: (tab_id: number, step: MediaStep, target: { frameId?: number }) => Promise<unknown>;
+  is_locked: (tab_id: number) => Promise<boolean>;
+  send_locked: (tab_id: number, step: MediaStep, frame_id?: number) => Promise<unknown>;
+  // The document the frame holds now, undefined when that cannot be read.
+  document_of: (tab_id: number, frame_id: number) => Promise<string | undefined>;
+};
+export const mode_step_sender =
+  (routes: StepRoutes, item = false): SendStep =>
+  (tab_id, on, frame_id, from, document_id) => {
+    const step: MediaStep = { type: "media", on, from, ...(item && { item: true }) };
+    // The module's send reaches the current document with no guard, so a step for a document that a new one replaced is dropped here. A document that cannot be read keeps the send, as a 204 leaves the first document in place.
+    const send_locked = async () => {
+      const current = document_id === undefined ? undefined : await routes.document_of(tab_id, frame_id ?? 0);
+      return current !== undefined && current !== document_id ? undefined : routes.send_locked(tab_id, step, frame_id);
+    };
+    return send_step_or_locked(() => routes.send_message(tab_id, step, step_target(frame_id, document_id)), () => routes.is_locked(tab_id), send_locked);
+  };
 
 // With no `frame_id` the step goes to every frame and skips `from`. `send` stands for the step's mode. `sending` says the step is on its way and not yet answered.
 type QueuedStep = { send: SendStep; on: boolean; frame_id?: number | undefined; from?: number | undefined; document_id?: string | undefined; sending?: true };

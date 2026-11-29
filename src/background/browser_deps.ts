@@ -15,6 +15,7 @@ import { create_bundle_loader } from "./bundle_loader.ts";
 import { browser_module_call } from "./browser_module_call.ts";
 import { with_address_bar } from "./browser_module_run.ts";
 import type { BundleLoaderDeps, LoadSender } from "./bundle_loader.ts";
+import type { StepRoutes } from "./tab_steps.ts";
 import { is_extension_page } from "./extension_page.ts";
 import type { ImageDeps, ImageKind } from "./image_actions.ts";
 import { create_load_log } from "./load_log.ts";
@@ -78,6 +79,14 @@ export async function show_toast_on_tab(ctx: { tab_id?: number | undefined; fram
 
 // A tab whose DesertFox page code runs in the browser module: Reader View, the PDF viewer and the other kinds of `runs_page_code`.
 export const is_locked_page = (tab_id: number): Promise<boolean> => (locked_tabs ? refused_as(locked_tabs.is_locked_tab(tab_id), false) : Promise.resolve(false));
+
+// How the mode steps of both modes reach a tab: the extension's message, then the module for a locked page.
+export const step_routes: StepRoutes = {
+  send_message: (tab_id, step, target) => browser.tabs.sendMessage(tab_id, step, target),
+  is_locked: is_locked_page,
+  send_locked: (tab_id, step, frame_id) => send_to_tab(tab_id, step, frame_id),
+  document_of: async (tab_id, frame_id) => ((await refused_as(browser.webNavigation.getFrame({ tabId: tab_id, frameId: frame_id }), null)) as { documentId?: string } | null)?.documentId,
+};
 
 // A tab with no content script rejects the send, so a ping settles the question without content's help.
 export async function has_content_script(tab_id: number): Promise<boolean> {

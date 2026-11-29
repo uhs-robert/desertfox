@@ -568,3 +568,31 @@ test("a rejected step resends through the module for a locked page only, and a w
   assert.equal(await send_step_or_locked(() => Promise.resolve("direct"), async () => true, resend), "direct");
   assert.deepEqual(resent, ["resent"]);
 });
+
+test("an item step and a media step go through the module on a locked page, and a step for a replaced document is dropped", async () => {
+  const { mode_step_sender } = await import("../../src/background/tab_steps.ts");
+  const refused = new Error("no receiver");
+  const sent: unknown[] = [];
+  const targets: unknown[] = [];
+  const routes = (locked: boolean, current?: string) => ({
+    send_message: (_tab_id: number, _step: unknown, target: unknown) => (targets.push(target), Promise.reject(refused)),
+    is_locked: async () => locked,
+    send_locked: async (tab_id: number, step: unknown, frame_id?: number) => void sent.push({ tab_id, step, frame_id }),
+    document_of: async () => current,
+  });
+  await mode_step_sender(routes(true, "doc"), true)(7, false, 0, undefined, "doc");
+  await mode_step_sender(routes(true))(7, true, undefined, 0);
+  assert.deepEqual(targets, [{ frameId: 0, documentId: "doc" }, {}]);
+  assert.deepEqual(sent, [
+    { tab_id: 7, step: { type: "media", on: false, from: undefined, item: true }, frame_id: 0 },
+    { tab_id: 7, step: { type: "media", on: true, from: 0 }, frame_id: undefined },
+  ]);
+  sent.length = 0;
+  await mode_step_sender(routes(true, "newer"), true)(7, false, 0, undefined, "doc");
+  assert.deepEqual(sent, []);
+  await mode_step_sender(routes(true, undefined), true)(7, false, 0, undefined, "doc");
+  assert.equal(sent.length, 1);
+  sent.length = 0;
+  await assert.rejects(mode_step_sender(routes(false, "doc"), true)(7, false, 0, undefined, "doc"), refused);
+  assert.deepEqual(sent, []);
+});
