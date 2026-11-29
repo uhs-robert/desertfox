@@ -41,7 +41,7 @@ type BundleCalls = {
   "grab.mode": { bundle: "grab"; args: { mode: ModeAction } };
 
   // What content.js sends on each prefix change: the setting values ride along because the timer in the bundle has no keymap.
-  whichkey: { bundle: "whichkey"; args: { prefix?: PendingPrefix | undefined; at_once?: boolean | undefined; delay_ms?: number | undefined; skip?: readonly string[] | undefined } };
+  whichkey: { bundle: "whichkey"; args: { prefix?: PendingPrefix | undefined; at_once?: boolean | undefined; delay_ms?: number | undefined; skip?: readonly string[] | undefined; bar_on?: boolean | undefined } };
   "whichkey.draw": { bundle: "whichkey"; args: Record<string, unknown> };
   "whichkey.erase": { bundle: "whichkey"; args: Record<string, unknown> };
   "whichkey.media_panel": { bundle: "whichkey"; args: Record<string, never> };

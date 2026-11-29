@@ -2,10 +2,12 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluate_in_background } from "./rdp.mjs";
+import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["whichkey", "help"];
 
-export async function run_cases({ config_copy, load_config_dir, setup, rdp, extension_id, take_shot, run_case, send_keys, press_keys, poll_until, open_page, wait_event, events, expect, sleep, settle_focus, close_tabs_with, in_active_tab, which_key_delay_ms, scroll_delta_by_press, scroll_of, run_line, wait_cmdline, hint_label_count }) {
+export async function run_cases(context) {
+  const { config_copy, load_config_dir, setup, rdp, extension_id, take_shot, run_case, send_keys, press_keys, poll_until, open_page, wait_event, events, expect, sleep, settle_focus, close_tabs_with, in_active_tab, which_key_delay_ms, scroll_delta_by_press, scroll_of, run_line, wait_cmdline, hint_label_count  } = context;
   const whichkey_events = (mark, page_id) => events.slice(mark).filter((event) => event.type === "whichkey" && event.page_id === page_id);
 
   // The status and the compiled keymap are written in one call, but an open page installs the new keymap later: it asks after a tree_updated message, and nothing in the page shows when that reply came. A fresh page asks for the keymap as it starts, and its tree_read event is the proof that it holds the stored one, so each change ends in a new tab on the "wk" page id.
@@ -421,4 +423,47 @@ export async function run_cases({ config_copy, load_config_dir, setup, rdp, exte
     const with_list = await item_panel_rows("controls", "wkq_list", ",w", true, false);
     expect(with_list === without + 1, `the panel had ${without} rows with no list and ${with_list} with one, wanted one more for X`);
   });
+
+  // The panel sits above the module status bar, not above the mode badge the bar replaces. Each bar state needs the module on and its hello to say so, and a fresh tab to read the setting.
+  const bar_steps = module_steps(context);
+  // The hello only says the bar is built. The bar element shows the setting.
+  const bar_showing = () => bar_steps.chrome(`(async () => Services.wm.getMostRecentWindow("navigator:browser").document.getElementById("desertfox-statusbar")?.hasAttribute("data-on") === true)()`);
+  const set_bar = async (on) => {
+    await run_line(`:set browser_bar ${on}`);
+    await poll_until(`the status bar to be ${on ? "up" : "down"}`, async () => (await bar_showing()) === on, { timeout_ms: 8000 });
+    await poll_until(`browser_bar ${on} to land`, async () => (await effective_settings()).browser_bar === on, { timeout_ms: 8000 });
+    await wait_cmdline((state) => !state.open, "the command line to close");
+    await open_page("page", "wk", { new_tab: true });
+  };
+  const panel_with_bar = async (on) => {
+    await set_bar(on);
+    const mark = events.length;
+    await press_keys("g");
+    await wait_event(mark, (event) => event.type === "whichkey" && event.page_id === "wk" && event.value !== "", "the which-key panel");
+    await sleep(300);
+  };
+  // The module on turns the status bar into the page's mode display, so the panel drops the room it kept for the badge.
+  const panel_bottom = () => in_active_tab(`Number(document.querySelector("[data-desertfox-whichkey]")?.getAttribute("data-desertfox-whichkey-bottom"))`);
+  await run_case("the page panel sits 16px above the status bar, and keeps the badge's room with the bar off", async () => {
+    await bar_steps.turn_on_module();
+    await panel_with_bar(true);
+    const on = await panel_bottom();
+    await press_keys("-k", "Escape");
+    await panel_with_bar(false);
+    const off = await panel_bottom();
+    await press_keys("-k", "Escape");
+    expect(Math.abs(on - 16) < 1, `with the bar on the panel was ${on}px above the bottom, wanted 16`);
+    expect(off > 40, `with the bar off the panel was ${off}px above the bottom, wanted the badge's room of 44px or more`);
+  });
+  if (process.env.DESERTFOX_SHOT_DIR) {
+    await run_case("screenshots of the page panel with the status bar on and off", async () => {
+      // A zoom left by an earlier shot case would scale the shot.
+      await evaluate_in_background(rdp, extension_id, `(async () => { const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true }); await browser.tabs.setZoom(tab.id, 1); })()`);
+      for (const [on, name] of [[true, "page-bar-on"], [false, "page-bar-off"]]) {
+        await panel_with_bar(on);
+        await take_shot(`${process.env.DESERTFOX_SHOT_DIR}/${name}.png`);
+        await press_keys("-k", "Escape");
+      }
+    });
+  }
 }
