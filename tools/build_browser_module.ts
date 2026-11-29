@@ -13,11 +13,13 @@ export const BROWSER_MODULE_BUNDLES: readonly Bundle[] = [
   { source: "sources/commands.js", output: "desertfox-commands.js" },
   { source: "sources/whichkey.js", output: "desertfox-whichkey.js" },
   { source: "sources/media.js", output: "desertfox-media.js" },
+  { source: "sources/grab.js", output: "desertfox-grab.js", timers: true },
 ];
 
 const banner = (source: string) => `// Generated from browser_module/${source} by tools/build_browser_module.ts (just browser-module). Do not edit: change the source and build again.`;
 
-type Bundle = { source: string; output: string };
+// `timers`: the feature runs extension code that calls `setTimeout`, which the core's sandbox lacks as a frame script does.
+type Bundle = { source: string; output: string; timers?: true };
 
 // An import of `./name.js?frame_script` gives the bundled text of that file as a string. The core loads a frame script from a data: URL of its text, and a generated file cannot hand over a function whose body is the bundle.
 const FRAME_SCRIPT_SUFFIX = "?frame_script";
@@ -32,7 +34,7 @@ const frame_script_text: Plugin = {
 // A frame script has no timer globals, so the bundled code gets the ones of Timer.sys.mjs.
 const timer_inject = fileURLToPath(new URL("sources/frame_timers.js", module_dir));
 
-export const bundle_text = ({ source }: Bundle): Promise<string> => bundled(fileURLToPath(new URL(source, module_dir)), banner(source), []);
+export const bundle_text = ({ source, timers }: Bundle): Promise<string> => bundled(fileURLToPath(new URL(source, module_dir)), banner(source), timers ? [timer_inject] : []);
 
 // No minify and no property mangling: the file runs with browser privileges, so a user who installs it can read what it does.
 async function bundled(entry: string, banner_text: string | undefined, inject: string[]): Promise<string> {

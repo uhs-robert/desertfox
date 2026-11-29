@@ -64,12 +64,13 @@ export const PANE_DIRECTIONS = ["left", "right"] as const;
 export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // What a pick does in a hint session on one of Firefox's own pages: click or focus the target, or, for a link to a web address only, open it in a tab, a background tab or a new window, or copy it. The module reads the address itself, so none crosses the channel: a copy keeps the pick in the module, and the extension asks for it once with `page_links.read`.
 // `window` is a module with the `hint_links` feature (`HELLO_FEATURE_BITS`) only, `focus` a module with `hint_filters`, and `hover`, `double_click` and `download` a module with `hint_states`, and `copy_text`, `copy_html`, `copy_selector` and `copy_image` a module with `hint_texts`, and `caret` and `visual` a module with `visual_hints` and `visual_mode`. Those two take the `prose` filter only, and the module starts its own caret or visual mode on the picked element, so no text crosses.
+// `grab` is a module with `hint_grab`. It goes with `draggable` to pick the source and then with `drop` to pick where it goes. Only the target pick waits for the user's Enter, and nothing of either element crosses.
 // The four copy actions of `hint_texts` carry no text or pixels: the module copies the target's text, markup, selector or picture into the clipboard itself, and nothing of it crosses the channel or fills a register.
-export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect"] as const;
+export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
-// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only, and with `inspect` for a module that also has `hint_inspect`. `media` needs `hint_media` and goes with `follow` (play or pause) and `yank` only.
-export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"] as const;
+// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only, and with `inspect` for a module that also has `hint_inspect`. `media` needs `hint_media` and goes with `follow` (play or pause) and `yank` only. `draggable` and `drop` need `hint_grab` and go with `grab` only.
+export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop"] as const;
 export type PageHintFilter = (typeof PAGE_HINT_FILTERS)[number];
 // `page_links.read` scope of the addresses a session of copy picks kept: this prefix and the session's number. The module hands them over once.
 export const PICKED_LINKS_SCOPE = "picked:";
@@ -81,7 +82,7 @@ export type VisualReportMode = (typeof VISUAL_REPORT_MODES)[number];
 // The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
 // A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
 // The ids alone, so a bundle that checks a message's shape (the locked page shim) carries no notice text. MODULE_NOTICES gives each its text.
-export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused"] as const;
+export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored"] as const;
 export type ModuleNoticeId = (typeof MODULE_NOTICE_IDS)[number];
 const is_notice_id = (value: unknown): value is ModuleNoticeId => (MODULE_NOTICE_IDS as readonly unknown[]).includes(value);
 // Each text is a plain function, never a call that makes one, so a bundle that leaves the table unread drops it whole.
@@ -109,6 +110,9 @@ export const MODULE_NOTICES = {
   media_no_previous: { kind: "warning", text: () => "No previous video" },
   // The router's refusal of a count on a media key that moves by no step, word for word.
   media_count_refused: { kind: "warning", text: () => "times needs value up, down or percent" },
+  // The drop of `;gg`: the page took the drop, or no drag handler cancelled the dragover, so it refused the drag.
+  grab_dropped: { kind: "success", text: () => "Grab dropped" },
+  grab_ignored: { kind: "warning", text: () => "This page ignores a synthetic drag" },
 } as const satisfies Record<ModuleNoticeId, { kind: ToastKind; text: (n: number | undefined) => string | undefined }>;
 
 // The module copies at most this many characters, so a larger count is refused.

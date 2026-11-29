@@ -72,6 +72,9 @@ const pointer_held = (element: Element, start: Point, step: number): Held => ({ 
 
 const under = (doc: Document, point: Point): Element => doc.elementFromPoint(point.x, point.y) ?? doc.body;
 
+// The event constructors of the element's own window. The browser module runs this file in a frame script and in a chrome sandbox, where the bare names are another realm's or missing.
+const view_of = (element: Element): Window & typeof globalThis => element.ownerDocument.defaultView as Window & typeof globalThis;
+
 // A page handler that throws does not stop the dispatch, but a constructor or a frozen target can, and the drag must still reach its end events.
 const fire = (target: EventTarget, event: Event): boolean => {
   try {
@@ -92,14 +95,15 @@ export function route_of(element: Element, by_default = true): { route: Route; s
 const init_at = (point: Point) => ({ bubbles: true, cancelable: true, composed: true, clientX: point.x, clientY: point.y });
 
 function drag_event(held: Held, type: string, point: Point, related: Element | null = null): DragEvent {
-  return new DragEvent(type, { ...init_at(point), dataTransfer: held.data!, relatedTarget: related });
+  return new (view_of(held.source).DragEvent)(type, { ...init_at(point), dataTransfer: held.data!, relatedTarget: related });
 }
 
 function send_pointer(held: Held, phase: "down" | "move" | "up", target: Element, point: Point): void {
   const init = { ...init_at(point), button: phase === "move" ? -1 : 0, buttons: phase === "up" ? 0 : 1 };
-  const kept = fire(target, new PointerEvent(`pointer${phase}`, { ...init, pointerId: MOUSE_POINTER_ID, pointerType: "mouse", isPrimary: true }));
+  const view = view_of(held.source);
+  const kept = fire(target, new view.PointerEvent(`pointer${phase}`, { ...init, pointerId: MOUSE_POINTER_ID, pointerType: "mouse", isPrimary: true }));
   if (phase === "down" && !kept) held.no_mouse = true;
-  if (!held.no_mouse && !fire(target, new MouseEvent(`mouse${phase}`, init)) && phase === "down") held.cancelled_down = true;
+  if (!held.no_mouse && !fire(target, new view.MouseEvent(`mouse${phase}`, init)) && phase === "down") held.cancelled_down = true;
 }
 
 // A press comes first on every route but the range, as a browser presses before it drags, and the route is read after it. A library such as SortableJS sets `draggable` in its own pointerdown handler, so the element is not draggable until then.
@@ -116,7 +120,7 @@ export function press(element: Element, step: number): Held | undefined {
   const { route, source } = route_of(element, !held.no_mouse && !held.cancelled_down);
   if (route !== "html5") return held;
   // Firefox starts a new DataTransfer at none, where a real drag starts uninitialized, which the page reads as every effect allowed.
-  Object.assign(held, { route, source, data: Object.assign(new DataTransfer(), { effectAllowed: "uninitialized" }) });
+  Object.assign(held, { route, source, data: Object.assign(new (view_of(source).DataTransfer)(), { effectAllowed: "uninitialized" }) });
   if (fire(source, drag_event(held, "dragstart", start))) return held;
   // The page refused after the press, so the button must not stay down.
   send_pointer(held, "up", element, start);
@@ -126,7 +130,7 @@ function write_range(held: Held, value: string): void {
   const input = held.source as HTMLInputElement;
   if (input.value === value) return;
   input.value = value;
-  fire(input, new Event("input", { bubbles: true }));
+  fire(input, new (view_of(input).Event)("input", { bubbles: true }));
 }
 
 function range_to_point(held: Held, point: Point): void {
@@ -178,7 +182,7 @@ export function nudge(held: Held, direction: Direction): void {
     // A range with step "any" has no step, so it moves by 1% of its span.
     input.value = String(+before + (sign * (Number(input.max || 100) - Number(input.min || 0))) / 100);
   }
-  if (input.value !== before) fire(input, new Event("input", { bubbles: true }));
+  if (input.value !== before) fire(input, new (view_of(input).Event)("input", { bubbles: true }));
 }
 
 export function release(held: Held): void {
@@ -186,7 +190,7 @@ export function release(held: Held): void {
   held.ended = true;
   // A browser fires no change for a value that did not change.
   if (held.route === "range") {
-    if ((held.source as HTMLInputElement).value !== held.start_value) fire(held.source, new Event("change", { bubbles: true }));
+    if ((held.source as HTMLInputElement).value !== held.start_value) fire(held.source, new (view_of(held.source).Event)("change", { bubbles: true }));
   } else if (held.route === "pointer") send_pointer(held, "up", under(held.source.ownerDocument, held.at), held.at);
   else {
     // A drop the page does not cancel is not accepted, and dragend then reports no effect.

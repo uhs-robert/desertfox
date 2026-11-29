@@ -243,6 +243,8 @@
     function checked_pick(data) {
       if (!data) return { ok: false, error: PAGE_CHANGED };
       if (data.ok !== true) return { ok: false, error: own(PICK_ERRORS, data.error) ?? "The pick failed" };
+      // A grab's drop answers only whether the page took it.
+      if (data.dropped !== undefined) return typeof data.dropped === "boolean" ? { ok: true, dropped: data.dropped } : { ok: false, error: "The pick failed" };
       if (data.png !== undefined) return typeof data.png === "string" && data.png.length <= MAX_IMAGE_BASE64_CHARS && /^[A-Za-z0-9+/]+={0,2}$/.test(data.png) ? { ok: true, png: data.png } : { ok: false, error: PICK_ERRORS.image_failed };
       if (data.text !== undefined) return typeof data.text === "string" && data.text !== "" && new TextEncoder().encode(data.text).length <= MAX_COPY_BYTES ? { ok: true, text: data.text } : { ok: false, error: PICK_ERRORS.nothing_to_copy };
       if (data.href !== undefined) {
@@ -490,7 +492,7 @@
     }
 
     // The filters of `hf` and what each goes with (the same lists as chrome hints, which holds the other copy of this table). The request names a filter only.
-    const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"];
+    const FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop"];
     const FOLLOW_FILTERS = ["links", "buttons", "every", "prose", "inputs"];
     const FOCUS_FILTERS = ["inputs", "scrollable", "headings", "swipeable", "frames"];
     // The actions of `hx`. A double click and a download wait for the user's Enter on every target, so `pick` forces the grant for them.
@@ -507,6 +509,7 @@
     const MAX_IMAGE_PIXELS = 1 << 24;
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     function allowed_pair(action, filter) {
+      if (action === "grab" || filter === "draggable" || filter === "drop") return action === "grab" && (filter === "draggable" || filter === "drop");
       if (filter === "media") return action === "follow" || action === "yank";
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
@@ -534,6 +537,8 @@
     const swipe_box = (element) => element.ownerDocument.defaultView.getComputedStyle(element).scrollSnapType !== "none";
     // The candidates of a filter of `hf` and whether one counts. `every`, `prose`, `scrollable` and `swipeable` name boxes that are no control, so they take no `usable` test, only the visible one.
     function filter_source(doc, filter, action) {
+      if (filter === "draggable") return { selector: "*", counts: (element) => element.checkVisibility() && grab_routes()?.draggable(element) === true };
+      if (filter === "drop") return { selector: "*", counts: (element) => element.checkVisibility() && every_target(element) };
       if (filter === "media") return { selector: MEDIA, counts: (element) => element.checkVisibility() && (action !== "yank" || media_href(element) !== undefined) };
       if (filter === "frames") return { selector: "iframe, frame", counts: (element) => element.checkVisibility() && (action !== "yank" || frame_href(element) !== undefined) };
       if (filter === "buttons") return { selector: BUTTONS, counts: usable };
@@ -555,12 +560,14 @@
       const view_height = win.innerHeight;
       const found = [];
       const seen = new Set();
-      for (const element of deep_all(doc, images ? "img" : source ? source.selector : CANDIDATES)) {
+      const guessed = grab_drop_candidates(doc, filter);
+      for (const element of guessed ?? deep_all(doc, images ? "img" : source ? source.selector : CANDIDATES)) {
         if (found.length >= MAX_TARGETS) break;
-        if (seen.has(element) || !(images ? (action === IMAGE_ACTION ? image_loaded(element) : image_href(element) !== undefined) && element.checkVisibility() : source ? source.counts(element) : usable(element))) continue;
+        if (element === grab_source?.element || (guessed && !element.checkVisibility())) continue;
+        if (seen.has(element) || (!guessed && !(images ? (action === IMAGE_ACTION ? image_loaded(element) : image_href(element) !== undefined) && element.checkVisibility() : source ? source.counts(element) : usable(element)))) continue;
         seen.add(element);
         // A play or a pause changes nothing the page keeps, so a media target acts at once on every page.
-        const flags = images ? LINK_BIT : filter === "media" ? 0 : flags_of(element, page);
+        const flags = images ? LINK_BIT : filter === "media" || action === "grab" ? 0 : flags_of(element, page);
         if (needs_link(action, filter, images) && !(images || link_counts(element, flags, action))) continue;
         const box = box_of(element);
         const center_x = box.left + box.width / 2;
@@ -578,6 +585,18 @@
     }
 
     const inner_of = (win) => win?.windowGlobalChild?.innerWindowId;
+
+    // ---- Grab: the source of `;gg` waits here between its pick and the target pass. Chrome never holds it, and only a pick of the source pass sets it.
+    // The drag routes and the drop guess are the web grab's, which the grab feature's frame script lends on the frame scripts' shared global (browser_module/sources/grab_frame.js).
+    const grab_routes = () => globalThis.desertfox_grab_routes;
+    let grab_source = null;
+    // The places the source can likely go, the web's guess, or undefined to label every element.
+    function grab_drop_candidates(doc, filter) {
+      if (filter !== "drop" || !grab_source) return undefined;
+      return grab_routes()?.drop_targets(grab_source.element)?.filter((element) => element.ownerDocument === doc);
+    }
+    // Still the element the source pass drew, on the same page.
+    const grab_source_holds = (source, inner) => !!source && source.inner === inner && inner_of(content) === inner && content.location.href === source.url && source.element.isConnected && source.element.checkVisibility();
 
     // The one open session: the collect request it answered, its document, its action and kind, and its targets by id.
     let session = null;
@@ -615,11 +634,12 @@
         targets.set(id, target);
         const { shown } = target;
         rows.push([id, shown.left, shown.top, shown.width, shown.height, target.flags]);
-        const text = text_of(target.element);
+        // A grab sends no text of the page.
+        const text = action === "grab" ? null : text_of(target.element);
         text_chars += text?.length ?? 0;
         texts.push(text_chars <= MAX_TEXTS_CHARS ? text : null);
       }
-      session = { req, inner, action, page, targets, filter: options.filter, rapid: options.rapid, url: content.location.href, timer: setTimeout(() => on_gone_event({ type: "idle" }), IDLE_MS) };
+      session = { req, inner, action, page, targets, filter: options.filter, rapid: options.rapid, url: content.location.href, timer: setTimeout(() => on_gone_event({ type: "idle" }), IDLE_MS), ...(options.filter === "drop" && { grab_source }) };
       for (const type of GONE_EVENTS) addEventListener(type, on_gone_event, true);
       return { rows, texts };
     }
@@ -641,9 +661,18 @@
         if (doc.visibilityState !== "visible") return reply({ error: "changed" });
         // A login form of a host that policy added, or of a listed one: hints never run where a password is typed.
         if (deep_all(doc, "input").some((element) => element.type === "password")) return reply({ error: "login_form" });
+        // The target pass takes the source its own pass picked, and every other collect drops it.
+        const held_source = grab_source;
+        grab_source = null;
+        if (options.filter === "drop") {
+          if (!grab_source_holds(held_source, inner) || !grab_routes()) return reply({ error: "changed" });
+          grab_source = held_source;
+        } else if (action === "grab" && !grab_routes()) return reply({ error: "not_here" });
         const found = collect_targets(win, doc, typeof action === "string" ? action : "follow", page, options.filter);
         if (found.length === 0) return reply({ error: "nothing" });
         reply({ dpr: win.devicePixelRatio, ...begin_session(req, inner, action, page, found, options) });
+        // The target session holds the source from here, so its end lets the element go.
+        grab_source = null;
       } catch (_) {
         end_session();
         reply({ error: "changed" });
@@ -765,6 +794,7 @@
         const now = box_of(element);
         if (Math.abs(now.left - target.box.left) > MOVED_PX || Math.abs(now.top - target.box.top) > MOVED_PX) return reply({ ok: false, error: "moved" });
         if (identity_of(element, owner.page) !== target.identity) return reply({ ok: false, error: "changed" });
+        if (owner.action === "grab") return grab_pick(owner, target, confirmed, reply);
         if (owner.action === "focus") {
           if (owner.filter !== "frames" && !element.hasAttribute("tabindex") && element.tabIndex < 0) {
             element.setAttribute("tabindex", "-1");
@@ -814,6 +844,21 @@
         reply({ ok: false, error: "gone" });
       }
     });
+
+    // The source pick keeps the element for the target pass. The drop runs only with `confirmed: true`, on a source that is still the one drawn, and answers only whether the page took it.
+    function grab_pick(owner, target, confirmed, reply) {
+      if (owner.filter === "draggable") {
+        grab_source = { element: target.element, inner: owner.inner, url: owner.url };
+        return reply({ ok: true });
+      }
+      if (confirmed !== true) return reply({ ok: false, error: "needs_enter" });
+      const routes = grab_routes();
+      if (!routes || !grab_source_holds(owner.grab_source, owner.inner)) return reply({ ok: false, error: "gone" });
+      void routes.drag(owner.grab_source.element, target.element).then(
+        (dropped) => reply({ ok: true, dropped: dropped === true }),
+        () => reply({ ok: false, error: "gone" }),
+      );
+    }
 
     // The page's web links for the page links feature, read on request. Nothing is kept. The cap is the feature's own (500 pairs, 60 KB), and chrome checks every pair again.
     const MAX_LINKS = 500;
