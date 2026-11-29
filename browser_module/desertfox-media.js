@@ -37,7 +37,6 @@
     const ERROR_NAMES = ["NotAllowedError", "NotSupportedError", "InvalidStateError", "SecurityError", "AbortError", "TypeError"];
     const CAPTIONS = ["none", "on", "off"];
     const MAX_NOTICE_COUNT = 1e6;
-    const MODE_REFUSAL = "The media mode does not run in Reader View";
     const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -312,6 +311,12 @@
       const win = [...Services.wm.getEnumerator("navigator:browser")].find((each) => is_browser_window(each) && each.gBrowser.getTabForBrowser(tab.linkedBrowser) === tab);
       return win ? { win, tab } : void 0;
     }
+    async function reader_has_video(browser) {
+      const inner = browser.innerWindowID;
+      const result = await ask_frame_script(browser, { action: "enter", gesture: false, reader_only: true });
+      browser.messageManager.sendAsyncMessage(MESSAGE_PREFIX + "leave", { inner });
+      return { ok: true, value: JSON.stringify({ notice: result && result.acted > 0 ? "media_mode_on" : result ? "media_no_video" : "media_failed" }) };
+    }
     core2.register_kind("media.apply", async ({ tab_id, action, value, times, gesture }) => {
       const found = window_of(tab_id);
       if (!found) return refuse("The tab that asked is gone");
@@ -323,7 +328,7 @@
       const restricted = !reader && core2.content_pages?.()?.labels(browser) === "restricted";
       if (!reader && !restricted) return refuse(MEDIA_APPLY_NOT_MINE);
       if (action === "enter") {
-        if (reader) return refuse(MODE_REFUSAL);
+        if (reader) return reader_has_video(browser);
         const refused = await enter(win, browser, tab, void 0);
         if (refused) return { ok: true, value: JSON.stringify(refused) };
         return modes.get(win)?.browser === browser ? { ok: true, value: JSON.stringify({ notice: "media_mode_on" }) } : refuse("The tab that asked is no longer selected");
