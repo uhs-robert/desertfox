@@ -535,6 +535,8 @@ test("open switches to an exact name, ignoring case, and creates for a partial m
   await settled();
   assert.deepEqual(names(), ["1", "Work Day", "wor", "fresh"]);
   assert_invariant(fake);
+});
+
 test("a window close whose hidden workspace the module moved leaves it alive and hidden in a target that has workspaces, whose own workspace stays", async () => {
   const { fake, workspaces, settled, names, id_of } = await started([{}, { window_id: 2 }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
   await workspaces.create(1, "two");
