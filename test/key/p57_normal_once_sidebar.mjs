@@ -27,7 +27,7 @@ const ONCE_IDLE_MS = 3000;
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, events, wait_event, scroll_of, in_background, clear_notices, wait_cmdline, close_cmdline } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
   const panel = panel_steps(context, steps);
   const panel_now = () => chrome(PANEL_NOW);
 
@@ -244,7 +244,7 @@ export async function run_cases(context) {
   // Last, because turning the strip vertical and back changes the history panel's rows.
   await run_case("in the vertical strip, Alt+O then j typed at once scrolls the page and leaves the strip's focus", async () => {
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`));
+    on_teardown(turn_vertical_tabs_off);
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     const strip = () => chrome(`(async () => { ${HELPERS} const strip = w.gBrowser.tabContainer; return { focused: strip.ariaFocusableItems.indexOf(strip.ariaFocusedItem), window: name(w.document.commandDispatcher.focusedElement) }; })()`);
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; await new Promise((resolve) => setTimeout(resolve, 200)); w.gBrowser.selectedTab.focus(); })()`);
@@ -257,6 +257,6 @@ export async function run_cases(context) {
     const after = await strip();
     expect(after.focused === before.focused && /^tab/.test(after.window ?? ""), `the strip's focus moved: ${JSON.stringify({ before, after })}`);
     expect((await held()) === null, "the hold outlived the leaf");
-    await chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`);
+    await turn_vertical_tabs_off();
   });
 }

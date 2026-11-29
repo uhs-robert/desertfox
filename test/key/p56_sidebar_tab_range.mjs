@@ -14,7 +14,7 @@ const HELPERS = `
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
 
   // The strip as indexes into gBrowser.tabs: the active tab, the selected ones, the one with the strip's focus, and what holds the window's focus.
   const strip = () =>
@@ -53,7 +53,7 @@ export async function run_cases(context) {
     await open_page("page", "p56r_a", { new_tab: false });
     for (const page of ["p56r_b", "p56r_c", "p56r_d", "p56r_e"]) await open_page("page", page, { new_tab: true });
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`));
+    on_teardown(turn_vertical_tabs_off);
     on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.pinned) w.gBrowser.unpinTab(tab); w.gBrowser.clearMultiSelectedTabs(); })()`));
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     await poll_until("the state to carry the range table and v", async () => {

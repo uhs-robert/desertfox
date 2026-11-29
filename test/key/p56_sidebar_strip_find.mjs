@@ -10,7 +10,7 @@ const STATE_KEY = "desertfox_browser_module_state";
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
   const panel = panel_steps(context, steps);
 
   // The strip as indexes into gBrowser.tabs: the highlight of each tab, the strip's focus, the window's focused element and whether the line is up.
@@ -54,12 +54,7 @@ export async function run_cases(context) {
     await open_page("page", "p56fa", { new_tab: false });
     for (const page of ["p56fb", "p56fc"]) await open_page("page", page, { new_tab: true });
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    // Leaving the vertical strip drops the focus it held into the chrome, where no page has it. The page is focused once the strip is horizontal, so the cleanup's key probe finds it.
-    on_teardown(async () => {
-      await chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`);
-      await poll_until("the strip to turn horizontal", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === false)()`));
-      await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; w.focus(); w.gBrowser.selectedBrowser.focus(); })()`);
-    });
+    on_teardown(turn_vertical_tabs_off);
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     await poll_until("the state to carry the n and N rows", async () => (await session_value(STATE_KEY))?.sidebar_keys?.some((row) => row.id === "sidebar.find_next") === true, { timeout_ms: 5000 });
   });
