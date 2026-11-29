@@ -52,7 +52,7 @@ test("the item tables check each row again: a row with an unknown op is none, an
 
 test("I maps to the item pick on the lists only for a module with item_mode, and a remapped I with other args stays refused", () => {
   const keymap = compiled();
-  const flags = (items: boolean) => [true, true, true, true, true, true, true, true, true, true, items] as const;
+  const flags = (items: boolean) => [true, true, true, true, true, true, true, true, true, true, true, items] as const;
   assert.deepEqual(page_hint_action_of(keymap, "I", ...flags(true)), { ok: true, action: "item", filter: "lists" });
   assert.equal(page_hint_action_of(keymap, "I", ...flags(false)).ok, false);
   const site = compiled({ normal: { I: [{ id: "hint.run", args: { filter: "lists", items: ".row" } }, { id: "page.item", args: { direction: "current" } }] } });
@@ -60,7 +60,7 @@ test("I maps to the item pick on the lists only for a module with item_mode, and
   const first = compiled({ normal: { I: [{ id: "hint.run", args: { filter: "lists" } }, { id: "page.item", args: { direction: "first" } }] } });
   assert.equal(page_hint_action_of(first, "I", ...flags(true)).ok, false, "another landing mapped");
   const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
-  const listed = (items: boolean) => (which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, undefined, true, true, true, true, undefined, true, true, items)?.root?.rows ?? []).some((row) => row.keys === "I");
+  const listed = (items: boolean) => (which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, undefined, true, true, true, true, undefined, true, true, true, items)?.root?.rows ?? []).some((row) => row.keys === "I");
   assert.equal(listed(true), true, "the which-key panel left I out");
   assert.equal(listed(false), false);
 });
