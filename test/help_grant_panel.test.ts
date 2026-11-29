@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../src/background/command_modules.ts";
-import { ask_for_permission, browser_permission_deps, create_panel_controller } from "../src/help/grant_panel.ts";
-import { grant_hash, permission_of_grant_hash } from "../src/shared/permission_grant.ts";
+import { ask_for_permission, create_panel_controller } from "../src/help/grant_panel.ts";
 import { registry } from "../src/shared/registry/builtin.ts";
 import { check_args } from "../src/shared/registry/check_args.ts";
 

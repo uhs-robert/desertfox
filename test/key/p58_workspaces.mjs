@@ -97,4 +97,14 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     expect((await read_window()).names.join() === "1,work", "a refused rename changed the names");
     await clear_notices();
   });
+
+  // Firefox 161 resolves remove with true for a required permission and still holds it, so nothing can strand the hidden tabs.
+  await run_case("permissions.remove of the required tabHide changes nothing", async () => {
+    const outcome = await evaluate_in_background(rdp, extension_id, `(async () => {
+      let removed;
+      try { removed = await browser.permissions.remove({ permissions: ["tabHide"] }); } catch (error) { removed = "rejected: " + error.message; }
+      return { removed, held: await browser.permissions.contains({ permissions: ["tabHide"] }) };
+    })()`);
+    expect(outcome.held === true, `tabHide was removed: ${JSON.stringify(outcome)}`);
+  });
 }

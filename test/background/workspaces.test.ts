@@ -225,9 +225,16 @@ test("switch goes to the tab used last in the target, and a tab opened meanwhile
   await assert.rejects(workspaces.switch_to(1, "nope"), /No workspace named "nope"/);
 });
 
-test("in a private window the commands refuse and the events do nothing", async () => {
+test("in a private window the commands refuse", async () => {
   const { workspaces } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: true }] });
   await assert.rejects(workspaces.create(2, ""), /not available in private windows/);
+});
+
+test("a tab attached to a private window keeps its value", async () => {
+  const { fake, workspaces } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: true }] });
+  const moved = fake.open({ window_id: 2, value: "other" });
+  await workspaces.attached(moved, 2);
+  assert.equal(fake.value_of(moved), "other");
 });
 
 test("a restored tab whose value is not readable yet is never tagged, and its value wins once it arrives", async () => {
