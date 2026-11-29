@@ -10,7 +10,7 @@ const PRIVATE_PAGES = ["about:privatebrowsing", "about:newtab", "about:home"];
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, on_teardown, rdp, sleep } = context;
   const steps = module_steps(context);
-  const { chrome, focus_page, switches_one, switches_none, selected_spec } = steps;
+  const { chrome, close_private_windows, focus_page, switches_one, switches_none, selected_spec } = steps;
   const private_access = () => chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").privateBrowsingAllowed)()`);
   // The add-on manager's own switch for "Run in Private Windows", which also tells the running extension.
   const set_private_access = (allowed) =>
@@ -33,7 +33,6 @@ export async function run_cases(context) {
     on_teardown(close_private_windows);
     await poll_until("the private window to be the newest and show about:privatebrowsing", async () => (await chrome(`(async () => { const w = Services.wm.getMostRecentWindow("navigator:browser"); return w.gBrowser.tabs.length; })()`)) === PRIVATE_PAGES.length && (await selected_spec()) === "about:privatebrowsing", { timeout_ms: 10000 });
   }
-  const close_private_windows = () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close(); })()`);
   const select = (url) => chrome(`(async () => { const w = Services.wm.getMostRecentWindow("navigator:browser"); w.gBrowser.selectedTab = [...w.gBrowser.tabs].find((tab) => tab.linkedBrowser.currentURI.spec === ${JSON.stringify(url)}); })()`);
 
   await setup("turn the module on", () => steps.turn_on_module());

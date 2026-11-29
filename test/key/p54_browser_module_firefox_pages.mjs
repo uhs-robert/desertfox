@@ -14,7 +14,7 @@ const MAX_OPENS = 5;
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, open_page, settle_focus, run_line, on_teardown, sleep, set_optional_permissions, in_background, url_of, events, wait_event } = context;
   const steps = module_steps(context);
-  const { chrome, selected_spec, in_selected_page } = steps;
+  const { chrome, close_private_windows, selected_spec, in_selected_page } = steps;
 
   // The tabs of the most recent window whose address starts with `prefix`.
   const tabs_at = (prefix) => chrome(`(async () => ${W}.gBrowser.tabs.filter((tab) => tab.linkedBrowser.currentURI.spec.startsWith(${JSON.stringify(prefix)})).length)()`);
@@ -154,7 +154,7 @@ export async function run_cases(context) {
       })()`);
     const access_before = await private_access();
     on_teardown(() => set_private_access(access_before));
-    on_teardown(() => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close(); })()`));
+    on_teardown(close_private_windows);
     await set_private_access(true);
     await poll_until("DesertFox to gain private window access", async () => (await private_access()) === true);
     await open_test_page("fpm_private", (url) => `browser.windows.create({ url: ${url}, incognito: true }).then((win) => win.tabs[0].id)`);
