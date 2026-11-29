@@ -170,6 +170,7 @@
       ["line_end", ["forward", "lineboundary"]],
     ]);
     const WHOLE_DOCUMENT_MOVES = new Set(["text_start", "text_end"]);
+    const MODE_SWITCHES = new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
     const VISUAL_ONLY_OPS = new Set(["swap", "yank"]);
     const MAX_COUNT = 99;
     const SCROLLS = /^(auto|scroll)$/;
@@ -315,9 +316,47 @@
       if (!sent.ok) core.log_once(`the copy notice was not sent: ${sent.problem}`);
     }
 
+    // v and V change the mode on the live record, so the pref stays held and the selection is kept as the web page keeps its cursor: line visual mode paints whole lines from the anchor to the caret, and the anchor itself stays where the user put it (`record.anchor`, kept while the mode is line visual).
+    function switch_mode(record, mode) {
+      const from = record.mode;
+      if (from === mode) return;
+      const selection = record.doc.defaultView.getSelection();
+      if (mode === "caret") {
+        selection.collapse(selection.focusNode, selection.focusOffset);
+      } else if (from === "caret") {
+        const caret = selection.rangeCount > 0 ? { node: selection.focusNode, offset: selection.focusOffset } : undefined;
+        if (!select_for_visual(record.doc, undefined, mode === "visual_line")) return;
+        record.anchor = mode === "visual_line" ? caret : undefined;
+      } else if (mode === "visual_line") {
+        record.anchor = { node: selection.anchorNode, offset: selection.anchorOffset };
+        extend_to_lines(selection);
+      } else if (record.anchor) {
+        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, selection.focusNode, selection.focusOffset);
+      }
+      if (mode !== "visual_line") record.anchor = undefined;
+      record.mode = mode;
+      report(record, mode);
+    }
+
+    // Takes whole lines from the anchor's line to the focus's line, the focus end staying the focus end.
+    function extend_to_lines(selection) {
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+      const backward = anchorNode === focusNode ? anchorOffset > focusOffset : (anchorNode.compareDocumentPosition(focusNode) & 2) !== 0;
+      const line_end_of = (node, offset, direction) => {
+        selection.collapse(node, offset);
+        selection.modify("move", direction, "lineboundary");
+        return { node: selection.focusNode, offset: selection.focusOffset };
+      };
+      const anchor = line_end_of(anchorNode, anchorOffset, backward ? "forward" : "backward");
+      const focus = line_end_of(focusNode, focusOffset, backward ? "backward" : "forward");
+      selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+    }
+
     function swap_ends(record) {
       const selection = record.doc.defaultView.getSelection();
       if (selection.rangeCount === 0) return;
+      // The anchor kept for line visual mode swaps with the focus, so v after o returns to the end the user now holds as the anchor.
+      if (record.anchor) record.anchor = { node: selection.focusNode, offset: selection.focusOffset };
       selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset);
     }
 
@@ -330,7 +369,7 @@
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
     // A copy of CARET_KEY_OPS, CARET_KEY_MODES and the row limits in src/shared/browser_module_protocol.ts. test/browser_module/visual.test.ts keeps them equal.
-    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank"];
+    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line"];
     const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
     const MAX_KEY_ROWS = 32;
     const MAX_KEY_TOKENS = 2;
@@ -341,10 +380,11 @@
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
     // The table of a module whose DesertFox sends none, the default keymap's keys.
-    const CARET_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["0", "line_start"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
-    const VISUAL_ROWS = [...CARET_ROWS, ["o", "swap"], ["y", "yank"]];
+    const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["0", "line_start"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
+    const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
+    const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
     const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
-    const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of(VISUAL_ROWS), visual_line: fixed_table_of(VISUAL_ROWS) };
+    const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of([...VISUAL_ROWS, ["V", "to_visual_line"]]), visual_line: fixed_table_of([...VISUAL_ROWS, ["v", "to_visual"], ["V", "to_caret"]]) };
 
     // caret_keys_of in the protocol: the rows came from the extension, so each is checked again here. A bad table is undefined, and its mode keeps the fixed table. A row with an op this file does not know, or with a reserved key, is skipped.
     function table_of(rows) {
@@ -381,6 +421,7 @@
     function run_op(record, op, count) {
       if (op === "swap") swap_ends(record);
       else if (op === "yank") yank(record);
+      else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
       else move(record, op, count);
     }
 
