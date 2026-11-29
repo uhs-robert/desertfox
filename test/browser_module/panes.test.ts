@@ -537,6 +537,39 @@ test("pane.focus_direction with no pane that way goes to DevTools docked on that
   assert.deepEqual(world.calls, ["focus tool webconsole", "focus sidebar", "focus sidebar"]);
 });
 
+test("pane.focus_direction down focuses a bottom-docked toolbox from the page and refuses with a side dock, a window dock or none", async () => {
+  const world = pane_world();
+  world.shim.toolbox = null;
+  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "down" }), refused("Nothing to focus below"));
+  world.shim.toolbox = world.toolbox;
+  for (const host of ["left", "right", "window"]) {
+    world.toolbox.hostType = host;
+    assert.deepEqual(await world.ask("pane.focus_direction", { direction: "down" }), refused("Nothing to focus below"), host);
+  }
+  assert.deepEqual(world.calls, []);
+  world.toolbox.hostType = "bottom";
+  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "down" }), OK);
+  assert.deepEqual(world.calls, ["focus tool webconsole"]);
+});
+
+test("pane.focus_direction down refuses from the sidebar and from DevTools, even with DevTools at the bottom", async () => {
+  for (const surface of ["sidebar_panel", "launcher", "strip", "devtools"] as const) {
+    const world = pane_world();
+    world.sidebar.isOpen = true;
+    world.strip.verticalMode = true;
+    world.toolbox.hostType = "bottom";
+    world.focus_on(surface);
+    assert.deepEqual(await world.ask("pane.focus_direction", { direction: "down" }), refused("Nothing to focus below"), surface);
+    assert.deepEqual(world.calls, [], surface);
+  }
+});
+
+test("the pane feature says pane_focus_down in the hello bits", () => {
+  const world = pane_world();
+  const bits = parseInt((world.firefox.hello() as { b?: string }).b ?? "0", 16);
+  assert.notEqual(bits & (1 << 16), 0);
+});
+
 const SIDEBAR_SURFACES = ["sidebar_panel", "launcher", "strip"] as const;
 
 test("pane.focus_direction from the sidebar focuses the page away from the sidebar and refuses toward it, on the left and on the right", async () => {

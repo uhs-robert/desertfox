@@ -363,6 +363,11 @@ test("a toast is never read from the fields a page reports", () => {
   assert.deepEqual(bar_fields_of({ pending: ["g"], toast: { id: 1, text: "x", kind: "info", until: 5 } }), { pending: ["g"] });
 });
 
+test("bar_fields_of keeps once only when it is true", () => {
+  assert.deepEqual(bar_fields_of({ once: true, pending: ["g"] }), { once: true, pending: ["g"] });
+  for (const once of [false, "true", 1, null, {}]) assert.deepEqual(bar_fields_of({ once }), {});
+});
+
 test("a full bar state with the longest fields stays small beside the key rows", () => {
   const tab = { mode: "normal", live: true, pending: Array.from({ length: 8 }, () => "<C-S-Backspace>".slice(0, 16)), count: 999999, pass: true, site: "s".repeat(24), recording: "a" };
   const bytes = new TextEncoder().encode(JSON.stringify({ ...tab })).length;
@@ -532,7 +537,8 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
 test("a notice is a small push of a listed id and a capped count, so no page text fits", () => {
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count" }, reply: false, max_bytes: 256 });
   const show = (args: unknown) => validate_message({ v: V, id: "n1", kind: "notice.show", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS);
-  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars"]);
+  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored"]);
+  assert.deepEqual([MODULE_NOTICES.grab_dropped.text(), MODULE_NOTICES.grab_ignored.text()], ["Grab dropped", "This page ignores a synthetic drag"]);
   for (const notice of MODULE_NOTICE_IDS) assert.ok(show({ tab_id: 3, notice, n: 1 }).ok, notice);
   assert.ok(show({ tab_id: 3, notice: "copied_chars" }).ok, "the count is optional");
   for (const n of [0, 1, MAX_NOTICE_COUNT]) assert.ok(show({ tab_id: 3, notice: "copied_chars", n }).ok, String(n));

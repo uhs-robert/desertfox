@@ -48,13 +48,13 @@
   var POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
   var PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
   var MAX_RESIZE_STEPS = 20;
-  var PANE_DIRECTIONS = ["left", "right"];
+  var PANE_DIRECTIONS = ["left", "right", "down"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
-  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect"];
-  var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"];
+  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab"];
+  var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line"];
-  var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused"];
+  var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored"];
   var is_notice_id = (value) => MODULE_NOTICE_IDS.includes(value);
   var MAX_NOTICE_COUNT = 1e6;
   var DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
@@ -798,7 +798,7 @@
       const chords = core2.normal_once_keys(win);
       if (!chords.includes(token) || core2.keys_held_by(win) !== void 0 || win.gBrowser.selectedBrowser !== browser2) return false;
       const once = { browser: browser2, inner: browser2.innerWindowID, chords, in_field: context.in_field };
-      once.walk = core2.key_walk(win, { hint_leaves: true, return_focus_to: core2.focused_element?.(win) });
+      once.walk = core2.key_walk(win, { hint_leaves: true, once: true, return_focus_to: core2.focused_element?.(win) });
       if (!once.walk) return false;
       paste_armed.delete(browser2);
       const end = () => onces.get(win) === once && end_once(win);

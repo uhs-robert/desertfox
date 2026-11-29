@@ -349,7 +349,7 @@
       },
       QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"])
     };
-    win.gBrowser.addProgressListener(progress, Components.interfaces.nsIWebProgress.NOTIFY_LOCATION);
+    win.gBrowser.addProgressListener(progress);
     undo.push(() => win.gBrowser.removeProgressListener(progress));
     win.addEventListener("unload", () => {
       for (const step of undo.splice(0).reverse()) {

@@ -55,7 +55,9 @@ function refresh_mode_indicator(): void {
   // A subframe that holds the focus in normal mode shows FRAME, so the user sees the keys act there.
   const site_label = focused_frame_mode ? "FRAME" : site_mode.modes_?.[site_mode.name_ ?? ""]?.label;
   show_mode_label(bar_on ? undefined : badge_state(focused_frame_mode ?? page_mode.key_mode_(), pass_next_armed, mode_indicator, recording, site_label, visual_counts[focused_frame]));
-  bar_flags = { ...(pass_next_armed && { pass: true as const }), ...(site_label && { site: site_label }) };
+  // Once is armed on the top frame only. A child frame's armed once shows no parentheses, as with pass-next.
+  const once_armed = !focused_frame_mode && page_mode.is_once_armed_();
+  bar_flags = { ...(pass_next_armed && { pass: true as const }), ...(once_armed && { once: true as const }), ...(site_label && { site: site_label }) };
   report_bar();
 }
 
@@ -63,7 +65,7 @@ function refresh_mode_indicator(): void {
 let bar_on = false;
 let bar_pending: PendingPrefix | undefined;
 let bar_sent = "";
-let bar_flags: { pass?: true; site?: string } = {};
+let bar_flags: { pass?: true; once?: true; site?: string } = {};
 function report_bar(): void {
   if (!bar_on) return;
   const { typed_ = [], count_ } = bar_pending ?? {};

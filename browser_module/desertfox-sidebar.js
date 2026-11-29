@@ -422,7 +422,7 @@
       end_once(win);
       const chords = chords_in(win);
       const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined };
-      once.walk = core.key_walk(win, { group, ...(quiet && { root_list: false }), return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
+      once.walk = core.key_walk(win, { group, once: group === undefined, ...(quiet && { root_list: false }), return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
       if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
       // A key typed before the chord is not the start of a row or a binding typed after the sequence.
       forget_held_keys(win);
