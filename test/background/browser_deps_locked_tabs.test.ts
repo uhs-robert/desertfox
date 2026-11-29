@@ -3,12 +3,14 @@ import { test } from "node:test";
 
 // A tab with a content script answers, and every other tab rejects as Firefox does when no listener exists.
 const live_tabs = new Set([1]);
+const iframe_only_tabs = new Set([2]);
 const sent: unknown[] = [];
 (globalThis as unknown as { browser: unknown }).browser = {
   storage: { local: { get: async () => ({}) }, onChanged: { addListener() {} } },
   tabs: {
-    sendMessage: async (tab_id: number, message: unknown) => {
+    sendMessage: async (tab_id: number, message: unknown, options?: { frameId?: number }) => {
       sent.push(message);
+      if (iframe_only_tabs.has(tab_id) && options?.frameId !== 0) return "from an iframe";
       if (live_tabs.has(tab_id)) return "from the content script";
       throw new Error("Could not establish connection. Receiving end does not exist.");
     },
@@ -54,4 +56,9 @@ test("a tab that is neither keeps the browser's own error, and a failed locked c
   assert.equal(await has_content_script(7), false);
   locked.fail_check = false;
   assert.deepEqual(locked.pushed, []);
+});
+
+test("a tab whose only page code runs in an iframe has no content script", async () => {
+  assert.equal(await has_content_script(2), false);
+  assert.equal(await has_content_script(2, 5), true, "a key from the iframe asks the iframe");
 });

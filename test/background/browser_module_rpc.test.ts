@@ -19,7 +19,7 @@ const TAB = { id: 7, url: PDF, index: 0, highlighted: false, active: true, pinne
 // The real base channel and the real message table, with a fake session and a handler table that records what reaches it.
 function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Partial<Record<SnapshotPart, unknown>> } = {}) {
   const data = new Map<string, unknown>();
-  const config = { fail_outbox: false, before_send: undefined as ((id: string) => void) | undefined, after_send: undefined as ((sent: { ok: true; id: string } | { ok: false; problem: string }) => { ok: true; id: string } | { ok: false; problem: string }) | undefined, before_get_tab: undefined as (() => Promise<void>) | undefined, on: options.on ?? true, tabs: options.tabs ?? [TAB], parts: { keymap: { format_version: 1, modes: {} }, config: { settings: {} }, theme: { dark: {}, light: {} }, which_key: { title: [], rows: [] }, ...options.parts } as Record<SnapshotPart, unknown> };
+  const config = { before_top_document: undefined as (() => Promise<void>) | undefined, top_document: "doc-1" as string | undefined, fail_outbox: false, before_send: undefined as ((id: string) => void) | undefined, after_send: undefined as ((sent: { ok: true; id: string } | { ok: false; problem: string }) => { ok: true; id: string } | { ok: false; problem: string }) | undefined, before_get_tab: undefined as (() => Promise<void>) | undefined, on: options.on ?? true, tabs: options.tabs ?? [TAB], parts: { keymap: { format_version: 1, modes: {} }, config: { settings: {} }, theme: { dark: {}, light: {} }, which_key: { title: [], rows: [] }, ...options.parts } as Record<SnapshotPart, unknown> };
   const session = {
     get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, structuredClone(data.get(name))])),
     set: async (items: Record<string, unknown>) => {
@@ -50,6 +50,7 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
     is_on: async () => config.on,
     // `before_send` runs where the module could first see the push: a fast reply, or a load during the send.
     send: async (kind, args, on_id) => (config.after_send ?? ((sent) => sent))(await module.send(kind, args, (id) => (config.before_send?.(id), on_id?.(id)))),
+    top_document_of: async () => (await config.before_top_document?.(), config.top_document),
     get_tab: async (tab_id) => (await config.before_get_tab?.(), config.tabs.find((tab) => tab.id === tab_id)),
     dispatch: dispatch(handlers, () => false),
     read_part: Object.fromEntries(SNAPSHOT_PART_NAMES.map((part) => [part, async () => config.parts[part]])) as never,
@@ -100,7 +101,7 @@ test("a page call reaches the message table with a sender built from the browser
   await from_module([request]);
   assert.equal(seen.length, 1);
   assert.deepEqual(seen[0]!.message, { type: "register_read", name: "a" });
-  assert.deepEqual(seen[0]!.sender, { tab: TAB, frameId: 0, url: PDF }, "no extension id, frame 0, the tab's own address");
+  assert.deepEqual(seen[0]!.sender, { tab: TAB, frameId: 0, url: PDF, documentId: "doc-1" }, "no extension id, frame 0, the tab's own address and top document");
   assert.deepEqual(page_replies(), [{ reply_to: request.id, answer: { value: "yanked text" } }]);
   assert.equal(base_replies().length, 1, "one reply carries the answer");
   assert.deepEqual(data.get(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), { "7": { url: PDF, document_id: 1 } }, "the tab is marked locked, with its document");
@@ -482,6 +483,18 @@ test("an answer that settles after the setting went off carries no page text", a
   const reply = base_replies().find((message) => message.reply_to === request.id);
   assert.equal(reply?.ok, false);
   assert.equal(reply?.value, undefined);
+});
+
+test("a call whose tab loaded while its top document was read is refused and dispatches nothing", async () => {
+  const { rpc, from_module, config, seen, base_replies } = setup();
+  config.before_top_document = async () => {
+    config.before_top_document = undefined;
+    await rpc.handlers.page_gone({ tab_id: 7, document_id: 1 });
+  };
+  const request = call({ type: "register_read", name: "a" });
+  await from_module([request]);
+  assert.deepEqual(seen, []);
+  assert.equal(base_replies().find((reply) => reply.reply_to === request.id)?.ok, false);
 });
 
 test("a first call whose document chrome called gone while its tab was read is refused and marks nothing", async () => {

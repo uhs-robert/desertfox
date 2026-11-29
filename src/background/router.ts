@@ -23,7 +23,8 @@ export type RouterDeps = {
   active_tab: (window_id?: number) => Promise<ActiveTab | undefined>;
   // Undefined when the tab is gone.
   get_tab: (tab_id: number) => Promise<ActiveTab | undefined>;
-  has_content_script: (tab_id: number) => Promise<boolean>;
+  // The frame defaults to the top one.
+  has_content_script: (tab_id: number, frame_id?: number) => Promise<boolean>;
   // Undefined when the content script cannot answer.
   ask_selection: (tab_id: number, frame_id: number) => Promise<string | undefined>;
   // True when the command runs with the param empty on this tab, so an empty selection runs it instead of opening the command line.
@@ -189,7 +190,7 @@ export function create_router(deps: RouterDeps): Router {
     const command = deps.get_command(invocation.id);
     if (!command) return refuse(`unknown command "${invocation.id}"`);
 
-    const missing_need = await first_unmet_need(command, context.tab_id);
+    const missing_need = await first_unmet_need(command, context.tab_id, context.frame_id);
     if (missing_need) return refuse(needs_message(command, missing_need, request));
 
     const open = (args: Record<string, unknown>, param: string, prefill?: ContextSource) => {
@@ -257,10 +258,10 @@ export function create_router(deps: RouterDeps): Router {
   // A replay step names its number, because the user did not type the step.
   const needs_message = (command: CommandDef, need: string, request: RouteRequest) => (request.macro_step === undefined ? `${command.label} needs ${need}` : `Macro stopped at step ${request.macro_step}: needs ${need}`);
 
-  async function first_unmet_need(command: CommandDef, tab_id: number | undefined): Promise<string | undefined> {
+  async function first_unmet_need(command: CommandDef, tab_id: number | undefined, frame_id = 0): Promise<string | undefined> {
     for (const need of command.needs ?? []) {
       if (need === "content") {
-        if (tab_id === undefined || !(await deps.has_content_script(tab_id))) return NO_PAGE;
+        if (tab_id === undefined || !(await deps.has_content_script(tab_id, frame_id))) return NO_PAGE;
       } else if (!(await deps.has_permission(need))) {
         return `the "${need}" permission`;
       }
@@ -302,7 +303,7 @@ export function create_router(deps: RouterDeps): Router {
     if (tab_id === undefined) return refuse(`${command.label} needs a tab`);
     // A reply lost after the line opened means the page went away, as when Enter opens a link in this tab. Navigation cancels the wait,
     // so the rest of the sequence does not run against a page that is still loading, and no refusal shows.
-    const had_page = await deps.has_content_script(tab_id);
+    const had_page = await deps.has_content_script(tab_id, frame_id ?? 0);
     try {
       return outcome_of_reply(await deps.open_cmdline(tab_id, frame_id ?? 0, print_command(command, typed, { open_param, sources: await deps.get_enum_sources(command) })));
     } catch {

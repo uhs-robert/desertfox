@@ -8,7 +8,7 @@ import type { MediaStep } from "../shared/messages/tab.ts";
 // `from` names the reporter that a step to every frame skips. With `document_id` the step reaches that document of the frame only.
 export type SendStep = (tab_id: number, on: boolean, frame_id?: number, from?: number, document_id?: string) => Promise<unknown>;
 
-// Sends a step to a tab. A refused send retries through the module only for a locked page, which the extension cannot message. That page has one document, so the retry needs no `document_id`. Any other tab rethrows, because the retry would drop the document guard and put a step for a replaced document into the new one.
+// Sends a step to a tab. A refused send retries through the module only for a locked page, which the extension cannot message. The retry carries no `document_id`: the caller checks the frame's document before it sends. Any other tab rethrows, because the retry would drop the document guard and put a step for a replaced document into the new one.
 export async function send_step_or_locked(send: () => Promise<unknown>, is_locked: () => Promise<boolean>, send_locked: () => Promise<unknown>): Promise<unknown> {
   try {
     return await send();

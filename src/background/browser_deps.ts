@@ -88,10 +88,10 @@ export const step_routes: StepRoutes = {
   document_of: async (tab_id, frame_id) => ((await refused_as(browser.webNavigation.getFrame({ tabId: tab_id, frameId: frame_id }), null)) as { documentId?: string } | null)?.documentId,
 };
 
-// A tab with no content script rejects the send, so a ping settles the question without content's help.
-export async function has_content_script(tab_id: number): Promise<boolean> {
+// A tab with no content script rejects the send, so a ping settles the question without content's help. The ping goes to one frame, the top one by default: on about:preferences the web iframes answer a tab-wide ping while the page itself has no page code. A key typed in an iframe asks about that iframe.
+export async function has_content_script(tab_id: number, frame_id = 0): Promise<boolean> {
   try {
-    await browser.tabs.sendMessage(tab_id, { type: "ping" });
+    await browser.tabs.sendMessage(tab_id, { type: "ping" }, { frameId: frame_id });
     return true;
   } catch {
     return locked_tabs ? refused_as(locked_tabs.is_locked_tab(tab_id), false) : false;

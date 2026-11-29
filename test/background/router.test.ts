@@ -136,6 +136,17 @@ test("opening the line on a tab with no content script refuses", async () => {
   assert.deepEqual(log, ["refuse 7 Open needs a page DesertFox runs on"]);
 });
 
+test("a need for page code asks the frame the key came from", async () => {
+  const asked: number[] = [];
+  const { deps, log } = make_fake(
+    { "a.b": { label: "AB", intent: "x", params: [], runs_in: "background", needs: ["content"], run: () => {} } },
+    { has_content_script: async (_id, frame_id = 0) => (asked.push(frame_id), frame_id === 3) },
+  );
+  await create_router(deps).run({ invocations: [{ id: "a.b" }], mode: "normal", sender_tab_id: 7, frame_id: 3 });
+  assert.deepEqual(asked, [3]);
+  assert.deepEqual(log.filter((line) => line.startsWith("refuse")), []);
+});
+
 test("a bad arg, an unknown id and an unmet need refuse", async () => {
   const { deps, log } = make_fake(
     {

@@ -75,7 +75,7 @@ import { arm_sidebar_once, create_browser_module, take_held_keys, read_bar_confi
 import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
-import { has_content_script, is_locked_page, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
+import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
 import { create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
 import { create_macro_step, create_module_turns } from "./browser_module_macro_step.ts";
@@ -176,7 +176,7 @@ const module_replay_step = create_module_replay_step({
   read_hello: read_module_hello,
   get_command: (id) => registry.get(id),
   is_disabled: () => router_deps.is_disabled(),
-  has_content_script: async (tab_id) => (await refused_as(browser.tabs.sendMessage(tab_id, { type: "ping" }, { frameId: 0 }).then(() => true), false)) || is_locked_page(tab_id),
+  has_content_script,
   read_tab: async (tab_id) => {
     const tab = await ignore_refusal(browser.tabs.get(tab_id));
     return tab && { url: tab.url, incognito: tab.incognito };
@@ -362,6 +362,7 @@ const browser_module_rpc = create_browser_module_rpc({
   is_on: () => pages_setting_on(browser.storage.local),
   send: (kind, args, on_id) => browser_module.send(kind, args, on_id),
   get_tab: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)),
+  top_document_of: (tab_id) => step_routes.document_of(tab_id, 0),
   // The table is built below, after the last service it names. A call arrives only after the first turn.
   dispatch: (message, sender) => locked_page_dispatch(message, sender),
   read_part: {
