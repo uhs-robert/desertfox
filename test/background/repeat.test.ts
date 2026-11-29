@@ -301,6 +301,16 @@ test("the recorder gets the index of the step that failed or was cancelled", asy
   assert.deepEqual(seen, [{ ok: false, message: "no", failed_step: 1 }, { ok: true }]);
 });
 
+test("a held key's repeat reaches the recorder flagged, whether it finished or failed", async () => {
+  const seen: unknown[] = [];
+  const { fake } = repeat_setup();
+  const with_spy = create_router({ ...fake.deps, record_step: async (_steps, _outcome, origin) => void seen.push(origin.held_repeat) });
+  await with_spy.run({ invocations: [{ id: "tab.echo" }], mode: "normal" });
+  await with_spy.run({ invocations: [{ id: "tab.echo" }], mode: "normal", repeat: true });
+  await with_spy.run({ invocations: [{ id: "tab.fail" }], mode: "normal", repeat: true });
+  assert.deepEqual(seen, [false, true, true]);
+});
+
 // The recorder sends the entry and the text as one request. The real definitions decide what the page may record.
 test("typed text is recorded in the slot of the window it came from, and `.` replays the entry then the text with the count", async () => {
   await import("../../src/background/command_modules.ts");

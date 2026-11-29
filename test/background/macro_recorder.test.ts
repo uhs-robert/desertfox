@@ -34,6 +34,15 @@ test("a recording keeps every step in order, with its args and count", async () 
   assert.deepEqual(stopped, { register: "a", steps: [{ id: "scroll.lines", args: { count: 10 }, count: 3 }, { id: "tab.next" }, { id: "tab.prev" }] });
 });
 
+test("a held key records its press and not its repeats", async () => {
+  const { recorder } = make();
+  await recorder.start("a", false);
+  await recorder.record([step("tab.next")], { ok: true }, NORMAL);
+  await recorder.record([step("tab.next")], { ok: true }, { ...NORMAL, held_repeat: true });
+  await recorder.record([step("tab.next")], { ok: true }, { ...NORMAL, held_repeat: true });
+  assert.deepEqual((await recorder.stop(false)).steps, [{ id: "tab.next" }]);
+});
+
 test("a step that failed is kept, and the steps after it in the request are not", async () => {
   const { recorder } = make();
   await recorder.start("a", false);

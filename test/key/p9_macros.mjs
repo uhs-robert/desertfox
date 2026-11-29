@@ -2,7 +2,7 @@
 
 export const areas = ["keys", "whichkey"];
 
-export async function run_cases({ run_case, open_page, poll_until, press_keys, hint_label_count, wait_event, events, in_active_tab, badge_is, settle_focus }) {
+export async function run_cases({ run_case, open_page, poll_until, press_keys, hint_label_count, send_keys, sleep, tab_switch_mark, tabs_shown_since, expect, wait_event, events, in_active_tab, badge_is, settle_focus }) {
   const read_register = (name) => in_active_tab(`browser.runtime.sendMessage({ type: "register_read", name: ${JSON.stringify(name)} })`);
   const ids_of = async (name) => (await read_register(name))?.map?.((step) => step.id);
 
@@ -50,5 +50,24 @@ export async function run_cases({ run_case, open_page, poll_until, press_keys, h
     await settle_focus();
     await press_keys("q");
     await wait_event(mark, badge_is("p9mac_hint", "NORMAL"), "the plain badge after q");
+  });
+
+  await run_case("a held J records one tab.next, not one per repeat", async () => {
+    await open_page("page", "p9mac_held_a", { new_tab: true });
+    await open_page("page", "p9mac_held_b", { new_tab: true });
+    await settle_focus();
+    let mark = events.length;
+    await press_keys("q", "h");
+    await wait_event(mark, badge_is("p9mac_held_b", "NORMAL recording @h"), "the recording badge after qh");
+    const switch_mark = await tab_switch_mark();
+    await send_keys("-M", "shift", "-P", "j", "-s", "1000", "-p", "j", "-m", "shift");
+    await sleep(400);
+    const switched = (await tabs_shown_since(switch_mark)).length;
+    expect(switched >= 2, `the held J switched ${switched} times, so no repeat reached the router`);
+    await settle_focus();
+    await press_keys("q");
+    await poll_until("register h to hold the held J", async () => (await read_register("h")) !== undefined);
+    const ids = await ids_of("h");
+    expect(JSON.stringify(ids) === JSON.stringify(["tab.next"]), `the held J recorded ${JSON.stringify(ids)}`);
   });
 }

@@ -151,9 +151,10 @@ export function create_router(deps: RouterDeps): Router {
     const first_started_ms = performance.now();
     const first_now = await read_now(request, true);
     const is_private = first_now.active?.incognito === true;
+    const held_repeat = request.repeat === true;
     const prompted = new Set<BoundInvocation>();
     const fail_at = async (index: number, message: string): Promise<RunResponse> => {
-      await record_step(request.invocations, { ok: false, message, failed_step: index }, { is_private });
+      await record_step(request.invocations, { ok: false, message, failed_step: index }, { is_private, held_repeat });
       const refusal: Refusal = { id: request.invocations[index]!.id, message };
       const { active, context, sender_gone } = await read_now(request, index === 0);
       // A sender that closed mid-command falls back to the active tab. Do not show a private refusal in a normal window, or the reverse.
@@ -170,14 +171,14 @@ export function create_router(deps: RouterDeps): Router {
       const outcome = await run_one(invocation, request, prompted, index === 0 ? { now: first_now, started_ms: first_started_ms } : undefined).catch((error: unknown) => refuse(error instanceof Error ? error.message : String(error)));
       // The user left a waiting step: the rest of the sequence does not run, and nothing is repeated.
       if (outcome.ok && outcome.cancelled) {
-        await record_step(request.invocations, { ...outcome, failed_step: index }, { is_private });
+        await record_step(request.invocations, { ...outcome, failed_step: index }, { is_private, held_repeat });
         return { ok: true, cancelled: true };
       }
       if (outcome.ok) continue;
       return fail_at(index, outcome.message);
     }
     // Before the reply, so a `.` typed next finds the slot written.
-    await record_step(request.invocations, done, { is_private, prompted: prompted.size > 0, skip_repeat: request.skip_repeat === true });
+    await record_step(request.invocations, done, { is_private, prompted: prompted.size > 0, skip_repeat: request.skip_repeat === true, held_repeat });
     return { ok: true };
   }
 

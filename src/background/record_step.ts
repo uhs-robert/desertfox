@@ -17,6 +17,8 @@ export type StepOrigin = {
   skip_repeat?: boolean;
   // The page sent this step when a hint pick began. A macro keeps its `hint.run` only from here, because the leaf that ends later repeats the same step.
   from_pick?: boolean;
+  // A held key's repeat. The press that began it was recorded, so a macro keeps one step per press.
+  held_repeat?: boolean;
 };
 
 // `failed_step` is the index of the step that failed or was cancelled, so a recorder that takes every step can stop there. The page does not know it.
