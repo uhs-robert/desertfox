@@ -347,12 +347,12 @@ export async function run_cases(context) {
       win.getSelection().collapse(box.firstChild.firstChild, ${offset});
       return true;
     }`);
-  // Which paragraph holds each end of the selection, 1 or 2, and the end's offset in it.
+  // Which paragraph holds each end of the selection, from 1, or 0 outside them, and the end's offset in it.
   const word_ends = () =>
     in_selected_page(`(win) => {
       const s = win.getSelection();
-      const [first, second] = [...win.document.getElementById("desertfox-words").children].map((p) => p.firstChild);
-      const which = (node) => (node === first ? 1 : node === second ? 2 : 0);
+      const texts = [...win.document.getElementById("desertfox-words").children].map((p) => p.firstChild);
+      const which = (node) => texts.indexOf(node) + 1;
       return { focus: [which(s.focusNode), s.focusOffset], anchor: [which(s.anchorNode), s.anchorOffset], text: s.toString() };
     }`);
   // `focus` and `anchor` are [paragraph, offset] pairs, either left out, and `also` any other test of the ends.
@@ -439,19 +439,100 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  const start_visual_at = async (paragraph, offset) => {
+    await in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").children[${paragraph}].firstChild, ${offset}); return true; }`);
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+  };
+  // Escape ends visual mode, and v starts caret mode again.
+  const back_to_caret = async () => {
+    await press_keys("-k", "Escape");
+    await poll_until("VISUAL gone from the bar", async () => (await bar_mode()) !== "VISUAL", { timeout_ms: 5000 });
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+  };
+
+  // Monospace paragraphs at the top of about:support, by default "abcdefghij" and "klmnopqrst", so a column is the same offset on each. `width` in ch makes longer ones wrap.
+  const columns_at_top = (lines = ["abcdefghij", "klmnopqrst"], width = undefined) =>
+    in_selected_page(`(win) => {
+      const box = win.document.createElement("div");
+      box.id = "desertfox-words";
+      Object.assign(box.style, { fontFamily: "monospace", width: ${JSON.stringify(width === undefined ? "" : `${width}ch`)} });
+      for (const text of ${JSON.stringify(lines)}) box.append(Object.assign(win.document.createElement("p"), { textContent: text }));
+      win.document.body.prepend(box);
+      win.getSelection().collapse(box.firstChild.firstChild, 0);
+      return true;
+    }`);
+
+  await run_case("visual mode on about:support: j and k keep the caret's column across the anchor, and 0 $ gg G from either side keep the anchor's character", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await columns_at_top();
+    // [paragraph index, offset] to start v on, the keys, then the focus and anchor the selection must end on, as word_ends gives them.
+    const rows = [
+      ["j from c back to f crosses to m and keeps f", [0, 5], ["h", "h", "h", "j"], [2, 3], [1, 5]],
+      ["k from s on from p crosses to i and keeps p", [1, 5], ["l", "l", "l", "k"], [1, 8], [2, 6]],
+      ["0 back past f keeps it", [0, 5], ["l", "l", "0"], [1, 0], [1, 6]],
+      ["0 from o back to p goes to k", [1, 5], ["h", "0"], [2, 0], [2, 6]],
+      ["$ on past f takes j", [0, 5], ["h", "h", "$"], [1, 10], [1, 5]],
+      ["$ from n on from m takes t", [1, 2], ["l", "$"], [2, 10], [2, 2]],
+      ["gg back past p keeps it", [1, 5], ["l", "l", "g", "g"], [1, 0], [2, 6]],
+    ];
+    for (const [what, [paragraph, offset], keys, focus, anchor] of rows) {
+      await start_visual_at(paragraph, offset);
+      await press_keys(...keys);
+      await word_ends_settle(what, focus, anchor);
+      await back_to_caret();
+    }
+    // G goes to the page's last text and selects most of the page, so only the anchor's side is read.
+    await start_visual_at(0, 5);
+    await press_keys("h", "h", "G");
+    await poll_until("G on past f keeps it", () => in_selected_page(`(win) => { const s = win.getSelection(); return s.anchorNode === win.document.getElementById("desertfox-words").firstChild.firstChild && s.anchorOffset === 5 && s.toString().startsWith("fghij"); }`), { timeout_ms: 3000 });
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("visual mode on about:support: $ and j stop at a soft-wrapped row's last character, k keeps the column of the next row's first, and j j come back to the column past a shorter line", async () => {
+    const visual_rows = async (rows) => {
+      for (const [what, [paragraph, offset], keys, focus, anchor] of rows) {
+        await start_visual_at(paragraph, offset);
+        await press_keys(...keys);
+        await word_ends_settle(what, focus, anchor);
+        await back_to_caret();
+      }
+    };
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    // "klm nopqrstu" wraps after its space at ten columns.
+    await columns_at_top(["abcdefghij", "klm nopqrstu"], 10);
+    await visual_rows([
+      ["$ stops on the space at the end of the first row", [1, 0], ["$"], [2, 4], [2, 0]],
+      ["j from i onto the shorter first row stops on its space", [0, 8], ["j"], [2, 4], [1, 8]],
+      ["k from n, the second row's first character, goes to k", [1, 4], ["k"], [2, 0], [2, 5]],
+    ]);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await columns_at_top(["abcdefghij", "abc", "klmnopqrst"]);
+    await visual_rows([
+      ["j from f onto abc takes its c", [0, 5], ["j"], [2, 3], [1, 5]],
+      ["j j from f come back to the column at p", [0, 5], ["j", "j"], [3, 6], [1, 5]],
+    ]);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case("visual mode on about:support: the anchor's character stays in when j, $ or k cross it after b, h or w", async () => {
-    const start_visual_at = async (paragraph, offset) => {
-      await in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").children[${paragraph}].firstChild, ${offset}); return true; }`);
-      await press_keys("v");
-      await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
-    };
-    // Escape ends visual mode, and v starts caret mode again.
-    const back_to_caret = async () => {
-      await press_keys("-k", "Escape");
-      await poll_until("VISUAL gone from the bar", async () => (await bar_mode()) !== "VISUAL", { timeout_ms: 5000 });
-      await press_keys("v");
-      await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
-    };
     await open_tab("about:support");
     await focus_page();
     await press_keys("v");
