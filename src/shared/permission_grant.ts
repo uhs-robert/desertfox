@@ -2,14 +2,13 @@
 // Pure, so the Help page, the background and the commands share it.
 
 // What the `permissions.grant` command accepts. The name says what the permission is for, so a refusal can hand it over as it is.
-export const GRANTABLE_PERMISSIONS = ["nativeMessaging", "browsingData", "tabHide"] as const;
+export const GRANTABLE_PERMISSIONS = ["nativeMessaging", "browsingData"] as const;
 export type GrantablePermission = (typeof GRANTABLE_PERMISSIONS)[number];
 
 // One grant can ask for several manifest permissions, so the table stays a list.
 export const PERMISSIONS_OF: Record<GrantablePermission, readonly string[]> = {
   nativeMessaging: ["nativeMessaging"],
   browsingData: ["browsingData"],
-  tabHide: ["tabHide"],
 };
 
 // The hash `permissions.grant` opens on the Help page. Help's router shows Home for it, and the grant panel reads it.

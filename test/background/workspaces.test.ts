@@ -33,13 +33,11 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     log,
     window_values,
     local,
-    granted: true,
     reads: 0,
     before_hide: undefined as (() => void) | undefined,
     events: {
       tabs: { onActivated: on("tabs.onActivated"), onCreated: on("tabs.onCreated"), onAttached: on("tabs.onAttached"), onDetached: on("tabs.onDetached"), onRemoved: on("tabs.onRemoved"), onUpdated: on("tabs.onUpdated") },
       windows: { onCreated: on("windows.onCreated"), onRemoved: on("windows.onRemoved") },
-      permissions: { onAdded: on("permissions.onAdded") },
     },
     listener_count: (name: string) => (listeners.get(name) ?? []).length,
     // What Firefox does when anything selects a tab: show it, then select it, in that order of events.
@@ -130,7 +128,6 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       fake.activate(id);
       return id;
     },
-    can_hide: async () => fake.granted,
     new_id: () => `w${(ids += 1)}`,
     local: { get: async (key) => structuredClone(local.get(key)), set: async (key, value) => void local.set(key, structuredClone(value)) },
     session: { get: async (key) => structuredClone(session.get(key)), set: async (key, value) => void session.set(key, structuredClone(value)) },
@@ -228,11 +225,8 @@ test("switch goes to the tab used last in the target, and a tab opened meanwhile
   await assert.rejects(workspaces.switch_to(1, "nope"), /No workspace named "nope"/);
 });
 
-test("without the tabHide grant and in a private window the commands refuse and the events do nothing", async () => {
-  const { fake, workspaces } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: true }] });
-  fake.granted = false;
-  await assert.rejects(workspaces.create(1, ""), /Run :permissions.grant tabHide/);
-  fake.granted = true;
+test("in a private window the commands refuse and the events do nothing", async () => {
+  const { workspaces } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: true }] });
   await assert.rejects(workspaces.create(2, ""), /not available in private windows/);
 });
 
@@ -410,15 +404,6 @@ test("a workspace whose last tab here closes keeps its name while another window
   fake.remove(fake.state.find((tab) => tab.window_id === 1 && tab.active)!.id);
   await settled();
   assert.deepEqual(names(), ["1", "two"]);
-});
-
-test("without the tabHide grant an attached tab keeps its workspace", async () => {
-  const { fake, workspaces } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
-  const moved = fake.open({ window_id: 2, value: "other" });
-  fake.granted = false;
-  fake.state.find((tab) => tab.id === moved)!.window_id = 1;
-  await workspaces.attached(moved, 1);
-  assert.equal(fake.value_of(moved), "other");
 });
 
 test("two windows that ask for one new name at once get one workspace of that name", async () => {

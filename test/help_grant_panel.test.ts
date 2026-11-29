@@ -51,25 +51,6 @@ test("permissions.grant takes only a grantable permission", () => {
   assert.equal(check_args(command, {}, {}).ok, false);
 });
 
-test("permissions.grant takes tabHide, and its panel route asks Firefox for tabHide with the workspace words", async () => {
-  const command = registry.get("permissions.grant")!;
-  assert.equal(check_args(command, { permission: "tabHide" }, {}).ok, true);
-  assert.match(command.intent, /tabHide/);
-  assert.equal(permission_of_grant_hash(grant_hash("tabHide", 7)), "tabHide");
-  const asked: unknown[] = [];
-  const saved = (globalThis as { browser?: unknown }).browser;
-  (globalThis as { browser?: unknown }).browser = { permissions: { request: async (request: unknown) => (asked.push(request), true), contains: async () => false } };
-  try {
-    const outcome = await ask_for_permission(browser_permission_deps("tabHide"), "tabHide");
-    assert.deepEqual(asked, [{ permissions: ["tabHide"] }]);
-    assert.match(outcome.message, /workspace commands work now/);
-  } finally {
-    (globalThis as { browser?: unknown }).browser = saved;
-  }
-  const declined = await ask_for_permission({ has: async () => false, request: async () => false }, "tabHide");
-  assert.match(declined.message, /workspace commands stay off/);
-});
-
 function deferred_builds() {
   const resolvers: (() => void)[] = [];
   let count = 0;
