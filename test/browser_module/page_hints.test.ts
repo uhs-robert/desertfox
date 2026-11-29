@@ -1951,3 +1951,141 @@ test("a module says hint_inspect in its hello", () => {
   const run = start_on("about:addons", () => undefined);
   assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_inspect"));
 });
+
+// ---- Grab (`;gg`): the source pass, then the target pass on the token the source pick answers with, and the drop on the user's Enter.
+
+// A `moz-reorderable-list` of three items, as about:preferences draws its search engines: each item's drag handle sits in its shadow root, marked draggable by the list.
+function reorder_list() {
+  const list = el("moz-reorderable-list", 20, 40);
+  list.setAttribute("itemselector", "moz-box-item");
+  list.setAttribute("dragselector", ".handle");
+  const items = [0, 1, 2].map((index) => el("moz-box-item", 40, 40 + index * 40, { text: `Engine ${index}` }));
+  const handles = items.map((item, index) => {
+    const handle = el("span", 24, 44 + index * 40, { className: "handle" });
+    handle.setAttribute("draggable", "true");
+    const shadow = Object.assign(new Node("#shadow"), { host: item });
+    shadow.append(handle);
+    item.openOrClosedShadowRoot = shadow;
+    return handle;
+  });
+  list.append(...items);
+  return { list, items, handles };
+}
+
+// The grab feature's drag, recorded. `dropped` is what the page answers.
+function lend_grab(run: ReturnType<typeof start_on>, dropped = true) {
+  const drags: [Node, Node][] = [];
+  const core = run.firefox.Services.desertfox_browser_module as { share_grab(grab: unknown): void };
+  core.share_grab({ drag: async (source: Node, target: Node) => (drags.push([source, target]), dropped) });
+  return drags;
+}
+
+// The source pass labelled and the first handle picked by its typed label. Returns the target pass's token.
+async function grab_source(run: ReturnType<typeof start_on>, handle: Node) {
+  const { pick } = await labelled_session(run, 5, "grab", { filter: "draggable" });
+  const picked = (await pick(handle)) as { ok?: boolean; value?: string } | undefined;
+  assert.equal(picked?.ok, true);
+  assert.match(picked!.value ?? "", /^\d+$/, "the source pick's answer is not a token");
+  return Number(picked!.value);
+}
+
+async function grab_target(run: ReturnType<typeof start_on>, token: number) {
+  assert.equal((await run.collect(6, "grab", token, { filter: "drop" }))?.ok, true);
+  const labels = await run.label_all(6);
+  return async (element: Node, typed = true) => {
+    const id = run.id_of(6, element)!;
+    if (typed) run.chrome.press(labels.get(id)!);
+    return run.pick(6, id);
+  };
+}
+
+test("the source pass of a grab labels the drag handles of a reorderable list only and sends no text, and a page with no such list refuses with a notice", async () => {
+  const { list, handles } = reorder_list();
+  const plain_button = el("button", 300, 300);
+  const run = start_on("about:preferences", (root) => root.append(list, plain_button), {}, { hint_keys: true });
+  run.hint_key();
+  assert.equal((await run.collect(5, "grab", undefined, { filter: "draggable" }))?.ok, true);
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), handles.map((handle) => run.id_of(5, handle)).sort());
+  assert.deepEqual(run.pushes("chrome_hints.texts"), [], "a grab sent the page's text");
+
+  const addons = start_on("about:addons", (root) => root.append(el("addon-card", 20, 40), el("button", 300, 300)));
+  addons.hint_key();
+  assert.equal((await addons.collect(5, "grab", undefined, { filter: "draggable" }))?.error, "This page ignores a synthetic drag");
+  assert.equal(addons.held(), undefined, "the refusal left the keys held");
+});
+
+test("the source pick holds the element in the module and answers with a token that opens only the target pass, which labels the list's other items", async () => {
+  const { list, items, handles } = reorder_list();
+  const run = start_on("about:preferences", (root) => root.append(list));
+  const token = await grab_source(run, handles[0]!);
+  assert.equal(run.held(), "chrome_hints", "the target pass's start does not hold the keys");
+  assert.ok(!JSON.stringify(run.from_module()).includes("Engine"), "the source's text left the module");
+  assert.equal((await run.collect(6, "grab", token, { filter: "draggable" }))?.error, "The hint key is stale", "the minted token opened a source pass");
+
+  const second = start_on("about:preferences", (root) => root.append(reorder_list().list));
+  const minted = await grab_source(second, second.chrome.page_root.children[0]!.children[0]!.openOrClosedShadowRoot!.children[0]!);
+  assert.equal((await second.collect(6, "follow", minted))?.error, "The hint key is stale", "the minted token opened a click session");
+
+  const third = start_on("about:preferences", (root) => root.append(list));
+  const target_token = await grab_source(third, handles[0]!);
+  await grab_target(third, target_token);
+  assert.deepEqual(third.rows(6).map(([id]) => id).sort(), [third.id_of(6, items[1]!), third.id_of(6, items[2]!)].sort(), "the target pass labelled the source's own item or a handle");
+  assert.equal(third.marked(), false);
+});
+
+test("a page's own key cannot open the target pass: a key's token with the drop filter is refused", async () => {
+  const { list } = reorder_list();
+  const run = start_on("about:preferences", (root) => root.append(list));
+  run.hint_key();
+  assert.equal((await run.collect(5, "grab", undefined, { filter: "drop" }))?.error, "The hint key is stale");
+  assert.equal(run.held(), undefined);
+  assert.equal(run.hint_key("; g g", 0, key_event("g", { isTrusted: false })), false, "a key a script made started a grab");
+});
+
+test("the drop waits for the user's Enter: a target pick only marks, a synthetic Enter drags nothing, and the user's Enter drags the source onto the target and says so", async () => {
+  const { list, items, handles } = reorder_list();
+  const run = start_on("about:preferences", (root) => root.append(list));
+  const drags = lend_grab(run);
+  const pick_target = await grab_target(run, await grab_source(run, handles[0]!));
+  assert.equal((await pick_target(items[2]!, false))?.error, "The keys typed do not name this hint");
+  assert.deepEqual(drags, []);
+
+  const ready = start_on("about:preferences", (root) => root.append(list));
+  const ready_drags = lend_grab(ready);
+  const pick = await grab_target(ready, await grab_source(ready, handles[0]!));
+  assert.equal((await pick(items[2]!))?.ok, true);
+  assert.ok(ready.marked(), "the drop did not wait for Enter");
+  assert.deepEqual(ready_drags, [], "the target pick dragged with no Enter");
+  ready.chrome.clock.now += DWELL_MS;
+  ready.chrome.press("Enter", { isTrusted: false });
+  assert.deepEqual(ready_drags, [], "a synthetic Enter dragged");
+  ready.chrome.press("Enter");
+  await settle();
+  assert.equal(ready_drags.length, 1);
+  assert.ok(ready_drags[0]![0] === handles[0] && ready_drags[0]![1] === items[2], "the drag took another source or target");
+  assert.deepEqual(ready.pushes("notice.show").map(({ notice }) => notice), ["grab_dropped"]);
+});
+
+test("a drop the page ignores says so, and a source gone before the Enter drags nothing", async () => {
+  const { list, items, handles } = reorder_list();
+  const run = start_on("about:preferences", (root) => root.append(list));
+  lend_grab(run, false);
+  const pick = await grab_target(run, await grab_source(run, handles[0]!));
+  await pick(items[1]!);
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  await settle();
+  assert.deepEqual(run.pushes("notice.show").map(({ notice }) => notice), ["grab_ignored"]);
+
+  const other = reorder_list();
+  const gone = start_on("about:preferences", (root) => root.append(other.list));
+  const drags = lend_grab(gone);
+  const pick_gone = await grab_target(gone, await grab_source(gone, other.handles[0]!));
+  await pick_gone(other.items[1]!);
+  other.handles[0]!.remove();
+  gone.chrome.clock.now += DWELL_MS;
+  gone.chrome.press("Enter");
+  await settle();
+  assert.deepEqual(drags, [], "a source no longer on the page was dragged");
+  assert.deepEqual(gone.pushes("notice.show"), []);
+});

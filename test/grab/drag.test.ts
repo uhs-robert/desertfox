@@ -48,6 +48,8 @@ function element(extra: Partial<Fake> = {}): Fake {
     querySelector: () => null,
     elementFromPoint: () => self,
     body: undefined,
+    // The fake is its own document, and that document's window is this one, which holds the fake constructors.
+    defaultView: globalThis,
     ...extra,
   };
   self.ownerDocument = self;

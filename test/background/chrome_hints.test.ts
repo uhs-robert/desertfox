@@ -357,6 +357,29 @@ test("a typed-line start whose tab read is overtaken by a key start sends nothin
   assert.equal(raced.session()?.session, newer, "the line start replaced the newer session");
 });
 
+test("a newer start during a grab's source pick makes the target pass stale, so it starts nothing and the newer session stays", async () => {
+  const run = make({ page_action: async (keys) => (keys === "; g g" ? { ok: true, action: "grab", filter: "draggable" } : page_action_of(keys)), pick: { ok: true, value: "4242" } as never });
+  await run.hints.handlers["page_hints.want"]({ start: 300, keys: "; g g", count: 0 });
+  const number = run.session()!.session;
+  await run.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0)]));
+  let release = () => {};
+  const call = run.deps.call;
+  run.deps.call = async (kind, args) => {
+    if (kind !== "chrome_hints.pick") return call(kind, args);
+    await new Promise<void>((resolve) => (release = resolve));
+    return call(kind, args);
+  };
+  await run.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: run.session()!.labels![0]![1] });
+  await flush();
+  await run.hints.handlers["page_hints.want"]({ start: 301, keys: "; y l", count: 0 });
+  const newer = run.session()!.session;
+  release();
+  await flush();
+  await flush();
+  assert.deepEqual(run.called.filter((sent) => sent.kind === "page_hints.collect").map((sent) => sent.args.start), [300, 301], "the stale target pass asked the module to collect");
+  assert.equal(run.session()?.session, newer, "the stale target pass replaced the newer session");
+});
+
 // ---- Text mode: `/`, Tab, Shift-Tab, Enter and Backspace, run by the page's picker over the texts the module sent.
 
 const texts = (session: number, rows: [number, string][], part = 0, parts = 1) => ({ session, part, parts, texts: JSON.stringify(rows) });
@@ -616,5 +639,27 @@ test("a worked text copy of the module shows a fixed notice for its action (the 
     await flush();
     assert.deepEqual(failed.notes, ["There is nothing to copy"], action);
     assert.deepEqual(failed.kinds, [undefined], `${action} error is not an error toast`);
+  }
+});
+
+test("a grab's source pick starts the target pass on the token it answers with, and an answer that is no token starts nothing", async () => {
+  const grab_action: ChromeHintDeps["page_action"] = async () => ({ ok: true, action: "grab", filter: "draggable" });
+  const pick_source = async (value: unknown) => {
+    const run = make({ page_action: grab_action, pick: { ok: true, value } as never });
+    await run.hints.handlers["page_hints.want"]({ start: 300, keys: "; g g", count: 0 });
+    const number = run.session()!.session;
+    await run.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0)]));
+    await run.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: run.session()!.labels![0]![1] });
+    await flush();
+    await flush();
+    return { run, collects: run.called.filter((sent) => sent.kind === "page_hints.collect").map(({ args }) => ({ start: args.start, action: args.action, filter: args.filter })) };
+  };
+  const chained = await pick_source("4242");
+  assert.deepEqual(chained.collects, [{ start: 300, action: "grab", filter: "draggable" }, { start: 4242, action: "grab", filter: "drop" }]);
+  assert.deepEqual(chained.run.notes, []);
+  for (const value of [undefined, "", "0", "-3", "12a", "1e3", "99999999999", " 7", JSON.stringify({ start: 7 })]) {
+    const { run, collects } = await pick_source(value);
+    assert.equal(collects.length, 1, `the answer ${String(value)} started a target pass`);
+    assert.deepEqual(run.notes, ["The grab did not start"], String(value));
   }
 });
