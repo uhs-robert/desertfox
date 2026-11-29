@@ -33,6 +33,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     log,
     window_values,
     local,
+    session,
     reads: 0,
     before_hide: undefined as (() => void) | undefined,
     events: {
@@ -63,7 +64,14 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       if (next) fake.activate(next.id);
     },
     // A window close sends every tab's onRemoved with isWindowClosing, then the window's onRemoved a little later, while the window still answers.
-    async close_window(window_id: number) {
+    // `move_hidden_to` acts as the browser module does on SSWindowClosing: the window's hidden tabs reach that window under new ids, with
+    // their values, after Firefox already sent their onRemoved and with no onCreated or onAttached. `arrive_shown` lists the old ids whose hide failed there.
+    async close_window(window_id: number, { move_hidden_to = undefined as number | undefined, arrive_shown = [] as number[] } = {}) {
+      if (move_hidden_to !== undefined) {
+        for (const moved of state.filter((other) => other.window_id === window_id && other.hidden)) {
+          state.push({ ...moved, id: (next_id += 1), window_id: move_hidden_to, active: false, hidden: !arrive_shown.includes(moved.id) });
+        }
+      }
       for (const gone of state.filter((other) => other.window_id === window_id)) {
         state.splice(state.indexOf(gone), 1);
         emit("tabs.onRemoved", gone.id, { windowId: window_id, isWindowClosing: true });
@@ -436,4 +444,101 @@ test("an activation during an event reconcile's hide gets a reconcile of its own
   for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(fake.window_values.get(1), id_of("two"));
   assert_invariant(fake);
+});
+
+test("a window close whose hidden workspace the module moved leaves it alive and hidden in a target that has workspaces, whose own workspace stays", async () => {
+  const { fake, workspaces, settled, names, id_of } = await started([{}, { window_id: 2 }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await workspaces.create(1, "two");
+  await workspaces.create(2, "b");
+  await settled();
+  const one = id_of("1")!;
+  const hidden_one = fake.state.filter((tab) => tab.window_id === 1 && tab.hidden).map((tab) => tab.id);
+  assert.equal(hidden_one.length, 1);
+  await fake.close_window(1, { move_hidden_to: 2, arrive_shown: hidden_one });
+  // No reconcile of window 2 by hand: only the events may start one.
+  for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  const moved = fake.state.filter((tab) => tab.window_id === 2 && tab.value === one);
+  assert.equal(moved.length, 1);
+  assert.equal(moved[0]!.hidden, true, "a moved tab that arrived shown is hidden again");
+  assert.deepEqual(names(), ["1", "two", "2", "b"]);
+  assert.ok(((fake.session.get("desertfox_workspace_seen") ?? {}) as Record<string, string[]>)["2"]!.includes(one), "window 2 holds workspace 1 in the seen set");
+  assert.equal(fake.window_values.get(2), id_of("b"));
+  assert_invariant(fake, 2);
+});
+
+test("a dormant window that receives a closed window's hidden workspace wakes: its own tabs become a workspace, and the moved one can be switched to", async () => {
+  const { fake, workspaces, settled, names, id_of } = await started([{}, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await workspaces.create(1, "two");
+  await settled();
+  const one = id_of("1")!;
+  await fake.close_window(1, { move_hidden_to: 2 });
+  for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(names(), ["1", "two", "2"]);
+  assert.equal(fake.window_values.get(2), id_of("2"));
+  const own = fake.state.find((tab) => tab.id === 2)!;
+  assert.equal(own.value, id_of("2"));
+  const moved = fake.state.filter((tab) => tab.window_id === 2 && tab.value === one);
+  assert.equal(moved.length, 1, "the moved tab keeps its workspace");
+  assert.equal(moved[0]!.hidden, true);
+  assert_invariant(fake, 2);
+  await workspaces.switch_to(2, "1");
+  for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(fake.window_values.get(2), one);
+  assert.equal(moved[0]!.hidden, false);
+  assert.equal(own.hidden, true);
+});
+
+test("a private window that holds hidden tagged tabs stays dormant and keeps their values", async () => {
+  const { fake, workspaces, names } = await started([{ window_id: 2 }, { window_id: 2, hidden: true, value: "moved" }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: true }] });
+  await workspaces.reconcile_after_close();
+  await workspaces.reconcile(2);
+  assert.equal(fake.window_values.get(2), undefined);
+  assert.equal(fake.value_of(1), undefined);
+  assert.equal(fake.value_of(2), "moved");
+  assert.deepEqual(names(), []);
+});
+
+test("a dormant window whose hidden tabs carry no workspace stays dormant", async () => {
+  const { fake, workspaces, names } = await started([{}, { hidden: true }]);
+  await workspaces.reconcile_after_close();
+  assert.equal(fake.window_values.get(1), undefined);
+  assert.equal(fake.value_of(1), undefined);
+  assert.deepEqual(names(), []);
+});
+
+test("a dormant window wakes only after a window close, never on its own tab events", async () => {
+  const { fake, workspaces, names } = await started([{}, { hidden: true, value: "moved" }]);
+  fake.open();
+  fake.activate(1);
+  await workspaces.reconcile(1);
+  assert.equal(fake.window_values.get(1), undefined);
+  assert.deepEqual(names(), []);
+  await workspaces.reconcile_after_close();
+  assert.notEqual(fake.window_values.get(1), undefined);
+  // The moved id had no entry here, so it gets the next number.
+  assert.deepEqual(names(), ["1", "2"]);
+});
+
+test("a dormant window stays dormant when every moved tab arrived shown, and the tabs keep their workspace", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await workspaces.create(1, "two");
+  await settled();
+  const one = id_of("1")!;
+  const hidden_one = fake.state.filter((tab) => tab.window_id === 1 && tab.hidden).map((tab) => tab.id);
+  await fake.close_window(1, { move_hidden_to: 2, arrive_shown: hidden_one });
+  for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  const moved = fake.state.filter((tab) => tab.window_id === 2 && tab.value === one);
+  assert.equal(moved.length, 1);
+  assert.equal(moved[0]!.hidden, false);
+  assert.equal(fake.window_values.get(2), undefined);
+  assert.equal(id_of("2"), undefined);
+});
+
+test("a wake leaves a discarded untagged tab untagged, for its restored value", async () => {
+  const { fake, workspaces } = await started([{}, { discarded: true }, { hidden: true, value: "moved" }]);
+  await workspaces.reconcile_after_close();
+  const woken = fake.window_values.get(1)!;
+  assert.equal(fake.value_of(1), woken);
+  assert.equal(fake.value_of(2), undefined);
+  assert.equal(fake.value_of(3), "moved");
 });
