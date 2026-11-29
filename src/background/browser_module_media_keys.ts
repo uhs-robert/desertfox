@@ -42,7 +42,7 @@ const scope_paths = (node: ScopeNode, keys: string[], into: string[]): string[] 
   return into;
 };
 
-// A first key the media mode takes from normal mode and the module runs in its normal walk: the hints (`;`, `f`), the line keys (`:`, `A`, `sh`, `tM`, `w...`) and any other group with a key that the web page's media mode runs. The walk takes the whole group under it, so a key of the group that the web page's media mode leaves out (`;fF`, `;fe`) runs here as well. A first key of the mode's own section or of a row stays the mode's.
+// What the media mode leaves to the module's normal walk. A first key whose group mostly runs in the web page's media mode passes whole: the hints (`;`, `f`) and the line keys (`:`, `A`). The walk takes the whole group under it, so a key of the group that the web mode leaves out (`;fF`, `;fe`) runs here as well. Any other key that the web mode runs as a two-key path (`sh`, `tM`, `wh`) passes as that exact path, so the rest of its group (`wc`, `td`) stays the page's. A first key of the mode's own section or of a row stays the mode's.
 function pass_keys_of(tree: ScopeTree | undefined, media: TreeNode, own: ReadonlySet<string>): string[] {
   if (!tree || media.kind !== "branch") return [];
   const media_paths = new Set(leaf_paths(media, [], []));
@@ -52,7 +52,10 @@ function pass_keys_of(tree: ScopeTree | undefined, media: TreeNode, own: Readonl
     const first = path.split(" ")[0]!;
     walked.set(first, [...(walked.get(first) ?? []), path]);
   }
-  return [...walked].filter(([token, paths]) => !own.has(token) && paths.some((path) => media_paths.has(path))).map(([token]) => token).sort().slice(0, MAX_MEDIA_PASS_KEYS);
+  const free = [...walked].filter(([token]) => !own.has(token));
+  const groups = free.filter(([, paths]) => 2 * paths.filter((path) => media_paths.has(path)).length > paths.length).map(([token]) => token);
+  const exact = free.filter(([token]) => !groups.includes(token)).flatMap(([, paths]) => paths.filter((path) => path.split(" ").length === 2 && media_paths.has(path)));
+  return [...groups.sort(), ...exact.sort()].slice(0, MAX_MEDIA_PASS_KEYS);
 }
 
 // The rows of the keymap's `media` mode with its parent's keys resolved in, in key order, and the first keys left to the normal walk. Undefined with no current keymap or no media mode, so the module starts no media mode.

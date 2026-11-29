@@ -168,10 +168,11 @@ function define(core) {
   const MAX_COUNT = 999999;
   const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
   const is_token = (key) => typeof key === "string" && KEY_TOKEN.test(key);
+  const is_pass_path = (path) => typeof path === "string" && path.split(" ").length <= 2 && path.split(" ").every(is_token);
 
   // media_keys_of in the protocol: the table came from the extension, so it is checked again here. A bad table is undefined, and then no mode starts. A row with an action or value this file does not know is skipped.
   function table_of(value) {
-    if (!is_record(value) || !Array.isArray(value.rows) || value.rows.length > MAX_MEDIA_KEY_ROWS || !Array.isArray(value.pass) || value.pass.length > MAX_MEDIA_PASS_KEYS || !value.pass.every(is_token)) return undefined;
+    if (!is_record(value) || !Array.isArray(value.rows) || value.rows.length > MAX_MEDIA_KEY_ROWS || !Array.isArray(value.pass) || value.pass.length > MAX_MEDIA_PASS_KEYS || !value.pass.every(is_pass_path)) return undefined;
     const rows = new Map();
     const prefixes = new Set();
     for (const row of value.rows) {
@@ -185,8 +186,10 @@ function define(core) {
       rows.set(joined, { action: row.action, value: row.value });
     }
     const pass = new Set(value.pass);
-    if ([...pass].some((key) => rows.has(key) || prefixes.has(key))) return undefined;
-    return { rows, prefixes, pass };
+    // The first keys of the exact pass paths are prefixes the claim holds, as it holds `a`, so none may be a row, a row prefix or a whole group.
+    const pass_prefixes = new Set([...pass].filter((path) => path.includes(" ")).map((path) => path.split(" ")[0]));
+    if ([...pass].some((path) => rows.has(path) || prefixes.has(path) || (path.includes(" ") && (rows.has(path.split(" ")[0]) || prefixes.has(path.split(" ")[0]))) || pass_prefixes.has(path))) return undefined;
+    return { rows, prefixes, pass, pass_prefixes };
   }
 
   let table;
@@ -275,8 +278,21 @@ function define(core) {
     );
   }
 
-  // A digit from 1 to 9, and a 0 after one, is a count. A prefix and then a key that ends no row drops the prefix, and the key counts on its own. A first key of `pass` and the one-shot normal chord go on to the normal walk, and every other key to the page, as on a web page.
-  function claim_key({ window: win, browser, token }) {
+  // An exact pass path (`sh`, `tM`, `wh`): the claim held its first key, so the normal walk gets both keys here and runs the leaf. The walk ends at once, as the one-shot's does after a leaf.
+  function walk_path(win, first_event, event) {
+    const walk = typeof core.key_walk === "function" && core.key_walk(win, { hint_leaves: true, root_list: false, return_focus_to: core.focused_element?.(win) });
+    if (!walk) return true;
+    try {
+      walk.feed(first_event);
+      walk.feed(event);
+    } finally {
+      walk.end();
+    }
+    return true;
+  }
+
+  // A digit from 1 to 9, and a 0 after one, is a count. A prefix and then a key that ends no row drops the prefix, and the key counts on its own. A first key of `pass` and the one-shot normal chord go on to the normal walk, and so does an exact two-key path of `pass`, which the claim holds and then feeds to a walk of its own, and every other key to the page, as on a web page.
+  function claim_key({ window: win, browser, token, event }) {
     const record = modes.get(win);
     if (!record || record.browser !== browser) return false;
     if (browser.innerWindowID !== record.inner || !table || record.tab.closing) {
@@ -293,13 +309,15 @@ function define(core) {
     const prefix = typed.prefix;
     typed.prefix = undefined;
     const after_prefix = prefix === undefined ? undefined : table.rows.get(`${prefix} ${token}`);
+    if (after_prefix === undefined && prefix !== undefined && table.pass.has(`${prefix} ${token}`)) return walk_path(win, typed.prefix_event, event);
     if (after_prefix === undefined) {
       if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
         return true;
       }
-      if (table.prefixes.has(token)) {
+      if (table.prefixes.has(token) || table.pass_prefixes.has(token)) {
         typed.prefix = token;
+        typed.prefix_event = event;
         return true;
       }
     }

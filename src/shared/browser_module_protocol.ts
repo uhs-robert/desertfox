@@ -318,7 +318,7 @@ export const CARET_KEY_MODES = ["caret", "visual", "visual_line"] as const;
 export type CaretKeyMode = (typeof CARET_KEY_MODES)[number];
 export type CaretKeyRow = { keys: string[]; op: CaretKeyOp };
 export type CaretKeys = Partial<Record<CaretKeyMode, CaretKeyRow[]>>;
-// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, and `quality` says the page has no quality control, since no site player runs here. `pass` lists the first keys of the normal tree that the mode leaves to the module's normal walk, because every key under them runs in media mode too (`;` and the hints, `:`). Every other key goes to the page. Digits count, and Escape always ends the mode.
+// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, and `quality` says the page has no quality control, since no site player runs here. `pass` lists what the mode leaves to the module's normal walk: a first key whose group runs in media mode too (`;` and the hints, `:`), and exact two-key paths such as `sh`, `tM` and `wh`, written with a space. Every other key goes to the page. Digits count, and Escape always ends the mode.
 export const MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality"] as const;
 export type MediaKeyAction = (typeof MEDIA_KEY_ACTIONS)[number];
 export type MediaKeyValue = (typeof MODULE_MEDIA_VALUES)[number];
@@ -723,8 +723,10 @@ export function caret_keys_of(value: unknown): CaretKeys | undefined {
 }
 
 // The media mode table, or undefined when any part is bad: then the module starts no media mode. A row with an action or value this version does not know is skipped, so a newer extension can add some. The rows follow the sidebar table's rules.
+const is_media_pass_path = (value: unknown): value is string => typeof value === "string" && value.split(" ").length <= 2 && value.split(" ").every(is_key_token);
+
 export function media_keys_of(value: unknown): MediaKeys | undefined {
-  if (!is_record(value) || !Array.isArray(value.rows) || value.rows.length > MAX_MEDIA_KEY_ROWS || !Array.isArray(value.pass) || value.pass.length > MAX_MEDIA_PASS_KEYS || !value.pass.every(is_key_token)) return undefined;
+  if (!is_record(value) || !Array.isArray(value.rows) || value.rows.length > MAX_MEDIA_KEY_ROWS || !Array.isArray(value.pass) || value.pass.length > MAX_MEDIA_PASS_KEYS || !value.pass.every(is_media_pass_path)) return undefined;
   const rows: MediaKeyRow[] = [];
   for (const row of value.rows) {
     if (!is_record(row) || typeof row.action !== "string" || !Array.isArray(row.keys) || row.keys.length === 0 || row.keys.length > MAX_SIDEBAR_KEY_TOKENS || !row.keys.every(is_key_token)) return undefined;
@@ -732,7 +734,7 @@ export function media_keys_of(value: unknown): MediaKeys | undefined {
     rows.push({ keys: [...(row.keys as string[])], action: row.action as MediaKeyAction, ...(row.value !== undefined && { value: row.value as MediaKeyValue }) });
   }
   const pass = [...new Set(value.pass as string[])];
-  if (one_begins_another(rows.map((row) => row.keys.join(" "))) || pass.some((key) => rows.some((row) => row.keys[0] === key))) return undefined;
+  if (one_begins_another(rows.map((row) => row.keys.join(" "))) || pass.some((path) => rows.some((row) => row.keys[0] === path.split(" ")[0]))) return undefined;
   return { rows, pass };
 }
 

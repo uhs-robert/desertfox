@@ -25,16 +25,16 @@ const TABLE: MediaKeys = {
     { keys: ["q"], action: "quality" },
     { keys: ["<C-[>"], action: "leave" },
   ],
-  pass: [";", ":"],
+  pass: [";", ":", "s h"],
 };
 
 // A stand-in for the commands feature: it records the keys its walk gets, and a test sets what it holds half typed.
 const TAKER = `(function (scope) {
   const core = Services.desertfox_browser_module;
   if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) return void core.adopt(Components.stack.filename.split(" -> ").pop());
-  Services.desertfox_test_taker = { pending: undefined, walked: [] };
+  Services.desertfox_test_taker = { pending: undefined, walked: [], fed: [], ended: 0 };
   // It takes only the keys of its own walk, so a key the mode leaves to the page reaches the page.
-  core.take_keys({ key: ({ event }) => ([";", "m", "l", "o"].includes(event.key) ? (Services.desertfox_test_taker.walked.push(event.key), true) : undefined), reset() {}, pending: () => Services.desertfox_test_taker.pending });
+  core.take_keys({ key: ({ event }) => ([";", "m", "l", "o"].includes(event.key) ? (Services.desertfox_test_taker.walked.push(event.key), true) : undefined), reset() {}, pending: () => Services.desertfox_test_taker.pending, walk: () => ({ feed: (event) => (Services.desertfox_test_taker.fed.push(event.key), { kind: "pending" }), end: () => Services.desertfox_test_taker.ended++, matcher: {} }) });
 })(this);`;
 
 type Sent = { browser: unknown; name: string; data: Record<string, unknown> };
@@ -56,7 +56,7 @@ function world({ table = TABLE as unknown }: { table?: unknown } = {}) {
   window.select(a.tab);
   // The window as the core sees it: the global of the context the loader ran it in.
   const win = vm.runInContext("this", window.win.context!) as unknown;
-  const services = firefox.Services as unknown as Record<string, unknown> & { desertfox_test_taker: { pending: unknown; walked: string[] } };
+  const services = firefox.Services as unknown as Record<string, unknown> & { desertfox_test_taker: { pending: unknown; walked: string[]; fed: string[]; ended: number } };
   const core = services.desertfox_browser_module as Core;
   const asked = () => (firefox.sent_to_frames as Sent[]).filter((each) => each.name === PREFIX + "act");
   const left = () => (firefox.sent_to_frames as Sent[]).filter((each) => each.name === PREFIX + "leave");
@@ -175,6 +175,21 @@ test("the one-shot normal chord goes on to the normal walk and does not end the 
   const chord = w.type("o", { altKey: true });
   assert.equal(chord.prevented, true, "the walk took it");
   assert.deepEqual(plain(w.services.desertfox_test_taker.walked), ["o"]);
+  assert.ok(w.in_mode());
+});
+
+test("an exact pass path holds its first key and feeds both keys to a walk, and the rest of its group stays the page's", async () => {
+  const w = world();
+  await w.enter();
+  assert.equal(w.type("s").prevented, true, "the claim holds s");
+  assert.equal(w.type("h").prevented, true);
+  assert.deepEqual(plain(w.services.desertfox_test_taker.fed), ["s", "h"]);
+  assert.equal(w.services.desertfox_test_taker.ended, 1);
+  const other = w.type("s");
+  assert.equal(other.prevented, true);
+  const page = w.type("x");
+  assert.equal(page.prevented, false, "sx is not a pass path, so x goes to the page");
+  assert.deepEqual(plain(w.services.desertfox_test_taker.fed), ["s", "h"]);
   assert.ok(w.in_mode());
 });
 

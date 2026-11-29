@@ -137,8 +137,9 @@
     const MAX_COUNT = 999999;
     const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
     const is_token = (key) => typeof key === "string" && KEY_TOKEN.test(key);
+    const is_pass_path = (path) => typeof path === "string" && path.split(" ").length <= 2 && path.split(" ").every(is_token);
     function table_of(value) {
-      if (!is_record(value) || !Array.isArray(value.rows) || value.rows.length > MAX_MEDIA_KEY_ROWS || !Array.isArray(value.pass) || value.pass.length > MAX_MEDIA_PASS_KEYS || !value.pass.every(is_token)) return void 0;
+      if (!is_record(value) || !Array.isArray(value.rows) || value.rows.length > MAX_MEDIA_KEY_ROWS || !Array.isArray(value.pass) || value.pass.length > MAX_MEDIA_PASS_KEYS || !value.pass.every(is_pass_path)) return void 0;
       const rows = /* @__PURE__ */ new Map();
       const prefixes = /* @__PURE__ */ new Set();
       for (const row of value.rows) {
@@ -151,8 +152,9 @@
         rows.set(joined, { action: row.action, value: row.value });
       }
       const pass = new Set(value.pass);
-      if ([...pass].some((key) => rows.has(key) || prefixes.has(key))) return void 0;
-      return { rows, prefixes, pass };
+      const pass_prefixes = new Set([...pass].filter((path) => path.includes(" ")).map((path) => path.split(" ")[0]));
+      if ([...pass].some((path) => rows.has(path) || prefixes.has(path) || path.includes(" ") && (rows.has(path.split(" ")[0]) || prefixes.has(path.split(" ")[0])) || pass_prefixes.has(path))) return void 0;
+      return { rows, prefixes, pass, pass_prefixes };
     }
     let table;
     const modes = /* @__PURE__ */ new Map();
@@ -224,7 +226,18 @@
         (error) => core2.log_once(`a media mode key failed: ${error}`)
       );
     }
-    function claim_key({ window: win, browser, token }) {
+    function walk_path(win, first_event, event) {
+      const walk = typeof core2.key_walk === "function" && core2.key_walk(win, { hint_leaves: true, root_list: false, return_focus_to: core2.focused_element?.(win) });
+      if (!walk) return true;
+      try {
+        walk.feed(first_event);
+        walk.feed(event);
+      } finally {
+        walk.end();
+      }
+      return true;
+    }
+    function claim_key({ window: win, browser, token, event }) {
       const record = modes.get(win);
       if (!record || record.browser !== browser) return false;
       if (browser.innerWindowID !== record.inner || !table || record.tab.closing) {
@@ -240,13 +253,15 @@
       const prefix = typed.prefix;
       typed.prefix = void 0;
       const after_prefix = prefix === void 0 ? void 0 : table.rows.get(`${prefix} ${token}`);
+      if (after_prefix === void 0 && prefix !== void 0 && table.pass.has(`${prefix} ${token}`)) return walk_path(win, typed.prefix_event, event);
       if (after_prefix === void 0) {
         if (/^[1-9]$/.test(token) || token === "0" && typed.count > 0) {
           typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
           return true;
         }
-        if (table.prefixes.has(token)) {
+        if (table.prefixes.has(token) || table.pass_prefixes.has(token)) {
           typed.prefix = token;
+          typed.prefix_event = event;
           return true;
         }
       }

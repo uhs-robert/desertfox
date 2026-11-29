@@ -34,7 +34,8 @@ test("the default keymap gives the media mode its own keys and the inherited med
   const keys = media_rows_of(keymap, tree_of(keymap), real_check)!;
   assert.deepEqual(pairs(keys), DEFAULT_ROWS);
   // `?` and `i` are the mode's own (the keys panel and the info line), which need a web page, so they reach the page. `aa` is unbound in the mode.
-  assert.deepEqual(keys.pass, [":", ";", "A", "f", "s", "t", "w"], "`sh` and `tM` run in the walk");
+  assert.deepEqual(keys.pass, [":", ";", "A", "f", "s h", "t M", "w h"], "the groups of the hints and the line, and the exact paths sh, tM and wh");
+  assert.ok(!keys.pass.includes("w c") && !keys.pass.includes("w") && !keys.pass.includes("t"), "wc and the rest of the t and w groups stay the page's");
   assert.deepEqual(media_keys_of(keys), keys);
 });
 
