@@ -24,7 +24,7 @@
   }
 
   function start(core) {
-    const missing = ["may_act", "on_shut_down", "on_hello", "watch_session", "send", "deep_active", "is_field", "set_hello_flag", "define_command", "claim_mode_keys"].find((name) => typeof core[name] !== "function");
+    const missing = ["may_act", "on_shut_down", "on_hello", "watch_session", "send", "deep_active", "is_field", "set_hello_flag", "define_command", "claim_mode_keys", "copy_text"].find((name) => typeof core[name] !== "function");
     if (missing) throw new Error(`the core has no ${missing}`);
     const CARET_PREF = "accessibility.browsewithcaret";
     // "unset", "true" or "false": what the pref was before a mode took it. Empty when no mode holds it.
@@ -33,7 +33,6 @@
     const STATE_KEY = "desertfox_browser_module_state";
     const MAX_FRAME_DEPTH = 4;
     const ELEMENT_NODE = 1;
-    const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 
     // ---- The caret-browsing pref. Windows hold it together: the first takes and saves it, the last gives it back.
@@ -277,19 +276,9 @@
       else if (bottom > view.innerHeight) view.scrollBy(0, bottom - view.innerHeight);
     }
 
-    // A private tab's text goes on as private data: Firefox keeps it off disk and, on GTK, adds the password-manager hint so clipboard managers that honour it leave it out of their history. It still pastes after the private window closes. The load context given to `init` makes it private (`isPrivateData` is read-only). The clipboard helper's own document argument made the copy fail here (measured), so a private copy sets the transferable itself.
+    // A private tab's text goes on as private data: the core's `copy_text` marks it through the clipboard helper's `Sensitive` flag, and it still pastes after the private window closes.
     function copy_text(record, text) {
-      if (!PrivateBrowsingUtils.isBrowserPrivate(record.browser)) {
-        Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(text);
-        return;
-      }
-      const transfer = Components.classes["@mozilla.org/widget/transferable;1"].createInstance(Components.interfaces.nsITransferable);
-      transfer.init(record.doc.defaultView.docShell.QueryInterface(Components.interfaces.nsILoadContext));
-      transfer.addDataFlavor("text/plain");
-      const string = Components.classes["@mozilla.org/supports-string;1"].createInstance(Components.interfaces.nsISupportsString);
-      string.data = text;
-      transfer.setTransferData("text/plain", string);
-      Services.clipboard.setData(transfer, null, Services.clipboard.kGlobalClipboard);
+      core.copy_text(text, record.doc.defaultView);
     }
 
     // A larger copy is refused, so a held key cannot fill the clipboard with megabytes.

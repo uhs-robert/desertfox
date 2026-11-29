@@ -69,7 +69,6 @@ function start_on(url: string, build: (root: Node) => void, options: Parameters<
   const chrome = run.chrome as unknown as Page;
   const copied: string[] = [];
   run.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string) => copied.push(text) }) };
-  Object.assign(run.firefox.Components.interfaces, { nsIClipboardHelper: {} });
   Object.assign(run.firefox.Services.scriptSecurityManager as object, { createNullPrincipal: (attrs: unknown) => ({ null_principal: attrs }) });
   const core = run.firefox.Services.desertfox_browser_module as { page_hints(): { handles(browser: unknown): boolean; start(args: unknown): boolean } | undefined };
   // The key taker's call on the user's hint key, with the key's own event.

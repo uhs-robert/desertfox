@@ -310,7 +310,6 @@ function page_run(make: Make = history, state: Record<string, unknown> = PAGE_ST
   Object.assign(win.gBrowser, { selectedTab: selected, addTab: (address: string, options: Opened["options"]) => (opened.push({ address, options }), { opened: address }) });
   Object.assign(win, { openLinkIn: (...args: unknown[]) => void windows.push(args) });
   run.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string) => copied.push(text) }) };
-  Object.assign(run.firefox.Components.interfaces, { nsIClipboardHelper: {} });
   Object.assign(run.firefox.Services.scriptSecurityManager as object, { createNullPrincipal: (attrs: unknown) => ({ null_principal: attrs }) });
   const wants = () => run.pushes("page_hints.want");
   const collect = async (session: number, action: string, more: Record<string, unknown> = {}, start = wants().at(-1)?.start as number) => {

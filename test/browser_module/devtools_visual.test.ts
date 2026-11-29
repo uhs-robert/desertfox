@@ -172,13 +172,13 @@ function make_document(url: string, toolbox_doc: unknown) {
   return doc;
 }
 
-function started({ table = TABLE as unknown, visual_table = protocol.DEVTOOLS_VISUAL_KEYS as unknown } = {}) {
+function started({ table = TABLE as unknown, visual_table = protocol.DEVTOOLS_VISUAL_KEYS as unknown, private_window = false } = {}) {
   const firefox = create_firefox();
   const copied: string[] = [];
-  firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string) => void copied.push(text) }) };
-  firefox.Components.interfaces.nsIClipboardHelper = {};
-  firefox.start_extension();
-  const window = firefox.make_window();
+  const flags: string[] = [];
+  firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string, _context: unknown, sensitivity: string) => void (copied.push(text), flags.push(sensitivity)) }) };
+  firefox.start_extension({ private_access: private_window });
+  const window = firefox.make_window({ private_window });
   window.load();
   window.add_tab();
   firefox.write_state(STATE);
@@ -240,7 +240,7 @@ function started({ table = TABLE as unknown, visual_table = protocol.DEVTOOLS_VI
     if (visual_table !== null) await push("devtools.visual_keys", visual_table);
     if (table !== null) await push("devtools.keys", table);
   };
-  return { firefox, window, copied, press, push, ready, markup_doc, console_doc, output, messages, input, inspector_doc, rules, rule, toolbar_text, debugger_doc, source, condition, stacktrace, filter, response_source };
+  return { firefox, window, copied, flags, press, push, ready, markup_doc, console_doc, output, messages, input, inspector_doc, rules, rule, toolbar_text, debugger_doc, source, condition, stacktrace, filter, response_source };
 }
 
 test("the hello says devtools_visual, so the extension may push the v row and the mode's keys", async () => {
@@ -261,6 +261,17 @@ test("v in the console output selects the first shown character, word moves exte
   assert.ok(press("y", output).prevented);
   assert.deepEqual(copied, ["selected"]);
   assert.equal(press("w", output).prevented, false, "the mode ended with the copy");
+});
+
+test("y in a private window's DevTools asks the clipboard helper for Sensitive, and in a normal window for NotSensitive", async () => {
+  for (const private_window of [true, false]) {
+    const { ready, press, output, copied, flags } = started({ private_window });
+    await ready();
+    press("v", output);
+    assert.ok(press("y", output).prevented);
+    assert.deepEqual(copied, ["selected"]);
+    assert.deepEqual(flags, [private_window ? "sensitive" : "not_sensitive"]);
+  }
 });
 
 test("v starts at the focused message when the focus sits inside the area", async () => {
