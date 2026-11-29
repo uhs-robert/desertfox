@@ -2,7 +2,7 @@
 // The request names keys, never a command: the extension finds a key path of its own keymap for the page whose native leaf runs the step, or a row of a mode's table that does, and the module runs only a native leaf of its own tree or a row of its own table at those keys.
 
 import type { AddressTree, MacroMode, ModuleArgs, ModuleHello } from "../shared/browser_module_protocol.ts";
-import { EXTENSION_TO_MODULE_KINDS, has_hello_feature, json_bytes, MACRO_MODES, MAX_SEQUENCE_KEYS, MESSAGE_ENVELOPE_BYTES, MODE_REPLAY_NOT_HERE, mode_replay_rows_text, refusal_text_of } from "../shared/browser_module_protocol.ts";
+import { EXTENSION_TO_MODULE_KINDS, has_hello_feature, json_bytes, MACRO_MODES, MAX_COUNT, MAX_MODE_KEY_COUNT, MAX_SEQUENCE_KEYS, MESSAGE_ENVELOPE_BYTES, MODE_REPLAY_NOT_HERE, mode_replay_rows_text, refusal_text_of } from "../shared/browser_module_protocol.ts";
 import { keymap_for_page, mode_leaf_at, native_allowed_by, native_leaf, token_of_captured_char, without_list_guard } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs, NativeAllowed } from "../shared/browser_module_scope.ts";
 import type { CommandDef } from "../shared/command.ts";
@@ -119,7 +119,7 @@ export function create_module_replay_step(deps: ModuleReplayDeps) {
     // The mode tables are the global keymap's, as the state's are.
     const mode_rows = keys || !has_hello_feature(hello, "macro_mode_keys") ? [] : mode_keys_of(stored, step, deps.check_args, macro_mode_rows(stored, deps.check_args, deps.mode_tables, hello));
     const rows = mode_replay_rows_text(mode_rows);
-    const request = keys ? { kind: REPLAY_STEP_KIND, args: { tab_id, keys: keys.join(" "), count: step.count ?? 0 } } : mode_rows.length > 0 ? { kind: MODE_REPLAY_STEP_KIND, args: { tab_id, rows, count: step.count ?? 0 } } : undefined;
+    const request = keys ? { kind: REPLAY_STEP_KIND, args: { tab_id, keys: keys.join(" "), count: step.count ?? 0 } } : mode_rows.length > 0 ? { kind: MODE_REPLAY_STEP_KIND, args: { tab_id, rows, count: Math.min(step.count ?? 0, mode_rows.every(({ mode }) => mode === "media") ? MAX_COUNT : MAX_MODE_KEY_COUNT) } } : undefined;
     if (!request) return undefined;
     const stop = async (message: string): Promise<RunResponse> => {
       const refusal = { id: step.id, message };

@@ -21,6 +21,7 @@ function make_tabs(count: number, overrides: Partial<TabInfo>[] = []): TabInfo[]
     id: 100 + index,
     index,
     pinned: false,
+    hidden: false,
     split_id: -1,
     // Every fixture tab counts as active unless a test says otherwise, so the focus rules apply to whichever tab a test closes.
     active: true,
@@ -92,6 +93,63 @@ test("next and prev wrap", async () => {
   await handlers.next(ctx_at(102));
   await handlers.prev(ctx_at(100));
   assert.deepEqual(log, ["activate 100", "activate 102"]);
+});
+
+test("next and prev step over a hidden neighbour", async () => {
+  const { handlers, log } = make_fake(make_tabs(4, [{}, {}, { hidden: true, active: false }]));
+  await handlers.next(ctx_at(101));
+  await handlers.prev(ctx_at(103));
+  assert.deepEqual(log, ["activate 103", "activate 101"]);
+});
+
+test("next and prev wrap past hidden tabs at the ends", async () => {
+  const { handlers, log } = make_fake(make_tabs(4, [{ hidden: true, active: false }, {}, {}, { hidden: true, active: false }]));
+  await handlers.next(ctx_at(102));
+  await handlers.prev(ctx_at(101));
+  assert.deepEqual(log, ["activate 101", "activate 102"]);
+});
+
+test("tab.goto counts visible tabs only", async () => {
+  const { handlers, log } = make_fake(make_tabs(5, [{ hidden: true, active: false }, {}, { hidden: true, active: false }, {}, { hidden: true, active: false }]));
+  await handlers.goto(ctx_at(101), { index: 1 });
+  await handlers.goto(ctx_at(101), { index: 2 });
+  await handlers.goto(ctx_at(101), { index: -1 });
+  await handlers.goto(ctx_at(101), { index: 0 });
+  assert.deepEqual(log, ["activate 101", "activate 103", "activate 103", "activate 103"]);
+});
+
+test("the active tab stays in the list when it is flagged hidden", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{ hidden: true, active: false }, { hidden: true }, { hidden: true, active: false }]));
+  await handlers.next(ctx_at(101));
+  assert.deepEqual(log, ["activate 101"]);
+});
+
+test("next, prev and goto with only the active tab visible activate that tab", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{ hidden: true, active: false }, {}, { hidden: true, active: false }]));
+  await handlers.next(ctx_at(101));
+  await handlers.prev(ctx_at(101));
+  await handlers.goto(ctx_at(101), { index: -1 });
+  assert.deepEqual(log, ["activate 101", "activate 101", "activate 101"]);
+});
+
+test("tab.close moves focus to a visible neighbour, never a hidden one", async () => {
+  const { handlers, log } = make_fake(make_tabs(4, [{ active: false }, {}, { hidden: true, active: false }, { active: false }]));
+  await handlers.close(ctx_at(101), { side: "none" });
+  assert.deepEqual(log, ["activate 103", "remove 101"]);
+});
+
+test("tab.close --side site focuses a visible tab and leaves hidden tabs of the site open", async () => {
+  const same = "https://same.test/";
+  const { handlers, log } = make_fake(make_tabs(5, [{ url: same, active: false }, { url: same }, { url: same, hidden: true, active: false }, { hidden: true, active: false }, { active: false }]));
+  await handlers.close(ctx_at(101), { side: "site" });
+  assert.deepEqual(log, ["activate 104", "remove 100,101"]);
+});
+
+test("tab.close all_before and all_after leave hidden tabs open", async () => {
+  const { handlers, log } = make_fake(make_tabs(5, [{ active: false }, { hidden: true, active: false }, {}, { hidden: true, active: false }, { active: false }]));
+  await handlers.close(ctx_at(102), { side: "all_before" });
+  await handlers.close(ctx_at(102), { side: "all_after" });
+  assert.deepEqual(log, ["remove 100", "remove 104"]);
 });
 
 const move_args = (over: Partial<{ tab: string; offset: number }> = {}) => ({ tab: "", offset: 0, ...over });

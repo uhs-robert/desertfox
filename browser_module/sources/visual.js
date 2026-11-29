@@ -951,7 +951,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         const op = char === undefined ? table.ops.get(keys) : find_op;
         if (op === undefined || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) || (FIND_CHAR_OPS.has(op) && char === undefined)) return { ok: false, error: "The keys do not run here" };
         try {
-          run_op(record, op, Math.max(1, count), char);
+          run_op(record, op, Math.min(MAX_COUNT, Math.max(1, count)), char);
         } catch (error) {
           core.log_once(`visual mode ended after an error: ${error}`);
           leave(win);
