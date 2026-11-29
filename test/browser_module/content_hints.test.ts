@@ -1595,8 +1595,9 @@ const picture = (left: number, top: number, { origin = OWN_ORIGIN, cors = 0, red
   el("img", left, top, { currentSrc: `${origin}p.png`, complete: true, naturalWidth: 40, naturalHeight: 30, getRequest: () => ({ CORSMode: cors, hadCrossOriginRedirects: redirected, imagePrincipal: { spec: origin } }), ...props });
 
 // A page document that makes canvases, and a parent that writes images. `drawn` lists the canvases and `written` what reached the clipboard.
-function picture_run(build: (root: Node) => void, png: () => Buffer = () => PNG_BYTES) {
-  const run = start_on({}, build);
+function picture_run(build: (root: Node) => void, png: () => Buffer = () => PNG_BYTES, options: Options = {}) {
+  const run = start_on(options, build);
+  const contexts: unknown[] = [];
   const drawn: { width: number; height: number; from: unknown }[] = [];
   const written: unknown[] = [];
   const decoded: ArrayBuffer[] = [];
@@ -1613,13 +1614,13 @@ function picture_run(build: (root: Node) => void, png: () => Buffer = () => PNG_
   classes["@mozilla.org/image/tools;1"] = { getService: () => ({ decodeImageFromArrayBuffer: (buffer: ArrayBuffer) => (decoded.push(buffer), { decoded: true, width: 40, height: 30 }) }) };
   classes["@mozilla.org/widget/transferable;1"] = {
     createInstance: () => {
-      const transferable = { init: () => undefined, addDataFlavor: () => undefined, set: undefined as unknown, setTransferData: (flavor: string, image: unknown) => void (transferable.set = { flavor, image }) };
+      const transferable = { init: (context: unknown) => void contexts.push(context), addDataFlavor: () => undefined, set: undefined as unknown, setTransferData: (flavor: string, image: unknown) => void (transferable.set = { flavor, image }) };
       return transferable;
     },
   };
   Object.assign(interfaces, { nsITransferable: {}, nsIClipboard: { kGlobalClipboard: 0 }, imgITools: {} });
   Object.assign(run.firefox.Services, { clipboard: { setData: (transferable: { set: unknown }) => void written.push(transferable.set) } });
-  return { run, drawn, written, decoded };
+  return { run, drawn, written, decoded, contexts };
 }
 
 test("a picture copy on a restricted host draws the page's own image in the frame script, writes the PNG to the clipboard in chrome, and sends nothing of it to the extension", async () => {
@@ -2059,4 +2060,62 @@ test("the drop's reply is foreign input: only a boolean counts, extra fields are
   run.chrome.press("Enter");
   await run.flush();
   assert.deepEqual(board.drags, [], "a source no longer on the page was dragged");
+});
+
+const LOAD_CONTEXT = { load_context_of_the_private_window: true };
+
+// Stands in for the parts of Firefox a private copy reaches: the window's load context and a transferable that remembers what it was given. `sets` lists each transferable the clipboard took.
+function with_private_clipboard(run: Run) {
+  const sets: { context: unknown; flavors: string[]; text: string | undefined }[] = [];
+  const { classes, interfaces } = run.firefox.Components;
+  classes["@mozilla.org/widget/transferable;1"] = {
+    createInstance: () => {
+      const entry = { context: undefined as unknown, flavors: [] as string[], text: undefined as string | undefined };
+      return { init: (context: unknown) => (entry.context = context), addDataFlavor: (flavor: string) => entry.flavors.push(flavor), setTransferData: (_flavor: string, value: { data: string }) => (entry.text = value.data), entry };
+    },
+  };
+  classes["@mozilla.org/supports-string;1"] = { createInstance: () => ({}) };
+  Object.assign(interfaces, { nsITransferable: {}, nsISupportsString: {}, nsILoadContext: {}, nsIClipboard: { kGlobalClipboard: 0 } });
+  Object.assign(run.chrome.win, { docShell: { QueryInterface: () => LOAD_CONTEXT } });
+  Object.assign(run.firefox.Services, { clipboard: { kGlobalClipboard: 0, setData: (transferable: { entry: (typeof sets)[number] }) => void sets.push(transferable.entry) } });
+  return sets;
+}
+
+test("a text copy from a private window goes on the clipboard as private data, and one from a normal window stays on the helper", async () => {
+  for (const private_window of [true, false]) {
+    const note = prose(20, 20, "a private note", { id: "note" });
+    const run = start_on({ private_window, private_access: true }, (root) => root.append(note, prose(20, 80, "another box of text")));
+    const sets = with_private_clipboard(run);
+    const { pick } = await labelled(run, 5, "copy_text", { filter: "every" });
+    assert.equal((await pick(note))?.ok, true);
+    if (private_window) {
+      assert.deepEqual(run.copied, [], "a private copy used the helper");
+      assert.deepEqual(sets, [{ context: LOAD_CONTEXT, flavors: ["text/plain"], text: "a private note" }]);
+    } else {
+      assert.deepEqual(run.copied, ["a private note"]);
+      assert.deepEqual(sets, [], "a normal copy was changed");
+    }
+  }
+});
+
+test("an older extension's yank from a private window is marked private too", async () => {
+  const run = start_on({ private_window: true, private_access: true }, listing().build);
+  const sets = with_private_clipboard(run);
+  const { pick } = await labelled(run, 6, "yank");
+  assert.equal((await pick(run.chrome.page_root.children[0]!))?.ok, true);
+  assert.deepEqual(run.copied, []);
+  assert.deepEqual(sets, [{ context: LOAD_CONTEXT, flavors: ["text/plain"], text: "https://addons.mozilla.org/en-US/firefox/addon/other/" }]);
+});
+
+test("a picture copy from a private window gives the transferable the window's load context, and a normal window gives none", async () => {
+  for (const private_window of [true, false]) {
+    const own = picture(20, 20);
+    const { run, written, contexts } = picture_run((root) => root.append(own), () => PNG_BYTES, { private_window, private_access: true });
+    Object.assign(run.chrome.win, { docShell: { QueryInterface: () => LOAD_CONTEXT } });
+    Object.assign(run.firefox.Components.interfaces, { nsILoadContext: {} });
+    const { pick } = await labelled(run, 5, "copy_image", { filter: "images" });
+    assert.equal((await pick(own))?.ok, true);
+    assert.equal(written.length, 1);
+    assert.deepEqual(contexts, [private_window ? LOAD_CONTEXT : null]);
+  }
 });

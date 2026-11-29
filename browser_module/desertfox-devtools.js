@@ -1100,7 +1100,7 @@
       const text = mode.doc.defaultView.getSelection().toString();
       if (text.length === 0) return;
       if (text.length > MAX_COPY_CHARS) return core.log_once(OVER_COPY_CAP);
-      Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(text);
+      core.copy_text(text, mode.win);
     }
 
     // CodeMirror fills the clipboard from its own selection on the copy command. The listener runs after CodeMirror's own, on the way up, and empties a copy over the cap.

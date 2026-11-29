@@ -27,6 +27,8 @@
 //   mode_owner(win)            In the sandbox: the owner whose mode holds `win`, or undefined.
 //   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a flag), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
+//   copy_text(text, win)       Copies text to the clipboard. A private window's copy is marked private (see `private_load_context`).
+//   private_load_context(win)  The window's nsILoadContext when the window is private, else null. `Transferable.init` takes it, so a clipboard copy from a private window is marked private. `win` is a chrome window or a page's window.
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURE_BITS below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
@@ -1633,6 +1635,24 @@
         else content_pages = Object.freeze({ ...route });
       },
       content_pages: () => content_pages,
+      private_load_context(win) {
+        return PrivateBrowsingUtils.isWindowPrivate(win) ? win.docShell.QueryInterface(Components.interfaces.nsILoadContext) : null;
+      },
+      // A private copy sets its own transferable: the clipboard helper's document argument made the copy fail (measured, see the visual feature). A copy from a normal window stays on the helper, as before.
+      copy_text(text, win) {
+        const context = core.private_load_context(win);
+        if (!context) {
+          Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(text);
+          return;
+        }
+        const transfer = Components.classes["@mozilla.org/widget/transferable;1"].createInstance(Components.interfaces.nsITransferable);
+        transfer.init(context);
+        transfer.addDataFlavor("text/plain");
+        const string = Components.classes["@mozilla.org/supports-string;1"].createInstance(Components.interfaces.nsISupportsString);
+        string.data = text;
+        transfer.setTransferData("text/plain", string);
+        Services.clipboard.setData(transfer, null, Services.clipboard.kGlobalClipboard);
+      },
       share_grab(lent) {
         if (grab) log_once("two feature files share a grab, the first one stays");
         else grab = Object.freeze({ ...lent });

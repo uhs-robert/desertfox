@@ -2048,8 +2048,8 @@
       if (page?.action === GRAB_ACTION) return pick_grab(win, target, look, page, keyed);
       if (VISUAL_ACTIONS.includes(page?.action)) return start_visual(win, element, page);
       if (page?.action === INSPECT_ACTION) return inspect_own_frame(win, element, page);
-      if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(element, page.action) : { ok: false, error: "Type the hint key to pick this" };
-      if (page?.action === IMAGE_ACTION) return keyed ? copy_image_of(element) : { ok: false, error: "Type the hint key to pick this" };
+      if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(win, element, page.action) : { ok: false, error: "Type the hint key to pick this" };
+      if (page?.action === IMAGE_ACTION) return keyed ? copy_image_of(win, element) : { ok: false, error: "Type the hint key to pick this" };
       // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
       if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
       // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
@@ -2184,8 +2184,8 @@
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
       if (page.action === INSPECT_ACTION) return inspect_frame(win, page.browser, picked.ref);
       if (page.action === MEDIA_MODE_ACTION) return start_media_mode(win, page.browser, picked.ref);
-      if (TEXT_ACTIONS.includes(page.action)) return copy_string(picked.text);
-      if (page.action === IMAGE_ACTION) return copy_png(picked.png);
+      if (TEXT_ACTIONS.includes(page.action)) return copy_string(win, picked.text);
+      if (page.action === IMAGE_ACTION) return copy_png(win, picked.png);
       return run_link(win, picked.href, page.action, keep);
     }
 
@@ -2388,10 +2388,10 @@
       return new TextDecoder().decode(bytes.subarray(0, end));
     }
 
-    function copy_string(text) {
+    function copy_string(win, text) {
       if (typeof text !== "string" || text.trim() === "") return { ok: false, error: COPY_ERRORS.nothing };
       try {
-        Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(cut_to_copy_cap(text));
+        core.copy_text(cut_to_copy_cap(text), win);
         return { ok: true };
       } catch (_) {
         return { ok: false, error: COPY_ERRORS.failed };
@@ -2401,7 +2401,7 @@
     const IMAGE_ERRORS = { not_loaded: "The image is not loaded", too_large: "The image is too large to copy" };
 
     // The PNG goes into the clipboard as an image, from a base64 text whose bytes the caller has not yet checked. Nothing of it goes to the extension.
-    function copy_png(base64) {
+    function copy_png(win, base64) {
       try {
         if (typeof base64 !== "string" || base64 === "") return { ok: false, error: COPY_ERRORS.failed };
         const bytes = ChromeUtils.base64URLDecode(base64.replace(/\+/g, "-").replace(/\//g, "_"), { padding: "ignore" });
@@ -2411,7 +2411,7 @@
         // The size the PNG declares is only known after the decode, and a content process could send a small PNG of huge dimensions.
         if (!(image.width * image.height <= MAX_IMAGE_PIXELS)) return { ok: false, error: IMAGE_ERRORS.too_large };
         const transferable = Components.classes["@mozilla.org/widget/transferable;1"].createInstance(Components.interfaces.nsITransferable);
-        transferable.init(null);
+        transferable.init(core.private_load_context(win));
         transferable.addDataFlavor("image/png");
         transferable.setTransferData("image/png", image);
         Services.clipboard.setData(transferable, null, Components.interfaces.nsIClipboard.kGlobalClipboard);
@@ -2422,7 +2422,7 @@
     }
 
     // A picture of a page that runs in the parent process. Such a page also shows moz-extension: icons and remote images, and its canvas reads any of them. No taint check is needed: the page already shows the picture, and the pixels go only to the user's clipboard after a label the user typed.
-    function copy_image_of(element) {
+    function copy_image_of(win, element) {
       try {
         if (!image_loaded(element)) return { ok: false, error: IMAGE_ERRORS.not_loaded };
         if (element.naturalWidth * element.naturalHeight > MAX_IMAGE_PIXELS) return { ok: false, error: IMAGE_ERRORS.too_large };
@@ -2432,7 +2432,7 @@
         canvas.getContext("2d").drawImage(element, 0, 0);
         const url = canvas.toDataURL("image/png");
         const prefix = "data:image/png;base64,";
-        return url.startsWith(prefix) ? copy_png(url.slice(prefix.length)) : { ok: false, error: COPY_ERRORS.failed };
+        return url.startsWith(prefix) ? copy_png(win, url.slice(prefix.length)) : { ok: false, error: COPY_ERRORS.failed };
       } catch (_) {
         return { ok: false, error: COPY_ERRORS.failed };
       }
@@ -2479,11 +2479,11 @@
     // A password field's value is no text of the page, but its markup can carry one, so a copy of a box that holds one is refused. A template's content is no child of the template, yet the markup holds it, so the walk goes into it.
     const holds_password = (root) => root.matches?.("input[type=password]") === true || [...root.querySelectorAll("input[type=password], template")].some((inner) => inner.localName === "input" || holds_password(inner.content));
 
-    function copy_text_of(element, action) {
+    function copy_text_of(win, element, action) {
       try {
-        if (action === "copy_selector") return copy_string(selector_of(element));
+        if (action === "copy_selector") return copy_string(win, selector_of(element));
         if (holds_password(element)) return { ok: false, error: COPY_ERRORS.password };
-        return copy_string(action === "copy_html" ? element.outerHTML : String(element.textContent ?? "").trim());
+        return copy_string(win, action === "copy_html" ? element.outerHTML : String(element.textContent ?? "").trim());
       } catch (_) {
         return { ok: false, error: COPY_ERRORS.failed };
       }
@@ -2498,7 +2498,7 @@
         return { ok: true };
       }
       if (action === "yank") {
-        Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(address);
+        core.copy_text(address, win);
         return { ok: true };
       }
       if (!LINK_ACTIONS.includes(action)) return { ok: false, error: "This hint does not run on this page" };

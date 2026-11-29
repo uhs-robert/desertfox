@@ -172,13 +172,13 @@ function make_document(url: string, toolbox_doc: unknown) {
   return doc;
 }
 
-function started({ table = TABLE as unknown, visual_table = protocol.DEVTOOLS_VISUAL_KEYS as unknown } = {}) {
+function started({ table = TABLE as unknown, visual_table = protocol.DEVTOOLS_VISUAL_KEYS as unknown, private_window = false } = {}) {
   const firefox = create_firefox();
   const copied: string[] = [];
   firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string) => void copied.push(text) }) };
   firefox.Components.interfaces.nsIClipboardHelper = {};
-  firefox.start_extension();
-  const window = firefox.make_window();
+  firefox.start_extension({ private_access: private_window });
+  const window = firefox.make_window({ private_window });
   window.load();
   window.add_tab();
   firefox.write_state(STATE);
@@ -261,6 +261,35 @@ test("v in the console output selects the first shown character, word moves exte
   assert.ok(press("y", output).prevented);
   assert.deepEqual(copied, ["selected"]);
   assert.equal(press("w", output).prevented, false, "the mode ended with the copy");
+});
+
+test("y in a private window's DevTools copies as private data, and in a normal window through the helper", async () => {
+  for (const private_window of [true, false]) {
+    const { ready, press, output, copied, firefox, window } = started({ private_window });
+    const load_context = { private_load_context: true };
+    const sets: { context: unknown; flavors: string[]; text: string | undefined }[] = [];
+    const { classes, interfaces } = firefox.Components;
+    classes["@mozilla.org/widget/transferable;1"] = {
+      createInstance: () => {
+        const entry = { context: undefined as unknown, flavors: [] as string[], text: undefined as string | undefined };
+        return { init: (context: unknown) => (entry.context = context), addDataFlavor: (flavor: string) => entry.flavors.push(flavor), setTransferData: (_flavor: string, value: { data: string }) => (entry.text = value.data), entry };
+      },
+    };
+    classes["@mozilla.org/supports-string;1"] = { createInstance: () => ({}) };
+    Object.assign(interfaces, { nsITransferable: {}, nsISupportsString: {}, nsILoadContext: {} });
+    Object.assign(window.win, { docShell: { QueryInterface: () => load_context } });
+    Object.assign(firefox.Services, { clipboard: { kGlobalClipboard: 0, setData: (transferable: { entry: (typeof sets)[number] }) => void sets.push(transferable.entry) } });
+    await ready();
+    press("v", output);
+    assert.ok(press("y", output).prevented);
+    if (private_window) {
+      assert.deepEqual(copied, [], "a private copy used the helper");
+      assert.deepEqual(sets, [{ context: load_context, flavors: ["text/plain"], text: "selected" }]);
+    } else {
+      assert.deepEqual(copied, ["selected"]);
+      assert.deepEqual(sets, [], "a normal copy was changed");
+    }
+  }
 });
 
 test("v starts at the focused message when the focus sits inside the area", async () => {

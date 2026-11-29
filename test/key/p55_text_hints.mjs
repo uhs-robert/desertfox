@@ -169,6 +169,34 @@ export async function run_cases(context) {
     expect(names_it, `;yc copied ${JSON.stringify(selector)}, which does not name the heading alone`);
   });
 
+  // A copy of a private window goes on as private data (a transferable with the window's load context). A script cannot read that flag back, so the case shows the private route runs in Firefox and the text still lands. The unit tests check the flag's route.
+  await run_case(";yt in a private window copies the page's text as private data", async () => {
+    const EXTENSION_ID = "desertfox@uhs-robert";
+    const set_access = (allowed) =>
+      chrome(`(async () => {
+        const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+        const { extension } = WebExtensionPolicy.getByID("${EXTENSION_ID}");
+        const change = { permissions: ["internal:privateBrowsingAllowed"], origins: [] };
+        await (${allowed} ? ExtensionPermissions.add("${EXTENSION_ID}", change, extension) : ExtensionPermissions.remove("${EXTENSION_ID}", change, extension));
+      })()`);
+    const access_before = await chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").privateBrowsingAllowed)()`);
+    on_teardown(() => set_access(access_before));
+    await set_access(true);
+    on_teardown(() => steps.close_private_windows({ focus_main: true }));
+    await chrome(`(async () => {
+      const w = ${W}.OpenBrowserWindow({ private: true });
+      await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished"));
+    })()`);
+    await poll_until("the private window to be the newest", () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); return PrivateBrowsingUtils.isWindowPrivate(${W}); })()`), { timeout_ms: 10000 });
+    await poll_until("the private window to hold the focus", () => chrome(`(async () => Services.focus.activeWindow === ${W})()`), { timeout_ms: 10000 });
+    await open_tab("about:support");
+    await poll_until("about:support to load", () => in_selected_page(`(win) => win.document.readyState === "complete" && !!win.document.querySelector("h1")`), { timeout_ms: 10000 });
+    await focus_page();
+    const expected = (await in_selected_page(`(win) => win.document.querySelector("h1").textContent`)).trim();
+    const text = await copy_with([";", "y", "t"], "h1", ";yt in a private window");
+    expect(text.trim() === expected, `;yt copied ${JSON.stringify(text)}, not ${JSON.stringify(expected)}`);
+  });
+
   // ;u types `hint --custom ` into the command line, and that command needs a page. The module claims no key for it, so nothing opens on a locked page.
   await tab_case(";u on about:support opens no command line panel and starts no hints", async () => {
     await home("th_custom");
