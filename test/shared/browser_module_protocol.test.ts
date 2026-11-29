@@ -10,6 +10,9 @@ import {
   BROWSER_MODULE_PROTOCOL_VERSION as V,
   MAX_NOTICE_COUNT,
   MODULE_NOTICES,
+  MEDIA_REFUSAL_NOTICES,
+  notice_refusal,
+  refusal_text_of,
   MODULE_NOTICE_IDS,
   SIDEBAR_ONCE_KIND,
   POSITION_OPS,
@@ -200,8 +203,8 @@ const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args
 const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", args: { axis: "x" }, ...patch });
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
-  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.replay_stop"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "macro.replay_step"]);
+  assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -1016,4 +1019,11 @@ test("the media mode table keeps its rows and pass keys, skips a row it does not
     { pass: [] },
     "rows",
   ]) assert.equal(media_keys_of(bad), undefined, JSON.stringify(bad).slice(0, 80));
+});
+
+test("the media refusals are the media notices of the warning kind", () => {
+  assert.deepEqual(MEDIA_REFUSAL_NOTICES, MODULE_NOTICE_IDS.filter((id) => id.startsWith("media_") && MODULE_NOTICES[id].kind === "warning"));
+  assert.equal(refusal_text_of(notice_refusal("media_no_video")), "No video on this page");
+  assert.equal(refusal_text_of("notice:nothing"), "notice:nothing", "an unknown id stays as it came");
+  assert.equal(refusal_text_of("No mark a"), "No mark a");
 });

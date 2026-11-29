@@ -134,6 +134,8 @@
     const MAX_MEDIA_KEY_ROWS = 64;
     const MAX_MEDIA_PASS_KEYS = 16;
     const MEDIA_APPLY_NOT_MINE = "The browser module has no media on this page";
+    const MEDIA_REFUSAL_NOTICES = ["media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "media_no_captions", "media_no_quality"];
+    const NOTICE_REFUSAL_PREFIX = "notice:";
     const MAX_KEY_TOKENS = 2;
     const MAX_COUNT = 999999;
     const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
@@ -219,12 +221,20 @@
         return void 0;
       });
     }
-    function run_row(record, row, count) {
-      if (row.value === "percent" && count === 0) return;
+    function outcome_of(win, tab, notice, replayed) {
+      const refused = !!notice && MEDIA_REFUSAL_NOTICES.includes(notice.notice);
+      if (notice && !(replayed && refused)) show_notice(win, tab, notice);
+      return refused ? { ok: false, error: NOTICE_REFUSAL_PREFIX + notice.notice } : { ok: true };
+    }
+    function run_row(record, row, count, replayed = false) {
+      if (row.value === "percent" && count === 0) return Promise.resolve({ ok: true });
       const args = { action: row.action, ...row.value !== void 0 && { value: row.value }, ...count > 0 && { times: count } };
-      act(record.browser, args, { gesture: true, reader_only: false }).then(
-        (notice) => notice && show_notice(record.win, record.tab, notice),
-        (error) => core2.log_once(`a media mode key failed: ${error}`)
+      return act(record.browser, args, { gesture: true, reader_only: false }).then(
+        (notice) => outcome_of(record.win, record.tab, notice, replayed),
+        (error) => {
+          core2.log_once(`a media mode key failed: ${error}`);
+          return { ok: false, error: NOTICE_REFUSAL_PREFIX + "media_failed" };
+        }
       );
     }
     function walk_path(win, first_event, event) {
@@ -247,6 +257,8 @@
       }
       if (token === "<Escape>") {
         leave(win);
+        const leave_keys = [...table.rows].find(([, row2]) => row2.action === "leave")?.[0];
+        if (leave_keys !== void 0) core2.macro_report?.(win, browser, MODE_OWNER, leave_keys.split(" "), 0, event);
         return true;
       }
       if (core2.normal_once_keys?.(win).includes(token)) return false;
@@ -272,7 +284,8 @@
       if (row === void 0) return table.pass.has(token) ? false : "page";
       if (row.action === "leave") leave(win);
       else if (row.action === "which_key") return core2.show_root_list(win, "media") === true ? true : "page";
-      else run_row(record, row, count);
+      else void run_row(record, row, count);
+      core2.macro_report?.(win, browser, MODE_OWNER, after_prefix === void 0 ? [token] : [prefix, token], count, event);
       return true;
     }
     const ended_listener = (message) => {
@@ -290,12 +303,16 @@
       args: { action: ACTION_ARG, value: VALUE_ARG, times: TIMES_ARG },
       // The core runs a command only for the user's own key, so a play or a picture-in-picture may count as user input here.
       // `pin` comes only from a `;M` pick of chrome hints, which runs the command with the reference its frame script made. No key or request carries one.
-      run({ window: win, browser, tab, args, pin }) {
+      // The promise settles with the outcome once the act is done, so a macro replay's next step (a mode key after `aa`) finds the mode started, and a step that found no video stops the replay. A replay runs with `instant`.
+      run({ window: win, browser, tab, args, pin, instant }) {
         if (!core2.may_act(win) || win.gBrowser?.selectedBrowser !== browser) return;
         const done = args.action === "enter" ? enter(win, browser, tab, pin) : act(browser, args, { gesture: true, reader_only: false });
-        done.then(
-          (notice) => notice && show_notice(win, tab, notice),
-          (error) => core2.log_once(`a media key failed: ${error}`)
+        return done.then(
+          (notice) => outcome_of(win, tab, notice, instant === true),
+          (error) => {
+            core2.log_once(`a media key failed: ${error}`);
+            return { ok: false, error: NOTICE_REFUSAL_PREFIX + "media_failed" };
+          }
         );
       }
     });
@@ -346,6 +363,21 @@
       core2.on_hello?.(() => {
         table = void 0;
         leave_all();
+      });
+      core2.define_mode_replay?.(MODE_OWNER, {
+        modes: [MODE_OWNER],
+        run({ window: win, browser, rows, count }) {
+          const record = modes.get(win);
+          if (!record || record.browser !== browser || browser.innerWindowID !== record.inner || !table) return { ok: false, error: "Not in media mode" };
+          const keys = rows.get(MODE_OWNER).join(" ");
+          const row = table.rows.get(keys);
+          if (!row || row.action === "which_key") return { ok: false, error: "The keys do not run here" };
+          if (row.action === "leave") {
+            leave(win);
+            return { ok: true };
+          }
+          return run_row(record, row, count, true);
+        }
       });
     }
     Services.mm.addMessageListener(MESSAGE_PREFIX + "done", reply_listener);

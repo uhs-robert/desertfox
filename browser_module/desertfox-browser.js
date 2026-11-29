@@ -106,6 +106,10 @@
 //                              feed gives { op } for a row the key ends, { pending: true } for keys that begin a longer row, and undefined for a key no row takes or a mode with no rows. It reports the half-typed keys itself (set_pending_keys with the source `keymap:<mode>`), and starts again when another source took the pending keys.
 //                              reset drops what `win` holds half typed, of `mode` only when given. A surface calls it when its surface opens or closes. The first one stays.
 //   keymap_modes()             In the sandbox: that matcher, or undefined while no feature lent one.
+//   share_macro_report(report)  In the sandbox: the commands feature lends its macro reporter, report(win, browser, mode, keys, count, event), which sends a key of a mode (MACRO_MODES below) as `macro.mode_step` while a macro records in the window's privacy. The first one stays.
+//   macro_report(win, browser, mode, keys, count, event)  In the sandbox: a mode's own key ran: `keys` the tokens of its row, `count` the typed count or 0, `event` the keydown. Nothing without a lent reporter.
+//   define_mode_replay(owner, { modes, run })  In the sandbox: the feature `owner` (as enter_mode names it) replays a macro step in its `modes`. run({ window, browser, tab, rows, count }) gets a Map of each of its modes to the key tokens of the row that runs the step there, runs the row of the mode it holds the window in, and gives { ok, error? } or its promise. The first one per owner stays.
+//   mode_replays()             In the sandbox: a Map of owner to { modes, run }, for the commands feature's `macro.mode_replay_step`.
 //   keep_picked_links(tag, pairs, tab)  In the sandbox: a copy pick of a page hint session leaves its [address, text] pairs here, under the session's number and the tab it was picked in. A later call replaces them.
 //   take_picked_links(tag, tab)  In the sandbox: those pairs once, for `page_links.read` with the scope `picked:<tag>`, only for the same session and tab, or undefined.
 // A feature file either lets an error in its start throw, and the core then turns the module off for the session, or undoes its own start and stays off alone. Either way no half of a feature takes keys.
@@ -199,6 +203,7 @@
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
     const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
+    const MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
     const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused"];
     const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
     const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
@@ -244,6 +249,7 @@
       "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: 256 },
       "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: 256 },
       "macro.replay_step": { args: { tab_id: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
+      "macro.mode_replay_step": { args: { tab_id: "int", rows: "text", count: "int" }, reply: true, max_bytes: 1024 },
     };
     const MODULE_TO_EXTENSION_KINDS = {
       page_call: { args: { tab_id: "int", document_id: "int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
@@ -266,6 +272,7 @@
       "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
       page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: 512 },
       "macro.step": { args: { keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: 512 },
+      "macro.mode_step": { args: { mode: "macro_mode", keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: 512 },
       "macro.replay_stop": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
     };
     const MODULE_VERSION = "1.0.0";
@@ -484,7 +491,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28 };
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29 };
     // The extension drops a longer `b` whole.
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
@@ -1128,6 +1135,7 @@
       if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.includes(value);
       if (kind === "position_op") return POSITION_OPS.includes(value);
       if (kind === "visual_mode") return VISUAL_REPORT_MODES.includes(value);
+      if (kind === "macro_mode") return MACRO_MODES.includes(value);
       if (kind === "media_action") return MODULE_MEDIA_ACTIONS.includes(value);
       if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.includes(value);
       if (kind === "module_notice") return MODULE_NOTICE_IDS.includes(value);
@@ -1364,6 +1372,8 @@
     let grab;
     let item_lists;
     let keymap_modes;
+    let macro_reporter;
+    const mode_replays = new Map();
     // The addresses a page hint session's copy picks kept, read once (`take_picked_links`). The cap is the page links feature's.
     let picked_links;
     const MAX_PICKED_LINKS = 500;
@@ -1698,6 +1708,16 @@
         else keymap_modes = Object.freeze({ ...lent });
       },
       keymap_modes: () => keymap_modes,
+      share_macro_report(report) {
+        if (macro_reporter || typeof report !== "function") log_once("a second macro reporter was refused, the first one stays");
+        else macro_reporter = report;
+      },
+      macro_report: (win, browser, mode, keys, count, event) => macro_reporter?.(win, browser, mode, keys, count, event),
+      define_mode_replay(owner, spec) {
+        if (typeof owner !== "string" || mode_replays.has(owner) || !Array.isArray(spec?.modes) || typeof spec.run !== "function") return log_once(`a mode replay of ${owner} was refused`);
+        mode_replays.set(owner, Object.freeze({ modes: spec.modes.filter((mode) => MACRO_MODES.includes(mode)), run: spec.run }));
+      },
+      mode_replays: () => new Map(mode_replays),
       keep_picked_links(tag, pairs, tab) {
         picked_links = Number.isSafeInteger(tag) && Array.isArray(pairs) ? { tag, tab, pairs: pairs.slice(0, MAX_PICKED_LINKS) } : undefined;
       },

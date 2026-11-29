@@ -12,7 +12,7 @@ const turns = async (count = 5) => {
   for (let turn = 0; turn < count; turn++) await new Promise((resolve) => setImmediate(resolve));
 };
 
-type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean };
+type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean | Promise<unknown> };
 type Sent = { browser: unknown; name: string; data: Record<string, unknown> };
 
 function world({ enabled = true } = {}) {
@@ -63,7 +63,7 @@ test("the copies of the protocol's media lists and notice gap match it", () => {
 
 test("a media key asks the selected tab's frame script, as user input, and shows what the frame script did", async () => {
   const { key, asked, answer, notices } = world();
-  assert.equal(key({ action: "play_pause" }), true);
+  assert.equal(typeof (key({ action: "play_pause" }) as Promise<unknown>).then, "function", "the run gives the promise of the act, so a replay waits for it");
   const [sent] = asked();
   assert.ok(sent);
   assert.deepEqual(plain(sent.data), { req: sent.data.req, inner: 10, action: "play_pause", gesture: true, reader_only: false });

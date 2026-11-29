@@ -1,9 +1,9 @@
-// The browser module's end of a macro replay on a locked page: a step that runs in the page code (a scroll, a mark, a page key) goes to the module as `macro.replay_step` (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
-// The request names keys, never a command: the extension finds a key path of its own keymap for the page whose native leaf runs the step, and the module runs only a native leaf of its own tree at those keys.
+// The browser module's end of a macro replay on a locked page: a step that runs in the page code (a scroll, a mark, a page key) goes to the module as `macro.replay_step`, and a key of one of the module's own modes (the media mode's `m`) as `macro.mode_replay_step` (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
+// The request names keys, never a command: the extension finds a key path of its own keymap for the page whose native leaf runs the step, or a row of a mode's table that does, and the module runs only a native leaf of its own tree or a row of its own table at those keys.
 
-import type { AddressTree, ModuleArgs, ModuleHello } from "../shared/browser_module_protocol.ts";
-import { has_hello_feature, MAX_SEQUENCE_KEYS } from "../shared/browser_module_protocol.ts";
-import { keymap_for_page, native_allowed_by, native_leaf, without_list_guard } from "../shared/browser_module_scope.ts";
+import type { AddressTree, MacroMode, ModuleArgs, ModuleHello } from "../shared/browser_module_protocol.ts";
+import { EXTENSION_TO_MODULE_KINDS, has_hello_feature, json_bytes, MACRO_MODES, MAX_SEQUENCE_KEYS, MESSAGE_ENVELOPE_BYTES, MODE_REPLAY_NOT_HERE, mode_replay_rows_text, refusal_text_of } from "../shared/browser_module_protocol.ts";
+import { keymap_for_page, mode_leaf_at, native_allowed_by, native_leaf, without_list_guard } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs, NativeAllowed } from "../shared/browser_module_scope.ts";
 import type { CommandDef } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
@@ -13,9 +13,14 @@ import type { CompiledKeymap, TreeBranch, TreeNode } from "../shared/prefix_tree
 import { best_effort, refused_as } from "../shared/swallow.ts";
 import { MODULE_ANSWER_MS, NEEDS_MODULE } from "./browser_module_call.ts";
 import type { CallResult } from "./browser_module_call.ts";
+import { macro_mode_rows } from "./browser_module_macro_modes.ts";
+import type { MacroModeRows, MacroModeTable } from "./browser_module_macro_modes.ts";
 import type { StepPlace } from "./macro_replay.ts";
 
 export const REPLAY_STEP_KIND = "macro.replay_step";
+export const MODE_REPLAY_STEP_KIND = "macro.mode_replay_step";
+// The room the `rows` text has in the request, past the envelope.
+const MODE_REPLAY_ROWS_BYTES = (EXTENSION_TO_MODULE_KINDS[MODE_REPLAY_STEP_KIND]?.max_bytes ?? 0) - MESSAGE_ENVELOPE_BYTES;
 const STOPPED: unique symbol = Symbol("stopped");
 // Past the module's worst case for one step: a mark or jump key waits twice on the frame script (`REPLY_MS`, 3 s, in browser_module/desertfox-page-keys.js) and once on the extension's `page_position` answer.
 export const REPLAY_STEP_ANSWER_MS = 2 * 3000 + 2 * MODULE_ANSWER_MS;
@@ -54,9 +59,31 @@ export function native_keys_of(keymap: CompiledKeymap | undefined, step: BoundIn
   return undefined;
 }
 
+// Per mode, the shortest replay row whose leaf runs `step` alone, its count aside. A leaf of two steps (item mode's `zt`) runs no row here, since a replay sends one step at a time.
+// A step whose args need its count to check (a percent seek) compares as recorded, since both came from a leaf's own args.
+export function mode_keys_of(keymap: CompiledKeymap | undefined, step: BoundInvocation, check_args: CheckCommandArgs, rows: Partial<Record<MacroMode, MacroModeRows>> = macro_mode_rows(keymap, check_args)): { mode: MacroMode; keys: string[] }[] {
+  const wanted = check_args(step.id, step.args);
+  const wanted_text = args_text(wanted ?? step.args);
+  const as_compared = (args: Record<string, unknown> | undefined) => args_text(wanted ? check_args(step.id, args) : args);
+  const found: { mode: MacroMode; keys: string[] }[] = [];
+  for (const mode of MACRO_MODES) {
+    const runs = (rows[mode]?.replay ?? []).filter((keys) => {
+      const steps = mode_leaf_at(keymap, mode, keys)?.steps.filter((each) => !each.leave);
+      const only = steps?.length === 1 ? steps[0]! : undefined;
+      return only?.invocation.id === step.id && only.capture === undefined && as_compared(only.invocation.args) === wanted_text;
+    });
+    const shortest = runs.sort((a, b) => a.length - b.length)[0];
+    if (shortest) found.push({ mode, keys: shortest });
+  }
+  return found;
+}
+
+// A step runs in the page: in the page code, or in the background on the page's media.
+const needs_page = (command: Pick<CommandDef, "runs_in" | "needs"> | undefined): boolean => command?.runs_in === "content" || command?.needs?.includes("content") === true;
+
 export type ModuleReplayDeps = {
   read_hello: () => Promise<ModuleHello | undefined>;
-  get_command: (id: string) => Pick<CommandDef, "runs_in"> | undefined;
+  get_command: (id: string) => Pick<CommandDef, "runs_in" | "needs"> | undefined;
   is_disabled: () => Promise<boolean>;
   // The tab's top frame has page code. A web frame inside a locked page (about:preferences loads some as it scrolls) runs content.js too, but the step runs in the top frame.
   has_content_script: (tab_id: number) => Promise<boolean>;
@@ -65,35 +92,44 @@ export type ModuleReplayDeps = {
   read_keymap: () => Promise<CompiledKeymap | undefined>;
   published_address_trees: () => Promise<readonly AddressTree[]>;
   check_args: CheckCommandArgs;
+  // The mode tables, MACRO_MODE_TABLES unless given.
+  mode_tables?: Partial<Record<MacroMode, MacroModeTable>>;
   call: (kind: string, args: ModuleArgs, answer_ms: number) => Promise<CallResult>;
   show_refusal: (tab_id: number, refusal: Refusal) => Promise<unknown>;
 };
 
-// Runs one replay step through the module, or answers undefined to leave it to the router: a background step, a tab with page code, a module without `macro_replay`, or a step no native key of the page runs. The router then refuses those with "needs a page DesertFox runs on".
+// Runs one replay step through the module, or answers undefined to leave it to the router: a step that needs no page, a tab with page code, a module without `macro_replay`, or a step no native key of the page runs and no mode row either (or the module lacks `macro_mode_keys`). The router then refuses those with "needs a page DesertFox runs on".
 // A refusal shows here, as the router shows its own. The module answers a mark or jump step once it moved the page, so the next step never overtakes it. A call that got no answer is not run again some other way, because the module may have run it.
 export function create_module_replay_step(deps: ModuleReplayDeps) {
   // `lost_reply` is the replay's own question for a step whose answer was lost: true when the tab navigated, which makes the step done, as on the router path.
   return async (step: BoundInvocation, place: StepPlace, lost_reply?: () => Promise<boolean>): Promise<RunResponse | undefined> => {
     const { tab_id } = place;
-    const command = deps.get_command(step.id);
-    if (tab_id === undefined || command?.runs_in !== "content") return undefined;
+    if (tab_id === undefined || !needs_page(deps.get_command(step.id))) return undefined;
     const hello = await deps.read_hello();
     if (!has_hello_feature(hello, "macro_replay") || (await deps.is_disabled()) || (await deps.has_content_script(tab_id))) return undefined;
     const tab = await deps.read_tab(tab_id);
     if (!tab) return undefined;
-    const keymap = keymap_for_page(await deps.read_keymap(), tab, await deps.published_address_trees());
-    const keys = native_keys_of(keymap, step, deps.check_args, native_allowed_by(hello));
-    if (!keys) return undefined;
+    const stored = await deps.read_keymap();
+    const keys = native_keys_of(keymap_for_page(stored, tab, await deps.published_address_trees()), step, deps.check_args, native_allowed_by(hello));
+    // The mode tables are the global keymap's, as the state's are.
+    const mode_rows = keys || !has_hello_feature(hello, "macro_mode_keys") ? [] : mode_keys_of(stored, step, deps.check_args, macro_mode_rows(stored, deps.check_args, deps.mode_tables));
+    const rows = mode_replay_rows_text(mode_rows);
+    const request = keys ? { kind: REPLAY_STEP_KIND, args: { tab_id, keys: keys.join(" "), count: step.count ?? 0 } } : mode_rows.length > 0 ? { kind: MODE_REPLAY_STEP_KIND, args: { tab_id, rows, count: step.count ?? 0 } } : undefined;
+    if (!request) return undefined;
+    const stop = async (message: string): Promise<RunResponse> => {
+      const refusal = { id: step.id, message };
+      await best_effort(deps.show_refusal(tab_id, refusal));
+      return { ok: false, refusal };
+    };
+    if (!keys && (json_bytes(rows) ?? Number.POSITIVE_INFINITY) > MODE_REPLAY_ROWS_BYTES) return stop(`Macro stopped at step ${place.step_number}: its mode keys are too long for the browser module`);
     // Escape during the reads above sends nothing.
     if (place.is_stopped?.()) return { ok: true, cancelled: true };
     // Escape ends the replay without the answer, which can take REPLAY_STEP_ANSWER_MS. The step is never sent again, and an answer that comes later finds no replay.
-    const ran = await Promise.race([deps.call(REPLAY_STEP_KIND, { tab_id, keys: keys.join(" "), count: step.count ?? 0 }, REPLAY_STEP_ANSWER_MS), ...(place.stopped ? [place.stopped.then((): typeof STOPPED => STOPPED)] : [])]);
+    const ran = await Promise.race([deps.call(request.kind, request.args, REPLAY_STEP_ANSWER_MS), ...(place.stopped ? [place.stopped.then((): typeof STOPPED => STOPPED)] : [])]);
     if (ran === STOPPED) return { ok: true, cancelled: true };
     if (ran.ok || (ran.unanswered === true && (await refused_as(lost_reply?.() ?? Promise.resolve(false), false)))) return { ok: true };
-    if (ran.error === NEEDS_MODULE && ran.unanswered !== true) return undefined;
-    // The module's text as it is, as the router shows a step's own refusal ("No mark a").
-    const refusal = { id: step.id, message: ran.unanswered === true ? `Macro stopped at step ${place.step_number}: the browser module did not answer` : ran.error };
-    await best_effort(deps.show_refusal(tab_id, refusal));
-    return { ok: false, refusal };
+    if ((ran.error === NEEDS_MODULE || ran.error === MODE_REPLAY_NOT_HERE) && ran.unanswered !== true) return undefined;
+    // The module's text as it is, as the router shows a step's own refusal ("No mark a"), and a media notice's text for a media key that did not act.
+    return stop(ran.unanswered === true ? `Macro stopped at step ${place.step_number}: the browser module did not answer` : refusal_text_of(ran.error));
   };
 }
