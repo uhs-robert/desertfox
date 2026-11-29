@@ -83,10 +83,35 @@ export function create_workspaces(deps: WorkspaceDeps) {
       if (kept.length !== entries.length || kept.some((entry, at) => entry !== entries[at])) await write_entries(kept);
     });
 
+  // A dormant window that holds another workspace's hidden tabs (the browser module moved them in from a closing window) starts
+  // workspaces as its first `create` would: its untagged visible tabs become a workspace with the default name, shown in the window.
+  // Undefined when the window holds no such tab. Only hidden tabs have their value read, so a dormant window's events stay cheap.
+  async function wake_if_holding(window_id: number): Promise<string | undefined> {
+    const hidden = (await deps.tabs_of(window_id)).filter((tab) => tab.hidden);
+    const tags = await Promise.all(hidden.map((tab) => ignore_refusal(deps.read_tag(tab.id))));
+    if (!tags.some((tag) => tag !== undefined)) return undefined;
+    const tabs = await tagged_tabs(window_id);
+    const first = await registry_turn(async () => {
+      const live = await live_ids();
+      const entries = await read_entries();
+      const entry = { id: deps.new_id(), name: default_name(entries.filter((each) => live.has(each.id))) };
+      await write_entries([...entries.filter((each) => live.has(each.id) || !find_by_name([entry], each.name)), entry]);
+      creating.add(entry.id);
+      return entry;
+    });
+    try {
+      for (const tab_id of plan_switch(first.id, tabs).tag_left) await tag_if_untagged(tab_id, first.id);
+      await deps.write_active(window_id, first.id);
+    } finally {
+      creating.delete(first.id);
+    }
+    return first.id;
+  }
+
   async function reconcile_now(window_id: number, options: ReconcileOptions = {}): Promise<void> {
     const window = await deps.window_of(window_id);
     if (!window || window.incognito) return;
-    const window_active = await deps.read_active(window_id);
+    const window_active = (await deps.read_active(window_id)) ?? (await wake_if_holding(window_id));
     if (window_active === undefined) return;
     let tabs = await tagged_tabs(window_id);
     let plan = plan_reconcile(window_active, tabs, options);
