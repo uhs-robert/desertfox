@@ -293,7 +293,7 @@ function start(win, core, undo) {
     },
     QueryInterface: ChromeUtils.generateQI(["nsIWebProgressListener", "nsISupportsWeakReference"]),
   };
-  win.gBrowser.addProgressListener(progress, Components.interfaces.nsIWebProgress.NOTIFY_LOCATION);
+  win.gBrowser.addProgressListener(progress);
   undo.push(() => win.gBrowser.removeProgressListener(progress));
   // The core keeps the watcher, so a closed window lets go of it here.
   win.addEventListener("unload", () => {
