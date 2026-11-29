@@ -1,7 +1,9 @@
 // The caret and the visual selection as two character indexes in a text model. `selection_mirror.ts` draws them: visual mode as a real Selection, caret mode as a highlight cell on the one character under the caret, because Firefox paints no caret on a collapsed selection in page text.
 // Visual mode selects from the anchor to the caret, both ends included. Linewise visual mode widens that to whole screen lines.
 
-export type Cursor = { anchor: number; caret: number };
+import type { Cursor } from "../../shared/text_object.ts";
+
+export type { Cursor };
 export type CaretMode = "caret" | "visual" | "visual_line";
 export type Span = { from: number; to: number };
 // Where the screen line that holds a character starts and ends, both characters included. Only layout knows where a line wraps, so the caller measures it.

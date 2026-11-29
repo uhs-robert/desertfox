@@ -215,11 +215,16 @@ export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args
 
 // ---- Caret and visual mode on a parent-process about: page: the module runs the moves itself, from these tables.
 
-// The op the module runs for a leaf's checked args, or undefined for a command it has no op for (a text object, a page find). A yank into a register stays out: registers live in the extension.
+// The op the module runs for a leaf's checked args, or undefined for a command it has no op for (a page find). A yank into a register stays out: registers live in the extension.
 function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | undefined {
   if (id === "visual.act") {
     if (args["action"] === "swap") return "swap";
     return args["action"] === "yank" && (args["register"] ?? "") === "" ? "yank" : undefined;
+  }
+  if (id === "visual.object") {
+    const inner = args["scope"] === "inner";
+    if (args["object"] === "sentence") return inner ? "object_sentence_inner" : "object_sentence";
+    return inner ? "object_word_inner" : "object_word";
   }
   if (id === "mode.set") return args["mode"] === "caret" ? "to_caret" : args["mode"] === "visual" ? "to_visual" : args["mode"] === "visual_line" ? "to_visual_line" : undefined;
   const back = args["direction"] === "back";

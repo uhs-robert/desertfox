@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { select_object } from "../src/content/caret/text_object.ts";
-import type { TextObject } from "../src/content/caret/text_object.ts";
+import { select_object } from "../src/shared/text_object.ts";
+import type { TextObject } from "../src/shared/text_object.ts";
 
 // `at` is the caret, `to` makes a selection from `at` to `to`. The result is the selected text, or undefined for a refusal.
 function take(text: string, at: number, kind: TextObject, to = at): string | undefined {

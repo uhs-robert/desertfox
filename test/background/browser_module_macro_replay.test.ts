@@ -431,6 +431,16 @@ test("a find goes to the module as its key and its character, Space as <Space>, 
   ]);
 });
 
+test("a text object goes to the module as its two keys in both visual modes", async () => {
+  const { run, calls, place } = module_world({ hello: MODE_HELLO });
+  assert.deepEqual(await run({ id: "visual.object", args: { object: "word", scope: "inner" }, count: 2 }, place()), { ok: true });
+  assert.deepEqual(await run({ id: "visual.object", args: { object: "sentence" } }, place()), { ok: true });
+  assert.deepEqual(calls, [
+    { tab_id: LOCKED_TAB, rows: "visual:i w\nvisual_line:i w", count: 2 },
+    { tab_id: LOCKED_TAB, rows: "visual:a s\nvisual_line:a s", count: 0 },
+  ]);
+});
+
 test("mode_keys_of gives no find row for a character no key token holds", () => {
   for (const char of ["\u00a0", "\n", "ab"]) assert.deepEqual(mode_keys_of(DEFAULT, { id: "caret.find", args: { char } }, real_check), [], JSON.stringify(char));
 });

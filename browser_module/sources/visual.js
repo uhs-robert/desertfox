@@ -3,9 +3,10 @@
 // Inside a mode the user's keys move Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. They come from the state's `caret_keys` tables, and a fixed table of Vim keys stands in for a mode the extension sends none for. Firefox's own arrow keys work too. `y` in a visual mode copies the selection and goes on in caret mode. Escape ends the mode, and so does a text field taking the focus.
 // The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape, a tab switch, a page that goes away, a closing window, the window losing the focus, the user changing the setting, the module turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
 // In a window it asks the core to load it into the core sandbox, where it defines the commands once per process.
-// tools/build_browser_module.ts bundles this file into browser_module/desertfox-visual.js, with the web page's word motions (src/shared/text_motion.ts) and the text window they run on (sources/visual_text.js).
+// tools/build_browser_module.ts bundles this file into browser_module/desertfox-visual.js, with the web page's word motions (src/shared/text_motion.ts), its text objects (src/shared/text_object.ts) and the text window they run on (sources/visual_text.js).
 
 import { find_char_hit, move_once, repeated_find } from "../../src/shared/text_motion.ts";
+import { select_object } from "../../src/shared/text_object.ts";
 import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_window_of } from "./visual_text.js";
 
 (function desertfox_browser_module_visual(scope) {
@@ -203,7 +204,16 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // ; and , to whether they reverse the last find.
     const FIND_REPEATS = new Map([["find_repeat", false], ["find_repeat_back", true]]);
     const MODE_SWITCHES = new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
-    const VISUAL_ONLY_OPS = new Set(["swap", "yank"]);
+    // aw iw as is select the web page's text objects (`select_object`) on the text window.
+    const TEXT_OBJECTS = new Map([
+      ["object_word", { object: "word", scope: "around" }],
+      ["object_word_inner", { object: "word", scope: "inner" }],
+      ["object_sentence", { object: "sentence", scope: "around" }],
+      ["object_sentence_inner", { object: "sentence", scope: "inner" }],
+    ]);
+    // Intl.Segmenter cuts the caret's whole line into sentences, so a longer line takes no sentence object.
+    const MAX_SENTENCE_LINE_CHARS = 20_000;
+    const VISUAL_ONLY_OPS = new Set(["swap", "yank", ...TEXT_OBJECTS.keys()]);
     const MAX_COUNT = 99;
     const SCROLLS = /^(auto|scroll)$/;
     const SHOW_TEXT = 4;
@@ -468,11 +478,10 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     }
 
     // v and V change the mode on the live record, so the pref stays held and the selection is kept as the web page keeps its cursor: line visual mode paints whole lines from the anchor to the caret, and both ends stay on the characters the user put them on (`record.anchor` and `record.focus`, kept while the mode is line visual), and the selection shows the lines they sit on.
-    function switch_mode(record, mode) {
+    function switch_mode(record, mode, page_text = text_window_once(record)) {
       const from = record.mode;
       if (from === mode) return;
       const selection = record.doc.defaultView.getSelection();
-      const page_text = text_window_once(record);
       sync_visual_ends(record, selection, page_text);
       if (mode === "caret") {
         collapse_to_caret(record, selection, page_text);
@@ -592,7 +601,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
     // A copy of CARET_KEY_OPS, CARET_KEY_MODES and the row limits in src/shared/browser_module_protocol.ts. test/browser_module/visual.test.ts keeps them equal.
-    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back"];
+    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"];
     const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
     const MAX_KEY_ROWS = 32;
     const MAX_KEY_TOKENS = 2;
@@ -605,7 +614,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // The table of a module whose DesertFox sends none, the default keymap's keys.
     const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"], ["f", "find_char_forward"], ["t", "find_till_forward"], ["F", "find_char_back"], ["T", "find_till_back"], [";", "find_repeat"], [",", "find_repeat_back"]];
     const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
-    const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
+    const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"], ["a w", "object_word"], ["i w", "object_word_inner"], ["a s", "object_sentence"], ["i s", "object_sentence_inner"]];
     const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
     const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of([...VISUAL_ROWS, ["V", "to_visual_line"]]), visual_line: fixed_table_of([...VISUAL_ROWS, ["v", "to_visual"], ["V", "to_caret"]]) };
 
@@ -660,12 +669,49 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       if (last) move(record, op, count, { unit: "find", find: repeated_find(last, reverses), count: 1, again: true });
     }
 
+    // A text object leaves line visual mode for charwise visual mode first, as on the web page. Each step of the count picks or grows once (`select_object`), and a refusal keeps what the steps before took. A page with no text window, or a caret it cannot place, changes nothing.
+    function run_object(record, op, count) {
+      const selection = record.doc.defaultView.getSelection();
+      const page_text = text_window_once(record);
+      const text_window = page_text();
+      if (!text_window || selection.rangeCount === 0) return;
+      if (record.mode === "visual_line") switch_mode(record, "visual", page_text);
+      sync_visual_ends(record, selection, page_text);
+      if (!(record.anchor && record.focus)) return;
+      const { text } = text_window;
+      const [anchor, caret] = [record.anchor, record.focus].map(({ node, offset }) => text_window.index_at(node, offset));
+      if (anchor === undefined || caret === undefined) return;
+      const start = { anchor: clamp_index(text, anchor), caret: clamp_index(text, caret) };
+      let cursor = start;
+      for (let step = 0; step < count; step++) {
+        const next = select_object_within_cap(text, cursor, TEXT_OBJECTS.get(op));
+        if (!next) break;
+        cursor = next;
+      }
+      if (cursor === start) return;
+      [record.anchor, record.focus] = [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
+      paint_ends(record, selection, page_text);
+      show_focus(record.doc, selection);
+    }
+
+    function select_object_within_cap(text, cursor, object) {
+      if (object.object === "sentence" && line_length_at(text, cursor.caret) > MAX_SENTENCE_LINE_CHARS) return undefined;
+      return select_object(text, cursor, object);
+    }
+
+    function line_length_at(text, index) {
+      const line_start = text.lastIndexOf("\n", index - 1) + 1;
+      const line_end = text.indexOf("\n", index);
+      return (line_end < 0 ? text.length : line_end) - line_start;
+    }
+
     // `char` is the key typed after a find row, for a find op only.
     function run_op(record, op, count, char) {
       if (op !== "line_up" && op !== "line_down") record.goal_x = undefined;
       if (FIND_CHAR_OPS.has(op) || FIND_REPEATS.has(op)) run_find(record, op, count, char);
       else if (op === "swap") swap_ends(record);
       else if (op === "yank") yank(record);
+      else if (TEXT_OBJECTS.has(op)) run_object(record, op, count);
       else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
       else move(record, op, count);
     }

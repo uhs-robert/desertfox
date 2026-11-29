@@ -1220,6 +1220,105 @@ test("visual mode: f and F take the character into the selection from either sid
   assert.deepEqual([line.shown.selection.anchorOffset, line.shown.selection.focusOffset], [9, 2]);
 });
 
+// ---- aw iw as is: the web page's text objects on the text window.
+
+// "one two.three" / "four, five" as in words_world: v on a character selects it, so the first object picks and the next grows.
+test("visual mode: iw and aw pick the word at the caret, and the same keys again grow it by one more object", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(5, 6, ["i", "w"]), [4, 7], "iw on the w of two takes two");
+  assert.deepEqual(w.ends_then(["i", "w"]), [4, 8], "iw again takes the dot");
+  assert.deepEqual(w.ends_then(["i", "w"]), [4, 13], "and then three, up to the line's end");
+  assert.deepEqual(w.ends_then(["i", "w"]), [4, 13], "a selection at the line's end takes no more");
+  assert.deepEqual(w.ends_after(1, 2, ["a", "w"]), [0, 4], "aw on one takes it with the space after");
+  assert.deepEqual(w.ends_after(5, 6, ["a", "w"]), [3, 7], "aw on two, with punctuation after, takes the space before");
+  assert.deepEqual(w.ends_then(["a", "w"]), [3, 8], "and grows by the dot");
+});
+
+test("visual mode: a count picks once and grows the rest, and stops at the line's end", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(0, 1, ["3", "a", "w"]), [0, 8], "one, two, then the dot");
+  assert.deepEqual(w.ends_after(14, 15, ["9", "i", "w"]), [14, 24], "nine iw on four stop at five, the last word");
+});
+
+test("visual mode: a selection before its anchor grows forward from its later end, keeping the anchor's character", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(7, 4, ["i", "w"]), [4, 8], "two selected backward takes the dot after it");
+  assert.deepEqual(w.ends_after(6, 5, ["i", "w"]), [4, 7], "a one-character backward selection picks");
+});
+
+// "One two. Three four." at 0-19 on one line and "Five six." at 21-29 on the next.
+function sentences_world(first = "One two. Three four.") {
+  const w = world({ text_body: el("body", el("p", first), el("p", "Five six.")) });
+  const [one, two] = (w.shown.document["body"] as FakeElement).childNodes.map((p) => (p as FakeElement).childNodes[0]!);
+  const line = first.length + 1;
+  const at = (index: number) => (index < line ? { node: one, offset: index } : { node: two, offset: index - line });
+  const index_of = (node: unknown, offset: number) => (node === one ? offset : offset + line);
+  const ends_after = (from: number, to: number, keys: string[]) => {
+    Object.assign(w.shown.selection, { rangeCount: 1, anchorNode: at(from).node, anchorOffset: at(from).offset, focusNode: at(to).node, focusOffset: at(to).offset });
+    moves_of(w, keys);
+    return [index_of(w.shown.selection.anchorNode, w.shown.selection.anchorOffset), index_of(w.shown.selection.focusNode, w.shown.selection.focusOffset)];
+  };
+  return { ...w, ends_after };
+}
+
+test("visual mode: is and as take the sentence at the caret, grow by the next one, and stay on the caret's line", () => {
+  const w = sentences_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(10, 11, ["i", "s"]), [9, 20], "is takes Three four.");
+  assert.deepEqual(w.ends_after(1, 2, ["i", "s"]), [0, 8], "is takes One two.");
+  assert.deepEqual(w.ends_after(1, 2, ["a", "s"]), [0, 9], "as takes the space after it");
+  assert.deepEqual(w.ends_after(0, 9, ["a", "s"]), [0, 20], "as again takes the next sentence");
+  assert.deepEqual(w.ends_after(0, 20, ["a", "s"]), [0, 20], "a selection at the line's end takes no sentence of the next line");
+  assert.deepEqual(w.ends_after(22, 23, ["i", "s"]), [21, 30], "the next line's sentence is its own");
+});
+
+test("visual mode: a sentence object on a line over 20,000 characters does nothing, and a word object still works there", () => {
+  const w = sentences_world(`${"word ".repeat(4_000)}end.`);
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(1, 2, ["i", "s"]), [1, 2], "the selection stays");
+  assert.deepEqual(w.ends_after(1, 2, ["i", "w"]), [0, 4]);
+  const short = sentences_world(`${"word ".repeat(3_999)}end.`);
+  short.run("mode.visual");
+  assert.deepEqual(short.ends_after(1, 2, ["i", "s"]), [0, 19_999], "a line of 19,999 characters takes its sentence");
+});
+
+test("line visual mode: a text object goes to charwise visual mode first, as on a web page, and picks from the caret's character", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  w.caret_after(5, ["V"]);
+  assert.equal(w.reported().at(-1), "visual_line");
+  assert.deepEqual(w.ends_then(["i", "w"]), [4, 7], "iw takes two, the word V started on");
+  assert.equal(w.reported().at(-1), "visual");
+  assert.deepEqual(w.ends_then(["i", "w"]), [4, 8], "and grows in visual mode");
+});
+
+test("a text object in caret mode is cancelled, and i then a key that ends no row drops the i", () => {
+  const w = words_world();
+  w.run("mode.caret");
+  w.caret_at(5);
+  assert.deepEqual(moves_of(w, ["i", "w"]).filter((call) => call.startsWith("ends")), [], "caret mode has no i prefix, and w moves the caret");
+  assert.equal(w.shown.selection.focusOffset, 7, "w went to the dot");
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(5, 6, ["i", "l"]), [5, 7], "i then l drops the i, and l moves");
+});
+
+test("a text object on a page with no text window, or with its caret outside the window, changes nothing", () => {
+  const w = world();
+  w.run("mode.visual");
+  assert.deepEqual(moves_of(w, ["i", "w", "a", "s"]), []);
+  const line = world();
+  line.run("mode.visual", { line: 1 });
+  moves_of(line, ["a", "w"]);
+  assert.deepEqual(line.reported(), ["visual_line"], "line visual mode stays");
+  const shadow = words_world();
+  shadow.run("mode.visual");
+  Object.assign(shadow.shown.selection, { rangeCount: 1, anchorNode: { nodeType: 3, data: "shadow" }, anchorOffset: 0, focusNode: { nodeType: 3, data: "shadow" }, focusOffset: 1 });
+  assert.deepEqual(moves_of(shadow, ["i", "w"]).filter((call) => call.startsWith("ends")), []);
+});
+
 test("f on a page with no text window moves nothing, as Firefox has no find to fall back to", () => {
   const w = world();
   w.run("mode.caret");
