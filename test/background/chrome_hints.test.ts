@@ -357,6 +357,29 @@ test("a typed-line start whose tab read is overtaken by a key start sends nothin
   assert.equal(raced.session()?.session, newer, "the line start replaced the newer session");
 });
 
+test("a newer start during a grab's source pick makes the target pass stale, so it starts nothing and the newer session stays", async () => {
+  const run = make({ page_action: async (keys) => (keys === "; g g" ? { ok: true, action: "grab", filter: "draggable" } : page_action_of(keys)), pick: { ok: true, value: "4242" } as never });
+  await run.hints.handlers["page_hints.want"]({ start: 300, keys: "; g g", count: 0 });
+  const number = run.session()!.session;
+  await run.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0)]));
+  let release = () => {};
+  const call = run.deps.call;
+  run.deps.call = async (kind, args) => {
+    if (kind !== "chrome_hints.pick") return call(kind, args);
+    await new Promise<void>((resolve) => (release = resolve));
+    return call(kind, args);
+  };
+  await run.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: run.session()!.labels![0]![1] });
+  await flush();
+  await run.hints.handlers["page_hints.want"]({ start: 301, keys: "; y l", count: 0 });
+  const newer = run.session()!.session;
+  release();
+  await flush();
+  await flush();
+  assert.deepEqual(run.called.filter((sent) => sent.kind === "page_hints.collect").map((sent) => sent.args.start), [300, 301], "the stale target pass asked the module to collect");
+  assert.equal(run.session()?.session, newer, "the stale target pass replaced the newer session");
+});
+
 // ---- Text mode: `/`, Tab, Shift-Tab, Enter and Backspace, run by the page's picker over the texts the module sent.
 
 const texts = (session: number, rows: [number, string][], part = 0, parts = 1) => ({ session, part, parts, texts: JSON.stringify(rows) });

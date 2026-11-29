@@ -216,9 +216,11 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
   }
 
   async function pick(session: ChromeHintSession, id: number): Promise<void> {
+    // A grab's target pass counts as started when the source is picked, so a newer start during the pick's wait makes the pass stale.
+    const grab_asked_at = session.grab_source ? ++starts : undefined;
     const result = await deps.call(kind_of(session, "pick"), { session: session.session, id, ...(session.rapid_toggle && { rapid: session.rapid ? 1 : 0 }) });
     if (!result.ok) return deps.notify(session.window_id, result.error);
-    if (session.grab_source) return start_grab_target(session, result.value);
+    if (grab_asked_at !== undefined) return start_grab_target(session, result.value, grab_asked_at);
     if (session.copy_notice) return deps.notify(session.window_id, session.copy_notice, "success");
     if (!session.yank) return;
     const copied = await deps.yank(session.session, session.tab_id);
@@ -227,10 +229,10 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
   }
 
   // The target pass of `;gg`, on the token the source pick answered with. The answer is foreign input: only a whole number counts.
-  async function start_grab_target(session: ChromeHintSession, value: string | undefined): Promise<void> {
+  async function start_grab_target(session: ChromeHintSession, value: string | undefined, asked_at: number): Promise<void> {
     const start = start_token_of(value);
     if (start === undefined) return deps.notify(session.window_id, "The grab did not start");
-    const result = await start_page_session(start, { ok: true, action: "grab", filter: "drop" }, ++starts);
+    const result = await start_page_session(start, { ok: true, action: "grab", filter: "drop" }, asked_at);
     if (!result.ok && result.error !== STALE_START) await deps.notify(session.window_id, result.error);
   }
 
