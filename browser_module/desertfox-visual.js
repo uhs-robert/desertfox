@@ -316,6 +316,42 @@
       if (!sent.ok) core.log_once(`the copy notice was not sent: ${sent.problem}`);
     }
 
+    // v and V change the mode on the live record, so the pref stays held and the selection is kept as the web page keeps its cursor: line visual mode paints whole lines from the anchor to the caret, and the anchor itself stays where the user put it (`record.anchor`, kept while the mode is line visual).
+    function switch_mode(record, mode) {
+      const from = record.mode;
+      if (from === mode) return;
+      const selection = record.doc.defaultView.getSelection();
+      if (mode === "caret") {
+        selection.collapse(selection.focusNode, selection.focusOffset);
+      } else if (from === "caret") {
+        const caret = selection.rangeCount > 0 ? { node: selection.focusNode, offset: selection.focusOffset } : undefined;
+        if (!select_for_visual(record.doc, undefined, mode === "visual_line")) return;
+        record.anchor = mode === "visual_line" ? caret : undefined;
+      } else if (mode === "visual_line") {
+        record.anchor = { node: selection.anchorNode, offset: selection.anchorOffset };
+        extend_to_lines(selection);
+      } else if (record.anchor) {
+        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, selection.focusNode, selection.focusOffset);
+      }
+      if (mode !== "visual_line") record.anchor = undefined;
+      record.mode = mode;
+      report(record, mode);
+    }
+
+    // Takes whole lines from the anchor's line to the focus's line, the focus end staying the focus end.
+    function extend_to_lines(selection) {
+      const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+      const backward = anchorNode === focusNode ? anchorOffset > focusOffset : (anchorNode.compareDocumentPosition(focusNode) & 2) !== 0;
+      const line_end_of = (node, offset, direction) => {
+        selection.collapse(node, offset);
+        selection.modify("move", direction, "lineboundary");
+        return { node: selection.focusNode, offset: selection.focusOffset };
+      };
+      const anchor = line_end_of(anchorNode, anchorOffset, backward ? "forward" : "backward");
+      const focus = line_end_of(focusNode, focusOffset, backward ? "backward" : "forward");
+      selection.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+    }
+
     function swap_ends(record) {
       const selection = record.doc.defaultView.getSelection();
       if (selection.rangeCount === 0) return;
@@ -383,7 +419,7 @@
     function run_op(record, op, count) {
       if (op === "swap") swap_ends(record);
       else if (op === "yank") yank(record);
-      else if (MODE_SWITCHES.has(op)) enter({ window: record.win, browser: record.browser, tab: record.tab }, MODE_SWITCHES.get(op));
+      else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
       else move(record, op, count);
     }
 

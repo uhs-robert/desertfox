@@ -271,19 +271,94 @@ test("a second press of the same mode changes nothing, and another mode replaces
   assert.equal(w.firefox.read_pref(CARET), undefined);
 });
 
-test("v and V switch modes as the web keymap does: caret to visual and line visual, and the line mode back to caret", () => {
+test("v and V switch modes as the web keymap does, and each switch keeps the pref held", () => {
   const w = world();
   w.run("mode.caret");
+  Object.assign(w.shown.selection, { rangeCount: 1, anchorNode: TEXT[1], anchorOffset: 3, focusNode: TEXT[1], focusOffset: 3 });
+  const writes = w.firefox.pref_writes;
+  const modes: string[] = [];
+  for (const key of ["v", "V", "v", "V", "V"]) {
+    assert.equal(w.type(key), true);
+    modes.push(w.reported().at(-1)!);
+  }
+  assert.deepEqual(modes, ["visual", "visual_line", "visual", "visual_line", "caret"]);
+  assert.equal(w.firefox.pref_writes, writes, "no switch gives the pref back or takes it again");
+  assert.equal(w.firefox.read_pref(CARET), true);
+});
+
+// A selection of text 1 from offset 2 to text 1 offset 6, where a line boundary move goes to offset 0 or 9.
+const line_world = () => {
+  const w = world();
+  w.run("mode.caret");
+  const { selection } = w.shown;
+  const node = TEXT[1];
+  Object.assign(selection, { rangeCount: 1, anchorNode: node, anchorOffset: 2, focusNode: node, focusOffset: 6, isCollapsed: false });
+  const modify = selection.modify.bind(selection);
+  selection.modify = (alter: string, direction: string, granularity: string) => {
+    if (granularity !== "lineboundary") return modify(alter, direction, granularity);
+    selection.calls.push(`${alter} ${direction} ${granularity}`);
+    selection.focusOffset = direction === "forward" ? 9 : 0;
+  };
+  return w;
+};
+const ends = (selection: { anchorNode: unknown; anchorOffset: number; focusNode: unknown; focusOffset: number }) => [selection.anchorOffset, selection.focusOffset];
+
+test("V in visual mode keeps the anchor and takes whole lines from the anchor's line to the focus's", () => {
+  const w = line_world();
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 2, focusNode: TEXT[1], focusOffset: 6 });
+  w.shown.selection.calls.length = 0;
+  w.type("V");
+  assert.deepEqual(ends(w.shown.selection), [0, 9]);
+  assert.deepEqual(w.reported().at(-1), "visual_line");
+});
+
+test("V in visual mode with the focus before the anchor takes the anchor's line end and the focus's line start", () => {
+  const w = line_world();
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 6, focusNode: TEXT[1], focusOffset: 2 });
+  w.type("V");
+  assert.deepEqual(ends(w.shown.selection), [9, 0]);
+});
+
+test("v in line visual mode goes back to the anchor character, and V in line visual mode collapses to the focus", () => {
+  const w = line_world();
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 2, focusNode: TEXT[1], focusOffset: 6 });
+  w.type("V");
+  w.type("v");
+  assert.deepEqual(ends(w.shown.selection), [2, 9], "the saved anchor is back, and the focus end stays");
+  assert.equal(w.reported().at(-1), "visual");
+  w.type("V");
+  w.shown.selection.calls.length = 0;
+  w.type("V");
+  assert.equal(w.reported().at(-1), "caret");
+  assert.deepEqual(w.shown.selection.calls, ["collapse"]);
+  assert.equal(w.shown.selection.isCollapsed, true, "no line stays highlighted");
+});
+
+test("v and V from caret mode extend from the caret, and V keeps the caret as the anchor for a later v", () => {
+  const w = world();
+  w.run("mode.caret");
+  const { selection } = w.shown;
+  Object.assign(selection, { rangeCount: 1, anchorNode: TEXT[1], anchorOffset: 3, focusNode: TEXT[1], focusOffset: 3 });
+  w.type("V");
+  assert.ok(w.shown.selection.calls.includes("move backward lineboundary") && w.shown.selection.calls.includes("extend forward lineboundary"));
+  w.type("v");
+  assert.equal(selection.anchorOffset, 3, "the caret the user started on is the anchor again");
+});
+
+test("a remapped mode switch key follows the pushed table", () => {
+  const w = world();
+  push_tables(w, { caret: [{ keys: ["x"], op: "to_visual" }], visual: [{ keys: ["x"], op: "to_visual_line" }] });
+  w.run("mode.caret");
+  Object.assign(w.shown.selection, { rangeCount: 1, anchorNode: TEXT[1], anchorOffset: 3, focusNode: TEXT[1], focusOffset: 3 });
   assert.equal(w.type("v"), true);
-  assert.deepEqual(w.reported(), ["caret", "visual"]);
-  assert.equal(w.type("V"), true);
-  assert.deepEqual(w.reported(), ["caret", "visual", "visual_line"]);
-  assert.equal(w.type("v"), true);
-  assert.deepEqual(w.reported(), ["caret", "visual", "visual_line", "visual"]);
-  assert.equal(w.type("V"), true);
-  assert.equal(w.type("V"), true);
-  assert.deepEqual(w.reported().slice(4), ["visual_line", "caret"]);
-  assert.equal(w.firefox.read_pref(CARET), true, "the pref stays held through the switches");
+  assert.deepEqual(w.reported(), ["caret"], "v has no row, so it is cancelled");
+  w.type("x");
+  assert.equal(w.reported().at(-1), "visual");
+  w.type("x");
+  assert.equal(w.reported().at(-1), "visual_line");
 });
 
 test("v in visual mode is no key of the tree, so it is cancelled and the mode stays", () => {

@@ -50,6 +50,13 @@ test("a yank into a register, a WORD move, and an arrow key or Escape bound to a
   assert.ok(pairs(tables.visual_line).includes("y=yank"));
 });
 
+test("a remapped mode.set leaf gets a switch row, and a switch to another mode gets none", () => {
+  const tables = caret_rows_of(compiled({ caret: { x: { id: "mode.set", args: { mode: "visual" } }, z: { id: "mode.set", args: { mode: "normal" } } } }), real_check)!;
+  const caret = pairs(tables.caret);
+  assert.ok(caret.includes("x=to_visual"), caret.join(","));
+  assert.ok(!caret.some((row) => row.startsWith("z=")), caret.join(","));
+});
+
 test("a table where one row begins another is refused, and the mode keeps the module's fixed table", () => {
   const tables = caret_rows_of(compiled(), real_check)!;
   const clash = { ...tables, caret: [...tables.caret!, { keys: ["g"], op: "text_end" as const }] };
