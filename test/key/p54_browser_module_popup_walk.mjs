@@ -20,7 +20,7 @@ export async function run_cases(context) {
       const w = ${W};
       const view = [...w.document.querySelectorAll("panelview")].find((each) => each.hasAttribute("current") || each.getAttribute("visible") === "true");
       const focused = w.document.commandDispatcher.focusedElement;
-      return { state: w.PanelUI.panel.state, view: view?.id ?? null, focused: focused?.id || focused?.localName || null, first: [...panel.querySelectorAll("#tools-overflow-list > *")].map((each) => each.localName + "#" + each.id + (each.hidden ? "H" : "") + (each === focused ? "F" : "")), panel_focus: panel.ownerDocument.activeElement?.localName };
+      return { state: w.PanelUI.panel.state, view: view?.id ?? null, focused: focused?.id || focused?.localName || null };
     })()`);
   const menu_item = (selector) =>
     chrome(`(async () => {
