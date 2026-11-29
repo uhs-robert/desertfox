@@ -325,7 +325,10 @@ sign_only channel="unlisted" metadata="" source="":
         fi
         # 0 skips the wait for approval: a listed version waits for Mozilla's review, days or weeks.
         listing_args=(--amo-metadata "$metadata" --upload-source-code "$source" --approval-timeout 0)
-    elif [ "$channel" != "unlisted" ]; then
+    elif [ "$channel" = "unlisted" ]; then
+        # AMO often takes more than web-ext's 15-minute default to approve an unlisted version. 3600000 ms is 60 minutes, and the beta.yml sign job allows 75.
+        listing_args=(--approval-timeout 3600000)
+    else
         echo "sign_only takes the channel listed or unlisted, not '$channel'." >&2
         exit 1
     fi
