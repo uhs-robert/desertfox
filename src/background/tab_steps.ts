@@ -7,6 +7,16 @@ import { best_effort } from "../shared/swallow.ts";
 // `from` names the reporter that a step to every frame skips. With `document_id` the step reaches that document of the frame only.
 export type SendStep = (tab_id: number, on: boolean, frame_id?: number, from?: number, document_id?: string) => Promise<unknown>;
 
+// Sends a step to a tab. A refused send retries through the module only for a locked page, which the extension cannot message. That page has one document, so the retry needs no `document_id`. Any other tab rethrows, because the retry would drop the document guard and put a step for a replaced document into the new one.
+export async function send_step_or_locked(send: () => Promise<unknown>, is_locked: () => Promise<boolean>, send_locked: () => Promise<unknown>): Promise<unknown> {
+  try {
+    return await send();
+  } catch (error) {
+    if (await is_locked()) return send_locked();
+    throw error;
+  }
+}
+
 // With no `frame_id` the step goes to every frame and skips `from`. `send` stands for the step's mode. `sending` says the step is on its way and not yet answered.
 type QueuedStep = { send: SendStep; on: boolean; frame_id?: number | undefined; from?: number | undefined; document_id?: string | undefined; sending?: true };
 

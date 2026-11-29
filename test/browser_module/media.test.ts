@@ -174,6 +174,18 @@ test("Reader View's request acts only on Reader View or a restricted host, and c
   assert.deepEqual(await each.apply({ tab_id: each.ids.a, action: "play_pause", gesture: 1 }), { ok: false, error: "The tab that asked is no longer selected" });
 });
 
+test("enter in Reader View only asks whether the article holds a video and starts no module mode", async () => {
+  const each = world();
+  Object.assign(each.a.browser, { currentURI: { spec: "about:reader?url=https%3A%2F%2Fexample.com%2F" } });
+  const found = await each.apply({ tab_id: each.ids.a, action: "enter" }, (sent) => each.answer(sent, { result: { acted: 1 } }));
+  assert.deepEqual(found, { ok: true, value: JSON.stringify({ notice: "media_mode_on" }) });
+  assert.equal(each.asked().at(-1)!.data.action, "enter");
+  assert.equal(each.asked().at(-1)!.data.reader_only, true);
+  assert.equal(each.a.browser.getAttribute("desertfox-module-media"), null);
+  const none = await each.apply({ tab_id: each.ids.a, action: "enter" }, (sent) => each.answer(sent, { result: { acted: 0 } }));
+  assert.deepEqual(none, { ok: true, value: JSON.stringify({ notice: "media_no_video" }) });
+});
+
 test("the info line in Reader View answers the numbers of the first player and the count of players", async () => {
   const each = world();
   Object.assign(each.a.browser, { currentURI: { spec: "about:reader?url=https%3A%2F%2Fexample.com%2F" } });

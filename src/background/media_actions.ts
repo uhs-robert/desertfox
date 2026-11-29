@@ -29,7 +29,8 @@ export type MediaDeps = {
 
 export type MediaArgs = { action: MediaAction; value?: string; times?: number };
 
-export type ModuleMediaAnswer = { text: string; refused: boolean };
+// `enter_here` says Reader View holds a video, and the extension starts the page code's mode itself.
+export type ModuleMediaAnswer = { text: string; refused: boolean; enter_here?: boolean };
 
 export type FrameScan = MediaScan & { frame_id: number };
 
@@ -182,6 +183,7 @@ export async function run_media(deps: MediaDeps, ctx: CommandContext, args: Medi
   if (args.action === "pip" && !deps.can_picture_in_picture()) throw new RuntimeRefusal("Picture-in-picture needs Firefox 153 or newer");
   const by_module = await deps.module_media?.(tab_id, args, ctx.from_page === true && ctx.from_line !== true);
   if (by_module?.refused) throw new RuntimeRefusal(by_module.text);
+  if (by_module?.enter_here) return deps.tab_media.enter(tab_id, ctx.frame_id);
   if (by_module) return deps.toast(ctx, by_module.text);
   const no_media = new RuntimeRefusal(args.action === "pip" || args.action === "fullscreen" || args.action === "frame" || args.action === "enter" ? "No video on this page" : "No video or audio on this page");
   const scans = await scan_frames(deps, tab_id);
