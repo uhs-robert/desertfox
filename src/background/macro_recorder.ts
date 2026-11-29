@@ -63,7 +63,7 @@ export function create_macro_recorder(deps: MacroRecorderDeps) {
 
   async function record_now(steps: readonly BoundInvocation[], outcome: StepOutcome, origin: StepOrigin): Promise<void> {
     // A prompted step runs again, with its value, as the request the command line sends. A hint pick's address opens again when the pick does.
-    if (origin.prompted || origin.skip_repeat) return;
+    if (origin.prompted || origin.skip_repeat || origin.held_repeat) return;
     const recording = await read(origin.is_private);
     if (!recording) return;
     const reached = outcome.failed_step === undefined ? steps : steps.slice(0, outcome.failed_step + 1);
