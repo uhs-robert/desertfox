@@ -52,8 +52,12 @@ export async function run_cases(context) {
     await open_page("page", "p56m_a", { new_tab: false });
     for (const page of ["p56m_b", "p56m_c", "p56m_d", "p56m_e"]) await open_page("page", page, { new_tab: true });
     await chrome(`(async () => { const w = ${W}; [...w.gBrowser.tabs].forEach((tab, index) => (tab.dfname = "abcde"[index])); Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`));
-    on_teardown(() => chrome(`(async () => { const w = ${W}; w.gBrowser.clearMultiSelectedTabs(); w.gBrowser.selectedBrowser.focus(); })()`));
+    // One teardown, in this order: turning vertical tabs off drops the focus into the chrome, so the page takes it last.
+    on_teardown(async () => {
+      await chrome(`(async () => { Services.prefs.clearUserPref("sidebar.verticalTabs"); ${W}.gBrowser.clearMultiSelectedTabs(); })()`);
+      await poll_until("the strip to turn horizontal", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === false)()`));
+      await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; w.focus(); w.gBrowser.selectedBrowser.focus(); })()`);
+    });
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     await poll_until("the state to carry the mark rows", async () => {
       const state = await session_value(STATE_KEY);
@@ -160,6 +164,13 @@ export async function run_cases(context) {
     const expect_layout = (what, order) => explain(poll_until(what, async () => same((await layout()).order, order), { timeout_ms: 5000 }));
     const focus_on = (name) =>
       chrome(`(async () => { const w = ${W}; w.gBrowser.tabContainer.ariaFocusedItem = [...w.gBrowser.tabs].find((tab) => tab.dfname === ${JSON.stringify(name)}); })()`);
+    const shown = await chrome(`(async () => {
+      const w = ${W};
+      const group = [...w.gBrowser.tabGroups].find((each) => each.label === "G2");
+      const items = w.gBrowser.tabContainer.ariaFocusableItems;
+      return { collapsed: group.collapsed, label: items.includes(group.labelElement), tabs: items.filter((item) => item.localName === "tab" && ["f", "g"].includes(item.dfname)).length };
+    })()`);
+    expect(shown.collapsed === true && shown.label === true && shown.tabs === 0, `G2 is not one row: ${JSON.stringify(shown)}`);
     const start = ["a", "b", "c@G1", "d@G1", "e", "f@G2", "g@G2"];
     expect((await layout()).window === "tab" && same((await layout()).order, start), `the layout is not as built: ${JSON.stringify(await layout())}`);
     // b sits under the pinned a: K stops at the pinned edge.
@@ -179,7 +190,6 @@ export async function run_cases(context) {
     await press_keys("K");
     await expect_layout("K to step b back over the collapsed group", ["a", "c@G1", "d@G1", "e", "b", "f@G2", "g@G2"]);
     // The edges of an open group: c is first and d last, so neither leaves it, and d and c swap inside it.
-    const inside = ["a", "b", "c@G1", "d@G1", "e", "f@G2", "g@G2"];
     await focus_on("c");
     await press_keys("K");
     await sleep(300);
@@ -190,12 +200,11 @@ export async function run_cases(context) {
     await sleep(300);
     const after_j = (await layout()).order;
     expect(after_j.includes("c@G1") && after_j.includes("d@G1") && after_j.includes("e"), `J changed the group of the last tab of a group: ${JSON.stringify(after_j)}`);
-    expect(inside.length === 7, "the layout list is wrong");
     await focus_on("d");
     await press_keys("K");
     await explain(poll_until("K to swap d above c inside the group", async () => {
       const order = (await layout()).order;
-      return order.indexOf("d@G1") < order.indexOf("c@G1") && order.includes("c@G1");
+      return order.includes("d@G1") && order.includes("c@G1") && order.indexOf("d@G1") < order.indexOf("c@G1");
     }, { timeout_ms: 5000 }));
     const pinned = await layout();
     expect(same(pinned.pinned, ["a"]), `the pinned tabs changed: ${JSON.stringify(pinned)}`);
