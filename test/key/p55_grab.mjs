@@ -82,9 +82,12 @@ export async function run_cases(context) {
     expect(label !== null, `${what} got no label`);
     await press_keys(...label.split(""));
   }
-  // The label count of the target pass replaces the source pass's, so the wait for it reads the session the extension stored.
+  // The target pass's labels replace the source pass's, and its session is the one that holds no `grab_source`. Waiting for the source's session to be gone alone would pass in the gap between the two, before the target pass draws.
   async function wait_target_pass(what) {
-    await poll_until(`${what}: the target pass to start`, async () => (await session_value("desertfox_chrome_hints"))?.grab_source === undefined && (await chrome(label_count)) > 0, { timeout_ms: 5000 });
+    await poll_until(`${what}: the target pass to start`, async () => {
+      const stored = await session_value("desertfox_chrome_hints");
+      return !!stored && stored.grab_source === undefined && (stored.labels?.length ?? 0) > 0 && (await chrome(label_count)) > 0;
+    }, { timeout_ms: 5000 });
     await sleep(LABELS_SEEN_MS);
   }
 
