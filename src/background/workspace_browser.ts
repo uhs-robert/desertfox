@@ -268,7 +268,9 @@ export function wire_workspace_events(events: WorkspaceEvents, workspaces: Works
   events.tabs.onDetached.addListener((_tab_id, { oldWindowId }) => reconcile(oldWindowId));
   events.tabs.onRemoved.addListener((_tab_id, { windowId, isWindowClosing }) => reconcile(isWindowClosing ? undefined : windowId));
   events.windows.onCreated.addListener((window) => reconcile(window.id));
-  events.windows.onRemoved.addListener((window_id) => void workspaces.window_removed(window_id));
+  // The browser module moves a closing window's hidden tabs into another window, where they arrive under new ids with no event this
+  // code hears. The reconcile of every window after the close picks them up.
+  events.windows.onRemoved.addListener((window_id) => void workspaces.window_removed(window_id).then(workspaces.reconcile_all).catch(warn_and_go("workspace reconcile after a window close")));
   return workspaces.reconcile_all();
 }
 
