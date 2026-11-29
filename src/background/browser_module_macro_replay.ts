@@ -16,6 +16,7 @@ import type { CallResult } from "./browser_module_call.ts";
 import type { StepPlace } from "./macro_replay.ts";
 
 export const REPLAY_STEP_KIND = "macro.replay_step";
+const STOPPED: unique symbol = Symbol("stopped");
 // Past the module's worst case for one step: a mark or jump key waits twice on the frame script (`REPLY_MS`, 3 s, in browser_module/desertfox-page-keys.js) and once on the extension's `page_position` answer.
 export const REPLAY_STEP_ANSWER_MS = 2 * 3000 + 2 * MODULE_ANSWER_MS;
 
@@ -57,6 +58,7 @@ export type ModuleReplayDeps = {
   read_hello: () => Promise<ModuleHello | undefined>;
   get_command: (id: string) => Pick<CommandDef, "runs_in"> | undefined;
   is_disabled: () => Promise<boolean>;
+  // The tab's top frame has page code. A web frame inside a locked page (about:preferences loads some as it scrolls) runs content.js too, but the step runs in the top frame.
   has_content_script: (tab_id: number) => Promise<boolean>;
   // The tab's address and privacy, read by the extension, or undefined for a tab that is gone.
   read_tab: (tab_id: number) => Promise<{ url: string | undefined; incognito: boolean } | undefined>;
@@ -82,7 +84,11 @@ export function create_module_replay_step(deps: ModuleReplayDeps) {
     const keymap = keymap_for_page(await deps.read_keymap(), tab, await deps.published_address_trees());
     const keys = native_keys_of(keymap, step, deps.check_args, native_allowed_by(hello));
     if (!keys) return undefined;
-    const ran = await deps.call(REPLAY_STEP_KIND, { tab_id, keys: keys.join(" "), count: step.count ?? 0 }, REPLAY_STEP_ANSWER_MS);
+    // Escape during the reads above sends nothing.
+    if (place.is_stopped?.()) return { ok: true, cancelled: true };
+    // Escape ends the replay without the answer, which can take REPLAY_STEP_ANSWER_MS. The step is never sent again, and an answer that comes later finds no replay.
+    const ran = await Promise.race([deps.call(REPLAY_STEP_KIND, { tab_id, keys: keys.join(" "), count: step.count ?? 0 }, REPLAY_STEP_ANSWER_MS), ...(place.stopped ? [place.stopped.then((): typeof STOPPED => STOPPED)] : [])]);
+    if (ran === STOPPED) return { ok: true, cancelled: true };
     if (ran.ok || (ran.unanswered === true && (await refused_as(lost_reply?.() ?? Promise.resolve(false), false)))) return { ok: true };
     if (ran.error === NEEDS_MODULE && ran.unanswered !== true) return undefined;
     // The module's text as it is, as the router shows a step's own refusal ("No mark a").

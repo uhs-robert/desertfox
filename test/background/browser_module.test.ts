@@ -10,6 +10,7 @@ import type { TabModeRecord } from "../../src/background/tab_modes.ts";
 import { DEVTOOLS_CMDLINE_KEY, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_SEARCH_KEYS, DEVTOOLS_TOOL_KEYS, DEVTOOLS_TREE_KEYS, DEVTOOLS_VISUAL_KEY, DEVTOOLS_VISUAL_KEYS, EXTENSION_TO_MODULE_KINDS, MAX_ERROR_CHARS, MESSAGE_MIN_GAP_MS, MODULE_TO_EXTENSION_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS, MAX_NOTICE_COUNT, NOTICE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
 import type { KindTable } from "../../src/shared/browser_module_protocol.ts";
+import { HELLO_FEATURE_BITS, MAX_REPLAY_TABS, validate_module_state } from "../../src/shared/browser_module_protocol.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeLeaf, TreeNode } from "../../src/shared/prefix_tree.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
@@ -1278,4 +1279,80 @@ test("without the toast and tab deps a notice shows nothing and fails nothing", 
   await world.raise_bar();
   await deliver(world, [notice("n1", { tab_id: 3, notice: "copied_chars", n: 1 })]);
   assert.equal("toast" in (state_of(world.data).tabs["3"] ?? {}), false);
+});
+
+// The tabs a macro replay reached, which the module holds keys on, go out only to a module that says `macro_replay_stop`.
+async function replay_world(hello_bits: string | undefined) {
+  const world = setup();
+  await world.module.sync();
+  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", ...(hello_bits && { b: hello_bits }) });
+  world.config.now += HELLO_MIN_INTERVAL_MS + 1;
+  world.module.read_hello();
+  world.timers.splice(0).forEach((run) => run());
+  await settle(world);
+  return world;
+}
+const replay_in = (data: Map<string, unknown>) => (data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as { replay?: unknown }).replay;
+const STOP_BIT = (1 << HELLO_FEATURE_BITS.macro_replay_stop).toString(16);
+
+test("each change of the reached tabs writes the field alone, a finished field then a cleared one, and a full sync keeps the running one", async () => {
+  const world = await replay_world(STOP_BIT);
+  const before = state_of(world.data);
+  await world.module.replay_changed({ tabs: [4] });
+  assert.deepEqual(state_of(world.data), { ...before, replay: { tabs: [4] } });
+  await world.module.sync();
+  assert.deepEqual(replay_in(world.data), { tabs: [4] }, "a sync mid-replay keeps the tabs");
+  await world.module.replay_changed({ tabs: [4], finished: true });
+  assert.deepEqual(replay_in(world.data), { tabs: [4], finished: true });
+  await world.module.replay_changed(undefined);
+  assert.deepEqual(state_of(world.data), before);
+});
+
+test("a background restart writes no replay field, so the module drops what it held", async () => {
+  const world = await replay_world(STOP_BIT);
+  // The session storage outlives the background, so the state still lists the tab. The new background published nothing.
+  world.data.set(BROWSER_MODULE_STATE_STORAGE_KEY, { ...(world.data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as object), replay: { tabs: [4] } });
+  await world.module.sync();
+  assert.equal(replay_in(world.data), undefined);
+});
+
+test("an older module, with no macro_replay_stop in its hello, gets no tab numbers", async () => {
+  const world = await replay_world(undefined);
+  await world.module.replay_changed({ tabs: [4] });
+  await world.module.sync();
+  assert.equal(replay_in(world.data), undefined);
+});
+
+test("the state validator keeps a good replay field and drops a bad one alone", () => {
+  const base = { v: 1, enabled: true, keys: [], tabs: {} };
+  for (const replay of [{ tabs: [1, 2] }, { tabs: [], finished: true }]) assert.deepEqual((validate_module_state({ ...base, replay }) as { value: { replay?: unknown } }).value.replay, replay);
+  for (const replay of [{ tabs: [1.5] }, { tabs: [-1] }, { tabs: "1" }, { tabs: Array.from({ length: MAX_REPLAY_TABS + 1 }, (_, index) => index) }, null]) {
+    const checked = validate_module_state({ ...base, replay });
+    assert.ok(checked.ok && checked.value.replay === undefined, JSON.stringify(replay));
+  }
+  const finished_text = validate_module_state({ ...base, replay: { tabs: [3], finished: "yes" } });
+  assert.deepEqual(finished_text.ok && finished_text.value.replay, { tabs: [3] });
+});
+
+test("a sync that runs while the replay ends writes the field it last published, so the finished write still finds the held keys", async () => {
+  const gate = { wait: Promise.resolve() };
+  const world = setup({ more: { read_keymap: async () => (await gate.wait, keymap({ J: leaf("tab.next") })) } });
+  await world.module.sync();
+  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", b: STOP_BIT });
+  world.config.now += HELLO_MIN_INTERVAL_MS + 1;
+  world.module.read_hello();
+  world.timers.splice(0).forEach((run) => run());
+  await settle(world);
+  await world.module.replay_changed({ tabs: [4] });
+  const written: unknown[] = [];
+  const set = world.data.set.bind(world.data);
+  world.data.set = (key, value) => (key === BROWSER_MODULE_STATE_STORAGE_KEY && written.push((value as { replay?: unknown }).replay), set(key, value));
+  // The sync starts while the replay runs, and its reads end after the replay ended.
+  let release!: () => void;
+  gate.wait = new Promise<void>((resolve) => (release = resolve));
+  const syncing = world.module.sync();
+  const ended = [world.module.replay_changed({ tabs: [4], finished: true }), world.module.replay_changed(undefined)];
+  release();
+  await Promise.all([syncing, ...ended]);
+  assert.deepEqual(written, [{ tabs: [4] }, { tabs: [4], finished: true }, undefined], "the module sees finished before the field goes");
 });

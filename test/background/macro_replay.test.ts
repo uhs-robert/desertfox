@@ -779,3 +779,93 @@ test("a replay passes each step its number, counting from 1", async () => {
   assert.deepEqual(numbers, [1, 2, 3]);
   assert.equal(steps_run.length, 3);
 });
+
+// The browser module's view of a replay: the tabs it reached, which hold their keys in chrome, and the stop that Escape there sends.
+function with_fields(macros: Record<string, BoundInvocation[]>) {
+  const made = make(macros);
+  const fields: unknown[] = [];
+  made.deps.on_reached_change = (field) => void fields.push(field);
+  return { ...made, fields };
+}
+
+test("the reached tabs grow with each tab the replay holds, and a finished replay says finished once, then clears", async () => {
+  const { replay, effects, start, switch_to, watches, fields } = with_fields({ a: [{ id: "tab.next" }, { id: "scroll.lines" }] });
+  effects["tab.next"] = () => void switch_to(2);
+  const played = replay.play(start);
+  await settle();
+  assert.deepEqual(replay.reached_tabs(), { tabs: [1, 2] });
+  watches[1]!.answer("ready");
+  assert.equal(await played, true);
+  assert.deepEqual(fields, [{ tabs: [1] }, { tabs: [1, 2] }, { tabs: [1, 2], finished: true }, undefined], "the second hold of tab 2 adds nothing");
+  assert.equal(replay.reached_tabs(), undefined);
+});
+
+test("a stopped, a failed and a refused replay clear the reached tabs without finished, so the module drops what it held", async () => {
+  for (const ending of ["stop", "fail", "missing"] as const) {
+    const { replay, effects, start, fields } = with_fields({ a: [{ id: "slow" }, { id: "after" }] });
+    let done!: (response: RunResponse) => void;
+    effects.slow = () => new Promise((resolve) => (done = resolve));
+    if (ending === "missing") {
+      await assert.rejects(replay.play({ ...start, register: "z" }));
+      assert.deepEqual(fields, [], "a play that refused before its first hold reached no tab");
+      continue;
+    }
+    const played = replay.play(start);
+    await settle();
+    if (ending === "stop") replay.stop_from(1);
+    done(ending === "fail" ? { ok: false, refusal: { id: "slow", message: "failed" } } : { ok: true });
+    assert.equal(await played, false);
+    assert.deepEqual(fields, [{ tabs: [1] }, undefined], ending);
+  }
+});
+
+test("Escape from a tab the replay never reached, or after it ended, stops nothing", async () => {
+  const { replay, effects, start, log, fields } = with_fields({ a: [{ id: "slow" }, { id: "after" }] });
+  let done!: (response: RunResponse) => void;
+  effects.slow = () => new Promise((resolve) => (done = resolve));
+  const played = replay.play(start);
+  await settle();
+  replay.stop_from(7);
+  done({ ok: true });
+  assert.equal(await played, true);
+  assert.deepEqual(log, ["hold 1", "run slow in 1:3", "run after in 1:3"]);
+  replay.stop_from(1);
+  assert.deepEqual(fields.at(-1), undefined);
+  assert.equal(replay.is_playing(), false);
+});
+
+test("a stop while a module step is in flight lets that step answer once and runs nothing after it", async () => {
+  const { replay, effects, start, steps_run, fields } = with_fields({ a: [{ id: "scroll.lines" }, { id: "scroll.lines" }] });
+  let done!: (response: RunResponse) => void;
+  let calls = 0;
+  effects["scroll.lines"] = () => (calls++, new Promise((resolve) => (done = resolve)));
+  const played = replay.play(start);
+  await settle();
+  replay.stop_from(1);
+  replay.stop_from(1);
+  await settle();
+  assert.equal(calls, 1, "the stop does not run the step again");
+  done({ ok: true });
+  assert.equal(await played, false);
+  assert.equal(steps_run.length, 1);
+  assert.deepEqual(fields, [{ tabs: [1] }, undefined]);
+});
+
+test("a reached tab that closes leaves the list, and a tab the replay never reached changes nothing", async () => {
+  const { replay, effects, start, switch_to, watches, fields } = with_fields({ a: [{ id: "tab.next" }, { id: "slow" }] });
+  effects["tab.next"] = () => void switch_to(2);
+  let done!: (response: RunResponse) => void;
+  effects.slow = () => new Promise((resolve) => (done = resolve));
+  const played = replay.play(start);
+  await settle();
+  watches[1]!.answer("ready");
+  await settle();
+  replay.tab_closed(9);
+  replay.tab_closed(1);
+  assert.deepEqual(replay.reached_tabs(), { tabs: [2] });
+  done({ ok: true });
+  assert.equal(await played, true);
+  assert.deepEqual(fields, [{ tabs: [1] }, { tabs: [1, 2] }, { tabs: [2] }, { tabs: [2], finished: true }, undefined]);
+  replay.tab_closed(2);
+  assert.equal(fields.length, 5, "a close after the end writes nothing");
+});

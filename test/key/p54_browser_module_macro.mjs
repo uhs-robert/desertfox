@@ -1,6 +1,7 @@
 // Macro recording on a page the browser module serves (about:preferences): qa starts the recording through the module's key path, the steps the router runs are kept, q stops it, and @a replays them.
 // A key the module takes itself (J, j, a native command) reaches the macro through the module's `macro.step`, in the order typed, and a held key records once.
 // A replay on such a page runs its page steps (j) through the module's `macro.replay_step`, in order with the router's steps.
+// While it runs, the module holds the keys typed on the page, and Escape stops it through `macro.replay_stop`.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
@@ -109,6 +110,62 @@ export async function run_cases(context) {
     await poll_until("@a to replay j and J", async () => (await selected_index()) === 2);
     await select_index(1);
     expect((await page_scroll()) > 0, "the replayed j did not scroll about:preferences");
+  });
+
+  await run_case("on about:preferences: Escape stops a long replay, and a key typed during it does not run", async () => {
+    await home("bmm_macro_stop");
+    await open_tab("about:preferences");
+    // The tabs a case before left shift the indices, so the case keeps the one it opened.
+    const preferences = await selected_index();
+    await open_tab("about:robots");
+    await select_index(preferences);
+    await focus_page();
+    await press_keys("g", "g");
+    await poll_until("about:preferences at the top", async () => (await page_scroll()) === 0);
+    // j then k keeps the replay near the top: the bottom of the page loads web frames, which run DesertFox's own page code.
+    await start_recording("a");
+    await press_keys("j");
+    await poll_until("j to scroll about:preferences", async () => (await page_scroll()) > 0);
+    await press_keys("k");
+    await poll_until("k to scroll back", async () => (await page_scroll()) === 0);
+    const macro = await stop_recording();
+    expect(JSON.stringify(macro.map((step) => step.id)) === JSON.stringify(["scroll.lines", "scroll.lines"]), `the macro holds ${JSON.stringify(macro)}, not j then k`);
+
+    // Near the pass limit, so the replay outlasts the case's own waits.
+    await press_keys("9", "9", "9", "9", "@", "a");
+    await poll_until("the state to hold the replay's tab", async () => (await session_value(STATE_KEY))?.replay?.tabs?.length === 1);
+    // J would select the next tab: held, it waits for the replay's end, and the stop drops it.
+    await press_keys("J");
+    await context.sleep(300);
+    expect((await selected_index()) === preferences, `J ran during the replay and selected tab ${await selected_index()}`);
+    const running = (await session_value(STATE_KEY))?.replay;
+    expect(running !== undefined && running.finished === undefined, `the replay ended before Escape: ${JSON.stringify(running)}`);
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to end the replay", async () => (await session_value(STATE_KEY))?.replay === undefined);
+    const stopped_at = await page_scroll();
+    await context.sleep(500);
+    expect((await page_scroll()) === stopped_at, "the replay scrolled on after Escape");
+    expect((await selected_index()) === preferences, `the held J ran after the stop and selected tab ${await selected_index()}`);
+  });
+
+  await run_case("on about:preferences: a key typed during a replay runs once the replay finished", async () => {
+    await home("bmm_macro_finish");
+    await open_tab("about:preferences");
+    const preferences = await selected_index();
+    await open_tab("about:robots");
+    await select_index(preferences);
+    await focus_page();
+    // Register a holds j then k from the case before. Long enough to type into, short enough to finish.
+    await press_keys("3", "0", "@", "a");
+    await poll_until("the state to hold the replay's tab", async () => (await session_value(STATE_KEY))?.replay?.tabs?.length === 1);
+    await press_keys("J");
+    await context.sleep(200);
+    expect((await selected_index()) === preferences, `J ran during the replay and selected tab ${await selected_index()}`);
+    expect((await session_value(STATE_KEY))?.replay !== undefined, "the replay ended before J was typed, so the case proves nothing");
+    await poll_until("the replay to finish", async () => (await session_value(STATE_KEY))?.replay === undefined, { timeout_ms: 15000 });
+    await poll_until("the held J to run after the replay", async () => (await selected_index()) === preferences + 1);
+    await context.sleep(300);
+    expect((await selected_index()) === preferences + 1, `the held J ran more than once and selected tab ${await selected_index()}`);
   });
 
   await run_case("a recording started on a web page ends with q on about:preferences", async () => {
