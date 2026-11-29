@@ -46,6 +46,13 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     })()`);
   });
 
+  // An earlier piece in the shard that turned the browser module on stored the choice, and the cases below need Firefox to ask.
+  await setup("Firefox has no stored Keep Tabs Hidden choice", () =>
+    evaluate_in_chrome(rdp, `(async () => {
+      const { ExtensionSettingsStore } = ChromeUtils.importESModule("resource://gre/modules/ExtensionSettingsStore.sys.mjs");
+      await ExtensionSettingsStore.initialize();
+      ExtensionSettingsStore.removeSetting("desertfox@uhs-robert", "tabHideNotification", "desertfox@uhs-robert");
+    })()`));
   await setup("the home page takes keys", () => settle_focus());
 
   let home_id;

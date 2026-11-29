@@ -528,9 +528,15 @@ export function create_tab_model(deps: TabModelDeps) {
       void reconcile();
     }),
   );
-  // A window opening or closing shifts the numbers of the windows after it.
+  // A window opening or closing shifts the numbers of the windows after it. A close also reconciles: the browser module moves a closing
+  // window's hidden tabs into another window, where they arrive under new ids with no onCreated or onAttached.
   deps.window_events.onCreated.addListener(when_loaded(() => void reread_windows()));
-  deps.window_events.onRemoved.addListener(when_loaded(() => void reread_windows()));
+  deps.window_events.onRemoved.addListener(
+    when_loaded(() => {
+      void reread_windows();
+      void reconcile();
+    }),
+  );
   for (const event of [deps.container_events?.onCreated, deps.container_events?.onUpdated, deps.container_events?.onRemoved]) {
     event?.addListener(when_loaded(() => void reread_containers()));
   }
