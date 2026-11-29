@@ -93,3 +93,19 @@ test("the popup rows and panels go only to a module whose hello says popup_keyma
   assert.deepEqual(pairs(state().keymap_modes), DEFAULT_POPUP);
   assert.ok(state().which_key?.keymap_modes?.popup?.root);
 });
+
+test("the popup g panel lists the hint.browser bindings after its own rows, with the hints binding's key and label, so a remap shows", () => {
+  const panel_of = (keymap: CompiledKeymap, chrome_hint_keys: string[][]) => {
+    const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
+    const keymap_modes = keymap_mode_rows_of(keymap, real_check, ["popup"]);
+    return which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys, tab_range_keys: [], ...(keymap_modes && { keymap_modes }) })?.keymap_modes?.popup?.panels["g"]?.rows;
+  };
+  const rows = panel_of(compiled(), [["g", "B"]]);
+  const label_of = (panel: typeof rows, key: string) => panel?.find((row) => row.keys === key)?.command;
+  assert.deepEqual(rows?.map((row) => row.keys).sort(), ["B", "g"]);
+  assert.equal(label_of(rows, "g"), "First item");
+  assert.ok(label_of(rows, "B") !== undefined && label_of(rows, "B") !== "First item", JSON.stringify(rows));
+  const remapped = panel_of(compiled({ normal: { gB: "", gx: { id: "hint.browser" } } }), [["g", "x"]]);
+  assert.deepEqual(remapped?.map((row) => row.keys).sort(), ["g", "x"]);
+  assert.equal(label_of(remapped, "x"), label_of(rows, "B"), "the remapped binding lost the hints label");
+});

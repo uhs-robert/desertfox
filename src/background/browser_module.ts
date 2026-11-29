@@ -476,9 +476,11 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const modes: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>> = {};
   const modes_tree = current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined;
   // Each keymap mode lists only the rows it sends, so a leaf the module does not run there stays off its panels. Its root list stays with a delay of 0, as the tree's does.
+  // The popup walk also holds the `g` of the `hint.browser` bindings, so its panels list them from the normal tree, after its own rows.
   const keymap_modes: Partial<Record<KeymapModeName, WhichKeyModePanels>> = {};
   for (const [name, rows] of Object.entries(mode_rows?.keymap_modes ?? {}) as [KeymapModeName, { keys: string[] }[]][]) {
-    const branch = branch_of_rows(rows.map(({ keys }) => ({ keys, tree: modes_tree?.[name] })), [modes_tree?.[name]]);
+    const hint_rows = name === "popup" ? (mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal })) : [];
+    const branch = branch_of_rows([...rows.map(({ keys }) => ({ keys, tree: modes_tree?.[name] })), ...hint_rows], [modes_tree?.[name], normal]);
     const mode_panels: Record<string, WhichKeyTablePanel> = {};
     if (delay_ms > 0) add_panels(mode_panels, branch, branch, []);
     const mode_root = table_panel_of(panel_after_prefix(branch, [], find_command, border));

@@ -32,6 +32,8 @@
     const FIXED_ROWS = [["j", "down"], ["k", "up"], ["h", "left"], ["l", "right"], ["G", "last"], ["g g", "first"], ["<Escape>", "close"]].map(([keys, op]) => ({ keys: keys.split(" "), op }));
     // Firefox's own Enter and Escape already activate and close, and Escape closes one submenu level at a time. So a row that binds them to those ops leaves the key to Firefox.
     const NATIVE_OPS = { "<Enter>": "activate", "<Escape>": "close" };
+    // The keys the walk types come back to it as trusted keys, so a row on one of them would type it again for ever. They stay Firefox's. Enter is typed only for a remapped activate, so a row on Enter cannot loop.
+    const TYPED_TOKENS = new Set(Object.values(TYPED_BY_OP).filter((key) => key !== "Enter").map((key) => `<${key}>`));
     // The ops that walk the address bar's results. h and l stay the bar's, for its caret. A longer row never walks there: its first key is the field's letter, and `gB` starts chrome hints there.
     const RESULT_OPS = new Set(["down", "up", "last"]);
     // The popup mode's name for the which-key panel: the source of its half-typed keys and the name of its root list.
@@ -223,6 +225,8 @@
       const sequences = table.rows.filter((row) => row.keys.length > 1);
       const step = lent.match_binding([...core.chrome_hint_keys(win), ...sequences.map((row) => row.keys)], held_before, event);
       if (!step.take || !owns_place(win, record)) return false;
+      // Before the place sets its own pending keys: the lent matcher's reset clears every key of the popup source.
+      table.reset();
       take(event);
       // Chrome hints listen on the window root too, and read this key as theirs when the walk heard it first.
       event.stopImmediatePropagation();
@@ -246,7 +250,7 @@
     // What the walk does with the key, run once it is sure to take it: true when it did, so the key stops. Undefined to leave the key alone.
     // The key reaches the matcher only in `act`, so a key another feature's hold takes (a hint label) holds no prefix and shows no panel.
     function action_for(win, record, event, results_walk, table) {
-      const reason = walk_reason(win, record, event, result_op(table, event), results_walk);
+      const reason = TYPED_TOKENS.has(core.token_of(event)) ? undefined : walk_reason(win, record, event, result_op(table, event), results_walk);
       if (!reason) return void table.reset();
       if (reason.select) return { act: reason.select };
       return {
@@ -342,7 +346,8 @@
       const table = table_of(win, record);
       // A key the walk does not feed ends a held first key. Rows may bind chords, the fixed rows do not.
       if (results_hint_key(win, record, event, results_walk, table) || event.defaultPrevented || event.isComposing || !core.may_act(win)) return table.reset();
-      if ((!table.lent && (event.ctrlKey || event.altKey || event.metaKey)) || place_prefix_key(win, record, event, table)) return table.reset();
+      if (!table.lent && (event.ctrlKey || event.altKey || event.metaKey)) return table.reset();
+      if (place_prefix_key(win, record, event, table)) return;
       const action = action_for(win, record, event, results_walk, table);
       if (!action) return;
       // A key another feature holds the window for waits: the hold can end within this key.
@@ -389,7 +394,9 @@
         if (is_tracked(popup)) record.popups.add(popup);
       });
       const hidden = guarded((event) => {
-        if (record.popups.delete(event.originalTarget)) reset_keys(win, record);
+        if (!record.popups.delete(event.originalTarget)) return;
+        reset_keys(win, record);
+        drop_place_held(win, record);
       });
       const mousedown = guarded((event) => {
         record.results_walk = false;

@@ -1007,3 +1007,34 @@ test("a key another feature holds the window for never reaches the popup matcher
   walk.run_timers();
   assert.deepEqual(walk.typed.map(({ key }) => key), ["Home"]);
 });
+
+test("in a hint place a walk key before g keeps the popup g panel, and a panel that closes drops its held g", () => {
+  const walk = setup({ state: rows_state(REMAPPED_ROWS, { chrome_hint_keys: [["g", "B"]] }), lend_matcher: true });
+  lend_starts(walk);
+  const library = walk.open("Places:Organizer");
+  library.finish_load();
+  library.focus({ localName: "tree", id: "tree" });
+  library.press("J", { shiftKey: true });
+  assert.ok(library.press("g").prevented);
+  assert.deepEqual(pending_keys(walk, library.win), { keys: ["g"], source: "keymap:popup" }, "the walk key before g cleared the g panel");
+  const app_menu = popup("panel", "appMenu-popup", {}, true);
+  walk.browser.show(app_menu);
+  walk.browser.focus({ localName: "toolbarbutton", id: "appMenu-zoom" });
+  assert.ok(walk.browser.press("g").prevented, "g was left to the panel");
+  assert.deepEqual(pending_keys(walk, walk.browser.win), { keys: ["g"], source: "keymap:popup" });
+  walk.browser.hide(app_menu);
+  assert.equal(pending_keys(walk, walk.browser.win), null, "the closed panel kept its held g");
+});
+
+test("a row on a key the walk types stays Firefox's, so the typed key coming back types nothing more", () => {
+  const walk = setup({ state: rows_state([...REMAPPED_ROWS, row("<ArrowDown>", "down"), row("<Home>", "first")]), lend_matcher: true });
+  walk.browser.focus(walk.tab.browser as Node);
+  walk.browser.show(popup("menupopup"));
+  assert.ok(walk.browser.press("J", { shiftKey: true }).prevented);
+  walk.run_timers();
+  // Firefox delivers the typed arrow key as a trusted key in the same window.
+  assert.equal(walk.browser.press("ArrowDown").prevented, false, "the typed arrow key was taken again");
+  assert.equal(walk.browser.press("Home").prevented, false);
+  walk.run_timers();
+  assert.deepEqual(walk.typed.map(({ key }) => key), ["ArrowDown"], "one press typed more than one arrow key");
+});
