@@ -428,3 +428,20 @@ test("two windows that ask for one new name at once get one workspace of that na
   assert.deepEqual(results.map((result) => result.status).sort(), ["fulfilled", "rejected"]);
   assert.equal(names().filter((name) => name === "x").length, 1);
 });
+
+test("an activation during an event reconcile's hide gets a reconcile of its own", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const two_tab = fake.state.find((tab) => tab.active)!.id;
+  await workspaces.switch_to(1, "1");
+  await settled();
+  // A tab of "two" shows, so the next event reconcile hides it, and the user activates it while that hide runs.
+  fake.state.find((tab) => tab.id === two_tab)!.hidden = false;
+  fake.before_hide = () => fake.activate(two_tab);
+  fake.open();
+  // No settled(): its own reconciles would heal what a lost activation turn leaves.
+  for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(fake.window_values.get(1), id_of("two"));
+  assert_invariant(fake);
+});

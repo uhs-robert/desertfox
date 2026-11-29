@@ -200,8 +200,8 @@ export function create_workspaces(deps: WorkspaceDeps) {
           const next = { id: deps.new_id(), name: name === "" ? default_name(first ? [...held, first] : held) : name };
           const taken = [first, next].flatMap((entry) => (entry ? [entry] : []));
           const kept = entries.filter((entry) => live.has(entry.id) || !find_by_name(taken, entry.name));
-          for (const entry of taken) creating.add(entry.id);
           await write_entries([...kept, ...taken]);
+          for (const entry of taken) creating.add(entry.id);
           return { first, next };
         });
         try {
