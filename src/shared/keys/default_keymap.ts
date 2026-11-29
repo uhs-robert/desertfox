@@ -121,8 +121,8 @@ const BASE_SECTIONS: KeymapConfig = {
     l: { id: "scroll.pixels", args: { dx: 50 }, label: "Scroll right" },
     j: { id: "page.send_key", args: { key: "ArrowDown", key_code: 40 }, when_present: FOCUSED_LIST_ITEM, label: "Scroll down", fallback: { id: "scroll.lines", args: { count: 10 }, label: "Scroll down" } },
     k: { id: "page.send_key", args: { key: "ArrowUp", key_code: 38 }, when_present: FOCUSED_LIST_ITEM, label: "Scroll up", fallback: { id: "scroll.lines", args: { count: -10 }, label: "Scroll up" } },
-    gg: { id: "scroll.to", args: { percent: 0 }, label: "Scroll to top" },
-    G: { id: "scroll.to", args: { percent: 100 }, label: "Scroll to bottom" },
+    gg: { id: "page.send_key", args: { key: "Home", key_code: 36 }, when_present: FOCUSED_LIST_ITEM, label: "First item, or scroll to top", fallback: { id: "scroll.to", args: { percent: 0 }, label: "First item, or scroll to top" } },
+    G: { id: "page.send_key", args: { key: "End", key_code: 35 }, when_present: FOCUSED_LIST_ITEM, label: "Last item, or scroll to bottom", fallback: { id: "scroll.to", args: { percent: 100 }, label: "Last item, or scroll to bottom" } },
     $: { id: "scroll.to", args: { percent: 100, axis: "x" }, label: "Scroll to right edge" },
     "^": { id: "scroll.to", args: { percent: 0, axis: "x" }, label: "Scroll to left edge" },
     "<C-d>": { id: "scroll.pages", args: { fraction: 0.5 }, label: "Scroll half page down" },
@@ -663,7 +663,20 @@ const SIDEBAR_KEYS: ModeBindings = {
   K: { id: "sidebar.move_up", label: "Move the tabs up" },
 };
 
+// The keys the browser module walks Firefox's own menus and panels with. This mode never runs in a page. The extension writes these rows into the module's state. The module leaves Enter and Escape to Firefox while they keep these commands, so they act as Firefox's own keys.
+const POPUP_KEYS: ModeBindings = {
+  j: { id: "popup.move", args: { direction: "down" }, label: "Next item" },
+  k: { id: "popup.move", args: { direction: "up" }, label: "Previous item" },
+  h: { id: "popup.move", args: { direction: "left" }, label: "Back" },
+  l: { id: "popup.move", args: { direction: "right" }, label: "Open the submenu" },
+  gg: { id: "popup.move", args: { direction: "first" }, label: "First item" },
+  G: { id: "popup.move", args: { direction: "last" }, label: "Last item" },
+  "<Enter>": { id: "popup.activate", label: "Activate the item" },
+  "<Escape>": { id: "popup.close", label: "Close the menu" },
+  "?": { id: "help.whichkey", label: "Show the keys" },
+};
+
 // Each child mode takes the keys of its parent that it does not bind itself (`src/shared/keys/mode_parents.ts`).
 const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal" }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true } };
 
-export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, mode_parents: MODE_PARENTS };
+export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, mode_parents: MODE_PARENTS };

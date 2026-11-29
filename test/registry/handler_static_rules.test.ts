@@ -74,6 +74,10 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "sidebar.mark": [/Works only with focus in the sidebar/],
   "sidebar.move_down": [/Works only with focus in the sidebar/],
   "sidebar.move_up": [/Works only with focus in the sidebar/],
+  // The browser module walks Firefox's menus and panels by these. The extension has no focus there.
+  "popup.move": [/Works only in a menu or panel/],
+  "popup.activate": [/Works only in a menu or panel/],
+  "popup.close": [/Works only in a menu or panel/],
   "tabgroup.remove": [/no group/],
   "tabgroup.close": [/no group/],
   "tabgroup.name": [/no group/],

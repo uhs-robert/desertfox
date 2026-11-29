@@ -200,6 +200,58 @@ test("in an open menu j, k, h and l become the four arrow keys once the letter's
   );
 });
 
+test("in an open menu G types End and gg types Home, and a g that nothing follows within the wait types nothing", () => {
+  const { browser, tab, typed, run_timers } = setup();
+  browser.focus(tab.browser as Node);
+  browser.show(popup("menupopup", "contentAreaContextMenu"));
+  assert.ok(browser.press("G", { shiftKey: true }).prevented, "G was not taken");
+  const first = browser.press("g");
+  assert.ok(first.prevented, "the first g reached the menu's access keys");
+  assert.ok(browser.press("g").prevented, "the second g was not taken");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home"]);
+  browser.press("g");
+  run_timers();
+  browser.press("g");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home"], "a g after the wait finished a sequence");
+  browser.press("g");
+  browser.press("j");
+  browser.press("g");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home", "ArrowDown"], "a key between the two g keys did not end the sequence");
+});
+
+test("in a walking panel gg types Home, a g with another key after it is left alone, and the note dies with the popup", () => {
+  const { browser, tab, typed, run_timers } = setup();
+  browser.focus(tab.browser as Node);
+  assert.equal(browser.press("g").prevented, false, "g was taken with nothing to walk");
+  const app_menu = popup("panel", "appMenu-popup", {}, true);
+  browser.show(app_menu);
+  assert.equal(browser.press("g").prevented, false, "the first g was taken from the page under a panel, where it may start the page's gB");
+  assert.ok(browser.press("g").prevented, "gg did not walk the panel");
+  run_timers();
+  browser.press("g");
+  assert.equal(browser.press("B", { shiftKey: true }).prevented, false, "B was taken");
+  browser.press("g");
+  browser.hide(app_menu);
+  browser.press("g");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["Home"]);
+});
+
+test("in the address bar's results G clears the selection and selects back from the end, and g is the field's", () => {
+  const walk = setup();
+  const { bar, selections } = address_bar(walk);
+  tab_into(walk, bar);
+  assert.ok(walk.browser.press("G", { shiftKey: true }).prevented, "G did not walk the results");
+  assert.ok(walk.browser.press("G", { shiftKey: true }).prevented);
+  assert.deepEqual(selections, ["clear", "up 1", "clear", "up 1"]);
+  assert.equal(walk.browser.press("g").prevented, false, "g was taken from the address bar");
+  assert.equal(walk.browser.press("g").prevented, false, "gg was taken from the address bar");
+  assert.deepEqual(walk.typed, []);
+});
+
 test("the walk takes the letter before the core, so a scroll key row does not scroll the page under a menu", () => {
   const { firefox, browser, tab, typed, run_timers } = setup({ state: { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [{ key: "j", id: "scroll.lines", args: { count: 1 } }], tabs: {} } });
   browser.focus(tab.browser as Node);
@@ -300,17 +352,6 @@ test("with a hint binding that starts with j, an open panel the page's focus sit
   }
   assert.equal(firefox.sent_to_frames.length, 0, "the core scrolled the page under a walking panel");
   assert.deepEqual(typed.map(({ key }) => key), ["ArrowDown", "ArrowDown"]);
-});
-
-test("a key that waits for chrome hints is not walked when the core took it meanwhile, as in a list of a dialog inside a page", () => {
-  const { firefox, browser, tab, typed, run_timers } = setup({ state: J_SCROLL_AND_J_HINTS });
-  const frame = { classList: { contains: (name: string) => name === "dialogFrame" } };
-  const dialog_doc = { defaultView: { browsingContext: { isContent: true, top: { embedderElement: tab.browser }, embedderElement: frame } } };
-  browser.focus({ localName: "richlistbox", ownerDocument: dialog_doc });
-  browser.press("j");
-  run_timers();
-  assert.equal(firefox.sent_to_frames.length, 1, "the core did not take its row");
-  assert.deepEqual(typed, [], "the walk typed an arrow key for a key the core took");
 });
 
 test("menu_owns_keys finds a menu open in a dialog's own document, where the focused field is", () => {
@@ -535,7 +576,7 @@ function results_bar(walk: ReturnType<typeof setup>, behavior: string | undefine
   const bar = {
     inputField: input_field,
     controller: { userSelectionBehavior: behavior },
-    view: { isOpen: true, selectBy: (amount: number, { reverse = false } = {}) => void selections.push(`${reverse ? "up" : "down"} ${amount}`) },
+    view: { isOpen: true, clearSelection: () => void selections.push("clear"), selectBy: (amount: number, { reverse = false } = {}) => void selections.push(`${reverse ? "up" : "down"} ${amount}`) },
   };
   walk.browser.focus(input_field);
   return { bar, selections };
@@ -657,7 +698,7 @@ test("a select popup walks whatever its ignorekeys says, except true, in the wal
 const HINT_STATE = { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [["g", "B"]] };
 
 // Lends starts as chrome hints do, with a matcher of the same rules for one-letter keys, and records each start. `refuse` makes each start answer false. `results` false lends an older entry with no results starts.
-function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results = true } = {}) {
+function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results = true, in_place = true } = {}) {
   const starts: string[] = [];
   const match_binding = (bindings: string[][], held: string[], event: FakeEvent) => {
     const step = (keys: string[]) => {
@@ -668,7 +709,7 @@ function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results =
     return step([...held, event.key]) ?? (held.length > 0 ? step([event.key]) : undefined) ?? { take: false, held: [] };
   };
   const start = (kind: string) => ({ keys }: { keys: string }) => (starts.push(`${kind} ${keys}`), !refuse);
-  const entry = { handles: () => false, start: () => false, match_binding, sidebar_page_keys: () => [["f"]], ...(results && { start_urlbar: start("browser"), start_urlbar_page: start("page") }) };
+  const entry = { handles: () => false, start: () => false, match_binding, sidebar_page_keys: () => [["f"]], start_place: start("place"), in_place: () => in_place, ...(results && { start_urlbar: start("browser"), start_urlbar_page: start("page") }) };
   (walk.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints(entry);
   return starts;
 }
@@ -689,6 +730,61 @@ test("after Tab or Down, gB and a page hint key in the results start chrome hint
     assert.deepEqual(starts, ["browser g B", "page f"]);
     assert.deepEqual(inserted(bar), []);
   }
+});
+
+test("in the Library and Page Info gg types Home and gB starts chrome hints through the lent start, and any other key drops the held g", () => {
+  for (const type of ["Places:Organizer", "Browser:page-info"]) {
+    const walk = setup({ state: HINT_STATE });
+    const starts = lend_starts(walk);
+    const window = walk.open(type);
+    window.finish_load();
+    window.focus({ localName: "tree", id: "tree" });
+    for (const key of ["g", "g"]) {
+      const event = window.press(key);
+      assert.ok(event.prevented && event.stopped, `${type}: ${key} reached chrome hints or the tree`);
+    }
+    walk.run_timers();
+    assert.deepEqual(walk.typed.map(({ key }) => key), ["Home"], `${type}: gg did not type Home`);
+    window.press("g");
+    const b = window.press("B", { shiftKey: true });
+    assert.ok(b.prevented && b.stopped, `${type}: B was left to the tree`);
+    assert.deepEqual(starts, ["place g B"]);
+    window.press("g");
+    assert.ok(window.press("j").prevented, `${type}: j did not walk after a dropped g`);
+    walk.run_timers();
+    assert.deepEqual(walk.typed.map(({ key }) => key), ["Home", "ArrowDown"]);
+    window.press("g");
+    walk.run_timers();
+    window.press("g");
+    walk.run_timers();
+    assert.equal(walk.typed.length, 2, `${type}: a g after the wait finished gg`);
+  }
+});
+
+test("with chrome hints lent but no hint place under the focus (a panel open, the focus in the page), gg types Home and gB is left to the page", () => {
+  const walk = setup({ state: HINT_STATE });
+  const starts = lend_starts(walk, { in_place: false });
+  walk.browser.focus(walk.tab.browser as Node);
+  walk.browser.show(popup("panel", "appMenu-popup", {}, true));
+  assert.equal(walk.browser.press("g").prevented, false, "the first g was taken where chrome hints cannot start");
+  assert.equal(walk.browser.press("B", { shiftKey: true }).prevented, false, "B was taken");
+  walk.browser.press("g");
+  assert.ok(walk.browser.press("g").prevented, "gg did not walk the panel");
+  walk.run_timers();
+  assert.deepEqual(walk.typed.map(({ key }) => key), ["Home"]);
+  assert.deepEqual(starts, [], "the walk started chrome hints outside a hint place");
+});
+
+test("a remapped binding that starts with g still starts chrome hints in a hint place, and a refused start is still taken", () => {
+  const walk = setup({ state: { ...HINT_STATE, chrome_hint_keys: [["g", "x"]] } });
+  const starts = lend_starts(walk, { refuse: true });
+  const library = walk.open("Places:Organizer");
+  library.finish_load();
+  library.focus({ localName: "tree", id: "tree" });
+  library.press("g");
+  assert.ok(library.press("x").prevented);
+  assert.deepEqual(starts, ["place g x"]);
+  assert.equal(walk.typed.length, 0);
 });
 
 test("before the user moved into the results the hint keys are text, and so they are while composing, with chrome hints holding the window or with an older chrome hints", () => {

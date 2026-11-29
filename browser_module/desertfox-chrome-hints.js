@@ -1219,15 +1219,46 @@
       if (typed !== undefined && typed !== TAKEN && starting.early_keys.length < MAX_EARLY_KEYS) starting.early_keys.push(typed);
     }
 
+    // The popup walk (desertfox-popup-walk.js) claims the places it walks, so its `gg` and a `hint.browser` binding that starts with `g` split no prefix between two listeners.
+    // `claim` answers whether the walk owns the window's keys right now. There `on_free_key` takes none, and the walk starts hints through `start_place`.
+    // Like the core's `share_*` slots, the first claim stays. A null claim gives the slot back.
+    let place_claim = null;
+    function claim_places(claim) {
+      if (typeof claim !== "function") place_claim = null;
+      else if (place_claim) core.log_once("two features claim the hint places, the first one stays");
+      else place_claim = claim;
+    }
+    function walk_owns(win) {
+      try {
+        return place_claim?.(win) === true;
+      } catch {
+        return false;
+      }
+    }
+
+    // The places `on_free_key` serves: the focus in a place this file labels, out of a field, with no menu open. The sidebar, the strip and the print dialog have listeners of their own.
+    function free_place(win) {
+      const place = chrome_place(win);
+      return place && !place.sidebar && !place.strip && !place.print && !field_focused(win) && !menu_open(win.document) ? place : undefined;
+    }
+    // The start for a `hint.browser` binding the popup walk matched itself in such a place.
+    function start_place({ window: win, event, keys }) {
+      if (event?.isTrusted !== true || typeof keys !== "string" || !core.may_act(win)) return false;
+      if (!core.chrome_hint_keys(win).some((binding) => binding.join(" ") === keys)) return false;
+      const place = free_place(win);
+      if (!place) return false;
+      begin_start(win, { frame_win: place.frame_win });
+      return starting?.win === win;
+    }
+
     // A key in a window with no session or start of its own: one of a `hint.browser` binding, with the focus in a place this file labels and not in a field.
     function on_free_key(win, record, event) {
       if (!event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229 || MODIFIER_KEYS.has(event.key)) return;
       const holder = core.keys_held_by(win);
       const bindings = core.chrome_hint_keys(win);
       // The menu test reads every menu of the window, so it goes last: most keys are typed in a page, which `chrome_place` turns away cheaply.
-      const place = (holder === undefined || holder === PREFIX_OWNER) && bindings.length > 0 ? chrome_place(win) : undefined;
-      // The sidebar's listener owns the binding in its panels and the strip, see `start_sidebar`, and the print dialog's listener in its settings, see `start_print`.
-      const free = place && !place.sidebar && !place.strip && !place.print && !field_focused(win) && !menu_open(win.document);
+      const place = (holder === undefined || holder === PREFIX_OWNER) && bindings.length > 0 ? free_place(win) : undefined;
+      const free = place && !walk_owns(win);
       const step = free ? match_binding(bindings, record.held, event) : { take: false, held: [] };
       record.held = step.held;
       if (step.held.length > 0) core.hold_keys(win, PREFIX_OWNER);
@@ -2650,7 +2681,7 @@
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
     core.register_kind("page_hints.start_line", start_line);
-    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page, press });
+    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page, start_place, in_place: (win) => free_place(win) !== undefined, claim_places, press });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("cmdline_hints", true);
     core.set_hello_flag("hint_mode_keys", true);

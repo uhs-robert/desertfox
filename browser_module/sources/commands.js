@@ -8,10 +8,11 @@
 // The one-shot prefix on a locked page is this file's own: its chord arms one sequence of that walk, in a text field too (`once_key`).
 // Where hints cannot run now (the locked pages feature's rule), it claims the tree's `hint_keys` too, and sends the first one per document as a `run`, which the extension refuses with the reason.
 // On a page chrome hints label themselves (the rule says "page_hints"), each hint key starts those hints instead, through the core's `page_hints`.
+// It lends the same matcher for the keymap modes (`share_keymap_modes`), so a surface such as the popup walk matches the state's rows of its mode as a page matches the tree.
 
 import { validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "../../src/shared/mark_names.ts";
-import { matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
+import { matcher_keymap_of, rows_matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
 import { event_to_token } from "../../src/shared/keys/token.ts";
 
@@ -48,6 +49,9 @@ function define(core) {
 
   // The matcher of each window and what it was fed on. A key on another tab or document, or a new tree, starts a fresh one, so a half-typed sequence never finishes elsewhere.
   let walks = new WeakMap();
+  // The keymap modes' walks, per window: the mode, the text of its rows and the matcher. Another mode or new rows start a fresh walk, so a half-typed sequence never finishes on rows it did not begin on.
+  // Kept apart from `walks`, because set_pending_keys resets the taker's walk of the window and must not end the mode's own.
+  let mode_walks = new WeakMap();
   // The text of each tree the core handed over, so a state rewrite with the same tree keeps the sequence under way.
   const tree_texts = new WeakMap();
   // Per tab browser, the document each mode flag was set in. A load makes a new document, which ends it.
@@ -743,6 +747,7 @@ function define(core) {
       } else {
         walks = new WeakMap();
         paste_armed = new WeakMap();
+        mode_walks = new WeakMap();
       }
       for (const held_win of win ? [win] : [...holds.keys()]) end_hold(held_win);
     },
@@ -752,4 +757,38 @@ function define(core) {
     ignores: is_ignored,
     field_key,
   });
+
+  // A keymap mode's half-typed keys go to the core under their own source, apart from its other panel sets.
+  const pending_source = (mode) => `keymap:${mode}`;
+  function end_mode_walk(win, mode) {
+    const walk = mode_walks.get(win);
+    if (!walk || (mode !== undefined && walk.mode !== mode)) return;
+    mode_walks.delete(win);
+    core.set_pending_keys(win, pending_source(walk.mode), undefined);
+  }
+  // The mode name is no count mode of the matcher, so a digit or `"` is a plain key here.
+  function feed_mode(win, mode, event) {
+    const token = event_to_token(event);
+    if (token === null) return undefined;
+    const rows = core.keymap_mode_rows(win, mode);
+    if (!rows) return void end_mode_walk(win);
+    const text = JSON.stringify(rows);
+    let walk = mode_walks.get(win);
+    // Another key in the window or another feature's keys took the core's pending keys, so the panel is gone: a half-typed sequence starts again rather than finish unseen.
+    const lost_panel = walk?.pending === true && core.module_pending(win)?.source !== pending_source(mode);
+    if (walk?.mode !== mode || walk.text !== text || lost_panel) {
+      end_mode_walk(win);
+      walk = { mode, text, matcher: create_matcher(rows_matcher_keymap_of(mode, rows)), pending: false };
+      mode_walks.set(win, walk);
+    }
+    const result = walk.matcher.feed(mode, token);
+    // A match inside a hold keeps its group open, and the panel with it.
+    const held_match = result.kind_ === "match" && result.held_?.length > 0;
+    walk.pending = result.kind_ === "pending" || held_match;
+    if (walk.pending) core.set_pending_keys(win, pending_source(mode), result.keys, { held: result.held_ !== undefined });
+    else core.set_pending_keys(win, pending_source(mode), undefined);
+    if (result.kind_ === "pending") return { pending: true };
+    return result.kind_ === "match" ? { op: result.leaf.op } : undefined;
+  }
+  core.share_keymap_modes?.({ feed: feed_mode, reset: end_mode_walk });
 }

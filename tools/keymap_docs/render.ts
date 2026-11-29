@@ -3,10 +3,11 @@
 import { MODES, type CommandDef } from "../../src/shared/command.ts";
 import type { BoundInvocation, KeyBinding } from "../../src/shared/invocation.ts";
 import type { KeymapConfig, KeymapMode } from "../../src/shared/keymap.ts";
+import { UNLISTED_KEYMAP_MODES } from "../../src/shared/keymap.ts";
 import { print_command } from "../../src/shared/registry/print_command.ts";
 import { cell, code } from "./splice.ts";
 
-const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "hint", "cmdline", "caret", "visual", "visual_line", "insert", "ignore", "browser"];
+const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "hint", "cmdline", "caret", "visual", "visual_line", "insert", "ignore", "browser"];
 
 type Lookup = { get(id: string): CommandDef | undefined };
 
@@ -82,7 +83,7 @@ const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
 export function render(keymap: KeymapConfig, registry: Lookup, locked?: LockedKeys): string {
   const missing = [...MODES, "browser", ...Object.keys(keymap).filter((name) => !NOT_MODES.includes(name))].filter((mode) => !MODE_ORDER.includes(mode as KeymapMode));
   if (missing.length > 0) throw new Error(`MODE_ORDER in render.ts lacks the mode ${[...new Set(missing)].join(", ")}`);
-  const by_mode = MODE_ORDER.map((mode) => ({ mode, rows: rows_of(mode, keymap, registry, locked) })).filter((entry) => entry.rows.length > 0);
+  const by_mode = MODE_ORDER.filter((mode) => !UNLISTED_KEYMAP_MODES.includes(mode)).map((mode) => ({ mode, rows: rows_of(mode, keymap, registry, locked) })).filter((entry) => entry.rows.length > 0);
   const per_mode = by_mode.map(({ mode, rows }) => `${mode} ${rows.length}`).join(", ");
   const sections = by_mode.map(({ mode, rows }) => {
     const groups = mode === "normal" && keymap.group_names ? `\n\nWhich-key group names:\n\n${groups_list(keymap.group_names)}` : "";
