@@ -492,7 +492,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
 
     function customize_controls(root, found = []) {
       for (const element of root.querySelectorAll("*")) {
-        if (is_control(element) && (!has_function(element, "checkVisibility") || element.checkVisibility())) found.push(element);
+        if (is_control(element) && (!has_function(element, "checkVisibility") || element.checkVisibility({ visibilityProperty: true }))) found.push(element);
         if (element.shadowRoot) customize_controls(element.shadowRoot, found);
       }
       return found;
@@ -511,7 +511,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
     // Enter toggles a checkbox, which Firefox leaves to Space. A link or a button already acts on Enter, so the key goes to Firefox.
     function customize_open(win, place) {
       const control = deep_active(place.doc);
-      if (control?.localName !== "input" || !has_function(control, "click")) return false;
+      if (control?.localName !== "input" || control.type !== "checkbox" || !has_function(control, "click")) return false;
       control.click();
       return true;
     }
@@ -522,13 +522,13 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
 
     const ACTIONS = {
       "sidebar.down": { panel: in_panel(customize_focus((at) => at + 1), typed("ArrowDown")), strip: strip_focus(({ index }) => index + 1) },
-      "sidebar.up": { panel: in_panel(customize_focus((at) => at - 1), typed("ArrowUp")), strip: strip_focus(({ index }) => index - 1) },
+      "sidebar.up": { panel: in_panel(customize_focus((at, count) => (at === -1 ? count - 1 : at - 1)), typed("ArrowUp")), strip: strip_focus(({ index }) => index - 1) },
       "sidebar.first": { panel: in_panel(customize_focus(() => 0), typed("Home")), strip: strip_focus(() => 0) },
       "sidebar.last": { panel: in_panel(customize_focus((at, count) => count - 1), typed("End")), strip: strip_focus(({ items }) => items.length - 1) },
       "sidebar.open": { panel: in_panel(customize_open, typed("Enter")), strip: strip_open },
       "sidebar.expand": { panel: not_in_customize(typed("ArrowRight")), strip: strip_fold(false) },
       "sidebar.collapse": { panel: not_in_customize(typed("ArrowLeft")), strip: strip_fold(true) },
-      "sidebar.close_item": { panel: not_in_customize(panel_close), strip: strip_close },
+      "sidebar.close_item": { panel: panel_close, strip: strip_close },
       "sidebar.filter": { panel: not_in_customize(panel_filter), strip: strip_filter },
       [FIND_NEXT]: { panel: () => false, strip: strip_find_again(false) },
       [FIND_PREV]: { panel: () => false, strip: strip_find_again(true) },
@@ -816,6 +816,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       event.preventDefault();
       event.stopPropagation();
     }
+
+    // Whether `token`, after the held key if any, begins one of the hint keys.
+    const starts_hint_key = (hint_keys, held, token) => hint_keys.some((keys) => keys[0] === token || (held !== undefined && keys[0] === held && keys[1] === token));
 
     // Feeds keys the sidebar already took into the walk as plain objects, which the walk reads by key and modifiers only. `typed` are the tokens among them that are no count digits.
     // False, with the walk ended, when the walk takes any of them as more than a pending key.
@@ -1120,7 +1123,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       const lent = place.field ? undefined : hint_lent();
       const browser_keys = lent ? core.chrome_hint_keys(win) : [];
       const held_before = record.hint_held;
-      const hint = lent ? lent.match_binding([...browser_keys, ...page_hint_keys(win, lent)], held_before, event) : { take: false, held: [] };
+      const hint_keys = lent ? [...browser_keys, ...page_hint_keys(win, lent)] : [];
+      // Customize has no hint targets, so a hint key there starts nothing and falls to no walk either.
+      const hint = lent && place.panel !== "customize" ? lent.match_binding(hint_keys, held_before, event) : { take: false, held: [] };
       // A key that goes on with held hint keys is the hint's, even one the sidebar binds alone: the `l` of `;yl` is no expand. Else a sidebar row on the key wins, so a hint key rebound onto `d` still closes the tab.
       const hint_goes_on = held_before.length > 0 && hint.take && (hint.done ? hint.keys.length : hint.held.length) > held_before.length;
       const hint_wins = hint_goes_on || choice.id === undefined;
@@ -1144,7 +1149,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         return;
       }
       if (!choice.take) {
-        if (choice.unbound && record.hint_held.length === 0) fall_through(win, place, choice.held, token, event, count, held_event);
+        if (choice.unbound && record.hint_held.length === 0 && !(place.panel === "customize" && starts_hint_key(hint_keys, choice.held, token))) fall_through(win, place, choice.held, token, event, count, held_event);
         return;
       }
       // The action runs first, so one that refuses or throws leaves the key to Firefox.

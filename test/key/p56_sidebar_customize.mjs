@@ -86,19 +86,29 @@ export async function run_cases(context) {
     await index_after(["g", "g"], 0);
   });
 
+  // The "show on the right" checkbox: its toggle only moves the sidebar to the other side, so the case cannot hide the panel whatever layout the profile has. Its input is read or focused through the checkbox's shadow root.
+  const position_input = (act) =>
+    chrome(`(async () => {
+      const doc = ${W}.SidebarController.browser.contentDocument;
+      const find = (root) => { for (const el of root.querySelectorAll("*")) { if (el.id === "position") return el.shadowRoot?.querySelector("input") ?? null; const inner = el.shadowRoot && find(el.shadowRoot); if (inner) return inner; } return null; };
+      const input = find(doc);
+      ${act}
+    })()`);
+  const position_checked = () => position_input("return input.checked;");
+
   await run_case("Enter toggles the focused checkbox, Enter again puts it back, and Space is still Firefox's", async () => {
     await open_customize();
-    await index_after(["j"], 1);
-    const before = (await where()).checked[1];
-    expect(before !== null, "the second control is no checkbox");
+    await position_input("input.focus(); return true;");
+    await explain(poll_until("the position checkbox to take the focus", async () => (await where()).index > 0));
+    const before = await position_checked();
     await press_keys("-k", "Return");
-    await explain(poll_until("Enter to toggle the checkbox", async () => (await where()).checked[1] === !before));
+    await explain(poll_until("Enter to toggle the checkbox", async () => (await position_checked()) === !before));
     await press_keys("-k", "Return");
-    await explain(poll_until("Enter to toggle it back", async () => (await where()).checked[1] === before));
+    await explain(poll_until("Enter to toggle it back", async () => (await position_checked()) === before));
     await press_keys(" ");
-    await explain(poll_until("Space to toggle the checkbox", async () => (await where()).checked[1] === !before));
+    await explain(poll_until("Space to toggle the checkbox", async () => (await position_checked()) === !before));
     await press_keys(" ");
-    await explain(poll_until("Space to toggle it back", async () => (await where()).checked[1] === before));
+    await explain(poll_until("Space to toggle it back", async () => (await position_checked()) === before));
   });
 
   await run_case("Tab moves on from the focused control and Escape goes back to the page", async () => {

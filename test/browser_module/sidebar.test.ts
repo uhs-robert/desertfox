@@ -309,6 +309,17 @@ test("on the Customize page with no control focused, j goes to the first control
   press("2");
   press("j");
   assert.equal(panel_doc.activeElement, link);
+  focus(make_node(panel_doc, "body"));
+  press("k");
+  assert.equal(panel_doc.activeElement, link, "k with no control focused went to the first control");
+});
+
+test("on the Customize page an input that is no checkbox takes no Enter click", () => {
+  const { focus, press, clicks, panel_doc } = customize_page();
+  const text = make_node(panel_doc, "input", { id: "text", type: "range", click: () => clicks.push("text") });
+  focus(text);
+  press("Enter");
+  assert.deepEqual(clicks, []);
 });
 
 test("on the Customize page Enter clicks a checkbox and leaves a link to Firefox, and Escape goes back to the page", () => {
@@ -1147,6 +1158,19 @@ test("gB in a panel list starts the lent hints with the whole binding, though th
   run.run_timers();
   assert.deepEqual(run.typed, ["Home"], "gg stopped working after a gB");
   assert.equal(calls.length, 1);
+});
+
+test("on the Customize page a hint key starts no hints and is not walked, while another unbound key still is", () => {
+  const tree = { children: { f: "forward", t: "forward" }, line_keys: [] };
+  const run = once_setup({ panel_url: CUSTOMIZE_URL, written: state({ tree, normal_once_keys: ["<A-o>"], chrome_hint_keys: HINT_KEYS }) });
+  const calls = with_lent_start(run, true, [["f"]]);
+  const page_calls: unknown[] = [];
+  run.focus(make_node(run.panel_doc, "input", { type: "checkbox" }));
+  assert.equal(run.press("f").prevented, false, "f was walked on Customize");
+  assert.equal(run.press("g").prevented, true);
+  assert.equal(run.press("B").prevented, false, "gB was taken on Customize");
+  assert.deepEqual([calls.length, page_calls.length], [0, 0]);
+  assert.ok(run.press("t").prevented, "an unbound key that is no hint key stopped falling through");
 });
 
 test("gB in the vertical strip starts the lent hints", () => {
