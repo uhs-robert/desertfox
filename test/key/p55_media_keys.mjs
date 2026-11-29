@@ -30,7 +30,9 @@ const media_page = (sound, picture) => `<!doctype html><html><head><meta charset
 <video id="sound" src="${sound}" loop></video><video id="picture" src="${picture}" loop style="width: 160px; height: 90px"></video></body></html>`;
 // An article Reader View keeps, with the video inside it.
 const article_page = (sound) => `<!doctype html><html><head><meta charset="utf-8"><title>An article with a video</title></head><body><article><h1>An article with a video</h1>
+<ul>${Array.from({ length: 12 }, (_, index) => `Entry ${index + 1}`).map((word) => `<li><h3><a href="https://example.com/${word.replace(" ", "-")}">${word} is part of the long day of a desert fox</a></h3><p>A short note under the title of ${word}.</p></li>`).join("")}</ul>
 ${Array.from({ length: 12 }, (_, index) => `<p>Paragraph ${index + 1}. The desert fox walks at night across the dunes, and the sand keeps the heat of the day for a long time after the sun goes down.</p>`).join("\n")}
+
 <figure><video id="sound" src="${sound}" controls loop width="320" height="180"></video></figure>
 ${Array.from({ length: 12 }, (_, index) => `<p>More text ${index + 1}. It hunts small animals and eats fruit when it finds some, and it rests in a burrow through the heat.</p>`).join("\n")}
 </article></body></html>`;
@@ -55,6 +57,8 @@ export async function run_cases(context) {
 
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://x").pathname;
+    // A load that answers with no content leaves the page where it is.
+    if (path === "/nocontent") return void response.writeHead(204).end();
     const body = path === "/media" ? media_page(sound, picture) : path === "/article" ? article_page(sound) : undefined;
     response.writeHead(body === undefined ? 404 : 200, { "content-type": "text/html; charset=utf-8" }).end(body ?? "");
   });
@@ -383,5 +387,25 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await press_keys("-k", "Escape");
     await mode_gone("Escape in Reader View");
+  });
+
+  await tab_case("a load the background starts ends item mode in Reader View, where only the module reaches the page", async () => {
+    await home("mk_reader_item");
+    await run_line(":set browser_module_pages true");
+    await poll_until("the config snapshot with the setting on", async () => (await session_value(CONFIG_SNAPSHOT_KEY))?.value?.settings?.browser_module_pages === true, { timeout_ms: 5000 });
+    const reader_url = `about:reader?url=${encodeURIComponent(`${origin}/article`)}`;
+    await open_tab(reader_url, { loaded: (spec) => spec.startsWith("about:reader") });
+    await poll_until("the article's video to load", async () => (await video("sound"))?.ready >= 3, { timeout_ms: 10000 });
+    await focus_page();
+    await sleep(500);
+    await press_keys("I");
+    await wait_mode("ITEM");
+    // A load that answers 204 leaves the page in place, so no unload ends the mode and the step off from the background is the only thing that does.
+    await run_line(`:open ${origin}/nocontent`);
+    await sleep(1500);
+    // The bar follows the background, so the page's own mode shows in what j does: a scroll in normal mode, a move to the next item in item mode.
+    await press_keys("j");
+    await poll_until("j to scroll the page, which item mode would not", async () => (await in_selected_page(`(win) => win.scrollY`)) > 0, { timeout_ms: 5000 });
+    expect((await in_selected_page(`(win) => win.document.activeElement?.localName`)) !== "a", "j moved to an item after the background ended item mode");
   });
 }
