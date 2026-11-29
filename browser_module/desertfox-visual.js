@@ -237,6 +237,8 @@
       if (!place_caret(record, selection)) return;
       const exact_lines = record.mode === "visual_line" && record.anchor && record.focus;
       if (exact_lines) selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
+      const keeps_goal = exact_lines && (op === "line_up" || op === "line_down");
+      if (keeps_goal) record.goal_x ??= focus_rect(record.doc, selection)?.left;
       const alter = record.mode === "caret" ? "move" : "extend";
       const times = WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
       for (let step = 0; step < times; step++) {
@@ -249,11 +251,38 @@
           if (record.mode === "visual_line" && !exact_lines && granularity === "line") selection.modify(alter, direction, "lineboundary");
         }
       }
+      if (keeps_goal) {
+        show_focus(record.doc, selection);
+        return_to_goal_column(record, selection);
+      }
       if (exact_lines) {
         record.focus = { node: selection.focusNode, offset: selection.focusOffset };
         extend_to_lines(selection);
       }
       show_focus(record.doc, selection);
+    }
+
+    function focus_rect(doc, selection) {
+      if (!selection.focusNode) return undefined;
+      const range = doc.createRange();
+      range.setStart(selection.focusNode, selection.focusOffset);
+      range.collapse(true);
+      return range.getClientRects()[0] ?? range.getBoundingClientRect();
+    }
+
+    // Firefox keeps its x goal only over consecutive `modify` calls, and the restore before and the paint after each press reset it, so the saved x is hit-tested on the new line. A miss (no text there, or a hit more than a line away) keeps Firefox's own answer.
+    function return_to_goal_column(record, selection) {
+      if (record.goal_x === undefined) return;
+      const line = focus_rect(record.doc, selection);
+      if (!line) return;
+      const middle = (line.top + line.bottom) / 2;
+      const place = record.doc.caretPositionFromPoint?.(record.goal_x, middle);
+      if (place?.offsetNode?.nodeType !== TEXT_NODE) return;
+      const firefox_focus = { node: selection.focusNode, offset: selection.focusOffset };
+      selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, place.offsetNode, place.offset);
+      const landed = focus_rect(record.doc, selection);
+      if (landed && Math.abs((landed.top + landed.bottom) / 2 - middle) <= line.bottom - line.top) return;
+      selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, firefox_focus.node, firefox_focus.offset);
     }
 
     // Selection.modify leaves the view where it is (measured), so the focus end is brought into view here: each box that scrolls, from the inside out, then the page. The selection's own scrollIntoView is not there for chrome code (measured).
@@ -435,6 +464,7 @@
     const table_for = (mode) => user_tables.get(mode) ?? FIXED_TABLES[mode];
 
     function run_op(record, op, count) {
+      if (op !== "line_up" && op !== "line_down") record.goal_x = undefined;
       if (op === "swap") swap_ends(record);
       else if (op === "yank") yank(record);
       else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));

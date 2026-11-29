@@ -205,6 +205,36 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("j across a shorter line in line visual mode keeps the column, so o v selects from the column V started at", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    // Three lines of a pre at the top: 60 characters, a 2 character line, 60 characters. The caret starts 30 characters into the first.
+    await in_selected_page(`(win) => {
+      const pre = win.document.createElement("pre");
+      pre.textContent = ["a".repeat(60), "bb", "c".repeat(60)].join("\\n");
+      win.document.body.prepend(pre);
+      win.getSelection().collapse(pre.firstChild, 30);
+      return true;
+    }`);
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await press_keys("V");
+    await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+    await press_keys("j");
+    await press_keys("j");
+    await selection_settles("the lines of the pre are taken", (now) => now.text.includes("bb") && now.text.includes("c"));
+    await press_keys("o");
+    await selection_settles("o swaps the ends", (now) => now.text.includes("bb"));
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    // The third line starts at offset 64 (60, the newline, bb, the newline), so column 30 there is 94.
+    const reached = await selection_settles("the ends are the characters of column 30", (now) => !now.collapsed && now.anchor === 94);
+    expect(reached.focus === 30, `the start moved to ${reached.focus}, not column 30`);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case("line visual mode entered from normal mode, then j o v on about:support, keeps the exact character the caret sat on, as the web does", async () => {
     const dir = config_copy();
     writeFileSync(join(dir, "keymap.d", "90-browser-module-visual-line.toml"), '[normal]\nX = "mode.set --mode=visual_line"\n');
