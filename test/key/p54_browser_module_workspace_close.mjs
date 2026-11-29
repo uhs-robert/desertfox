@@ -57,15 +57,18 @@ export async function run_cases(context) {
         workspace: (await browser.sessions.getTabValue(tab.id, "workspace")) ?? null,
       })));
     })()`);
-  // The history is the swapped browser's own. SessionStore's copy of a moved tab fills in later.
+  // A loaded tab's history is its browser's own, because SessionStore's copy of a moved tab fills in later. A lazy tab has only SessionStore's.
   const chrome_tabs_with = (tag) =>
     chrome(`(async () => {
       const { SessionStore } = ChromeUtils.importESModule("moz-src:///browser/components/sessionstore/SessionStore.sys.mjs");
       const found = [];
       for (const w of Services.wm.getEnumerator("navigator:browser")) {
         for (const tab of w.gBrowser.tabs) {
-          if (!tab.linkedBrowser.currentURI.spec.includes(${JSON.stringify(tag)})) continue;
-          found.push({ url: tab.linkedBrowser.currentURI.spec, hidden_by: SessionStore.getCustomTabValue(tab, "hiddenBy") || null, history: tab.linkedBrowser.browsingContext?.sessionHistory?.count ?? null });
+          const lazy = !tab.linkedPanel;
+          const history = lazy ? JSON.parse(SessionStore.getTabState(tab)).entries.length : tab.linkedBrowser.browsingContext?.sessionHistory?.count ?? null;
+          const url = lazy ? JSON.parse(SessionStore.getTabState(tab)).entries.at(-1)?.url ?? "" : tab.linkedBrowser.currentURI.spec;
+          if (!url.includes(${JSON.stringify(tag)})) continue;
+          found.push({ url, lazy, hidden_by: SessionStore.getCustomTabValue(tab, "hiddenBy") || null, history });
         }
       }
       return found;
@@ -79,67 +82,131 @@ export async function run_cases(context) {
       return { shown: (await browser.sessions.getWindowValue(${main_id}, "workspace_active")) ?? null, active_tab: (await browser.sessions.getTabValue(active.id, "workspace")) ?? null, active_hidden: active.hidden };
     })()`);
 
-  // `main_dormant`: the main window has no workspace before the close, so the move wakes it.
-  const close_case = (name, tag, close, { main_dormant }) =>
-    run_case(name, async () => {
-      const { tab_id: loose_id, window_id: closing_id } = await open_window(`${tag}_loose`);
-      // A second page in the same tab, so the moved tab has history to keep.
-      await open_page("page", `${tag}_loose2`, { new_tab: false });
-      await open_page("page", `${tag}_g1`, { new_tab: true });
-      await open_page("page", `${tag}_g2`, { new_tab: true });
-      await background(`(async () => {
+  const window_of = (window_id) => `ExtensionParent.apiManager.global.windowTracker.getWindow(${window_id}, null)`;
+  const in_window = (window_id, code) =>
+    chrome(`(async () => {
+      const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+      const win = ${window_of(window_id)};
+      ${code}
+    })()`);
+
+  // A main window that is dormant before the close wakes after it. One that shows a workspace keeps it. The case reads which, so it runs alone too.
+  // `discard` unloads the hidden tabs first, so the move takes tabbrowser's lazy-browser branch, as for a tab not loaded since a restart.
+  // A new window whose first workspace holds a loose tab with two history entries and a group of two tabs, hidden behind a second workspace.
+  async function window_with_hidden_workspace(tag) {
+    const { tab_id: loose_id, window_id: closing_id } = await open_window(`${tag}_loose`);
+    // A second page in the same tab, so the moved tab has history to keep.
+    await open_page("page", `${tag}_loose2`, { new_tab: false });
+    await open_page("page", `${tag}_g1`, { new_tab: true });
+    await open_page("page", `${tag}_g2`, { new_tab: true });
+    await background(`(async () => {
         const tabs = (await browser.tabs.query({ windowId: ${closing_id} })).filter((tab) => /${tag}_g[12]/.test(tab.url)).map((tab) => tab.id);
         const group_id = await browser.tabs.group({ tabIds: tabs, createProperties: { windowId: ${closing_id} } });
         await browser.tabGroups.update(group_id, { title: "${tag}_group" });
       })()`);
-      await settle_focus();
-      await run_line(`:workspace.new ${tag}_new`);
-      await poll_until("the first workspace's three tabs to hide", async () => {
+    await settle_focus();
+    await run_line(`:workspace.new ${tag}_new`);
+    await poll_until(
+      "the first workspace's three tabs to hide",
+      async () => {
         const tabs = await tabs_with(tag);
         return tabs.length === 3 && tabs.every((tab) => tab.hidden && tab.workspace !== null);
-      }, { timeout_ms: 8000 });
-      // The panel holds the focus, so it is answered when it shows. A profile that answered it before shows none.
-      await poll_until("Firefox's hidden tabs panel", answer_hidden_tabs_notice, { timeout_ms: 2000, expected_timeout: true }).catch(() => undefined);
-      const before = await tabs_with(tag);
-      const workspace = before[0].workspace;
-      expect(before.every((tab) => tab.workspace === workspace), `the hidden tabs are in more than one workspace: ${JSON.stringify(before)}`);
-      const [workspace_name] = await background(`browser.storage.local.get("desertfox_workspaces").then((stored) => stored.desertfox_workspaces.workspaces.filter((entry) => entry.id === ${JSON.stringify(workspace)}).map((entry) => entry.name))`);
+      },
+      { timeout_ms: 8000 },
+    );
+    // The panel holds the focus, so it is answered when it shows. A profile that answered it before shows none.
+    await poll_until("Firefox's hidden tabs panel", answer_hidden_tabs_notice, {
+      timeout_ms: 2000,
+      expected_timeout: true,
+    }).catch(() => undefined);
+    const before = await tabs_with(tag);
+    const workspace = before[0].workspace;
+    expect(
+      before.every((tab) => tab.workspace === workspace),
+      `the hidden tabs are in more than one workspace: ${JSON.stringify(before)}`,
+    );
+    const [workspace_name] = await background(`browser.storage.local.get("desertfox_workspaces").then((stored) => stored.desertfox_workspaces.workspaces.filter((entry) => entry.id === ${JSON.stringify(workspace)}).map((entry) => entry.name))`);
+    return { loose_id, closing_id, before, workspace, workspace_name };
+  }
+
+  const close_case = (name, tag, close, { discard = false } = {}) =>
+    run_case(name, async () => {
+      const { loose_id, closing_id, before, workspace, workspace_name } = await window_with_hidden_workspace(tag);
+      if (discard) {
+        await background(`browser.tabs.discard(${JSON.stringify(before.map((tab) => tab.id))})`);
+        await poll_until("the hidden tabs to unload", () => in_window(closing_id, `return win.gBrowser.tabs.filter((tab) => tab.hidden).every((tab) => !tab.linkedPanel);`));
+      }
 
       const main_id = await background(`browser.windows.getAll().then((windows) => windows.find((win) => win.id !== ${closing_id}).id)`);
       const main_before = await main_window_state(main_id);
-      expect((main_before.shown === null) === main_dormant, `the main window is ${main_dormant ? "not dormant" : "dormant"} before the close: ${JSON.stringify(main_before)}`);
       await close(closing_id);
       await poll_until("the closed window to go", async () => !(await background(`browser.windows.getAll().then((windows) => windows.some((win) => win.id === ${closing_id}))`)), { timeout_ms: 8000 });
       await steps.wait_main_window_focus();
 
       const after = await tabs_with(tag);
       expect(after.length === 3, `the main window does not hold the three tabs: ${JSON.stringify(after)}`);
-      expect(after.every((tab) => tab.window_id === main_id && tab.hidden && tab.workspace === workspace), `a moved tab is shown, elsewhere or lost its value: ${JSON.stringify(after)}`);
+      expect(
+        after.every((tab) => tab.window_id === main_id && tab.hidden && tab.workspace === workspace),
+        `a moved tab is shown, elsewhere or lost its value: ${JSON.stringify(after)}`,
+      );
       expect(!after.some((tab) => tab.id === loose_id), "the moved tab kept its id, so this Firefox moves it another way");
       const groups = after.map((tab) => tab.group);
       expect(groups.filter((group) => group === `${tag}_group`).length === 2 && groups.filter((group) => group === null).length === 1, `the group did not move whole: ${JSON.stringify(after)}`);
+      // A lazy tab's history sits in SessionStore's data until it loads, and a loaded tab's in its browser.
+      await poll_until("the loose tab's two history entries", async () => (await chrome_tabs_with(tag)).find((tab) => tab.url.includes(`${tag}_loose2`))?.history === 2, { timeout_ms: 3000 }).catch(async (error) => {
+        throw new Error(`${error.message}: ${JSON.stringify(await chrome_tabs_with(tag))}`);
+      });
       const in_chrome = await chrome_tabs_with(tag);
-      expect(in_chrome.every((tab) => tab.hidden_by === "desertfox@uhs-robert"), `a moved tab is not hidden by DesertFox: ${JSON.stringify(in_chrome)}`);
-      const loose = in_chrome.find((tab) => tab.url.includes(`${tag}_loose2`));
-      expect(loose?.history === 2, `the loose tab lost its history: ${JSON.stringify(in_chrome)}`);
+      expect(
+        in_chrome.every((tab) => tab.hidden_by === "desertfox@uhs-robert"),
+        `a moved tab is not hidden by DesertFox: ${JSON.stringify(in_chrome)}`,
+      );
+      if (discard)
+        expect(
+          in_chrome.every((tab) => tab.lazy),
+          `a moved tab loaded: ${JSON.stringify(in_chrome)}`,
+        );
       expect((await registry_names()).includes(workspace_name), `the workspace name ${workspace_name} is gone: ${JSON.stringify(await registry_names())}`);
-      // The reconcile after the close wakes a dormant main window: its own tabs become a shown workspace of their own.
-      await poll_until("the main window to show a workspace of its own", async () => {
-        const now = await main_window_state(main_id);
-        return now.shown !== null && now.shown !== workspace && now.active_tab === now.shown && !now.active_hidden;
-      }, { timeout_ms: 8000 });
+      await poll_until(
+        "the main window to show a workspace of its own",
+        async () => {
+          const now = await main_window_state(main_id);
+          return now.shown !== null && now.shown !== workspace && now.active_tab === now.shown && !now.active_hidden;
+        },
+        { timeout_ms: 8000 },
+      );
       const main_after = await main_window_state(main_id);
-      if (!main_dormant) expect(main_after.shown === main_before.shown, `the main window's workspace changed: ${JSON.stringify({ main_before, main_after })}`);
-      expect((await tabs_with(tag)).every((tab) => tab.hidden && tab.workspace === workspace), "the wake showed or retagged a moved tab");
+      if (main_before.shown !== null) expect(main_after.shown === main_before.shown, `the main window's workspace changed: ${JSON.stringify({ main_before, main_after })}`);
+      expect(
+        (await tabs_with(tag)).every((tab) => tab.hidden && tab.workspace === workspace),
+        "the wake showed or retagged a moved tab",
+      );
     });
 
-  await close_case("windows.remove of a window with a hidden workspace moves it hidden into the dormant main window, which wakes", "p54wc_remove", (window_id) => background(`browser.windows.remove(${window_id})`), { main_dormant: true });
-  await close_case("the close window command on a window with a hidden workspace moves it hidden into the main window, whose workspace stays", "p54wc_command", (window_id) =>
-    chrome(`(async () => {
-      const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
-      const win = ExtensionParent.apiManager.global.windowTracker.getWindow(${window_id}, null);
-      win.document.getElementById("cmd_closeWindow").doCommand();
-    })()`),
-    { main_dormant: false },
-  );
+  const remove_window = (window_id) => background(`browser.windows.remove(${window_id})`);
+  await close_case("windows.remove of a window with a hidden workspace moves it hidden into the main window, which wakes when dormant", "p54wc_remove", remove_window);
+  await close_case("the close window command on a window with a hidden workspace moves it hidden into the main window", "p54wc_command", (window_id) => in_window(window_id, `win.document.getElementById("cmd_closeWindow").doCommand();`));
+  await close_case("hidden tabs that were unloaded move as lazy tabs with their values and history", "p54wc_lazy", remove_window, { discard: true });
+  // Closing the last shown tab closes the window, and tabbrowser then refuses every adopt out of it, so the hidden tabs stay with the
+  // closed window. They must keep their values there, so reopening the window brings the workspace back.
+  await run_case("closing the window's last shown tab keeps its hidden workspace, values included, in the closed window", async () => {
+    const tag = "p54wc_last_tab";
+    const { closing_id, workspace } = await window_with_hidden_workspace(tag);
+    await in_window(closing_id, `win.BrowserCommands.closeTabOrWindow();`);
+    await poll_until("the closed window to go", async () => !(await background(`browser.windows.getAll().then((windows) => windows.some((win) => win.id === ${closing_id}))`)), { timeout_ms: 8000 });
+    await steps.wait_main_window_focus();
+    expect((await tabs_with(tag)).length === 0, "the hidden tabs moved, so this Firefox lets an adopt out of a window closed by its last tab");
+    await background(`browser.sessions.getRecentlyClosed({ maxResults: 1 }).then(([closed]) => browser.sessions.restore(closed.window.sessionId))`);
+    await poll_until(
+      "the reopened window's hidden tabs with their workspace",
+      async () => {
+        const tabs = await tabs_with(tag);
+        return tabs.length === 3 && tabs.every((tab) => tab.hidden && tab.workspace === workspace);
+      },
+      { timeout_ms: 8000 },
+    ).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(await tabs_with(tag))}`);
+    });
+    await steps.wait_main_window_focus();
+  });
 }

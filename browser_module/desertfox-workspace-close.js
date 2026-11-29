@@ -65,23 +65,50 @@
     return [...BrowserWindowTracker.orderedWindows].find((win) => takes_tabs(win, PrivateBrowsingUtils, is_private));
   };
 
-  // Every adopted tab arrives shown, with the source tab's values, so a new tab whose value names DesertFox is one this move brought.
-  // Reading the new tabs after the adopt, not its return value, also hides the tabs a group adopt moved before it threw.
-  const move_and_hide = (target, SessionStore, adopt, what) => {
+  // A tab's own values (hiddenBy, each add-on's sessions values), read before the adopt. SessionStore moves them to the new tab as the
+  // adopt starts. For a lazy tab (not loaded since a restart, or discarded) the swap then restores the new tab from the old tab's
+  // emptied state and drops them, and a refused swap drops them with the new tab. Firefox 161 does both.
+  const values_of = (SessionStore, tab) => {
+    try {
+      return JSON.parse(SessionStore.getTabState(tab)).extData ?? {};
+    } catch (error) {
+      report(`could not read a tab's values: ${error}`);
+      return {};
+    }
+  };
+  const put_back = (SessionStore, tab, values) => {
+    for (const [key, value] of Object.entries(values)) {
+      try {
+        if (typeof value === "string" && SessionStore.getCustomTabValue(tab, key) === "") SessionStore.setCustomTabValue(tab, key, value);
+      } catch (error) {
+        report(`could not keep a tab's value: ${error}`);
+      }
+    }
+  };
+  const still_here = (tab) => tab.closing !== true && [...scope.gBrowser.tabs].includes(tab);
+
+  // Adopted tabs arrive shown and in their sources' order, so the n-th new tab in the target is the n-th source that left.
+  // Reading the new tabs after the adopt, not its return value, also covers the tabs a group adopt moved before it threw.
+  const move_and_hide = (target, SessionStore, sources, adopt, what) => {
+    const saved = new Map(sources.map((tab) => [tab, values_of(SessionStore, tab)]));
     const before = new Set(target.gBrowser.tabs);
     try {
-      adopt();
+      if (adopt() == null) report(`Firefox refused to move ${what}`);
     } catch (error) {
       report(`could not move ${what}: ${error}`);
     }
-    for (const tab of [...target.gBrowser.tabs]) {
-      if (before.has(tab)) continue;
+    const arrived = [...target.gBrowser.tabs].filter((tab) => !before.has(tab));
+    const left = sources.filter((tab) => !still_here(tab));
+    // A source that stayed closes with the window, so its values go into the window's undo entry.
+    for (const tab of sources) if (still_here(tab)) put_back(SessionStore, tab, saved.get(tab));
+    arrived.forEach((tab, at) => {
+      if (left[at]) put_back(SessionStore, tab, saved.get(left[at]));
       try {
         if (SessionStore.getCustomTabValue(tab, HIDDEN_BY_KEY) === EXTENSION_ID) target.gBrowser.hideTab(tab, EXTENSION_ID);
       } catch (error) {
         report(`could not hide a moved tab: ${error}`);
       }
-    }
+    });
   };
 
   // Everything runs before this returns: SessionStore collects the window right after the event.
@@ -117,8 +144,8 @@
       if (group && [...group.tabs].every((member) => moving_set.has(member))) groups.add(group);
       else loose.push(tab);
     }
-    for (const group of groups) move_and_hide(target, firefox.SessionStore, () => target.gBrowser.adoptTabGroup(group, { elementIndex: target.gBrowser.tabContainer.dragAndDropElements.length }), "a tab group");
-    for (const tab of loose) move_and_hide(target, firefox.SessionStore, () => target.gBrowser.adoptTab(tab, { tabIndex: target.gBrowser.tabs.length }), "a tab");
+    for (const group of groups) move_and_hide(target, firefox.SessionStore, [...group.tabs], () => target.gBrowser.adoptTabGroup(group, { elementIndex: target.gBrowser.tabContainer.dragAndDropElements.length }), "a tab group");
+    for (const tab of loose) move_and_hide(target, firefox.SessionStore, [tab], () => target.gBrowser.adoptTab(tab, { tabIndex: target.gBrowser.tabs.length }), "a tab");
   };
   const on_quit_granted = () => {
     quit_granted = true;

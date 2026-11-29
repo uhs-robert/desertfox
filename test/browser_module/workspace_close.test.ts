@@ -8,18 +8,27 @@ const DESERTFOX = "desertfox@uhs-robert";
 const QUIT_GRANTED = "quit-application-granted";
 
 type FakeGroup = { id: string; tabs: FakeTab[] };
-type FakeTab = { name: string; hidden: boolean; pinned: boolean; closing: boolean; hidden_by: string | undefined; group: FakeGroup | null };
+// `values` holds the tab's other sessions values, such as DesertFox's workspace id.
+type FakeTab = { name: string; hidden: boolean; pinned: boolean; closing: boolean; hidden_by: string | undefined; values: Record<string, string>; group: FakeGroup | null };
 type TabSpec = Partial<Omit<FakeTab, "group">> & { name: string; group?: string };
+const WORKSPACE_KEY = "extension:desertfox@uhs-robert:workspace";
 // What the target search and the source lookup read of every window the fixture made.
 type BrowserWindow = { tabs: FakeTab[]; window: ReturnType<ReturnType<typeof create_firefox>["make_window"]> };
 
-// What tabbrowser does with a tab or group it adopts: the new tab arrives shown, and SessionStore carries the old tab's values over, hiddenBy too.
+// What tabbrowser does with a tab or group it adopts: SessionStore moves the old tab's values (hiddenBy too) to the new tab first, then
+// the swap runs. The new tab arrives shown. A lazy tab's swap restores the new tab from the old tab's emptied state, hidden flag included,
+// and a refused swap removes the new tab with the values.
 function make_browser_window(firefox: ReturnType<typeof create_firefox>, specs: TabSpec[], { private_window = false } = {}) {
   const window = firefox.make_window({ private_window });
   const tabs: FakeTab[] = [];
   const groups = new Map<string, FakeGroup>();
   const calls: string[] = [];
-  const new_tab = (from: FakeTab): FakeTab => ({ name: from.name, hidden: false, pinned: false, closing: false, hidden_by: from.hidden_by, group: null });
+  const new_tab = (from: FakeTab): FakeTab => {
+    const moved = { name: from.name, hidden: false, pinned: false, closing: false, hidden_by: from.hidden_by, values: from.values, group: null };
+    from.hidden_by = undefined;
+    from.values = {};
+    return moved;
+  };
   const take_from_source = (tab: FakeTab) => {
     for (const other of all_windows) {
       const at = other.tabs.indexOf(tab);
@@ -34,13 +43,15 @@ function make_browser_window(firefox: ReturnType<typeof create_firefox>, specs: 
     fail_adopt: new Set<string>(),
     fail_hide: new Set<string>(),
     adopt_returns_null: new Set<string>(),
+    lazy: new Set<string>(),
     names: () => tabs.map((tab) => `${tab.name}${tab.hidden ? " hidden" : ""}${tab.group ? ` in ${tab.group.id}` : ""}`),
   };
   const adopt_one = (tab: FakeTab) => {
     if (browser.fail_adopt.has(tab.name)) throw new Error(`adopt ${tab.name} failed`);
-    if (browser.adopt_returns_null.has(tab.name)) return null;
-    take_from_source(tab);
     const moved = new_tab(tab);
+    if (browser.adopt_returns_null.has(tab.name)) return null;
+    if (browser.lazy.has(tab.name)) Object.assign(moved, { hidden: tab.hidden, hidden_by: undefined, values: {} });
+    take_from_source(tab);
     tabs.push(moved);
     return moved;
   };
@@ -70,7 +81,7 @@ function make_browser_window(firefox: ReturnType<typeof create_firefox>, specs: 
     },
   });
   for (const spec of specs) {
-    const tab: FakeTab = { hidden: false, pinned: false, closing: false, hidden_by: undefined, ...spec, group: null };
+    const tab: FakeTab = { hidden: false, pinned: false, closing: false, hidden_by: undefined, values: {}, ...spec, group: null };
     if (spec.group !== undefined) {
       const group = groups.get(spec.group) ?? { id: spec.group, tabs: [] };
       groups.set(spec.group, group);
@@ -84,7 +95,13 @@ function make_browser_window(firefox: ReturnType<typeof create_firefox>, specs: 
 }
 let all_windows: BrowserWindow[] = [];
 
-const hidden_here = (name: string, extra: TabSpec = { name }) => ({ hidden: true, hidden_by: DESERTFOX, ...extra, name });
+const hidden_here = (name: string, extra: TabSpec = { name }) => ({ hidden: true, hidden_by: DESERTFOX, values: { [WORKSPACE_KEY]: `"w-${name}"` }, ...extra, name });
+// SessionStore's tab values as the module reads them: "" for a missing one, and the state's extData.
+const fake_session_store = () => ({
+  getCustomTabValue: (tab: FakeTab, key: string) => (key === "hiddenBy" ? tab.hidden_by : tab.values[key]) ?? "",
+  setCustomTabValue: (tab: FakeTab, key: string, value: string) => void (key === "hiddenBy" ? (tab.hidden_by = value) : (tab.values[key] = value)),
+  getTabState: (tab: FakeTab) => JSON.stringify({ entries: [], extData: { ...tab.values, ...(tab.hidden_by === undefined ? {} : { hiddenBy: tab.hidden_by }) } }),
+});
 
 function fixture({ pref = true as boolean | null, closing = [] as TabSpec[], others = [[{ name: "b0" }]] as TabSpec[][], closing_private = false, others_private = [] as boolean[] } = {}) {
   all_windows = [];
@@ -101,7 +118,7 @@ function fixture({ pref = true as boolean | null, closing = [] as TabSpec[], oth
   // The window focused last comes first, and the closing window had the focus.
   const ordered = () => all_windows.map((each) => each.window.win);
   firefox.module_exports = {
-    SessionStore: { getCustomTabValue: (tab: FakeTab, key: string) => (key === "hiddenBy" ? tab.hidden_by : undefined) },
+    SessionStore: fake_session_store(),
     RunState: run_state,
     BrowserWindowTracker: {
       get orderedWindows() {
@@ -232,8 +249,23 @@ test("a tab that fails to move is logged and stays to close with the window, and
   close();
   assert.deepEqual(closing_window.names(), ["a0", "a1 hidden", "a2 hidden"]);
   assert.deepEqual(other_windows[0]!.names(), ["b0", "a3 hidden"]);
-  assert.equal(firefox.errors.length, 1);
-  assert.match(firefox.errors[0]!, /^DesertFox workspace close: could not move a tab: Error: adopt a1 failed$/);
+  assert.deepEqual(firefox.errors, ["DesertFox workspace close: could not move a tab: Error: adopt a1 failed", "DesertFox workspace close: Firefox refused to move a tab"]);
+  // The refused swap took the values with the blank tab, so the move puts them back for the window's undo entry.
+  const refused = closing_window.tabs.find((tab) => tab.name === "a2")!;
+  assert.equal(refused.hidden_by, DESERTFOX);
+  assert.deepEqual(refused.values, { [WORKSPACE_KEY]: '"w-a2"' });
+});
+
+test("a lazy tab that loses its values in the swap gets them back in the target and stays hidden", () => {
+  const { other_windows, close, firefox } = fixture({ closing: [hidden_here("a1"), hidden_here("g1", { name: "g1", group: "G" }), hidden_here("g2", { name: "g2", group: "G" })] });
+  for (const name of ["a1", "g1", "g2"]) other_windows[0]!.lazy.add(name);
+  close();
+  assert.deepEqual(other_windows[0]!.names(), ["b0", "g1 hidden in G", "g2 hidden in G", "a1 hidden"]);
+  for (const tab of other_windows[0]!.tabs.slice(1)) {
+    assert.equal(tab.hidden_by, DESERTFOX, tab.name);
+    assert.deepEqual(tab.values, { [WORKSPACE_KEY]: `"w-${tab.name}"` }, tab.name);
+  }
+  assert.deepEqual(firefox.errors, []);
 });
 
 test("a hide that throws is logged and the next tab is still hidden", () => {
@@ -257,7 +289,7 @@ test("a tab value that cannot be read leaves that tab and moves the rest", () =>
   const { firefox, other_windows, close, closing_window } = fixture({ closing: [hidden_here("bad"), hidden_here("a1")] });
   (firefox.module_exports.SessionStore as { getCustomTabValue: (tab: FakeTab, key: string) => unknown }).getCustomTabValue = (tab, key) => {
     if (tab.name === "bad") throw new Error("no value");
-    return key === "hiddenBy" ? tab.hidden_by : undefined;
+    return (key === "hiddenBy" ? tab.hidden_by : tab.values[key]) ?? "";
   };
   close();
   assert.deepEqual(closing_window.names(), ["a0", "bad hidden"]);

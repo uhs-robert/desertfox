@@ -490,6 +490,7 @@ test("a dormant window that receives a closed window's hidden workspace wakes: i
 
 test("a private window that holds hidden tagged tabs stays dormant and keeps their values", async () => {
   const { fake, workspaces, names } = await started([{ window_id: 2 }, { window_id: 2, hidden: true, value: "moved" }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: true }] });
+  await workspaces.reconcile_after_close();
   await workspaces.reconcile(2);
   assert.equal(fake.window_values.get(2), undefined);
   assert.equal(fake.value_of(1), undefined);
@@ -499,8 +500,45 @@ test("a private window that holds hidden tagged tabs stays dormant and keeps the
 
 test("a dormant window whose hidden tabs carry no workspace stays dormant", async () => {
   const { fake, workspaces, names } = await started([{}, { hidden: true }]);
-  await workspaces.reconcile(1);
+  await workspaces.reconcile_after_close();
   assert.equal(fake.window_values.get(1), undefined);
   assert.equal(fake.value_of(1), undefined);
   assert.deepEqual(names(), []);
+});
+
+test("a dormant window wakes only after a window close, never on its own tab events", async () => {
+  const { fake, workspaces, names } = await started([{}, { hidden: true, value: "moved" }]);
+  fake.open();
+  fake.activate(1);
+  await workspaces.reconcile(1);
+  assert.equal(fake.window_values.get(1), undefined);
+  assert.deepEqual(names(), []);
+  await workspaces.reconcile_after_close();
+  assert.notEqual(fake.window_values.get(1), undefined);
+  // The moved id had no entry here, so it gets the next number.
+  assert.deepEqual(names(), ["1", "2"]);
+});
+
+test("a dormant window wakes when every moved tab arrived shown, and the reconcile hides them", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await workspaces.create(1, "two");
+  await settled();
+  const one = id_of("1")!;
+  const hidden_one = fake.state.filter((tab) => tab.window_id === 1 && tab.hidden).map((tab) => tab.id);
+  await fake.close_window(1, { move_hidden_to: 2, arrive_shown: hidden_one });
+  for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  const moved = fake.state.filter((tab) => tab.window_id === 2 && tab.value === one);
+  assert.equal(moved.length, 1);
+  assert.equal(moved[0]!.hidden, true);
+  assert.equal(fake.window_values.get(2), id_of("2"));
+  assert_invariant(fake, 2);
+});
+
+test("a wake leaves a discarded untagged tab untagged, for its restored value", async () => {
+  const { fake, workspaces } = await started([{}, { discarded: true }, { hidden: true, value: "moved" }]);
+  await workspaces.reconcile_after_close();
+  const woken = fake.window_values.get(1)!;
+  assert.equal(fake.value_of(1), woken);
+  assert.equal(fake.value_of(2), undefined);
+  assert.equal(fake.value_of(3), "moved");
 });

@@ -83,14 +83,23 @@ export function create_workspaces(deps: WorkspaceDeps) {
       if (kept.length !== entries.length || kept.some((entry, at) => entry !== entries[at])) await write_entries(kept);
     });
 
-  // A dormant window that holds another workspace's hidden tabs (the browser module moved them in from a closing window) starts
-  // workspaces as its first `create` would: its untagged visible tabs become a workspace with the default name, shown in the window.
-  // Undefined when the window holds no such tab. Only hidden tabs have their value read, so a dormant window's events stay cheap.
-  async function wake_if_holding(window_id: number): Promise<string | undefined> {
-    const hidden = (await deps.tabs_of(window_id)).filter((tab) => tab.hidden);
-    const tags = await Promise.all(hidden.map((tab) => ignore_refusal(deps.read_tag(tab.id))));
-    if (!tags.some((tag) => tag !== undefined)) return undefined;
+  // A dormant window's start: its untagged visible tabs join `first_id`, which the window then shows. A command also takes discarded
+  // tabs. A wake does not, because a restored tab's value can still arrive (the rule `plan_reconcile` keeps).
+  async function fill_first_workspace(window_id: number, first_id: string, { tag_discarded }: { tag_discarded: boolean }): Promise<void> {
     const tabs = await tagged_tabs(window_id);
+    const discarded = new Set(tabs.filter((tab) => tab.discarded).map((tab) => tab.id));
+    for (const tab_id of plan_switch(first_id, tabs).tag_left) if (tag_discarded || !discarded.has(tab_id)) await tag_if_untagged(tab_id, first_id);
+    await deps.write_active(window_id, first_id);
+  }
+
+  // The windows the next reconcile may wake: only a window close sets them, because only the browser module's close move brings
+  // another workspace's tabs into a dormant window, and reading every tab's value on each event there would cost every user.
+  const wake_wanted = new Set<number>();
+
+  // A dormant window that holds a tab of some workspace starts workspaces as its first `create` would, with the default name.
+  // Undefined when it holds none. A moved tab whose re-hide failed arrives shown and counts too.
+  async function wake_if_holding(window_id: number): Promise<string | undefined> {
+    if (!(await tagged_tabs(window_id)).some((tab) => tab.workspace !== undefined && !tab.pinned)) return undefined;
     const first = await registry_turn(async () => {
       const live = await live_ids();
       const entries = await read_entries();
@@ -100,8 +109,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
       return entry;
     });
     try {
-      for (const tab_id of plan_switch(first.id, tabs).tag_left) await tag_if_untagged(tab_id, first.id);
-      await deps.write_active(window_id, first.id);
+      await fill_first_workspace(window_id, first.id, { tag_discarded: false });
     } finally {
       creating.delete(first.id);
     }
@@ -109,9 +117,10 @@ export function create_workspaces(deps: WorkspaceDeps) {
   }
 
   async function reconcile_now(window_id: number, options: ReconcileOptions = {}): Promise<void> {
+    const may_wake = wake_wanted.delete(window_id);
     const window = await deps.window_of(window_id);
     if (!window || window.incognito) return;
-    const window_active = (await deps.read_active(window_id)) ?? (await wake_if_holding(window_id));
+    const window_active = (await deps.read_active(window_id)) ?? (may_wake ? await wake_if_holding(window_id) : undefined);
     if (window_active === undefined) return;
     let tabs = await tagged_tabs(window_id);
     let plan = plan_reconcile(window_active, tabs, options);
@@ -186,6 +195,13 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
     reconcile_all: async () => void (await Promise.all((await deps.normal_window_ids()).map(reconcile))),
 
+    // After a window close: the browser module's move can have brought hidden workspace tabs into a dormant window.
+    reconcile_after_close: async () => {
+      const window_ids = await deps.normal_window_ids();
+      for (const window_id of window_ids) wake_wanted.add(window_id);
+      await Promise.all(window_ids.map(reconcile));
+    },
+
     // A tab the user dragged in joins the window's shown workspace, or none in a window with no workspaces. Its old id means nothing here.
     attached: (tab_id: number, window_id: number) =>
       in_window(window_id, async () => {
@@ -227,10 +243,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
           return { first, next };
         });
         try {
-          if (first) {
-            for (const tab_id of plan_switch(first.id, await tagged_tabs(window_id)).tag_left) await tag_if_untagged(tab_id, first.id);
-            await deps.write_active(window_id, first.id);
-          }
+          if (first) await fill_first_workspace(window_id, first.id, { tag_discarded: true });
           await switch_now(window_id, next.id);
         } finally {
           creating.delete(next.id);
@@ -294,8 +307,8 @@ export function wire_workspace_events(events: WorkspaceEvents, workspaces: Works
   events.tabs.onRemoved.addListener((_tab_id, { windowId, isWindowClosing }) => reconcile(isWindowClosing ? undefined : windowId));
   events.windows.onCreated.addListener((window) => reconcile(window.id));
   // The browser module moves a closing window's hidden tabs into another window, where they arrive under new ids with no event this
-  // code hears. The reconcile of every window after the close picks them up.
-  events.windows.onRemoved.addListener((window_id) => void workspaces.window_removed(window_id).then(workspaces.reconcile_all).catch(warn_and_go("workspace reconcile after a window close")));
+  // code hears. The reconcile of every window after the close picks them up, and wakes a dormant window that received them.
+  events.windows.onRemoved.addListener((window_id) => void workspaces.window_removed(window_id).then(workspaces.reconcile_after_close).catch(warn_and_go("workspace reconcile after a window close")));
   return workspaces.reconcile_all();
 }
 
