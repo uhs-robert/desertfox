@@ -15,6 +15,7 @@ import { is_scan_request } from "./find_scan.ts";
 import { answer_register_request, browser_register_store } from "./register_store.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
+import { browser_workspaces } from "./workspace_browser.ts";
 import { answer_repeat_preview } from "./repeat_memory.ts";
 import { create_step_recorder, page_outcome, page_steps } from "./record_step.ts";
 import { browser_macro_recorder } from "./macro_recorder.ts";
@@ -184,6 +185,7 @@ export const content_handlers = (deps: ContentDeps) => {
             marks: () => browser_mark_store.items(sender.url ?? "", tab?.incognito === true),
             quickmarks: () => browser_quickmark_store.table(config.quickmarks, tab?.incognito === true),
             macros: () => browser_register_store.macro_items(tab?.incognito === true),
+            workspaces: () => browser_workspaces.slots(tab?.incognito === true ? undefined : tab?.windowId),
           }),
         );
       },

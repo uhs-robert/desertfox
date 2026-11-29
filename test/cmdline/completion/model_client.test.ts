@@ -24,6 +24,7 @@ const row = (id: number, window_id: number, index: number, extra: Partial<TabRow
   container_icon: "",
   group_id: -1,
   split_id: -1,
+  hidden: false,
   ...extra,
 });
 
@@ -98,7 +99,7 @@ test("a row carries the flags, the container and the window number as the list r
   assert.deepEqual(client.items(), [
     {
       id: 1,
-      number: 3,
+      number: 1,
       window_number: 1,
       title: "two lines",
       url: "https://site1.test/",

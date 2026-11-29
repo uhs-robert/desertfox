@@ -9,7 +9,7 @@ import { browser_discard_deps, describe_result, set_unloaded } from "../backgrou
 import type { DiscardDeps, SetUnloadedResult } from "../background/tab_discard.ts";
 import { browser_complete_items_deps, read_tabs } from "../background/complete_items.ts";
 import { get_config } from "../background/config_main.ts";
-import { counts_as_visible } from "../background/tab_visual.ts";
+import { counts_as_visible } from "../shared/tab_visible.ts";
 import { shared_last_used_tabs } from "../background/last_used_tab.ts";
 import { ignore_refusal } from "../shared/swallow.ts";
 import { best_match } from "../shared/score.ts";
@@ -83,10 +83,14 @@ export function make_tab_handlers(deps: TabDeps) {
   }
 
   // A whole number is a place in this window and counts from the end when negative. Other text names a tab, which takes the place of the picked tab, so the tabs between shift like a drag. No text means the offset decides.
+  // The place counts the tabs the strip shows, as `tab.goto` does, and maps back to the tab's real index.
   async function move_target(ctx: CommandContext, tabs: TabInfo[], args: { tab: string }): Promise<number | undefined> {
     const text = args.tab.trim();
     if (text === "") return undefined;
-    if (WHOLE_NUMBER.test(text)) return goto_target_index(Number(text), tabs.length);
+    if (WHOLE_NUMBER.test(text)) {
+      const visible = tabs.filter(counts_as_visible);
+      return visible[goto_target_index(Number(text), visible.length)]?.index;
+    }
     const picked = pick_tab(await deps.listed_tabs(ctx), text, ctx.window_id);
     if (picked.window_id !== ctx.window_id) throw new RuntimeRefusal("the picked tab is in another window");
     const index = tabs.find((tab) => tab.id === picked.id)?.index;

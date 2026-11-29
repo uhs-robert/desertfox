@@ -1,6 +1,7 @@
 // The tab rows of the live tab model, as the `tab` list shows them. Pure: the page feeds in the port's messages and sends the resync request.
 // The model sends a snapshot, then patches numbered one more each. A patch that skips a number means a missed one, so the client asks for a new snapshot and ignores patches until it lands.
 
+import { visible_places } from "../tab_visible.ts";
 import { group_labels } from "../group_name.ts";
 import type { SessionItem, TabItem, GroupRow, TabModelMessage, TabRow } from "../messages/index.ts";
 
@@ -21,11 +22,11 @@ export function create_model_client(deps: ModelClientDeps) {
   let rev = -1;
   let waiting_for_snapshot = true;
 
-  const item_of = (row: TabRow): TabItem => {
+  const item_of = (row: TabRow, number: number): TabItem => {
     const in_line_window = row.window_id === deps.line_window_id;
     return {
       id: row.id,
-      number: row.index + 1,
+      number,
       window_number: row.window_number,
       title: one_line(row.title || row.url),
       url: row.url,
@@ -44,13 +45,16 @@ export function create_model_client(deps: ModelClientDeps) {
 
 
   // Undefined until the first snapshot. The line's window first, then by window and place, as `listed_tabs` orders them.
-  const listed_items = (all_windows = deps.all_windows): TabItem[] | undefined =>
-    rev < 0
-      ? undefined
-      : [...rows.values()]
-          .filter((row) => all_windows || row.window_id === deps.line_window_id)
-          .sort((a, b) => Number(b.window_id === deps.line_window_id) - Number(a.window_id === deps.line_window_id) || a.window_id - b.window_id || a.index - b.index)
-          .map(item_of);
+  // A hidden tab is left out and the rest are numbered as the strip counts them, as `listed_tabs` does.
+  const listed_items = (all_windows = deps.all_windows): TabItem[] | undefined => {
+    if (rev < 0) return undefined;
+    const shown = [...rows.values()].filter((row) => all_windows || row.window_id === deps.line_window_id);
+    const places = visible_places(shown, (row) => row);
+    return shown
+      .filter((row) => places.has(row))
+      .sort((a, b) => Number(b.window_id === deps.line_window_id) - Number(a.window_id === deps.line_window_id) || a.window_id - b.window_id || a.index - b.index)
+      .map((row) => item_of(row, places.get(row)!));
+  };
 
   // The groups of the line's window, named as `group_labels` names them. Undefined until the first snapshot.
   const read_group_items = (): SessionItem[] | undefined => {

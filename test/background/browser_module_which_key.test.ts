@@ -204,7 +204,7 @@ test("a module without which_key_256 gets at most 64 panels and one with it gets
   t.mock.method(console, "warn", () => undefined);
   const wide = keymap_with_groups(200);
   const bit_14 = (1 << HELLO_FEATURE_BITS.which_key_256).toString(16);
-  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true, f: "v" }, 64], [{ v: 1, module_version: "1", which_key_root: true, b: bit_14 }, 237]] as const) {
+  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true, f: "v" }, 64], [{ v: 1, module_version: "1", which_key_root: true, b: bit_14 }, 238]] as const) {
     const { module, config, state } = setup({ hello });
     config.keymap = wide;
     await module.sync();

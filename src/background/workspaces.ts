@@ -105,3 +105,25 @@ export function plan_switch(target: string, tabs: readonly WorkspaceTab[]): Swit
     activate: last_used(tabs.filter((tab) => !tab.pinned && tab.workspace === target))?.id,
   };
 }
+
+export type ClosePlan = {
+  // Every tab of the workspace. Pinned tabs belong to all workspaces and stay.
+  close: number[];
+  // The workspace to show first, because closing the shown workspace would leave Firefox to pick a tab. Undefined when the target is not shown.
+  show_first: string | undefined;
+};
+
+// The workspace to leave for is the one whose tab was used last, as a switch would pick. Undefined `show_first` for a target that is not
+// the window's shown workspace, and for the only workspace, which the command refuses.
+export function plan_close(target: string, window_active: string, tabs: readonly WorkspaceTab[]): ClosePlan | undefined {
+  const others = tabs.filter((tab) => !tab.pinned && tab.workspace !== undefined && tab.workspace !== target);
+  if (others.length === 0) return undefined;
+  return { close: tabs.filter((tab) => !tab.pinned && tab.workspace === target).map((tab) => tab.id), show_first: target === window_active ? last_used(others)?.workspace : undefined };
+}
+
+export type WorkspaceSlot = { slot: number; name: string };
+
+// Slot 1 is the oldest workspace of the window, in creation order, so a slot key keeps its workspace as others come and go.
+export function slots_of(entries: readonly WorkspaceEntry[], in_window: ReadonlySet<string>): WorkspaceSlot[] {
+  return entries.filter((entry) => in_window.has(entry.id)).map((entry, at) => ({ slot: at + 1, name: entry.name }));
+}

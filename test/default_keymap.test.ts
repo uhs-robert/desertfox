@@ -36,9 +36,17 @@ test("normal mode: j and k send an arrow when a list item has the focus, and fal
   }
 });
 
-test("normal mode: the window group is on W, and w, a bare W and wd are unbound", () => {
+test("normal mode: the window group is on W and the workspace group on w, with no leaf on a bare W or w", () => {
   const children = compiled.compiled.modes["normal"]!.children;
-  assert.equal(children["w"], undefined);
+  assert.equal((children["w"] as TreeNode).kind, "branch");
   assert.equal((children["W"] as TreeNode).kind, "branch");
   assert.equal(leaf_at("normal", ["W", "w"]).steps[0]!.invocation.id, "window.new");
+});
+
+test("normal mode: ww is the workspace picker, w1 to w9 are slots, and wn, wr and wx are the other workspace keys", () => {
+  assert.equal(leaf_at("normal", ["w", "w"]).steps[0]!.invocation.id, "workspace.open");
+  for (let slot = 1; slot <= 9; slot += 1) assert.deepEqual(leaf_at("normal", ["w", String(slot)]).steps[0]!.invocation, { id: "workspace.slot", args: { slot } });
+  assert.equal(leaf_at("normal", ["w", "n"]).steps[0]!.invocation.id, "workspace.new");
+  assert.equal(leaf_at("normal", ["w", "r"]).steps[0]!.invocation.id, "workspace.rename");
+  assert.equal(leaf_at("normal", ["w", "x"]).steps[0]!.invocation.id, "workspace.close");
 });

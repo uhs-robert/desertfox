@@ -17,6 +17,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `container_store.ts`: the name and cookie store id of the container-less store, shared by the background and the `open` commands.
 - `group_name.ts`: the label of a native tab group (its title, or title plus `#id` when empty or shared) and the lookup of a typed label.
 - `tab_model_port.ts`: the port names of the live tab model, the plain one and its `:normal` and `:private` forms.
+- `tab_visible.ts`: the one rule for which tabs a tab command or a tab list counts: hidden tabs are skipped, the active one never is.
 - `rank_port.ts`: the port between the command line page and the background for the lists that rank the history: request, reply and the `stale` push.
 - `folder_pick.ts`: `pick_by`, `pick_folder`, `in_folder` and `rows_in_folder`, the folder filing rule that the `bookmark` handlers and the command line page share.
 - `mark_names.ts`: the local mark keys (`a-z`, and `'` or the backtick for the previous position), the limits of the mark store and the one rule that cuts the hash off a page address.

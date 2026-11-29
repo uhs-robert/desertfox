@@ -1219,6 +1219,18 @@ describe("native tab groups", () => {
     assert.deepEqual(patch_of(p.messages[1]).upserts.map((row) => [row.id, row.split_id]), [[1, -1], [2, -1]]);
   });
 
+  test("a tab carries its hidden flag, and an update that hides it patches the row", async () => {
+    const f = make([tab(1, 1, 0), tab(2, 1, 1)]);
+    await f.model.start();
+    const p = await f.connect_port();
+    const snapshot = p.messages[0];
+    if (snapshot?.type !== "snapshot") return assert.fail("no snapshot");
+    assert.deepEqual(snapshot.tabs.map((row) => row.hidden), [false, false]);
+    f.fire("onUpdated", 2, { hidden: true }, tab(2, 1, 1, { hidden: true }));
+    f.run_timers();
+    assert.deepEqual(patch_of(p.messages[1]).upserts.map((row) => [row.id, row.hidden]), [[2, true]]);
+  });
+
   test("a created group patches the table and sends no tab rows", async () => {
     const f = make([tab(1, 1, 0)]);
     await f.model.start();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { default_name, plan_reconcile, read_registry, with_ids } from "../../src/background/workspaces.ts";
+import { default_name, plan_close, plan_reconcile, slots_of, read_registry, with_ids } from "../../src/background/workspaces.ts";
 import type { WorkspaceTab } from "../../src/background/workspaces.ts";
 import { create_workspaces, NO_WORKSPACES, wire_workspace_events } from "../../src/background/workspace_browser.ts";
 import type { WorkspaceDeps } from "../../src/background/workspace_browser.ts";
@@ -36,6 +36,8 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     session,
     reads: 0,
     before_hide: undefined as (() => void) | undefined,
+    before_remove: undefined as (() => void) | undefined,
+    refused_removes: new Set<number>(),
     events: {
       tabs: { onActivated: on("tabs.onActivated"), onCreated: on("tabs.onCreated"), onAttached: on("tabs.onAttached"), onDetached: on("tabs.onDetached"), onRemoved: on("tabs.onRemoved"), onUpdated: on("tabs.onUpdated") },
       windows: { onCreated: on("windows.onCreated"), onRemoved: on("windows.onRemoved") },
@@ -136,6 +138,14 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       fake.activate(id);
       return id;
     },
+    remove: async (ids) => {
+      await yield_now();
+      fake.before_remove?.();
+      fake.before_remove = undefined;
+      // Firefox refuses the whole batch when one id names no tab.
+      if (ids.some((id) => !tab(id) || fake.refused_removes.has(id))) throw new Error("Invalid tab ID");
+      for (const id of ids) fake.remove(id);
+    },
     new_id: () => `w${(ids += 1)}`,
     local: { get: async (key) => structuredClone(local.get(key)), set: async (key, value) => void local.set(key, structuredClone(value)) },
     session: { get: async (key) => structuredClone(session.get(key)), set: async (key, value) => void session.set(key, structuredClone(value)) },
@@ -205,7 +215,7 @@ test("a window stays dormant until its first new: events tag nothing and switch 
 
 test("the first new puts the open tabs in workspace 1, opens a tab for the new one and hides the rest", async () => {
   const { fake, workspaces, settled, names, id_of } = await started([{}, {}, { pinned: true }, { hidden: true }]);
-  assert.equal(await workspaces.create(1, ""), "2");
+  assert.equal((await workspaces.create(1, "")).name, "2");
   await settled();
   assert.deepEqual(names(), ["1", "2"]);
   const fresh = fake.state.find((tab) => tab.active)!;
@@ -446,6 +456,93 @@ test("an activation during an event reconcile's hide gets a reconcile of its own
   assert_invariant(fake);
 });
 
+test("slots count the workspaces in creation order, and a close moves the later ones down", async () => {
+  const { workspaces, settled } = await started([{}]);
+  await workspaces.create(1, "b");
+  await workspaces.create(1, "a");
+  await settled();
+  assert.deepEqual(await workspaces.slots(1), [{ slot: 1, name: "1" }, { slot: 2, name: "b" }, { slot: 3, name: "a" }]);
+  await workspaces.close(1, "1");
+  await settled();
+  assert.deepEqual(await workspaces.slots(1), [{ slot: 1, name: "b" }, { slot: 2, name: "a" }]);
+});
+
+test("a window with no workspaces has no slots", async () => {
+  const { workspaces } = await started([{}]);
+  assert.deepEqual(await workspaces.slots(1), []);
+  assert.deepEqual(await workspaces.slots(undefined), []);
+});
+
+test("slots_of skips workspaces another window holds", () => {
+  const entries = [{ id: "a", name: "one" }, { id: "b", name: "two" }, { id: "c", name: "three" }];
+  assert.deepEqual(slots_of(entries, new Set(["a", "c"])), [{ slot: 1, name: "one" }, { slot: 2, name: "three" }]);
+});
+
+test("close ends the shown workspace: the window shows the one used last first, and its tabs close", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const two_tab = fake.state.find((tab) => tab.active)!.id;
+  assert.equal(await workspaces.close(1, ""), "two");
+  await settled();
+  assert.equal(fake.state.some((tab) => tab.id === two_tab), false);
+  assert.equal(fake.window_values.get(1), id_of("1"));
+  assert.deepEqual(fake.state.filter((tab) => tab.hidden), []);
+  assert.equal(id_of("two"), undefined);
+});
+
+test("close by name takes a hidden workspace and leaves the shown one", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const shown = fake.window_values.get(1);
+  await workspaces.close(1, "1");
+  await settled();
+  assert.equal(fake.window_values.get(1), shown);
+  assert.equal(id_of("1"), undefined);
+  assert_invariant(fake);
+});
+
+test("close keeps pinned tabs and refuses the only workspace", async () => {
+  const { fake, workspaces, settled } = await started([{ pinned: true }, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  await workspaces.close(1, "two");
+  await settled();
+  assert.equal(fake.state.some((tab) => tab.pinned), true);
+  await assert.rejects(workspaces.close(1, ""), /only workspace/);
+  await assert.rejects(workspaces.close(1, "nope"), /No workspace named/);
+});
+
+test("plan_close shows another workspace first only for the shown one", () => {
+  const tab = (id: number, workspace: string, last_accessed: number): WorkspaceTab => ({ id, active: false, pinned: false, hidden: false, discarded: false, last_accessed, workspace });
+  const tabs = [tab(1, "a", 5), tab(2, "b", 9), tab(3, "c", 7)];
+  assert.deepEqual(plan_close("a", "a", tabs), { close: [1], show_first: "b" });
+  assert.deepEqual(plan_close("c", "a", tabs), { close: [3], show_first: undefined });
+  assert.equal(plan_close("a", "a", [tab(1, "a", 1)]), undefined);
+});
+
+test("open switches to an exact name, ignoring case, and creates for a partial match or a new name", async () => {
+  const { fake, workspaces, settled, names, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "Work Day");
+  await settled();
+  await workspaces.open(1, "1");
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("1"));
+  await workspaces.open(1, "work day");
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("Work Day"));
+  assert.deepEqual(names(), ["1", "Work Day"]);
+  await workspaces.open(1, "wor");
+  await settled();
+  assert.deepEqual(names(), ["1", "Work Day", "wor"]);
+  assert.equal(fake.window_values.get(1), id_of("wor"));
+  await workspaces.open(1, "fresh");
+  await settled();
+  assert.deepEqual(names(), ["1", "Work Day", "wor", "fresh"]);
+  assert_invariant(fake);
+});
+
 test("a window close whose hidden workspace the module moved leaves it alive and hidden in a target that has workspaces, whose own workspace stays", async () => {
   const { fake, workspaces, settled, names, id_of } = await started([{}, { window_id: 2 }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
   await workspaces.create(1, "two");
@@ -541,4 +638,50 @@ test("a wake leaves a discarded untagged tab untagged, for its restored value", 
   assert.equal(fake.value_of(1), woken);
   assert.equal(fake.value_of(2), undefined);
   assert.equal(fake.value_of(3), "moved");
+});
+
+test("the first workspace of a window reports the name its old tabs took, and a later one does not", async () => {
+  const { workspaces } = await started([{}]);
+  assert.deepEqual(await workspaces.create(1, "mail"), { name: "mail", first: "1" });
+  assert.deepEqual(await workspaces.create(1, "news"), { name: "news", first: undefined });
+});
+
+test("close takes a tab opened since the last reconcile and leaves a lazy untagged tab, whose workspace session restore may still give", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const lazy = fake.open({ discarded: true });
+  const fresh = fake.open();
+  assert.equal(fake.value_of(lazy), undefined);
+  // The tab that opened since the last reconcile closes, and the lazy one stays, so the close says so instead of reporting success.
+  await assert.rejects(workspaces.close(1, ""), /1 unloaded tab stayed in "two"/);
+  await settled();
+  assert.equal(fake.state.some((tab) => tab.id === fresh), false);
+  assert.equal(fake.state.some((tab) => tab.id === lazy), true);
+  assert_invariant(fake);
+});
+
+test("close goes on when a tab of the workspace closes while it runs, as Firefox refuses a removal of a tab that is gone", async () => {
+  const { fake, workspaces, settled } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const shown = fake.window_values.get(1);
+  const extra = fake.open();
+  await settled();
+  const mine = fake.state.filter((tab) => tab.value === shown).map((tab) => tab.id);
+  assert.equal(mine.length, 2);
+  fake.before_remove = () => fake.remove(extra);
+  await workspaces.close(1, "");
+  await settled();
+  assert.deepEqual(fake.state.filter((tab) => mine.includes(tab.id)), []);
+});
+
+test("close reports a refusal when a tab of the workspace stays open", async () => {
+  const { fake, workspaces, settled } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const stuck = fake.open();
+  await settled();
+  fake.refused_removes.add(stuck);
+  await assert.rejects(workspaces.close(1, ""), /1 tab of "two" stayed open/);
 });

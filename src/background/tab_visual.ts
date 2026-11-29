@@ -3,6 +3,7 @@
 
 import { TAB_VISUAL_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
+import { counts_as_visible } from "../shared/tab_visible.ts";
 import { keep_chain } from "../shared/swallow.ts";
 import { create_write_queue } from "./store_turns.ts";
 
@@ -21,8 +22,7 @@ export type TabVisualDeps = {
   remove_record: (window_id: number) => Promise<void>;
 };
 
-// The one rule for which tabs a tab command counts: hidden tabs are skipped, and the active tab always counts.
-export const counts_as_visible = (tab: { active: boolean; hidden: boolean }): boolean => tab.active || !tab.hidden;
+export { counts_as_visible } from "../shared/tab_visible.ts";
 
 // Strip order without the tabs Firefox's own range skips: hidden tabs and tabs of a collapsed group. The active tab always counts.
 export function visible_order(tabs: readonly VisualTab[], collapsed_groups: ReadonlySet<number>): VisualTab[] {

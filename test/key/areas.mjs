@@ -61,7 +61,7 @@ export const area_rules = [
   { globs: ["src/background/browser_module_rpc.ts", "src/content/locked_shim.ts"], areas: ["keys", "tabs", "hints", "caret"] },
   // The last search sits in register `/`, and `:registers` completes through the command line.
   { globs: ["src/commands/register.ts", "src/commands/register_param.ts", "src/background/register_store.ts", "src/shared/register_names.ts"], areas: ["find", "cmdline"] },
-  { globs: ["src/content/tab_visual/**", "src/commands/{tab_visual,tab_act}.ts", "src/background/tab_visual.ts"], areas: ["tabs", "keys", "bundles", "ui"] },
+  { globs: ["src/content/tab_visual/**", "src/commands/{tab_visual,tab_act}.ts", "src/background/tab_visual.ts", "src/shared/tab_visible.ts"], areas: ["tabs", "keys", "bundles", "ui"] },
   { globs: ["src/commands/session.ts", "src/background/session_store.ts", "src/background/sessions_transfer.ts"], areas: ["cmdline", "tabs"] },
   { globs: ["src/commands/workspace.ts", "src/background/{workspaces,workspace_browser}.ts"], areas: ["cmdline", "tabs"] },
   {
