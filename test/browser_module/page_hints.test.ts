@@ -2089,3 +2089,100 @@ test("a drop the page ignores says so, and a source gone before the Enter drags 
   assert.deepEqual(drags, [], "a source no longer on the page was dragged");
   assert.deepEqual(gone.pushes("notice.show"), []);
 });
+
+// The item feature's part: its lists for `I`, and its command, which records each start.
+function item_feature(run: ReturnType<typeof start_on>, lists: Node[]) {
+  const starts: { target: unknown; tab: unknown }[] = [];
+  const core = run.firefox.Services.desertfox_browser_module as { define_command(id: string, command: unknown): void; share_item_lists(lent: unknown): void };
+  core.share_item_lists({ lists: () => lists });
+  Object.assign(run.chrome.page_view, { innerWidth: 1200, innerHeight: 700 });
+  core.define_command("mode.item", { args: {}, run: (context: { target: unknown; tab: unknown }) => void starts.push({ target: context.target, tab: context.tab }) });
+  return { starts };
+}
+
+test("I labels the item feature's lists on the part of each that shows, and a pick starts item mode on the list it names", async () => {
+  // A list that runs far below the view, as about:config's does, and a short one.
+  const long = el("table", 0, 100, { box: box(0, 100, 900, 9000) });
+  const nav = el("nav", 950, 40, { box: box(950, 40, 200, 300) });
+  const run = start_on("about:config", (root) => root.append(long, nav));
+  const { starts } = item_feature(run, [long, nav]);
+  const { labels } = await labelled_session(run, 5, "item", { filter: "lists" });
+  const rows = run.rows(5);
+  assert.equal(rows.length, 2);
+  const long_row = rows.find(([, left]) => left === 0)!;
+  assert.deepEqual(long_row.slice(1), [0, 180, 900, 600], "the long list's label is not on the part in view");
+  run.chrome.press(labels.get(long_row[0]!)!);
+  assert.equal((await run.pick(5, long_row[0]!))?.ok, true);
+  assert.ok(starts.length === 1 && starts[0]!.target === long && starts[0]!.tab === run.chrome.tabs.selectedTab);
+  assert.equal(run.held(), undefined, "the session kept the keys");
+  assert.equal(run.marked(), false);
+});
+
+test("a lone list starts at once with no label typed, and with two lists a pick must name the list the keys spelled", async () => {
+  const long = el("table", 0, 100, { box: box(0, 100, 900, 400) });
+  const lone = start_on("about:config", (root) => root.append(long));
+  const one = item_feature(lone, [long]);
+  assert.equal(lone.hint_key("I"), true);
+  assert.equal((await lone.collect(5, "item", undefined, { filter: "lists" }))?.ok, true);
+  assert.equal((await lone.pick(5, lone.rows(5)[0]![0]!))?.ok, true);
+  assert.equal(one.starts.length, 1);
+
+  const nav = el("nav", 950, 40, { box: box(950, 40, 200, 300) });
+  const two = start_on("about:config", (root) => root.append(long, nav));
+  const both = item_feature(two, [long, nav]);
+  await labelled_session(two, 6, "item", { filter: "lists" });
+  assert.equal((await two.pick(6, two.rows(6)[0]![0]!))?.ok, false, "a pick with no keys typed started the mode");
+  assert.equal(both.starts.length, 0);
+});
+
+test("the lists filter goes with the item action only, and item mode does not start on a page of another process", async () => {
+  const long = el("table", 0, 100, { box: box(0, 100, 900, 400) });
+  for (const [action, filter] of [["follow", "lists"], ["item", undefined], ["item", "links"]] as const) {
+    const run = start_on("about:config", (root) => root.append(long));
+    item_feature(run, [long]);
+    assert.equal(run.hint_key(), true);
+    assert.equal((await run.collect(5, action, undefined, filter ? { filter } : {}))?.ok, false, `${action} with ${filter}`);
+  }
+});
+
+test("item mode's press clicks a plain control at once and marks one that grants, which only the user's own Enter then clicks", async () => {
+  const prefs = el("table", 0, 200, { id: "prefs" });
+  const toggle = el("button", 20, 220, { className: "button-toggle" });
+  prefs.append(toggle);
+  const filter = el("input", 300, 20);
+  Object.assign(filter, { type: "checkbox" });
+  const run = start_on("about:config", (root) => root.append(filter, prefs));
+  const press = (run.core.page_hints() as unknown as { press(win: unknown, element: unknown): boolean }).press;
+  assert.equal(press(run.chrome.win, filter), true);
+  assert.equal(filter.clicks, 1);
+  assert.equal(press(run.chrome.win, toggle), true);
+  assert.equal(toggle.clicks, 0, "a pref write ran with no Enter");
+  assert.ok(run.marked());
+  assert.ok(run.held(), "the mark does not hold the window's keys");
+  run.chrome.press("Enter", { isTrusted: false });
+  assert.equal(toggle.clicks, 0, "a script's Enter wrote the pref");
+  assert.equal(press(run.chrome.win, toggle), true);
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(toggle.clicks, 1);
+  assert.equal(run.held(), undefined, "the keys stayed held after the Enter");
+  // Any other key ends the mark, and its keys go back.
+  press(run.chrome.win, toggle);
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("j");
+  assert.equal(toggle.clicks, 1);
+  assert.equal(run.held(), undefined, "the keys stayed held after another key");
+});
+
+test("item mode's press does nothing on a page outside the allowlist, on a gone element or where the module may not act", () => {
+  const button_node = el("button", 20, 20);
+  const run = start_on("about:memory", (root) => root.append(button_node));
+  const press = (run.core.page_hints() as unknown as { press(win: unknown, element: unknown): boolean }).press;
+  assert.equal(press(run.chrome.win, button_node), false);
+  assert.equal(button_node.clicks, 0);
+  const allowed = start_on("about:config", (root) => root.append(button_node));
+  const allowed_press = (allowed.core.page_hints() as unknown as { press(win: unknown, element: unknown): boolean }).press;
+  button_node.remove();
+  assert.equal(allowed_press(allowed.chrome.win, button_node), false);
+  assert.equal(allowed_press(allowed.chrome.win, null), false);
+});
