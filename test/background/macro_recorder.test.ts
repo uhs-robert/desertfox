@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_macro_recorder } from "../../src/background/macro_recorder.ts";
+import { create_macro_recorder, MAX_RECORDED_STEPS } from "../../src/background/macro_recorder.ts";
 import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { BoundInvocation } from "../../src/shared/invocation.ts";
 
@@ -132,4 +132,32 @@ test("a dot repeat keeps the steps it ran and not command.repeat, so replay does
   await recorder.record([step("tab.close")], { ok: true }, NORMAL);
   await recorder.record([step("command.repeat")], { ok: true }, NORMAL);
   assert.deepEqual((await recorder.stop(false)).steps.map((kept) => kept.id), ["tab.close", "tab.close"]);
+});
+
+test("a request that does not fit under the cap is dropped whole, later steps too, and the toast shows once", async () => {
+  const values = new Map<string, unknown>();
+  const session = {
+    get: async (key: string) => (values.has(key) ? { [key]: structuredClone(values.get(key)) } : {}),
+    set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([key, value]) => values.set(key, structuredClone(value))),
+    remove: async (key: string) => void values.delete(key),
+  } as never;
+  const full: boolean[] = [];
+  const recorder = create_macro_recorder({ session: () => session, tell_tabs: async () => {}, tell_full: async (is_private) => void full.push(is_private) });
+  await recorder.start("a", false);
+  for (let index = 0; index < MAX_RECORDED_STEPS - 1; index++) await recorder.record([step("scroll.lines")], { ok: true }, NORMAL);
+  await recorder.record([step("tab.new"), step("open.url")], { ok: true }, NORMAL);
+  await recorder.record([step("tab.next")], { ok: true }, NORMAL);
+  await recorder.record([step("tab.prev"), step("tab.next")], { ok: true }, NORMAL);
+  const { steps } = await recorder.stop(false);
+  assert.equal(steps.length, MAX_RECORDED_STEPS - 1, "no half binding and nothing after it");
+  assert.equal(steps.at(-1)?.id, "scroll.lines");
+  assert.deepEqual(full, [false]);
+});
+
+test("a request that fills the cap exactly is kept", async () => {
+  const { recorder } = make();
+  await recorder.start("a", false);
+  for (let index = 0; index < MAX_RECORDED_STEPS - 2; index++) await recorder.record([step("scroll.lines")], { ok: true }, NORMAL);
+  await recorder.record([step("tab.new"), step("open.url")], { ok: true }, NORMAL);
+  assert.equal((await recorder.stop(false)).steps.length, MAX_RECORDED_STEPS);
 });

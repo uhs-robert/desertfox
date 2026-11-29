@@ -263,6 +263,7 @@
       "tab_range.key": { args: { keys: "text" }, reply: true, max_bytes: 512 },
       "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
       page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: 512 },
+      "macro.step": { args: { keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: 512 },
     };
     const MODULE_VERSION = "1.0.0";
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
