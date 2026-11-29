@@ -501,6 +501,21 @@ test("the module says which_key_root in its hello, so the extension sends the le
   assert.equal((firefox.hello() as { which_key_root?: boolean } | undefined)?.which_key_root, true);
 });
 
+test("the module says which_key_256 in its hello, so the extension sends it more than 64 panels", () => {
+  const { firefox } = started();
+  assert.ok(protocol.has_hello_feature(firefox.hello() as protocol.ModuleHello, "which_key_256"));
+});
+
+test("the module takes a table of 65 to 256 panels and drops one of 257", () => {
+  const filler = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`<F${index + 1}>`, { title: ["+F"], rows: [{ keys: "a", command: "b" }] }]));
+  for (const [others, drawn] of [[64, true], [255, true], [256, false]] as const) {
+    const { type, shown, window } = started({ written: state({ which_key: { ...TABLE, panels: { g: TABLE.panels["g"]!, ...filler(others) } } }) });
+    type("g");
+    window.run_timers();
+    assert.equal(shown()?.title === "+Go", drawn, `${others + 1} panels`);
+  }
+});
+
 test("a hostile root panel leaves the table out, so a prefix draws nothing either", () => {
   for (const root of [{ title: ["keys"], rows: [] }, { title: ["keys"], rows: [{ keys: "a", command: "x‮y" }] }, "x"]) {
     const { press, type, shown, window, firefox } = started({ written: state({ tree: bound_tree(TREE), which_key: { ...TABLE, root } }) });
