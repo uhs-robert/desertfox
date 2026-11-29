@@ -609,44 +609,58 @@ export async function run_cases(context) {
   });
 
   // Firefox shows More tools only when the launcher's buttons overflow, so the case caps the group's height. It sits in a finally, as the style and the vertical strip outlive a failed body.
-  await walk_case("in the sidebar's More tools panel j and k move between the tools, G and gg go to the last and the first, and Escape closes it", async () => {
-    await home("pw_more_tools");
-    await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.revamp", true); Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    try {
-      await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
-      await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = "40px"; group.style.overflow = "hidden"; })()`);
-      await poll_until("the More tools button to show", () => chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); return !!main.moreToolsButton && !main.moreToolsButton.hidden; })()`), { timeout_ms: 8000 });
-      const state = () => chrome(`(async () => {
-        const panel = ${W}.document.getElementById("sidebar-tools-overflow");
-        const items = [...panel.querySelectorAll("#tools-overflow-list > moz-button")].filter((each) => !each.hidden);
-        const focused = panel.ownerDocument.activeElement;
-        return { state: panel.state, count: items.length, at: items.indexOf(focused) };
-      })()`);
-      // Firefox's own focus of the first tool on a keyboard open lands in only some runs, so the case opens again until it does. Only the keys after it are under test.
-      const open_more_tools = () => chrome(`(async () => { const w = ${W}; const main = w.document.querySelector("sidebar-main"); w.document.getElementById("sidebar-tools-overflow").hidePopup(); main.showOverflowMenu({ detail: 0, target: main.moreToolsButton, preventDefault() {} }); })()`);
-      let focused = false;
-      for (let attempt = 0; attempt < 6 && !focused; attempt++) {
-        await open_more_tools();
-        focused = await poll_until("the focus on the first tool", async () => (await state()).state === "open" && (await state()).at === 0, { timeout_ms: 1500 }).then(() => true, () => false);
+  // `detail` is the open's click detail: 0 is a keyboard open, where Firefox may focus the first tool, and 1 a mouse open, which leaves the focus where it was.
+  const more_tools_case = (name, detail) =>
+    walk_case(name, async () => {
+      await home("pw_more_tools");
+      await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
+      try {
+        await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
+        await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = "40px"; group.style.overflow = "hidden"; })()`);
+        await poll_until("the More tools button to show", () => chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); return !!main.moreToolsButton && !main.moreToolsButton.hidden; })()`), { timeout_ms: 8000 });
+        const state = () =>
+          chrome(`(async () => {
+            const panel = ${W}.document.getElementById("sidebar-tools-overflow");
+            const items = [...panel.querySelectorAll("#tools-overflow-list > moz-button")].filter((each) => !each.hidden);
+            return { state: panel.state, count: items.length, at: items.indexOf(panel.ownerDocument.activeElement) };
+          })()`);
+        const panel_labels = () => chrome(`(async () => [...${W}.document.querySelectorAll("#sidebar-tools-overflow .desertfox-chrome-hints")].reduce((sum, host) => sum + host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint").length, 0))()`);
+        await chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); main.showOverflowMenu({ detail: ${detail}, target: main.moreToolsButton, preventDefault() {} }); })()`);
+        await poll_until("More tools to open", async () => (await state()).state === "open", { timeout_ms: 8000 });
+        const { count } = await state();
+        expect(count >= 2, `the panel holds ${count} tools, too few to move between`);
+        if (detail === 0) {
+          // Firefox focuses the first tool on a keyboard open in only some runs. The case sets it when Firefox did not, so only the keys after the open are under test.
+          await poll_until("Firefox to focus the first tool", async () => (await state()).at === 0, { timeout_ms: 1500, expected_timeout: true }).catch(() => undefined);
+          if ((await state()).at !== 0) await chrome(`(async () => { const group = ${W}.document.querySelector("#tools-overflow-list"); group.activeChild = group.querySelector("moz-button:not([hidden])"); group.activeChild.focus(); })()`);
+          await poll_until("the focus on the first tool", async () => (await state()).at === 0);
+          await press_keys("j");
+          await poll_until("j to move to the second tool", async () => (await state()).at === 1);
+          await press_keys("k");
+          await poll_until("k to move back to the first tool", async () => (await state()).at === 0);
+        } else {
+          // A mouse open focuses nothing in the panel. The test cannot focus the launcher's button (a script's focus call is refused there), so with the focus in the page j would reach the page and not the panel. The case puts the focus on the first tool, as Firefox's own arrow handling does from the launcher button, and checks the keys after it.
+          expect((await state()).at === -1, "a mouse open put the focus in the panel");
+          await chrome(`(async () => { const group = ${W}.document.querySelector("#tools-overflow-list"); group.activeChild = group.querySelector("moz-button:not([hidden])"); group.activeChild.focus(); })()`);
+          await poll_until("the focus on the first tool", async () => (await state()).at === 0);
+        }
+        await press_keys("G");
+        await poll_until("G to reach the last tool", async () => (await state()).at === count - 1);
+        await press_keys("g", "g");
+        await poll_until("gg to reach the first tool", async () => (await state()).at === 0);
+        await press_keys("g", "B");
+        await poll_until("gB to label the tool buttons", async () => (await panel_labels()) === count, { timeout_ms: 5000 });
+        await press_keys("-k", "Escape");
+        await poll_until("Escape to end the labels", async () => (await panel_labels()) === 0);
+        await press_keys("-k", "Escape");
+        await poll_until("Escape to close More tools", async () => (await state()).state === "closed");
+      } finally {
+        await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = ""; group.style.overflow = ""; })()`);
+        await steps.turn_vertical_tabs_off();
       }
-      expect(focused, "Firefox never focused the first More tools button");
-      const { count } = await state();
-      expect(count >= 2, `the panel holds ${count} tools, too few to move between`);
-      await press_keys("j");
-      await poll_until("j to move to the second tool", async () => (await state()).at === 1);
-      await press_keys("k");
-      await poll_until("k to move back to the first tool", async () => (await state()).at === 0);
-      await press_keys("G");
-      await poll_until("G to reach the last tool", async () => (await state()).at === count - 1);
-      await press_keys("g", "g");
-      await poll_until("gg to reach the first tool", async () => (await state()).at === 0);
-      await press_keys("-k", "Escape");
-      await poll_until("Escape to close More tools", async () => (await state()).state === "closed");
-    } finally {
-      await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = ""; group.style.overflow = ""; })()`);
-      await steps.turn_vertical_tabs_off();
-    }
-  });
+    });
+  await more_tools_case("in the sidebar's More tools panel, opened by keyboard, j and k move between the tools, G and gg go to the last and the first, gB labels them and Escape closes it", 0);
+  await more_tools_case("in the sidebar's More tools panel, opened by mouse, G and gg go to the last and the first and gB labels the tools", 1);
 
   await walk_case("a permission prompt with the focus in the page leaves j to the page", async () => {
     await home("pw_doorhanger");
