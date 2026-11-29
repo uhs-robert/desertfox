@@ -109,7 +109,7 @@ test("the media keys run in the module, and a number value stays the page's", ()
   const numbered = scope_tree_of(compiled({ normal: { Q: { id: "media.act", args: { action: "seek", value: "+30" } }, W: { id: "media.act", args: { action: "mute" } }, E: { id: "media.act", args: { action: "info" } } } }), allowed, real_check);
   assert.equal(node_at(numbered, ["Q"]), undefined);
   assert.deepEqual(JSON.parse(JSON.stringify(node_at(numbered, ["W"]))), media("mute"));
-  assert.equal(node_at(numbered, ["E"]), undefined, "info needs a web page's media code");
+  assert.deepEqual(JSON.parse(JSON.stringify(node_at(numbered, ["E"]))), media("info"), "the background keeps info from a module without media_info");
 });
 
 test("the marks and the jump list run in the module: a capture leaf takes the typed key, and the rest take a count in `steps`", () => {

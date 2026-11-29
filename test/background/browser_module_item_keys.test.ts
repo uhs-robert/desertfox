@@ -35,6 +35,13 @@ test("the default keymap gives item mode a row for each of its own keys, the tre
   assert.deepEqual(item_keys_of(keys), keys);
 });
 
+test("a module with item_keys_2 gets a none row for each tree key, and an older one gets none so the key runs in normal mode", () => {
+  const keys = item_rows_of(compiled(), real_check, true);
+  assert.deepEqual(pairs(keys, "item"), [...DEFAULT_ITEM, "z a=none", "z c=none", "z o=none"].sort((a, b) => (a.split("=")[0]! < b.split("=")[0]! ? -1 : 1)));
+  assert.deepEqual(pairs(keys, "item_visual"), DEFAULT_ITEM_VISUAL);
+  assert.deepEqual(pairs(item_rows_of(compiled(), real_check, false), "item"), DEFAULT_ITEM);
+});
+
 test("a remap follows, a key bound to a command the module cannot run here takes a none row, and a site's own item selector is none too", () => {
   const keys = item_rows_of(compiled({ item: { j: "", n: { id: "page.item", args: { direction: "down" } }, x: { id: "tab.next" }, s: { id: "page.item", args: { direction: "down", selector: ".row" } } } }), real_check);
   const rows = pairs(keys, "item");

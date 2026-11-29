@@ -143,7 +143,9 @@
       record.item = item;
       if (record.list.selects) {
         record.root.selectedItem = item;
-        record.root.ensureElementIsVisible?.(item);
+        // A move only keeps the row in view. An align key puts it where it names, which the list's own scroll call cannot do.
+        if (block === "nearest") record.root.ensureElementIsVisible?.(item);
+        else item.scrollIntoView({ block });
       } else item.scrollIntoView({ block });
       schedule_draw(record);
     }
@@ -369,7 +371,7 @@
     const MARK_STYLE = "position: fixed; box-sizing: border-box; background: color-mix(in srgb, Highlight 18%, transparent);";
 
     function schedule_draw(record) {
-      if (record.frame) return;
+      if (record.frame || modes.get(record.win) !== record) return;
       record.frame = record.win.requestAnimationFrame(() => {
         record.frame = 0;
         if (modes.get(record.win) !== record) return;
@@ -500,6 +502,10 @@
         const redraw = () => schedule_draw(record);
         listen(record, view, "scroll", redraw, true);
         listen(record, win, "resize", redraw);
+        // A sidebar or a docked DevTools moves the browser element with no window resize.
+        const resize_observer = new win.ResizeObserver(redraw);
+        resize_observer.observe(browser);
+        record.undo.push(() => resize_observer.disconnect());
         // about:addons swaps its list for a detail view in the same document, and the mode ends with its list.
         const observer = new view.MutationObserver(redraw);
         observer.observe(doc.documentElement, { childList: true, subtree: true });
@@ -546,5 +552,6 @@
     });
     // Said last, so the extension sends `I` only to a module that runs it.
     core.set_hello_flag("item_mode", true);
+    core.set_hello_flag("item_keys_2", true);
   }
 })(this);

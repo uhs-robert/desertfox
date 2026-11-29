@@ -9,6 +9,7 @@ const SIDEBAR_FILE = "desertfox-sidebar.js";
 const TIP = "@mozilla.org/text-input-processor;1";
 const HISTORY_URL = "chrome://browser/content/sidebar/sidebar-history.html";
 const OPEN_TABS_URL = "chrome://browser/content/sidebar/sidebar-opentabs.html";
+const CUSTOMIZE_URL = "chrome://browser/content/sidebar/sidebar-customize.html";
 const BOOKMARKS_URL = "chrome://browser/content/places/bookmarksSidebar.xhtml";
 
 const SIDEBAR_KEYS = [
@@ -265,6 +266,92 @@ test("Escape in the search box goes to the page when the list has no row that ta
   hidden.focus(make_node(hidden.panel_doc, "input", { type: "search" }));
   assert.ok(hidden.press("Escape").prevented);
   assert.deepEqual([row.focused, hidden.page.focused], [1, 1]);
+});
+
+// The Customize page: two checkboxes and a link, with a hidden and a disabled checkbox between them.
+function customize_page() {
+  const page = setup({ panel_url: CUSTOMIZE_URL });
+  const clicks: string[] = [];
+  const control = (localName: string, id: string, more: Partial<FakeNode> = {}) => make_node(page.panel_doc, localName, { id, click: () => clicks.push(id), ...more });
+  const first = control("input", "first", { type: "checkbox" });
+  control("input", "hidden", { type: "checkbox", checkVisibility: () => false });
+  control("input", "disabled", { type: "checkbox", disabled: true });
+  const second = control("input", "second", { type: "checkbox" });
+  const link = control("a", "link", { attributes: { href: "about:preferences" } });
+  return { ...page, clicks, first, second, link };
+}
+
+test("on the Customize page j, k, gg and G move the focus between its controls, and skip a hidden or disabled one", () => {
+  const { focus, press, typed, run_timers, first, second, link, panel_doc } = customize_page();
+  focus(first);
+  assert.ok(press("j").prevented);
+  assert.equal(panel_doc.activeElement, second);
+  press("j");
+  assert.equal(panel_doc.activeElement, link);
+  press("j");
+  assert.equal(panel_doc.activeElement, link, "j went past the last control");
+  press("k");
+  assert.equal(panel_doc.activeElement, second);
+  press("G");
+  assert.equal(panel_doc.activeElement, link);
+  press("g");
+  press("g");
+  assert.equal(panel_doc.activeElement, first);
+  run_timers();
+  assert.deepEqual(typed, [], "an arrow key was typed into a page that does not take it");
+});
+
+test("on the Customize page with no control focused, j goes to the first control and a count repeats it", () => {
+  const { focus, press, first, link, panel_doc } = customize_page();
+  focus(make_node(panel_doc, "body"));
+  press("j");
+  assert.equal(panel_doc.activeElement, first);
+  press("2");
+  press("j");
+  assert.equal(panel_doc.activeElement, link);
+  focus(make_node(panel_doc, "body"));
+  press("k");
+  assert.equal(panel_doc.activeElement, link, "k with no control focused went to the first control");
+});
+
+test("on the Customize page an input that is no checkbox takes no Enter click", () => {
+  const { focus, press, clicks, panel_doc } = customize_page();
+  const text = make_node(panel_doc, "input", { id: "text", type: "range", click: () => clicks.push("text") });
+  focus(text);
+  press("Enter");
+  assert.deepEqual(clicks, []);
+});
+
+test("on the Customize page Enter clicks a checkbox and leaves a link to Firefox, and Escape goes back to the page", () => {
+  const { focus, press, clicks, first, link, page } = customize_page();
+  focus(first);
+  assert.ok(press("Enter").prevented);
+  assert.deepEqual(clicks, ["first"]);
+  focus(link);
+  assert.equal(press("Enter").prevented, false, "Enter was taken on a link");
+  assert.deepEqual(clicks, ["first"]);
+  assert.ok(press("Escape").prevented);
+  assert.equal(page.focused, 1);
+});
+
+test("on the Customize page Tab, Space, h, l, d and / stay Firefox's", () => {
+  const { focus, press, first, run_timers, typed } = customize_page();
+  focus(first);
+  for (const key of ["Tab", " ", "h", "l", "d", "/"]) assert.equal(press(key).prevented, false, `${key} was taken`);
+  run_timers();
+  assert.deepEqual(typed, []);
+});
+
+test("opening Customize from the sidebar focuses its first control, and a page that is not Customize keeps its focus", () => {
+  for (const [url, expected] of [[CUSTOMIZE_URL, 1], [HISTORY_URL, 0]] as const) {
+    const { win, own, panel_doc } = setup({ panel_url: url });
+    const first = make_node(panel_doc, "input", { type: "checkbox" });
+    const content = make_target();
+    (win.SidebarController as { browser: Record<string, unknown> }).browser.contentWindow = content;
+    own.fire("SidebarShown", key_event("SidebarShown", {}));
+    content.fire("SidebarFocused", key_event("SidebarFocused", {}));
+    assert.equal(first.focused, expected, url);
+  }
 });
 
 test("a field inside a shadow root counts as a field", () => {
@@ -1071,6 +1158,19 @@ test("gB in a panel list starts the lent hints with the whole binding, though th
   run.run_timers();
   assert.deepEqual(run.typed, ["Home"], "gg stopped working after a gB");
   assert.equal(calls.length, 1);
+});
+
+test("on the Customize page a hint key starts no hints and is not walked, while another unbound key still is", () => {
+  const tree = { children: { f: "forward", t: "forward" }, line_keys: [] };
+  const run = once_setup({ panel_url: CUSTOMIZE_URL, written: state({ tree, normal_once_keys: ["<A-o>"], chrome_hint_keys: HINT_KEYS }) });
+  const calls = with_lent_start(run, true, [["f"]]);
+  const page_calls: unknown[] = [];
+  run.focus(make_node(run.panel_doc, "input", { type: "checkbox" }));
+  assert.equal(run.press("f").prevented, false, "f was walked on Customize");
+  assert.equal(run.press("g").prevented, true);
+  assert.equal(run.press("B").prevented, false, "gB was taken on Customize");
+  assert.deepEqual([calls.length, page_calls.length], [0, 0]);
+  assert.ok(run.press("t").prevented, "an unbound key that is no hint key stopped falling through");
 });
 
 test("gB in the vertical strip starts the lent hints", () => {

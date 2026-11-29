@@ -31,8 +31,10 @@ const is_one_of = (list: readonly string[], value: string | undefined): boolean 
 // Only a module whose hello says `hint_media_mode` runs the mode's actions and answers for a page with no DesertFox at all.
 const module_media: MediaDeps["module_media"] = async (tab_id, args, by_key) => {
   if (!is_one_of(MODULE_MEDIA_ACTIONS, args.action) || args.action === "skip") return undefined;
-  const mode = has_hello_feature(await read_module_hello(), "hint_media_mode");
+  const hello = await read_module_hello();
+  const mode = has_hello_feature(hello, "hint_media_mode");
   if (MEDIA_MODE_ACTIONS.includes(args.action) && !mode) return undefined;
+  if (args.action === "info" && !has_hello_feature(hello, "media_info")) return undefined;
   const reader = (await ignore_refusal(browser.tabs.get(tab_id)))?.url?.startsWith("about:reader?") === true && (await is_locked_page(tab_id));
   if (!reader && !(mode && !(await has_content_script(tab_id)))) return undefined;
   if (args.value !== undefined && !is_one_of(MODULE_MEDIA_VALUES, args.value)) return { text: "This media value does not run on this page", refused: true };
@@ -41,7 +43,7 @@ const module_media: MediaDeps["module_media"] = async (tab_id, args, by_key) => 
   if (!read.ok && read.error === MEDIA_APPLY_NOT_MINE) return undefined;
   if (!read.ok) return { text: read.error, refused: true };
   const notice = media_notice_of(read.value);
-  const text = notice && MODULE_NOTICES[notice.notice].text(notice.n);
+  const text = notice && MODULE_NOTICES[notice.notice].text(notice.n, notice.ns);
   if (!notice || text === undefined) return { text: "The browser module gave no media answer", refused: true };
   return { text, refused: MODULE_NOTICES[notice.notice].kind === "warning" };
 };
