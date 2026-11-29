@@ -264,6 +264,10 @@
       if (where.problem) return refuse(where.problem);
       const { win, gBrowser, tab } = where;
       if (!split_supported(tab)) return refuse(NOT_SUPPORTED);
+      const place = focus_place(where);
+      if (place.problem) return refuse(place.problem);
+      if (place.sidebar) return focus_page_from_sidebar(where, direction);
+      if (place.toolbox) return focus_page_from_toolbox(where, place.toolbox, direction);
       if (tab.splitview) {
         const pane = pane_toward(win, tab, direction);
         if (pane.problem) return refuse(pane.problem);
@@ -281,6 +285,33 @@
       if (sidebar_side !== direction) return refuse(`Nothing to focus on the ${direction}`);
       // A move never opens the sidebar, ee does.
       return focus_sidebar({ may_open: false });
+    }
+
+    // Only the direction away from the sidebar's side leads to the page. A move from the sidebar never refocuses it.
+    function focus_page_from_sidebar(where, direction) {
+      const sidebar_side = sidebar_side_of(where.win);
+      if (sidebar_side === undefined) return refuse(NOT_SUPPORTED);
+      if (sidebar_side === direction) return refuse(`Nothing to focus on the ${direction}`);
+      return focus_page_nearest(where, sidebar_side);
+    }
+
+    // DevTools docked at the bottom has no left or right direction toward the page, so it refuses both.
+    function focus_page_from_toolbox(where, toolbox, direction) {
+      if (toolbox.hostType === direction || !["left", "right"].includes(toolbox.hostType)) return refuse(`Nothing to focus on the ${direction}`);
+      return focus_page_nearest(where, toolbox.hostType);
+    }
+
+    // The page the focus enters from `side`: in a split view, the pane on that side.
+    function focus_page_nearest({ win, gBrowser, tab }, side) {
+      let target = tab;
+      if (tab.splitview) {
+        const pane = pane_toward(win, tab, side);
+        if (pane.problem) return refuse(pane.problem);
+        if (pane.tab) target = pane.tab;
+      }
+      if (target !== tab) gBrowser.selectedTab = target;
+      target.linkedBrowser.focus();
+      return done();
     }
 
     // The panes by where they show, so a right-to-left window needs no special case.
