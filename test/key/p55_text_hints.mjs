@@ -33,8 +33,13 @@ const PASSWORD_HINT = "x-kde-passwordManagerHint";
 // The targets the clipboard offers, read by a client of the session's own display. Firefox's environment names it.
 async function clipboard_targets_of(chrome) {
   const env = await chrome(`(async () => ({ WAYLAND_DISPLAY: Services.env.get("WAYLAND_DISPLAY"), XDG_RUNTIME_DIR: Services.env.get("XDG_RUNTIME_DIR") }))()`);
-  const { stdout } = await promisify(execFile)("wl-paste", ["-l"], { env: { PATH: process.env.PATH, ...env }, timeout: 5000 });
-  return stdout.split("\n");
+  try {
+    const { stdout } = await promisify(execFile)("wl-paste", ["-l"], { env: { PATH: process.env.PATH, ...env }, timeout: 5000 });
+    return stdout.split("\n");
+  } catch (error) {
+    if (error.code === "ENOENT") throw new Error("wl-paste is not installed: this case needs the wl-clipboard package");
+    throw error;
+  }
 }
 
 const has_image = `(async () => Services.clipboard.hasDataMatchingFlavors(["image/png"], Services.clipboard.kGlobalClipboard))()`;
