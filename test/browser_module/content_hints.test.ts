@@ -1793,6 +1793,18 @@ test("on a restricted host ;m labels the media, plays the pick at once under a m
   assert.deepEqual(log.slice(3), ["pause"], "a pause needs no user input");
 });
 
+test("on a restricted host ;m replies with a refusal when the play promise rejects, and the mark still ends", async () => {
+  const log: string[] = [];
+  const player = media_of(20, 20, "https://cdn.test/talk.webm", log);
+  player.play = () => (log.push("play"), Promise.reject(new Error("unsupported source")));
+  const run = start_on({}, (root) => root.append(player));
+  with_input_log(run, log);
+  const { pick } = await labelled(run, 5, "follow", { filter: "media" });
+  const picked = await pick(player);
+  assert.deepEqual([picked?.ok, picked?.error], [false, "The player refused to play"]);
+  assert.deepEqual(log, ["input true", "play", "input end"]);
+});
+
 test("on a restricted host ;ym labels only media with a web address, so a blob: or data: source never crosses, and refuses a source that changed after the label", async () => {
   const log: string[] = [];
   const web = media_of(20, 20, "https://cdn.test/talk.webm", log);

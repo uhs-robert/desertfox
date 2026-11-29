@@ -54,16 +54,25 @@ export async function run_cases(context) {
 
   const tab_case = (name, body) =>
     run_case(name, async () => {
+      let case_error;
       try {
         await body();
-      } finally {
+      } catch (error) {
+        case_error = error;
+      }
+      // A cleanup failure must not hide the case's own error, so it rides on it as the cause.
+      try {
         await chrome(`(async () => { const doc = ${W}.document; if (doc.fullscreenElement) await doc.exitFullscreen(); })()`);
         await press_keys("-k", "Escape");
         await close_selected_tab();
         // The aP case's picture-in-picture window takes the focus, and the next piece types with none until the main window and its page have it back.
         await chrome(`(async () => { for (const w of Services.wm.getEnumerator(null)) if (w.document?.documentElement?.getAttribute("windowtype") === "Toolkit:PictureInPicture") w.close(); })()`);
         await wait_main_window_focus();
+      } catch (cleanup_error) {
+        if (case_error === undefined) throw cleanup_error;
+        throw Object.assign(case_error, { message: `${case_error.message} (cleanup also failed: ${cleanup_error.message})`, cleanup_error });
       }
+      if (case_error !== undefined) throw case_error;
     });
   const video = (id) => in_selected_page(`(win) => { const v = win.document.getElementById(${JSON.stringify(id)}) ?? win.document.querySelector(".moz-reader-content video"); return v && { paused: v.paused, muted: v.muted, rate: v.playbackRate, volume: v.volume, time: v.currentTime, ready: v.readyState, pip: win.document.pictureInPictureElement?.id ?? null, fullscreen: win.document.fullscreenElement?.id ?? null, src: v.currentSrc }; }`);
   const wait_bar = (text) => poll_until(`the bar to say "${text}"`, async () => (await bar_message()) === text, { timeout_ms: 5000 });

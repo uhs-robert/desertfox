@@ -45,7 +45,7 @@
     const ALL_BITS = 7;
     // A frame script error names one of these. The text the user reads is chrome's own.
     const COLLECT_ERRORS = { not_here: "Hints do not run on this page", login_form: "Hints do not run on this page", changed: "The page changed", nothing: "Nothing to hint here" };
-    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field", image_not_loaded: "The image is not loaded", image_tainted: "The image is from another site, so it cannot be copied", image_too_large: "The image is too large to copy", image_failed: "Could not copy" };
+    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field", image_not_loaded: "The image is not loaded", image_tainted: "The image is from another site, so it cannot be copied", image_too_large: "The image is too large to copy", image_failed: "Could not copy", play_refused: "The player refused to play" };
     const PAGE_CHANGED = "The page changed";
     const LINKS_NOT_HERE = "Links cannot be read on this page";
 
@@ -471,14 +471,18 @@
     const MEDIA = "video, audio";
     const media_href = (element) => (element.matches(MEDIA) && typeof element.currentSrc === "string" && /^https?:\/\/\S+$/i.test(element.currentSrc) ? element.currentSrc : undefined);
     // Play or pause, on the user's own hint key. Firefox lets a play with sound start only from user input, so this one call runs marked as user input, and the mark ends before it returns.
+    // The play promise comes back for the reply: a refusal comes at once, and a buffering source resolves only once playback runs, so a promise still pending after the grace counts as started, as in the media keys.
+    const PLAY_GRACE_MS = 300;
     function toggle_media(element) {
       if (!element.paused && !element.ended) return void element.pause();
       const input = content.windowUtils.setHandlingUserInput(true);
+      let started;
       try {
-        void element.play();
+        started = element.play();
       } finally {
         input.destruct();
       }
+      return started && Promise.race([started, new Promise((resolve) => setTimeout(resolve, PLAY_GRACE_MS))]);
     }
 
     // The filters of `hf` and what each goes with (the same lists as chrome hints, which holds the other copy of this table). The request names a filter only.
@@ -778,8 +782,9 @@
         }
         if (owner.filter === "media") {
           if (owner.action !== "yank") {
-            toggle_media(element);
-            return reply({ ok: true });
+            const started = toggle_media(element);
+            if (started === undefined) return reply({ ok: true });
+            return void started.then(() => reply({ ok: true }), () => reply({ ok: false, error: "play_refused" }));
           }
           const href = media_href(element);
           return reply(href !== undefined && href === target.address ? { ok: true, href } : { ok: false, error: "changed" });
