@@ -190,12 +190,12 @@ test("a module without which_key_256 gets at most 64 panels and one with it gets
   t.mock.method(console, "warn", () => undefined);
   const wide = keymap_with_groups(200);
   const bit_14 = (1 << HELLO_FEATURE_BITS.which_key_256).toString(16);
-  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true, f: "v" }, 64], [{ v: 1, module_version: "1", which_key_root: true, b: bit_14 }, 204]] as const) {
+  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true, f: "v" }, 64], [{ v: 1, module_version: "1", which_key_root: true, b: bit_14 }, 237]] as const) {
     const { module, config, state } = setup({ hello });
     config.keymap = wide;
     await module.sync();
     const count = Object.keys(state()?.which_key?.panels ?? {}).length;
-    assert.ok(expected === 64 ? count === 64 : count > 64 && count <= MAX_WHICH_KEY_PANELS, `${JSON.stringify(hello)} gave ${count}`);
+    assert.equal(count, expected, JSON.stringify(hello));
   }
 });
 
@@ -205,6 +205,25 @@ test("a table over 256 panels trims to 256 and the validator keeps all of them",
   assert.equal(Object.keys(table!.panels).length, MAX_WHICH_KEY_PANELS);
   assert.equal(MAX_WHICH_KEY_PANELS, 256);
   assert.ok(which_key_table_of(table));
+});
+
+test("panels of real density over the byte limit trim deepest first and the table is still sent", (t) => {
+  const warn = t.mock.method(console, "warn", () => undefined);
+  const keymap = DEFAULT_KEYMAP_COMPILED;
+  const leaf = keymap.modes.normal!.children["J"]!;
+  const rows = Object.fromEntries(["a", "b", "c", "d", "e"].map((key) => [key, leaf]));
+  const groups = Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`x${index}`, { kind: "branch" as const, children: rows }]));
+  const normal = { ...keymap.modes.normal!, children: { ...keymap.modes.normal!.children, s: { kind: "branch" as const, children: groups } } };
+  const wide = { ...keymap, modes: { ...keymap.modes, normal } } as CompiledKeymap;
+  const tree = scope_tree_of(wide, LOCKED, real_check);
+  const table = which_key_table_of_keymap(wide, tree, find_command, true, false, false, false, mode_rows_of(wide, tree), false, false, false, false, MAX_WHICH_KEY_PANELS);
+  assert.ok(table, "a table is sent");
+  const paths = Object.keys(table.panels);
+  assert.ok(paths.length > 64 && paths.length < 205, `${paths.length} panels`);
+  for (const kept of ["g", ";", "z", "e", "s"]) assert.ok(paths.includes(kept), kept);
+  assert.ok(table.modes?.devtools?.g, "the DevTools panel stays");
+  assert.ok(new TextEncoder().encode(JSON.stringify(table)).length <= MAX_WHICH_KEY_BYTES);
+  assert.ok(warn.mock.calls.some((call) => /bytes, so these deepest panels were left out/.test(String(call.arguments[0]))));
 });
 
 // The state the background writes, with the default keymap and the locked-page commands.

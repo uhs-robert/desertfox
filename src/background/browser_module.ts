@@ -75,6 +75,7 @@ import {
   VISUAL_REPORT_MODES,
   validate_module_state,
   validate_scope_tree,
+  json_bytes,
   ROOT_LIST_COMMAND_ID,
   MAX_KEY_CHARS,
   MAX_WHICH_KEY_BYTES,
@@ -491,7 +492,12 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const hint = hint_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(hint_branch, [], find_command, border)) : undefined;
   const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }) };
   // The sidebar and range sets are extras: over a limit they go, and the locked-page panels and the root list stay.
-  const checked = (Object.keys(modes).length > 0 ? which_key_table_of({ ...table, modes }) : undefined) ?? which_key_table_of(table);
+  const candidate = Object.keys(modes).length > 0 ? { ...table, modes } : table;
+  // Panels at real density pass the panel limit and then the byte limit, so the deepest go on until the table fits, not the whole table.
+  const fitted: string[] = [];
+  while (Object.keys(panels).length > 0 && (json_bytes(candidate) ?? Number.POSITIVE_INFINITY) > MAX_WHICH_KEY_BYTES) fitted.push(...drop_deepest_panels(panels, Object.keys(panels).length - 1));
+  if (fitted.length > 0) console.warn(`DesertFox: the which-key panels of locked pages are over the limit of ${MAX_WHICH_KEY_BYTES} bytes, so these deepest panels were left out: ${fitted.join(", ")}`);
+  const checked = which_key_table_of(candidate) ?? which_key_table_of(table);
   if (!checked) console.warn(`DesertFox: the which-key panels of locked pages were left out, because they are over the limit of ${MAX_WHICH_KEY_BYTES} bytes`);
   return checked;
 }
