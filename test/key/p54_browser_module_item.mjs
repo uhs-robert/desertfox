@@ -100,7 +100,7 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("I on about:downloads starts ITEM at once on its one list and chooses the row, and Enter goes on to the list, which opens the file", async () => {
+  await run_case("I on about:downloads starts ITEM at once on its one list and chooses the row, and Enter and Space go on to the list", async () => {
     await chrome(`(async () => {
       const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
       const list = await Downloads.getList(Downloads.ALL);
@@ -117,11 +117,11 @@ export async function run_cases(context) {
     expect((await page_labels()).length === 0, "a lone list got a label");
     await poll_until("the row chosen", () => in_selected_page(`(win) => win.document.getElementById("downloadsListBox").selectedItem !== null`));
     await box_on_row("#downloadsListBox > richlistitem", 0);
-    // The page's first listener takes the Enter's keypress, so the list's own handler never opens anything here.
+    // The page's first listener takes the Enter's and the Space's keypress, so the list's own handler never opens or pauses anything here.
     await in_selected_page(`(win) => {
       win.document.addEventListener("keypress", (event) => {
-        if (event.key !== "Enter") return;
-        win.desertfox_item_enter = { target: event.target.id, prevented: event.defaultPrevented, trusted: event.isTrusted };
+        if (event.key !== "Enter" && event.key !== " ") return;
+        win[event.key === " " ? "desertfox_item_space" : "desertfox_item_enter"] = { target: event.target.id, prevented: event.defaultPrevented, trusted: event.isTrusted };
         event.preventDefault();
         event.stopImmediatePropagation();
       }, true);
@@ -132,6 +132,11 @@ export async function run_cases(context) {
     const enter = await in_selected_page(`(win) => win.desertfox_item_enter`);
     expect(enter.target === "downloadsListBox" && enter.prevented === false && enter.trusted === true, `the Enter did not reach the list as the user's own key: ${JSON.stringify(enter)}`);
     expect(await mode_is("ITEM")(), "the mode ended on Enter");
+    await press_keys("-k", "space");
+    await poll_until("the Space's keypress on the list", () => in_selected_page(`(win) => win.desertfox_item_space !== undefined`), { timeout_ms: 5000 });
+    const space = await in_selected_page(`(win) => win.desertfox_item_space`);
+    expect(space.target === "downloadsListBox" && space.prevented === false && space.trusted === true, `the Space did not reach the list as the user's own key: ${JSON.stringify(space)}`);
+    expect(await mode_is("ITEM")(), "the mode ended on Space");
     await press_keys("-k", "Escape");
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
     await close_selected_tab();

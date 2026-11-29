@@ -438,7 +438,7 @@ test("with no drawing lent the row gets an outline, and its own value comes back
   assert.equal(w.shown.rows[1]!.style.outline ?? "", "");
 });
 
-test("on about:downloads a move chooses the row in the list, and Enter focuses the list and goes on to it, which opens the file", () => {
+test("on about:downloads a move chooses the row in the list, and Enter and Space focus the list and go on to it", () => {
   const w = world({ url: "about:downloads" });
   const box = new Node("richlistbox", { id: "downloadsListBox" });
   const rows = [0, 1, 2].map((index) => {
@@ -464,6 +464,11 @@ test("on about:downloads a move chooses the row in the list, and Enter focuses t
   assert.equal((box as unknown as { selectedItem: unknown }).selectedItem, rows[1]);
   assert.deepEqual(w.pressed, [], "Enter pressed the row through chrome hints");
   assert.deepEqual(w.window.tab_moves, [], "the Enter also ran a normal row");
+  w.shown.document.activeElement = null;
+  const space = w.window.press(key_event(" ", { target: w.shown.html, originalTarget: w.shown.html } as never));
+  assert.equal(space.prevented || space.stopped, false, "the list's own keypress lost the Space");
+  assert.equal(w.shown.document.activeElement, box, "Space did not focus the list");
+  assert.deepEqual(w.pressed, [], "Space pressed the row through chrome hints");
   assert.equal(w.owner(), "item");
 });
 

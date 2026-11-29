@@ -33,7 +33,7 @@
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 
     // ---- The row table: per about: page, its lists. `root` finds a list, `items` its rows under the root, `sections` the groups `}` and `{` step between, `main` the element Enter presses and `toggle` the one Space presses.
-    // A downloads row has no element of its own to press. `selects` makes each move choose the row, and Enter goes on to Firefox's own list, which opens the chosen file under its own rules.
+    // A downloads row has no element of its own to press. `selects` makes each move choose the row, and Enter and Space go on to Firefox's own list, which opens the chosen file or pauses and resumes it under its own rules.
     const ITEM_PAGES = {
       addons: [
         { root: "addon-list", items: "addon-card", sections: "section", main: ".addon-name-link", toggle: "[action=toggle-disabled]" },
@@ -166,15 +166,23 @@
       return focused && focused !== record.item && holds(record.item, focused) ? focused : undefined;
     }
 
-    // The list's own keypress handler acts on the Enter that this keydown leaves alone, and Gecko sends the keypress to the element focused by then.
+    // A row of a `selects` list hands Enter and Space on to the list, whose own keypress handler acts on the key this keydown leaves alone. Gecko sends the keypress to the element focused by then.
+    function hand_to_list(record) {
+      if (!holds(record.root, core.deep_active(record.doc))) record.root.focus();
+      record.root.selectedItem = record.item;
+      return "page";
+    }
+
     function open(record) {
       const focused = focused_in(record);
-      if (record.list.selects && !focused) {
-        if (!holds(record.root, core.deep_active(record.doc))) record.root.focus();
-        record.root.selectedItem = record.item;
-        return "page";
-      }
+      if (record.list.selects && !focused) return hand_to_list(record);
       press(record, focused ?? (record.list.main && record.item.querySelector(record.list.main)) ?? record.item);
+    }
+
+    function toggle(record) {
+      const focused = focused_in(record);
+      if (record.list.selects && !focused) return hand_to_list(record);
+      press(record, focused ?? (record.list.toggle ? record.item.querySelector(record.list.toggle) : undefined));
     }
 
     function press(record, element) {
@@ -226,7 +234,7 @@
       if (MOVES.has(op) || op === "first" || op === "last" || op === "next_section" || op === "prev_section") move(record, op, count);
       else if (op.startsWith("align_")) put_cursor(record, record.item, { align_top: "start", align_center: "center", align_bottom: "end" }[op] ?? "nearest");
       else if (op === "open") return open(record);
-      else if (op === "toggle") press(record, focused_in(record) ?? (record.list.toggle ? record.item.querySelector(record.list.toggle) : undefined));
+      else if (op === "toggle") return toggle(record);
       else if (op === "focus_next" || op === "focus_prev") step_focus(record, op === "focus_next");
       else if (op === "visual") switch_mode(record, "item_visual");
       else if (op === "end_visual") switch_mode(record, "item");
