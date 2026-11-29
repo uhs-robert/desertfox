@@ -466,6 +466,17 @@ test("a reply that settles after the setting went off is not written", async () 
 const THEME_COLORS = { bg_core: "#101010", mode_normal: "#89b4fa", mode_insert: "#a6e3a1", mode_ignore: "#f38ba8", mode_caret: "#cba6f7", mode_visual: "#f9e2af", mode_item: "#94e2d5", mode_media: "#fab387", mode_command: "#a6e3a1", fg_core: "#fff", primary: "#89b4fa", secondary: "#b4befe", accent: "#f5c2e7" };
 const state_of = (data: Map<string, unknown>) => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as { tabs: Record<string, Record<string, unknown>>; bar_theme?: unknown };
 
+test("a bar report with once lands in the tab's entry in the top frame, and the next report without it clears it", async () => {
+  const { data, module, flush, raise_bar } = setup({ records: { [`${TAB_MODE_STORAGE_PREFIX}3`]: { top_mode: "insert", live: true } } });
+  await module.sync();
+  await flush();
+  await raise_bar();
+  await module.bar_report(3, 0, false, { once: true });
+  assert.deepEqual(state_of(data).tabs["3"], { mode: "insert", live: true, once: true });
+  await module.bar_report(3, 0, false, { once: "yes" });
+  assert.deepEqual(state_of(data).tabs["3"], { mode: "insert", live: true });
+});
+
 test("a bar report lands in the tab's entry, a child frame changes only the pending keys and a repeat writes nothing", async () => {
   const { data, module, flush, raise_bar } = setup({ records: { [`${TAB_MODE_STORAGE_PREFIX}3`]: { top_mode: "normal", live: true } } });
   await module.sync();
