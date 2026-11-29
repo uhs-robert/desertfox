@@ -275,20 +275,14 @@ test("the box follows when the browser element moves with no window resize, and 
   assert.equal(w.shown.live_resizers(), 0);
 });
 
-test("Escape drops a held prefix or count and keeps the mode, and the next Escape ends it", () => {
-  const w = world();
-  w.run();
-  w.type("g");
-  assert.equal(w.type("Escape"), true);
-  assert.equal(w.owner(), "item", "Escape with g held ended the mode");
-  w.typed("g", "g");
-  w.paint();
-  assert.equal(w.cursor(), 0);
-  w.typed("j", "3", "Escape" as never, "j");
-  w.paint();
-  assert.equal(w.cursor(), 2, "the dropped count still applied");
-  w.type("Escape");
-  assert.equal(w.owner(), undefined);
+test("Escape with a prefix or a count held ends the mode, as it does on a web page", () => {
+  for (const held of [["g"], ["3"]]) {
+    const w = world();
+    w.run();
+    w.typed(...held);
+    assert.equal(w.type("Escape"), true);
+    assert.equal(w.owner(), undefined, `Escape with ${held[0]} held kept the mode`);
+  }
 });
 
 test("} and { step between sections", () => {

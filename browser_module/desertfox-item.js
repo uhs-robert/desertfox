@@ -335,10 +335,8 @@
       }
       try {
         if (token === "<Escape>") {
-          // Escape drops a half-typed prefix or count first, as it does on a web page, and ends the mode only with none held.
-          const held = record.typed.prefix !== undefined || record.typed.count > 0;
           record.typed = fresh_typed();
-          if (!held) escape(record);
+          escape(record);
           return true;
         }
         const { prefix, prefix_event, count_events } = record.typed;
