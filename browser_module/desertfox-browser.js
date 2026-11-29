@@ -266,6 +266,7 @@
       "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
       page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: 512 },
       "macro.step": { args: { keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: 512 },
+      "macro.replay_stop": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
     };
     const MODULE_VERSION = "1.0.0";
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
@@ -483,7 +484,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27 };
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28 };
     // The extension drops a longer `b` whole.
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };

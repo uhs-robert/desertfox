@@ -1,10 +1,13 @@
 // Plays a macro. Each step runs through the router as its own request, so `.` after `@a` repeats the macro's last repeatable step, and a step after a tab switch runs in the new tab.
 // Keys typed during a replay wait in the pages, as vim's typeahead does: every tab the replay reaches gets `replay_hold`, and its pages ask with `replay_end` when to run or drop them.
 // The replay lives in memory only. It dies with the background, and the held pages then see their `replay_end` fail and drop their keys.
+// A tab with no page code holds its keys in the browser module instead: the tabs the replay reached go out as the module state's `replay` field (`reached_tabs`), and the module sends Escape as `macro.replay_stop` (`stop_from`).
 
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { Mode } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
+import type { ReplayField } from "../shared/browser_module_protocol.ts";
+import { MAX_REPLAY_TABS } from "../shared/browser_module_protocol.ts";
 import type { RunResponse } from "../shared/messages/content.ts";
 import { LAST_PLAYED_REGISTER } from "../shared/register_names.ts";
 import { PAGE_READY_TIMEOUT_MS, type PageReady, type PageWatch } from "./page_ready.ts";
@@ -15,7 +18,8 @@ export const MAX_MACRO_DEPTH = 10;
 
 // Where a step runs: the sender frame while the replay is still in the tab it started in, the top frame of any other tab.
 // `step_number` counts from 1 in the macro being played, so a refusal can name the step.
-export type StepPlace = { tab_id: number | undefined; frame_id: number; mode: Mode; step_number: number };
+// `stopped` settles at Escape and `is_stopped` says it came, so a step that awaits before it sends (a browser module step) sends nothing after Escape, and one that waits long for its answer ends at once.
+export type StepPlace = { tab_id: number | undefined; frame_id: number; mode: Mode; step_number: number; stopped?: Promise<void>; is_stopped?: () => boolean };
 
 export type MacroReplayDeps = {
   // The steps stored in the register, or undefined when it holds no macro.
@@ -38,6 +42,8 @@ export type MacroReplayDeps = {
   sleep?: (ms: number) => Promise<void>;
   // Lets the background answer other messages, Escape above all, between the passes of a count.
   next_turn?: () => Promise<void>;
+  // The answer of `reached_tabs` changed to `field`: the replay reached a tab, a reached tab closed, or the replay ended.
+  on_reached_change?: (field: ReplayField | undefined) => void;
 };
 
 // The most passes one play runs, nested plays and counts together, so nested counts cannot run for hours. A stop at the limit reads as a failed step.
@@ -65,12 +71,35 @@ type Replay = {
   // Ends the page-ready wait in progress, so Escape does not wait up to the timeout.
   end_wait: () => void;
   passes: number;
+  // Every tab `hold_keys` was sent to, so the module holds keys there too.
+  reached: Set<number>;
+  // Settles at Escape (`StepPlace.stopped`).
+  stopped_signal: Promise<void>;
+  signal_stop: () => void;
   // True when every step finished.
   ended: Promise<boolean>;
 };
 
 export function create_macro_replay(deps: MacroReplayDeps) {
   let current: Replay | undefined;
+  // The tabs of a replay that just finished every step, for the one `reached_tabs` answer that tells the module to run its held keys.
+  let finished_tabs: number[] | undefined;
+  const reached_tabs = (): ReplayField | undefined => (current ? { tabs: [...current.reached] } : finished_tabs && { tabs: finished_tabs, finished: true });
+  const reached_changed = () => deps.on_reached_change?.(reached_tabs());
+  const stop = (): void => {
+    if (!current) return;
+    current.stopped = true;
+    current.end_wait();
+    current.signal_stop();
+  };
+
+  const hold = async (replay: Replay, tab_id: number): Promise<void> => {
+    if (!replay.reached.has(tab_id) && replay.reached.size < MAX_REPLAY_TABS) {
+      replay.reached.add(tab_id);
+      reached_changed();
+    }
+    await best_effort(deps.hold_keys(tab_id));
+  };
 
   const refuse = async (message: string): Promise<false> => {
     await best_effort(deps.show_refusal(current?.tab_id, message));
@@ -111,7 +140,7 @@ export function create_macro_replay(deps: MacroReplayDeps) {
     if (after === before) return undefined;
     if (after === undefined) return "gone";
     // A tab that is still loading may have its page script already, so it holds keys from the switch on. The hold after the wait covers a page that came later.
-    await best_effort(deps.hold_keys(after));
+    await hold(replay, after);
     // The watch on the old tab saw nothing of the new one, so the new tab gets a watch of its own. It answers at once when that tab is already loaded.
     return wait_for(replay, deps.watch(after));
   }
@@ -121,7 +150,7 @@ export function create_macro_replay(deps: MacroReplayDeps) {
     // The user can switch tabs during a wait. The replay follows, so a pick there opens its link at once and the tab holds its keys.
     if (before !== replay.tab_id) {
       replay.tab_id = before;
-      if (before !== undefined) await best_effort(deps.hold_keys(before));
+      if (before !== undefined) await hold(replay, before);
     }
     // Started before the step, because a navigation's `loading` can arrive before the step answers.
     const watch = before === undefined ? undefined : deps.watch(before);
@@ -129,14 +158,14 @@ export function create_macro_replay(deps: MacroReplayDeps) {
     try {
       const may_navigate = may_navigate_tab(step);
       const lost_reply = async () => before !== undefined && watch !== undefined && (await navigation_started(replay, before, watch, was_loading));
-      const answer = await deps.run_step(step, { tab_id: before, frame_id: before === start.tab_id ? (start.frame_id ?? 0) : 0, mode: start.mode, step_number }, lost_reply);
+      const answer = await deps.run_step(step, { tab_id: before, frame_id: before === start.tab_id ? (start.frame_id ?? 0) : 0, mode: start.mode, step_number, stopped: replay.stopped_signal, is_stopped: () => replay.stopped }, lost_reply);
       if (!answer.ok || answer.cancelled) return false;
       const ready = await settle_page(replay, before, watch, was_loading, may_navigate);
       // `gone` is Escape or a tab closed during the wait. Either way the macro has no page to go on in.
       if (replay.stopped || ready === "gone") return false;
       if (ready === "timeout") return refuse(`The page did not load within ${PAGE_READY_TIMEOUT_MS / 1000} seconds, so the macro stopped`);
       // `no_script` falls through on purpose: a macro may pass through a page DesertFox does not run on, such as about:blank, to a step that needs no page script. A later content step is refused there and names its number.
-      if (ready === "ready") await best_effort(deps.hold_keys(replay.tab_id!));
+      if (ready === "ready") await hold(replay, replay.tab_id!);
       return true;
     } finally {
       watch?.stop();
@@ -200,26 +229,43 @@ export function create_macro_replay(deps: MacroReplayDeps) {
       // A snippet or a shortcut can ask while a replay runs. Waiting would deadlock a snippet that the replay itself runs.
       if (current) throw new RuntimeRefusal("A macro is already playing");
       let finish!: (finished: boolean) => void;
-      const replay: Replay = { tab_id: start.tab_id, stopped: false, passes: 0, end_wait: () => undefined, ended: new Promise((resolve) => (finish = resolve)) };
+      let signal_stop!: () => void;
+      const stopped_signal = new Promise<void>((resolve) => (signal_stop = resolve));
+      const replay: Replay = { tab_id: start.tab_id, stopped: false, passes: 0, reached: new Set(), stopped_signal, signal_stop, end_wait: () => undefined, ended: new Promise((resolve) => (finish = resolve)) };
       current = replay;
       let finished = false;
       try {
         const register = await resolve_register(start.register, start.is_private);
         const steps = await deps.read_macro(register, start.is_private);
         if (!steps) throw new RuntimeRefusal(`Register ${register} holds no macro`);
-        if (start.tab_id !== undefined) await best_effort(deps.hold_keys(start.tab_id));
+        if (start.tab_id !== undefined) await hold(replay, start.tab_id);
         finished = await play_passes(replay, steps, start.count ?? 1, 1, start);
       } finally {
         current = undefined;
         finish(finished);
+        // Two answers in turn: the finished tabs run their held keys, then the field goes, so no tab list stays behind.
+        if (replay.reached.size > 0) {
+          if (finished) {
+            finished_tabs = [...replay.reached];
+            reached_changed();
+            finished_tabs = undefined;
+          }
+          reached_changed();
+        }
       }
       return finished;
     },
     // Escape in a held page. The step in progress ends first, unless it is a page-ready wait, which ends now.
-    stop: (): void => {
-      if (!current) return;
-      current.stopped = true;
-      current.end_wait();
+    stop,
+    // Escape the browser module took on `tab_id`. A tab the replay never reached stops nothing, so a late Escape from a replay that ended cannot stop a newer one elsewhere.
+    stop_from: (tab_id: number): void => {
+      if (current?.reached.has(tab_id)) stop();
+    },
+    // The browser module's `replay` field: the tabs the running replay reached, or the tabs of one that just finished every step with `finished`.
+    reached_tabs,
+    // A closed tab holds no keys any more.
+    tab_closed: (tab_id: number): void => {
+      if (current?.reached.delete(tab_id)) reached_changed();
     },
     is_playing: (): boolean => current !== undefined,
     // The replay is in this tab and Escape has not stopped it, so a page that loads there holds its keys.

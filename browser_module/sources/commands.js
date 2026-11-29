@@ -8,10 +8,10 @@
 // The one-shot prefix on a locked page is this file's own: its chord arms one sequence of that walk, in a text field too (`once_key`).
 // Where hints cannot run now (the locked pages feature's rule), it claims the tree's `hint_keys` too, and sends the first one per document as a `run`, which the extension refuses with the reason.
 // On a page chrome hints label themselves (the rule says "page_hints"), each hint key starts those hints instead, through the core's `page_hints`.
-// It answers `macro.replay_step`, a native step of a macro replayed on a locked page, matched against the same tree.
+// It answers `macro.replay_step`, a native step of a macro replayed on a locked page, matched against the same tree. While a replay holds the tab (the state's `replay`), it holds the keys the tree binds and sends Escape as `macro.replay_stop`.
 // It lends the same matcher for the keymap modes (`share_keymap_modes`), so a surface such as the popup walk matches the state's rows of its mode as a page matches the tree.
 
-import { MAX_COUNT, MAX_SEQUENCE_KEYS, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import { MAX_COUNT, MAX_SEQUENCE_KEYS, replay_of, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "../../src/shared/mark_names.ts";
 import { matcher_keymap_of, rows_matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
@@ -359,6 +359,7 @@ function define(core) {
     const { window: win, browser, event, tree } = context;
     const token = event_to_token(event);
     if (token === null) return undefined;
+    if (token === "<Escape>" && stop_replay(win, browser, event)) return true;
     // A key outside a field ends the wait: the user left the field.
     paste_armed.delete(browser);
     const held = line_hold_key(win, browser, event);
@@ -381,6 +382,7 @@ function define(core) {
     }
     const text = tree === undefined ? "" : tree_text(tree);
     const walk = text === "" ? undefined : walk_for(win, browser, text, hint_notice_of(browser, win));
+    if (hold_for_replay(context, walk, token)) return true;
     // With no tree the single-key rows decide, and a row wins over the module's own keys as a tree binding does.
     if (!walk && context.row_runs) return undefined;
     const idle = walk === undefined || walk.pending === undefined;
@@ -673,6 +675,8 @@ function define(core) {
     const { window: win, browser, event } = context;
     const token = event_to_token(event);
     if (token === null) return undefined;
+    // The field still gets its Escape, as on a web page, where the field's keys are never held.
+    if (token === "<Escape>") stop_replay(win, browser, event);
     // Another feature holds every key of the window, Escape included.
     if (core.keys_held_by(win) !== undefined) {
       reset_walk(win);
@@ -796,6 +800,87 @@ function define(core) {
   });
   core.set_hello_flag("macro_replay", true);
 
+  // A macro replay that reached the selected tab (the state's `replay`) holds the keys the tree binds, as a page holds them (`replay_hold`). They run in order once the replay finished every step. They are dropped when it stopped or failed, when the background restarted (its state has no field), and when the tab is not shown or has loaded another page at the end.
+  // A key the tree does not bind goes to the page at once, as on a web page, and so does every key in a field.
+  const MODULE_STATE_KEY = "desertfox_browser_module_state";
+  // A key held down repeats, so a tab holds at most this many and drops the rest.
+  const MAX_REPLAY_HELD = 64;
+  let replay;
+  // Per tab browser: { win, inner, tab_id, keys: [{ token, event, insert_keys }] }. A break has no token.
+  const replay_holds = new Map();
+
+  function replay_tab_of(win) {
+    if (!replay || replay.finished) return undefined;
+    try {
+      const tab_id = selected_tab_id(win);
+      return replay.tabs.includes(tab_id) ? tab_id : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  // Escape drops what the tab held and asks the extension to stop. Its auto-repeat asks nothing more. Returns whether a replay holds the tab, so the key is spent.
+  function stop_replay(win, browser, event) {
+    const tab_id = replay_tab_of(win);
+    if (tab_id === undefined) return false;
+    replay_holds.delete(browser);
+    if (event.repeat) return true;
+    const sent = core.send("macro.replay_stop", { tab_id });
+    if (!sent.ok) core.log_once(`Escape did not reach the macro replay: ${sent.problem}`);
+    return true;
+  }
+
+  // The parts of a key event `take_key` reads, kept past the event. It came from a trusted keydown, so it stays trusted for the one-shot chord check.
+  const kept_event = (event) => ({ key: event.key, code: event.code, keyCode: event.keyCode, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey, repeat: event.repeat, isTrusted: true, target: event.target, originalTarget: event.originalTarget, preventDefault() {}, stopPropagation() {} });
+
+  // Holds the key when the tree binds it after the keys held since the last break, as `waits_for_replay` decides on a web page. Backspace and every key after it are held too, to match the web page, which holds them because there Backspace edits the sequence. The module walk has no Backspace of its own.
+  // A key that goes to the page behind held keys leaves a break, as the page's SEQUENCE_BREAK does, so `g`, an unbound key, `g` never runs `gg`.
+  function hold_for_replay(context, walk, token) {
+    const { window: win, browser, event } = context;
+    const tab_id = replay_tab_of(win);
+    if (tab_id === undefined) return false;
+    let hold = replay_holds.get(browser);
+    if (hold?.inner !== browser.innerWindowID) hold = undefined;
+    const keys = hold?.keys ?? [];
+    const ahead = keys.slice(keys.findLastIndex((held) => held.token === undefined) + 1).map((held) => held.token);
+    const waits = token === "<Backspace>" || keys.some((held) => held.token === "<Backspace>") || token === IGNORE_TOGGLE_KEY || token === ADDRESS_BAR_KEY || walk?.matcher.binds_after_("normal", ahead, token) === true;
+    if (!waits) {
+      if (keys.length > 0 && keys.at(-1).token !== undefined && keys.length < MAX_REPLAY_HELD) keys.push({ token: undefined });
+      return false;
+    }
+    if (!hold) {
+      hold = { win, inner: browser.innerWindowID, tab_id, keys: [] };
+      replay_holds.set(browser, hold);
+    }
+    if (hold.keys.length < MAX_REPLAY_HELD) hold.keys.push({ token, event: kept_event(event), insert_keys: context.insert_keys });
+    return true;
+  }
+
+  // The held keys run as typed, while the tab still shows the page they were typed on. A break ends the sequence under way.
+  function run_held(browser, hold) {
+    const { win } = hold;
+    for (const { token, event, insert_keys } of hold.keys) {
+      if (win.closed || win.gBrowser.selectedBrowser !== browser || browser.innerWindowID !== hold.inner || !core.may_act(win) || core.keys_held_by(win) !== undefined || core.ime_in_field?.(win) === true) return;
+      if (token === undefined) walks.delete(win);
+      else take_key({ window: win, browser, tab: win.gBrowser.selectedTab, event, tree: core.walk_tree(win), row_runs: false, in_field: false, insert_keys });
+    }
+  }
+
+  function replay_changed(field) {
+    replay = field;
+    for (const [browser, hold] of [...replay_holds]) {
+      const listed = replay?.tabs.includes(hold.tab_id) === true;
+      if (listed && !replay.finished) continue;
+      replay_holds.delete(browser);
+      if (listed) run_held(browser, hold);
+    }
+  }
+  if (typeof core.watch_session === "function") {
+    core.watch_session([MODULE_STATE_KEY], (_key, state) => replay_changed(state?.enabled === true ? replay_of(state.replay) : undefined));
+    core.on_shut_down(() => replay_changed(undefined));
+    core.set_hello_flag("macro_replay_stop", true);
+  }
+
   // The tab of `tab_id` when it is the selected tab of a window the module may act in, so a late request never runs on a tab the user left.
   function shown_tab(tab_id) {
     let tab = null;
@@ -832,6 +917,8 @@ function define(core) {
         mode_walks = new WeakMap();
       }
       for (const held_win of win ? [win] : [...holds.keys()]) end_hold(held_win);
+      // The module or its switch went off: what a replay held is dropped, as a page drops it when the background goes.
+      if (!win) replay_holds.clear();
     },
     pending: pending_in,
     take_held,
