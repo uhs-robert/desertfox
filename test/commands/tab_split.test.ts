@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { browser_module_call } from "../../src/background/browser_module_call.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION, HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
@@ -72,7 +72,7 @@ test("pane.focus_side down refuses for a module without the pane_focus_down bit,
 });
 
 test("pane.focus_side down goes to a module whose hello has the pane_focus_down bit", async () => {
-  assert.deepEqual(await focus_down_with_hello({ ...HELLO, b: "4000" }), { sent: ['pane.focus_direction {"direction":"down"}'] });
+  assert.deepEqual(await focus_down_with_hello({ ...HELLO, b: (1 << HELLO_FEATURE_BITS.pane_focus_down).toString(16) }), { sent: ['pane.focus_direction {"direction":"down"}'] });
 });
 
 test("pane.focus_side down with no hello leaves the refusal to the module call", async () => {
