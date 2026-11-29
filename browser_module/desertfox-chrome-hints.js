@@ -439,7 +439,7 @@
     const PAGE_FIELDS = "input, textarea, select";
     const LINKS = "a[href]";
     // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
-    const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop"];
+    const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop", "lists"];
     const RAPID_ACTIONS = ["background", "yank"];
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     // What each filter of a page session may go with. The request names a filter only, and this module holds the selectors and tests below. Every other pair is refused whole, so a compromised extension cannot click a control with a filter meant for focus.
@@ -462,6 +462,8 @@
     const INSPECT_ACTION = "inspect";
     // The action of `hint_media_mode` (`;M`): a pick on the media filter starts the media mode with the picked element pinned.
     const MEDIA_MODE_ACTION = "media_mode";
+    // The action of `item_mode` (`I`): a pick on the lists filter starts item mode on that list. The lists come from the item feature's row table (`core.item_lists()`).
+    const ITEM_ACTION = "item";
     const MAX_COPY_BYTES = 65536;
     // The PNG of a picture is at most 8 MB, and the picture at most 16 million pixels, so a canvas never takes more than 64 MB.
     const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -530,6 +532,7 @@
       let elements;
       // `media` is the filter of `hint_media`, for a page in a content process (desertfox-content-hints.js). Firefox's own pages hold no video or audio of the web.
       if (filter === "media") elements = [];
+      else if (filter === "lists") return list_targets(win, doc);
       else if (filter === "frames") elements = deep_all(doc, action === "focus" ? FOCUS_FRAMES : FRAME_ELEMENTS).filter((element) => action !== "yank" || frame_address(element) !== undefined);
       else if (filter === "images") elements = deep_all(doc, "img").filter((element) => (action === IMAGE_ACTION ? image_loaded(element) : image_address(element) !== undefined));
       else if (filter !== undefined && filter !== "links") elements = filtered_elements(doc, action, filter);
@@ -537,6 +540,21 @@
       else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
       else elements = deep_all(doc, LINKS).filter((element) => web_address(element) !== undefined);
       return visible_targets(win, elements.filter((element) => !row?.never?.(element)));
+    }
+
+    // A list can run far past the view, as about:config's does, so its label sits on the part that shows.
+    function list_targets(win, doc) {
+      const view = doc.defaultView;
+      const found = [];
+      for (const root of core.item_lists?.()?.lists(doc) ?? []) {
+        if (root?.ownerDocument !== doc || !usable(root)) continue;
+        const inner = box_of(root);
+        const left = Math.max(0, inner.left);
+        const top = Math.max(0, inner.top);
+        const shown = { left, top, width: Math.min(view.innerWidth, inner.left + inner.width) - left, height: Math.min(view.innerHeight, inner.top + inner.height) - top };
+        if (big_enough(shown)) found.push({ element: root, box: mapped_box(win, doc, shown), place: "window" });
+      }
+      return found;
     }
 
     // Firefox's own sidebar panels whose rows get labels, by exact address, so an add-on's sidebar (webext-panels.xhtml) and the XUL trees never do.
@@ -1430,6 +1448,7 @@
     // `filter` and `rapid` come from an extension that runs the `hb` feature. An older one sends neither, and its yank is copied here (see `run_link`).
     // `focus` needs a filter of its own list. `follow` takes the links and element filters, never images. An action of links takes `links` or `images` or none.
     function allowed_pair(action, filter) {
+      if (action === ITEM_ACTION || filter === "lists") return action === ITEM_ACTION && filter === "lists";
       if (action === GRAB_ACTION || filter === "draggable" || filter === "drop") return action === GRAB_ACTION && (filter === "draggable" || filter === "drop");
       if (filter === "media") return action === "follow" || action === "yank" || action === MEDIA_MODE_ACTION;
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
@@ -1455,8 +1474,8 @@
         end_start();
         return { ok: false, error: "This hint does not run on this page" };
       }
-      // Caret and visual mode run only on a page of this process: a page in a content process has no mode here.
-      if (asked.page?.kind && VISUAL_ACTIONS.includes(action)) {
+      // Caret, visual and item mode run only on a page of this process: a page in a content process has no mode here.
+      if (asked.page?.kind && (VISUAL_ACTIONS.includes(action) || action === ITEM_ACTION)) {
         end_start();
         return { ok: false, error: "This hint does not run on this page" };
       }
@@ -1990,6 +2009,7 @@
     // A pick of a control that grants something waits for the user's Enter. Any other runs at once, after Firefox's own delay on a doorhanger button.
     // On a page of Firefox's own and on a doorhanger the pick must also name the label the user's keys spelled, and a link action opens or copies the link's web address here.
     function pick({ session: tag, id, rapid: stays }) {
+      if (session?.tag === tag && session.page?.action === ITEM_ACTION) return pick_list(id);
       const { target, error } = drawn_target(session, tag, id);
       if (error) return { ok: false, error };
       const { element, drawn } = target;
@@ -2061,6 +2081,32 @@
       if (!browser || page_document(browser) !== page.doc || element.ownerDocument !== page.doc) return { ok: false, error: "The page changed" };
       const started = core.run_command(page.action === "caret" ? "mode.caret" : "mode.visual", page.action === "caret" ? {} : { line: 0 }, { window: win, browser, tab: tabs.selectedTab, target: element });
       return started ? { ok: true } : { ok: false, error: "Caret and visual mode are not here" };
+    }
+
+    // A list pick starts item mode, which reads the list and changes nothing, so it needs no Enter. The extension picks a lone list at once with no label, so that target was never drawn, and it alone may skip the spelled label.
+    function pick_list(id) {
+      const { win, page, targets } = session;
+      const target = targets.get(id);
+      const lone = targets.size === 1 && target !== undefined;
+      const named = target?.drawn !== undefined && spelled(session, id);
+      end_session(false);
+      if (!target || !(lone || named)) return { ok: false, error: target ? "The keys typed do not name this hint" : "No such hint" };
+      const { element } = target;
+      const browser = tabs_of(win)?.selectedBrowser;
+      if (win.closed || !element.isConnected || !browser || page_document(browser) !== page.doc || element.ownerDocument !== page.doc) return { ok: false, error: "The page changed" };
+      const started = core.run_command("mode.item", {}, { window: win, browser, tab: tabs_of(win).selectedTab, target: element });
+      return started ? { ok: true } : { ok: false, error: "Item mode is not here" };
+    }
+
+    // A key of item mode presses an element of its item as a pick would (`press` in the page hint entry): an element that grants waits for the user's Enter, and any other runs at once. Only the user's own key reaches it, and only on a page of this file's allowlist.
+    function press(win, element) {
+      if (!core.may_act(win) || win.closed || !element?.isConnected || !page_row(element.ownerDocument) || !usable(element)) return false;
+      const box = window_box(win, element);
+      const target = { element, kind: kind_of(element), box, drawn: box, place: "window" };
+      if (grants(win, element)) return begin_confirm(win, target, { page: { doc: element.ownerDocument } });
+      if (prompt_waits(element)) return false;
+      run_target(win, target);
+      return true;
     }
 
     // Starts the media mode on the picked element of the selected tab's page, through the media feature's own command. The reference came from the module's frame script, and the media frame script takes it only for a video or audio element of that page.
@@ -2585,7 +2631,7 @@
     core.register_kind("chrome_hints.clear", clear);
     core.register_kind("page_hints.collect", page_collect);
     core.register_kind("page_hints.start_line", start_line);
-    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page });
+    core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page, press });
     core.set_hello_flag("page_hints", true);
     core.set_hello_flag("cmdline_hints", true);
     core.set_hello_flag("hint_mode_keys", true);
@@ -2599,6 +2645,6 @@
     core.set_hello_flag("rapid_toggle", true);
     core.set_hello_flag("visual_hints", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
-    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes });
+    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes, window_box });
   }
 })(this);

@@ -261,7 +261,7 @@ const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", t
 // Only these actions repeat: each pick goes on with no page of its own to change. `tab` is not one, because its pick selects the new tab and that ends the session, so a rapid `tab` is accepted and runs one pick.
 const RAPID_ACTIONS: readonly PageHintAction[] = ["background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false, frames = false, visuals = false, media = false, inspects = false, grabs = false, media_modes = false): PageHintChoice {
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false, frames = false, visuals = false, media = false, inspects = false, grabs = false, media_modes = false, items = false): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -275,9 +275,21 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
     if (result.kind_ === "match" && last && result.count === undefined && result.held_ === undefined && result.keys?.length === keys.length) leaf = result.leaf;
     break;
   }
+  if (items && leaf && is_item_pick(leaf)) return { ok: true, action: "item", filter: "lists" };
   const step = leaf && !has_guard(leaf) && leaf.steps.length === 1 ? leaf.steps[0] : undefined;
   if (!step || step.invocation.id !== "hint.run" || step.capture !== undefined || step.invocation.prompt !== undefined) return { ok: false, problem: PAGE_HINT_REFUSAL };
   return page_hint_choice_of(step.invocation.args, extended, filters, states, texts, frames, visuals, media, inspects, grabs, media_modes);
+}
+
+// `I` on a module with `item_mode` (`items`): the item mode list pick and its landing, with every arg at its default, so a site's own item selector or another landing stays refused. The module starts item mode itself on the picked list.
+const ITEM_PICK_ARGS: Readonly<Record<string, unknown>> = { action: "enter_item", filter: "lists", text: "", register: "", items: "", row_only: false, rapid: false };
+const ITEM_LANDING_ARGS: Readonly<Record<string, unknown>> = { direction: "current", selector: "", link: "", extent: "", times: 1, hover: false, extend: false };
+const same_args = (args: Record<string, unknown> | undefined, want: Readonly<Record<string, unknown>>, free: readonly string[]): boolean =>
+  args !== undefined && Object.entries(args).every(([name, value]) => free.includes(name) || (Object.hasOwn(want, name) && want[name] === value));
+function is_item_pick(leaf: TreeLeaf): boolean {
+  const [pick, landing] = leaf.steps;
+  if (has_guard(leaf) || leaf.steps.length !== 2 || !pick || !landing || leaf.steps.some((step) => step.capture !== undefined || step.invocation.prompt !== undefined)) return false;
+  return pick.invocation.id === "hint.run" && same_args(pick.invocation.args, ITEM_PICK_ARGS, ["frames"]) && landing.invocation.id === "page.item" && same_args(landing.invocation.args, ITEM_LANDING_ARGS, []);
 }
 
 // The same mapping for the args of a typed `hint` line, after the registry checked them (every default filled in). A key binding and a typed line with the same args get the same choice, and any arg the page route does not map refuses.
