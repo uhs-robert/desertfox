@@ -490,7 +490,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }) };
   // The sidebar and range sets are extras: over a limit they go, and the locked-page panels and the root list stay.
   const checked = (Object.keys(modes).length > 0 ? which_key_table_of({ ...table, modes }) : undefined) ?? which_key_table_of(table);
-  if (!checked) console.warn(`DesertFox: the which-key panels of locked pages were left out, because they are over the limit of ${MAX_WHICH_KEY_PANELS} panels or ${MAX_WHICH_KEY_BYTES} bytes`);
+  if (!checked) console.warn(`DesertFox: the which-key panels of locked pages were left out, because they are over the limit of ${MAX_WHICH_KEY_BYTES} bytes`);
   return checked;
 }
 
