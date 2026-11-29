@@ -245,7 +245,7 @@ function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms
   const data = new Map<string, unknown>();
   const timers: (() => void)[] = [];
   if (hello) data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
-  const config = { keymap: { ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms } as CompiledKeymap, on, disabled, now: 0, recording: false };
+  const config = { keymap: { ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms } as CompiledKeymap, on, disabled, now: 0, recording: false, recording_private: false };
   const module = create_browser_module({
     session: {
       get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
@@ -257,6 +257,7 @@ function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms
     read_keymap: async () => config.keymap,
     read_tab_records: async () => ({}),
     read_recording: async () => config.recording,
+    read_recording_in: async (is_private: boolean) => config.recording && is_private === config.recording_private,
     check_args: real_check,
     locked_commands: LOCKED,
     ...(with_lookup && { find_command }),
@@ -530,11 +531,23 @@ test("a recording starting or ending rewrites the tree with the stop key in plac
   module.storage_changed({ [MACRO_RECORDING_STORAGE_KEY]: { newValue: { register: "a", steps: [] } } }, "session");
   await settle(module);
   assert.equal(state()?.tree?.children["q"], "forward");
+  assert.equal(state()?.tree?.records_keys, true, "the module reports its native keys while a macro records");
+  assert.equal(state()?.tree?.records_private_keys, undefined, "only for the windows of the recording's privacy");
   assert.equal(state()?.which_key?.root?.rows.find((row) => row.keys === "q")?.command, "Stop recording");
   config.recording = false;
   module.storage_changed({ [MACRO_RECORDING_PRIVATE_STORAGE_KEY]: { oldValue: { register: "a", steps: [] } } }, "session");
   await settle(module);
   assert.deepEqual(state()?.tree?.children["q"], { children: { "": "forward" } });
+  assert.equal(state()?.tree?.records_keys, undefined);
+});
+
+test("a private recording asks for the private windows' keys only", async () => {
+  const { module, config, state } = setup();
+  await module.sync();
+  [config.recording, config.recording_private] = [true, true];
+  module.storage_changed({ [MACRO_RECORDING_PRIVATE_STORAGE_KEY]: { newValue: { register: "a", steps: [] } } }, "session");
+  await settle(module);
+  assert.deepEqual([state()?.tree?.records_keys, state()?.tree?.records_private_keys], [undefined, true]);
 });
 
 test("a recorded step rewrites the recording key but not the state, so a held key does not sync at key repeat", async () => {

@@ -561,6 +561,8 @@ export type BrowserModuleDeps = {
   read_keymap: () => Promise<CompiledKeymap | undefined>;
   // Whether a macro records in any window. The tree then holds the stop key in place of the record key. A tab of the other privacy gets the swap too, and the run check judges it by the tab's own recording.
   read_recording?: () => Promise<boolean>;
+  // Whether a macro records in the normal windows and in the private ones, for the trees' `records_keys` and `records_private_keys`. Without it the module reports no key.
+  read_recording_in?: (is_private: boolean) => Promise<boolean>;
   read_tab_records: () => Promise<Record<string, TabModeRecord>>;
   check_args: CheckCommandArgs;
   // The commands a locked page runs (`locked_page_command_ids`). With them the state carries the scope tree, so the module takes key sequences and counts too.
@@ -1023,6 +1025,12 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     let locked = locked_keys(hello_root_list ? with_visual : without_root_list);
     if (hello_root_list && !locked.which_key?.root) locked = locked_keys(without_root_list);
     const { fits, which_key } = locked;
+    // While a macro records, the module reports the native keys it runs in the windows of that privacy (`macro.step`). A tree that the flags push past its cap goes out without them, so the stop key still works.
+    const recording_flags = { ...((await deps.read_recording_in?.(false)) === true && { records_keys: true as const }), ...((await deps.read_recording_in?.(true)) === true && { records_private_keys: true as const }) };
+    const recorded = (tree: ScopeTree): ScopeTree => {
+      const flagged = { ...tree, ...recording_flags };
+      return validate_scope_tree(flagged).ok ? flagged : tree;
+    };
     // The pages of site rules take the same checked leaves, so the root list leaf follows the same hello rule there.
     const address_trees = fits && line_commands ? address_trees_of_keymap(stored, line_commands, locked.check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }), recording) : [];
     const normal_once_keys = normal_once_keys_of_keymap(keymap);
@@ -1035,7 +1043,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
     const grab_keys = hello_grab_move ? grab_rows_of(keymap, deps.check_args) : undefined;
     const item_keys = hello_item_mode ? item_rows_of(keymap, deps.check_args, hello_item_keys_2) : undefined;
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: fits }), ...(address_trees.length > 0 && { address_trees }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }) });
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }) });
     request_hello_read();
     request_messages_read();
   };

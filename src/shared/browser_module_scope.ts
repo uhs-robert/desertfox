@@ -246,6 +246,15 @@ export type ResolvedRun = { ok: true; leaf: TreeLeaf; count: number | undefined 
 // The keys must reach a leaf with the last token, with no count or hold typed among them, and the leaf must run with no page. A register (`"a`) may start the keys: the matcher checks its name and fills it into the steps that take one.
 // A problem marked `shown` is one the user caused and is told about.
 export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: string, count: number, allowed: ReadonlySet<string>): ResolvedRun {
+  const matched = matched_leaf(keymap, keys_text, count);
+  if (!matched.ok) return matched;
+  const { leaf } = matched;
+  if (!forwards_leaf(leaf, allowed) && !opens_line_leaf(leaf, allowed)) return { ok: false, problem: `${keys_text.split(" ").join("")} needs a page DesertFox runs on`, shown: true, ...(is_hint_leaf(leaf) && { hint: true as const }) };
+  return matched;
+}
+
+// The leaf the keys reach with the last token in the full normal tree, with a captured key filled in. A register may start the keys, as `resolve_run` says.
+function matched_leaf(keymap: CompiledKeymap | undefined, keys_text: string, count: number): ResolvedRun {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   if (!Number.isInteger(count) || count < 0 || count > MAX_COUNT) return { ok: false, problem: "the count is out of range" };
@@ -257,12 +266,20 @@ export function resolve_run(keymap: CompiledKeymap | undefined, keys_text: strin
     const result = matcher.feed("normal", token);
     const last = index === keys.length - 1;
     if (result.kind_ === "pending" && !last && result.count === undefined && result.held_ === undefined) continue;
-    if (result.kind_ !== "match" || !last || result.count !== undefined || result.held_ !== undefined || result.keys?.length !== keys.length) return { ok: false, problem: `${label} is not a key DesertFox runs here`, shown: true };
-    const leaf = without_list_guard(result.leaf);
-    if (!forwards_leaf(leaf, allowed) && !opens_line_leaf(leaf, allowed)) return { ok: false, problem: `${label} needs a page DesertFox runs on`, shown: true, ...(is_hint_leaf(leaf) && { hint: true as const }) };
-    return { ok: true, leaf, count: count === 0 ? undefined : count };
+    if (result.kind_ !== "match" || !last || result.count !== undefined || result.held_ !== undefined || result.keys?.length !== keys.length) break;
+    return { ok: true, leaf: without_list_guard(result.leaf), count: count === 0 ? undefined : count };
   }
   return { ok: false, problem: `${label} is not a key DesertFox runs here`, shown: true };
+}
+
+// The leaf of a native key the module reports while a macro records (`macro.step`), matched against the full normal tree as a run request is. Only a leaf the module runs itself counts, so a forwarded key, which the router records, is never recorded twice. No register starts a native key.
+export function native_leaf_of(keymap: CompiledKeymap | undefined, keys_text: string, count: number, check_args: CheckCommandArgs): { leaf: TreeLeaf; count: number | undefined } | undefined {
+  if (keys_text.startsWith('"')) return undefined;
+  const matched = matched_leaf(keymap, keys_text, count);
+  if (!matched.ok || native_leaf(matched.leaf, check_args) === undefined) return undefined;
+  // `native_leaf` checks a capture with its sample key, so the key typed is checked here.
+  const typed_fits = matched.leaf.steps.every((step) => step.capture === undefined || check_args(step.invocation.id, step.invocation.args) !== undefined);
+  return typed_fits ? { leaf: matched.leaf, count: matched.count } : undefined;
 }
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.

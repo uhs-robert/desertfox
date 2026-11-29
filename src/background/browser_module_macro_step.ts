@@ -1,0 +1,73 @@
+// The background end of macro recording on a locked page for the keys the browser module runs itself: the `macro.step` push (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
+// The push is foreign input from chrome code. It names keys, a count and a tab, and the steps come from the stored keymap, never from the message, so chrome cannot record a command the user has not bound to those keys.
+
+import type { AddressTree, ModuleArgs } from "../shared/browser_module_protocol.ts";
+import type { BoundInvocation } from "../shared/invocation.ts";
+import type { CompiledKeymap } from "../shared/prefix_tree.ts";
+import { counted_steps, keymap_for_page, native_leaf_of } from "../shared/browser_module_scope.ts";
+import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
+import { keep_chain } from "../shared/swallow.ts";
+
+// How long a step or a run waits on the ones that came before it. A run that hangs (a page that never answers `yy`) then lets the later step record out of order, not never.
+export const TURN_WAIT_MS = 5000;
+
+// The order of the module's runs and native steps as they arrived. A forwarded key records when its router run ends and a native key at once, so `gt` then `J` would record as J, gt.
+// A step waits for the runs and steps that arrived before it, and a run for the steps before it, so `J` then `q` records J before the stop. A run waits on no run directly, but on one through a step between them, so while a macro records a hung run holds the later keys for the wait. The module's handlers start in arrival order, so a turn begins in that order too.
+export function create_module_turns(wait_ms = TURN_WAIT_MS) {
+  const runs = new Set<Promise<void>>();
+  const steps = new Set<Promise<void>>();
+  const settled_or_late = async (pending: readonly Promise<void>[]): Promise<void> => {
+    if (pending.length === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([Promise.all(pending), new Promise<void>((resolve) => (timer = setTimeout(resolve, wait_ms)))]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const track = <T>(into: Set<Promise<void>>, before: readonly Promise<void>[], work: () => Promise<T>): Promise<T> => {
+    const turn = settled_or_late(before).then(work);
+    const settled = keep_chain(turn);
+    into.add(settled);
+    void settled.then(() => into.delete(settled));
+    return turn;
+  };
+  return {
+    runs: <T>(handler: (args: ModuleArgs) => Promise<T>) => (args: ModuleArgs): Promise<T> => track(runs, [...steps], () => handler(args)),
+    steps: <T>(handler: (args: ModuleArgs) => Promise<T>) => (args: ModuleArgs): Promise<T> => track(steps, [...runs, ...steps], () => handler(args)),
+  };
+}
+
+export type MacroStepDeps = {
+  read_keymap: () => Promise<CompiledKeymap | undefined>;
+  check_args: CheckCommandArgs;
+  // The tab's address and privacy, read by the extension, or undefined for a tab that is gone.
+  read_tab: (tab_id: number) => Promise<{ url: string | undefined; incognito: boolean } | undefined>;
+  // Whether a macro records for that privacy.
+  recording_in: (is_private: boolean) => Promise<boolean>;
+  published_address_trees: () => Promise<readonly AddressTree[]>;
+  record: (steps: Promise<readonly BoundInvocation[] | undefined>, is_private: boolean) => Promise<void>;
+  now: () => number;
+};
+
+// The module sends at most 20 a second itself. The extension does not count on that: each step costs a tab read and a write of the whole recording.
+const MAX_STEPS = 20;
+const WINDOW_MS = 1000;
+
+// The handler of the `macro.step` kind. It drops what it cannot match in silence: a push has no reply, and the key already ran.
+export function create_macro_step(deps: MacroStepDeps) {
+  let window_start = Number.NEGATIVE_INFINITY;
+  let in_window = 0;
+  return async (args: ModuleArgs): Promise<void> => {
+    const now = deps.now();
+    if (now - window_start >= WINDOW_MS) [window_start, in_window] = [now, 0];
+    if (++in_window > MAX_STEPS) return;
+    // The kind row checked the shapes: `keys` is text, `count` and `tab_id` whole numbers.
+    const { keys, count, tab_id } = args as { keys: string; count: number; tab_id: number };
+    const tab = await deps.read_tab(tab_id);
+    if (!tab || !(await deps.recording_in(tab.incognito))) return;
+    const keymap = keymap_for_page(await deps.read_keymap(), tab, await deps.published_address_trees(), true);
+    const native = native_leaf_of(keymap, keys, count, deps.check_args);
+    if (native) await deps.record(Promise.resolve(counted_steps(native.leaf.steps, native.count)), tab.incognito);
+  };
+}

@@ -6,9 +6,9 @@ import { DEFAULT_SITE_ROWS } from "../src/background/default_site_rows.ts";
 import { site_rules_view } from "../src/shared/site/site_rules_view.ts";
 import { page_keymap_of } from "../src/shared/site/page_keymap_resolve.ts";
 import { site_columns_for } from "../src/shared/site/site_columns.ts";
-import { check_module_args, MAX_ADDRESS_TREES, MAX_COUNT, MAX_SEQUENCE_KEYS, MAX_TREE_BYTES, validate_module_state, validate_scope_tree } from "../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, check_module_args, MAX_ADDRESS_TREES, MAX_COUNT, MAX_SEQUENCE_KEYS, MAX_TREE_BYTES, MODULE_TO_EXTENSION_KINDS, validate_message, validate_module_state, validate_scope_tree } from "../src/shared/browser_module_protocol.ts";
 import type { ScopeNode, ScopeTree } from "../src/shared/browser_module_protocol.ts";
-import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, keymap_for_page, line_text_of, locked_page_command_ids, matcher_keymap_of, native_allowed_by, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
+import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, keymap_for_page, line_text_of, locked_page_command_ids, matcher_keymap_of, native_allowed_by, native_leaf_of, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
 import type { MatcherLeaf } from "../src/shared/browser_module_scope.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import type { KeymapConfig } from "../src/shared/keymap.ts";
@@ -789,4 +789,27 @@ test("a hint line opens the panel only as the bare word, so `;u` stays with the 
   assert.equal(line_text_of(line_leaf("hint --links "), grown), undefined);
   assert.equal(line_text_of(line_leaf("hint --custom "), grown), undefined);
   assert.equal(line_text_of(line_leaf("hint "), allowed), undefined);
+});
+
+test("records_keys and records_private_keys stay on the root only as true, and a macro.step carries keys, a count and a tab and nothing else", () => {
+  const tree = { children: { J: { native: "tab.next", args: {} } } };
+  assert.deepEqual(validate_scope_tree({ ...tree, records_keys: true }), { ok: true, value: { ...tree, records_keys: true } });
+  assert.deepEqual(validate_scope_tree({ ...tree, records_keys: "yes" }), { ok: true, value: tree });
+  assert.deepEqual(validate_scope_tree({ ...tree, records_private_keys: true }), { ok: true, value: { ...tree, records_private_keys: true } });
+  const message = (args: Record<string, unknown>) => validate_message({ v: BROWSER_MODULE_PROTOCOL_VERSION, id: "m1", kind: "macro.step", args }, MODULE_TO_EXTENSION_KINDS);
+  assert.equal(message({ keys: "J", count: 0, tab_id: 3 }).ok, true);
+  assert.equal(message({ keys: "J", count: 0 }).ok, false, "the tab is not optional");
+  assert.equal(message({ keys: "J", count: "1", tab_id: 3 }).ok, false);
+  assert.equal(message({ keys: "J".repeat(600), count: 0, tab_id: 3 }).ok, false, "the size cap of a run");
+  assert.equal(MODULE_TO_EXTENSION_KINDS["macro.step"]?.reply, false);
+});
+
+test("native_leaf_of takes a native key and refuses a forwarded one, a register and a typed key the registry refuses", () => {
+  const keymap = compiled();
+  assert.equal(native_leaf_of(keymap, "J", 2, real_check)?.count, 2);
+  assert.equal(native_leaf_of(keymap, "J", 0, real_check)?.count, undefined);
+  assert.equal(native_leaf_of(keymap, "g t", 0, real_check), undefined);
+  assert.equal(native_leaf_of(keymap, '" a J', 0, real_check), undefined);
+  assert.equal(native_leaf_of(keymap, "m a", 0, real_check)?.leaf.steps[0]?.invocation.args?.["key"], "a");
+  assert.equal(native_leaf_of(keymap, "m -", 0, real_check), undefined);
 });

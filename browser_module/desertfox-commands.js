@@ -222,8 +222,8 @@
     const root = value;
     const problem = tree_problem(value, 0) ?? key_paths_problem(root.line_keys, "line") ?? key_paths_problem(root.hint_keys, "hint") ?? key_paths_problem(root.find_keys, "find");
     if (problem !== void 0) return bad(problem);
-    const { register_keys, ...rest } = kept_tree(value);
-    return { ok: true, value: { ...rest, ...register_keys === true && { register_keys } } };
+    const { register_keys, records_keys, records_private_keys, ...rest } = kept_tree(value);
+    return { ok: true, value: { ...rest, ...register_keys === true && { register_keys }, ...records_keys === true && { records_keys }, ...records_private_keys === true && { records_private_keys } } };
   }
   var MAX_KIND_BYTES = 64 * 1024;
   function json_bytes(value) {
@@ -531,7 +531,7 @@
       const tree = notice === void 0 ? parsed : with_hint_leaves(parsed, notice === PAGE_HINTS ? PAGE_HINT_LEAF : NOTICE_LEAF);
       const line_keys = new Set(Array.isArray(tree.line_keys) ? tree.line_keys : []);
       const find_keys = new Set(Array.isArray(tree.find_keys) ? tree.find_keys : []);
-      const fresh = { text, notice, browser: browser2, inner: browser2.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, find_keys, sends_register: tree.register_keys === true, pending: void 0, typed: [], held: false, once: false };
+      const fresh = { text, notice, browser: browser2, inner: browser2.innerWindowID, matcher: create_matcher(matcher_keymap_of(tree)), line_keys, find_keys, sends_register: tree.register_keys === true, records_keys: tree.records_keys === true, records_private_keys: tree.records_private_keys === true, pending: void 0, typed: [], held: false, once: false };
       walks.set(win, fresh);
       return fresh;
     }
@@ -542,9 +542,10 @@
     }
     const REGISTER_PREFIX = '"';
     const CAPTURE_KEYS = { "mark.add": MARK_ADD_KEY, "mark.jump": MARK_JUMP_KEY };
+    const captures = ({ native, capture }, typed) => capture === void 0 || Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed);
     function run_native(leaf, result, context, typed, run = core2.run_command) {
       const { native, count_rule, capture } = leaf;
-      if (capture !== void 0 && !(Object.hasOwn(CAPTURE_KEYS, native) && CAPTURE_KEYS[native].test(typed))) return true;
+      if (!captures(leaf, typed)) return true;
       const args = capture === void 0 ? leaf.args : { ...leaf.args, [capture]: typed };
       const count = result.count;
       const counted = count !== void 0 && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
@@ -705,7 +706,30 @@
         return true;
       }
       if (leaf === PAGE_HINT_LEAF) return start_page_hints(result, path, context);
-      return run_native(leaf, result, context, token, walk.caller?.run_native);
+      const records = walk.caller?.run_native === void 0 && (PrivateBrowsingUtils.isWindowPrivate(context.window) ? walk.records_private_keys : walk.records_keys);
+      const tab_id = records ? typed_on_tab(context.window) : void 0;
+      const ran = run_native(leaf, result, context, token, walk.caller?.run_native);
+      if (ran && tab_id !== void 0 && captures(leaf, token)) report_step(result, path, context, tab_id);
+      return ran;
+    }
+    const typed_on_tab = (win) => {
+      try {
+        return selected_tab_id(win);
+      } catch (error) {
+        core2.log_once(`a key was not recorded in the macro: ${error}`);
+        return void 0;
+      }
+    };
+    const MACRO_STEPS_PER_SECOND = 20;
+    let macro_window = { at: 0, sent: 0 };
+    function report_step(result, path, context, tab_id) {
+      if (context.event.repeat || result.register_keys_ !== void 0) return;
+      const now = Date.now();
+      if (now - macro_window.at >= 1e3) macro_window = { at: now, sent: 0 };
+      if (macro_window.sent >= MACRO_STEPS_PER_SECOND) return;
+      macro_window.sent += 1;
+      const sent = core2.send("macro.step", { keys: path.join(" "), count: result.count ?? 0, tab_id });
+      if (!sent.ok) core2.log_once(`a key was not recorded in the macro: ${sent.problem}`);
     }
     function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
       const text = tree === void 0 ? "" : tree_text(tree);
