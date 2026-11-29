@@ -160,7 +160,7 @@ function define(core) {
   const MODE_ATTRIBUTE = "desertfox-module-media";
   const STATE_KEY = "desertfox_browser_module_state";
   // Copies of MEDIA_KEY_ACTIONS, MEDIA_APPLY_NOT_MINE and the table limits of the protocol, which test/browser_module/media_mode.test.ts keeps equal.
-  const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "leave", "quality"];
+  const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "leave", "quality", "which_key"];
   const MAX_MEDIA_KEY_ROWS = 64;
   const MAX_MEDIA_PASS_KEYS = 16;
   const MEDIA_APPLY_NOT_MINE = "The browser module has no media on this page";
@@ -326,6 +326,7 @@ function define(core) {
     const row = after_prefix ?? table.rows.get(token);
     if (row === undefined) return table.pass.has(token) ? false : "page";
     if (row.action === "leave") leave(win);
+    else if (row.action === "which_key") return core.show_root_list(win, "media") === true ? true : "page";
     else run_row(record, row, count);
     return true;
   }
@@ -418,5 +419,8 @@ function define(core) {
   });
   core.add_frame_script_text(FRAME_SCRIPT);
   // Said last, so the extension sends the mode's leaves and table only to a module that runs them.
-  if (runs_mode) core.set_hello_flag("hint_media_mode", true);
+  if (runs_mode) {
+    core.set_hello_flag("hint_media_mode", true);
+    core.set_hello_flag("media_which_key", true);
+  }
 }
