@@ -257,7 +257,7 @@
       return done();
     }
 
-    // The page's neighbours on one side, nearest first: the other split pane, then DevTools docked on that side, then the sidebar on that side.
+    // The page's neighbours on one side, nearest first: DevTools docked on that side, then the other split pane, then the sidebar on that side.
     // From the right pane the sidebar on the left is two moves away, through the left pane.
     async function focus_direction({ direction }) {
       const where = focused_window();
@@ -268,6 +268,9 @@
       if (place.problem) return refuse(place.problem);
       if (place.sidebar) return focus_page_from_sidebar(where, direction);
       if (place.toolbox) return focus_page_from_toolbox(where, place.toolbox, direction);
+      // A side toolbox docks inside the page's own tab, so it is nearer than the other split pane.
+      const { toolbox, problem } = docked_toolbox(tab);
+      if (toolbox?.hostType === direction) return focus_toolbox(toolbox);
       if (tab.splitview) {
         const pane = pane_toward(win, tab, direction);
         if (pane.problem) return refuse(pane.problem);
@@ -277,9 +280,8 @@
           return done();
         }
       }
-      const { toolbox, problem } = docked_toolbox(tab);
+      // Without the shim, DevTools may sit on this side unseen, so the sidebar is not the answer.
       if (problem === NOT_SUPPORTED) return refuse(NOT_SUPPORTED);
-      if (toolbox?.hostType === direction) return focus_toolbox(toolbox);
       const sidebar_side = sidebar_side_of(win);
       if (sidebar_side === undefined) return refuse(NOT_SUPPORTED);
       if (sidebar_side !== direction) return refuse(`Nothing to focus on the ${direction}`);

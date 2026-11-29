@@ -290,8 +290,8 @@ export type SidebarKeyRow = { keys: string[]; id: SidebarCommandId };
 export const TAB_RANGE_KEY_KINDS = ["move", "act", "end"] as const;
 export type TabRangeKeyKind = (typeof TAB_RANGE_KEY_KINDS)[number];
 export type TabRangeKeyRow = { keys: string[]; kind: TabRangeKeyKind };
-// The keys of caret and visual mode on a parent-process about: page, from the keymap's `caret`, `visual` and `visual_line` modes, one table per mode. Each op is a move or act the module runs itself: the `char`, `line` and `word` moves go back or forward, `line_start` and `line_end` are 0 and $, `text_start` and `text_end` are gg and G, and `swap` (o) and `yank` (y) run in a visual mode only. Rows of one or two key tokens, as in the sidebar table. Counts stay with the module: a digit from 1 to 9, and a 0 after one, is always a count.
-export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank"] as const;
+// The keys of caret and visual mode on a parent-process about: page, from the keymap's `caret`, `visual` and `visual_line` modes, one table per mode. Each op is a move or act the module runs itself: the `char`, `line` and `word` moves go back or forward, `line_start` and `line_end` are 0 and $, `text_start` and `text_end` are gg and G, and `swap` (o) and `yank` (y) run in a visual mode only, and `to_caret`, `to_visual` and `to_visual_line` are the `mode.set` switches (v and V). Rows of one or two key tokens, as in the sidebar table. Counts stay with the module: a digit from 1 to 9, and a 0 after one, is always a count.
+export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line"] as const;
 export type CaretKeyOp = (typeof CARET_KEY_OPS)[number];
 export const CARET_KEY_MODES = ["caret", "visual", "visual_line"] as const;
 export type CaretKeyMode = (typeof CARET_KEY_MODES)[number];
