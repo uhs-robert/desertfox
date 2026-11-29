@@ -30,7 +30,7 @@ if (typeof core === "object" && core !== null) {
 function define(core) {
   const MESSAGE_PREFIX = "desertfox-browser-module:media-";
   // Copies of MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES and NOTICE_MIN_GAP_MS of the protocol, which test/browser_module/media.test.ts keeps equal. An import would bundle the whole protocol module.
-  const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame"];
+  const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
   const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
   const NOTICE_MIN_GAP_MS = 250;
   // The values that take a count on the web, from the `when` of the `times` param of the media command.
@@ -85,9 +85,11 @@ function define(core) {
     const state = value.state;
     if (!is_record(state)) return undefined;
     const [rate, volume, position] = [capped(state.rate, MAX_RATE), capped(state.volume, 1), capped(state.position, MAX_SECONDS)];
-    if (rate === undefined || volume === undefined || position === undefined) return undefined;
+    // A live stream has no length, which the frame script says as null and the info line as 0. The cap is the notice's, as the length only goes there.
+    const duration = state.duration ? capped(state.duration, MAX_NOTICE_COUNT) : 0;
+    if (rate === undefined || volume === undefined || position === undefined || duration === undefined) return undefined;
     if (![state.muted, state.paused, state.pip, state.fullscreen, state.loop].every((flag) => typeof flag === "boolean") || !CAPTIONS.includes(state.captions)) return undefined;
-    return { acted: value.acted, state: { rate, volume, muted: state.muted, position, paused: state.paused, pip: state.pip, fullscreen: state.fullscreen, loop: state.loop, captions: state.captions } };
+    return { acted: value.acted, state: { rate, volume, muted: state.muted, position, duration, paused: state.paused, pip: state.pip, fullscreen: state.fullscreen, loop: state.loop, captions: state.captions } };
   }
 
   const reply_listener = (message) => {
@@ -122,6 +124,8 @@ function define(core) {
     if (action === "mute") return { notice: state.muted ? "media_muted" : "media_unmuted" };
     if (action === "loop") return { notice: state.loop ? "media_loop_on" : "media_loop_off" };
     if (action === "captions") return { notice: state.captions === "none" ? "media_no_captions" : state.captions === "on" ? "media_captions_on" : "media_captions_off" };
+    // The numbers of the info line, with the length 0 for a live stream, as MODULE_NOTICES.media_info reads them. The text is the extension's.
+    if (action === "info") return { notice: "media_info", n: Math.min(Math.floor(state.position), MAX_NOTICE_COUNT), ns: [Math.floor(state.duration), Math.round(state.rate * 100), Math.round(state.volume * 100), state.muted + 2 * state.loop + 4 * state.paused, acted] };
     // The web page says the place in hundredths of a second. A place past what a count carries says the whole seconds instead.
     if (action === "frame") return Math.round(state.position * 100) <= MAX_NOTICE_COUNT ? { notice: "media_frame", n: Math.round(state.position * 100) } : { notice: "media_seek", n: Math.floor(state.position) };
     return { notice: state.fullscreen ? "media_fullscreen_on" : "media_fullscreen_off" };
@@ -139,6 +143,7 @@ function define(core) {
 
   // As the extension shows at most one notice per tab in the gap, a held key sends no more.
   const last_notice_at = new WeakMap();
+  // The notice is built by notice_of above: its id and numbers only. The core keeps the fields the kind takes.
   function show_notice(win, tab, notice) {
     let tab_id;
     try {
@@ -149,7 +154,7 @@ function define(core) {
     const now = Date.now();
     if (!core.may_act(win) || now - (last_notice_at.get(tab) ?? Number.NEGATIVE_INFINITY) < NOTICE_MIN_GAP_MS) return;
     last_notice_at.set(tab, now);
-    const sent = core.send("notice.show", { tab_id, notice: notice.notice, ...(notice.n !== undefined && { n: notice.n }) });
+    const sent = core.send("notice.show", { tab_id, ...notice });
     if (!sent.ok) core.log_once(`a media notice was not sent: ${sent.problem}`);
   }
 
@@ -160,7 +165,7 @@ function define(core) {
   const MODE_ATTRIBUTE = "desertfox-module-media";
   const STATE_KEY = "desertfox_browser_module_state";
   // Copies of MEDIA_KEY_ACTIONS, MEDIA_APPLY_NOT_MINE and the table limits of the protocol, which test/browser_module/media_mode.test.ts keeps equal.
-  const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "leave", "quality", "which_key"];
+  const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "info", "leave", "quality", "which_key"];
   const MAX_MEDIA_KEY_ROWS = 64;
   const MAX_MEDIA_PASS_KEYS = 16;
   const MEDIA_APPLY_NOT_MINE = "The browser module has no media on this page";
@@ -422,5 +427,6 @@ function define(core) {
   if (runs_mode) {
     core.set_hello_flag("hint_media_mode", true);
     core.set_hello_flag("media_which_key", true);
+    core.set_hello_flag("media_info", true);
   }
 }

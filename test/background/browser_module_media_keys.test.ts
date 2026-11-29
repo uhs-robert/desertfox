@@ -35,10 +35,32 @@ test("the default keymap gives the media mode its own keys and the inherited med
   assert.deepEqual(pairs(keys), DEFAULT_ROWS);
   assert.ok(!pairs(keys).includes("?=which_key"), "no row for ? without the media_which_key bit");
   assert.deepEqual([...pairs(media_rows_of(keymap, tree_of(keymap), real_check, true))].sort(), [...DEFAULT_ROWS, "<A-?>=which_key", "?=which_key"].sort());
-  // `i` is the mode's own (the info line), which needs a web page, so it reaches the page. `aa` is unbound in the mode.
+  // `i` (the info line) goes only to a module with media_info, and reaches the page otherwise.
+  assert.ok(!pairs(keys).includes("i=info"));
+  assert.deepEqual(pairs(media_rows_of(keymap, tree_of(keymap), real_check, false, true)), [...DEFAULT_ROWS, "i=info"].sort());
   assert.deepEqual(keys.pass, [":", ";", "A", "f", "s h", "t M", "w h"], "the groups of the hints and the line, and the exact paths sh, tM and wh");
   assert.ok(!keys.pass.includes("w c") && !keys.pass.includes("w") && !keys.pass.includes("t"), "wc and the rest of the t and w groups stay the page's");
   assert.deepEqual(media_keys_of(keys), keys);
+});
+
+test("a module without media_info gets no info row and no info key line, and one with it gets both", async () => {
+  const { module, state, say_hello } = setup();
+  await module.sync();
+  await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode, HELLO_FEATURE_BITS.media_which_key]);
+  assert.ok(!pairs(state().media_keys).includes("i=info"));
+  await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode, HELLO_FEATURE_BITS.media_which_key, HELLO_FEATURE_BITS.media_info]);
+  assert.ok(pairs(state().media_keys).includes("i=info"));
+  assert.deepEqual(media_keys_of(state().media_keys), state().media_keys);
+});
+
+test("a one-shot key bound to the info action reaches only a module with media_info, so an older module keeps its whole tree", async () => {
+  const { module, state, say_hello } = setup(compiled({ normal: { ai: { id: "media.act", args: { action: "info" } } } }));
+  const bound = () => JSON.stringify(state().tree).includes('"info"');
+  await module.sync();
+  await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode]);
+  assert.ok(!bound() && state().tree, "the tree stays and has no info key");
+  await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode, HELLO_FEATURE_BITS.media_info]);
+  assert.ok(bound());
 });
 
 test("a remapped which-key key follows, and an unbound one takes no row", () => {
@@ -56,11 +78,10 @@ test("a remap in the media section follows, and an unbound key takes no row", ()
   assert.ok(!rows.includes("m=mute"));
 });
 
-const setup = () => {
+const setup = (keymap = compiled()) => {
   const data = new Map<string, unknown>();
   let now = 10_000;
   const timers: (() => void)[] = [];
-  const keymap = compiled();
   const module = create_browser_module({
     session: {
       get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
