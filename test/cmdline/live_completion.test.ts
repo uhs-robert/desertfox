@@ -38,6 +38,7 @@ const COMMANDS: CommandMeta[] = [
   { id: "engine.show", name: "engine.show", label: "Show engine", intent: "Show an engine.", params: [{ name: "engine", type: "enum", values: { from: "search_engines" } }] },
 ];
 COMMANDS.push({ id: "heading.go", name: "heading", label: "Go to heading", intent: "Go to a heading.", params: [{ name: "heading", type: "string", rest: true, main: true, values: { from: "headings" } }] });
+COMMANDS.push({ id: "workspace.open", name: "workspace.open", label: "Open workspace", intent: "Open a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" } }] });
 COMMANDS.push({ id: "session.open", name: "session.open", label: "Open tab session", intent: "Open a session.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "sessions" } }] });
 COMMANDS.push({ id: "mark.list", name: "marks", label: "List marks", intent: "List marks.", params: [{ name: "mark", type: "string", rest: true, main: true, values: { from: "marks" } }] });
 COMMANDS.push({ id: "media.act", name: "media", label: "Control media", intent: "Control media.", params: [{ name: "action", type: "string", values: ["speed", "quality"], strict: true }, { name: "value", type: "string", main: true }] });
@@ -360,6 +361,28 @@ test("a session pick puts the name in the line, and the rows show the tab count 
   session.edit("session.open wor");
   tab_key(session);
   assert.equal(session.get_text(), 'session.open "work day" ');
+});
+
+test("workspaces list as the workspaces kind with their slots, and a pick puts the name in the line", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  assert.deepEqual(asks.map((ask) => ask.kind), ["workspaces"]);
+  asks[0]!.answer([{ name: "mail", description: "slot 1" }, { name: "work day", description: "slot 2" }]);
+  await settle();
+  assert.deepEqual(names(session), ["mail", "work day"]);
+  assert.deepEqual(session.get_rows().map((row) => row.description), ["slot 1", "slot 2"]);
+  session.edit("workspace.open wor");
+  tab_key(session);
+  assert.equal(session.get_text(), 'workspace.open "work day" ');
+});
+
+test("a word that matches no workspace lists nothing, so Enter takes the typed name", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  asks[0]!.answer([{ name: "mail", description: "slot 1" }]);
+  await settle();
+  session.edit("workspace.open zzz");
+  assert.deepEqual(names(session), []);
 });
 
 const OPEN: OpenItems = {

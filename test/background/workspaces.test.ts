@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { default_name, plan_reconcile, read_registry, with_ids } from "../../src/background/workspaces.ts";
+import { default_name, plan_close, plan_reconcile, slots_of, read_registry, with_ids } from "../../src/background/workspaces.ts";
 import type { WorkspaceTab } from "../../src/background/workspaces.ts";
 import { create_workspaces, NO_WORKSPACES, wire_workspace_events } from "../../src/background/workspace_browser.ts";
 import type { WorkspaceDeps } from "../../src/background/workspace_browser.ts";
@@ -129,6 +129,10 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       const id = fake.open({ window_id });
       fake.activate(id);
       return id;
+    },
+    remove: async (ids) => {
+      await yield_now();
+      for (const id of ids) if (tab(id)) fake.remove(id);
     },
     can_hide: async () => fake.granted,
     new_id: () => `w${(ids += 1)}`,
@@ -444,4 +448,70 @@ test("an activation during an event reconcile's hide gets a reconcile of its own
   for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(fake.window_values.get(1), id_of("two"));
   assert_invariant(fake);
+});
+
+test("slots follow creation order and stay when an earlier workspace ends", async () => {
+  const { workspaces, settled } = await started([{}]);
+  await workspaces.create(1, "b");
+  await workspaces.create(1, "a");
+  await settled();
+  assert.deepEqual(await workspaces.slots(1), [{ slot: 1, name: "1" }, { slot: 2, name: "b" }, { slot: 3, name: "a" }]);
+  await workspaces.close(1, "1");
+  await settled();
+  assert.deepEqual(await workspaces.slots(1), [{ slot: 1, name: "b" }, { slot: 2, name: "a" }]);
+});
+
+test("a window with no workspaces has no slots", async () => {
+  const { workspaces } = await started([{}]);
+  assert.deepEqual(await workspaces.slots(1), []);
+  assert.deepEqual(await workspaces.slots(undefined), []);
+});
+
+test("slots_of skips workspaces another window holds", () => {
+  const entries = [{ id: "a", name: "one" }, { id: "b", name: "two" }, { id: "c", name: "three" }];
+  assert.deepEqual(slots_of(entries, new Set(["a", "c"])), [{ slot: 1, name: "one" }, { slot: 2, name: "three" }]);
+});
+
+test("close ends the shown workspace: the window shows the one used last first, and its tabs close", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const two_tab = fake.state.find((tab) => tab.active)!.id;
+  assert.equal(await workspaces.close(1, ""), "two");
+  await settled();
+  assert.equal(fake.state.some((tab) => tab.id === two_tab), false);
+  assert.equal(fake.window_values.get(1), id_of("1"));
+  assert.deepEqual(fake.state.filter((tab) => tab.hidden), []);
+  assert.equal(id_of("two"), undefined);
+});
+
+test("close by name takes a hidden workspace and leaves the shown one", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const shown = fake.window_values.get(1);
+  await workspaces.close(1, "1");
+  await settled();
+  assert.equal(fake.window_values.get(1), shown);
+  assert.equal(id_of("1"), undefined);
+  assert_invariant(fake);
+});
+
+test("close keeps pinned tabs and refuses the only workspace", async () => {
+  const { fake, workspaces, settled } = await started([{ pinned: true }, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  await workspaces.close(1, "two");
+  await settled();
+  assert.equal(fake.state.some((tab) => tab.pinned), true);
+  await assert.rejects(workspaces.close(1, ""), /only workspace/);
+  await assert.rejects(workspaces.close(1, "nope"), /No workspace named/);
+});
+
+test("plan_close shows another workspace first only for the shown one", () => {
+  const tab = (id: number, workspace: string, last_accessed: number): WorkspaceTab => ({ id, active: false, pinned: false, hidden: false, discarded: false, last_accessed, workspace });
+  const tabs = [tab(1, "a", 5), tab(2, "b", 9), tab(3, "c", 7)];
+  assert.deepEqual(plan_close("a", "a", tabs), { close: [1], show_first: "b" });
+  assert.deepEqual(plan_close("c", "a", tabs), { close: [3], show_first: undefined });
+  assert.equal(plan_close("a", "a", [tab(1, "a", 1)]), undefined);
 });

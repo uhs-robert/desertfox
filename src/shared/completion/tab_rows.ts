@@ -1,5 +1,6 @@
 // The rows of the tab, bookmark and closed-tab lists, built from browser data with no browser call. The command line's lists (`background/complete_items.ts`) and the new tab page (`newtab/lists.ts`) read them. The new tab page filters private tabs through `listed_tabs`.
 
+import { counts_as_visible } from "../tab_visible.ts";
 import type { BookmarkItem, ClosedTabRow, TabContainer, TabItem } from "../messages/content.ts";
 
 export const one_line = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -22,6 +23,7 @@ export type TabLike = {
   mutedInfo?: { muted?: boolean | undefined } | undefined;
   discarded?: boolean | undefined;
   splitViewId?: number | undefined;
+  hidden?: boolean | undefined;
   lastAccessed?: number | undefined;
 };
 
@@ -44,10 +46,25 @@ export type LineScope = { window_id: number; incognito: boolean };
 
 export type BookmarkNode = { id?: string | undefined; unmodifiable?: string | undefined; type?: string | undefined; title?: string | undefined; url?: string | undefined; dateAdded?: number | undefined; children?: BookmarkNode[] | undefined };
 
+// A tab's place among the tabs its window shows, which is what `tab.goto N` and the strip count. A hidden tab (another workspace's)
+// has no place and is not listed, so no number repeats.
+function visible_places(tabs: readonly TabLike[]): Map<TabLike, number> {
+  const places = new Map<TabLike, number>();
+  const counts = new Map<number | undefined, number>();
+  for (const tab of tabs.toSorted((a, b) => a.index - b.index)) {
+    if (!counts_as_visible({ active: tab.active === true, hidden: tab.hidden === true })) continue;
+    const place = (counts.get(tab.windowId) ?? 0) + 1;
+    counts.set(tab.windowId, place);
+    places.set(tab, place);
+  }
+  return places;
+}
+
 // A normal line lists only normal tabs and a private line only private tabs. The line's own window comes first, so
 // that is where a number lands when several windows are listed.
 export function listed_tabs(tabs: readonly TabLike[], scope: LineScope, containers: ContainerMarks = new Map(), previous_tab_id?: number): ListedTab[] {
-  const shown = tabs.filter((tab) => tab.id !== undefined && tab.windowId !== undefined && tab.incognito === scope.incognito);
+  const places = visible_places(tabs);
+  const shown = tabs.filter((tab) => tab.id !== undefined && tab.windowId !== undefined && tab.incognito === scope.incognito && places.has(tab));
   return shown
     .map((tab): ListedTab => {
       const favicon = listed_favicon(tab.favIconUrl);
@@ -55,7 +72,7 @@ export function listed_tabs(tabs: readonly TabLike[], scope: LineScope, containe
       return {
         id: tab.id as number,
         window_id: tab.windowId as number,
-        number: tab.index + 1,
+        number: places.get(tab) as number,
         title: one_line(tab.title || tab.url || ""),
         url: tab.url ?? "",
         ...(favicon ? { favicon } : {}),

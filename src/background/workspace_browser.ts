@@ -7,8 +7,8 @@ import { grant_hint, PERMISSIONS_OF } from "../shared/permission_grant.ts";
 import { ignore_refusal, warn_and_go } from "../shared/swallow.ts";
 import type { SessionStorage } from "./session_store.ts";
 import { create_write_queue } from "./store_turns.ts";
-import { ACTIVE_WORKSPACE_WINDOW_VALUE, default_name, find_by_name, plan_reconcile, plan_switch, read_registry, registry_value, with_ids, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
-import type { ReconcileOptions, WorkspaceEntry, WorkspaceTab } from "./workspaces.ts";
+import { ACTIVE_WORKSPACE_WINDOW_VALUE, default_name, find_by_name, plan_close, plan_reconcile, plan_switch, slots_of, read_registry, registry_value, with_ids, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
+import type { ReconcileOptions, WorkspaceEntry, WorkspaceSlot, WorkspaceTab } from "./workspaces.ts";
 
 export type WorkspaceDeps = {
   // Undefined for a window that is gone.
@@ -24,6 +24,7 @@ export type WorkspaceDeps = {
   show: (tab_ids: number[]) => Promise<void>;
   activate: (tab_id: number) => Promise<void>;
   create_tab: (window_id: number) => Promise<number>;
+  remove: (tab_ids: number[]) => Promise<void>;
   can_hide: () => Promise<boolean>;
   new_id: () => string;
   local: SessionStorage;
@@ -230,6 +231,32 @@ export function create_workspaces(deps: WorkspaceDeps) {
       });
     },
 
+    // The workspaces this window holds in slot order, for the slot keys, the picker and the which-key rows. Empty where the window has none.
+    // It reads without a turn: a list that is a moment old is harmless, and a which-key panel must not wait behind a switch.
+    slots: async (window_id: number | undefined): Promise<WorkspaceSlot[]> => {
+      if (window_id === undefined || (await deps.read_active(window_id)) === undefined) return [];
+      return slots_of(await read_entries(), workspaces_in(await tagged_tabs(window_id)));
+    },
+
+    // Closes the tabs of the named workspace, or of the shown one. The window shows another workspace first, so Firefox does not pick a
+    // tab to activate. The registry entry ends with the last tab, as with any workspace.
+    close: async (ctx_window_id: number | undefined, name: string): Promise<string> => {
+      const window_id = await ready_window(ctx_window_id);
+      return in_window(window_id, async () => {
+        const active = await active_of(window_id);
+        const entries = await read_entries();
+        const entry = name === "" ? entries.find((candidate) => candidate.id === active) : find_by_name(entries, name);
+        if (!entry) throw new RuntimeRefusal(`No workspace named "${name}"`);
+        const tabs = await tagged_tabs(window_id);
+        if (!workspaces_in(tabs).has(entry.id) && entry.id !== active) throw new RuntimeRefusal(`Workspace "${entry.name}" is not in this window`);
+        const plan = plan_close(entry.id, active, tabs);
+        if (!plan) throw new RuntimeRefusal(`"${entry.name}" is the only workspace in this window`);
+        if (plan.show_first !== undefined) await switch_now(window_id, plan.show_first);
+        await ignore_refusal(deps.remove(plan.close));
+        return entry.name;
+      });
+    },
+
     rename: async (ctx_window_id: number | undefined, name: string): Promise<string> => {
       const window_id = await ready_window(ctx_window_id);
       return in_window(window_id, async () => {
@@ -302,6 +329,7 @@ export const browser_workspace_deps: WorkspaceDeps = {
   show: (tab_ids) => browser.tabs.show(tab_ids),
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
   create_tab: async (window_id) => (await browser.tabs.create({ windowId: window_id, active: true })).id!,
+  remove: (tab_ids) => browser.tabs.remove(tab_ids),
   can_hide: () => browser.permissions.contains(TAB_HIDE),
   new_id: () => crypto.randomUUID(),
   local: { get: async (key) => (await browser.storage.local.get(key))[key], set: (key, value) => browser.storage.local.set({ [key]: value }) },

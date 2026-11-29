@@ -306,6 +306,7 @@ const complete_items = create_complete_items({
   quality_levels: async (tab_id) => quality_rows(await ignore_refusal(ask_quality_in_tab(tab_id, { type: "quality_apply", op: "list", value: undefined, times: 1 }))),
   quickmarks: async (is_private) => quickmark_list_rows(await browser_quickmark_store.table((await get_config()).quickmarks, is_private)),
   saved_quickmarks: async (is_private) => quickmark_list_rows(await browser_quickmark_store.saved(is_private)),
+  workspaces: async (window_id) => (await browser_workspaces.slots(window_id)).map(({ slot, name }) => ({ name, description: `slot ${slot}` })),
   quickmark_table: async (is_private) => browser_quickmark_store.table((await get_config()).quickmarks, is_private),
   read_tab: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)),
   discard: browser_discard_deps,

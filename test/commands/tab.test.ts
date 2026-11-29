@@ -626,3 +626,11 @@ test("tab.alternate_any_window refuses with no previous tab, a closed one, the c
     assert.deepEqual(log, []);
   }
 });
+
+test("tab.move N counts the tabs the strip shows and lands on the real index of that place", async () => {
+  const tabs = make_tabs(5, [{ active: false }, { active: false, hidden: true }, { active: false, hidden: true }, { active: false }, { active: false }]);
+  const { handlers, log } = make_fake(tabs);
+  await handlers.move(ctx_at(104), move_args({ tab: "2" }));
+  await handlers.move(ctx_at(100), move_args({ tab: "-1" }));
+  assert.deepEqual(log, ["move 104 3", "move 100 4"]);
+});

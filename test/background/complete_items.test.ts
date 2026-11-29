@@ -84,6 +84,7 @@ function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNod
     },
     quality_levels: async (tab_id) => (tab_id === NORMAL_LINE.tab_id ? [{ name: "max", description: "The highest level" }] : []),
     quickmarks: async (is_private) => (is_private ? [{ name: "p", description: "private.test" }] : [{ name: "g", description: "github.com" }]),
+    workspaces: async (window_id) => (window_id === 10 ? [{ name: "work", description: "slot 1" }] : []),
     saved_quickmarks: async (is_private) => (is_private ? [{ name: "p", description: "private.test" }] : [{ name: "s", description: "saved.test" }]),
     all_bookmarks: async () => {
       if (fail) throw new Error("no bookmarks");
@@ -189,6 +190,7 @@ test("a tab that navigates or closes while the lookup runs gets nothing", async 
     quality_levels: async () => [],
     quickmarks: async () => [],
     saved_quickmarks: async () => [],
+    workspaces: async () => [],
     folders: async () => [],
     bookmark_view: async () => {
       opened.delete(1);
@@ -918,4 +920,17 @@ test("the heading list comes from the browser module for the command line panel 
   assert.deepEqual(await service.answer("headings", panel), { items: [{ level: 1, text: "Title" }] });
   assert.deepEqual(await service.answer("headings", NORMAL_LINE), { items: [] }, "a line in a page reads its own headings");
   assert.equal(await service.answer("headings", { ...panel, tab_id: 9 }), undefined, "a tab that opened no line gets nothing");
+});
+
+test("the workspaces list is the line's window's, and a private line gets none", async () => {
+  const { service } = make();
+  assert.deepEqual(await service.answer("workspaces", NORMAL_LINE), { items: [{ name: "work", description: "slot 1" }] });
+  assert.deepEqual(await service.answer("workspaces", PRIVATE_LINE), { items: [] });
+});
+
+test("the number counts the tabs the window shows, and a hidden tab is not listed", () => {
+  const hidden = (id: number, index: number, window_id: number, flags: { hidden?: boolean; active?: boolean } = {}): TabLike => ({ ...tab(id, index, window_id, false), ...flags });
+  const tabs = [hidden(1, 0, 10), hidden(2, 1, 10, { hidden: true }), hidden(3, 2, 10), hidden(4, 3, 10, { hidden: true, active: true }), hidden(5, 0, 11, { hidden: true }), hidden(6, 1, 11)];
+  const listed = listed_tabs(tabs, { window_id: 10, incognito: false });
+  assert.deepEqual(listed.map((item) => [item.id, item.number]), [[1, 1], [3, 2], [4, 3], [6, 1]]);
 });
