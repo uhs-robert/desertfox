@@ -86,7 +86,24 @@ export function text_document(body: FakeElement) {
     createTreeWalker(root: FakeElement, show: number) {
       const wanted = all.slice(order.get(root)! + 1, last_inside(root) + 1).filter((node) => (node.nodeType === 1 ? show & 1 : show & 4));
       let at = -1;
-      return { nextNode: () => wanted[++at] ?? null };
+      const inside = (node: FakeElement | FakeText) => order.get(node)! > order.get(root)! && order.get(node)! <= last_inside(root);
+      const move_to = (node: FakeElement | FakeText | null | undefined) => {
+        if (!node) return null;
+        at = wanted.indexOf(node);
+        return node;
+      };
+      return {
+        nextNode: () => wanted[++at] ?? null,
+        nextSibling: () => {
+          const node = wanted[at]!;
+          const siblings = node.parentNode!.childNodes;
+          return move_to(siblings.slice(siblings.indexOf(node) + 1).find((sibling) => wanted.includes(sibling)));
+        },
+        parentNode: () => {
+          const parent = wanted[at]?.parentNode;
+          return parent && inside(parent) ? move_to(parent) : null;
+        },
+      };
     },
     createRange() {
       let start = 0;
