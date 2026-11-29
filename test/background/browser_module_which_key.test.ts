@@ -8,6 +8,7 @@ import { panel_after_prefix } from "../../src/background/list_keys.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_TOOL_SECOND_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
+import { resolve_mode_parents } from "../../src/shared/keys/mode_parents.ts";
 import { keymap_while_recording } from "../../src/shared/macro_stop_key.ts";
 import { address_trees_of_keymap, locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -66,6 +67,19 @@ test("the table's hint panel lists the hint mode keys whole, as content hint mod
   assert.deepEqual(table.hint.rows.map((row) => [row.keys, row.command]), page.rows.map((row) => [row.keys, row.command.slice(0, MAX_WHICH_KEY_LABEL_CHARS)]));
   assert.ok(table.hint.rows.some((row) => row.keys === "<A-?>"));
   assert.deepEqual(which_key_table_of(table), table);
+});
+
+const media_table_of = (media_which_key: boolean) => which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, undefined, false, false, false, false, undefined, false, false, false, false, media_which_key);
+
+test("the table's media panel lists the media mode keys with its parent's keys resolved in, and only a module with media_which_key gets it", () => {
+  const table = media_table_of(true)!;
+  const page = panel_after_prefix(resolve_mode_parents(DEFAULT_KEYMAP_COMPILED.modes, DEFAULT_KEYMAP_COMPILED.mode_parents).media, [], find_command);
+  assert.ok(table.media);
+  assert.deepEqual(table.media.rows.map((row) => [row.keys, row.command]), page.rows.map((row) => [row.keys, row.command.slice(0, MAX_WHICH_KEY_LABEL_CHARS)]));
+  assert.ok(table.media.rows.length > 10);
+  assert.ok(JSON.stringify(table).length < MAX_WHICH_KEY_BYTES);
+  assert.deepEqual(which_key_table_of(table), table);
+  assert.equal(media_table_of(false)!.media, undefined);
 });
 
 test("each row is a key the module runs or a hint key it starts under its path, so no caret or other key a locked page cannot run is listed", () => {
