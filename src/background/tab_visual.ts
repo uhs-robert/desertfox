@@ -7,8 +7,9 @@ import { keep_chain } from "../shared/swallow.ts";
 import { create_write_queue } from "./store_turns.ts";
 
 export type VisualTab = { id: number; index: number; active: boolean; highlighted: boolean; hidden: boolean; group_id: number };
-export type RangeRecord = { anchor: number; cursor: number };
-export type VisualAction = "start" | "down" | "up" | "first" | "last" | "end";
+// `marks` are the tabs that were selected beside the active one when a `start_marked` began the range. Each move keeps them selected with the range.
+export type RangeRecord = { anchor: number; cursor: number; marks?: number[] };
+export type VisualAction = "start" | "start_marked" | "down" | "up" | "first" | "last" | "end";
 
 export type TabVisualDeps = {
   tabs_in_window: (window_id: number) => Promise<VisualTab[]>;
@@ -79,11 +80,13 @@ export function make_tab_visual_handler(deps: TabVisualDeps, action_wait_ms = AC
     Promise.all(tabs.filter((tab) => !tab.active && tab.highlighted !== wanted.has(tab.id)).map((tab) => deps.set_highlighted(tab.id, !tab.highlighted)));
 
   // A selection made with the mouse goes: the range starts at the active tab alone.
-  const start = async (window_id: number) => {
+  // `start_marked` is the strip's start: the selected tabs beside the active one stay as marks, so the range begins as the marked set.
+  const start = async (window_id: number, keep_marks: boolean) => {
     const { tabs, active, order } = await read_window(window_id);
     if (order.length < 2) throw new RuntimeRefusal("Only one tab to select");
-    await deps.write_record(window_id, { anchor: active.id, cursor: active.id });
-    await select_only(tabs, new Set());
+    const marks = keep_marks ? tabs.filter((tab) => tab.highlighted && !tab.active).map((tab) => tab.id) : [];
+    await deps.write_record(window_id, { anchor: active.id, cursor: active.id, ...(marks.length > 0 && { marks }) });
+    await select_only(tabs, new Set(marks));
   };
 
   // Only `start` begins a range. A move with no record, or after a tab switch, is a late key or a typed command in normal mode, and does nothing.
@@ -92,8 +95,8 @@ export function make_tab_visual_handler(deps: TabVisualDeps, action_wait_ms = AC
     const record = await deps.read_record(window_id);
     if (record?.anchor !== active.id) return;
     const cursor = moved_cursor(order, record, action, count);
-    await deps.write_record(window_id, { anchor: active.id, cursor });
-    await select_only(tabs, new Set(range_between(order, active.id, cursor).map((tab) => tab.id)));
+    await deps.write_record(window_id, { ...record, anchor: active.id, cursor });
+    await select_only(tabs, new Set([...range_between(order, active.id, cursor).map((tab) => tab.id), ...(record.marks ?? [])]));
   };
 
   // A mouse selection with no record stays. Only the range's own tab ends it: the late `end` of a page that hid must not clear a range that `gv` has just started in another tab of the window. A range whose anchor tab is gone ends from any tab, and so does an `end` with no sending tab.
@@ -109,7 +112,7 @@ export function make_tab_visual_handler(deps: TabVisualDeps, action_wait_ms = AC
   return {
     // `from` is the context of the run: the tab that sent it and the id of its noted entry.
     run: (window_id: number, args: { action: VisualAction; count?: number }, from: { tab_id?: number | undefined; noted_run?: number | undefined } = {}): Promise<void> => {
-      const turn = in_turn(() => (args.action === "start" ? start(window_id) : args.action === "end" ? end(window_id, from.tab_id) : move(window_id, args.action, args.count ?? 1)));
+      const turn = in_turn(() => (args.action === "start" || args.action === "start_marked" ? start(window_id, args.action === "start_marked") : args.action === "end" ? end(window_id, from.tab_id) : move(window_id, args.action, args.count ?? 1)));
       if (from.noted_run !== undefined) void keep_chain(turn).then(() => noted.find((entry) => entry.id === from.noted_run)?.settle());
       return turn;
     },
@@ -145,7 +148,9 @@ export function session_record_store(session: () => SessionStorage): Pick<TabVis
   return {
     read_record: async (window_id) => {
       const stored = (await storage.get(key_of(window_id)))[key_of(window_id)] as Partial<RangeRecord> | undefined;
-      return typeof stored?.anchor === "number" && typeof stored.cursor === "number" ? { anchor: stored.anchor, cursor: stored.cursor } : undefined;
+      if (typeof stored?.anchor !== "number" || typeof stored.cursor !== "number") return undefined;
+      const marks = Array.isArray(stored.marks) ? stored.marks.filter((id): id is number => typeof id === "number") : [];
+      return { anchor: stored.anchor, cursor: stored.cursor, ...(marks.length > 0 && { marks }) };
     },
     write_record: (window_id, record) => storage.set({ [key_of(window_id)]: record }),
     remove_record: (window_id) => storage.remove(key_of(window_id)),

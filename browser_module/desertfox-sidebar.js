@@ -859,28 +859,14 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
     // The reply's `value` says when the extension's range is over: after an action, or for a key that came once it was. A refused start leaves no range either. A refused action keeps it.
     const RANGE_OFF = "off";
 
-    // The extension's start and each move set the selection to the range alone. A range that holds marks puts them back after each reply, and sends the next key only then, so an action never reads a selection without them.
     // An `implicit` range is one the module starts for a tab key typed with marks and no range. It ends with the reply to that key, whether the action ran or not.
-    function restore_marks(win, marks) {
-      for (const tab of marks) if (tab.isConnected && !tab.closing && !tab.multiselected && has_function(win.gBrowser, "addToMultiSelectedTabs")) win.gBrowser.addToMultiSelectedTabs(tab);
-    }
-
     function send_range_key(win, range, request, keys) {
-      const holds_marks = range?.marks !== undefined;
-      if (holds_marks && range.sending) return void range.queue.push([request, keys]);
-      if (holds_marks) range.sending = true;
       const sent = core.send(request, { keys: keys.join(" ") }, (reply) => {
         if (range === undefined || ranges.get(win) !== range) return;
         if (reply.value === RANGE_OFF || (!reply.ok && request === RANGE_START) || (range.implicit && request === RANGE_KEY)) {
           ranges.delete(win);
           retell_pending(win);
-          return;
         }
-        if (!holds_marks) return;
-        restore_marks(win, range.marks);
-        range.sending = false;
-        const next = range.queue.shift();
-        if (next) send_range_key(win, range, ...next);
       });
       if (sent.ok) return;
       core.log_once(`a tab range key was not sent to DesertFox: ${sent.problem}`);
@@ -891,11 +877,12 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       const where = strip_items(win);
       if (range_missing || !where || !is_tab(where.current) || !core.tab_range_end(win)) return false;
       // Firefox moves the focus to the new tab only from the old one. From the strip's container it blurs it, and the focus would leave the strip.
-      // The switch clears the selection, so the marks are read first and put back once the extension has started the range.
+      // The switch clears the selection, so the marks are read first and put back before the start, which keeps the selection as the range's marks.
       const marks = marked_tabs(win);
       if (has_function(where.current, "focus")) where.current.focus();
       win.gBrowser.selectedTab = where.current;
-      const range = { pending: undefined, ...(marks.length > 0 && { marks, sending: false, queue: [] }) };
+      for (const tab of marks) if (!tab.multiselected && has_function(win.gBrowser, "addToMultiSelectedTabs")) win.gBrowser.addToMultiSelectedTabs(tab);
+      const range = { pending: undefined };
       ranges.set(win, range);
       send_range_key(win, range, RANGE_START, keys);
       return true;
@@ -908,7 +895,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       record.mark_held = undefined;
       if (place.kind !== "strip" || marks_route_missing || record.hint_held.length > 0) return false;
       const marks = marked_tabs(win);
-      const start_keys = marks.length > 0 ? core.sidebar_keys_for(win, VISUAL) : undefined;
+      // An extension with no mark row clears a selection at its range start, so the keys act on the marks only when it sends one.
+      const start_keys = marks.length > 0 && core.sidebar_keys_for(win, MARK) ? core.sidebar_keys_for(win, VISUAL) : undefined;
       if (!start_keys) return false;
       const first = record.pending ?? held;
       const pair = first === undefined ? undefined : core.tab_range_row(win, [first, token]);
@@ -916,7 +904,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       const row = pair?.kind === "act" ? pair : core.tab_range_row(win, [token]);
       if (row?.kind === "act") {
         drop_held(record);
-        const range = { pending: undefined, implicit: true, marks, sending: false, queue: [] };
+        const range = { pending: undefined, implicit: true };
         ranges.set(win, range);
         send_range_key(win, range, RANGE_START, start_keys);
         send_range_key(win, range, RANGE_KEY, keys);

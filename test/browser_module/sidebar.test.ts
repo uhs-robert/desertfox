@@ -2715,26 +2715,20 @@ test("the first Escape clears the marks and the second leaves the sidebar", () =
   assert.equal(page.focused, 1);
 });
 
-test("a tab key with marks starts a range at the active tab, sends the key behind the start, puts the marks back, and the range ends with the reply", async () => {
-  const { at, press, marked, by_name, tab_container, runs, kinds, answer, removed, tab_container: strip } = marks_setup();
+test("a tab key with marks sends the range's start and then the key at once, closes nothing itself, and the range ends with the reply", async () => {
+  const { at, press, marked, by_name, tab_container, runs, kinds, answer, removed } = marks_setup();
   at("t1", "t3");
   press("Space");
   tab_container.ariaFocusedItem = by_name("t4");
   press("Space");
   assert.ok(press("d").prevented);
   await settle();
-  assert.deepEqual([kinds(), runs(), removed], [["tab_range.start"], [{ keys: "v" }], []], "the key went out before the start's reply, or d closed the one tab");
-  // The extension's start sets the selection to the active tab alone.
-  by_name("t3").multiselected = false;
-  by_name("t4").multiselected = false;
-  await answer(true, "on");
-  await settle();
-  assert.deepEqual(marked(), ["t3", "t4"]);
-  assert.deepEqual(runs(), [{ keys: "v" }, { keys: "d" }]);
+  assert.deepEqual([kinds(), runs(), removed], [["tab_range.start", "tab_range.key"], [{ keys: "v" }, { keys: "d" }], []], "d closed the one tab, or a key waited for a reply");
+  assert.deepEqual(marked(), ["t3", "t4"], "the module changed the marks itself");
   await answer(true, "off");
   tab_container.ariaFocusedItem = by_name("t1");
   press("j");
-  assert.equal(strip.ariaFocusedItem, by_name("open-label"), "j after the action moved no focus, so the range stayed");
+  assert.equal(tab_container.ariaFocusedItem, by_name("open-label"), "j after the action moved no focus, so the range stayed");
 });
 
 test("a refused tab key ends the module's range too, so the next j moves the focus, and the marks stay", async () => {
@@ -2742,8 +2736,6 @@ test("a refused tab key ends the module's range too, so the next j moves the foc
   at("t1", "t3");
   press("Space");
   press("p");
-  await settle();
-  await answer(true, "on");
   await settle();
   await answer(false);
   assert.deepEqual(marked(), ["t3"]);
@@ -2753,37 +2745,34 @@ test("a refused tab key ends the module's range too, so the next j moves the foc
   assert.deepEqual(runs(), [{ keys: "v" }, { keys: "p" }]);
 });
 
-test("a two-key tab row with marks takes the sidebar's held g, and a first key only the range table has waits for its second", async () => {
-  const env = marks_setup();
-  const { at, press, runs, answer } = env;
+test("a two-key tab row with marks takes the sidebar's held g", async () => {
+  const { at, press, runs } = marks_setup();
   at("t1", "t3");
   press("Space");
   assert.ok(press("g").prevented);
   assert.ok(press("a").prevented);
   await settle();
-  await answer(true, "on");
-  await settle();
   assert.deepEqual(runs(), [{ keys: "v" }, { keys: "g a" }]);
 });
 
-test("v with marks keeps them through the range's moves, and each key waits for the reply before it", async () => {
-  const { at, press, marked, by_name, runs, answer, tab_container } = marks_setup();
+test("with no mark row in the table the tab keys keep their old meaning even with a selection", async () => {
+  const env = marks_setup({ written: range_state() });
+  env.at("t1", "t3");
+  env.by_name("t4").multiselected = true;
+  assert.ok(env.press("d").prevented);
+  assert.deepEqual([env.runs(), env.removed], [[], [env.by_name("t3")]]);
+});
+
+test("v with marks puts them back after the switch to the focused tab and sends the start and the moves at once", async () => {
+  const { at, press, marked, runs } = marks_setup();
   at("t1", "t4");
   press("Space");
   assert.ok(press("v").prevented);
-  await settle();
-  assert.deepEqual(marked(), [], "the switch to t4 clears the selection until the start is answered");
+  assert.deepEqual(marked(), ["t1"], "the marks did not survive the switch to t4, where the extension's start reads them");
+  press("j");
   press("j");
   await settle();
-  assert.deepEqual(runs(), [{ keys: "v" }], "the move went out before the start was answered");
-  await answer(true, "on");
-  await settle();
-  assert.deepEqual([marked(), runs()], [["t1"], [{ keys: "v" }, { keys: "j" }]]);
-  // The extension's move leaves the range alone in the selection.
-  by_name("t1").multiselected = false;
-  await answer(true, "on");
-  assert.deepEqual(marked(), ["t1"], "the range's move dropped the marks");
-  assert.ok(tab_container);
+  assert.deepEqual(runs(), [{ keys: "v" }, { keys: "j" }, { keys: "j" }]);
 });
 
 test("with no marks d still closes the focused tab, and the module says the strip marks in its hello", () => {
