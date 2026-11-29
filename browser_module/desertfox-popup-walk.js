@@ -34,7 +34,9 @@
     // The typed keys that walk the address bar's results. h and l stay the bar's, for its caret. A sequence never walks there: its first key is the field's letter, and `gB` starts chrome hints there.
     const RESULT_MOVES = new Set(["ArrowDown", "ArrowUp", "End"]);
     const RESULT_KEYS = Object.fromEntries(Object.entries(WALK_KEYS).filter(([, typed]) => RESULT_MOVES.has(typed)));
-    const JUMP_AMOUNT = 1000;
+    // The sequences as token lists for the hint matcher, with what each types. Where chrome hints can start, the walk matches them with the `hint.browser` bindings, so `gg` and `gB` share the held `g`.
+    const SEQUENCE_TOKENS = Object.keys(WALK_SEQUENCES).map((keys) => [...keys]);
+    const TYPED_BY_TOKENS = Object.fromEntries(Object.entries(WALK_SEQUENCES).map(([keys, typed]) => [[...keys].join(" "), typed]));
     const BROWSER = "navigator:browser";
     const LIBRARY = "Places:Organizer";
     // In these windows every list, tree and radio group walks, so no open popup is needed.
@@ -47,6 +49,7 @@
     const DIALOG_LISTS = new Set(["tree", "richlistbox", "listbox", "radiogroup", "radio"]);
 
     const attached = new Map();
+    const records = new Map();
     const loading = new Map();
     let stopped = false;
 
@@ -111,19 +114,25 @@
 
     // Moves the bar's selection as Firefox's own arrow key does there (`UrlbarChildController.handleKeyNavigation`): it marks an arrow selection, then selects by one.
     // Firefox's own selection call needs no typed key, so the core's field guard stays as it is. Returns false with the results closed.
-    // End jumps with a large amount, which `selectBy` clamps to the last row. It wraps from the end, so a selection already there stays.
+    // End clears the selection and selects backwards from the end, as Firefox's own Up from no selection does: it skips a last row that arrow keys cannot select, such as a global actions row, which a forward jump would end past.
     function select_result(bar, arrow) {
       const view = bar.view;
       if (view?.isOpen !== true) return false;
       if (bar.controller) bar.controller.userSelectionBehavior = "arrow";
-      const at = view.selectedRowIndex ?? -1;
       if (arrow === "End") {
-        if (at !== view.visibleRowCount - 1) view.selectBy(at === -1 ? 1 : JUMP_AMOUNT, { reverse: at === -1 });
+        view.clearSelection();
+        view.selectBy(1, { reverse: true });
         return true;
       }
       view.selectBy(1, { reverse: arrow === "ArrowUp" });
       return true;
     }
+
+    // Whether chrome hints can start here, as they read it, once they lend that. `own_reading` stands in with an older chrome hints.
+    const hint_place = (win, own_reading) => {
+      const lent = typeof core.page_hints === "function" ? core.page_hints() : undefined;
+      return typeof lent?.in_place === "function" ? lent.in_place(win) === true : own_reading;
+    };
 
     // Why the walk takes this key here, or undefined to leave the key alone. `still_holds` must still be true when the arrow key goes out.
     // `menu_owns_keys` marks the open menu that takes the window's keys, a focused field's too.
@@ -138,10 +147,10 @@
       const focused = core.focused_element(win);
       if (in_field(win, event.originalTarget) || in_extension_popup(event.target) || in_extension_popup(focused)) return undefined;
       const panel = popups.find(walking_panel);
-      if (panel) return { still_holds: () => is_open(panel) && !field_focused(win), in_hint_place: nothing_focused(win, focused) || holds(panel, focused) };
-      if (WALK_WINDOWS.has(record.type)) return { still_holds: () => !field_focused(win), in_hint_place: HINT_WINDOWS.has(record.type) };
+      if (panel) return { still_holds: () => is_open(panel) && !field_focused(win), in_hint_place: hint_place(win, nothing_focused(win, focused) || holds(panel, focused)) };
+      if (WALK_WINDOWS.has(record.type)) return { still_holds: () => !field_focused(win), in_hint_place: hint_place(win, HINT_WINDOWS.has(record.type)) };
       const list = dialog_list(win, focused);
-      if (list) return { still_holds: () => core.focused_element(win) === list, in_hint_place: true };
+      if (list) return { still_holds: () => core.focused_element(win) === list, in_hint_place: hint_place(win, true) };
       return undefined;
     }
 
@@ -171,6 +180,45 @@
       return Object.hasOwn(WALK_KEYS, event.key) ? WALK_KEYS[event.key] : undefined;
     }
 
+    // ---- The hint places: the Library, Page Info, a panel with the focus inside it and a list in a dialog. The walk owns the window's keys there (see `claim_places` in chrome hints), so it holds the `g` of `gg` and `gB` itself.
+    // A first key of a binding is taken and held for the wait. A second key that ends `gg` types Home. One that ends a `hint.browser` binding starts chrome hints through `start_place`. Any other key drops the held keys and goes on.
+    const place_starts = () => {
+      const lent = typeof core.page_hints === "function" ? core.page_hints() : undefined;
+      return typeof lent?.match_binding === "function" && typeof lent.start_place === "function" && typeof lent.in_place === "function" ? lent : undefined;
+    };
+    function drop_place_held(win, record) {
+      if (record.place_held) win.clearTimeout(record.place_held.timer);
+      record.place_held = undefined;
+    }
+    function owns_place(win, record) {
+      const focused = core.focused_element(win);
+      return walk_reason(win, record, { originalTarget: focused, target: focused }, "End", false)?.in_hint_place === true;
+    }
+    // True when the key is taken.
+    function place_prefix_key(win, record, event) {
+      const held_before = record.place_held?.tokens ?? [];
+      drop_place_held(win, record);
+      const lent = place_starts();
+      if (!lent || core.keys_held_by(win) !== undefined) return false;
+      const step = lent.match_binding([...core.chrome_hint_keys(win), ...SEQUENCE_TOKENS], held_before, event);
+      if (!step.take || !owns_place(win, record)) return false;
+      take(event);
+      // Chrome hints listen on the window root too, and read this key as theirs when the walk heard it first.
+      event.stopImmediatePropagation();
+      if (!step.done) {
+        record.place_held = { tokens: step.held, timer: win.setTimeout(() => (record.place_held = undefined), SEQUENCE_WAIT_MS) };
+        return true;
+      }
+      const keys = step.keys.join(" ");
+      if (Object.hasOwn(TYPED_BY_TOKENS, keys)) {
+        const reason = walk_reason(win, record, event, "End", false);
+        if (reason) walk(win, TYPED_BY_TOKENS[keys], reason);
+      } else {
+        lent.start_place({ window: win, event, keys });
+      }
+      return true;
+    }
+
     // What the walk does with the key, run once it is sure to take it: true when it did, so the key stops. Undefined to leave the key alone.
     function action_for(win, record, event, results_walk, pending) {
       const arrow = typed_key_of(pending, event);
@@ -182,7 +230,7 @@
         const reason = walk_reason(win, record, event, undefined, results_walk);
         if (!reason) return undefined;
         note_sequence_start(win, record, event.key);
-        // The first key of a sequence stays the page's or field's own, except in an open menu: there it would start the menu's access key.
+        // The first key of a sequence goes on, except in an open menu, where it would start the menu's access key. With the focus in the page under a panel the page's content script may need it for its own gB, so it stays there and a gg leaves the page a pending g.
         return { act: () => reason.menu_owns_keys === true, in_hint_place: reason.in_hint_place === true };
       }
       if (event.key !== "Escape" || event.shiftKey || record.type !== LIBRARY) return undefined;
@@ -265,8 +313,9 @@
         if (results_hint_key(win, record, event, results_walk)) return;
       }
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (MODIFIER_KEYS.has(event.key) || !core.may_act(win)) return;
+      if (place_prefix_key(win, record, event)) return;
       if (!Object.hasOwn(WALK_KEYS, event.key) && !SEQUENCE_STARTS.has(event.key) && event.key !== "Escape") return;
-      if (!core.may_act(win)) return;
       const action = action_for(win, record, event, results_walk, pending);
       if (!action) return;
       // A hold can end within this key: chrome hints drop a binding's first keys on a key off the binding and leave that key alone.
@@ -296,7 +345,8 @@
 
     function attach(win) {
       if (stopped || attached.has(win) || !ATTACHED_TYPES.has(window_type(win))) return;
-      const record = { type: window_type(win), popups: new Set(), waiting: undefined, results_walk: false, hint_held: undefined, sequence_start: undefined };
+      const record = { type: window_type(win), popups: new Set(), waiting: undefined, results_walk: false, hint_held: undefined, sequence_start: undefined, place_held: undefined };
+      records.set(win, record);
       for (const popup of win.document.querySelectorAll("menupopup, panel")) if (is_tracked(popup) && is_open(popup)) record.popups.add(popup);
       const guarded = (handler) => (event) => {
         try {
@@ -316,6 +366,7 @@
       const mousedown = guarded((event) => {
         record.results_walk = false;
         clear_sequence_start(win, record);
+        drop_place_held(win, record);
         const field = record.hint_held?.field;
         if (field && (event.target === field || holds(field, event.originalTarget))) give_back(win, record);
         else drop_held(win, record);
@@ -339,7 +390,9 @@
         record.popups.clear();
         record.waiting = undefined;
         clear_sequence_start(win, record);
+        drop_place_held(win, record);
         drop_held(win, record);
+        records.delete(win);
       });
     }
 
@@ -389,6 +442,7 @@
       } catch (_) {
         // It was never registered: the start failed before it.
       }
+      core.page_hints?.()?.claim_places?.(null);
       for (const win of [...attached.keys()]) detach(win);
       for (const undo_load of loading.values()) undo_load();
       loading.clear();
@@ -396,6 +450,7 @@
 
     try {
       core.on_shut_down(stop_all);
+      core.page_hints?.()?.claim_places?.((win) => records.has(win) && core.may_act(win) && owns_place(win, records.get(win)));
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(null)) attach_when_loaded(win);
     } catch (error) {

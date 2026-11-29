@@ -132,14 +132,14 @@ test("keys typed while the extension answers wait for the labels, and the popup 
   assert.deepEqual(run.typed, ["ArrowDown"], "the walk moved the tree on a key meant for the labels");
 });
 
-test("in a window opened after startup, where the walk hears keys first, a binding's first j goes to chrome hints and a j outside their places still walks", async () => {
+test("in a window opened after startup, where the walk hears keys first, the walk holds a binding's first j and starts chrome hints with it, and a j outside their places still walks", async () => {
   const run = started(library, { walk: true, state: { ...STATE, chrome_hint_keys: [["j", "B"]] } });
   const with_typing = <T extends { win: object }>(window: T) => (Object.assign(window.win, { KeyboardEvent: class { key: string; constructor(_type: string, init: { key: string }) { this.key = init.key; } } }), window);
   const other = with_typing(library(run.firefox));
   run.open_window(other);
   (run.firefox.Services.focus as { activeWindow: unknown }).activeWindow = other.win;
   const first = other.press("j");
-  assert.equal(run.held(other.win), "chrome_hints.prefix", "the walk took the binding's first key");
+  assert.equal(run.held(other.win), undefined, "chrome hints took the binding's first key from the walk, which owns it");
   assert.ok(first.prevented);
   other.press("B");
   assert.equal(run.tokens().length, 1, "the binding did not start");
@@ -154,7 +154,7 @@ test("in a window opened after startup, where the walk hears keys first, a bindi
   assert.deepEqual(run.typed, ["ArrowDown"]);
 });
 
-test("in a window opened after startup, a binding's first j goes to chrome hints in an open app menu, with the focus on a shadow control or on nothing", () => {
+test("in a window opened after startup, the walk holds a binding's first j in an open app menu, with the focus on a shadow control or on nothing", () => {
   for (const focus_on of ["shadow control", "nothing"]) {
     const run = started(library, { walk: true, state: { ...STATE, chrome_hint_keys: [["j", "B"]] } });
     const panel = new Node("panel", { id: "appMenu-popup", state: "open", box: box(700, 40, 300, 400) });
@@ -178,20 +178,20 @@ test("in a window opened after startup, a binding's first j goes to chrome hints
     run.open_window(other);
     (run.firefox.Services.focus as { activeWindow: unknown }).activeWindow = other.win;
     assert.ok(other.press("j").prevented, focus_on);
-    assert.equal(run.held(other.win), "chrome_hints.prefix", `${focus_on}: the walk took the binding's first key`);
+    assert.equal(run.held(other.win), undefined, `${focus_on}: chrome hints took the binding's first key from the walk, which owns it`);
     other.fire_timers();
     assert.deepEqual(run.typed, [], `${focus_on}: the walk typed an arrow key for a key of the binding`);
   }
 });
 
-test("in a window opened after startup, a key off a binding's held first j walks once chrome hints drop the held key", () => {
+test("in a window opened after startup, a key off a binding's held first j walks and drops the held key", () => {
   const run = started(library, { walk: true, state: { ...STATE, chrome_hint_keys: [["j", "B"]] } });
   const other = library(run.firefox);
   Object.assign(other.win, { KeyboardEvent: class { key: string; constructor(_type: string, init: { key: string }) { this.key = init.key; } } });
   run.open_window(other);
   (run.firefox.Services.focus as { activeWindow: unknown }).activeWindow = other.win;
-  other.press("j");
-  assert.equal(run.held(other.win), "chrome_hints.prefix");
+  assert.ok(other.press("j").prevented, "the walk did not hold the binding's first key");
+  assert.equal(run.held(other.win), undefined);
   assert.ok(other.press("k").prevented, "k reached the tree as a letter");
   assert.equal(run.held(other.win), undefined);
   other.fire_timers();

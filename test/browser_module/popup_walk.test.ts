@@ -228,11 +228,11 @@ test("in a walking panel gg types Home, a g with another key after it is left al
   assert.equal(browser.press("g").prevented, false, "g was taken with nothing to walk");
   const app_menu = popup("panel", "appMenu-popup", {}, true);
   browser.show(app_menu);
-  assert.equal(browser.press("g").prevented, false, "the first g was taken from a panel, where it may start gB");
+  assert.equal(browser.press("g").prevented, false, "the first g was taken from the page under a panel, where it may start the page's gB");
   assert.ok(browser.press("g").prevented, "gg did not walk the panel");
   run_timers();
   browser.press("g");
-  assert.equal(browser.press("B", { shiftKey: true }).prevented, false, "gB was taken");
+  assert.equal(browser.press("B", { shiftKey: true }).prevented, false, "B was taken");
   browser.press("g");
   browser.hide(app_menu);
   browser.press("g");
@@ -240,18 +240,13 @@ test("in a walking panel gg types Home, a g with another key after it is left al
   assert.deepEqual(typed.map(({ key }) => key), ["Home"]);
 });
 
-test("in the address bar's results G selects the last row and stays there, and g is the field's", () => {
+test("in the address bar's results G clears the selection and selects back from the end, and g is the field's", () => {
   const walk = setup();
   const { bar, selections } = address_bar(walk);
-  const view = bar.view as { selectedRowIndex?: number; visibleRowCount?: number };
-  view.visibleRowCount = 5;
-  view.selectedRowIndex = 1;
   tab_into(walk, bar);
   assert.ok(walk.browser.press("G", { shiftKey: true }).prevented, "G did not walk the results");
-  assert.deepEqual(selections, ["down 1000"]);
-  view.selectedRowIndex = 4;
   assert.ok(walk.browser.press("G", { shiftKey: true }).prevented);
-  assert.deepEqual(selections, ["down 1000"], "G wrapped from the last row");
+  assert.deepEqual(selections, ["clear", "up 1", "clear", "up 1"]);
   assert.equal(walk.browser.press("g").prevented, false, "g was taken from the address bar");
   assert.equal(walk.browser.press("g").prevented, false, "gg was taken from the address bar");
   assert.deepEqual(walk.typed, []);
@@ -592,7 +587,7 @@ function results_bar(walk: ReturnType<typeof setup>, behavior: string | undefine
   const bar = {
     inputField: input_field,
     controller: { userSelectionBehavior: behavior },
-    view: { isOpen: true, selectBy: (amount: number, { reverse = false } = {}) => void selections.push(`${reverse ? "up" : "down"} ${amount}`) },
+    view: { isOpen: true, clearSelection: () => void selections.push("clear"), selectBy: (amount: number, { reverse = false } = {}) => void selections.push(`${reverse ? "up" : "down"} ${amount}`) },
   };
   walk.browser.focus(input_field);
   return { bar, selections };
@@ -725,7 +720,7 @@ function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results =
     return step([...held, event.key]) ?? (held.length > 0 ? step([event.key]) : undefined) ?? { take: false, held: [] };
   };
   const start = (kind: string) => ({ keys }: { keys: string }) => (starts.push(`${kind} ${keys}`), !refuse);
-  const entry = { handles: () => false, start: () => false, match_binding, sidebar_page_keys: () => [["f"]], ...(results && { start_urlbar: start("browser"), start_urlbar_page: start("page") }) };
+  const entry = { handles: () => false, start: () => false, match_binding, sidebar_page_keys: () => [["f"]], start_place: start("place"), in_place: () => true, ...(results && { start_urlbar: start("browser"), start_urlbar_page: start("page") }) };
   (walk.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints(entry);
   return starts;
 }
@@ -746,6 +741,47 @@ test("after Tab or Down, gB and a page hint key in the results start chrome hint
     assert.deepEqual(starts, ["browser g B", "page f"]);
     assert.deepEqual(inserted(bar), []);
   }
+});
+
+test("in the Library and Page Info gg types Home and gB starts chrome hints through the lent start, and any other key drops the held g", () => {
+  for (const type of ["Places:Organizer", "Browser:page-info"]) {
+    const walk = setup({ state: HINT_STATE });
+    const starts = lend_starts(walk);
+    const window = walk.open(type);
+    window.finish_load();
+    window.focus({ localName: "tree", id: "tree" });
+    for (const key of ["g", "g"]) {
+      const event = window.press(key);
+      assert.ok(event.prevented && event.stopped, `${type}: ${key} reached chrome hints or the tree`);
+    }
+    walk.run_timers();
+    assert.deepEqual(walk.typed.map(({ key }) => key), ["Home"], `${type}: gg did not type Home`);
+    window.press("g");
+    const b = window.press("B", { shiftKey: true });
+    assert.ok(b.prevented && b.stopped, `${type}: B was left to the tree`);
+    assert.deepEqual(starts, ["place g B"]);
+    window.press("g");
+    assert.ok(window.press("j").prevented, `${type}: j did not walk after a dropped g`);
+    walk.run_timers();
+    assert.deepEqual(walk.typed.map(({ key }) => key), ["Home", "ArrowDown"]);
+    window.press("g");
+    walk.run_timers();
+    window.press("g");
+    walk.run_timers();
+    assert.equal(walk.typed.length, 2, `${type}: a g after the wait finished gg`);
+  }
+});
+
+test("a remapped binding that starts with g still starts chrome hints in a hint place, and a refused start is still taken", () => {
+  const walk = setup({ state: { ...HINT_STATE, chrome_hint_keys: [["g", "x"]] } });
+  const starts = lend_starts(walk, { refuse: true });
+  const library = walk.open("Places:Organizer");
+  library.finish_load();
+  library.focus({ localName: "tree", id: "tree" });
+  library.press("g");
+  assert.ok(library.press("x").prevented);
+  assert.deepEqual(starts, ["place g x"]);
+  assert.equal(walk.typed.length, 0);
 });
 
 test("before the user moved into the results the hint keys are text, and so they are while composing, with chrome hints holding the window or with an older chrome hints", () => {
