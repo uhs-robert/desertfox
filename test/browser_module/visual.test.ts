@@ -1242,6 +1242,27 @@ test("visual mode: a count picks once and grows the rest, and stops at the line'
   assert.deepEqual(w.ends_after(14, 15, ["9", "i", "w"]), [14, 24], "nine iw on four stop at five, the last word");
 });
 
+// "a b c" in one paragraph, so its words are one character each.
+function letters_world() {
+  const w = world({ text_body: el("body", el("p", "a b c")) });
+  const node = (w.shown.document["body"] as FakeElement).childNodes.map((p) => (p as FakeElement).childNodes[0]!)[0]!;
+  const ends_after = (from: number, to: number, keys: string[]) => {
+    Object.assign(w.shown.selection, { rangeCount: 1, anchorNode: node, anchorOffset: from, focusNode: node, focusOffset: to });
+    moves_of(w, keys);
+    return [w.shown.selection.anchorOffset, w.shown.selection.focusOffset];
+  };
+  return { ...w, ends_after };
+}
+
+test("visual mode: a count grows a one-character object as vim does, and iw again on one character picks again", () => {
+  const w = letters_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after(0, 1, ["3", "i", "w"]), [0, 3], "3iw on a takes a b");
+  assert.deepEqual(w.ends_after(1, 2, ["2", "i", "w"]), [1, 3], "2iw on the space takes the space and b");
+  assert.deepEqual(w.ends_after(0, 1, ["2", "a", "w"]), [0, 4], "2aw takes a b and the space after");
+  assert.deepEqual(w.ends_after(0, 1, ["i", "w", "i", "w"]), [0, 1], "iw iw on a picks a again, as in vim");
+});
+
 test("visual mode: a selection before its anchor grows forward from its later end, keeping the anchor's character", () => {
   const w = words_world();
   w.run("mode.visual");

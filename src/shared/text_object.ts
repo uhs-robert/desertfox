@@ -66,12 +66,19 @@ function grow(units: Unit[], cursor: Cursor, scope: TextObject["scope"]): Cursor
 }
 
 // Undefined when the caret has no text object to take: an empty line, or a selection that already reaches the line's end.
-export function select_object(text: string, cursor: Cursor, { object, scope }: TextObject): Cursor | undefined {
+// A count takes one object and grows by count - 1 more, as vim's does, so a one-character object grows too. Pressing the keys again picks again from a one-character selection, as in vim. A count past the line's end keeps what it took.
+export function select_object(text: string, cursor: Cursor, { object, scope }: TextObject, count = 1): Cursor | undefined {
   const reach = Math.max(cursor.anchor, cursor.caret);
   if (text[cursor.caret] === "\n" || (cursor.anchor !== cursor.caret && text[reach + 1] === "\n")) return undefined;
   const start = text.lastIndexOf("\n", cursor.caret - 1) + 1;
   const newline = text.indexOf("\n", cursor.caret);
   const line = text.slice(start, newline < 0 ? text.length : newline);
   const units = (object === "word" ? word_units : sentence_units)(line, start);
-  return cursor.anchor === cursor.caret ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
+  let selected = cursor.anchor === cursor.caret ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
+  for (let step = 1; step < count && selected; step++) {
+    const grown = grow(units, selected, scope);
+    if (!grown) break;
+    selected = grown;
+  }
+  return selected;
 }

@@ -21,8 +21,10 @@ define("visual.object", {
   params: [
     { name: "object", type: "enum", values: ["word", "sentence"], value_labels: { word: "a word", sentence: "a sentence" }, description: { word: "Select a word.", sentence: "Select a sentence." } },
     { name: "scope", type: "enum", values: ["around", "inner"], default: "around", value_labels: { inner: "without the space" }, description: { inner: "Leave out the space beside it." } },
+    { name: "count", type: "int", default: 1, min: 1, description: "Take this many objects." },
   ],
-  count: "repeat",
+  // A param and not "repeat": each repeat of a one-character object would pick it again, where vim's count grows it.
+  count: { param: "count" },
   bridge: false,
   runs_in: "content",
   repeatable: false,

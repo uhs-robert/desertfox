@@ -211,7 +211,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       ["object_sentence", { object: "sentence", scope: "around" }],
       ["object_sentence_inner", { object: "sentence", scope: "inner" }],
     ]);
-    // Each step of a count cuts the caret's whole line into words or sentences again, so a longer line takes no object and a held count cannot stall chrome code.
+    // An object cuts the caret's whole line into words or sentences, so a longer line takes no object and one key cannot stall chrome code.
     const MAX_OBJECT_LINE_CHARS = 20_000;
     const VISUAL_ONLY_OPS = new Set(["swap", "yank", ...TEXT_OBJECTS.keys()]);
     const MAX_COUNT = 99;
@@ -669,7 +669,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       if (last) move(record, op, count, { unit: "find", find: repeated_find(last, reverses), count: 1, again: true });
     }
 
-    // A text object leaves line visual mode for charwise visual mode first, as on the web page. Each step of the count picks or grows once (`select_object`), and a refusal keeps what the steps before took. A page with no text window, a caret it cannot place or a line over MAX_OBJECT_LINE_CHARS changes nothing.
+    // A text object leaves line visual mode for charwise visual mode first, as on the web page. The count goes to `select_object`, which picks once and grows the rest, as vim does, and keeps what it took at the line's end. A page with no text window, a caret it cannot place or a line over MAX_OBJECT_LINE_CHARS changes nothing.
     function run_object(record, op, count) {
       const selection = record.doc.defaultView.getSelection();
       const page_text = text_window_once(record);
@@ -688,22 +688,16 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const { text } = text_window;
       const [anchor, caret] = [record.anchor, record.focus].map(({ node, offset }) => text_window.index_at(node, offset));
       if (anchor === undefined || caret === undefined) return;
-      const start = { anchor: clamp_index(text, anchor), caret: clamp_index(text, caret) };
-      let cursor = start;
-      for (let step = 0; step < count; step++) {
-        const next = select_object_within_cap(text, cursor, TEXT_OBJECTS.get(op));
-        if (!next) break;
-        cursor = next;
-      }
-      if (cursor === start) return;
+      const cursor = select_object_within_cap(text, { anchor: clamp_index(text, anchor), caret: clamp_index(text, caret) }, TEXT_OBJECTS.get(op), count);
+      if (!cursor) return;
       [record.anchor, record.focus] = [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
       paint_ends(record, selection, page_text);
       show_focus(record.doc, selection);
     }
 
-    function select_object_within_cap(text, cursor, object) {
+    function select_object_within_cap(text, cursor, object, count) {
       if (line_length_at(text, cursor.caret) > MAX_OBJECT_LINE_CHARS) return undefined;
-      return select_object(text, cursor, object);
+      return select_object(text, cursor, object, count);
     }
 
     function line_length_at(text, index) {

@@ -774,6 +774,12 @@ export async function run_cases(context) {
     await press_keys("2as");
     await word_ends_settle("2 a s takes both sentences of the line", [1, 20], [1, 0], (now) => now.text === "one two. Three four.");
     await leave();
+    await at_caret(3);
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await press_keys("3iw");
+    await word_ends_settle("3 i w from the space takes the space, two and the dot", [1, 8], [1, 3], (now) => now.text === " two.");
+    await leave();
     await at_caret(10);
     await press_keys("V");
     await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });

@@ -426,6 +426,20 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
     await escape_to_normal("caret_count");
   });
 
+  await run_case("3iw from a space grows a one-character object by the count, as vim does", async () => {
+    await open_page("caret", "caret_object_count", { new_tab: true });
+    await press_and_wait_for_move("caret_object_count", "gV", "the caret");
+    await press_and_wait_for_move("caret_object_count", "j", "j to the second line");
+    await press_and_wait_for_move("caret_object_count", "3l", "3l onto the space after foo");
+    const mark_visual = events.length;
+    await press_keys("v");
+    await wait_event(mark_visual, badge_is("caret_object_count", "VISUAL"), "the VISUAL badge");
+    const mark = events.length;
+    await press_keys("3iw");
+    await wait_event(mark, selection_is("caret_object_count", " bar."), "3iw to take the space, bar and the dot");
+    await escape_to_normal("caret_object_count");
+  });
+
   await run_case("aw in line visual mode switches to character visual mode and selects the word", async () => {
     await open_page("caret", "caret_line_object", { new_tab: true });
     await press_and_wait_for_move("caret_line_object", "gV", "the caret");

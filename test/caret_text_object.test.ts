@@ -85,3 +85,19 @@ test("as on a selection grows by the blanks and the next sentence", () => {
 test("a text object works past an astral character", () => {
   assert.equal(take("a \u{1F600}\u{1F600} b", 3, iw), "\u{1F600}\u{1F600}");
 });
+
+// Vim's count picks the object once and grows it by count - 1 more, also when the first object is one character.
+test("a count picks once and grows the rest, from a one-character word or a blank too", () => {
+  const counted = (text: string, at: number, kind: TextObject, count: number, to = at) => {
+    const cursor = select_object(text, { anchor: at, caret: to }, kind, count);
+    return cursor && text.slice(Math.min(cursor.anchor, cursor.caret), Math.max(cursor.anchor, cursor.caret) + 1);
+  };
+  assert.equal(counted("a b c", 0, iw, 3), "a b");
+  assert.equal(counted("a b c", 1, iw, 2), " b", "2iw on the space");
+  assert.equal(counted("a b c", 0, aw, 2), "a b ");
+  assert.equal(counted("one two three", 0, aw, 3), "one two three");
+  assert.equal(counted("a b", 0, iw, 9), "a b", "a count past the line's end keeps what it took");
+  assert.equal(counted("a b c", 0, iw, 2, 2), "a b c", "a longer selection grows by the whole count");
+  assert.equal(counted("One. Two. Three.", 0, as, 2), "One. Two. ");
+  assert.equal(counted("a b c", 0, iw, 1), "a", "one iw on a one-letter word picks it alone");
+});
