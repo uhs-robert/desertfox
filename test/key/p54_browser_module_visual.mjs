@@ -132,6 +132,21 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("v in caret mode on about:support shows VISUAL, and l then extends the selection", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await press_keys("l");
+    await selection_settles("l extends the selection", (now) => !now.collapsed && now.text.length > 1);
+    expect((await bar_mode()) === "VISUAL", "the mode stays on");
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case(";V on about:support labels prose, and a pick starts VISUAL with the picked paragraph selected and no Enter", async () => {
     await pick_intro([";", "V"]);
     await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });

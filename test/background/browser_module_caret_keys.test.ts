@@ -27,11 +27,11 @@ const CARET_DEFAULTS = ["$=line_end", "0=line_start", "G=text_end", "b=word_back
 
 test("the default keymap gives each caret mode its moves, and the visual modes o and y", () => {
   const tables = caret_rows_of(compiled(), real_check)!;
-  assert.deepEqual(pairs(tables.caret), CARET_DEFAULTS);
-  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), "o=swap", "w=word_forward", "y=yank"]);
-  assert.deepEqual(pairs(tables.visual_line), pairs(tables.visual));
-  // The arrows stay Firefox's own moves, and e, W, B, E, ^, f, the finds and the mode switches have no op.
-  for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|^[eWBE^ftFT;,vVnN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
+  assert.deepEqual(pairs(tables.caret), [...CARET_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
+  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort());
+  assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort());
+  // The arrows stay Firefox's own moves, and e, W, B, E, ^, f and the finds have no op.
+  for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|^[eWBE^ftFT;,nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
   assert.deepEqual(caret_keys_of(tables), tables);
 });
 
@@ -115,7 +115,7 @@ test("the state carries the caret tables only for a module whose hello says care
   await say_hello({ f: "v", b: "2" });
   assert.equal(state().caret_keys, undefined, "a module that runs the modes on its fixed table");
   await say_hello({ f: "v", b: "102" });
-  assert.deepEqual(pairs(state().caret_keys?.caret), CARET_DEFAULTS);
+  assert.deepEqual(pairs(state().caret_keys?.caret), [...CARET_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort());
   await say_hello({ f: "v", b: "2" });
   assert.equal(state().caret_keys, undefined, "a module that went back to an older file");
 });

@@ -271,6 +271,28 @@ test("a second press of the same mode changes nothing, and another mode replaces
   assert.equal(w.firefox.read_pref(CARET), undefined);
 });
 
+test("v and V switch modes as the web keymap does: caret to visual and line visual, and the line mode back to caret", () => {
+  const w = world();
+  w.run("mode.caret");
+  assert.equal(w.type("v"), true);
+  assert.deepEqual(w.reported(), ["caret", "visual"]);
+  assert.equal(w.type("V"), true);
+  assert.deepEqual(w.reported(), ["caret", "visual", "visual_line"]);
+  assert.equal(w.type("v"), true);
+  assert.deepEqual(w.reported(), ["caret", "visual", "visual_line", "visual"]);
+  assert.equal(w.type("V"), true);
+  assert.equal(w.type("V"), true);
+  assert.deepEqual(w.reported().slice(4), ["visual_line", "caret"]);
+  assert.equal(w.firefox.read_pref(CARET), true, "the pref stays held through the switches");
+});
+
+test("v in visual mode is no key of the tree, so it is cancelled and the mode stays", () => {
+  const w = world();
+  w.run("mode.visual");
+  assert.equal(w.type("v"), true);
+  assert.deepEqual(w.reported(), ["visual"]);
+});
+
 test("visual mode with no text to start on starts nothing and leaves the pref alone", () => {
   const w = world();
   (w.shown.document as { caretPositionFromPoint: () => null }).caretPositionFromPoint = () => null;

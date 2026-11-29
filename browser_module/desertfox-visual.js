@@ -170,6 +170,7 @@
       ["line_end", ["forward", "lineboundary"]],
     ]);
     const WHOLE_DOCUMENT_MOVES = new Set(["text_start", "text_end"]);
+    const MODE_SWITCHES = new Map([["to_caret", "caret"], ["to_visual", "visual"], ["to_visual_line", "visual_line"]]);
     const VISUAL_ONLY_OPS = new Set(["swap", "yank"]);
     const MAX_COUNT = 99;
     const SCROLLS = /^(auto|scroll)$/;
@@ -330,7 +331,7 @@
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
     // A copy of CARET_KEY_OPS, CARET_KEY_MODES and the row limits in src/shared/browser_module_protocol.ts. test/browser_module/visual.test.ts keeps them equal.
-    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank"];
+    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line"];
     const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
     const MAX_KEY_ROWS = 32;
     const MAX_KEY_TOKENS = 2;
@@ -341,10 +342,11 @@
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
     // The table of a module whose DesertFox sends none, the default keymap's keys.
-    const CARET_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["0", "line_start"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
-    const VISUAL_ROWS = [...CARET_ROWS, ["o", "swap"], ["y", "yank"]];
+    const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["0", "line_start"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"]];
+    const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
+    const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"]];
     const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
-    const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of(VISUAL_ROWS), visual_line: fixed_table_of(VISUAL_ROWS) };
+    const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of([...VISUAL_ROWS, ["V", "to_visual_line"]]), visual_line: fixed_table_of([...VISUAL_ROWS, ["v", "to_visual"], ["V", "to_caret"]]) };
 
     // caret_keys_of in the protocol: the rows came from the extension, so each is checked again here. A bad table is undefined, and its mode keeps the fixed table. A row with an op this file does not know, or with a reserved key, is skipped.
     function table_of(rows) {
@@ -381,6 +383,7 @@
     function run_op(record, op, count) {
       if (op === "swap") swap_ends(record);
       else if (op === "yank") yank(record);
+      else if (MODE_SWITCHES.has(op)) enter({ window: record.win, browser: record.browser, tab: record.tab }, MODE_SWITCHES.get(op));
       else move(record, op, count);
     }
 
