@@ -209,19 +209,20 @@ export function matcher_keymap_of(tree: ScopeTree): CompiledKeymap {
   return { format_version: COMPILED_KEYMAP_VERSION, modes: { normal: branch(tree) }, mode_indicator: "off", which_key_delay_ms: 0, toast_ms: 0, toast_error_ms: 0 };
 }
 
-// A keymap mode's rows (`KeymapModeRow`) in the same shape, under the mode's own name, so the module walks them as it walks the tree. A leaf keeps its op in `op`. The rows never begin one another, so no leaf sits where a branch goes.
+// A keymap mode's rows (`KeymapModeRow`) in the same shape, under the mode's own name, so the module walks them as it walks the tree. A leaf keeps its op in `op`. Both validators refuse a row that begins another, so no leaf sits where a branch goes.
 export type RowsMatcherLeaf = TreeLeaf & { op: string };
 export function rows_matcher_keymap_of(mode: string, rows: readonly { keys: readonly string[]; op: string }[]): CompiledKeymap {
   const root: TreeBranch = { kind: "branch", children: {} };
+  // Defined, not assigned, so a `__proto__` token stays a key and sets no prototype.
+  const put = (at: TreeBranch, token: string, node: TreeNode): void => void Object.defineProperty(at.children, token, { value: node, enumerable: true, writable: true, configurable: true });
   for (const { keys, op } of rows) {
     let at = root;
     for (const token of keys.slice(0, -1)) {
-      const next = Object.hasOwn(at.children, token) ? at.children[token] : undefined;
-      if (next?.kind === "leaf") break;
-      at = next ?? (at.children[token] = { kind: "branch", children: {} });
+      if (!Object.hasOwn(at.children, token)) put(at, token, { kind: "branch", children: {} });
+      at = at.children[token] as TreeBranch;
     }
-    // Defined, not assigned, so a `__proto__` token stays a key and sets no prototype.
-    Object.defineProperty(at.children, keys.at(-1)!, { value: { kind: "leaf", steps: [], op } satisfies RowsMatcherLeaf, enumerable: true, writable: true, configurable: true });
+    const leaf: RowsMatcherLeaf = { kind: "leaf", steps: [], op };
+    put(at, keys.at(-1)!, leaf);
   }
   return { format_version: COMPILED_KEYMAP_VERSION, modes: { [mode]: root }, mode_indicator: "off", which_key_delay_ms: 0, toast_ms: 0, toast_error_ms: 0 };
 }

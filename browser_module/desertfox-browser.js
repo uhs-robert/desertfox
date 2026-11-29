@@ -45,7 +45,7 @@
 //                              Setting keys resets the taker's walk in `win`, so the newer keys win. module_pending gives them as { keys, source, held? } while the taker holds no keys there and the selected tab is the one they were set on. A key the taker sees in the window drops them. Returns false for a source or keys it refuses.
 //                              A listener that throws is logged and the key goes on.
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
-//   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
+//   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list, "media" the media mode key list, `keymap:<mode>` that keymap mode's root list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
 //   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, once?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes?, root_list? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. It shows the which-key root list until the first key, unless `group` is set or `root_list` is false. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
 //                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_taken` hears the extension take a line key's held text.
@@ -102,8 +102,8 @@
 //   share_item_lists(lists)    In the sandbox: the item feature lends its row table's lists, lists = { lists(doc) }, the list roots of a page of its table, so chrome hints label them for `I`. The first one stays.
 //   item_lists()               In the sandbox: those lists, or undefined while no feature lent them.
 //   share_keymap_modes(matcher)  In the sandbox: the commands feature lends the shared matcher for the keymap modes, matcher = { feed(win, mode, event), reset(win, mode?) }, so a surface walks the state's rows of its mode.
-//                              feed gives { op } for a row the key ends, { pending: true } for keys that begin a longer row, and undefined for a key no row takes or a mode with no rows. It reports the half-typed keys itself (set_pending_keys with the mode as the source).
-//                              reset drops what `win` holds half typed, of `mode` only when given. The first one stays.
+//                              feed gives { op } for a row the key ends, { pending: true } for keys that begin a longer row, and undefined for a key no row takes or a mode with no rows. It reports the half-typed keys itself (set_pending_keys with the source `keymap:<mode>`), and starts again when another source took the pending keys.
+//                              reset drops what `win` holds half typed, of `mode` only when given. A surface calls it when its surface opens or closes. The first one stays.
 //   keymap_modes()             In the sandbox: that matcher, or undefined while no feature lent one.
 //   keep_picked_links(tag, pairs, tab)  In the sandbox: a copy pick of a page hint session leaves its [address, text] pairs here, under the session's number and the tab it was picked in. A later call replaces them.
 //   take_picked_links(tag, tab)  In the sandbox: those pairs once, for `page_links.read` with the scope `picked:<tag>`, only for the same session and tab, or undefined.
@@ -313,7 +313,7 @@
 
     // ---- The channel: the state the extension writes, the hello the module writes.
 
-    const KEY_TOKEN = /^[^\s\p{Cc}]{1,24}$/u;
+    const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
     // The extension fills and checks every arg through its command schema, so the module checks the shape only. A row it cannot run (a command no feature defined, an arg of the wrong shape) is skipped, not fatal: a newer extension can send rows an older module does not know.
@@ -1054,8 +1054,8 @@
     const pending_watchers = new Set();
     // Per window, the walk handle of the one-shot normal prefix (`key_walk` with `once`) that waits for its command. Only that handle clears it, so a walk that ended late leaves a newer walk's mark alone, and a closed window is not held.
     let once_walks = new WeakMap();
-    // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group. Then each keymap mode, whose panels sit in `which_key.keymap_modes`.
-    const PENDING_SOURCES = ["sidebar", "range", "devtools", "popup"];
+    // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group. Then `keymap:` and each keymap mode's name, whose panels sit apart in `which_key.keymap_modes`, so a mode may share a name with a set.
+    const PENDING_SOURCES = ["sidebar", "range", "devtools", "keymap:popup"];
     // Per window, the keys a feature set with set_pending_keys and the tab selected then.
     let outside_pending = new WeakMap();
     // A taker reset ends every walk of the window (all windows without one), and the walk's own end is not called then.

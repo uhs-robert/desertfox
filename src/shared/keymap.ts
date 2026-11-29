@@ -7,6 +7,8 @@ import type { KeyBinding } from "./invocation.ts";
 export type KeymapMode = Mode | "browser";
 // The sections a keymap file may bind: every mode plus `browser`.
 export const KEYMAP_MODES = [...MODES, "browser"] as const;
+// The modes the generated keymap docs and the help page leave out: the browser module does not run their keys yet, so a listed key would do nothing. The keymap still binds them, and a user section for them compiles.
+export const UNLISTED_KEYMAP_MODES: readonly KeymapMode[] = ["popup"];
 
 // Vim-style key sequence, for example `J`, `sa`, `<A-j>`, `<S-Escape>`.
 // `null` removes a default binding when a user keymap overrides it.

@@ -758,11 +758,13 @@ function define(core) {
     field_key,
   });
 
+  // A keymap mode's half-typed keys go to the core under their own source, apart from its other panel sets.
+  const pending_source = (mode) => `keymap:${mode}`;
   function end_mode_walk(win, mode) {
     const walk = mode_walks.get(win);
     if (!walk || (mode !== undefined && walk.mode !== mode)) return;
     mode_walks.delete(win);
-    core.set_pending_keys(win, walk.mode, undefined);
+    core.set_pending_keys(win, pending_source(walk.mode), undefined);
   }
   // The mode name is no count mode of the matcher, so a digit or `"` is a plain key here.
   function feed_mode(win, mode, event) {
@@ -772,19 +774,20 @@ function define(core) {
     if (!rows) return void end_mode_walk(win);
     const text = JSON.stringify(rows);
     let walk = mode_walks.get(win);
-    if (walk?.mode !== mode || walk.text !== text) {
+    // Another key in the window or another feature's keys took the core's pending keys, so the panel is gone: a half-typed sequence starts again rather than finish unseen.
+    const lost_panel = walk?.pending === true && core.module_pending(win)?.source !== pending_source(mode);
+    if (walk?.mode !== mode || walk.text !== text || lost_panel) {
       end_mode_walk(win);
-      walk = { mode, text, matcher: create_matcher(rows_matcher_keymap_of(mode, rows)) };
+      walk = { mode, text, matcher: create_matcher(rows_matcher_keymap_of(mode, rows)), pending: false };
       mode_walks.set(win, walk);
     }
     const result = walk.matcher.feed(mode, token);
-    if (result.kind_ === "pending") {
-      core.set_pending_keys(win, mode, result.keys, { held: result.held_ !== undefined });
-      return { pending: true };
-    }
     // A match inside a hold keeps its group open, and the panel with it.
-    if (result.kind_ === "match" && result.held_?.length > 0) core.set_pending_keys(win, mode, result.keys, { held: true });
-    else core.set_pending_keys(win, mode, undefined);
+    const held_match = result.kind_ === "match" && result.held_?.length > 0;
+    walk.pending = result.kind_ === "pending" || held_match;
+    if (walk.pending) core.set_pending_keys(win, pending_source(mode), result.keys, { held: result.held_ !== undefined });
+    else core.set_pending_keys(win, pending_source(mode), undefined);
+    if (result.kind_ === "pending") return { pending: true };
     return result.kind_ === "match" ? { op: result.leaf.op } : undefined;
   }
   core.share_keymap_modes?.({ feed: feed_mode, reset: end_mode_walk });

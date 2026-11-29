@@ -11,6 +11,7 @@ import { ROLES } from "../shared/theme/roles.ts";
 import type { Role } from "../shared/theme/roles.ts";
 import { token_name } from "../shared/theme/tokens.ts";
 import type { KeymapMode } from "../shared/keymap.ts";
+import { UNLISTED_KEYMAP_MODES } from "../shared/keymap.ts";
 import type { Prompt } from "../shared/invocation.ts";
 import { LIVE_KEY, token_label } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeNode } from "../shared/prefix_tree.ts";
@@ -91,7 +92,7 @@ export type HelpModel = {
   site_rules_for: (address: string) => SiteRulesView;
 };
 
-const MODE_ORDER: readonly KeymapMode[] = [...MODES, "browser"];
+const MODE_ORDER: readonly KeymapMode[] = ([...MODES, "browser"] as KeymapMode[]).filter((mode) => !UNLISTED_KEYMAP_MODES.includes(mode));
 
 function param_row(param: ParamDef, subject: ParamDef | undefined, positional: readonly ParamDef[]): ParamRow {
   let values = "";

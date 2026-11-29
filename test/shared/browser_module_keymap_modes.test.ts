@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, KEYMAP_MODE_FEATURES, KEYMAP_MODE_NAMES, KEYMAP_MODE_OPS, MAX_KEY_ROWS, MAX_SEQUENCE_KEYS, keymap_modes_of, validate_module_state, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, KEYMAP_MODE_FEATURES, KEYMAP_MODE_NAMES, KEYMAP_MODE_OPS, MAX_SEQUENCE_KEYS, keymap_modes_of, validate_module_state, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { rows_matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
+import { BAD_POPUP_TABLES } from "../support/keymap_mode_rows.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 
 const row = (keys: string[], op: string) => ({ keys, op });
@@ -23,19 +24,7 @@ test("the rows keep chords and sequences up to the matcher's depth, and skip a r
 });
 
 test("a bad popup table is dropped whole: a row that begins another, a bad token, too many keys or rows, a bad shape", () => {
-  for (const bad of [
-    [row(["g"], "first"), row(["g", "g"], "first")],
-    [row(["j"], "down"), row(["j"], "up")],
-    [row(["j k"], "down")],
-    [row(["‮"], "down")],
-    [row([""], "down")],
-    [row([], "down")],
-    [row(Array.from({ length: MAX_SEQUENCE_KEYS + 1 }, () => "a"), "down")],
-    Array.from({ length: MAX_KEY_ROWS + 1 }, (_, index) => row([`F${index}`], "down")),
-    [{ keys: "j", op: "down" }],
-    [{ keys: ["j"], op: 3 }],
-    "junk",
-  ]) assert.equal(keymap_modes_of({ popup: bad }), undefined, JSON.stringify(bad));
+  for (const bad of BAD_POPUP_TABLES) assert.equal(keymap_modes_of({ popup: bad }), undefined, JSON.stringify(bad));
   assert.equal(keymap_modes_of({ devtools: [row(["j"], "down")] }), undefined, "an unknown mode name");
   assert.equal(keymap_modes_of("junk"), undefined);
 });
@@ -73,4 +62,11 @@ test("the rows walk in the shared matcher: a sequence waits, a match gives its o
   assert.equal(op("x"), "no_match");
   assert.equal(op("g"), "pending");
   assert.equal(op("j"), "down", "a stray key after a prefix tries again as a first key");
+});
+
+test("a __proto__ token stays a key of the rows' branches and sets no prototype", () => {
+  const root = rows_matcher_keymap_of("popup", [row(["__proto__", "a"], "down"), row(["b", "__proto__"], "up")]).modes["popup" as never] as { children: Record<string, { children?: object }> };
+  assert.deepEqual(Object.keys(root.children), ["__proto__", "b"]);
+  assert.equal(Object.getPrototypeOf(root.children), Object.prototype);
+  assert.equal(Object.getPrototypeOf(root.children["b"]!.children), Object.prototype);
 });

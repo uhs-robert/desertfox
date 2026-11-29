@@ -343,14 +343,15 @@
   }
   function rows_matcher_keymap_of(mode, rows) {
     const root = { kind: "branch", children: {} };
+    const put = (at, token, node) => void Object.defineProperty(at.children, token, { value: node, enumerable: true, writable: true, configurable: true });
     for (const { keys, op } of rows) {
       let at = root;
       for (const token of keys.slice(0, -1)) {
-        const next = Object.hasOwn(at.children, token) ? at.children[token] : void 0;
-        if (next?.kind === "leaf") break;
-        at = next ?? (at.children[token] = { kind: "branch", children: {} });
+        if (!Object.hasOwn(at.children, token)) put(at, token, { kind: "branch", children: {} });
+        at = at.children[token];
       }
-      Object.defineProperty(at.children, keys.at(-1), { value: { kind: "leaf", steps: [], op }, enumerable: true, writable: true, configurable: true });
+      const leaf = { kind: "leaf", steps: [], op };
+      put(at, keys.at(-1), leaf);
     }
     return { format_version: COMPILED_KEYMAP_VERSION, modes: { [mode]: root }, mode_indicator: "off", which_key_delay_ms: 0, toast_ms: 0, toast_error_ms: 0 };
   }
@@ -973,11 +974,12 @@
       ignores: is_ignored,
       field_key
     });
+    const pending_source = (mode) => `keymap:${mode}`;
     function end_mode_walk(win, mode) {
       const walk = mode_walks.get(win);
       if (!walk || mode !== void 0 && walk.mode !== mode) return;
       mode_walks.delete(win);
-      core2.set_pending_keys(win, walk.mode, void 0);
+      core2.set_pending_keys(win, pending_source(walk.mode), void 0);
     }
     function feed_mode(win, mode, event) {
       const token = event_to_token(event);
@@ -986,18 +988,18 @@
       if (!rows) return void end_mode_walk(win);
       const text = JSON.stringify(rows);
       let walk = mode_walks.get(win);
-      if (walk?.mode !== mode || walk.text !== text) {
+      const lost_panel = walk?.pending === true && core2.module_pending(win)?.source !== pending_source(mode);
+      if (walk?.mode !== mode || walk.text !== text || lost_panel) {
         end_mode_walk(win);
-        walk = { mode, text, matcher: create_matcher(rows_matcher_keymap_of(mode, rows)) };
+        walk = { mode, text, matcher: create_matcher(rows_matcher_keymap_of(mode, rows)), pending: false };
         mode_walks.set(win, walk);
       }
       const result = walk.matcher.feed(mode, token);
-      if (result.kind_ === "pending") {
-        core2.set_pending_keys(win, mode, result.keys, { held: result.held_ !== void 0 });
-        return { pending: true };
-      }
-      if (result.kind_ === "match" && result.held_?.length > 0) core2.set_pending_keys(win, mode, result.keys, { held: true });
-      else core2.set_pending_keys(win, mode, void 0);
+      const held_match = result.kind_ === "match" && result.held_?.length > 0;
+      walk.pending = result.kind_ === "pending" || held_match;
+      if (walk.pending) core2.set_pending_keys(win, pending_source(mode), result.keys, { held: result.held_ !== void 0 });
+      else core2.set_pending_keys(win, pending_source(mode), void 0);
+      if (result.kind_ === "pending") return { pending: true };
       return result.kind_ === "match" ? { op: result.leaf.op } : void 0;
     }
     core2.share_keymap_modes?.({ feed: feed_mode, reset: end_mode_walk });

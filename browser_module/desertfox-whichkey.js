@@ -138,7 +138,8 @@
     const MAX_WHICH_KEY_PANELS = 256;
     const MAX_WHICH_KEY_MODE_PANELS = 16;
     const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
-    const KEYMAP_MODE_NAMES = ["popup"];
+    const MAX_KEYMAP_MODES = 8;
+    const KEYMAP_MODE_NAME = /^[a-z][a-z_]{0,23}$/;
     const MAX_WHICH_KEY_ROWS = 80;
     const MAX_WHICH_KEY_TITLE_PARTS = 8;
     const MAX_WHICH_KEY_LABEL_CHARS = 60;
@@ -216,19 +217,21 @@
       const hint = value.hint === void 0 ? void 0 : read_panel(value.hint);
       if (value.hint !== void 0 && !hint) return void 0;
       if (value.keymap_modes !== void 0 && !is_record(value.keymap_modes)) return void 0;
-      const mode_roots = /* @__PURE__ */ new Map();
-      for (const name of KEYMAP_MODE_NAMES) {
-        const given = value.keymap_modes?.[name];
-        if (given === void 0) continue;
+      const mode_names = Object.keys(value.keymap_modes ?? {});
+      if (mode_names.length > MAX_KEYMAP_MODES || !mode_names.every((name) => KEYMAP_MODE_NAME.test(name))) return void 0;
+      const keymap_panels = /* @__PURE__ */ new Map();
+      const keymap_roots = /* @__PURE__ */ new Map();
+      for (const name of mode_names) {
+        const given = value.keymap_modes[name];
         const set = is_record(given) ? read_panels(given.panels, MAX_WHICH_KEY_MODE_PANELS) : void 0;
         const mode_root = is_record(given) && given.root !== void 0 ? read_panel(given.root) : void 0;
         if (!set || given.root !== void 0 && !mode_root) return void 0;
-        modes.set(name, set);
-        if (mode_root) mode_roots.set(name, mode_root);
+        keymap_panels.set(name, set);
+        if (mode_root) keymap_roots.set(name, mode_root);
       }
       const media = value.media === void 0 ? void 0 : read_panel(value.media);
       if (value.media !== void 0 && !media) return void 0;
-      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, mode_roots, media };
+      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, keymap_panels, keymap_roots, media };
     }
     let cached = { holder: void 0, table: void 0, theme: void 0 };
     function table_and_theme() {
@@ -283,7 +286,9 @@
     };
     let sequence_table;
     const same_keys = (left, right) => left.length === right.length && left.every((key, index) => key === right[index]);
-    const panels_of = (table, source) => source === void 0 ? table.panels : table.modes.get(source);
+    const KEYMAP_SOURCE = "keymap:";
+    const keymap_mode_of = (name) => typeof name === "string" && name.startsWith(KEYMAP_SOURCE) ? name.slice(KEYMAP_SOURCE.length) : void 0;
+    const panels_of = (table, source) => source === void 0 ? table.panels : keymap_mode_of(source) !== void 0 ? table.keymap_panels.get(keymap_mode_of(source)) : table.modes.get(source);
     const follow_prefix = create_which_key_timer(
       () => sequence_table?.table.delay_ms,
       (prefix, is_current, drawn) => {
@@ -328,7 +333,7 @@
         return end_sequence();
       }
       const shown = table_and_theme();
-      const panel = which === "media" ? shown?.table?.media : which === "hint" ? shown?.table?.hint : KEYMAP_MODE_NAMES.includes(which) ? shown?.table?.mode_roots.get(which) : shown?.table?.root;
+      const panel = keymap_mode_of(which) !== void 0 ? shown?.table?.keymap_roots.get(keymap_mode_of(which)) : which === "media" ? shown?.table?.media : which === "hint" ? shown?.table?.hint : shown?.table?.root;
       if (!panel) return;
       end_sequence();
       close_root();

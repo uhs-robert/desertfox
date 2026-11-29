@@ -658,8 +658,7 @@ test("the feature's copy of the names and limits equals src/shared", () => {
   assert.deepEqual(JSON.parse(/const WHICH_KEY_BORDERS = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_BORDERS);
   assert.equal(constant("MAX_WHICH_KEY_MODE_PANELS"), String(protocol.MAX_WHICH_KEY_MODE_PANELS));
   assert.deepEqual(JSON.parse(/const WHICH_KEY_MODE_SOURCES = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_MODE_SOURCES);
-  assert.deepEqual(JSON.parse(/const KEYMAP_MODE_NAMES = (\[[^\]]*\]);/.exec(source)![1]!), protocol.KEYMAP_MODE_NAMES);
-  assert.deepEqual(JSON.parse(/const PENDING_SOURCES = (\[[^\]]*\]);/.exec(source_of("desertfox-browser.js"))![1]!), [...protocol.WHICH_KEY_MODE_SOURCES, ...protocol.KEYMAP_MODE_NAMES], "the core's list of sources");
+  assert.deepEqual(JSON.parse(/const PENDING_SOURCES = (\[[^\]]*\]);/.exec(source_of("desertfox-browser.js"))![1]!), [...protocol.WHICH_KEY_MODE_SOURCES, ...protocol.KEYMAP_MODE_NAMES.map((name) => `keymap:${name}`)], "the core's list of sources");
   const roles = JSON.parse(/const THEME_ROLES = (\[[^\]]*\]);/.exec(source)![1]!) as string[];
   assert.ok(roles.every((role) => (protocol.BAR_ROLES as readonly string[]).includes(role)));
 });
@@ -827,12 +826,12 @@ test("a keymap mode's half-typed keys show its own panel, and show_root_list wit
   const g = { title: ["+g"], rows: [{ keys: "g", command: "First item" }] };
   const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, keymap_modes: { popup: { root: popup, panels: { g } } } } }) });
   const win = window_of(window);
-  assert.equal(core.set_pending_keys(win, "popup", ["g"]), true);
+  assert.equal(core.set_pending_keys(win, "keymap:popup", ["g"]), true);
   window.run_timers();
   assert.deepEqual(shown()?.rows, ["g➜First item"]);
-  core.set_pending_keys(win, "popup", undefined);
+  core.set_pending_keys(win, "keymap:popup", undefined);
   assert.equal(shown(), undefined);
-  (core as unknown as { show_root_list(win: unknown, which: string): void }).show_root_list(win, "popup");
+  (core as unknown as { show_root_list(win: unknown, which: string): void }).show_root_list(win, "keymap:popup");
   assert.deepEqual(shown()?.rows, ["j➜Next item", "g➜+1 key"]);
   core.hide_root_list(win);
   (core as unknown as { show_root_list(win: unknown, which: string): void }).show_root_list(win, "devtools");
@@ -840,3 +839,19 @@ test("a keymap mode's half-typed keys show its own panel, and show_root_list wit
 });
 
 const rows_of_root = () => TABLE.root!.rows.map((row) => `${row.keys}➜${row.command}`);
+
+test("a keymap mode named devtools keeps its panels and root list apart from the devtools set and the root list", () => {
+  const devtools_root = { title: ["devtools"], rows: [{ keys: "x", command: "Mode root" }] };
+  const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, keymap_modes: { devtools: { root: devtools_root, panels: { g: { title: ["+g"], rows: [{ keys: "q", command: "Mode g" }] } } } } } }) });
+  const win = window_of(window);
+  core.set_pending_keys(win, "devtools", ["g"], { held: true });
+  window.run_timers();
+  assert.deepEqual(shown()?.rows, TABLE.modes!.devtools!["g"]!.rows.map((row) => `${row.keys}➜${row.command}`), "the keymap mode replaced the devtools set");
+  core.set_pending_keys(win, "devtools", undefined);
+  const show = (which: string) => (core as unknown as { show_root_list(win: unknown, which: string): void }).show_root_list(win, which);
+  show("keymap:devtools");
+  assert.deepEqual(shown()?.rows, ["x➜Mode root"]);
+  core.hide_root_list(win);
+  show("devtools");
+  assert.deepEqual(shown()?.rows, rows_of_root(), "the keymap mode took the plain root list");
+});

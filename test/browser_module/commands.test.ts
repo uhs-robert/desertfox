@@ -12,6 +12,7 @@ import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { event_to_token } from "../../src/shared/keys/token.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
+import { BAD_POPUP_TABLES } from "../support/keymap_mode_rows.ts";
 import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, PAGE_KEYS_FILE, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
@@ -1705,14 +1706,14 @@ test("the keymap mode matcher walks the state's popup rows, reports its half-typ
   assert.deepEqual(feed("j"), { op: "down" });
   assert.deepEqual(feed("n", { ctrlKey: true }), { op: "down" });
   assert.deepEqual(feed("g"), { pending: true });
-  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"], source: "popup" });
+  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"], source: "keymap:popup" });
   assert.deepEqual(feed("g"), { op: "first" });
   assert.equal(core.module_pending(win), undefined);
   assert.equal(feed("x"), null, "a key with no row of a known op");
   assert.equal(feed("j", { shiftKey: false, key: "Shift" }), null, "a modifier alone");
   assert.deepEqual(feed("g"), { pending: true });
   modes.reset(win, "other");
-  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"], source: "popup" }, "a reset of another mode ended this one");
+  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"], source: "keymap:popup" }, "a reset of another mode ended this one");
   firefox.write_state(state({ keymap_modes: { popup: [{ keys: ["g", "t"], op: "last" }] } }));
   assert.equal(feed("t"), null, "new rows kept the old walk");
   assert.deepEqual(feed("g"), { pending: true });
@@ -1721,6 +1722,32 @@ test("the keymap mode matcher walks the state's popup rows, reports its half-typ
   modes.reset(win, "popup");
   assert.equal(core.module_pending(win), undefined);
   firefox.write_state(state({ keymap_modes: { popup: [{ keys: ["g"], op: "first" }, { keys: ["g", "g"], op: "first" }] } }));
-  assert.equal(feed("g"), null, "a bad table walks");
+  assert.equal(feed("g"), null, "a bad table still walks");
   assert.equal((core as unknown as { keymap_mode_rows(win: unknown, mode: string): unknown }).keymap_mode_rows(win, "popup"), undefined);
+});
+
+test("the core's copy of the keymap mode validator drops every bad popup table the protocol's drops", () => {
+  const { firefox, core, window: fake } = started();
+  const win = vm.runInContext("globalThis", fake.win.context!);
+  const rows = () => (core as unknown as { keymap_mode_rows(win: unknown, mode: string): unknown }).keymap_mode_rows(win, "popup");
+  for (const bad of BAD_POPUP_TABLES) {
+    firefox.write_state(state({ keymap_modes: { popup: bad } }));
+    assert.equal(rows(), undefined, JSON.stringify(bad));
+  }
+  firefox.write_state(state({ keymap_modes: { popup: [{ keys: ["j"], op: "down" }] } }));
+  assert.ok(rows(), "a good table");
+});
+
+test("a mode walk whose pending keys another source took starts again, so g then a page key then g is no gg", () => {
+  const { core, window: fake, type } = started({ written: state({ keymap_modes: { popup: [{ keys: ["g", "g"], op: "first" }, { keys: ["j"], op: "down" }] } }) });
+  const win = vm.runInContext("globalThis", fake.win.context!);
+  const modes = (core as unknown as { keymap_modes(): { feed(win: unknown, mode: string, event: FakeEvent): unknown } }).keymap_modes();
+  const feed = (key: string) => plain(modes.feed(win, "popup", key_event(key)) ?? null);
+  assert.deepEqual(feed("g"), { pending: true });
+  (core as unknown as { set_pending_keys(win: unknown, source: string, keys: string[]): boolean }).set_pending_keys(win, "sidebar", ["c"]);
+  assert.deepEqual(feed("g"), { pending: true }, "the sidebar's keys left the old walk");
+  assert.deepEqual(feed("g"), { op: "first" });
+  assert.deepEqual(feed("g"), { pending: true });
+  type("g");
+  assert.deepEqual(feed("g"), { pending: true }, "the page's g left the old walk");
 });
