@@ -349,7 +349,7 @@ function start(core) {
 
   // The normal walk takes at most this many count digits (MAX_COUNT_DIGITS in desertfox-commands.js).
   const MAX_COUNT_EVENTS = 6;
-  const fresh_typed = () => ({ count: 0, count_events: [], prefix: undefined, prefix_event: undefined });
+  const fresh_typed = () => ({ count: 0, count_events: [], prefix: undefined, prefix_event: undefined, row_keys: undefined });
 
   // The op `token` ends in `table`, after the record's half-typed prefix, or undefined. A count and a prefix sit on the record, so they end with the mode.
   function op_after(record, table, token, event) {
@@ -357,6 +357,8 @@ function start(core) {
     const prefix = typed.prefix;
     typed.prefix = undefined;
     const after_prefix = prefix === undefined ? undefined : table.ops.get(`${prefix} ${token}`);
+    // The row the last lookup ended, for the macro report: a prefix counts only when it made the row.
+    typed.row_keys = after_prefix === undefined ? [token] : [prefix, token];
     if (after_prefix !== undefined) return after_prefix;
     if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
       typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
@@ -417,9 +419,9 @@ function start(core) {
         return true;
       }
       if (op === undefined) return false;
-      // The mode is read before the op, which can change it, and the keys are the row the table ended: the held prefix only when it made a row.
+      // The mode is read before the op, which can change it.
       const row_mode = record.mode;
-      const row_keys = prefix !== undefined && table_for(row_mode).ops.has(`${prefix} ${token}`) ? [prefix, token] : [token];
+      const row_keys = record.typed.row_keys;
       const ran = run_op(record, op, count) ?? true;
       if (op !== "none") core.macro_report?.(win, browser, row_mode, row_keys, typed_count, event);
       return ran;
@@ -879,17 +881,23 @@ function start(core) {
   // A replay runs a row of the mode only while the mode holds the tab, as a typed key does. The row is the one of the mode the record is in now.
   core.define_mode_replay?.(MODE_OWNER, {
     modes: ITEM_KEY_MODES,
-    run({ window: win, browser, rows, count }) {
+    async run({ window: win, browser, rows, count }) {
       const record = modes.get(win);
       if (!record || record.browser !== browser) return { ok: false, error: "Not in item mode" };
-      if (record.content ? browser.innerWindowID !== record.inner : list_gone(record)) {
-        leave(win);
-        return { ok: false, error: "Not in item mode" };
-      }
-      const keys = rows.get(record.mode);
-      if (!keys) return { ok: false, error: `Not in ${[...rows.keys()][0].replace("_", " ")} mode` };
       try {
-        return replay_row(record, keys, count);
+        // A restricted host's ops queue on the record's chain. The step runs after the queued ones and answers after its own, so a bad reply stops the replay at the step that met it.
+        if (record.content) await record.chain;
+        if (modes.get(win) !== record) return { ok: false, error: "Not in item mode" };
+        if (record.content ? browser.innerWindowID !== record.inner : list_gone(record)) {
+          leave(win);
+          return { ok: false, error: "Not in item mode" };
+        }
+        const keys = rows.get(record.mode);
+        if (!keys) return { ok: false, error: `Not in ${[...rows.keys()][0].replace("_", " ")} mode` };
+        const done = replay_row(record, keys, count);
+        if (!done.ok || !record.content || modes.get(win) !== record) return done;
+        await record.chain;
+        return modes.get(win) === record ? done : { ok: false, error: "The step did not run" };
       } catch (error) {
         core.log_once(`item mode ended after an error: ${error}`);
         leave(win);

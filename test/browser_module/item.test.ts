@@ -1072,8 +1072,10 @@ function replayer(w: Pick<ReturnType<typeof world>, "firefox" | "a" | "key_windo
   async function replay(rows: string, count = 0) {
     const id = `r${next_id++}`;
     w.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id, kind: "macro.mode_replay_step", args: { tab_id, rows, count }, sent_at: Date.now() }]);
-    await flush();
-    const reply = (w.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { reply_to?: string; ok?: boolean; error?: string }[]).find((each) => each.reply_to === id);
+    // A restricted host's step answers after its frame request, so the reply may come later than the first flush.
+    const reply_of = () => (w.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { reply_to?: string; ok?: boolean; error?: string }[] | undefined)?.find((each) => each.reply_to === id);
+    for (let turn = 0; turn < 40 && !reply_of(); turn++) await flush();
+    const reply = reply_of();
     return reply && (({ ok, error }) => ({ ok, ...(error !== undefined && { error }) }))(plain(reply));
   }
   return { tab_id, mode_steps, replay };
@@ -1186,14 +1188,61 @@ test("on a restricted host a macro records the row at the key, and a replay goes
   w.answer(1, w.view(130));
   await flush();
   assert.deepEqual(w.asked().slice(1).map(({ data }) => [data.op, data.count]), [["down", 2], ["up", 4]]);
+  let settled = false;
+  void replaying.then(() => (settled = true));
+  await flush();
+  assert.equal(settled, false, "the step answers only after the frame script answered its op");
+  w.answer(2, w.view(90));
   assert.deepEqual(await replaying, { ok: true });
   assert.deepEqual(r.mode_steps(), [step("j", 2)], "a replay records nothing");
   const before = w.asked().length;
   for (const rows of ["item:<Enter>", "item:<C-Enter>", "item:<Space>"]) assert.deepEqual(await r.replay(rows), { ok: false, error: "A macro cannot press a page control" }, rows);
   assert.equal(w.asked().length, before, "no press reached the frame script");
-  assert.deepEqual(await r.replay("item:v"), { ok: true });
-  assert.deepEqual(await r.replay("item:<Escape>\nitem_visual:<Escape>"), { ok: true }, "the range ends first");
+  const pump = async (replaying: Promise<unknown>) => {
+    let done = false;
+    void replaying.then(() => (done = true));
+    for (let index = 0; !done && index < 20; index++) {
+      await flush();
+      const last = w.asked().length - 1;
+      if (!done && last >= 0) w.answer(last, w.view(90));
+    }
+    return replaying;
+  };
+  assert.deepEqual(await pump(r.replay("item:v")), { ok: true });
+  assert.deepEqual(await pump(r.replay("item:<Escape>\nitem_visual:<Escape>")), { ok: true }, "the range ends first");
   assert.deepEqual(await r.replay("item_visual:<Escape>"), { ok: false, error: "Not in item visual mode" }, "the record is in item mode after the range ended");
   assert.deepEqual(await r.replay("item:<Escape>"), { ok: true });
   assert.equal(w.owner(), undefined);
+});
+
+test("on a restricted host a replayed Escape runs after the queued op, and a bad frame reply stops the replay at its step", async () => {
+  const w = content_world({ macro: true });
+  const r = replayer(w);
+  await w.start();
+  w.key("j");
+  const escaping = r.replay("item:<Escape>\nitem_visual:<Escape>");
+  await flush();
+  assert.equal(w.owner(), "item", "the mode stays until the queued op ran");
+  w.answer(1, w.view(130));
+  assert.deepEqual(await escaping, { ok: true });
+  assert.equal(w.owner(), undefined);
+  assert.deepEqual(w.asked().filter(({ name }) => name === "op").map(({ data }) => data.op), ["down"], "the queued op was asked before the mode ended");
+
+  const bad = content_world({ macro: true });
+  const bad_replay = replayer(bad);
+  await bad.start();
+  const failing = bad_replay.replay("item:j");
+  await flush();
+  bad.answer(1, { error: "gone" });
+  assert.deepEqual(await failing, { ok: false, error: "The step did not run" });
+  assert.equal(bad.owner(), undefined);
+});
+
+test("a prefix that made no row is not in the report: x j in a range that binds only x k ends it and reports the item mode's j", () => {
+  const table: ItemKeys = { item: [{ keys: ["j"], op: "down" }, { keys: ["x", "j"], op: "up" }, { keys: ["v"], op: "visual" }], item_visual: [{ keys: ["x", "k"], op: "up" }, { keys: ["v"], op: "end_visual" }] };
+  const w = world({ macro: true, table });
+  const r = replayer(w);
+  w.run();
+  w.typed("v", "x", "j");
+  assert.deepEqual(r.mode_steps(), [{ mode: "item", keys: "v", count: 0, tab_id: r.tab_id }, { mode: "item", keys: "j", count: 0, tab_id: r.tab_id }]);
 });

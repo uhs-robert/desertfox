@@ -619,12 +619,13 @@
     let user_tables = /* @__PURE__ */ new Map();
     const table_for = (mode) => user_tables.get(mode) ?? EMPTY_TABLE;
     const MAX_COUNT_EVENTS = 6;
-    const fresh_typed = () => ({ count: 0, count_events: [], prefix: void 0, prefix_event: void 0 });
+    const fresh_typed = () => ({ count: 0, count_events: [], prefix: void 0, prefix_event: void 0, row_keys: void 0 });
     function op_after(record, table, token, event) {
       const typed = record.typed;
       const prefix = typed.prefix;
       typed.prefix = void 0;
       const after_prefix = prefix === void 0 ? void 0 : table.ops.get(`${prefix} ${token}`);
+      typed.row_keys = after_prefix === void 0 ? [token] : [prefix, token];
       if (after_prefix !== void 0) return after_prefix;
       if (/^[1-9]$/.test(token) || token === "0" && typed.count > 0) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
@@ -680,7 +681,7 @@
         }
         if (op === void 0) return false;
         const row_mode = record.mode;
-        const row_keys = prefix !== void 0 && table_for(row_mode).ops.has(`${prefix} ${token}`) ? [prefix, token] : [token];
+        const row_keys = record.typed.row_keys;
         const ran = run_op(record, op, count) ?? true;
         if (op !== "none") core2.macro_report?.(win, browser, row_mode, row_keys, typed_count, event);
         return ran;
@@ -1066,17 +1067,22 @@
     });
     core2.define_mode_replay?.(MODE_OWNER, {
       modes: ITEM_KEY_MODES,
-      run({ window: win, browser, rows, count }) {
+      async run({ window: win, browser, rows, count }) {
         const record = modes.get(win);
         if (!record || record.browser !== browser) return { ok: false, error: "Not in item mode" };
-        if (record.content ? browser.innerWindowID !== record.inner : list_gone(record)) {
-          leave(win);
-          return { ok: false, error: "Not in item mode" };
-        }
-        const keys = rows.get(record.mode);
-        if (!keys) return { ok: false, error: `Not in ${[...rows.keys()][0].replace("_", " ")} mode` };
         try {
-          return replay_row(record, keys, count);
+          if (record.content) await record.chain;
+          if (modes.get(win) !== record) return { ok: false, error: "Not in item mode" };
+          if (record.content ? browser.innerWindowID !== record.inner : list_gone(record)) {
+            leave(win);
+            return { ok: false, error: "Not in item mode" };
+          }
+          const keys = rows.get(record.mode);
+          if (!keys) return { ok: false, error: `Not in ${[...rows.keys()][0].replace("_", " ")} mode` };
+          const done = replay_row(record, keys, count);
+          if (!done.ok || !record.content || modes.get(win) !== record) return done;
+          await record.chain;
+          return modes.get(win) === record ? done : { ok: false, error: "The step did not run" };
         } catch (error) {
           core2.log_once(`item mode ended after an error: ${error}`);
           leave(win);

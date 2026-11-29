@@ -163,6 +163,17 @@ export async function run_cases(context) {
     await press_keys("@", "a");
     await box_on_card(2);
     expect(await mode_is("ITEM")(), "the replay left ITEM");
+    await in_background(`browser.storage.local.remove("desertfox_register_b")`);
+    await press_keys("q", "b");
+    await poll_until("the tree to ask for the module's keys", async () => (await steps.session_value("desertfox_browser_module_state"))?.tree?.records_keys === true, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await press_keys("q");
+    await poll_until("the macro in register b", async () => Array.isArray(await in_background(`browser.storage.local.get("desertfox_register_b").then((items) => items.desertfox_register_b ?? null)`)), { timeout_ms: 5000 });
+    await start_item();
+    await press_keys("@", "b");
+    await poll_until("the replayed Escape to end ITEM", mode_is("NORMAL"), { timeout_ms: 5000 });
+    expect((await box_top()) === null, "the box stayed after the replayed Escape");
   });
 
   await item_case("Enter on a card follows its link at once, and the load ends the mode", async () => {

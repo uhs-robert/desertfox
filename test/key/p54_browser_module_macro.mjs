@@ -232,7 +232,10 @@ export async function run_cases(context) {
     await poll_until("the box gone", async () => (await box_top()) === null, { timeout_ms: 5000 });
     await press_keys("q");
     await poll_until("q to end the recording", async () => (await recording()) === null);
-    await poll_until("the macro in register b", async () => Array.isArray(await in_background(`browser.storage.local.get("desertfox_register_b").then((items) => items.desertfox_register_b ?? null)`)));
+    const escape_macro = () => in_background(`browser.storage.local.get("desertfox_register_b").then((items) => items.desertfox_register_b ?? null)`);
+    await poll_until("the macro in register b", async () => Array.isArray(await escape_macro()));
+    const escape_ids = (await escape_macro()).map((step) => step.id);
+    expect(JSON.stringify(escape_ids) === JSON.stringify(["mode.escape"]), `register b holds ${JSON.stringify(escape_ids)}, not Escape`);
     await start_item();
     await press_keys("@", "b");
     await poll_until("the replayed Escape to end ITEM", async () => (await box_top()) === null, { timeout_ms: 5000 });
