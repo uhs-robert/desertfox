@@ -1,4 +1,4 @@
-// Item mode on about: pages through the browser module: I labels the lists of about:addons and a pick starts ITEM there, one list starts at once on about:downloads and about:config, j k G and a count move the box, Enter opens an add-on's details and the mode ends with its list.
+// Item mode on about: pages through the browser module: I labels the lists of about:addons and a pick starts ITEM there, one list starts at once on about:downloads and about:config, j k G and a count move the box, Enter opens an add-on's details and the mode ends with its list, and Enter on a download row goes on to Firefox's list.
 // On about:config a Space on a boolean marks its toggle and writes nothing until the user's own Enter, J still switches tabs, and v j o Escape Escape mark a range and end it.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -100,7 +100,7 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("I on about:downloads starts ITEM at once on its one list and chooses the row", async () => {
+  await run_case("I on about:downloads starts ITEM at once on its one list and chooses the row, and Enter goes on to the list, which opens the file", async () => {
     await chrome(`(async () => {
       const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
       const list = await Downloads.getList(Downloads.ALL);
@@ -117,6 +117,21 @@ export async function run_cases(context) {
     expect((await page_labels()).length === 0, "a lone list got a label");
     await poll_until("the row chosen", () => in_selected_page(`(win) => win.document.getElementById("downloadsListBox").selectedItem !== null`));
     await box_on_row("#downloadsListBox > richlistitem", 0);
+    // The page's first listener takes the Enter's keypress, so the list's own handler never opens anything here.
+    await in_selected_page(`(win) => {
+      win.document.addEventListener("keypress", (event) => {
+        if (event.key !== "Enter") return;
+        win.desertfox_item_enter = { target: event.target.id, prevented: event.defaultPrevented, trusted: event.isTrusted };
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, true);
+      return true;
+    }`);
+    await press_keys("-k", "Return");
+    await poll_until("the Enter's keypress on the list", () => in_selected_page(`(win) => win.desertfox_item_enter !== undefined`), { timeout_ms: 5000 });
+    const enter = await in_selected_page(`(win) => win.desertfox_item_enter`);
+    expect(enter.target === "downloadsListBox" && enter.prevented === false && enter.trusted === true, `the Enter did not reach the list as the user's own key: ${JSON.stringify(enter)}`);
+    expect(await mode_is("ITEM")(), "the mode ended on Enter");
     await press_keys("-k", "Escape");
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
     await close_selected_tab();

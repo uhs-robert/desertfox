@@ -438,7 +438,7 @@ test("with no drawing lent the row gets an outline, and its own value comes back
   assert.equal(w.shown.rows[1]!.style.outline ?? "", "");
 });
 
-test("on about:downloads a move chooses the row in the list, as the list's own keys would", () => {
+test("on about:downloads a move chooses the row in the list, and Enter focuses the list and goes on to it, which opens the file", () => {
   const w = world({ url: "about:downloads" });
   const box = new Node("richlistbox", { id: "downloadsListBox" });
   const rows = [0, 1, 2].map((index) => {
@@ -447,7 +447,7 @@ test("on about:downloads a move chooses the row in the list, as the list's own k
   });
   box.append(...rows);
   const shown_rows: unknown[] = [];
-  Object.assign(box, { selectedItem: null, ensureElementIsVisible: (row: unknown) => void shown_rows.push(row), querySelectorAll: (selector: string) => (selector === ":scope > richlistitem" ? box.children : []) });
+  Object.assign(box, { selectedItem: null, focus: () => void (w.shown.document.activeElement = box), ensureElementIsVisible: (row: unknown) => void shown_rows.push(row), querySelectorAll: (selector: string) => (selector === ":scope > richlistitem" ? box.children : []) });
   w.shown.list.remove();
   w.shown.html.append(box);
   const own = (node: Node) => ((node.ownerDocument = w.shown.document as never), node.children.forEach(own));
@@ -458,8 +458,13 @@ test("on about:downloads a move chooses the row in the list, as the list's own k
   w.type("j");
   assert.equal((box as unknown as { selectedItem: unknown }).selectedItem, rows[1]);
   assert.ok(shown_rows.length === 2 && shown_rows[0] === rows[0] && shown_rows[1] === rows[1]);
-  w.type("Enter");
-  assert.ok(w.pressed.length === 1 && w.pressed[0] === rows[1], "Enter did not press the row itself");
+  const enter = w.window.press(key_event("Enter", { target: w.shown.html, originalTarget: w.shown.html } as never));
+  assert.equal(enter.prevented || enter.stopped, false, "the list's own keypress lost the Enter");
+  assert.equal(w.shown.document.activeElement, box, "the list did not get the focus");
+  assert.equal((box as unknown as { selectedItem: unknown }).selectedItem, rows[1]);
+  assert.deepEqual(w.pressed, [], "Enter pressed the row through chrome hints");
+  assert.deepEqual(w.window.tab_moves, [], "the Enter also ran a normal row");
+  assert.equal(w.owner(), "item");
 });
 
 test("a held prefix and a key that ends no row of it go to the normal walk as one key of two, as g t does on a web page", () => {
@@ -475,6 +480,34 @@ test("a held prefix and a key that ends no row of it go to the normal walk as on
   w.typed("g", "g");
   assert.deepEqual(fed, ["g", "t"], "g g ran in the walk");
   assert.equal(w.owner(), "item");
+});
+
+test("a count before a key no table binds goes to the normal walk with it, so 3J and 2gt run as on a web page", () => {
+  const w = world();
+  const fed: string[] = [];
+  (w.core as unknown as { take_keys(taker: unknown): void }).take_keys({ key: () => undefined, reset: () => undefined, pending: () => undefined, walk: () => ({ feed: (event: { key: string }) => void fed.push(event.key), end: () => undefined }) });
+  w.run();
+  assert.deepEqual(w.typed("3", "J"), [true, true]);
+  assert.deepEqual(fed, ["3", "J"]);
+  assert.deepEqual(w.window.tab_moves, [], "J also ran once as a row");
+  w.typed("2", "g", "t");
+  assert.deepEqual(fed, ["3", "J", "2", "g", "t"]);
+  w.typed("2", "j");
+  assert.deepEqual(fed, ["3", "J", "2", "g", "t"], "a count of an item row went to the walk");
+  w.type("J");
+  assert.deepEqual(fed, ["3", "J", "2", "g", "t"], "the count stayed for the next key");
+});
+
+test("a second mode.item that fails to start ends the first with a normal report, so the bar does not keep ITEM", () => {
+  const w = world();
+  w.run();
+  w.shown.rows[0]!.getBoundingClientRect = () => {
+    throw new Error("layout changed");
+  };
+  w.run();
+  assert.equal(w.owner(), undefined);
+  assert.deepEqual(w.reported(), ["item", "normal"]);
+  assert.equal(w.hosts.every((host) => host.removed), true, "the box stayed");
 });
 
 test("a tab the state shows in item mode still runs the normal rows, and one in caret mode does not", () => {

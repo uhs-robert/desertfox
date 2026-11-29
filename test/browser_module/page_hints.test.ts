@@ -2186,3 +2186,24 @@ test("item mode's press does nothing on a page outside the allowlist, on a gone 
   assert.equal(allowed_press(allowed.chrome.win, button_node), false);
   assert.equal(allowed_press(allowed.chrome.win, null), false);
 });
+
+test("on about:addons item mode's press clicks a category button at once, and marks an add-on's enable toggle until the user's own Enter", () => {
+  const category = new Node("moz-page-nav-button", { box: box(20, 40, 200, 40) });
+  const card = el("addon-card", 300, 40, { box: box(300, 40, 600, 80) });
+  const enable = el("moz-toggle", 820, 60);
+  enable.setAttribute("action", "toggle-disabled");
+  card.append(enable);
+  const run = start_on("about:addons", (root) => root.append(category, card));
+  const press = (run.core.page_hints() as unknown as { press(win: unknown, element: unknown): boolean }).press;
+  assert.equal(press(run.chrome.win, category), true);
+  assert.equal(category.clicks, 1, "the category button waited");
+  assert.equal(press(run.chrome.win, enable), true);
+  assert.equal(enable.clicks, 0, "the add-on turned on or off with no Enter");
+  assert.ok(run.marked());
+  run.chrome.press("Enter", { isTrusted: false });
+  assert.equal(enable.clicks, 0, "a script's Enter turned the add-on on or off");
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  assert.equal(enable.clicks, 1);
+  assert.equal(run.held(), undefined, "the keys stayed held after the Enter");
+});

@@ -33,7 +33,7 @@
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 
     // ---- The row table: per about: page, its lists. `root` finds a list, `items` its rows under the root, `sections` the groups `}` and `{` step between, `main` the element Enter presses and `toggle` the one Space presses.
-    // A downloads row has no element of its own to press: Enter chooses the row as a hint pick does, and `selects` makes each move choose it too, so the list's own keys act on the row the box shows.
+    // A downloads row has no element of its own to press. `selects` makes each move choose the row, and Enter goes on to Firefox's own list, which opens the chosen file under its own rules.
     const ITEM_PAGES = {
       addons: [
         { root: "addon-list", items: "addon-card", sections: "section", main: ".addon-name-link", toggle: "[action=toggle-disabled]" },
@@ -166,6 +166,17 @@
       return focused && focused !== record.item && holds(record.item, focused) ? focused : undefined;
     }
 
+    // The list's own keypress handler acts on the Enter that this keydown leaves alone, and Gecko sends the keypress to the element focused by then.
+    function open(record) {
+      const focused = focused_in(record);
+      if (record.list.selects && !focused) {
+        if (!holds(record.root, core.deep_active(record.doc))) record.root.focus();
+        record.root.selectedItem = record.item;
+        return "page";
+      }
+      press(record, focused ?? (record.list.main && record.item.querySelector(record.list.main)) ?? record.item);
+    }
+
     function press(record, element) {
       if (!element) return;
       const press_entry = core.page_hints()?.press;
@@ -210,10 +221,11 @@
       else leave(record.win);
     }
 
+    // Undefined, or "page" for a key that goes on to the page.
     function run_op(record, op, count) {
       if (MOVES.has(op) || op === "first" || op === "last" || op === "next_section" || op === "prev_section") move(record, op, count);
       else if (op.startsWith("align_")) put_cursor(record, record.item, { align_top: "start", align_center: "center", align_bottom: "end" }[op] ?? "nearest");
-      else if (op === "open") press(record, focused_in(record) ?? (record.list.main && record.item.querySelector(record.list.main)) ?? record.item);
+      else if (op === "open") return open(record);
       else if (op === "toggle") press(record, focused_in(record) ?? (record.list.toggle ? record.item.querySelector(record.list.toggle) : undefined));
       else if (op === "focus_next" || op === "focus_prev") step_focus(record, op === "focus_next");
       else if (op === "visual") switch_mode(record, "item_visual");
@@ -269,6 +281,10 @@
     let user_tables = new Map();
     const table_for = (mode) => user_tables.get(mode) ?? EMPTY_TABLE;
 
+    // The normal walk takes at most this many count digits (MAX_COUNT_DIGITS in desertfox-commands.js).
+    const MAX_COUNT_EVENTS = 6;
+    const fresh_typed = () => ({ count: 0, count_events: [], prefix: undefined, prefix_event: undefined });
+
     // The op `token` ends in `table`, after the record's half-typed prefix, or undefined. A count and a prefix sit on the record, so they end with the mode.
     function op_after(record, table, token, event) {
       const typed = record.typed;
@@ -278,6 +294,7 @@
       if (after_prefix !== undefined) return after_prefix;
       if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
+        if (typed.count_events.length < MAX_COUNT_EVENTS) typed.count_events.push(event);
         return "count";
       }
       if (table.prefixes.has(token)) {
@@ -288,13 +305,12 @@
       return table.ops.get(token);
     }
 
-    // A held prefix and a key that ends no row of it are a normal key of two (`g` then `t`), so the normal walk gets both keys here and runs the leaf, as the media mode's pass paths do.
-    function walk_path(win, first_event, event) {
+    // A held prefix and a key that ends no row of it are a normal key of two (`g` then `t`), so the normal walk gets both keys here and runs the leaf, as the media mode's pass paths do. A count typed before them goes to the walk first, so `3J` moves three tabs as on a web page.
+    function walk_path(win, events) {
       const walk = core.key_walk?.(win, { hint_leaves: true, root_list: false, return_focus_to: core.focused_element?.(win) });
       if (!walk) return;
       try {
-        walk.feed(first_event);
-        walk.feed(event);
+        for (const event of events) walk.feed(event);
       } finally {
         walk.end();
       }
@@ -309,11 +325,11 @@
       }
       try {
         if (token === "<Escape>") {
-          record.typed = { count: 0, prefix: undefined, prefix_event: undefined };
+          record.typed = fresh_typed();
           escape(record);
           return true;
         }
-        const { prefix, prefix_event } = record.typed;
+        const { prefix, prefix_event, count_events } = record.typed;
         let op = op_after(record, table_for(record.mode), token, event);
         // A key that marks no range in item_visual ends the range, and then runs as in item mode.
         if (op === undefined && record.mode === "item_visual") {
@@ -323,12 +339,13 @@
         if (op === "count" || op === "prefix") return true;
         const count = Math.max(1, record.typed.count);
         record.typed.count = 0;
-        if (op === undefined && prefix !== undefined) {
-          walk_path(win, prefix_event, event);
+        record.typed.count_events = [];
+        if (op === undefined && (prefix !== undefined || count_events.length > 0)) {
+          walk_path(win, [...count_events, ...(prefix === undefined ? [] : [prefix_event]), event]);
           return true;
         }
         if (op === undefined) return false;
-        run_op(record, op, count);
+        return run_op(record, op, count) ?? true;
       } catch (error) {
         // An error ends the mode, so a broken move never keeps keys.
         core.log_once(`item mode ended after an error: ${error}`);
@@ -456,9 +473,10 @@
       if (!doc) return;
       const found = found_lists(doc).find(({ root }) => root === target);
       if (!found) return;
+      // Read before the quiet leave: a throw after it would leave no mode to report the end, and the bar would keep ITEM.
+      const item = start_item(doc, items_of(found.root, found.list));
       leave(win, { quiet: true });
-      const items = items_of(found.root, found.list);
-      const record = { win, browser, tab, doc, root: found.root, list: found.list, item: start_item(doc, items), index: 0, mode: "item", anchor: undefined, typed: { count: 0, prefix: undefined, prefix_event: undefined }, undo: [], frame: 0, layer: undefined, outlined: undefined };
+      const record = { win, browser, tab, doc, root: found.root, list: found.list, item, index: 0, mode: "item", anchor: undefined, typed: fresh_typed(), undo: [], frame: 0, layer: undefined, outlined: undefined };
       modes.set(win, record);
       // Another feature's mode of the window (caret, visual or the media mode) ends here, and a later one ends this.
       core.enter_mode(win, MODE_OWNER, () => leave(win));
