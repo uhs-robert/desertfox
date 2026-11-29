@@ -4,7 +4,7 @@
 
 import type { WhichKeyPanel } from "../../shared/messages/content.ts";
 
-export function create_relayed_panel(show: (panel: WhichKeyPanel) => void, hide: () => void) {
+export function create_relayed_panel(show: (panel: WhichKeyPanel, bar_on: boolean) => void, hide: () => void) {
   const newest = new Map<unknown, number>();
   let owner: unknown;
   const is_newest = ({ from_frame, seq }: Record<string, unknown>): boolean => {
@@ -17,7 +17,7 @@ export function create_relayed_panel(show: (panel: WhichKeyPanel) => void, hide:
     draw_: (args: Record<string, unknown>): void => {
       if (!is_newest(args)) return;
       owner = args.from_frame;
-      show(args.panel as WhichKeyPanel);
+      show(args.panel as WhichKeyPanel, args.bar_on === true);
     },
     erase_: (args: Record<string, unknown>): void => {
       if (!is_newest(args) || owner !== args.from_frame) return;
@@ -25,9 +25,9 @@ export function create_relayed_panel(show: (panel: WhichKeyPanel) => void, hide:
       hide();
     },
     // The top frame's own panel, which replaces a relayed one.
-    show_own_: (panel: WhichKeyPanel): void => {
+    show_own_: (panel: WhichKeyPanel, bar_on: boolean): void => {
       owner = undefined;
-      show(panel);
+      show(panel, bar_on);
     },
   };
 }

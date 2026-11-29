@@ -15,10 +15,10 @@ const HELD_FOOTER = [["ESC", "leave hold"], ["␣", "end hold"], ["←", "back"]
 
 let surface: ReturnType<typeof create_surface> | undefined;
 
-export function show_panel(panel: WhichKeyPanel): void {
+export function show_panel(panel: WhichKeyPanel, bar_on: boolean): void {
   surface ??= create_surface("desertfox-whichkey", STYLE, LAYERS.which_key);
   const { parts, chip, frame, columns } = render_panel(document, panel, panel.held ? HELD_FOOTER : FOOTER, window.innerHeight);
-  surface.text.className = "desertfox-whichkey";
+  surface.text.className = bar_on ? "desertfox-whichkey bar" : "desertfox-whichkey";
   surface.text.replaceChildren(...parts);
   // The key test reads these attributes, because the shadow root is closed. A release build leaves them out: a page can read them.
   if (KEY_TEST_BUILD) surface.host.setAttribute("data-desertfox-whichkey", `${columns}:${panel.rows.length}`);
@@ -28,6 +28,7 @@ export function show_panel(panel: WhichKeyPanel): void {
   // Numbers only: the group names are the user's, and a page script can read this host.
   surface.host.setAttribute("data-desertfox-whichkey-dropped", String(dropped));
   surface.host.setAttribute("data-desertfox-whichkey-width", String(frame.getBoundingClientRect().width));
+  surface.host.setAttribute("data-desertfox-whichkey-bottom", String(window.innerHeight - frame.getBoundingClientRect().bottom));
 }
 
 export const hide_panel = (): void => surface?.host.remove();
