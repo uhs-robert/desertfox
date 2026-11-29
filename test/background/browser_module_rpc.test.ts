@@ -107,6 +107,14 @@ test("a page call reaches the message table with a sender built from the browser
   assert.deepEqual(data.get(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), { "7": { url: PDF, document_id: 1 } }, "the tab is marked locked, with its document");
 });
 
+test("a top document that cannot be read leaves the sender without a documentId", async () => {
+  const { seen, from_module, config, page_replies } = setup();
+  config.top_document = undefined;
+  await from_module([call({ type: "register_read", name: "a" })]);
+  assert.deepEqual(seen[0]!.sender, { tab: TAB, frameId: 0, url: PDF });
+  assert.equal(page_replies().length, 1);
+});
+
 test("a spoofed tab id, frame, sender or address inside the message is ignored", async () => {
   const { seen, from_module, config } = setup();
   config.tabs = [TAB, { ...TAB, id: 999, url: "https://bank.example/" }];
