@@ -423,6 +423,18 @@ export async function run_cases(context) {
       return box !== null && row !== null && Math.abs(box - row) <= 2;
     }, { timeout_ms: 5000 });
     await box_on(0);
+    // The row's controls sit in its shadow root at tabindex -1, so Tab must still reach one, as it does on a web page.
+    const focus_in_row = (index) => chrome(`(async () => {
+      const w = ${W};
+      const row = (${shown_rows})(w.gBrowser.selectedBrowser.contentDocument)[${index}];
+      let active = w.gBrowser.selectedBrowser.contentDocument.activeElement;
+      while (active?.openOrClosedShadowRoot?.activeElement) active = active.openOrClosedShadowRoot.activeElement;
+      let at = active;
+      while (at && at !== row) at = at.parentNode ?? at.host;
+      return at === row && active !== row ? active.localName : null;
+    })()`);
+    await press_keys("-k", "Tab");
+    await poll_until("the focus on a control inside the first row", async () => (await focus_in_row(0)) !== null, { timeout_ms: 5000 });
     await press_keys("j");
     await box_on(1);
     // Enter presses the row's link in its shadow root, which switches to that tab and ends the mode.
