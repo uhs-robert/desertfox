@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { macro_rows_of } from "../../src/background/browser_module_macro_modes.ts";
+import { macro_mode_rows, macro_rows_of } from "../../src/background/browser_module_macro_modes.ts";
 import { create_module_replay_step, MODE_REPLAY_STEP_KIND, mode_keys_of, native_keys_of, REPLAY_STEP_ANSWER_MS, REPLAY_STEP_KIND } from "../../src/background/browser_module_macro_replay.ts";
 import type { ModuleReplayDeps } from "../../src/background/browser_module_macro_replay.ts";
 import { MODULE_ANSWER_MS, NEEDS_MODULE } from "../../src/background/browser_module_call.ts";
@@ -375,7 +375,7 @@ test("a step no normal key runs goes to the module as the row of each mode that 
   assert.deepEqual(kinds, [MODE_REPLAY_STEP_KIND, MODE_REPLAY_STEP_KIND, MODE_REPLAY_STEP_KIND]);
   assert.deepEqual(calls, [
     { tab_id: LOCKED_TAB, rows: "media:m", count: 0 },
-    { tab_id: LOCKED_TAB, rows: "caret:<Escape>\nvisual:<Escape>\nvisual_line:<Escape>\nmedia:<C-[>", count: 0 },
+    { tab_id: LOCKED_TAB, rows: "caret:<Escape>\nvisual:<Escape>\nvisual_line:<Escape>\nitem:<C-[>\nitem_visual:<C-[>\nmedia:<C-[>", count: 0 },
     { tab_id: LOCKED_TAB, rows: "media:%", count: 40 },
   ]);
 });
@@ -440,6 +440,20 @@ test("a mode records its Escape leave and its presses, and replays no press that
   assert.equal(await run({ id: "page.item_action", args: { action: "open" } }, place()), undefined, "the press goes to the router, which stops the replay");
   assert.deepEqual(calls, []);
   assert.deepEqual(mode_keys_of(DEFAULT, { id: "page.item", args: { direction: "down", hover: true } }, real_check, { item: STUB_ITEM.item(DEFAULT) }), [{ mode: "item", keys: ["j"] }]);
+});
+
+test("item mode's real rows record the presses and Escape, and replay only the moves, the focus keys and Escape", () => {
+  const rows = macro_mode_rows(DEFAULT, real_check);
+  const keys = (list: string[][] | undefined) => (list ?? []).map((each) => each.join(" "));
+  for (const mode of ["item", "item_visual"] as const) {
+    assert.ok(keys(rows[mode]?.record).includes("<Escape>"), `${mode} records Escape`);
+    assert.ok(keys(rows[mode]?.replay).includes("<Escape>"), `${mode} replays Escape`);
+  }
+  assert.ok(keys(rows.item?.record).includes("<Enter>") && !keys(rows.item?.replay).includes("<Enter>"), "Enter records and never replays");
+  assert.ok(keys(rows.item?.record).includes("<Space>") && !keys(rows.item?.replay).includes("<Space>"), "Space records and never replays");
+  assert.ok(keys(rows.item?.replay).includes("j"));
+  assert.ok(keys(rows.item_visual?.record).includes("<Space>") && !keys(rows.item_visual?.replay).includes("<Space>"), "a range's toggle records and never replays");
+  assert.deepEqual(mode_keys_of(DEFAULT, { id: "page.item", args: { direction: "down", hover: true } }, real_check, rows).map(({ mode }) => mode).includes("item"), true);
 });
 
 test("rows past the request's room stop the replay with a reason and send nothing", async () => {

@@ -619,12 +619,13 @@
     let user_tables = /* @__PURE__ */ new Map();
     const table_for = (mode) => user_tables.get(mode) ?? EMPTY_TABLE;
     const MAX_COUNT_EVENTS = 6;
-    const fresh_typed = () => ({ count: 0, count_events: [], prefix: void 0, prefix_event: void 0 });
+    const fresh_typed = () => ({ count: 0, count_events: [], prefix: void 0, prefix_event: void 0, row_keys: void 0 });
     function op_after(record, table, token, event) {
       const typed = record.typed;
       const prefix = typed.prefix;
       typed.prefix = void 0;
       const after_prefix = prefix === void 0 ? void 0 : table.ops.get(`${prefix} ${token}`);
+      typed.row_keys = after_prefix === void 0 ? [token] : [prefix, token];
       if (after_prefix !== void 0) return after_prefix;
       if (/^[1-9]$/.test(token) || token === "0" && typed.count > 0) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
@@ -657,8 +658,10 @@
       }
       try {
         if (token === "<Escape>") {
+          const escaped_mode = record.mode;
           record.typed = fresh_typed();
           escape(record);
+          core2.macro_report?.(win, browser, escaped_mode, [token], 0, event);
           return true;
         }
         const { prefix, prefix_event, count_events } = record.typed;
@@ -668,7 +671,8 @@
           op = op_after(record, table_for("item"), token, event);
         }
         if (op === "count" || op === "prefix") return true;
-        const count = Math.max(1, record.typed.count);
+        const typed_count = record.typed.count;
+        const count = Math.max(1, typed_count);
         record.typed.count = 0;
         record.typed.count_events = [];
         if (op === void 0 && (prefix !== void 0 || count_events.length > 0)) {
@@ -676,12 +680,30 @@
           return true;
         }
         if (op === void 0) return false;
-        return run_op(record, op, count) ?? true;
+        const row_mode = record.mode;
+        const row_keys = record.typed.row_keys;
+        const ran = run_op(record, op, count) ?? true;
+        if (op !== "none") core2.macro_report?.(win, browser, row_mode, row_keys, typed_count, event);
+        return ran;
       } catch (error) {
         core2.log_once(`item mode ended after an error: ${error}`);
         leave(win);
       }
       return true;
+    }
+    const REFUSED_ON_REPLAY = ["open", "open_background", "toggle", "toggle_range", "open_range"];
+    function replay_row(record, keys, count) {
+      const row_keys = keys.join(" ");
+      if (row_keys === "<Escape>") {
+        record.typed = fresh_typed();
+        escape(record);
+        return { ok: true };
+      }
+      const op = table_for(record.mode).ops.get(row_keys);
+      if (op === void 0 || op === "none") return { ok: false, error: "The keys do not run here" };
+      if (REFUSED_ON_REPLAY.includes(op)) return { ok: false, error: "A macro cannot press a page control" };
+      run_op(record, op, Math.max(1, count));
+      return { ok: true };
     }
     const MAX_MARKS = 200;
     const CURSOR_STYLE = "position: fixed; box-sizing: border-box; border: 2px solid Highlight; border-radius: 3px;";
@@ -1040,6 +1062,31 @@
         } catch (error) {
           core2.log_once(`item mode ended after an error: ${error}`);
           leave_all();
+        }
+      }
+    });
+    core2.define_mode_replay?.(MODE_OWNER, {
+      modes: ITEM_KEY_MODES,
+      async run({ window: win, browser, rows, count }) {
+        const record = modes.get(win);
+        if (!record || record.browser !== browser) return { ok: false, error: "Not in item mode" };
+        try {
+          if (record.content) await record.chain;
+          if (modes.get(win) !== record) return { ok: false, error: "Not in item mode" };
+          if (record.content ? browser.innerWindowID !== record.inner : list_gone(record)) {
+            leave(win);
+            return { ok: false, error: "Not in item mode" };
+          }
+          const keys = rows.get(record.mode);
+          if (!keys) return { ok: false, error: `Not in ${[...rows.keys()][0].replace("_", " ")} mode` };
+          const done = replay_row(record, keys, count);
+          if (!done.ok || !record.content || modes.get(win) !== record) return done;
+          await record.chain;
+          return modes.get(win) === record ? done : { ok: false, error: "The step did not run" };
+        } catch (error) {
+          core2.log_once(`item mode ended after an error: ${error}`);
+          leave(win);
+          return { ok: false, error: "The step did not run" };
         }
       }
     });

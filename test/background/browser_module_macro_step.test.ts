@@ -244,9 +244,9 @@ test("a mode key is dropped unless its keys are a row of the table the extension
     { mode: "caret", keys: "y", count: 0, tab_id: NORMAL_TAB },
     { mode: "visual", keys: "f", count: 0, tab_id: NORMAL_TAB },
     { mode: "visual", keys: "f x", count: 0, tab_id: NORMAL_TAB },
-    { mode: "item", keys: "j", count: 0, tab_id: NORMAL_TAB },
+    { mode: "item", keys: "q q", count: 0, tab_id: NORMAL_TAB },
   ]) await in_mode(args);
-  assert.deepEqual(await steps_of(), [], "the which-key row, keys of no row, an unbound Escape, bad shapes, a gone tab and a caret key that is no row of its mode, a pending-character key and the modes with no feature yet record nothing");
+  assert.deepEqual(await steps_of(), [], "the which-key row, keys of no row, an unbound Escape, bad shapes, a gone tab and a caret key that is no row of its mode, a pending-character key record nothing");
 });
 
 const caret_mode = (mode: string, keys: string, count = 0) => ({ mode, keys, count, tab_id: NORMAL_TAB });

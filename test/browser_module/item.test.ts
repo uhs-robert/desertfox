@@ -3,11 +3,33 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, has_hello_feature, ITEM_KEY_MODES, ITEM_KEY_OPS, MAX_KEY_ROWS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import "../../src/background/command_modules.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, has_hello_feature, ITEM_KEY_MODES, MODE_REPLAY_NOT_HERE, ITEM_KEY_OPS, MAX_KEY_ROWS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import type { ItemKeys } from "../../src/shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
 import { Node } from "./chrome_dom.ts";
-import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
+
+// The tree of a recording: the commands feature reports a mode's keys only while it says records_keys.
+const RECORDING_TREE = {
+  ...scope_tree_of(
+    compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} }).compiled,
+    locked_page_command_ids(registry.list()),
+    (id, args) => {
+      const command = registry.get(id);
+      const checked = command && check_args(command, args);
+      return checked?.ok ? checked.args : undefined;
+    },
+  ),
+  records_keys: true,
+};
 
 const FILE = "desertfox-item.js";
 const VISUAL_FILE = "desertfox-visual.js";
@@ -127,15 +149,15 @@ function page(url = "about:config", { rows = 6, sections = false, principal = tr
   return { document, view, html, list, rows: made, scrolled, fire, listener_count: count, mutate, live_observers, resize_observer, resize, live_resizers };
 }
 
-function world({ url = "about:config", rows = 6, sections = false, principal = true, files = [] as string[], drawing = true, press = true, table = TABLE as ItemKeys | undefined, links = {} as Record<number, string>, lend = { open_link: true, grants: false as boolean | undefined } } = {}) {
-  const firefox = create_firefox({ extra_files: Object.fromEntries([FILE, ...files].map((name) => [name, source_of(name)])) });
+function world({ url = "about:config", rows = 6, sections = false, principal = true, files = [] as string[], drawing = true, press = true, table = TABLE as ItemKeys | undefined, links = {} as Record<number, string>, lend = { open_link: true, grants: false as boolean | undefined }, macro = false } = {}) {
+  const firefox = create_firefox({ extra_files: Object.fromEntries([FILE, ...files, ...(macro ? [COMMANDS_FILE] : [])].map((name) => [name, source_of(name)])) });
   firefox.start_extension();
   const window = firefox.make_window();
   const a = window.add_tab();
   const b = window.add_tab();
   window.load();
   // The extension writes the state after the module's hello, so the features hear it.
-  firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }], tabs: {}, ...(table && { item_keys: table }) });
+  firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }], tabs: {}, ...(table && { item_keys: table }), ...(macro && { tree: RECORDING_TREE }) });
   window.select(a.tab);
   const core = firefox.Services.desertfox_browser_module as Core;
   const shown = page(url, { rows, sections, principal });
@@ -182,7 +204,7 @@ function world({ url = "about:config", rows = 6, sections = false, principal = t
   const typed = (...keys: string[]) => keys.map((key) => type(key));
   const cursor = () => shown.rows.findIndex((row) => hosts.at(-1)?.nodes.at(-1)?.["css"]?.includes(`top: ${row.box.top + 80}px`));
   const owner = () => core.mode_owner(key_window);
-  return { firefox, window, key_window, a, b, core, shown, run, reported, notices, type, typed, paint, hosts, cursor, pressed, opened, owner };
+  return { firefox, window, key_window, a, b, core, shown, run, reported, notices, from_module, type, typed, paint, hosts, cursor, pressed, opened, owner };
 }
 
 test("the hello says item_mode, and the copies of the protocol's op and mode lists and row cap are the same", () => {
@@ -781,8 +803,8 @@ const REPLY_NAMES: Record<string, string> = { lists: "listed", confirm: "confirm
 const CONTENT_TABLE: ItemKeys = { ...TABLE, item_visual: [...TABLE.item_visual!, { keys: ["<Enter>"], op: "open_range" }] };
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
-function content_world({ labels = "restricted", drawing = true } = {}) {
-  const w = world({ press: false, drawing, table: CONTENT_TABLE });
+function content_world({ labels = "restricted", drawing = true, macro = false } = {}) {
+  const w = world({ press: false, drawing, table: CONTENT_TABLE, macro });
   const { firefox, a } = w;
   Object.assign(a.browser, { isRemoteBrowser: true });
   Object.assign(w.key_window, { devicePixelRatio: 1 });
@@ -1030,4 +1052,197 @@ test("mode.item with a content target starts only on a restricted host, for the 
     assert.equal(w.owner(), undefined, name);
     assert.equal(w.asked().length, 0, `${name} asked the frame script`);
   }
+});
+
+// ---- Macro record and replay on a locked page.
+
+const flush = async () => {
+  for (let turn = 0; turn < 5; turn++) await settle();
+};
+
+// The replay kind as the extension sends it, answered through the module's own reply.
+function replayer(w: Pick<ReturnType<typeof world>, "firefox" | "a" | "key_window" | "from_module">) {
+  let next_id = 0;
+  const tab_id = w.firefox.tab_id_of(w.a.tab);
+  // The replay finds the tab's window through the window list, so the list gives the window the keys go to.
+  const services = w.firefox.Services as Record<string, unknown>;
+  const wm = services.wm as { getEnumerator(type: string | null): unknown[] };
+  services.wm = { getEnumerator: (type: string | null) => (type === "navigator:browser" ? [w.key_window] : wm.getEnumerator(type)) };
+  const mode_steps = () => (w.from_module() as { kind?: string; args?: unknown }[]).filter((message) => message.kind === "macro.mode_step").map((message) => plain(message.args));
+  async function replay(rows: string, count = 0) {
+    const id = `r${next_id++}`;
+    w.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id, kind: "macro.mode_replay_step", args: { tab_id, rows, count }, sent_at: Date.now() }]);
+    // A restricted host's step answers after its frame request, so the reply may come later than the first flush.
+    const reply_of = () => (w.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { reply_to?: string; ok?: boolean; error?: string }[] | undefined)?.find((each) => each.reply_to === id);
+    for (let turn = 0; turn < 40 && !reply_of(); turn++) await flush();
+    const reply = reply_of();
+    return reply && (({ ok, error }) => ({ ok, ...(error !== undefined && { error }) }))(plain(reply));
+  }
+  return { tab_id, mode_steps, replay };
+}
+
+test("on an about: page a macro records each row item mode runs, with its count, its prefix and the mode it ran in, and Escape", () => {
+  const w = world({ macro: true });
+  const r = replayer(w);
+  w.run();
+  w.paint();
+  w.typed("3", "j", "g", "g", "j");
+  w.type("j", { repeat: true });
+  w.typed("x", "v", "j", "G", "v", "o");
+  w.type("Escape");
+  const step = (mode: string, keys: string, count = 0) => ({ mode, keys, count, tab_id: r.tab_id });
+  assert.deepEqual(r.mode_steps(), [step("item", "j", 3), step("item", "g g"), step("item", "j"), step("item", "v"), step("item_visual", "j"), step("item", "G"), step("item", "v"), step("item_visual", "o"), step("item_visual", "<Escape>")], "a held key's repeat and a none row report nothing, a key the range does not bind reports in item mode, and Escape reports the mode it ended in");
+});
+
+test("a recording in no window reports nothing", () => {
+  const w = world();
+  const r = replayer(w);
+  w.run();
+  w.typed("j", "k");
+  assert.deepEqual(r.mode_steps(), []);
+});
+
+test("a replay runs a row of the mode the record holds, records nothing, and moves as the typed key does", async () => {
+  const w = world({ macro: true });
+  const r = replayer(w);
+  assert.deepEqual(await r.replay("item:j"), { ok: false, error: "Not in item mode" }, "no mode yet");
+  w.run();
+  w.paint();
+  assert.deepEqual(await r.replay("item:j", 2), { ok: true });
+  assert.deepEqual(await r.replay("item:g g"), { ok: true });
+  assert.deepEqual(await r.replay("item:j\nitem_visual:j", 3), { ok: true }, "the live mode picks its row");
+  w.paint();
+  assert.equal(w.cursor(), 3);
+  assert.deepEqual(await r.replay("item_visual:j"), { ok: false, error: "Not in item visual mode" });
+  assert.deepEqual(await r.replay("item:x"), { ok: false, error: "The keys do not run here" }, "a none row");
+  assert.deepEqual(await r.replay("item:q"), { ok: false, error: "The keys do not run here" });
+  assert.deepEqual(r.mode_steps(), [], "a replay records nothing");
+  assert.equal(w.owner(), "item");
+});
+
+test("a replay refuses every press that opens a link or presses a control, and presses nothing", async () => {
+  const w = world({ macro: true, links: { 0: "https://example.org/" } });
+  const r = replayer(w);
+  w.run();
+  w.paint();
+  for (const rows of ["item:<Enter>", "item:<C-Enter>", "item:<Space>"]) assert.deepEqual(await r.replay(rows), { ok: false, error: "A macro cannot press a page control" }, rows);
+  assert.deepEqual(await r.replay("item:v"), { ok: true });
+  assert.deepEqual(await r.replay("item_visual:<Space>"), { ok: false, error: "A macro cannot press a page control" });
+  assert.deepEqual(w.pressed, []);
+  assert.deepEqual(w.opened, []);
+  assert.equal(w.owner(), "item");
+});
+
+test("a replayed Escape ends a range and then the mode, as the key does, and a replay after the end finds no mode", async () => {
+  const w = world({ macro: true });
+  const r = replayer(w);
+  w.run();
+  await r.replay("item:v");
+  assert.deepEqual(w.reported().at(-1), "item_visual");
+  assert.deepEqual(await r.replay("item_visual:<Escape>"), { ok: true });
+  assert.deepEqual(w.reported().at(-1), "item");
+  assert.deepEqual(await r.replay("item:<Escape>"), { ok: true });
+  assert.equal(w.owner(), undefined);
+  assert.deepEqual(await r.replay("item:j"), { ok: false, error: "Not in item mode" });
+});
+
+test("a replay after the list left the page runs nothing and ends the mode", async () => {
+  const w = world({ macro: true });
+  const r = replayer(w);
+  w.run();
+  w.paint();
+  w.shown.list.remove();
+  assert.deepEqual(await r.replay("item:j"), { ok: false, error: "Not in item mode" });
+  assert.equal(w.owner(), undefined);
+});
+
+test("a module with no item feature answers the replay so the extension stops at the router", async () => {
+  const w = world({ macro: true });
+  w.core.shut_down();
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE) } });
+  firefox.start_extension();
+  const window = firefox.make_window();
+  const tab = window.add_tab();
+  window.load();
+  firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: RECORDING_TREE });
+  window.select(tab.tab);
+  Object.assign(tab.tab, { closing: false });
+  const id = "old";
+  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id, kind: "macro.mode_replay_step", args: { tab_id: firefox.tab_id_of(tab.tab), rows: "item:j", count: 0 }, sent_at: Date.now() }]);
+  await flush();
+  const reply = (firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { reply_to?: string; error?: string }[]).find((each) => each.reply_to === id);
+  assert.equal(reply?.error, MODE_REPLAY_NOT_HERE);
+});
+
+test("on a restricted host a macro records the row at the key, and a replay goes down the same request chain as a typed key", async () => {
+  const w = content_world({ macro: true });
+  const r = replayer(w);
+  await w.start();
+  w.key("2");
+  w.key("j");
+  const step = (keys: string, count: number) => ({ mode: "item", keys, count, tab_id: r.tab_id });
+  assert.deepEqual(r.mode_steps(), [step("j", 2)], "the key reports as it is typed, before the frame script answers");
+  const replaying = r.replay("item:k", 4);
+  await flush();
+  assert.deepEqual(w.asked().slice(1).map(({ data }) => [data.op, data.count]), [["down", 2]], "the replayed key waits for the typed key's reply");
+  w.answer(1, w.view(130));
+  await flush();
+  assert.deepEqual(w.asked().slice(1).map(({ data }) => [data.op, data.count]), [["down", 2], ["up", 4]]);
+  let settled = false;
+  void replaying.then(() => (settled = true));
+  await flush();
+  assert.equal(settled, false, "the step answers only after the frame script answered its op");
+  w.answer(2, w.view(90));
+  assert.deepEqual(await replaying, { ok: true });
+  assert.deepEqual(r.mode_steps(), [step("j", 2)], "a replay records nothing");
+  const before = w.asked().length;
+  for (const rows of ["item:<Enter>", "item:<C-Enter>", "item:<Space>"]) assert.deepEqual(await r.replay(rows), { ok: false, error: "A macro cannot press a page control" }, rows);
+  assert.equal(w.asked().length, before, "no press reached the frame script");
+  const pump = async (replaying: Promise<unknown>) => {
+    let done = false;
+    void replaying.then(() => (done = true));
+    for (let index = 0; !done && index < 20; index++) {
+      await flush();
+      const last = w.asked().length - 1;
+      if (!done && last >= 0) w.answer(last, w.view(90));
+    }
+    return replaying;
+  };
+  assert.deepEqual(await pump(r.replay("item:v")), { ok: true });
+  assert.deepEqual(await pump(r.replay("item:<Escape>\nitem_visual:<Escape>")), { ok: true }, "the range ends first");
+  assert.deepEqual(await r.replay("item_visual:<Escape>"), { ok: false, error: "Not in item visual mode" }, "the record is in item mode after the range ended");
+  assert.deepEqual(await r.replay("item:<Escape>"), { ok: true });
+  assert.equal(w.owner(), undefined);
+});
+
+test("on a restricted host a replayed Escape runs after the queued op, and a bad frame reply stops the replay at its step", async () => {
+  const w = content_world({ macro: true });
+  const r = replayer(w);
+  await w.start();
+  w.key("j");
+  const escaping = r.replay("item:<Escape>\nitem_visual:<Escape>");
+  await flush();
+  assert.equal(w.owner(), "item", "the mode stays until the queued op ran");
+  w.answer(1, w.view(130));
+  assert.deepEqual(await escaping, { ok: true });
+  assert.equal(w.owner(), undefined);
+  assert.deepEqual(w.asked().filter(({ name }) => name === "op").map(({ data }) => data.op), ["down"], "the queued op was asked before the mode ended");
+
+  const bad = content_world({ macro: true });
+  const bad_replay = replayer(bad);
+  await bad.start();
+  const failing = bad_replay.replay("item:j");
+  await flush();
+  bad.answer(1, { error: "gone" });
+  assert.deepEqual(await failing, { ok: false, error: "The step did not run" });
+  assert.equal(bad.owner(), undefined);
+});
+
+test("a prefix that made no row is not in the report: x j in a range that binds only x k ends it and reports the item mode's j", () => {
+  const table: ItemKeys = { item: [{ keys: ["j"], op: "down" }, { keys: ["x", "j"], op: "up" }, { keys: ["v"], op: "visual" }], item_visual: [{ keys: ["x", "k"], op: "up" }, { keys: ["v"], op: "end_visual" }] };
+  const w = world({ macro: true, table });
+  const r = replayer(w);
+  w.run();
+  w.typed("v", "x", "j");
+  assert.deepEqual(r.mode_steps(), [{ mode: "item", keys: "v", count: 0, tab_id: r.tab_id }, { mode: "item", keys: "j", count: 0, tab_id: r.tab_id }]);
 });
