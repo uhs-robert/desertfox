@@ -231,6 +231,8 @@
     function move(record, op, count) {
       const selection = record.doc.defaultView.getSelection();
       if (!place_caret(record, selection)) return;
+      const exact_lines = record.mode === "visual_line" && record.anchor && record.focus;
+      if (exact_lines) selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
       const alter = record.mode === "caret" ? "move" : "extend";
       const times = WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
       for (let step = 0; step < times; step++) {
@@ -240,8 +242,12 @@
           const [direction, granularity] = MOVES.get(op);
           selection.modify(alter, direction, granularity);
           // Line visual mode takes whole lines as it grows, though a line above the start takes in only the start's line start.
-          if (record.mode === "visual_line" && granularity === "line") selection.modify(alter, direction, "lineboundary");
+          if (record.mode === "visual_line" && !exact_lines && granularity === "line") selection.modify(alter, direction, "lineboundary");
         }
+      }
+      if (exact_lines) {
+        record.focus = { node: selection.focusNode, offset: selection.focusOffset };
+        extend_to_lines(selection);
       }
       show_focus(record.doc, selection);
     }
@@ -316,7 +322,7 @@
       if (!sent.ok) core.log_once(`the copy notice was not sent: ${sent.problem}`);
     }
 
-    // v and V change the mode on the live record, so the pref stays held and the selection is kept as the web page keeps its cursor: line visual mode paints whole lines from the anchor to the caret, and the anchor itself stays where the user put it (`record.anchor`, kept while the mode is line visual).
+    // v and V change the mode on the live record, so the pref stays held and the selection is kept as the web page keeps its cursor: line visual mode paints whole lines from the anchor to the caret, and both ends stay on the characters the user put them on (`record.anchor` and `record.focus`, kept while the mode is line visual), and the selection shows the lines they sit on.
     function switch_mode(record, mode) {
       const from = record.mode;
       if (from === mode) return;
@@ -327,13 +333,15 @@
         const caret = selection.rangeCount > 0 ? { node: selection.focusNode, offset: selection.focusOffset } : undefined;
         if (!select_for_visual(record.doc, undefined, mode === "visual_line")) return;
         record.anchor = mode === "visual_line" ? caret : undefined;
+        record.focus = record.anchor;
       } else if (mode === "visual_line") {
         record.anchor = { node: selection.anchorNode, offset: selection.anchorOffset };
+        record.focus = { node: selection.focusNode, offset: selection.focusOffset };
         extend_to_lines(selection);
-      } else if (record.anchor) {
-        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, selection.focusNode, selection.focusOffset);
+      } else if (record.anchor && record.focus) {
+        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
       }
-      if (mode !== "visual_line") record.anchor = undefined;
+      if (mode !== "visual_line") record.anchor = record.focus = undefined;
       record.mode = mode;
       report(record, mode);
     }
@@ -355,8 +363,12 @@
     function swap_ends(record) {
       const selection = record.doc.defaultView.getSelection();
       if (selection.rangeCount === 0) return;
-      // The anchor kept for line visual mode swaps with the focus, so v after o returns to the end the user now holds as the anchor.
-      if (record.anchor) record.anchor = { node: selection.focusNode, offset: selection.focusOffset };
+      if (record.anchor && record.focus) {
+        [record.anchor, record.focus] = [record.focus, record.anchor];
+        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
+        extend_to_lines(selection);
+        return;
+      }
       selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset);
     }
 

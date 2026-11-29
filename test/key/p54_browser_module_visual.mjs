@@ -173,6 +173,27 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("o then v in line visual mode on about:support keeps the exact character the caret sat on, as the web does", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await caret_at_intro();
+    const start = await selection();
+    await press_keys("V");
+    await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+    await press_keys("j");
+    await selection_settles("j takes a second line", (now) => !now.same_node || now.focus !== now.anchor);
+    await press_keys("o");
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    const kept = await selection_settles("the selection starts on the character the caret sat on", (now) => !now.collapsed && now.focus === start.focus && now.text.startsWith("This page contains"));
+    expect(kept.focus === start.focus, `v after o left the focus end at ${kept.focus}, not at ${start.focus}`);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case(";V on about:support labels prose, and a pick starts VISUAL with the picked paragraph selected and no Enter", async () => {
     await pick_intro([";", "V"]);
     await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });

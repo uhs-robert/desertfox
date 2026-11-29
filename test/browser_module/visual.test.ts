@@ -327,7 +327,7 @@ test("v in line visual mode goes back to the anchor character, and V in line vis
   Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 2, focusNode: TEXT[1], focusOffset: 6 });
   w.type("V");
   w.type("v");
-  assert.deepEqual(ends(w.shown.selection), [2, 9], "the saved anchor is back, and the focus end stays");
+  assert.deepEqual(ends(w.shown.selection), [2, 6], "both ends are back on their characters, as the web keeps them");
   assert.equal(w.reported().at(-1), "visual");
   w.type("V");
   w.shown.selection.calls.length = 0;
@@ -345,7 +345,20 @@ test("o in line visual mode swaps the anchor too, so v keeps the selection's spa
   w.type("o");
   assert.deepEqual(ends(w.shown.selection), [9, 0]);
   w.type("v");
-  assert.deepEqual(ends(w.shown.selection), [9, 0], "the anchor end is where o left it, not the old anchor");
+  assert.deepEqual(ends(w.shown.selection), [6, 2], "the ends swapped on their characters");
+});
+
+test("line visual mode keeps the character the caret sat on through j, o and v, as the web does", () => {
+  const w = line_world();
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 2, focusNode: TEXT[1], focusOffset: 6 });
+  w.type("V");
+  w.type("j");
+  assert.deepEqual(ends(w.shown.selection), [0, 9], "the screen shows whole lines");
+  w.type("o");
+  assert.deepEqual(ends(w.shown.selection), [9, 0], "the screen still shows whole lines");
+  w.type("v");
+  assert.deepEqual(ends(w.shown.selection), [7, 2], "the selection starts at the character j reached");
 });
 
 test("v and V from caret mode extend from the caret, and V keeps the caret as the anchor for a later v", () => {
