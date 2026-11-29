@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
-import { create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
+import { readFileSync } from "node:fs";
+import { BROWSER_MODULE_PROTOCOL_VERSION, has_hello_feature, KEYMAP_MODE_OPS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import "../../src/background/command_modules.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
+import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
 const WALK_FILE = "desertfox-popup-walk.js";
@@ -47,8 +56,9 @@ const popup = (localName: string, id = "", attributes: Record<string, string> = 
   querySelector: (selector: string) => (selector === "panelmultiview" && holds_multiview ? { localName: "panelmultiview" } : null),
 });
 
-function setup({ pref = true, state = { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {} } as unknown, start_extension = true, fail_watcher = false } = {}) {
-  const firefox = create_firefox({ pref, extra_files: { [WALK_FILE]: source_of(WALK_FILE) } });
+// `lend_matcher` loads the commands feature too, which lends the keymap mode matcher.
+function setup({ pref = true, state = { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {} } as unknown, start_extension = true, fail_watcher = false, lend_matcher = false } = {}) {
+  const firefox = create_firefox({ pref, extra_files: { [WALK_FILE]: source_of(WALK_FILE), ...(lend_matcher && { [COMMANDS_FILE]: source_of(COMMANDS_FILE) }) } });
   const watchers = new Set<{ observe(subject: unknown, topic: string): void }>();
   const open_windows: { win: { closed: boolean } }[] = [];
   const typed: { window: string; key: string }[] = [];
@@ -200,7 +210,7 @@ test("in an open menu j, k, h and l become the four arrow keys once the letter's
   );
 });
 
-test("in an open menu G types End and gg types Home, and a g that nothing follows within the wait types nothing", () => {
+test("in an open menu G types End and gg types Home, with no wait between the two g keys", () => {
   const { browser, tab, typed, run_timers } = setup();
   browser.focus(tab.browser as Node);
   browser.show(popup("menupopup", "contentAreaContextMenu"));
@@ -214,12 +224,48 @@ test("in an open menu G types End and gg types Home, and a g that nothing follow
   run_timers();
   browser.press("g");
   run_timers();
-  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home"], "a g after the wait finished a sequence");
+  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home", "Home"], "a pause between the two g keys ended the sequence");
   browser.press("g");
   browser.press("j");
   browser.press("g");
   run_timers();
-  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home", "ArrowDown"], "a key between the two g keys did not end the sequence");
+  assert.deepEqual(typed.map(({ key }) => key), ["End", "Home", "Home", "ArrowDown"], "a key between the two g keys did not end the sequence");
+});
+
+// The More tools panel: a plain XUL panel with a button group that ignores Home and End, so G and gg focus its last and first button.
+function more_tools_panel(items: { disabled?: boolean; hidden?: boolean }[]) {
+  const buttons = items.map((item, index) => ({ localName: "moz-button", id: `tool${index}`, disabled: false, hidden: false, ...item, focused: false, focus() { this.focused = true; } }));
+  const group = { children: buttons, activeChild: undefined as unknown };
+  return { panel: { ...popup("panel", "sidebar-tools-overflow"), querySelector: (selector: string) => (selector === "#tools-overflow-list" ? group : null) }, buttons, group };
+}
+
+test("in the More tools panel j and k type the arrows, and G and gg focus the last and first button, skipping hidden and disabled ones", () => {
+  const { browser, tab, typed, run_timers } = setup();
+  browser.focus(tab.browser as Node);
+  const { panel, buttons, group } = more_tools_panel([{ hidden: true }, {}, {}, { disabled: true }]);
+  browser.show(panel);
+  assert.ok(browser.press("j").prevented && browser.press("k").prevented, "j or k was not taken");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["ArrowDown", "ArrowUp"]);
+  assert.ok(browser.press("G", { shiftKey: true }).prevented, "G was not taken");
+  run_timers();
+  assert.ok(buttons[2]!.focused && group.activeChild === buttons[2], "G did not focus the last usable button");
+  browser.press("g");
+  assert.ok(browser.press("g").prevented, "gg was not taken");
+  run_timers();
+  assert.ok(buttons[1]!.focused && group.activeChild === buttons[1], "gg did not focus the first usable button");
+  assert.equal(typed.length, 2, "G or gg typed a key as well");
+});
+
+test("a G typed in the More tools panel that closes before the key acts does nothing", () => {
+  const { browser, tab, run_timers } = setup();
+  browser.focus(tab.browser as Node);
+  const { panel, buttons } = more_tools_panel([{}, {}]);
+  browser.show(panel);
+  browser.press("G", { shiftKey: true });
+  browser.hide(panel);
+  run_timers();
+  assert.ok(!buttons[1]!.focused, "a closed panel took the focus");
 });
 
 test("in a walking panel gg types Home, a g with another key after it is left alone, and the note dies with the popup", () => {
@@ -757,7 +803,7 @@ test("in the Library and Page Info gg types Home and gB starts chrome hints thro
     walk.run_timers();
     window.press("g");
     walk.run_timers();
-    assert.equal(walk.typed.length, 2, `${type}: a g after the wait finished gg`);
+    assert.equal(walk.typed.length, 3, `${type}: a pause between the two g keys ended gg`);
   }
 });
 
@@ -860,4 +906,198 @@ test("a held g goes back into the field ahead of a key off the binding, Escape, 
   refused.browser.press("g");
   assert.ok(refused.browser.press("B").prevented);
   assert.deepEqual(inserted(bar), ["gB"]);
+});
+
+// ---- The popup rows of the state, walked by the matcher the commands feature lends.
+
+const row = (keys: string, op: string) => ({ keys: keys.split(" "), op });
+// The extension's default popup rows, with J in place of j.
+const REMAPPED_ROWS = [row("J", "down"), row("k", "up"), row("h", "left"), row("l", "right"), row("G", "last"), row("g g", "first"), row("<Enter>", "activate"), row("<Escape>", "close"), row("?", "which_key")];
+const rows_state = (rows: unknown[] = REMAPPED_ROWS, more: object = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, keymap_modes: { popup: rows }, ...more });
+type PendingCore = { module_pending(win: unknown): unknown; watch_root_list(fn: (win: unknown, shown: boolean, which?: string) => boolean): () => void };
+const pending_core = (walk: ReturnType<typeof setup>) => walk.firefox.Services.desertfox_browser_module as unknown as PendingCore;
+// Read across the sandbox's realm, so a deep equal compares values only.
+const pending_keys = (walk: ReturnType<typeof setup>, win: unknown): unknown => JSON.parse(JSON.stringify(pending_core(walk).module_pending(win) ?? null));
+const closable = (node: Node & { state: string }) => Object.assign(node, { hidePopup: () => void (node.state = "closed") });
+
+test("the hello says popup_keymap, and the walk's op table covers every popup op of the protocol", () => {
+  const walk = setup({ lend_matcher: true });
+  const hello = validate_module_hello(walk.firefox.hello());
+  assert.ok(hello.ok && has_hello_feature(hello.value, "popup_keymap"));
+  const source = readFileSync(new URL(`../../browser_module/${WALK_FILE}`, import.meta.url), "utf8");
+  const typed_ops = Object.keys(JSON.parse(/const TYPED_BY_OP = (\{[^}]*\});/.exec(source)![1]!.replace(/(\w+):/g, '"$1":')) as object);
+  assert.deepEqual([...KEYMAP_MODE_OPS.popup].filter((op) => !typed_ops.includes(op)), ["close", "which_key"], "an op of the protocol has no action in the walk");
+});
+
+test("with the popup rows a remapped J walks a menu and j is left alone, gg holds the popup prefix panel with no wait, and a key off the rows ends it", () => {
+  const walk = setup({ state: rows_state(), lend_matcher: true });
+  const { browser, tab, typed, run_timers } = walk;
+  browser.focus(tab.browser as Node);
+  browser.show(popup("menupopup", "contentAreaContextMenu"));
+  assert.ok(browser.press("J", { shiftKey: true }).prevented, "the remapped J did not walk");
+  assert.equal(browser.press("j").prevented, false, "j walked with no row for it");
+  assert.ok(browser.press("g").prevented, "the first g reached the menu's access keys");
+  assert.deepEqual(pending_keys(walk, browser.win), { keys: ["g"], source: "keymap:popup" });
+  run_timers();
+  assert.ok(browser.press("g").prevented);
+  assert.equal(pending_keys(walk, browser.win), null, "gg left the panel open");
+  browser.press("g");
+  assert.equal(browser.press("x").prevented, false, "x was taken after a held g");
+  assert.equal(pending_keys(walk, browser.win), null, "a key off the rows left the panel open");
+  for (const key of ["G", "h", "l", "k"]) browser.press(key, { shiftKey: key === "G" });
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["ArrowDown", "Home", "End", "ArrowLeft", "ArrowRight", "ArrowUp"]);
+});
+
+test("a remapped key activates and closes, the default Enter and Escape rows stay with Firefox, and a closed menu or a click ends a held g", () => {
+  const walk = setup({ state: rows_state([...REMAPPED_ROWS, row("o", "activate"), row("q", "close")]), lend_matcher: true });
+  const { browser, tab, typed, run_timers } = walk;
+  browser.focus(tab.browser as Node);
+  const menu = closable(popup("menupopup", "contentAreaContextMenu"));
+  browser.show(menu);
+  assert.ok(browser.press("o").prevented, "o did not activate");
+  assert.equal(browser.press("Enter").prevented, false, "the default Enter row was taken from Firefox");
+  assert.equal(browser.press("Escape").prevented, false, "the default Escape row was taken from Firefox");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["Enter"]);
+  browser.press("g");
+  assert.ok(browser.press("q").prevented, "q did not close the menu");
+  assert.equal(menu.state, "closed");
+  browser.hide(menu);
+  const panel = closable(popup("panel", "appMenu-popup", {}, true));
+  browser.show(panel);
+  browser.press("g");
+  assert.deepEqual(pending_keys(walk, browser.win), { keys: ["g"], source: "keymap:popup" });
+  browser.own.fire("mousedown", key_event("mousedown", { target: tab.browser, originalTarget: tab.browser }));
+  assert.equal(pending_keys(walk, browser.win), null, "a click left the held g");
+  assert.ok(browser.press("q").prevented, "q did not close the panel");
+  assert.equal(panel.state, "closed");
+});
+
+test("? shows the popup root list in a browser window and the next key the walk takes hides it, while the Library gets the keys and no list", () => {
+  const walk = setup({ state: rows_state(), lend_matcher: true });
+  const lists: string[] = [];
+  pending_core(walk).watch_root_list((_win, shown, which) => (lists.push(`${shown} ${which}`), true));
+  walk.browser.focus(walk.tab.browser as Node);
+  walk.browser.show(popup("menupopup", "contentAreaContextMenu"));
+  assert.ok(walk.browser.press("?", { shiftKey: true }).prevented, "? was left to the menu");
+  assert.ok(walk.browser.press("k").prevented);
+  assert.deepEqual(lists, ["true keymap:popup", "false undefined"]);
+  const library = walk.open("Places:Organizer");
+  library.finish_load();
+  library.focus({ localName: "tree", id: "tree" });
+  assert.equal(library.press("?", { shiftKey: true }).prevented, false, "the Library took ? with no list to show");
+  assert.ok(library.press("J", { shiftKey: true }).prevented, "the remapped J did not walk the Library");
+  assert.equal(lists.length, 2);
+});
+
+test("with no popup rows, a bad table or no lent matcher the fixed keys walk and a remapped row does nothing, and an empty table walks nothing", () => {
+  const cases = { "no rows": { lend_matcher: true }, "a bad table": { state: rows_state([row("g", "first"), row("g g", "first")]), lend_matcher: true }, "no lent matcher": { state: rows_state() } };
+  for (const [name, options] of Object.entries(cases)) {
+    const walk = setup(options);
+    walk.browser.focus(walk.tab.browser as Node);
+    walk.browser.show(popup("menupopup"));
+    assert.ok(walk.browser.press("j").prevented, `${name}: j did not walk`);
+    assert.equal(walk.browser.press("J", { shiftKey: true }).prevented, false, `${name}: J walked`);
+    walk.browser.press("g");
+    walk.browser.press("g");
+    walk.run_timers();
+    assert.deepEqual(walk.typed.map(({ key }) => key), ["ArrowDown", "Home"], name);
+  }
+  const unbound = setup({ state: rows_state([]), lend_matcher: true });
+  unbound.browser.focus(unbound.tab.browser as Node);
+  unbound.browser.show(popup("menupopup"));
+  assert.equal(unbound.browser.press("j").prevented, false, "j walked with every popup key unbound");
+});
+
+test("in a hint place with remapped rows gB still starts chrome hints, gg and a new zz row walk, and the held g shows the popup panel", () => {
+  const walk = setup({ state: rows_state([...REMAPPED_ROWS, row("z z", "last")], { chrome_hint_keys: [["g", "B"]] }), lend_matcher: true });
+  const starts = lend_starts(walk);
+  const library = walk.open("Places:Organizer");
+  library.finish_load();
+  library.focus({ localName: "tree", id: "tree" });
+  library.press("g");
+  assert.deepEqual(pending_keys(walk, library.win), { keys: ["g"], source: "keymap:popup" });
+  const b = library.press("B", { shiftKey: true });
+  assert.ok(b.prevented && b.stopped, "B was left to the tree");
+  assert.deepEqual(starts, ["place g B"]);
+  assert.equal(pending_keys(walk, library.win), null);
+  for (const key of ["g", "g", "z", "z", "J"]) assert.ok(library.press(key, { shiftKey: key === "J" }).prevented, `${key} was left to the tree`);
+  assert.equal(library.press("j").prevented, false, "j walked with no row for it");
+  walk.run_timers();
+  assert.deepEqual(walk.typed.map(({ key }) => key), ["Home", "End", "ArrowDown"]);
+});
+
+test("in the address bar's results a remapped one-key row walks, and the default letter it replaced is text", () => {
+  const walk = setup({ state: rows_state(), lend_matcher: true });
+  const { bar, selections } = address_bar(walk);
+  tab_into(walk, bar);
+  assert.ok(walk.browser.press("J", { shiftKey: true }).prevented, "J did not walk the results");
+  assert.equal(walk.browser.press("j").prevented, false, "j walked the results with no row for it");
+  assert.deepEqual(selections, ["down 1"]);
+});
+
+test("a key another feature holds the window for never reaches the popup matcher, so it holds no prefix and shows no panel", () => {
+  const walk = setup({ state: rows_state(), lend_matcher: true });
+  const core = walk.firefox.Services.desertfox_browser_module as { hold_keys(win: unknown, owner: string): void; release_keys(win: unknown, owner: string): void };
+  walk.browser.focus(walk.tab.browser as Node);
+  walk.browser.show(popup("menupopup"));
+  core.hold_keys(walk.browser.win, "chrome_hints");
+  assert.equal(walk.browser.press("g").prevented, false, "the walk took a held key");
+  assert.equal(pending_keys(walk, walk.browser.win), null, "a held key reached the popup matcher");
+  core.release_keys(walk.browser.win, "chrome_hints");
+  walk.browser.press("g");
+  assert.ok(walk.browser.press("g").prevented, "a g before the hold ended finished gg");
+  walk.run_timers();
+  assert.deepEqual(walk.typed.map(({ key }) => key), ["Home"]);
+});
+
+test("in a hint place a walk key before g keeps the popup g panel, and a panel that closes drops its held g", () => {
+  const walk = setup({ state: rows_state(REMAPPED_ROWS, { chrome_hint_keys: [["g", "B"]] }), lend_matcher: true });
+  lend_starts(walk);
+  const library = walk.open("Places:Organizer");
+  library.finish_load();
+  library.focus({ localName: "tree", id: "tree" });
+  library.press("J", { shiftKey: true });
+  assert.ok(library.press("g").prevented);
+  assert.deepEqual(pending_keys(walk, library.win), { keys: ["g"], source: "keymap:popup" }, "the walk key before g cleared the g panel");
+  const app_menu = popup("panel", "appMenu-popup", {}, true);
+  walk.browser.show(app_menu);
+  walk.browser.focus({ localName: "toolbarbutton", id: "appMenu-zoom" });
+  assert.ok(walk.browser.press("g").prevented, "g was left to the panel");
+  assert.deepEqual(pending_keys(walk, walk.browser.win), { keys: ["g"], source: "keymap:popup" });
+  walk.browser.hide(app_menu);
+  assert.equal(pending_keys(walk, walk.browser.win), null, "the closed panel kept its held g");
+});
+
+test("a row on a key the walk types stays Firefox's, so the typed key coming back types nothing more", () => {
+  const walk = setup({ state: rows_state([...REMAPPED_ROWS, row("<ArrowDown>", "down"), row("<Home>", "first")]), lend_matcher: true });
+  walk.browser.focus(walk.tab.browser as Node);
+  walk.browser.show(popup("menupopup"));
+  assert.ok(walk.browser.press("J", { shiftKey: true }).prevented);
+  walk.run_timers();
+  // Firefox delivers the typed arrow key as a trusted key in the same window.
+  assert.equal(walk.browser.press("ArrowDown").prevented, false, "the typed arrow key was taken again");
+  assert.equal(walk.browser.press("Home").prevented, false);
+  walk.run_timers();
+  assert.deepEqual(walk.typed.map(({ key }) => key), ["ArrowDown"], "one press typed more than one arrow key");
+});
+
+test("a keymap that unbinds every popup key publishes an empty table, which walks nothing, and no published table keeps the fixed keys", () => {
+  const checked = (id: string, args: Record<string, unknown> | undefined) => {
+    const command = registry.get(id);
+    const result = command && check_args(command, args);
+    return result?.ok ? result.args : undefined;
+  };
+  const keymap = { popup: Object.fromEntries(Object.keys(DEFAULT_KEYMAP.popup ?? {}).map((key) => [key, ""])) };
+  const compiled = compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+  const published = keymap_mode_rows_of(compiled, checked, ["popup"]);
+  for (const [name, keymap_modes] of Object.entries({ "every key unbound": published, "no table": undefined })) {
+    const walk = setup({ state: { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, ...(keymap_modes && { keymap_modes }) }, lend_matcher: true });
+    walk.browser.focus(walk.tab.browser as Node);
+    walk.browser.show(popup("menupopup"));
+    assert.equal(walk.browser.press("j").prevented, name === "no table", `${name}: j`);
+    walk.run_timers();
+    assert.equal(walk.typed.length, name === "no table" ? 1 : 0, name);
+  }
 });

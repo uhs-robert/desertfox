@@ -291,13 +291,13 @@ test("every extension page that tags content.js also registers the bundle reques
   }
 });
 
-test("the Keys and Commands pages leave out the unlisted popup mode: no section, no key row and no popup command", () => {
-  assert.ok(!LISTED_KEYMAP_MODES.includes("popup") && LISTED_KEYMAP_MODES.includes("sidebar"));
+test("the Keys and Commands pages list the popup mode: its section, its key rows and its commands", () => {
+  assert.ok(LISTED_KEYMAP_MODES.includes("popup") && LISTED_KEYMAP_MODES.includes("sidebar"));
   const commands = build_commands_file(builtin_registry).commands;
   const compiled = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => builtin_registry.get(id), enum_sources: {} }).compiled;
   const model = build_help_model(commands, compiled, []);
   const rows = model.groups.flatMap((group) => group.commands);
-  assert.deepEqual(rows.filter((row) => row.id.startsWith("popup.")), []);
-  assert.deepEqual(rows.flatMap((row) => row.keys).filter((key) => key.mode === "popup"), []);
-  assert.ok(rows.find((row) => row.id === "help.whichkey")?.keys.some((key) => key.mode === "grab"), "help.whichkey lost its listed modes");
+  assert.deepEqual(rows.filter((row) => row.id.startsWith("popup.")).map((row) => row.id).sort(), ["popup.activate", "popup.close", "popup.move"]);
+  assert.ok(rows.find((row) => row.id === "popup.move")?.keys.some((key) => key.mode === "popup"), "popup.move lost its popup keys");
+  assert.ok(rows.find((row) => row.id === "help.whichkey")?.keys.some((key) => key.mode === "popup"), "help.whichkey lost its popup key");
 });

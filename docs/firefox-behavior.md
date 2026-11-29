@@ -502,6 +502,8 @@ Measured in Firefox 161.0 in the key test, with a probe piece that opened each p
 
 Not measured: the updated bookmarks panel, synced tabs, tab groups and a split view pair in the strip, a right-to-left window, and an add-on's panel with real keys.
 
+- More tools panel (`#sidebar-tools-overflow`, Firefox 161, measured with a probe and read from `sidebar-main.mjs` and the toolkit `ButtonGroup`): the panel is `noautofocus` and holds a vertical `button-group`. The group moves on ArrowUp and ArrowDown only. It ignores Home and End and does not wrap, because its walker returns null at the ends. A keyboard open (`detail` 0) focuses the first tool, but only in some runs. A mouse open leaves the focus where it was. With the focus on the launcher's More tools button, a window `keydown` listener of `sidebar-main` moves an arrow key into the group. With the focus in the page, an arrow key goes to the page. DesertFox's walk takes j and k there as the arrows, and `G` and `gg` focus the last and first tool directly.
+
 ## The Navigation API in a content script (jump-list)
 
 Measured in Firefox 160 in the key test, with a throwaway piece that listened from the content script world (`executeScript`) on same-origin test pages.

@@ -4,8 +4,9 @@ import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
+import { MODULE_KEYMAP_MODES } from "../../src/shared/keys/compiler.ts";
 import { create_browser_module, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, json_bytes } from "../../src/shared/browser_module_protocol.ts";
+import { KEYMAP_MODE_NAMES, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, json_bytes } from "../../src/shared/browser_module_protocol.ts";
 import type { KeymapModes, ModuleState } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -92,4 +93,21 @@ test("the popup rows and panels go only to a module whose hello says popup_keyma
   await say_hello([HELLO_FEATURE_BITS.visual_mode, HELLO_FEATURE_BITS.popup_keymap]);
   assert.deepEqual(pairs(state().keymap_modes), DEFAULT_POPUP);
   assert.ok(state().which_key?.keymap_modes?.popup?.root);
+});
+
+test("the popup g panel and root list leave out the hint.browser bindings, which run only in hint places", () => {
+  const keymap = compiled();
+  const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
+  const keymap_modes = keymap_mode_rows_of(keymap, real_check, ["popup"]);
+  const popup = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [["g", "B"]], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) })?.keymap_modes?.popup;
+  assert.deepEqual(popup?.panels["g"]?.rows.map((row) => row.keys), ["g"]);
+  assert.ok(!popup?.root?.rows.some((row) => row.keys.startsWith("gB")), JSON.stringify(popup?.root));
+});
+
+test("a popup mode with every key unbound publishes an empty table, and a keymap that compiles no popup table publishes none", () => {
+  const unbound = compiled({ popup: Object.fromEntries(Object.keys(DEFAULT_KEYMAP.popup ?? {}).map((key) => [key, ""])) });
+  assert.deepEqual(keymap_mode_rows_of(unbound, real_check, ["popup"]), { popup: [] }, "the empty table was dropped, so the walk would fall back to its fixed keys");
+  assert.deepEqual([...MODULE_KEYMAP_MODES], [...KEYMAP_MODE_NAMES], "the compiler's copy of the module keymap modes drifted");
+  const without_popup = { ...compiled(), modes: { ...compiled().modes, popup: undefined } } as unknown as CompiledKeymap;
+  assert.equal(keymap_mode_rows_of(without_popup, real_check, ["popup"]), undefined);
 });

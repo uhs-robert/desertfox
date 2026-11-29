@@ -62,6 +62,13 @@ export async function run_cases(context) {
   on_teardown(() => new Promise((resolve) => server.close(resolve)));
   const origin = `http://${HOST}:${server.address().port}`;
 
+  // The module acts before the command's toast reaches the page, and the page's answer to the push takes one more round trip through the module. A tab closed before the answer turns the toast into a desktop notification, so a Reader View case waits for its last toast and then lets the answer land.
+  const page_toast = () => in_selected_page(`(win) => [...win.document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? ""`);
+  const wait_page_toast = async (description, matches) => {
+    await poll_until(description, async () => matches(await page_toast()), { timeout_ms: 5000 });
+    await sleep(500);
+  };
+
   const tab_case = (name, body) =>
     run_case(name, async () => {
       let case_error;
@@ -77,9 +84,11 @@ export async function run_cases(context) {
         await close_selected_tab();
         // The aP case's picture-in-picture window takes the focus, and the next piece types with none until the main window and its page have it back.
         await chrome(`(async () => { for (const w of Services.wm.getEnumerator(null)) if (w.document?.documentElement?.getAttribute("windowtype") === "Toolkit:PictureInPicture") w.close(); })()`);
-        // After a Reader View media key a desktop notification window with the toast text sometimes opens and takes the focus. The cause is open and tracked as its own fix, so the cleanup closes the window.
-        await chrome(`(async () => { for (const w of [...Services.wm.getEnumerator("alert:alert")]) w.close(); })()`);
+        // A toast the page never answered falls back to a desktop notification window, which takes the focus. A push still in flight at the close answers within a round trip, so the check waits that long first. The windows close and the focus returns before the case fails, so one notification fails its own case and no later one.
+        await sleep(500);
+        const alerts = await chrome(`(async () => { const texts = []; for (const w of [...Services.wm.getEnumerator("alert:alert")]) { texts.push(w.document.documentElement.textContent.trim()); w.close(); } return texts; })()`);
         await wait_main_window_focus();
+        if (alerts.length > 0) throw new Error(`a desktop notification opened: ${JSON.stringify(alerts)}`);
       } catch (cleanup_error) {
         if (case_error === undefined) throw cleanup_error;
         throw Object.assign(case_error, { message: `${case_error.message} (cleanup also failed: ${cleanup_error.message})`, cleanup_error });
@@ -349,6 +358,7 @@ export async function run_cases(context) {
     await press_keys("a", "p");
     await poll_until("the video to play", async () => (await video("sound")).paused === false, { timeout_ms: 5000 });
     expect((await video("sound")).muted === false, "the video plays muted");
+    await wait_page_toast("the Playing toast in the page", (text) => text === "Playing");
   });
 
   await tab_case("aa in Reader View starts the page code's media mode, which plays and seeks through the module and ends on Escape", async () => {
@@ -364,8 +374,10 @@ export async function run_cases(context) {
     // The seek runs while paused, so only the key can move the position.
     await press_keys("l");
     await poll_until("5 s in", async () => (await video("sound")).time >= 5, { timeout_ms: 5000 });
+    await wait_page_toast("the seek toast in the page", (text) => /^0:0[5-9]/.test(text));
     await press_keys("-k", "space");
     await poll_until("the video to play", async () => (await video("sound")).paused === false, { timeout_ms: 5000 });
+    await wait_page_toast("the Playing toast in the page", (text) => text === "Playing");
     await press_keys("?");
     await poll_until("the page's key list", async () => (await in_selected_page(`(win) => [...win.document.documentElement.children].some((child) => child.hasAttribute("data-desertfox-whichkey") && child.isConnected)`)) === true, { timeout_ms: 5000 });
     await press_keys("-k", "Escape");
