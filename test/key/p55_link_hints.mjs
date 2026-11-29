@@ -202,15 +202,15 @@ export async function run_cases(context) {
     await chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs].slice(${before})) w.gBrowser.removeTab(tab); })()`);
   });
 
-  await tab_case("wh opens the picked link in a new window", async () => {
+  await tab_case("Wh opens the picked link in a new window", async () => {
     await home("lh_window");
     await open_listing();
     const before = await chrome(window_count);
     on_teardown(() => chrome(`(async () => { const all = [...Services.wm.getEnumerator("navigator:browser")]; for (const w of all.slice(${before})) w.close(); })()`));
-    await start_hints(["w", "h"], "wh");
+    await start_hints(["W", "h"], "Wh");
     await pick("#next");
     await poll_until("the new window", async () => (await chrome(window_count)) === before + 1, { timeout_ms: 5000 });
-    await expect_ended("wh pick");
+    await expect_ended("Wh pick");
     await chrome(`(async () => { for (const w of [...Services.wm.getEnumerator("navigator:browser")].slice(${before})) w.close(); })()`);
   });
 

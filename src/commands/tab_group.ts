@@ -100,7 +100,7 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
       const members = tabs.filter((tab) => tab.group_id === group.id);
       const current = members.find((tab) => tab.id === info.id);
       if (!current) throw new RuntimeRefusal("the tab left its group");
-      if (members.length === tabs.length) throw new RuntimeRefusal("the group holds every tab in the window, use wc to close the window");
+      if (members.length === tabs.length) throw new RuntimeRefusal("the group holds every tab in the window, use Wc to close the window");
       // Focus moves first, as in tab.close, so Firefox does not pick its own tab after the close. Only an active tab in the group needs it.
       // A tab in a collapsed group is a poor target (see go_to_group), so it counts only when no other tab is outside.
       const collapsed_ids = new Set(groups.filter((candidate) => candidate.collapsed).map((candidate) => candidate.id));

@@ -297,7 +297,7 @@ function define(core) {
     );
   }
 
-  // An exact pass path (`sh`, `tM`, `wh`): the claim held its first key, so the normal walk gets both keys here and runs the leaf. The walk ends at once, as the one-shot's does after a leaf.
+  // An exact pass path (`sh`, `tM`, `Wh`): the claim held its first key, so the normal walk gets both keys here and runs the leaf. The walk ends at once, as the one-shot's does after a leaf.
   function walk_path(win, first_event, event) {
     const walk = typeof core.key_walk === "function" && core.key_walk(win, { hint_leaves: true, root_list: false, return_focus_to: core.focused_element?.(win) });
     if (!walk) return true;

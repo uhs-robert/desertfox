@@ -30,8 +30,8 @@ const COPIED: Record<"item" | "media", (sequence: string) => boolean> = {
 
 // The keys the rule adds. Each one is a normal key whose commands all list the mode in the registry.
 const GAINED = {
-  item: [",?", ",h", ",s", "<A-m>", "[T", "[j", "[t", "[v", "]T", "]j", "]t", "]v", "g$", "g0", "sh", "t$", "t0", "tM", "tn", "tp", "wh"],
-  media: ["A", "[v", "]v", "aP", "aS", "aV", "af", "ah", "al", "ap", "ar", "as", "av", "sh", "tM", "wh"],
+  item: [",?", ",h", ",s", "<A-m>", "[T", "[j", "[t", "[v", "]T", "]j", "]t", "]v", "g$", "g0", "sh", "t$", "t0", "tM", "tn", "tp", "Wh"],
+  media: ["A", "[v", "]v", "aP", "aS", "aV", "af", "ah", "al", "ap", "ar", "as", "av", "sh", "tM", "Wh"],
 };
 
 const old_keys = (mode: "item" | "media"): Map<string, TreeLeaf> => {

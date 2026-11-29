@@ -7,7 +7,7 @@ import { compile_config } from "../src/background/compile.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../src/shared/keys/default_keymap.ts";
 import { registry } from "../src/shared/registry/builtin.ts";
-import type { TreeBranch, TreeLeaf } from "../src/shared/prefix_tree.ts";
+import type { TreeBranch, TreeLeaf, TreeNode } from "../src/shared/prefix_tree.ts";
 
 const compiled = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: {} });
 const leaf_of = (mode: "normal", key: string) => compiled.compiled.modes[mode]!.children[key] as TreeLeaf;
@@ -34,4 +34,11 @@ test("normal mode: j and k send an arrow when a list item has the focus, and fal
     assert.match(leaf.when_present ?? "", /role=option.*role=menuitem.*role=listbox.*role=menu/);
     assert.deepEqual([leaf.otherwise?.steps[0]?.invocation.id, leaf.otherwise?.steps[0]?.invocation.args], ["scroll.lines", { count }]);
   }
+});
+
+test("normal mode: the window group is on W, and w, a bare W and wd are unbound", () => {
+  const children = compiled.compiled.modes["normal"]!.children;
+  assert.equal(children["w"], undefined);
+  assert.equal((children["W"] as TreeNode).kind, "branch");
+  assert.equal(leaf_at("normal", ["W", "w"]).steps[0]!.invocation.id, "window.new");
 });
