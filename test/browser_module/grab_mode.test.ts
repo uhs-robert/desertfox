@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, GRAB_KEY_OPS, MAX_GRAB_KEY_ROWS } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
+import { IME_ENABLED, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 
 const FILE = "desertfox-grab.js";
 const PREFIX = "desertfox-browser-module:grab-";
@@ -26,7 +26,12 @@ function page_of() {
     }
   };
   const view = { DragEvent: event_class, PointerEvent: event_class, MouseEvent: event_class, Event: event_class, DataTransfer: class { dropEffect = "none"; effectAllowed = "none"; } };
-  const doc: Record<string, unknown> = { defaultView: view };
+  const focus_listeners = new Set<(event: unknown) => void>();
+  const doc: Record<string, unknown> = {
+    defaultView: view,
+    addEventListener: (type: string, listener: (event: unknown) => void) => void (type === "focusin" && focus_listeners.add(listener)),
+    removeEventListener: (_type: string, listener: (event: unknown) => void) => void focus_listeners.delete(listener),
+  };
   const node = (top: number, cancels: boolean) => {
     const element: Record<string, unknown> = {
       localName: "div",
@@ -44,8 +49,11 @@ function page_of() {
   const target = node(100, true);
   doc.elementFromPoint = (_x: number, y: number) => (y >= 50 ? target : source);
   doc.body = source;
-  return { source, target, log, doc };
+  const focus = (element: unknown) => [...focus_listeners].forEach((listener) => listener({ type: "focusin", target: element }));
+  return { source, target, log, doc, focus, focus_listeners };
 }
+
+const TEXT_FIELD = { localName: "input", type: "text" };
 
 function world({ step }: { step?: number } = {}) {
   const firefox = create_firefox({ extra_files: { [FILE]: source_of(FILE) } });
@@ -127,6 +135,107 @@ test("only Enter drops: a key a script sent is not the user's, so it neither dro
   for (const key of ["Enter", "j"]) assert.equal(w.type(key, { isTrusted: false }).prevented, false, key);
   assert.equal(w.ops().length, before);
   assert.ok(w.in_mode());
+});
+
+test("the copies of the protocol's grab key lists match it", () => {
+  const source = source_of("sources/grab.js");
+  assert.deepEqual(plain(vm.runInNewContext(/const GRAB_KEY_OPS = (\[[^\]]*\]);/.exec(source)![1]!)), GRAB_KEY_OPS);
+  assert.equal(Number(/const MAX_GRAB_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_GRAB_KEY_ROWS);
+});
+
+const REMAPPED = [
+  { key: "w", op: "up" },
+  { key: "a", op: "left" },
+  { key: "s", op: "down" },
+  { key: "d", op: "right" },
+  { key: "-", op: "finer" },
+  { key: "<C-m>", op: "drop" },
+  { key: "q", op: "cancel" },
+];
+
+test("a remapped table from the state runs the mode: its keys move and drop, and the default keys it left out go to the page", () => {
+  const w = world();
+  w.write({ grab_keys: REMAPPED });
+  w.hold_remote();
+  for (const key of ["w", "a", "s", "d", "-"]) assert.ok(w.type(key).prevented, key);
+  assert.deepEqual(w.ops().slice(1), [
+    { inner: 10, op: "move", direction: "up" },
+    { inner: 10, op: "move", direction: "left" },
+    { inner: 10, op: "move", direction: "down" },
+    { inner: 10, op: "move", direction: "right" },
+    { inner: 10, op: "finer" },
+  ]);
+  for (const key of ["h", "j", "[", "Enter"]) assert.equal(w.type(key).prevented, false, `${key} is no longer the mode's`);
+  assert.ok(w.in_mode());
+  // A script's key is not the user's, so the remapped drop does not drop.
+  assert.equal(w.type("m", { ctrlKey: true, isTrusted: false }).prevented, false);
+  assert.ok(w.in_mode());
+  assert.ok(w.type("m", { ctrlKey: true }).prevented);
+  assert.equal(w.in_mode(), false);
+  assert.deepEqual(w.ops().at(-1), { inner: 10, op: "drop" });
+});
+
+test("a remapped cancel puts the source back, and Escape always cancels", () => {
+  for (const key of ["q", "Escape"]) {
+    const w = world();
+    w.write({ grab_keys: REMAPPED });
+    w.hold_remote();
+    assert.ok(w.type(key).prevented, key);
+    assert.equal(w.in_mode(), false, key);
+    assert.deepEqual(w.ops().at(-1), { inner: 10, op: "cancel" }, key);
+  }
+});
+
+test("a malformed table keeps the fixed keys, and a row with an unknown op is skipped", () => {
+  const bad: unknown[] = [
+    "h",
+    [{ key: "<Escape>", op: "drop" }],
+    [{ key: "w", op: "up" }, { key: "w", op: "drop" }],
+    [{ key: "a b", op: "up" }],
+    [{ key: 5, op: "up" }],
+    Array.from({ length: MAX_GRAB_KEY_ROWS + 1 }, (_, index) => ({ key: `<F${index}>`, op: "up" })),
+  ];
+  for (const grab_keys of bad) {
+    const w = world();
+    w.write({ grab_keys });
+    w.hold_remote();
+    assert.equal(w.type("w").prevented, false, JSON.stringify(grab_keys).slice(0, 60));
+    assert.ok(w.type("j").prevented, JSON.stringify(grab_keys).slice(0, 60));
+    assert.ok(w.type("Enter").prevented);
+    assert.deepEqual(w.ops().slice(1), [{ inner: 10, op: "move", direction: "down" }, { inner: 10, op: "drop" }]);
+  }
+  const w = world();
+  w.write({ grab_keys: [{ key: "w", op: "fling" }, { key: "x", op: "drop" }] });
+  w.hold_remote();
+  assert.equal(w.type("w").prevented, false, "a row with an op this module does not know");
+  assert.equal(w.type("j").prevented, false, "a good table replaces the fixed one");
+  assert.ok(w.type("x").prevented);
+  assert.deepEqual(w.ops().at(-1), { inner: 10, op: "drop" });
+});
+
+test("a field that holds the focus at the pick starts no mode, and a field that takes the focus ends it", () => {
+  const remote = world();
+  remote.window.win.windowUtils.IMEStatus = IME_ENABLED;
+  assert.deepEqual(plain(remote.hold_remote()), { ok: false, error: "A text field has the focus" });
+  assert.equal(remote.core.mode_owner(remote.win), undefined);
+  assert.deepEqual(remote.ops(), [{ inner: 10, op: "cancel" }], "the frame script did not let the source go");
+
+  const local = world();
+  const page = page_of();
+  Object.assign(local.window.win.document, { activeElement: TEXT_FIELD });
+  assert.deepEqual(plain(local.core.grab().hold(local.win, local.a.browser, page.source)), { ok: false, error: "A text field has the focus" });
+  assert.deepEqual(page.log, [], "the source was pressed");
+
+  const later = world({ step: 48 });
+  const other = page_of();
+  later.core.grab().hold(later.win, later.a.browser, other.source);
+  other.focus({ localName: "button" });
+  assert.ok(later.in_mode(), "a button taking the focus ended the mode");
+  other.focus(TEXT_FIELD);
+  assert.equal(later.in_mode(), false);
+  assert.equal(other.log.at(-1), "dragend");
+  assert.equal(other.log.includes("drop"), false);
+  assert.equal(other.focus_listeners.size, 0, "the focus listener is gone");
 });
 
 // Every way out ends the claim, the badge and the listeners, and puts the source back.
@@ -286,6 +395,7 @@ test("the frame script puts the source back on a cancel, a page that hides or go
     ["a source that left the page", (child) => ((child.page.source.isConnected = false), child.op({ op: "drop" }))],
     ["a new document", (child) => ((child.content.windowGlobalChild.innerWindowId = 11), child.op({ op: "drop" }))],
     ["a start that never came", (child) => [...child.timers.values()][0]!()],
+    ["a text field taking the focus", (child) => (child.fire("focusin", { localName: "button" }), child.fire("focusin", TEXT_FIELD))],
   ];
   for (const [name, end] of ends) {
     const child = frame_child(world().firefox);

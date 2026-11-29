@@ -13,7 +13,10 @@ const MESSAGE_PREFIX = "desertfox-browser-module:grab-";
 // The wait for chrome to start the mode after the press. A pick whose answer never reaches chrome then still lets the element go.
 const START_MS = 2000;
 const DIRECTIONS = ["left", "down", "up", "right"];
-const END_EVENTS = ["pagehide", "visibilitychange"];
+const END_EVENTS = ["pagehide", "visibilitychange", "focusin"];
+// The core's text field rule, as media_frame.js holds it.
+const TEXT_INPUT = /^(?!button$|checkbox$|radio$|submit$|reset$|image$|file$|range$|color$|hidden$)/;
+const is_field = (node) => !!node?.localName && (node.isContentEditable || node.localName === "textarea" || node.localName === "select" || (node.localName === "input" && TEXT_INPUT.test(node.type || "text")));
 
 // The drop targets of the web's target pass, or undefined when they are too few to narrow, and the caller labels every element.
 function drop_targets(source) {
@@ -34,7 +37,7 @@ function end_move(how) {
   if (!ended) return;
   moving = undefined;
   clearTimeout(ended.timer);
-  for (const type of END_EVENTS) removeEventListener(type, on_page_gone, true);
+  for (const type of END_EVENTS) removeEventListener(type, on_end_event, true);
   let dropped = false;
   try {
     if (how === "drop" && still_holds(ended)) {
@@ -47,8 +50,15 @@ function end_move(how) {
   sendAsyncMessage(MESSAGE_PREFIX + "ended", { inner: ended.inner, dropped });
 }
 
-function on_page_gone(event) {
-  if (event.type === "pagehide" ? event.target === content?.document : content?.document?.visibilityState !== "visible") end_move("cancel");
+// The page went away or hid, or a text field took the focus, which would type the mode's keys: the core gives a mode none while a field holds the focus.
+function ends_move(event) {
+  if (event.type === "focusin") return is_field(event.target);
+  if (event.type === "pagehide") return event.target === content?.document;
+  return content?.document?.visibilityState !== "visible";
+}
+
+function on_end_event(event) {
+  if (ends_move(event)) end_move("cancel");
 }
 
 function hold(element) {
@@ -57,7 +67,7 @@ function hold(element) {
   const held = press(element, DEFAULT_GRAB_STEP_PX);
   if (!held) return false;
   moving = { held, inner: inner_of(content), url: content.location.href, started: false, timer: setTimeout(() => end_move("cancel"), START_MS) };
-  for (const type of END_EVENTS) addEventListener(type, on_page_gone, true);
+  for (const type of END_EVENTS) addEventListener(type, on_end_event, true);
   return true;
 }
 

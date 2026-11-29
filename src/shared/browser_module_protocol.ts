@@ -337,6 +337,11 @@ export type MediaKeys = { rows: MediaKeyRow[]; pass: string[] };
 // The own rows and the inherited `a` keys of the default keymap come to about 40.
 export const MAX_MEDIA_KEY_ROWS = 64;
 export const MAX_MEDIA_PASS_KEYS = 16;
+// The keys of the grab mode on a locked page, from the keymap's `grab` mode (`grab_rows_of`), for a module with `hint_grab_move`. A row is one key token and one op: a `grab.move` direction, a `grab.step` scale, `drop` or `cancel`. Escape always cancels, so no row takes it. Every other key goes to the page.
+export const GRAB_KEY_OPS = ["left", "down", "up", "right", "finer", "coarser", "drop", "cancel"] as const;
+export type GrabKeyOp = (typeof GRAB_KEY_OPS)[number];
+export type GrabKeyRow = { key: string; op: GrabKeyOp };
+export const MAX_GRAB_KEY_ROWS = 32;
 // Keys no table takes: the arrow keys, alone or with Shift, are Firefox's own caret moves on these pages, and Escape always ends the mode.
 export const is_reserved_caret_key = (token: string): boolean => /^(?:<(?:S-)?Arrow(?:Left|Right|Up|Down)>|<Escape>)$/.test(token);
 // The command whose bindings the module takes with the focus in Firefox's own dialogs, windows and panels, where no content script hears a key. It starts the hints over that place.
@@ -381,8 +386,9 @@ export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[] };
 // `grab_step_px`: the `grab_step_px` setting, the start step of the grab mode on a locked page, for a module with the `hint_grab_move` feature. A value off the GRAB_STEPS_PX ladder is left out, and the module then starts at its default.
+// `grab_keys`: the keys of the grab mode on a locked page, for a module with the `hint_grab_move` feature. An older module ignores the field, and a module that finds none or a bad one keeps its fixed table.
 // `media_keys`: the keys of the media mode on a locked page, for a module with the `hint_media_mode` feature. An older module ignores the field.
 // `caret_keys`: the user's keys of caret and visual mode on a parent-process about: page, for a module with the `caret_keys` feature. An older module ignores the field and keeps its fixed table.
 // `tab_range_keys`: the keys of a tab range in the strip. An older module ignores the field, and its sidebar leaves the `sidebar.visual` key to Firefox.
@@ -752,6 +758,19 @@ export function media_keys_of(value: unknown): MediaKeys | undefined {
   return { rows, pass };
 }
 
+// The grab mode table, or undefined when any part is bad: then the module keeps its fixed table. A row with an op this version does not know is skipped, so a newer extension can add some. A key may appear once, and Escape is never a row.
+export function grab_keys_of(value: unknown): GrabKeyRow[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_GRAB_KEY_ROWS) return undefined;
+  const rows: GrabKeyRow[] = [];
+  const seen = new Set<string>();
+  for (const row of value) {
+    if (!is_record(row) || !is_key_token(row.key) || row.key === "<Escape>" || typeof row.op !== "string" || seen.has(row.key)) return undefined;
+    seen.add(row.key);
+    if ((GRAB_KEY_OPS as readonly string[]).includes(row.op)) rows.push({ key: row.key, op: row.op as GrabKeyOp });
+  }
+  return rows;
+}
+
 const is_insert_key_command_id = (id: unknown): id is InsertKeyCommandId => (INSERT_KEY_COMMAND_IDS as readonly unknown[]).includes(id);
 
 // The insert table, or undefined when any part of it is bad: then the module takes the plain Escape it always took. A row with a command this version does not know is skipped, so a newer extension can add rows. A key may appear once.
@@ -907,8 +926,9 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const tab_range_keys = tab_range_keys_of(value.tab_range_keys);
   const caret_keys = caret_keys_of(value.caret_keys);
   const media_keys = media_keys_of(value.media_keys);
+  const grab_keys = grab_keys_of(value.grab_keys);
   const grab_step_px = (GRAB_STEPS_PX as readonly unknown[]).includes(value.grab_step_px) ? (value.grab_step_px as number) : undefined;
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }) } };
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }) } };
 }
 
 // What the module writes. The value comes from chrome code, so the extension treats it as foreign input: a size cap first, then the fields it reads. An older or newer module may send more fields, which are ignored.

@@ -1,7 +1,7 @@
 // DesertFox browser module, the grab feature: the drag of `;gg` and the grab mode of `;Gg` on locked pages. See docs/design/browser_module.md, "Grab on locked pages".
 // tools/build_browser_module.ts bundles this file into browser_module/desertfox-grab.js, with the web grab's synthetic input (src/content/grab/drag.ts) and its frame script (sources/grab_frame.js) as text.
 // Chrome hints run the hint passes and hold the picked elements. This file drags: in chrome on a page of Firefox's own (`core.grab()`), and through its frame script on a page in a content process.
-// The grab mode takes its keys through the core's mode key claim: h j k l move the held element, [ and ] halve and double the step, Enter drops and Escape cancels. The table is fixed, so the drop is always the user's own Enter.
+// The grab mode takes its keys through the core's mode key claim, from the state's `grab_keys` table, and a fixed table (h j k l move, [ and ] step, Enter drops) stands in when the extension sends none. Escape always cancels. The core hands the claim only trusted keys, so a drop is always a key the user typed. A text field taking the focus ends the mode, and a field that holds the focus at the pick starts none.
 
 import FRAME_SCRIPT from "./grab_frame.js?frame_script";
 import { drag } from "./grab_drag.js";
@@ -36,14 +36,31 @@ function define(core) {
   // The status bar reads the mode off the tab's <browser>, as it reads the media mode. The value is the document the mode started in.
   const MODE_ATTRIBUTE = "desertfox-module-grab";
   const STATE_KEY = "desertfox_browser_module_state";
-  const MOVE_KEYS = { h: "left", j: "down", k: "up", l: "right" };
-  const CANCEL_KEYS = ["<Escape>", "<C-[>"];
+  // Copies of GRAB_KEY_OPS and MAX_GRAB_KEY_ROWS of the protocol, which test/browser_module/grab_mode.test.ts keeps equal. An import would bundle the whole protocol module.
+  const GRAB_KEY_OPS = ["left", "down", "up", "right", "finer", "coarser", "drop", "cancel"];
+  const MAX_GRAB_KEY_ROWS = 32;
+  const FIXED_KEYS = new Map([["h", "left"], ["j", "down"], ["k", "up"], ["l", "right"], ["[", "finer"], ["]", "coarser"], ["<Enter>", "drop"], ["<C-[>", "cancel"]]);
+  const DIRECTIONS = ["left", "down", "up", "right"];
+  const FIELD_FOCUSED = "A text field has the focus";
+  const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
   const REFUSED = "The page refused the drag";
   const PAGE_CHANGED = "The page changed";
   const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
   const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 
   let start_step = DEFAULT_GRAB_STEP_PX;
+  let key_ops = FIXED_KEYS;
+
+  // grab_keys_of in the protocol: the table came from the extension, so it is checked again here. A bad table keeps the fixed one. A row with an op this file does not know is skipped.
+  function key_ops_of(value) {
+    if (!Array.isArray(value) || value.length > MAX_GRAB_KEY_ROWS) return FIXED_KEYS;
+    const table = new Map();
+    for (const row of value) {
+      if (!is_record(row) || typeof row.key !== "string" || !KEY_TOKEN.test(row.key) || row.key === "<Escape>" || typeof row.op !== "string" || table.has(row.key)) return FIXED_KEYS;
+      if (GRAB_KEY_OPS.includes(row.op)) table.set(row.key, row.op);
+    }
+    return table;
+  }
   // Per window, the tab in the grab mode: { win, browser, tab, inner, held?, doc?, undo }. `held` is the drag on a page of this process. A page in a content process has none here: its frame script holds the drag.
   const modes = new Map();
   // A drop sent to a frame script, until it answers whether the source was still there: the tab to tell, per <browser>.
@@ -134,16 +151,24 @@ function define(core) {
       win.gBrowser.addTabsProgressListener(progress);
       record.undo.push(() => win.gBrowser.removeTabsProgressListener(progress));
     }
+    // A page in a content process has no document here: its frame script ends the drag when a field takes the focus there.
+    if (record.doc)
+      listen(record, record.doc, "focusin", (event) => {
+        if (core.is_field?.(event.target) === true) end();
+      });
     browser.setAttribute(MODE_ATTRIBUTE, String(record.inner));
     tell(win, record.tab, "grab_keys");
     return record;
   }
 
   const may_hold = (win, browser) => core.may_act(win) && win.gBrowser?.selectedBrowser === browser;
+  // The core gives a mode no key while a field holds the focus, so the field would type the mode's keys and Enter would submit its form. The window's input state covers a field in a content process.
+  const field_focused = (win) => core.is_field?.(core.focused_element?.(win)) === true || core.ime_in_field?.(win) === true;
 
   // The pick of `;Gg` on a page of Firefox's own. Chrome hints checked that `element` is the one labelled, on the selected tab's page.
   function hold(win, browser, element) {
     if (!may_hold(win, browser)) return { ok: false, error: PAGE_CHANGED };
+    if (field_focused(win)) return { ok: false, error: FIELD_FOCUSED };
     const held = press(element, start_step);
     if (!held) return { ok: false, error: REFUSED };
     start_mode(win, browser, { held, doc: element.ownerDocument });
@@ -155,6 +180,10 @@ function define(core) {
     if (!may_hold(win, browser) || browser.innerWindowID !== inner) {
       browser.messageManager.sendAsyncMessage(MESSAGE_PREFIX + "op", { inner, op: "cancel" });
       return { ok: false, error: PAGE_CHANGED };
+    }
+    if (field_focused(win)) {
+      browser.messageManager.sendAsyncMessage(MESSAGE_PREFIX + "op", { inner, op: "cancel" });
+      return { ok: false, error: FIELD_FOCUSED };
     }
     op(start_mode(win, browser, {}), { op: "start", step: start_step });
     return { ok: true };
@@ -182,10 +211,11 @@ function define(core) {
       leave(win);
       return false;
     }
-    if (CANCEL_KEYS.includes(token)) leave(win);
-    else if (token === "<Enter>") leave(win, "drop");
-    else if (Object.hasOwn(MOVE_KEYS, token)) move(win, record, MOVE_KEYS[token]);
-    else if (token === "[" || token === "]") step(win, record, token === "[");
+    const key_op = token === "<Escape>" ? "cancel" : key_ops.get(token);
+    if (key_op === "cancel") leave(win);
+    else if (key_op === "drop") leave(win, "drop");
+    else if (DIRECTIONS.includes(key_op)) move(win, record, key_op);
+    else if (key_op === "finer" || key_op === "coarser") step(win, record, key_op === "finer");
     else return "page";
     return true;
   }
@@ -217,6 +247,7 @@ function define(core) {
   core.claim_mode_keys(claim_key, { remote: true });
   core.watch_session([STATE_KEY], (_key, state) => {
     start_step = GRAB_STEPS_PX.includes(state?.grab_step_px) ? state.grab_step_px : DEFAULT_GRAB_STEP_PX;
+    key_ops = key_ops_of(state?.grab_keys);
     if (state?.enabled !== true) leave_all();
   });
   core.on_hello?.(leave_all);
