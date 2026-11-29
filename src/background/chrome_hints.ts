@@ -30,6 +30,8 @@ export type ChromeHintSession = {
   yank?: true;
   // The notice for a copy the module made itself (`ht`): a fixed phrase, since no text comes back.
   copy_notice?: string;
+  // `grab_source`: the source pass of `;gg`. The pick's answer is the module's token for the target pass, which starts at once.
+  grab_source?: true;
   // The tab the page session started on, which holds the picks of a copy until the extension reads them.
   tab_id?: number;
   // Each part of the targets as it came, until the labels are made from all of them.
@@ -54,7 +56,7 @@ export type ChromeHintDeps = {
   // A push to the module, which gets no reply.
   push: (kind: string, args: ModuleArgs) => Promise<unknown>;
   // A request to the module and its reply.
-  call: (kind: string, args: ModuleArgs) => Promise<{ ok: true } | { ok: false; error: string }>;
+  call: (kind: string, args: ModuleArgs) => Promise<{ ok: true; value?: string } | { ok: false; error: string }>;
   letters: () => Promise<readonly string[]>;
   // JSON text of the theme's colors for the labels, or "".
   colors: () => Promise<string>;
@@ -83,6 +85,8 @@ const NOTHING_PICKED = "Nothing was picked";
 const kind_of = (session: ChromeHintSession, verb: "draw" | "pick" | "clear"): string => `${session.surface === "devtools" ? "devtools_hints" : "chrome_hints"}.${verb}`;
 
 const is_whole = (value: unknown): value is number => Number.isSafeInteger(value);
+// A start token as the module writes it in a reply's text: a whole number above zero, in at most 10 digits.
+export const start_token_of = (value: unknown): number | undefined => (typeof value === "string" && /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 0x7fffffff ? Number(value) : undefined);
 const is_part_of = (part: unknown, parts: unknown): boolean => is_whole(parts) && parts >= 1 && parts <= CHROME_HINT_MAX_PARTS && is_whole(part) && part >= 0 && part < parts;
 
 const parsed_rows = (text: string): unknown[] | undefined => {
@@ -212,8 +216,11 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
   }
 
   async function pick(session: ChromeHintSession, id: number): Promise<void> {
+    // A grab's target pass counts as started when the source is picked, so a newer start during the pick's wait makes the pass stale.
+    const grab_asked_at = session.grab_source ? ++starts : undefined;
     const result = await deps.call(kind_of(session, "pick"), { session: session.session, id, ...(session.rapid_toggle && { rapid: session.rapid ? 1 : 0 }) });
     if (!result.ok) return deps.notify(session.window_id, result.error);
+    if (grab_asked_at !== undefined) return start_grab_target(session, result.value, grab_asked_at);
     if (session.copy_notice) return deps.notify(session.window_id, session.copy_notice, "success");
     if (!session.yank) return;
     const copied = await deps.yank(session.session, session.tab_id);
@@ -221,10 +228,18 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     if (!copied.ok && !((session.rapid || session.rapid_toggle) && copied.error === NOTHING_PICKED)) await deps.notify(session.window_id, copied.error);
   }
 
+  // The target pass of `;gg`, on the token the source pick answered with. The answer is foreign input: only a whole number counts.
+  async function start_grab_target(session: ChromeHintSession, value: string | undefined, asked_at: number): Promise<void> {
+    const start = start_token_of(value);
+    if (start === undefined) return deps.notify(session.window_id, "The grab did not start");
+    const result = await start_page_session(start, { ok: true, action: "grab", filter: "drop" }, asked_at);
+    if (!result.ok && result.error !== STALE_START) await deps.notify(session.window_id, result.error);
+  }
+
   // Counts every start, so a start that waits before `begin` can tell that a newer one came meanwhile.
   let starts = 0;
 
-  async function begin(fields: { window_id?: number; surface?: "devtools"; rapid?: true; rapid_toggle?: true; yank?: true; copy_notice?: string; tab_id?: number }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
+  async function begin(fields: { window_id?: number; surface?: "devtools"; grab_source?: true; rapid?: true; rapid_toggle?: true; yank?: true; copy_notice?: string; tab_id?: number }, collect: (session: number, colors: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<{ ok: true } | { ok: false; error: string }> {
     starts++;
     const session: ChromeHintSession = { session: deps.new_session(), ...fields, targets: {}, tokens: [], seq: 0, gen: 0 };
     const previous = await in_turn(async () => {
@@ -260,7 +275,8 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     if (starts !== asked_at) return { ok: false, error: STALE_START };
     // The module keeps a content page's session open after a pick only when its collect said rapid, so a toggleable session asks for it and each pick then says whether it stays.
     const toggles = chosen.rapid_toggle === true && RAPID_TOGGLE_ACTIONS.includes(chosen.action);
-    const fields = { ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(copy_notice !== undefined && { copy_notice }), ...(tab_id !== undefined && { tab_id }) };
+    const grab_source = chosen.action === "grab" && chosen.filter === "draggable";
+    const fields = { ...(grab_source && { grab_source: true as const }), ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(copy_notice !== undefined && { copy_notice }), ...(tab_id !== undefined && { tab_id }) };
     const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...((chosen.rapid || toggles) && { rapid: 1 }) };
     return begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));
   }

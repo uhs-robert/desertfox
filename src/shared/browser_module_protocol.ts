@@ -64,12 +64,13 @@ export const PANE_DIRECTIONS = ["left", "right"] as const;
 export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // What a pick does in a hint session on one of Firefox's own pages: click or focus the target, or, for a link to a web address only, open it in a tab, a background tab or a new window, or copy it. The module reads the address itself, so none crosses the channel: a copy keeps the pick in the module, and the extension asks for it once with `page_links.read`.
 // `window` is a module with the `hint_links` feature (`HELLO_FEATURE_BITS`) only, `focus` a module with `hint_filters`, and `hover`, `double_click` and `download` a module with `hint_states`, and `copy_text`, `copy_html`, `copy_selector` and `copy_image` a module with `hint_texts`, and `caret` and `visual` a module with `visual_hints` and `visual_mode`. Those two take the `prose` filter only, and the module starts its own caret or visual mode on the picked element, so no text crosses.
+// `grab` is a module with `hint_grab`. It goes with `draggable` to pick the source and then with `drop` to pick where it goes. Only the target pick waits for the user's Enter, and nothing of either element crosses.
 // The four copy actions of `hint_texts` carry no text or pixels: the module copies the target's text, markup, selector or picture into the clipboard itself, and nothing of it crosses the channel or fills a register.
-export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "media_mode"] as const;
+export const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode"] as const;
 export type PageHintAction = (typeof PAGE_HINT_ACTIONS)[number];
 // The targets of a session besides the action's own: only links, or only images (an image's own address). `links` with `follow` clicks a link and no other control.
-// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only, and with `inspect` for a module that also has `hint_inspect`. `media` needs `hint_media` and goes with `follow` (play or pause) and `yank`, and with `media_mode` (`;M`) for a module that also has `hint_media_mode`.
-export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"] as const;
+// The rest need `hf`. The module holds the selector of each name, so a request never carries one. `buttons`, `every`, `prose` and `inputs` go with `follow`. `inputs`, `scrollable`, `headings` and `swipeable` (scroll boxes and carousels) go with `focus`. `frames` needs `hint_frames` and goes with `focus`, `hover` and `yank` only, and with `inspect` for a module that also has `hint_inspect`. `media` needs `hint_media` and goes with `follow` (play or pause) and `yank`, and with `media_mode` (`;M`) for a module that also has `hint_media_mode`. `draggable` and `drop` need `hint_grab` and go with `grab` only.
+export const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop"] as const;
 export type PageHintFilter = (typeof PAGE_HINT_FILTERS)[number];
 // `page_links.read` scope of the addresses a session of copy picks kept: this prefix and the session's number. The module hands them over once.
 export const PICKED_LINKS_SCOPE = "picked:";
@@ -81,7 +82,7 @@ export type VisualReportMode = (typeof VISUAL_REPORT_MODES)[number];
 // The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
 // A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
 // The ids alone, so a bundle that checks a message's shape (the locked page shim) carries no notice text. MODULE_NOTICES gives each its text.
-export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on"] as const;
+export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on"] as const;
 export type ModuleNoticeId = (typeof MODULE_NOTICE_IDS)[number];
 const is_notice_id = (value: unknown): value is ModuleNoticeId => (MODULE_NOTICE_IDS as readonly unknown[]).includes(value);
 // Each text is a plain function, never a call that makes one, so a bundle that leaves the table unread drops it whole.
@@ -121,6 +122,9 @@ export const MODULE_NOTICES = {
   media_no_quality: { kind: "warning", text: () => "No quality control on this page" },
   // The typed line `media enter` on a restricted host, where the key `aa` starts the mode with no notice.
   media_mode_on: { kind: "info", text: () => "Media mode on" },
+  // The drop of `;gg`: the page took the drop, or no drag handler cancelled the dragover, so it refused the drag.
+  grab_dropped: { kind: "success", text: () => "Grab dropped" },
+  grab_ignored: { kind: "warning", text: () => "This page ignores a synthetic drag" },
 } as const satisfies Record<ModuleNoticeId, { kind: ToastKind; text: (n: number | undefined) => string | undefined }>;
 
 // The module copies at most this many characters, so a larger count is refused.
@@ -430,13 +434,14 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `visual_hints`: a page session takes the `caret` and `visual` actions, each with the `prose` filter, on a parent-process about: page. A pick starts caret or visual mode on the picked element (`mode.caret`, `mode.visual`), so the extension sends them only to a module that also says `visual_mode`.
 // `hint_media`: a page session takes the `media` filter (the page's `video` and `audio` elements) with `follow`, which plays or pauses the picked element, and `yank`, which copies its web address.
 // `hint_media_mode`: the module runs the media mode on a locked page: `media.act` with `enter` and the actions of the mode, the state's `media_keys` table, and the `media_mode` page hint action on the `media` filter (`;M`).
+// `hint_grab`: a page session takes the `grab` action, first with the `draggable` filter, whose pick holds the source and answers with the token of the target pass, then with the `drop` filter, whose pick waits for the user's Enter and drags the source onto the target.
 // `which_key_256`: the module takes up to MAX_WHICH_KEY_PANELS (256) panels in the which-key table. A module without it takes LEGACY_MAX_WHICH_KEY_PANELS and drops the whole table over that, so the extension trims to that count for it.
 // `devtools_cmdline`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
 // `cmdline_hints`: the module answers `page_hints.start_line`, so the typed line `hint` (`;;`) starts a page hint session on a locked page.
-export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_media_mode: 15 } as const;
+export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, hint_media_mode: 16 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 15 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 17 to 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;

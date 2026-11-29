@@ -439,7 +439,7 @@
     const PAGE_FIELDS = "input, textarea, select";
     const LINKS = "a[href]";
     // What a page session takes besides its action (`page_hints.collect`), checked here because the protocol's text kind takes any text.
-    const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media"];
+    const PAGE_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop"];
     const RAPID_ACTIONS = ["background", "yank"];
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
     // What each filter of a page session may go with. The request names a filter only, and this module holds the selectors and tests below. Every other pair is refused whole, so a compromised extension cannot click a control with a filter meant for focus.
@@ -460,8 +460,6 @@
     const COPY_ACTIONS = ["yank", ...TEXT_ACTIONS, IMAGE_ACTION];
     // The action of `hint_inspect`: a pick on the frames filter opens the DevTools inspector on that frame element.
     const INSPECT_ACTION = "inspect";
-    // The action of `hint_media_mode` (`;M`): a pick on the media filter starts the media mode with the picked element pinned.
-    const MEDIA_MODE_ACTION = "media_mode";
     const MAX_COPY_BYTES = 65536;
     // The PNG of a picture is at most 8 MB, and the picture at most 16 million pixels, so a canvas never takes more than 64 MB.
     const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -1430,7 +1428,8 @@
     // `filter` and `rapid` come from an extension that runs the `hb` feature. An older one sends neither, and its yank is copied here (see `run_link`).
     // `focus` needs a filter of its own list. `follow` takes the links and element filters, never images. An action of links takes `links` or `images` or none.
     function allowed_pair(action, filter) {
-      if (filter === "media") return action === "follow" || action === "yank" || action === MEDIA_MODE_ACTION;
+      if (action === GRAB_ACTION || filter === "draggable" || filter === "drop") return action === GRAB_ACTION && (filter === "draggable" || filter === "drop");
+      if (filter === "media") return action === "follow" || action === "yank";
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
       if (action === "hover") return HOVER_FILTERS.includes(filter);
@@ -1459,6 +1458,11 @@
         end_start();
         return { ok: false, error: "This hint does not run on this page" };
       }
+      // The target pass of a grab opens only on the start its source pick minted, and the source pass never on one.
+      if ((action === GRAB_ACTION && options.filter === "drop") !== (asked.page?.grab !== undefined)) {
+        end_start();
+        return { ok: false, error: "The hint key is stale" };
+      }
       if (asked.page?.kind) return content_page_collect(asked, tag, action, colors, options);
       end_start();
       if (!asked.page) return { ok: false, error: "The hint key is stale" };
@@ -1468,6 +1472,11 @@
       const { browser, inner, doc } = asked.page;
       if (tabs_of(win)?.selectedBrowser !== browser || browser.innerWindowID !== inner || page_document(browser) !== doc) return { ok: false, error: "The page changed" };
       core.keep_picked_links(tag, []);
+      if (action === GRAB_ACTION) {
+        const found = grab_targets(win, doc, asked.page.grab);
+        if (found.length === 0 && asked.page.grab === undefined) return { ok: false, error: GRAB_IGNORED };
+        return open_session(tag, win, found, colors, { page: { doc, action, ...options, grab: asked.page.grab }, early_keys: asked.early_keys, keyed: true });
+      }
       return open_session(tag, win, page_targets(win, doc, action, options.filter), colors, { page: { doc, action, ...options }, early_keys: asked.early_keys, keyed: true });
     }
 
@@ -1525,7 +1534,9 @@
       }
       try {
         core.keep_picked_links(tag, []);
-        return open_session(tag, win, collected.targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, early_keys: asked.early_keys, keyed: true });
+        // A grab sends no text of the page, so its targets take none for text mode.
+        const targets = action === GRAB_ACTION ? collected.targets.map((target) => ({ ...target, silent: true })) : collected.targets;
+        return open_session(tag, win, targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, early_keys: asked.early_keys, keyed: true });
       } catch (error) {
         collected.remote.clear();
         throw error;
@@ -2012,6 +2023,7 @@
         focus_target(element);
         return { ok: true };
       }
+      if (page?.action === GRAB_ACTION) return pick_grab(win, target, look, page, keyed);
       if (VISUAL_ACTIONS.includes(page?.action)) return start_visual(win, element, page);
       if (page?.action === INSPECT_ACTION) return inspect_own_frame(win, element, page);
       if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(element, page.action) : { ok: false, error: "Type the hint key to pick this" };
@@ -2047,12 +2059,6 @@
       if (!browser || page_document(browser) !== page.doc || element.ownerDocument !== page.doc) return { ok: false, error: "The page changed" };
       const started = core.run_command(page.action === "caret" ? "mode.caret" : "mode.visual", page.action === "caret" ? {} : { line: 0 }, { window: win, browser, tab: tabs.selectedTab, target: element });
       return started ? { ok: true } : { ok: false, error: "Caret and visual mode are not here" };
-    }
-
-    // Starts the media mode on the picked element of the selected tab's page, through the media feature's own command. The reference came from the module's frame script, and the media frame script takes it only for a video or audio element of that page.
-    function start_media_mode(win, browser, ref) {
-      const started = core.run_command("media.act", { action: "enter" }, { window: win, browser, tab: tabs_of(win).selectedTab, pin: ref });
-      return started ? { ok: true } : { ok: false, error: "The media mode is not here" };
     }
 
     // Opens the docked inspector on a frame element of this process's page, the same way `inspect_frame` does for a reference the frame script made.
@@ -2108,6 +2114,7 @@
     // A pick of a target in a content process: the route's frame script checks and runs it, and a link action brings back the link's address. A grant only marks it here.
     async function content_pick(win, target, look, page, remote, keep) {
       if (!remote) return { ok: false, error: "The hints have ended" };
+      if (page.action === GRAB_ACTION) return content_pick_grab(win, target, look, page, remote);
       const always_enter = ALWAYS_ENTER_ACTIONS.includes(page.action);
       if ((target.grants && page.action === "follow") || always_enter) {
         // The frame script holds the same rule, so a pick sent without the Enter fails there too. After the Enter a download brings back the address, which is saved here.
@@ -2122,10 +2129,110 @@
       if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
       if (page.action === INSPECT_ACTION) return inspect_frame(win, page.browser, picked.ref);
-      if (page.action === MEDIA_MODE_ACTION) return start_media_mode(win, page.browser, picked.ref);
       if (TEXT_ACTIONS.includes(page.action)) return copy_string(picked.text);
       if (page.action === IMAGE_ACTION) return copy_png(picked.png);
       return run_link(win, picked.href, page.action, keep);
+    }
+
+    // ---- Grab: `;gg` in two passes, the source and then where it goes. Only the second pick changes the page, so only it waits for the user's Enter.
+
+    const GRAB_ACTION = "grab";
+    const GRAB_IGNORED = "This page ignores a synthetic drag";
+    // Firefox's own pages reorder by drag only in a `moz-reorderable-list`, whose attributes name the items it moves and the part of each that starts a drag. about:addons has none, so `;gg` refuses there.
+    const REORDER_LIST = "moz-reorderable-list";
+    // The items as the list finds them: the elements its slot takes, or inside them the first level that matches. about:preferences puts the list in a shadow root and its items in the light DOM of the host.
+    function reorder_items(list) {
+      const selector = list.getAttribute("itemselector") || "li";
+      const slot = shadow_of(list)?.querySelector("slot");
+      const collect = (elements) =>
+        elements.flatMap((element) => {
+          if (element.matches(selector)) return [element];
+          const nested = [...(shadow_of(element) ?? element).querySelectorAll(selector)];
+          return nested.length > 0 ? nested : collect([...(element.localName === "slot" ? element.assignedElements() : element.children)]);
+        });
+      try {
+        return collect(slot ? slot.assignedElements() : [...list.children]);
+      } catch (_) {
+        return [];
+      }
+    }
+    // The part of an item the list starts a drag from, found as the list finds it. The list marks that part draggable once it set up.
+    function drag_handle(list, item) {
+      const selector = list.getAttribute("dragselector");
+      try {
+        const handle = !selector || item.matches(selector) ? item : (shadow_of(item) ?? item).querySelector(selector);
+        return handle?.getAttribute("draggable") === "true" ? handle : undefined;
+      } catch (_) {
+        return undefined;
+      }
+    }
+    // The handles of every reorderable list, or with a `source` the other items of its own list. Every target is silent: no text of a grab leaves the module.
+    function grab_targets(win, doc, source) {
+      const lists = deep_all(doc, REORDER_LIST);
+      let elements;
+      if (source === undefined) elements = lists.flatMap((list) => reorder_items(list).map((item) => drag_handle(list, item)).filter(Boolean));
+      else {
+        // The source's list is the one whose items hold it: the items are slotted, so the list is no ancestor of theirs.
+        const items = lists.map(reorder_items).find((each) => each.some((item) => holds(item, source))) ?? [];
+        elements = items.filter((item) => !holds(item, source));
+      }
+      return visible_targets(win, elements).map((target) => ({ ...target, silent: true }));
+    }
+
+    function pick_grab(win, target, look, page, keyed) {
+      if (!keyed) return { ok: false, error: "Type the hint key to pick this" };
+      if (page.filter === "draggable") return begin_grab_target(win, page, target.element);
+      if (!begin_confirm(win, target, look, () => drop_grab(win, page, target.element))) return { ok: false, error: "Another feature holds the window's keys" };
+      return { ok: true };
+    }
+
+    // The target pass on a page in a content process. Its frame script holds the source, and drops only on a pick with the user's Enter.
+    async function content_pick_grab(win, target, look, page, remote) {
+      if (page.filter === "drop") {
+        if (begin_confirm(win, target, { ...look, page: { ...page, remote } }, (picked) => tabs_of(win)?.selectedBrowser === page.browser && tell_grab(win, picked.dropped))) return { ok: true };
+        remote.clear();
+        return { ok: false, error: "Another feature holds the window's keys" };
+      }
+      const reply = remote.pick(target.remote_id, false);
+      remote.clear();
+      const picked = await reply;
+      return picked.ok ? begin_grab_target(win, page, true) : { ok: false, error: picked.error };
+    }
+
+    // The start of the target pass, made here on the user's own pick of the source, for the page the source is on. The extension gets only its token, as the pick's answer. `source` is the element here, or true where the frame script holds it.
+    function begin_grab_target(win, page, source) {
+      const browser = tabs_of(win)?.selectedBrowser;
+      const doc = page_document(browser);
+      if (!browser || (page.doc !== undefined ? doc !== page.doc : browser !== page.browser || browser.innerWindowID !== page.inner)) return { ok: false, error: "The page changed" };
+      begin_start(win, { page: { browser, inner: browser.innerWindowID, doc, kind: doc ? undefined : content_kind(browser), keys: "", count: 0, grab: source }, quiet: true });
+      return starting?.win === win && starting.page.grab === source ? { ok: true, value: String(starting.token) } : { ok: false, error: "Another feature holds the window's keys" };
+    }
+
+    // The user's Enter on the target. The source and the target are elements the two passes drew, and both must still be on the page the labels marked, which is still the selected tab's.
+    function drop_grab(win, page, target) {
+      const source = page.grab;
+      const tab = tabs_of(win)?.selectedTab;
+      const doc = page_document(tabs_of(win)?.selectedBrowser);
+      if (!doc || doc !== page.doc || !source?.isConnected || !target.isConnected || source.ownerDocument !== doc || target.ownerDocument !== doc) return core.log_once("a grab was left alone: the page changed");
+      const grab = core.grab?.();
+      if (!grab) return core.log_once("a grab was left alone: the grab feature is off");
+      grab.drag(source, target).then(
+        (dropped) => tell_grab(win, dropped, tab),
+        (error) => core.log_once(`a grab failed: ${error}`),
+      );
+    }
+
+    // The notice of a drop names a fixed text, as the web's toast does. The page's reaction is read only as whether it took the drop.
+    // The notice belongs to the tab the grab started on, so it shows nothing when the user has switched tabs since.
+    function tell_grab(win, dropped, tab = tabs_of(win)?.selectedTab) {
+      let tab_id;
+      try {
+        if (tabs_of(win).selectedTab !== tab) return;
+        tab_id = ExtensionParent.apiManager.global.tabTracker.getId(tab);
+      } catch (_) {
+        return;
+      }
+      send("notice.show", { tab_id, notice: dropped === true ? "grab_dropped" : "grab_ignored" });
     }
 
     // After a rapid pick the keys typed name nothing, and the next keys count only once the labels have been drawn again.

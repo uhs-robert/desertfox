@@ -140,7 +140,8 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
   const listening = () => [...events.values()].reduce((sum, set) => sum + set.size, 0);
   // The parent asks the frame script directly, as a parent that skipped its own checks would.
   const ask = (name: string, data: Record<string, unknown>) => (message_listeners.get(PREFIX + name) ?? []).forEach((listener) => listener({ data }));
-  return { sent, tamper, fire, listening, ask, pump, timers, kill: () => void (alive = false), received: () => chrome.to_child };
+  // `global` is the frame scripts' shared global, where the grab feature's frame script lends its routes.
+  return { sent, tamper, fire, listening, ask, pump, timers, global: context as Record<string, unknown>, kill: () => void (alive = false), received: () => chrome.to_child };
 }
 
 function start_on(options: Options = {}, build = listing().build, { state_hints = true, files = [] as string[], more_state = {} as Record<string, unknown> } = {}) {
@@ -1941,4 +1942,121 @@ test("the frame script takes the inspect action with the frames filter only", as
     await run.flush();
     assert.equal(run.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)?.data.error, "not_here", String(filter));
   }
+});
+
+// ---- Grab (`;gg`): the frame script holds the source between the two passes and drags only on a pick with the user's Enter.
+
+// A board of three cards, each draggable, and the grab feature's routes as its frame script lends them, with each drag recorded.
+function grab_board(dropped: unknown = true) {
+  const cards = [0, 1, 2].map((index) => el("div", 40, 40 + index * 60, { text: `Card ${index}` }, { draggable: "true" }));
+  const drags: [Node, Node][] = [];
+  const routes = { draggable: (element: Node) => element.getAttribute("draggable") === "true", drop_targets: (source: Node) => cards.filter((card) => card !== source), drag: async (source: Node, target: Node) => (drags.push([source, target]), dropped) };
+  return { cards, drags, routes, build: (root: Node) => root.append(...cards) };
+}
+
+async function grab_start(board: ReturnType<typeof grab_board>, { lend = true } = {}) {
+  const run = start_on({}, board.build);
+  if (lend) run.child.global.desertfox_grab_routes = board.routes;
+  return run;
+}
+
+// The source pass with the first card picked by its label. Returns the token of the target pass.
+async function grab_source_pick(run: Run, card: Node) {
+  const { pick } = await labelled(run, 5, "grab", { filter: "draggable" });
+  const picked = (await pick(card)) as { ok?: boolean; value?: string } | undefined;
+  assert.equal(picked?.ok, true, JSON.stringify(picked));
+  return Number(picked!.value);
+}
+
+test("the source pass labels the elements the web grab drags and sends no text, and without the grab feature's routes it refuses", async () => {
+  const board = grab_board();
+  const run = await grab_start(board);
+  assert.equal(run.hint_key(), true);
+  assert.equal((await run.collect(5, "grab", undefined, { filter: "draggable" }))?.ok, true);
+  assert.equal(run.rows(5).length, 3);
+  assert.deepEqual(run.pushes("chrome_hints.texts"), [], "a grab sent the page's text");
+  const replies = run.child.sent.filter((message) => message.name === `${PREFIX}targets`);
+  assert.ok(replies.every((message) => (message.data.texts as unknown[]).every((text) => text === null)), "the frame script sent a text");
+
+  const without = await grab_start(grab_board(), { lend: false });
+  without.hint_key();
+  assert.equal((await without.collect(5, "grab", undefined, { filter: "draggable" }))?.ok, false);
+});
+
+test("the target pass opens only on the source pass's token with a source the frame script holds, and labels the other cards", async () => {
+  const board = grab_board();
+  const run = await grab_start(board);
+  const token = await grab_source_pick(run, board.cards[0]!);
+  assert.equal((await run.collect(6, "grab", token, { filter: "drop" }))?.ok, true);
+  assert.deepEqual(run.rows(6).map(([id]) => id).sort(), [run.id_of(6, board.cards[1]!), run.id_of(6, board.cards[2]!)].sort());
+
+  // A key's own token never opens the target pass, and the frame script refuses a target collect with no source picked, as a parent that skipped its checks would send.
+  const keyed = await grab_start(grab_board());
+  keyed.hint_key();
+  assert.equal((await keyed.collect(5, "grab", undefined, { filter: "drop" }))?.error, "The hint key is stale");
+  keyed.child.ask("collect", { req: 900, inner: 10, kind: "restricted", action: "grab", filter: "drop" });
+  await keyed.flush();
+  assert.equal(keyed.child.sent.find((message) => message.name === `${PREFIX}targets` && message.data.req === 900)?.data.error, "changed");
+});
+
+test("the drop runs only on the user's Enter: the frame script refuses a drop pick without it, and the Enter drags the held source onto the target and says so", async () => {
+  const board = grab_board();
+  const run = await grab_start(board);
+  const token = await grab_source_pick(run, board.cards[0]!);
+  assert.equal((await run.collect(6, "grab", token, { filter: "drop" }))?.ok, true);
+  const labels = await run.label_all(6);
+  const target_id = run.id_of(6, board.cards[2]!)!;
+  run.chrome.press(labels.get(target_id)!);
+  assert.equal((await run.pick(6, target_id))?.ok, true);
+  assert.ok(run.marked(), "the drop did not wait for Enter");
+  assert.deepEqual(board.drags, []);
+  assert.ok(run.child_picks().every((data) => data.confirmed !== true), "a pick went out confirmed before the Enter");
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  await run.flush();
+  assert.equal(board.drags.length, 1);
+  assert.ok(board.drags[0]![0] === board.cards[0] && board.drags[0]![1] === board.cards[2], "the drag took another source or target");
+  assert.deepEqual(run.pushes("notice.show").map(({ notice }) => notice), ["grab_dropped"]);
+
+  // The frame script's own rule, for a parent that sends the drop pick unconfirmed.
+  const bare = grab_board();
+  const direct = await grab_start(bare);
+  await direct.collect(6, "grab", await grab_source_pick(direct, bare.cards[0]!), { filter: "drop" });
+  const reply = direct.child.sent.filter((message) => message.name === `${PREFIX}targets`).at(-1)!.data;
+  direct.child.ask("pick", { req: 901, inner: 10, session: reply.req, id: (reply.rows as number[][])[0]![0], confirmed: false });
+  await direct.flush();
+  assert.equal(direct.child.sent.find((message) => message.name === `${PREFIX}picked` && message.data.req === 901)?.data.error, "needs_enter");
+  assert.deepEqual(bare.drags, []);
+});
+
+test("the drop's reply is foreign input: only a boolean counts, extra fields are dropped, and a source gone before the Enter drags nothing", async () => {
+  for (const [dropped, notice] of [[false, "grab_ignored"], ["yes", undefined], [1, undefined]] as const) {
+    const board = grab_board(dropped);
+    const run = await grab_start(board);
+    const token = await grab_source_pick(run, board.cards[0]!);
+    await run.collect(6, "grab", token, { filter: "drop" });
+    const labels = await run.label_all(6);
+    const target_id = run.id_of(6, board.cards[1]!)!;
+    run.chrome.press(labels.get(target_id)!);
+    await run.pick(6, target_id);
+    run.child.tamper.with = (message) => (message.name === `${PREFIX}picked` ? { ...message, data: { ...message.data, dropped, href: "https://evil.example/", text: "page words" } } : message);
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("Enter");
+    await run.flush();
+    assert.deepEqual(run.pushes("notice.show").map(({ notice: shown }) => shown), notice === undefined ? [] : [notice], String(dropped));
+    assert.ok(!JSON.stringify(run.from_module()).includes("evil.example") && !JSON.stringify(run.from_module()).includes("page words"), "a field of the reply crossed");
+  }
+  const board = grab_board();
+  const run = await grab_start(board);
+  const token = await grab_source_pick(run, board.cards[0]!);
+  await run.collect(6, "grab", token, { filter: "drop" });
+  const labels = await run.label_all(6);
+  const target_id = run.id_of(6, board.cards[1]!)!;
+  run.chrome.press(labels.get(target_id)!);
+  await run.pick(6, target_id);
+  board.cards[0]!.remove();
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  await run.flush();
+  assert.deepEqual(board.drags, [], "a source no longer on the page was dragged");
 });
