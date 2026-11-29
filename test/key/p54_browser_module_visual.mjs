@@ -221,10 +221,11 @@ export async function run_cases(context) {
     await press_keys("V");
     await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
     await press_keys("j");
+    await selection_settles("j takes the short line", (now) => now.text.includes("bb") && !now.text.includes("c"));
     await press_keys("j");
-    await selection_settles("the lines of the pre are taken", (now) => now.text.includes("bb") && now.text.includes("c"));
+    const taken = await selection_settles("j takes the third line", (now) => now.text.includes("c"));
     await press_keys("o");
-    await selection_settles("o swaps the ends", (now) => now.text.includes("bb"));
+    await selection_settles("o swaps the ends", (now) => now.anchor !== taken.anchor || now.focus !== taken.focus);
     await press_keys("v");
     await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
     // The third line starts at offset 64 (60, the newline, bb, the newline), so column 30 there is 94.

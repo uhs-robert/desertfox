@@ -378,7 +378,10 @@ const goal_world = (hit: (x: number) => unknown = () => ({ offsetNode: TEXT[1], 
 
 test("line visual mode hit-tests the x the first j started at, not the end of a shorter line", () => {
   const { w, hits, at } = goal_world();
+  w.shown.selection.calls.length = 0;
   w.type("j");
+  const first = w.shown.selection.calls.filter((call) => call.startsWith("ends "));
+  assert.ok(first.includes("ends 2 8"), `the focus went to the hit place, ends calls: ${first}`);
   at.left = 40;
   w.type("j");
   assert.deepEqual(ends(w.shown.selection), [0, 9], "the screen still shows whole lines");
@@ -395,6 +398,18 @@ test("a move that is not j or k, o, and a mode switch drop the line visual x goa
     w.type("j");
     assert.deepEqual(hits, [200, 70], `after ${clear.join(" ")} the x is read again`);
   }
+});
+
+test("a hit that lands more than a line from the focus line keeps the place Firefox chose", () => {
+  // The mock line is 20 high, so a rect 100 lower is five lines away.
+  const { w } = goal_world(() => {
+    Object.assign(w.shown.focus_place, { top: 110, bottom: 130 });
+    return { offsetNode: TEXT[1], offset: 8 };
+  });
+  w.shown.selection.calls.length = 0;
+  w.type("j");
+  const ends_calls = w.shown.selection.calls.filter((call) => call.startsWith("ends "));
+  assert.ok(ends_calls.includes("ends 2 8") && ends_calls.includes("ends 2 7"), `the hit was tried, then Firefox's place restored: ${ends_calls}`);
 });
 
 test("a hit test with no place keeps the move Firefox made", () => {
