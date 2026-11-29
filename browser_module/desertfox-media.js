@@ -132,6 +132,7 @@
     const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "leave", "quality"];
     const MAX_MEDIA_KEY_ROWS = 64;
     const MAX_MEDIA_PASS_KEYS = 16;
+    const MEDIA_APPLY_NOT_MINE = "The browser module has no media on this page";
     const MAX_KEY_TOKENS = 2;
     const MAX_COUNT = 999999;
     const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
@@ -234,6 +235,7 @@
         leave(win);
         return true;
       }
+      if (core2.normal_once_keys?.(win).includes(token)) return false;
       const typed = record.typed;
       const prefix = typed.prefix;
       typed.prefix = void 0;
@@ -301,8 +303,7 @@
       const browser = tab.linkedBrowser;
       const reader = String(browser.currentURI?.spec ?? "").startsWith("about:reader?");
       const restricted = !reader && core2.content_pages?.()?.labels(browser) === "restricted";
-      const none = { notice: action === "pip" || action === "fullscreen" || action === "frame" || action === "enter" ? "media_no_video" : "media_none" };
-      if (!reader && !restricted) return { ok: true, value: JSON.stringify(none) };
+      if (!reader && !restricted) return refuse(MEDIA_APPLY_NOT_MINE);
       if (action === "enter") {
         if (reader) return refuse(MODE_REFUSAL);
         const refused = await enter(win, browser, tab, void 0);

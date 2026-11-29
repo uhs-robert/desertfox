@@ -1,8 +1,8 @@
 // The one-shot media keys on locked pages (browser_module/desertfox-media.js): on a restricted host (a test host that network.dns.localDomains points at this piece's server) ap plays a video with sound, which Firefox allows only from user input, and as, aV, al, aP, af, ]v, ;m and ;ym act on the page's media.
 // Reader View runs DesertFox's page code, which cannot reach the video, so ap there goes through the module too.
-// The media mode (aa, ;M) runs on the restricted host from the module's key claim: its keys act, a hint key from the mode keeps it, and Escape, a tab switch, a load and the last video leaving the page end it with nothing left claimed.
+// The media mode (aa, ;M) runs on the restricted host from the module's key claim: its keys act, a hint key from the mode keeps it, a line key such as tM reaches the normal walk, and Escape, a tab switch, a load and the last video leaving the page end it with nothing left claimed.
 import { createServer } from "node:http";
-import { module_steps } from "./browser_module_steps.mjs";
+import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["media", "hints", "keys"];
 
@@ -38,6 +38,7 @@ ${Array.from({ length: 12 }, (_, index) => `<p>More text ${index + 1}. It hunts 
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, url_of, run_line } = context;
   const steps = module_steps(context);
+  const panel = panel_steps(context, steps);
   const { chrome, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page, bar_message, wait_main_window_focus } = steps;
   // The harness server holds the media files. The page here loads them from it.
   const media_origin = new URL(url_of("page", "x")).origin;
@@ -237,6 +238,14 @@ export async function run_cases(context) {
     await press_keys("l");
     await sleep(500);
     expect((await video("sound")).time === before, "l still seeks after the mode ended");
+  });
+
+  await tab_case("tM in the media mode opens the command line panel with tab.move --offset= typed in, as it does out of the mode", async () => {
+    await open_media();
+    await enter_media();
+    await press_keys("t", "M");
+    await panel.wait_open("tM in the media mode");
+    await poll_until("the line to start with tab.move --offset=", async () => (await panel.line_text())?.startsWith("tab.move --offset=") === true);
   });
 
   await tab_case("aa on a page with no video says so and starts nothing", async () => {

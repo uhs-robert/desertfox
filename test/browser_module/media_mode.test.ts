@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MEDIA_KEY_ACTIONS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MEDIA_APPLY_NOT_MINE, MEDIA_KEY_ACTIONS } from "../../src/shared/browser_module_protocol.ts";
 import type { MediaKeys } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
@@ -34,7 +34,7 @@ const TAKER = `(function (scope) {
   if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) return void core.adopt(Components.stack.filename.split(" -> ").pop());
   Services.desertfox_test_taker = { pending: undefined, walked: [] };
   // It takes only the keys of its own walk, so a key the mode leaves to the page reaches the page.
-  core.take_keys({ key: ({ event }) => ([";", "m", "l"].includes(event.key) ? (Services.desertfox_test_taker.walked.push(event.key), true) : undefined), reset() {}, pending: () => Services.desertfox_test_taker.pending });
+  core.take_keys({ key: ({ event }) => ([";", "m", "l", "o"].includes(event.key) ? (Services.desertfox_test_taker.walked.push(event.key), true) : undefined), reset() {}, pending: () => Services.desertfox_test_taker.pending });
 })(this);`;
 
 type Sent = { browser: unknown; name: string; data: Record<string, unknown> };
@@ -84,6 +84,7 @@ test("the copies of the protocol's media mode lists match it", () => {
   assert.deepEqual(list("MEDIA_KEY_ACTIONS"), MEDIA_KEY_ACTIONS);
   assert.equal(Number(/const MAX_MEDIA_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_MEDIA_KEY_ROWS);
   assert.equal(Number(/const MAX_MEDIA_PASS_KEYS = (\d+);/.exec(source)![1]), MAX_MEDIA_PASS_KEYS);
+  assert.equal(/const MEDIA_APPLY_NOT_MINE = "([^"]*)";/.exec(source)![1], MEDIA_APPLY_NOT_MINE);
 });
 
 test("aa on a page with a video starts the mode: the badge names the document and the window's mode is the media feature's", async () => {
@@ -163,6 +164,17 @@ test("a pass key goes on to the normal walk, and every other key goes to the pag
   const page = w.type("d");
   assert.equal(page.prevented, false);
   assert.deepEqual(plain(w.services.desertfox_test_taker.walked), [";", "m"], "the walk never saw d");
+  assert.ok(w.in_mode());
+});
+
+test("the one-shot normal chord goes on to the normal walk and does not end the mode", async () => {
+  const w = world();
+  w.write({ normal_once_keys: ["<A-o>"] });
+  await w.enter();
+  assert.equal(w.type("o").prevented, false, "a plain o is the page's");
+  const chord = w.type("o", { altKey: true });
+  assert.equal(chord.prevented, true, "the walk took it");
+  assert.deepEqual(plain(w.services.desertfox_test_taker.walked), ["o"]);
   assert.ok(w.in_mode());
 });
 

@@ -159,10 +159,11 @@ function define(core) {
   // The status bar reads the mode off the tab's <browser>, as it reads the commands feature's insert and ignore modes. The value is the document the mode started in, so a load shows nothing before the mode hears of it.
   const MODE_ATTRIBUTE = "desertfox-module-media";
   const STATE_KEY = "desertfox_browser_module_state";
-  // Copies of MEDIA_KEY_ACTIONS and the table limits of the protocol, which test/browser_module/media_mode.test.ts keeps equal.
+  // Copies of MEDIA_KEY_ACTIONS, MEDIA_APPLY_NOT_MINE and the table limits of the protocol, which test/browser_module/media_mode.test.ts keeps equal.
   const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "leave", "quality"];
   const MAX_MEDIA_KEY_ROWS = 64;
   const MAX_MEDIA_PASS_KEYS = 16;
+  const MEDIA_APPLY_NOT_MINE = "The browser module has no media on this page";
   const MAX_KEY_TOKENS = 2;
   const MAX_COUNT = 999999;
   const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
@@ -274,7 +275,7 @@ function define(core) {
     );
   }
 
-  // A digit from 1 to 9, and a 0 after one, is a count. A prefix and then a key that ends no row drops the prefix, and the key counts on its own. A first key of `pass` goes on to the normal walk, and every other key to the page, as on a web page.
+  // A digit from 1 to 9, and a 0 after one, is a count. A prefix and then a key that ends no row drops the prefix, and the key counts on its own. A first key of `pass` and the one-shot normal chord go on to the normal walk, and every other key to the page, as on a web page.
   function claim_key({ window: win, browser, token }) {
     const record = modes.get(win);
     if (!record || record.browser !== browser) return false;
@@ -286,6 +287,8 @@ function define(core) {
       leave(win);
       return true;
     }
+    // The one-shot normal chord arms the commands feature's walk, as it does in the web page's mode.
+    if (core.normal_once_keys?.(win).includes(token)) return false;
     const typed = record.typed;
     const prefix = typed.prefix;
     typed.prefix = undefined;
@@ -363,8 +366,7 @@ function define(core) {
     const reader = String(browser.currentURI?.spec ?? "").startsWith("about:reader?");
     // The typed line `media` on a restricted host, where the keys are the module's own. Reader View runs DesertFox's page code, which takes the keys, so the mode would have none there.
     const restricted = !reader && core.content_pages?.()?.labels(browser) === "restricted";
-    const none = { notice: action === "pip" || action === "fullscreen" || action === "frame" || action === "enter" ? "media_no_video" : "media_none" };
-    if (!reader && !restricted) return { ok: true, value: JSON.stringify(none) };
+    if (!reader && !restricted) return refuse(MEDIA_APPLY_NOT_MINE);
     if (action === "enter") {
       if (reader) return refuse(MODE_REFUSAL);
       const refused = await enter(win, browser, tab, undefined);
