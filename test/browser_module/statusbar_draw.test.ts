@@ -80,6 +80,15 @@ test("pass-next and a site label replace the mode name, and a switched-off Deser
   assert.deepEqual(fixture.widgets("left"), []);
 });
 
+test("a tab that waits for <A-o> shows the return mode in parentheses, and pass-next wins over it", () => {
+  const fixture = started();
+  for (const [record, expected] of [[{ mode: "insert", once: true }, "(INSERT)"], [{ mode: "normal", once: true }, "(NORMAL)"], [{ mode: "visual", once: true }, "(VISUAL)"], [{ mode: "normal", once: true, site: "SHEETS" }, "(SHEETS)"], [{ mode: "insert", once: true, pass: true }, "PASS"], [{ mode: "insert", once: "yes" }, "INSERT"], [{ mode: "insert", once: false }, "INSERT"]] as const) {
+    fixture.firefox.write_state(state_with(record));
+    fixture.run_frames();
+    assert.deepEqual(fixture.widgets("left"), [expected], JSON.stringify(record));
+  }
+});
+
 test("a tab with no record is in normal mode", () => {
   const fixture = started();
   fixture.firefox.write_state({ ...state_with({}), tabs: {} });

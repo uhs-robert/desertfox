@@ -364,6 +364,11 @@ test("a toast is never read from the fields a page reports", () => {
   assert.deepEqual(bar_fields_of({ pending: ["g"], toast: { id: 1, text: "x", kind: "info", until: 5 } }), { pending: ["g"] });
 });
 
+test("bar_fields_of keeps once only when it is true", () => {
+  assert.deepEqual(bar_fields_of({ once: true, pending: ["g"] }), { once: true, pending: ["g"] });
+  for (const once of [false, "true", 1, null, {}]) assert.deepEqual(bar_fields_of({ once }), {});
+});
+
 test("a full bar state with the longest fields stays small beside the key rows", () => {
   const tab = { mode: "normal", live: true, pending: Array.from({ length: 8 }, () => "<C-S-Backspace>".slice(0, 16)), count: 999999, pass: true, site: "s".repeat(24), recording: "a" };
   const bytes = new TextEncoder().encode(JSON.stringify({ ...tab })).length;
