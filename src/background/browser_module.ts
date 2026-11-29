@@ -440,7 +440,7 @@ function drop_deepest_panels(panels: Record<string, WhichKeyTablePanel>, max: nu
   return dropped;
 }
 
-// The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. Undefined when which-key is off or the table is over the byte limit. Over the panel limit, the deepest panels are left out.
+// The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. Over the panel or byte limit, the deepest panels are left out first. Undefined when which-key is off or the table still fails.
 export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false, hint_inspect = false, max_panels = LEGACY_MAX_WHICH_KEY_PANELS): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
@@ -491,7 +491,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const hint_branch = current_keymap(keymap)?.modes.hint;
   const hint = hint_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(hint_branch, [], find_command, border)) : undefined;
   const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }) };
-  // The sidebar and range sets are extras: over a limit they go, and the locked-page panels and the root list stay.
+  // The mode sets stay while the trim below fits the table. They go only in the fallback for a table that fails for another reason.
   const candidate = Object.keys(modes).length > 0 ? { ...table, modes } : table;
   // Panels at real density pass the panel limit and then the byte limit, so the deepest go on until the table fits, not the whole table.
   const fitted: string[] = [];
