@@ -1,5 +1,6 @@
 // Item mode on about: pages through the browser module: I labels the lists of about:addons and a pick starts ITEM there, one list starts at once on about:downloads and about:config, j k G and a count move the box, Enter opens an add-on's details and the mode ends with its list, and Enter on a download row goes on to Firefox's list.
 // On about:config a Space on a boolean marks its toggle and writes nothing until the user's own Enter, J still switches tabs, and v j o Escape Escape mark a range and end it.
+// On about:firefoxview I starts at once on the open-tabs list, found through its shadow roots, j moves the box between its rows and Enter on a row opens that tab.
 // On about:processes and about:support I starts at once, and an Enter on a process row marks it and writes nothing until the user's own Enter.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -327,5 +328,108 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
     await close_selected_tab();
+  });
+
+  await run_case("on about:support Ctrl+Enter opens the row's web link in a background tab and leaves the selected tab, and a row with no link opens nothing", async () => {
+    await open_tab("about:support");
+    await poll_until("the support tables", () => in_selected_page(`(win) => win.document.querySelectorAll("#contents > table tr").length > 50`), { timeout_ms: 15000 });
+    // The page holds no web link in its first rows, so the first row gets one, and the second one about: link.
+    await in_selected_page(`(win) => {
+      const [first, second] = win.document.querySelectorAll("#contents > table > * > tr");
+      for (const [row, href] of [[first, "https://example.com/"], [second, "about:config"]]) {
+        const link = win.document.createElement("a");
+        link.href = href;
+        link.textContent = href;
+        row.querySelector("td")?.append(link);
+      }
+      return true;
+    }`);
+    const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+    const [tabs_before, selected_before] = [await tab_count(), await steps.selected_spec()];
+    await focus_page();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    await press_keys("-M", "ctrl", "-k", "Return", "-m", "ctrl");
+    await poll_until("the background tab", async () => (await tab_count()) === tabs_before + 1, { timeout_ms: 8000 });
+    expect((await steps.selected_spec()) === selected_before, "the selected tab changed");
+    // The new tab shows about:blank until its load starts.
+    const newest_spec = () => chrome(`(async () => ${W}.gBrowser.tabs[${W}.gBrowser.tabs.length - 1].linkedBrowser.currentURI.spec)()`);
+    await poll_until("the new tab on the row's link", async () => (await newest_spec()).startsWith("https://example.com"), { timeout_ms: 8000 });
+    await press_keys("j");
+    await press_keys("-M", "ctrl", "-k", "Return", "-m", "ctrl");
+    await sleep(500);
+    expect((await tab_count()) === tabs_before + 1, "an about: link opened a tab");
+    expect(await mode_is("ITEM")(), "the key ended the mode");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.tabs[w.gBrowser.tabs.length - 1]); })()`);
+    await close_selected_tab();
+  });
+
+  await run_case("on about:support Enter on a range opens the first link in this tab and the rest in background tabs", async () => {
+    await open_tab("about:support");
+    await poll_until("the support tables", () => in_selected_page(`(win) => win.document.querySelectorAll("#contents > table tr").length > 50`), { timeout_ms: 15000 });
+    await in_selected_page(`(win) => {
+      const [first, second] = win.document.querySelectorAll("#contents > table > * > tr");
+      for (const [row, href] of [[first, "https://example.com/one"], [second, "https://example.com/two"]]) {
+        const link = win.document.createElement("a");
+        link.href = href;
+        link.textContent = href;
+        row.querySelector("td")?.append(link);
+      }
+      return true;
+    }`);
+    const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+    const tab_specs = () => chrome(`(async () => [...${W}.gBrowser.tabs].map((tab) => tab.linkedBrowser.currentURI.spec))()`);
+    const tabs_before = await tab_count();
+    await focus_page();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    await press_keys("v", "j");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 5000 });
+    await press_keys("-k", "Return");
+    await poll_until("the background tab and this tab on the links", async () => {
+      const specs = await tab_specs();
+      return specs.length === tabs_before + 1 && specs.at(-1).startsWith("https://example.com/two") && specs.some((spec, at) => at < specs.length - 1 && spec.startsWith("https://example.com/one"));
+    }, { timeout_ms: 10000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.tabs[w.gBrowser.tabs.length - 1]); })()`);
+    await close_selected_tab();
+  });
+
+  await run_case("on about:firefoxview I starts at once on the tab list in its shadow roots, j moves the box down its rows, and Enter on the second row opens that tab", async () => {
+    await open_tab("about:logo");
+    await open_tab("about:firefoxview#opentabs");
+    // The list and its rows sit in nested shadow roots, so the page's own query cannot reach them. Production finds the list first and then its rows beneath it, and so does this.
+    const shown_rows = `(doc) => {
+      const walk = (scope, selector, depth) => {
+        const found = [...scope.querySelectorAll(selector)];
+        if (depth < 6) for (const host of [scope, ...scope.querySelectorAll("*")]) if (host.openOrClosedShadowRoot) found.push(...walk(host.openOrClosedShadowRoot, selector, depth + 1));
+        return found;
+      };
+      return walk(doc, "#fxview-tab-list[role=list]", 0).flatMap((list) => walk(list, "[role=listitem]", 0)).filter((row) => row.checkVisibility());
+    }`;
+    await poll_until("two open-tab rows", () => in_selected_page(`(win) => (${shown_rows})(win.document).length >= 2`), { timeout_ms: 15000 });
+    await focus_page();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    expect((await page_labels()).length === 0, "a lone list got a label");
+    const top_of = (index) => chrome(`(async () => {
+      const w = ${W};
+      const row = (${shown_rows})(w.gBrowser.selectedBrowser.contentDocument)[${index}];
+      return row ? Math.round(row.getBoxQuads({ relativeTo: w.document })[0].getBounds().top) : null;
+    })()`);
+    const box_on = (index) => poll_until(`the box on row ${index}`, async () => {
+      const [box, row] = [await box_top(), await top_of(index)];
+      return box !== null && row !== null && Math.abs(box - row) <= 2;
+    }, { timeout_ms: 5000 });
+    await box_on(0);
+    await press_keys("j");
+    await box_on(1);
+    // Enter presses the row's link in its shadow root, which switches to that tab and ends the mode.
+    await press_keys("-k", "Return");
+    await poll_until("the selected tab to leave Firefox View", async () => !(await steps.selected_spec()).startsWith("about:firefoxview"), { timeout_ms: 8000 });
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await close_selected_tab();
+    await chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser?.currentURI.spec.startsWith("about:firefoxview")) w.gBrowser.removeTab(tab); })()`);
   });
 }

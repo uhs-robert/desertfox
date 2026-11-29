@@ -224,6 +224,42 @@ test("in an open menu G types End and gg types Home, with no wait between the tw
   assert.deepEqual(typed.map(({ key }) => key), ["End", "Home", "Home", "ArrowDown"], "a key between the two g keys did not end the sequence");
 });
 
+// The More tools panel: a plain XUL panel with a button group that ignores Home and End, so G and gg focus its last and first button.
+function more_tools_panel(items: { disabled?: boolean; hidden?: boolean }[]) {
+  const buttons = items.map((item, index) => ({ localName: "moz-button", id: `tool${index}`, disabled: false, hidden: false, ...item, focused: false, focus() { this.focused = true; } }));
+  const group = { children: buttons, activeChild: undefined as unknown };
+  return { panel: { ...popup("panel", "sidebar-tools-overflow"), querySelector: (selector: string) => (selector === "#tools-overflow-list" ? group : null) }, buttons, group };
+}
+
+test("in the More tools panel j and k type the arrows, and G and gg focus the last and first button, skipping hidden and disabled ones", () => {
+  const { browser, tab, typed, run_timers } = setup();
+  browser.focus(tab.browser as Node);
+  const { panel, buttons, group } = more_tools_panel([{ hidden: true }, {}, {}, { disabled: true }]);
+  browser.show(panel);
+  assert.ok(browser.press("j").prevented && browser.press("k").prevented, "j or k was not taken");
+  run_timers();
+  assert.deepEqual(typed.map(({ key }) => key), ["ArrowDown", "ArrowUp"]);
+  assert.ok(browser.press("G", { shiftKey: true }).prevented, "G was not taken");
+  run_timers();
+  assert.ok(buttons[2]!.focused && group.activeChild === buttons[2], "G did not focus the last usable button");
+  browser.press("g");
+  assert.ok(browser.press("g").prevented, "gg was not taken");
+  run_timers();
+  assert.ok(buttons[1]!.focused && group.activeChild === buttons[1], "gg did not focus the first usable button");
+  assert.equal(typed.length, 2, "G or gg typed a key as well");
+});
+
+test("a G typed in the More tools panel that closes before the key acts does nothing", () => {
+  const { browser, tab, run_timers } = setup();
+  browser.focus(tab.browser as Node);
+  const { panel, buttons } = more_tools_panel([{}, {}]);
+  browser.show(panel);
+  browser.press("G", { shiftKey: true });
+  browser.hide(panel);
+  run_timers();
+  assert.ok(!buttons[1]!.focused, "a closed panel took the focus");
+});
+
 test("in a walking panel gg types Home, a g with another key after it is left alone, and the note dies with the popup", () => {
   const { browser, tab, typed, run_timers } = setup();
   browser.focus(tab.browser as Node);
