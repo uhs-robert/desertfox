@@ -1,0 +1,110 @@
+// Key test cases of the workspace commands: the refusal without the tabHide grant, the first new, a tab opened in a workspace, switch,
+// a hidden tab that something else activates, and rename. run.mjs calls run_cases with its helpers.
+
+import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
+
+export const areas = ["tabs", "cmdline"];
+
+export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, open_page, settle_focus, run_line, on_teardown, set_optional_permissions, in_background, in_active_tab, clear_notices }) {
+  // The debugger client does not carry undefined, so a missing value reads null.
+  // Not `in_background`, which turns a script error into undefined.
+  const read_window = () =>
+    evaluate_in_background(rdp, extension_id, `(async () => {
+      const [current] = await browser.tabs.query({ active: true, currentWindow: true });
+      const tabs = await browser.tabs.query({ windowId: current.windowId });
+      const names = ((await browser.storage.local.get("desertfox_workspaces")).desertfox_workspaces?.workspaces ?? []);
+      return {
+        active: (await browser.sessions.getWindowValue(current.windowId, "workspace_active")) ?? null,
+        names: names.map((entry) => entry.name),
+        ids: Object.fromEntries(names.map((entry) => [entry.name, entry.id])),
+        tabs: await Promise.all(tabs.map(async (tab) => ({ id: tab.id, url: tab.url, hidden: tab.hidden, active: tab.active, workspace: (await browser.sessions.getTabValue(tab.id, "workspace")) ?? null }))),
+      };
+    })()`);
+  // The toast host can stay from an earlier toast, so a case reads the text, not the host's arrival. It sits in a closed shadow root.
+  const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.textContent ?? ""`);
+  // Firefox shows its hidden tabs panel at each hide until the user answers it, and the panel takes the focus from the page.
+  // The case answers Keep Tabs Hidden, as a user does once. It reports whether the panel was open.
+  const answer_hidden_tabs_notice = () =>
+    evaluate_in_chrome(rdp, `(() => {
+      const panel = Services.wm.getMostRecentWindow("navigator:browser").document.getElementById("extension-notification-panel");
+      if (panel?.state !== "open") return false;
+      panel.querySelector("popupnotification:not([hidden])").button.click();
+      return true;
+    })()`);
+  const tab_with = (state, text) => state.tabs.find((tab) => tab.url.includes(text));
+
+  // Firefox shows every tab an add-on hid when it loses tabHide. The values and names go too, so the next piece starts in a plain window.
+  on_teardown(async () => {
+    await in_background(`(async () => {
+      const tabs = await browser.tabs.query({});
+      const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
+      if (hidden.length > 0) await browser.tabs.show(hidden);
+      for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
+      for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+      await browser.storage.local.remove("desertfox_workspaces");
+      await browser.storage.session.remove("desertfox_workspace_seen");
+    })()`);
+    await set_optional_permissions("remove", ["tabHide"]);
+  });
+
+  await setup("the home page takes keys", () => settle_focus());
+
+  await run_case("without the tabHide grant workspace.new refuses, names the grant and changes nothing", async () => {
+    await run_line(":workspace.new");
+    await poll_until("the refusal toast to name the grant", async () => /:permissions\.grant tabHide/.test(await toast_text()));
+    const state = await read_window();
+    expect(state.active === null && state.tabs.every((tab) => !tab.hidden && tab.workspace === null), `a refused new changed the window: ${JSON.stringify(state)}`);
+    await clear_notices();
+  });
+
+  let home_id;
+  await run_case("the first workspace.new puts the open tab in workspace 1, opens a tab for the new one and hides the home tab", async () => {
+    await set_optional_permissions("grant", ["tabHide"]);
+    home_id = tab_with(await read_window(), "home_p58").id;
+    await run_line(":workspace.new mail");
+    await poll_until("the home tab to hide in workspace 1", async () => {
+      const now = await read_window();
+      return now.names.join() === "1,mail" && now.tabs.find((tab) => tab.id === home_id)?.hidden === true;
+    });
+    const state = await read_window();
+    await poll_until("Firefox's hidden tabs panel to show", answer_hidden_tabs_notice);
+    const home = state.tabs.find((tab) => tab.id === home_id);
+    const fresh = state.tabs.find((tab) => tab.active);
+    expect(home.workspace === state.ids["1"], `the home tab is in ${home.workspace}`);
+    expect(fresh.workspace === state.ids.mail && state.active === state.ids.mail, `the new tab or the window is not in mail: ${JSON.stringify(state)}`);
+  });
+
+  await run_case("a page opened in mail joins mail, and workspace.switch 1 goes back to the home tab and hides mail", async () => {
+    await open_page("page", "p58_mail", { new_tab: true });
+    await poll_until("the mail page to join mail", async () => {
+      const now = await read_window();
+      return tab_with(now, "p58_mail")?.workspace === now.ids.mail;
+    });
+    const mail_id = tab_with(await read_window(), "p58_mail").id;
+    await run_line(":workspace.switch 1");
+    await poll_until("the home tab to come back and mail to hide", async () => {
+      const now = await read_window();
+      return tab_with(now, "home_p58")?.active === true && now.tabs.find((tab) => tab.id === mail_id)?.hidden === true && now.active === now.ids["1"];
+    });
+    await settle_focus();
+  });
+
+  await run_case("activating a hidden mail tab from outside moves the window to mail and hides workspace 1", async () => {
+    const mail_id = tab_with(await read_window(), "p58_mail").id;
+    await in_background(`browser.tabs.update(${mail_id}, { active: true })`);
+    await poll_until("the window to follow the activated tab", async () => {
+      const now = await read_window();
+      return now.active === now.ids.mail && now.tabs.find((tab) => tab.id === home_id)?.hidden === true;
+    });
+    await settle_focus();
+  });
+
+  await run_case("workspace.rename renames the shown workspace and refuses a name another workspace holds", async () => {
+    await run_line(":workspace.rename work");
+    await poll_until("the names to read 1 and work", async () => (await read_window()).names.join() === "1,work");
+    await run_line(":workspace.rename 1");
+    await poll_until("the refusal toast", async () => /A workspace named "1" exists/.test(await toast_text()));
+    expect((await read_window()).names.join() === "1,work", "a refused rename changed the names");
+    await clear_notices();
+  });
+}

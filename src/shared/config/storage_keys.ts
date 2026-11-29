@@ -120,6 +120,12 @@ export const REGISTER_PRIVATE_STORAGE_PREFIX = "desertfox_private_register_";
 // The saved tab sessions: `{ version: 1, sessions: { [name]: { saved_at, tabs } } }`. Only `session_store.ts` reads and writes it. Never read from a private window.
 export const SESSIONS_STORAGE_KEY = "desertfox_sessions";
 
+// The workspace names: `{ v: 1, workspaces: [{ id, name }] }` in creation order. The tabs and windows hold only ids, in `sessions` values. Only `background/workspace_browser.ts` reads and writes it. A private window never reaches it.
+export const WORKSPACES_STORAGE_KEY = "desertfox_workspaces";
+
+// Window id to the workspace ids that window held at its last reconcile, in `storage.session`, so a tab close can end a workspace. Removed when the window closes.
+export const WORKSPACE_SEEN_STORAGE_KEY = "desertfox_workspace_seen";
+
 // Set while the user has turned DesertFox off from the toolbar or its shortcut. Absent means on, so a profile from before the switch stays on. Only the background writes it.
 export const DISABLED_STORAGE_KEY = "desertfox_disabled";
 

@@ -1,10 +1,12 @@
 import { shared_previous_tabs } from "./previous_tab.ts";
 import { ignore_refusal } from "../shared/swallow.ts";
+import { counts_as_visible } from "./tab_visual.ts";
 
 // The one place that unloads and loads tabs. Nothing else calls `tabs.discard`. Callers choose the ids: the tab
 // commands, the command line row key and, later, a sidebar selection. This file owns the rules.
 
-export type DiscardTab = { id: number; window_id: number; index: number; active: boolean; audible: boolean; discarded: boolean };
+// `hidden` is optional so a caller with no workspaces need not fill it. Activating a hidden tab shows it in the wrong workspace.
+export type DiscardTab = { id: number; window_id: number; index: number; active: boolean; audible: boolean; discarded: boolean; hidden?: boolean };
 
 export type DiscardDeps = {
   read_tab: (tab_id: number) => Promise<DiscardTab | undefined>;
@@ -29,9 +31,9 @@ export type SetUnloadedOptions = {
 
 const NO_LOADED_TAB = "no other loaded tab to switch to";
 
-// The alternate tab when it is loaded, else the first loaded tab after the current one, else the first loaded one before it.
+// The alternate tab when it is loaded and visible, else the first such tab after the current one, else the first loaded one before it.
 function tab_to_switch_to(tabs: readonly DiscardTab[], current: DiscardTab, alternate_id: number | undefined, leaving: ReadonlySet<number>): number | undefined {
-  const usable = (tab: DiscardTab) => !tab.discarded && !leaving.has(tab.id) && tab.id !== current.id;
+  const usable = (tab: DiscardTab) => !tab.discarded && counts_as_visible({ active: tab.active, hidden: tab.hidden === true }) && !leaving.has(tab.id) && tab.id !== current.id;
   const alternate = tabs.find((tab) => tab.id === alternate_id);
   if (alternate && usable(alternate)) return alternate.id;
   return (tabs.find((tab) => tab.index > current.index && usable(tab)) ?? tabs.findLast((tab) => tab.index < current.index && usable(tab)))?.id;
@@ -101,7 +103,7 @@ export function describe_result(verb: "unloaded" | "loaded", result: SetUnloaded
 }
 
 function to_discard_tab(tab: browser.tabs.Tab): DiscardTab {
-  return { id: tab.id ?? -1, window_id: tab.windowId ?? -1, index: tab.index, active: tab.active, audible: tab.audible ?? false, discarded: tab.discarded ?? false };
+  return { id: tab.id ?? -1, window_id: tab.windowId ?? -1, index: tab.index, active: tab.active, audible: tab.audible ?? false, discarded: tab.discarded ?? false, hidden: tab.hidden ?? false };
 }
 
 export const browser_discard_deps: DiscardDeps = {

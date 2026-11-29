@@ -102,6 +102,10 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "session.open": [/No session named/],
   "session.delete": [/No session named/],
   "session.rename": [/No session named/],
+  // The stub keeps no sessions window value, so even a new finds no workspace in the window after its write.
+  "workspace.new": [/has no workspaces/],
+  "workspace.switch": [/has no workspaces/],
+  "workspace.rename": [/has no workspaces/],
   "command.repeat": [/Nothing to repeat/],
   "url.increment": [/has no number/],
   "register.list": [/is empty/],
