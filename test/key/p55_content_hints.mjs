@@ -56,7 +56,7 @@ const LOGIN = `<!doctype html><html><head><meta charset="utf-8"><title>login</ti
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, in_background, clear_notices, take_shot } = context;
   const steps = module_steps(context);
-  const { chrome, bar_message, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page, selected_spec } = steps;
+  const { chrome, close_private_windows, bar_message, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page, selected_spec } = steps;
 
   const events = [];
   const server = createServer((request, response) => {
@@ -329,8 +329,7 @@ export async function run_cases(context) {
         const change = { permissions: ["internal:privateBrowsingAllowed"], origins: [] };
         await (${allowed} ? ExtensionPermissions.add("${EXTENSION_ID}", change, extension) : ExtensionPermissions.remove("${EXTENSION_ID}", change, extension));
       })()`);
-    const close_private = () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close(); })()`);
-    on_teardown(close_private);
+    on_teardown(close_private_windows);
     on_teardown(() => set_access(was_allowed));
     await set_access(true);
     await poll_until("DesertFox to gain private window access", async () => (await chrome(`(async () => ${policy}.privateBrowsingAllowed)()`)) === true);
@@ -340,7 +339,7 @@ export async function run_cases(context) {
     })()`);
     await poll_until("the private window to show about:privatebrowsing", async () => (await selected_spec()) === "about:privatebrowsing", { timeout_ms: 10000 });
     await expect_start_page_labels("about:privatebrowsing", "privatebrowsing", "/tmp/desertfox-content-hints-about-privatebrowsing.png", { labels: 2, picks_search_box: true });
-    await close_private();
+    await close_private_windows();
   });
 
   const online = process.env.KEY_TEST_NETWORK === "1" && (await fetch(AMO_LISTING, { method: "HEAD", signal: AbortSignal.timeout(3000) }).then((response) => response.ok, () => false));

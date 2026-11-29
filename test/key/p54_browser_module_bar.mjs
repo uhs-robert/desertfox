@@ -12,7 +12,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, take_shot, sleep } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page } = steps;
+  const { chrome, close_private_windows, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page } = steps;
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
   const shot = async (name) => {
     if (!shot_dir) return;
@@ -335,12 +335,7 @@ export async function run_cases(context) {
     const access_before = await chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").privateBrowsingAllowed)()`);
     on_teardown(() => set_access(access_before));
     await set_access(true);
-    on_teardown(() =>
-      chrome(`(async () => {
-        const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
-        for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close();
-      })()`),
-    );
+    on_teardown(close_private_windows);
     await chrome(`(async () => {
       const w = ${W}.OpenBrowserWindow({ private: true });
       await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished"));

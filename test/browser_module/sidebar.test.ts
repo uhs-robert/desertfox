@@ -23,6 +23,7 @@ const SIDEBAR_KEYS = [
   { keys: ["/"], id: "sidebar.filter" },
   { keys: ["<Escape>"], id: "sidebar.leave" },
 ];
+const MARK_ROWS = [...SIDEBAR_KEYS, { keys: ["<Space>"], id: "sidebar.mark" }, { keys: ["J"], id: "sidebar.move_down" }, { keys: ["K"], id: "sidebar.move_up" }];
 const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, sidebar_keys: SIDEBAR_KEYS, ...patch });
 
 type Listener = (event: FakeEvent) => void;
@@ -1999,9 +2000,23 @@ test("in the vertical strip a key no row binds falls through too, and the strip'
   const { strip_tabs, tab_container, focus, press, advanced, runs } = fall_setup({ vertical: true });
   focus(strip_tabs[0]!);
   tab_container.ariaFocusedItem = strip_tabs[0]!;
+  // This table has no strip marks rows, as one written for a module before them: J is still the next tab.
   assert.ok(press("J").prevented);
   assert.ok(press("t").prevented);
   assert.deepEqual([advanced, runs(), tab_container.ariaFocusedItem], [[1], [{ keys: "t", count: 0 }], strip_tabs[0]]);
+});
+
+test("with the strip marks rows J moves the tab in the strip and is no tab switch there, while a panel still falls through to the next tab", () => {
+  const strip = fall_setup({ vertical: true, written: state({ tree: FALL_TREE, sidebar_keys: MARK_ROWS }) });
+  Object.assign(strip.win.gBrowser, { moveTabsAfter: () => undefined });
+  strip.focus(strip.strip_tabs[0]!);
+  strip.tab_container.ariaFocusedItem = strip.strip_tabs[0]!;
+  assert.ok(strip.press("J").prevented);
+  assert.deepEqual(strip.advanced, []);
+  const panel = fall_setup({ written: state({ tree: FALL_TREE, sidebar_keys: MARK_ROWS }) });
+  panel.focus(panel_row(panel.panel_doc));
+  assert.ok(panel.press("J").prevented);
+  assert.deepEqual(panel.advanced, [1]);
 });
 
 // ---- Counts: digits before a key.
@@ -2519,4 +2534,252 @@ test("the module says the strip find in its hello, and a window that closes drop
   (own as unknown as { fire(type: string, event: unknown): void }).fire("unload", {});
   assert.deepEqual(marks(), ["", "", ""]);
   assert.ok(win);
+});
+
+// ---- The marks in the vertical strip: Space, J, K, Escape and the tab keys that act on the marks.
+
+// Six tabs: t0 pinned, t1, then a group of t2 and t3 with its label, t4, and a collapsed group of t5 and t6 that shows its label only. The fake keeps Firefox's selection and moves.
+function marks_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = range_setup({ written: range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }] }), ...options });
+  const { win, main_doc, tab_container, firefox } = env;
+  const tab = (name: string) => make_node(main_doc, "tab", { id: name, inside: "tabbrowser-tabs", pinned: false, multiselected: false });
+  const tabs = ["t0", "t1", "t2", "t3", "t4"].map(tab);
+  const hidden = ["t5", "t6"].map(tab);
+  tabs[0]!.pinned = true;
+  const open_group = { collapsed: false, labelElement: null as FakeNode | null };
+  const open_label = make_node(main_doc, "label", { id: "open-label", inside: "tabbrowser-tabs", group: open_group, click() {} });
+  const closed_group = { collapsed: true, labelElement: null as FakeNode | null };
+  const closed_label = make_node(main_doc, "label", { id: "closed-label", inside: "tabbrowser-tabs", group: closed_group, click() {} });
+  open_group.labelElement = open_label;
+  closed_group.labelElement = closed_label;
+  tabs[2]!.group = open_group;
+  tabs[3]!.group = open_group;
+  hidden.forEach((each) => (each.group = closed_group));
+  const items: FakeNode[] = [tabs[0]!, tabs[1]!, open_label, tabs[2]!, tabs[3]!, tabs[4]!, closed_label];
+  const by_name = (name: string) => [...tabs, ...hidden, open_label, closed_label].find((node) => node.id === name)!;
+  Object.defineProperty(tab_container, "ariaFocusableItems", { get: () => items, configurable: true });
+  const gb = win.gBrowser as Record<string, unknown>;
+  // As in Firefox, a tab switch clears the selection.
+  let active = gb["selectedTab"];
+  Object.defineProperty(gb, "selectedTab", {
+    get: () => active,
+    set: (each) => {
+      active = each;
+      [...tabs, ...hidden].forEach((other) => (other.multiselected = false));
+    },
+    configurable: true,
+  });
+  Object.defineProperty(gb, "selectedTabs", {
+    get: () => [...tabs, ...hidden].filter((each) => each.multiselected || each === gb["selectedTab"]).sort((a, b) => order().indexOf(a) - order().indexOf(b)),
+    configurable: true,
+  });
+  Object.assign(gb, {
+    addToMultiSelectedTabs: (each: FakeNode) => void (each.multiselected = true),
+    removeFromMultiSelectedTabs: (each: FakeNode) => void (each.multiselected = false),
+    clearMultiSelectedTabs: () => [...tabs, ...hidden].forEach((each) => (each.multiselected = false)),
+  });
+  // The strip's order with the hidden group's tabs after their label.
+  const order = () => items.flatMap((item) => (item === closed_label ? [item, ...hidden] : [item]));
+  const moves: [string, string, string][] = [];
+  const move = (before: boolean) => (list: FakeNode[], target: FakeNode | typeof open_group | typeof closed_group) => {
+    const group_of_target = target === open_group || target === closed_group;
+    for (const each of list) items.splice(items.indexOf(each), 1);
+    const span = items.map((item, index) => (item.group === target ? index : -1)).filter((index) => index >= 0);
+    const at = group_of_target ? (before ? span[0]! : span.at(-1)! + 1) : items.indexOf(target as FakeNode) + (before ? 0 : 1);
+    items.splice(at, 0, ...list);
+    for (const each of list) moves.push([each.id, before ? "before" : "after", group_of_target ? (target === open_group ? "open-group" : "closed-group") : (target as FakeNode).id]);
+  };
+  Object.assign(gb, { moveTabsBefore: move(true), moveTabsAfter: move(false) });
+  const names = () => items.map((item) => item.id);
+  const marked = () => (gb["selectedTabs"] as FakeNode[]).filter((each) => each !== gb["selectedTab"]).map((each) => each.id);
+  // The active tab is `active`, the strip holds the focus on it, and the strip's own focus sits on `item`.
+  const at = (active: string, item = active) => {
+    gb["selectedTab"] = by_name(active);
+    env.focus(by_name(active));
+    tab_container.ariaFocusedItem = by_name(item);
+  };
+  return { ...env, items, tabs, hidden, open_label, closed_label, by_name, names, marked, moves, at, firefox };
+}
+
+test("Space marks the focused tab in the selection and takes the mark off again, and the key does nothing on the active tab or a group label", () => {
+  const { at, press, marked, by_name, tab_container } = marks_setup();
+  at("t1", "t3");
+  assert.ok(press("Space").prevented);
+  assert.deepEqual(marked(), ["t3"]);
+  tab_container.ariaFocusedItem = by_name("t4");
+  press("Space");
+  assert.deepEqual(marked(), ["t3", "t4"]);
+  press("Space");
+  assert.deepEqual(marked(), ["t3"]);
+  tab_container.ariaFocusedItem = by_name("t1");
+  assert.ok(press("Space").prevented);
+  assert.equal(by_name("t1").multiselected, false, "the active tab was marked, so unmarking it would switch tabs");
+  tab_container.ariaFocusedItem = by_name("open-label");
+  assert.ok(press("Space").prevented);
+  assert.deepEqual(marked(), ["t3"]);
+});
+
+test("Space and J fall through in a panel, where only the strip has marks", () => {
+  const env = marks_setup();
+  env.focus(panel_row(env.panel_doc));
+  assert.equal(env.press("Space").prevented, false);
+  assert.equal(env.press("J").prevented, false);
+  assert.deepEqual(env.names(), ["t0", "t1", "open-label", "t2", "t3", "t4", "closed-label"]);
+});
+
+test("J and K step a tab over a whole group, collapsed or open, and stop at the end of the strip", () => {
+  const { at, press, names, tab_container, by_name, moves } = marks_setup();
+  at("t1");
+  assert.ok(press("J").prevented);
+  assert.deepEqual(moves, [["t1", "after", "open-group"]]);
+  assert.deepEqual(names(), ["t0", "open-label", "t2", "t3", "t1", "t4", "closed-label"]);
+  assert.equal(tab_container.ariaFocusedItem, by_name("t1"), "the focus did not follow the moved tab");
+  press("J");
+  press("J");
+  assert.equal(names().at(-1), "t1", "the tab did not step over the collapsed group");
+  const before = moves.length;
+  assert.ok(press("J").prevented, "J at the end was left to Firefox");
+  assert.equal(moves.length, before);
+  assert.equal(tab_container.ariaFocusedItem, by_name("t1"));
+  press("K");
+  assert.deepEqual(moves.at(-1), ["t1", "before", "closed-group"]);
+});
+
+test("a tab never changes group: the first and the last tab of a group stay in it, and a group label takes J and K and does nothing", () => {
+  const { at, press, names, by_name, moves, tab_container } = marks_setup();
+  const before = names();
+  at("t1", "t2");
+  assert.ok(press("K").prevented);
+  at("t1", "t3");
+  assert.ok(press("J").prevented);
+  at("t1", "open-label");
+  assert.ok(press("J").prevented && press("K").prevented);
+  assert.deepEqual([names(), moves], [before, []]);
+  tab_container.ariaFocusedItem = by_name("t3");
+  press("K");
+  assert.deepEqual(names().slice(2, 5), ["open-label", "t3", "t2"], "two tabs of one group swap");
+});
+
+test("a move stops at the pinned edge in both directions", () => {
+  const { at, press, names, moves } = marks_setup();
+  const before = names();
+  at("t0");
+  assert.ok(press("J").prevented);
+  at("t1");
+  assert.ok(press("K").prevented);
+  assert.deepEqual([names(), moves], [before, []]);
+});
+
+test("J and K move every marked tab one place and keep the gaps, and stop as a whole when one is at the end or at a group edge", () => {
+  const env = marks_setup();
+  const { at, press, names, items, tabs, by_name, tab_container } = env;
+  tabs[2]!.group = undefined;
+  tabs[3]!.group = undefined;
+  items.splice(0, items.length, tabs[1]!, tabs[2]!, tabs[3]!, tabs[4]!);
+  at("t1", "t3");
+  press("Space");
+  assert.deepEqual(env.marked(), ["t3"]);
+  tab_container.ariaFocusedItem = by_name("t4");
+  assert.ok(press("J").prevented);
+  assert.deepEqual(names(), ["t2", "t1", "t4", "t3"], "the marked t1 and t3 each moved one place down, and the focused t4 went up between them");
+  assert.equal(tab_container.ariaFocusedItem, by_name("t4"), "the focus stayed on its own row");
+  press("J");
+  assert.deepEqual(names(), ["t2", "t1", "t4", "t3"], "t3 is at the end, so no mark moved");
+  press("K");
+  assert.deepEqual(names(), ["t1", "t2", "t3", "t4"]);
+  press("K");
+  assert.deepEqual(names(), ["t1", "t2", "t3", "t4"], "t1 is first, so no mark moved");
+});
+
+test("marks that include a tab at a group edge move nothing", () => {
+  const { at, press, names, by_name, tab_container } = marks_setup();
+  at("t1", "t3");
+  press("Space");
+  tab_container.ariaFocusedItem = by_name("t4");
+  press("Space");
+  const before = names();
+  assert.ok(press("J").prevented);
+  assert.deepEqual(names(), before, "t3 cannot leave its group, so t4 and t1 stayed");
+});
+
+test("the first Escape clears the marks and the second leaves the sidebar", () => {
+  const { at, press, marked, by_name, tab_container, page } = marks_setup();
+  at("t1", "t3");
+  press("Space");
+  tab_container.ariaFocusedItem = by_name("t4");
+  press("Space");
+  assert.deepEqual(marked(), ["t3", "t4"]);
+  assert.ok(press("Escape").prevented);
+  assert.deepEqual([marked(), page.focused], [[], 0]);
+  assert.ok(press("Escape").prevented);
+  assert.equal(page.focused, 1);
+});
+
+test("a tab key with marks sends the range's start and then the key at once, closes nothing itself, and the range ends with the reply", async () => {
+  const { at, press, marked, by_name, tab_container, runs, kinds, answer, removed } = marks_setup();
+  at("t1", "t3");
+  press("Space");
+  tab_container.ariaFocusedItem = by_name("t4");
+  press("Space");
+  assert.ok(press("d").prevented);
+  await settle();
+  assert.deepEqual([kinds(), runs(), removed], [["tab_range.start", "tab_range.key"], [{ keys: "v" }, { keys: "d" }], []], "d closed the one tab, or a key waited for a reply");
+  assert.deepEqual(marked(), ["t3", "t4"], "the module changed the marks itself");
+  await answer(true, "off");
+  tab_container.ariaFocusedItem = by_name("t1");
+  press("j");
+  assert.equal(tab_container.ariaFocusedItem, by_name("open-label"), "j after the action moved no focus, so the range stayed");
+});
+
+test("a refused tab key ends the module's range too, so the next j moves the focus, and the marks stay", async () => {
+  const { at, press, marked, by_name, tab_container, answer, runs } = marks_setup();
+  at("t1", "t3");
+  press("Space");
+  press("p");
+  await settle();
+  await answer(false);
+  assert.deepEqual(marked(), ["t3"]);
+  tab_container.ariaFocusedItem = by_name("t1");
+  press("j");
+  assert.equal(tab_container.ariaFocusedItem, by_name("open-label"));
+  assert.deepEqual(runs(), [{ keys: "v" }, { keys: "p" }]);
+});
+
+test("a two-key tab row with marks takes the sidebar's held g", async () => {
+  const { at, press, runs } = marks_setup();
+  at("t1", "t3");
+  press("Space");
+  assert.ok(press("g").prevented);
+  assert.ok(press("a").prevented);
+  await settle();
+  assert.deepEqual(runs(), [{ keys: "v" }, { keys: "g a" }]);
+});
+
+test("with no mark row in the table the tab keys keep their old meaning even with a selection", async () => {
+  const env = marks_setup({ written: range_state() });
+  env.at("t1", "t3");
+  env.by_name("t4").multiselected = true;
+  assert.ok(env.press("d").prevented);
+  assert.deepEqual([env.runs(), env.removed], [[], [env.by_name("t3")]]);
+});
+
+test("v with marks puts them back after the switch to the focused tab and sends the start and the moves at once", async () => {
+  const { at, press, marked, runs } = marks_setup();
+  at("t1", "t4");
+  press("Space");
+  assert.ok(press("v").prevented);
+  assert.deepEqual(marked(), ["t1"], "the marks did not survive the switch to t4, where the extension's start reads them");
+  press("j");
+  press("j");
+  await settle();
+  assert.deepEqual(runs(), [{ keys: "v" }, { keys: "j" }, { keys: "j" }]);
+});
+
+test("with no marks d still closes the focused tab, and the module says the strip marks in its hello", () => {
+  const env = marks_setup();
+  env.at("t1", "t3");
+  assert.ok(env.press("d").prevented);
+  assert.deepEqual(env.removed, [env.by_name("t3")]);
+  const hello = env.firefox.hello() as { b?: string } | undefined;
+  assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-6) ?? "0", 16) & 0x1) !== 0, "bit 20 is missing from the hello");
 });

@@ -17,7 +17,7 @@ const STATE_KEY = "desertfox_browser_module_state";
 export async function run_cases(context) {
   const { run_case, setup, poll_until, press_keys, on_teardown, run_line, expect, sleep, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value, bar_message } = steps;
+  const { chrome, close_private_windows, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value, bar_message } = steps;
 
   const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`);
   const mode_is = (label) => async () => (await bar_mode()) === label;
@@ -492,14 +492,7 @@ export async function run_cases(context) {
     on_teardown(() => set_access(access_before));
     await set_access(true);
     // Closes the private window and gives the focus back to the main one, so later cases type into it.
-    on_teardown(() =>
-      chrome(`(async () => {
-        const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
-        for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close();
-        const main = [...Services.wm.getEnumerator("navigator:browser")].find((w) => !PrivateBrowsingUtils.isWindowPrivate(w));
-        main?.focus();
-      })()`),
-    );
+    on_teardown(() => close_private_windows({ focus_main: true }));
     await chrome(`(async () => {
       const w = ${W}.OpenBrowserWindow({ private: true });
       await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished"));

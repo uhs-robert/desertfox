@@ -149,7 +149,15 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
 
   // The text in the status bar's message slot, or null while the bar is down.
   const bar_message = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? bar.querySelector(".dfx-message")?.textContent ?? null : null; })()`);
-  return { wait_main_window_focus, bar_message, chrome, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
+
+  // Closes every private window without waiting for them to go. With focus_main, the main window takes the focus back, so later cases type into it.
+  const close_private_windows = ({ focus_main = false } = {}) =>
+    chrome(`(async () => {
+      const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+      for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close();
+      if (${focus_main}) [...Services.wm.getEnumerator("navigator:browser")].find((w) => !PrivateBrowsingUtils.isWindowPrivate(w))?.focus();
+    })()`);
+  return { wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.
