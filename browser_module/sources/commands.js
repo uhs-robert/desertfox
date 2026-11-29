@@ -8,10 +8,11 @@
 // The one-shot prefix on a locked page is this file's own: its chord arms one sequence of that walk, in a text field too (`once_key`).
 // Where hints cannot run now (the locked pages feature's rule), it claims the tree's `hint_keys` too, and sends the first one per document as a `run`, which the extension refuses with the reason.
 // On a page chrome hints label themselves (the rule says "page_hints"), each hint key starts those hints instead, through the core's `page_hints`.
+// While a macro records, it reports the keys the mode features run (`core.macro_report`) as `macro.mode_step`, and it answers `macro.mode_replay_step` through the mode feature whose mode holds the window (`core.mode_replays`).
 // It answers `macro.replay_step`, a native step of a macro replayed on a locked page, matched against the same tree. While a replay holds the tab (the state's `replay`), it holds the keys the tree binds and sends Escape as `macro.replay_stop`.
 // It lends the same matcher for the keymap modes (`share_keymap_modes`), so a surface such as the popup walk matches the state's rows of its mode as a page matches the tree.
 
-import { MAX_COUNT, MAX_SEQUENCE_KEYS, replay_of, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import { is_key_token, MACRO_MODES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_REPLAY_NOT_HERE, replay_of, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "../../src/shared/mark_names.ts";
 import { matcher_keymap_of, rows_matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
@@ -444,28 +445,46 @@ function define(core) {
     return ran;
   }
 
-  const typed_on_tab = (win) => {
+  // The key still runs: a lost step must not turn into a refused key.
+  const recorded_tab_id = (tab) => {
     try {
-      return selected_tab_id(win);
+      return tab_id_of(tab);
     } catch (error) {
-      // The key still runs: a lost step must not turn into a refused key.
       core.log_once(`a key was not recorded in the macro: ${error}`);
       return undefined;
     }
   };
+  const typed_on_tab = (win) => recorded_tab_id(win.gBrowser.selectedTab);
 
   // While a macro records in the window's privacy (the tree's `records_keys` or `records_private_keys`), each native leaf that ran goes to the extension as a `macro.step`, which rebuilds the steps from its own keymap. Only the first press counts, as on a web page, and at most MACRO_STEPS_PER_SECOND a second.
   const MACRO_STEPS_PER_SECOND = 20;
   let macro_window = { at: 0, sent: 0 };
-  function report_step(result, path, context, tab_id) {
-    if (context.event.repeat || result.register_keys_ !== undefined) return;
+  function take_macro_slot() {
     const now = Date.now();
     if (now - macro_window.at >= 1000) macro_window = { at: now, sent: 0 };
-    if (macro_window.sent >= MACRO_STEPS_PER_SECOND) return;
+    if (macro_window.sent >= MACRO_STEPS_PER_SECOND) return false;
     macro_window.sent += 1;
+    return true;
+  }
+  function report_step(result, path, context, tab_id) {
+    if (context.event.repeat || result.register_keys_ !== undefined || !take_macro_slot()) return;
     const sent = core.send("macro.step", { keys: path.join(" "), count: result.count ?? 0, tab_id });
     if (!sent.ok) core.log_once(`a key was not recorded in the macro: ${sent.problem}`);
   }
+
+  // A key of a mode feature's own row ran (the media mode's `l`). The feature owns its prefix, count and fallthrough, so the extension only finds the row's leaf in its keymap's mode. The first press only, in the same window of MACRO_STEPS_PER_SECOND as the native keys.
+  // The tab is the one the key was typed on, read from its <browser>, so a row that switched tabs still records by the page it ran on.
+  function report_mode_step(win, browser, mode, keys, count, event) {
+    if (event?.repeat || !MACRO_MODES.includes(mode) || !Array.isArray(keys) || keys.length === 0 || keys.length > MAX_SEQUENCE_KEYS || !keys.every(is_key_token)) return;
+    if (!Number.isInteger(count) || count < 0 || count > MAX_COUNT) return;
+    const tree = core.walk_tree(win);
+    if ((PrivateBrowsingUtils.isWindowPrivate(win) ? tree?.records_private_keys : tree?.records_keys) !== true) return;
+    const tab_id = recorded_tab_id(win.gBrowser.getTabForBrowser(browser));
+    if (tab_id === undefined || !take_macro_slot()) return;
+    const sent = core.send("macro.mode_step", { mode, keys: keys.join(" "), count, tab_id });
+    if (!sent.ok) core.log_once(`a mode key was not recorded in the macro: ${sent.problem}`);
+  }
+  core.share_macro_report?.(report_mode_step);
 
   // One key sequence of the selected tab's tree, fed from a place that holds the window's keys itself: the sidebar's one-shot prefix and its e group. The core's `key_walk` hands it out.
   // It is the page's walk, so counts, registers, Space holds and the which-key prefix panels work as on a locked page. Hint keys are no leaves here unless `hint_leaves` asks: they bind nothing, and the caller says why.
@@ -744,7 +763,8 @@ function define(core) {
     return win;
   }
 
-  const selected_tab_id = (win) => ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
+  const tab_id_of = (tab) => ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent.apiManager.global.tabTracker.getId(tab);
+  const selected_tab_id = (win) => tab_id_of(win.gBrowser.selectedTab);
 
   core.define_command("page.stop", { args: {}, run: ({ browser }) => browser.stop() });
   core.define_command("mode.insert", { args: {}, run: ({ window, browser }) => enter_mode(window, browser, inserted) });
@@ -799,6 +819,41 @@ function define(core) {
     return { ok: false, error: "The keys do not run here" };
   });
   core.set_hello_flag("macro_replay", true);
+
+  // One mode key step of a macro replay on a tab with no DesertFox page code. The extension sends the row of each mode that runs the step, and only the feature whose mode holds the window runs one, its own row of the mode it is in. No command id crosses, and the feature runs nothing its own table does not hold.
+  // A step none of whose modes a feature here replays (one that failed to start) is answered MODE_REPLAY_NOT_HERE, so the extension stops the replay as it would without the module.
+  const MAX_MODE_REPLAY_ROWS = MACRO_MODES.length;
+  function replay_rows_of(text) {
+    const lines = text.split("\n");
+    if (lines.length > MAX_MODE_REPLAY_ROWS) return undefined;
+    const rows = new Map();
+    for (const line of lines) {
+      const colon = line.indexOf(":");
+      const mode = line.slice(0, colon);
+      const keys = line.slice(colon + 1).split(" ");
+      if (colon < 0 || !MACRO_MODES.includes(mode) || rows.has(mode) || keys.length > MAX_SEQUENCE_KEYS || !keys.every(is_key_token)) return undefined;
+      rows.set(mode, keys);
+    }
+    return rows;
+  }
+  const mode_name = (mode) => mode.replace("_", " ");
+  if (typeof core.mode_replays === "function") core.register_kind("macro.mode_replay_step", async ({ tab_id, rows, count }) => {
+    const shown = shown_tab(tab_id);
+    if (!shown.ok) return shown;
+    const { win, tab } = shown;
+    const candidates = replay_rows_of(rows);
+    if (!candidates || count < 0 || count > MAX_COUNT) return { ok: false, error: "The keys do not run here" };
+    const replays = core.mode_replays();
+    const replayed = [...candidates.keys()].filter((mode) => [...replays.values()].some((replay) => replay.modes.includes(mode)));
+    if (replayed.length === 0) return { ok: false, error: MODE_REPLAY_NOT_HERE };
+    // The feature picks the row of the mode it is in now: the visual feature holds caret, visual and line visual mode under one owner.
+    const live = replays.get(core.mode_owner(win));
+    const own = new Map([...candidates].filter(([mode]) => live?.modes.includes(mode)));
+    if (own.size === 0) return { ok: false, error: `Not in ${mode_name(replayed[0])} mode` };
+    const ran = await live.run({ window: win, browser: tab.linkedBrowser, tab, rows: own, count });
+    return ran?.ok === true ? { ok: true } : { ok: false, error: typeof ran?.error === "string" ? ran.error : "The step did not run" };
+  });
+  if (typeof core.mode_replays === "function") core.set_hello_flag("macro_mode_keys", true);
 
   // A macro replay that reached the selected tab (the state's `replay`) holds the keys the tree binds, as a page holds them (`replay_hold`). They run in order once the replay finished every step. They are dropped when it stopped or failed, when the background restarted (its state has no field), and when the tab is not shown or has loaded another page at the end.
   // A key the tree does not bind goes to the page at once, as on a web page, and so does every key in a field.

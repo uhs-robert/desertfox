@@ -205,9 +205,14 @@ function start(core) {
     press_entry(record.win, element);
   }
 
-  const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex], moz-toggle, moz-button, moz-checkbox";
+  const CONTROLS = "a[href], button, input, select, textarea, moz-toggle, moz-button, moz-checkbox";
+  const FOCUSABLE = `${CONTROLS}, [tabindex]`;
+  // On a deep list the row keeps its controls in its shadow root at tabindex -1 until the row is active, so a real control passes at -1 there. A bare [tabindex] element is no control and needs tabindex 0 everywhere.
+  const tab_stop = (list, element) => element.tabIndex >= 0 || (list.deep && element.tabIndex === -1 && element.matches(CONTROLS));
   function step_focus(record, forward) {
-    const elements = [...record.item.querySelectorAll(FOCUSABLE)].filter((element) => element.tabIndex >= 0 && !element.disabled && element.checkVisibility());
+    const stops = query_all(record.list, record.item, FOCUSABLE).filter((element) => tab_stop(record.list, element) && !element.disabled && element.checkVisibility());
+    // A control that holds its own button in a shadow root (moz-button) delegates the focus to it. The host is the one stop, so the inner button is dropped.
+    const elements = stops.filter((element) => !stops.some((outer) => outer !== element && holds(outer, element)));
     if (elements.length === 0) return;
     const focused = core.deep_active(record.doc);
     const at = elements.findIndex((element) => holds(element, focused));

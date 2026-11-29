@@ -423,6 +423,41 @@ export async function run_cases(context) {
       return box !== null && row !== null && Math.abs(box - row) <= 2;
     }, { timeout_ms: 5000 });
     await box_on(0);
+    // The row's controls sit in its shadow root at tabindex -1, so Tab must still reach them, one stop per control, and wrap to the row link.
+    const focused_in_row = (index) => chrome(`(async () => {
+      const w = ${W};
+      const row = (${shown_rows})(w.gBrowser.selectedBrowser.contentDocument)[${index}];
+      let active = w.gBrowser.selectedBrowser.contentDocument.activeElement;
+      while (active?.openOrClosedShadowRoot?.activeElement) active = active.openOrClosedShadowRoot.activeElement;
+      let at = active;
+      while (at && at !== row) at = at.parentNode ?? at.host;
+      if (at !== row || active === row) return null;
+      let host = active;
+      while (host.getRootNode().host && host.getRootNode().host !== row) host = host.getRootNode().host;
+      return { name: host.id || host.localName, dismiss: host.classList.contains("dismiss-button") };
+    })()`);
+    const tab_stops = [];
+    for (let step = 0; step < 6; step++) {
+      await press_keys("-k", "Tab");
+      await poll_until(`the focus on a control of the first row after Tab ${step + 1}`, async () => (await focused_in_row(0)) !== null, { timeout_ms: 5000 });
+      tab_stops.push(await focused_in_row(0));
+      if (tab_stops.length > 1 && tab_stops.at(-1).name === tab_stops[0].name) break;
+    }
+    expect(tab_stops.length >= 3 && tab_stops.at(-1).name === tab_stops[0].name, `Tab did not wrap to the row link: ${JSON.stringify(tab_stops)}`);
+    expect(new Set(tab_stops.slice(0, -1).map((stop) => stop.name)).size === tab_stops.length - 1, `Tab stopped twice on one control: ${JSON.stringify(tab_stops)}`);
+    // Enter on the dismiss button waits for the user's Enter, so the row stays.
+    const dismiss_at = tab_stops.findIndex((stop) => stop.dismiss);
+    expect(dismiss_at >= 0, `no dismiss button among the Tab stops: ${JSON.stringify(tab_stops)}`);
+    // Back on the row link after the wrap, so each Tab goes one stop on.
+    for (let step = 0; step < dismiss_at; step++) await press_keys("-k", "Tab");
+    await poll_until("the focus on the dismiss button", async () => (await focused_in_row(0))?.dismiss === true, { timeout_ms: 5000 });
+    const row_count = () => chrome(`(async () => (${shown_rows})(${W}.gBrowser.selectedBrowser.contentDocument).length)()`);
+    const rows_before = await row_count();
+    await press_keys("-k", "Return");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect((await row_count()) === rows_before, "Enter on the dismiss button removed the row with no confirm");
+    await press_keys("-k", "Escape");
+    await poll_until("the row's link back in focus after the confirm", async () => (await focused_in_row(0)) !== null, { timeout_ms: 3000 });
     await press_keys("j");
     await box_on(1);
     // Enter presses the row's link in its shadow root, which switches to that tab and ends the mode.

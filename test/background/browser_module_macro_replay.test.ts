@@ -2,18 +2,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { create_module_replay_step, native_keys_of, REPLAY_STEP_ANSWER_MS, REPLAY_STEP_KIND } from "../../src/background/browser_module_macro_replay.ts";
+import { macro_rows_of } from "../../src/background/browser_module_macro_modes.ts";
+import { create_module_replay_step, MODE_REPLAY_STEP_KIND, mode_keys_of, native_keys_of, REPLAY_STEP_ANSWER_MS, REPLAY_STEP_KIND } from "../../src/background/browser_module_macro_replay.ts";
 import type { ModuleReplayDeps } from "../../src/background/browser_module_macro_replay.ts";
 import { MODULE_ANSWER_MS, NEEDS_MODULE } from "../../src/background/browser_module_call.ts";
 import type { CallResult } from "../../src/background/browser_module_call.ts";
-import { create_macro_step } from "../../src/background/browser_module_macro_step.ts";
+import { create_macro_steps } from "../../src/background/browser_module_macro_step.ts";
 import { create_macro_recorder } from "../../src/background/macro_recorder.ts";
 import { create_macro_replay } from "../../src/background/macro_replay.ts";
 import type { MacroReplayDeps, ReplayStart, StepPlace } from "../../src/background/macro_replay.ts";
 import type { PageReady, PageWatch } from "../../src/background/page_ready.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
-import { HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
+import { HELLO_FEATURE_BITS, MODE_REPLAY_NOT_HERE, notice_refusal } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleArgs, ModuleHello } from "../../src/shared/browser_module_protocol.ts";
 import { address_trees_of_keymap, counted_steps, locked_page_command_ids, native_allowed_by, without_list_guard } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -49,8 +50,9 @@ const SCROLL = step_of(["j"]);
 const MARK_B = { id: "mark.add", args: { key: "b" } };
 const NEXT_TAB = step_of(["J"]);
 
-function module_world({ keymap = DEFAULT, hello = REPLAY_HELLO as ModuleHello | undefined, answer = (): CallResult => ({ ok: true }) } = {}) {
+function module_world({ keymap = DEFAULT, hello = REPLAY_HELLO as ModuleHello | undefined, answer = (): CallResult => ({ ok: true }), mode_tables = undefined as ModuleReplayDeps["mode_tables"] } = {}) {
   const calls: ModuleArgs[] = [];
+  const kinds: string[] = [];
   const waits: number[] = [];
   const refusals: string[] = [];
   const pages = new Map<number, { url: string; incognito: boolean; script: boolean }>([
@@ -66,8 +68,10 @@ function module_world({ keymap = DEFAULT, hello = REPLAY_HELLO as ModuleHello | 
     read_keymap: async () => keymap,
     published_address_trees: async () => address_trees_of_keymap(keymap, LOCKED, real_check),
     check_args: real_check,
+    ...(mode_tables && { mode_tables }),
     call: async (kind, args, answer_ms) => {
-      assert.equal(kind, REPLAY_STEP_KIND);
+      assert.ok(kind === REPLAY_STEP_KIND || kind === MODE_REPLAY_STEP_KIND, kind);
+      kinds.push(kind);
       calls.push(args);
       waits.push(answer_ms);
       return answer();
@@ -75,7 +79,7 @@ function module_world({ keymap = DEFAULT, hello = REPLAY_HELLO as ModuleHello | 
     show_refusal: async (_tab_id, refusal) => void refusals.push(refusal.message),
   };
   const place = (tab_id: number | undefined = LOCKED_TAB, step_number = 1): StepPlace => ({ tab_id, frame_id: 0, mode: "normal", step_number });
-  return { run: create_module_replay_step(deps), calls, waits, refusals, pages, place };
+  return { run: create_module_replay_step(deps), calls, kinds, waits, refusals, pages, place };
 }
 
 test("a native step on a locked page goes to the module by its keys and count, never by its command", async () => {
@@ -176,7 +180,7 @@ function replay_world(macro: BoundInvocation[]) {
   let replay!: ReturnType<typeof create_macro_replay>;
   const recorder = create_macro_recorder({ session: () => session, tell_tabs: async () => {}, get_command: (id) => registry.get(id), is_replaying: () => replay.is_playing() });
   // The module's push for a key it ran, as a module before `macro_replay` would send for a replayed key.
-  const push = create_macro_step({
+  const push = create_macro_steps({
     read_keymap: async () => DEFAULT,
     check_args: real_check,
     read_tab: async () => ({ url: "about:preferences", incognito: false }),
@@ -184,7 +188,7 @@ function replay_world(macro: BoundInvocation[]) {
     published_address_trees: async () => [],
     record: (steps, is_private) => recorder.record_page(steps, { ok: true }, { is_private }),
     now: () => 0,
-  });
+  }).step;
   const run_module = create_module_replay_step({
     read_hello: async () => REPLAY_HELLO,
     get_command: (id) => registry.get(id),
@@ -354,4 +358,94 @@ test("Escape that lands before the step is sent sends no step", async () => {
   const { run, calls, place } = module_world();
   assert.deepEqual(await run(SCROLL, { ...place(), is_stopped: () => true }), { ok: true, cancelled: true });
   assert.deepEqual(calls, []);
+});
+
+// ---- Steps of the module's own modes (`macro.mode_replay_step`).
+
+const MODE_HELLO: ModuleHello = { v: 1, module_version: "1.0.0", b: ((1 << HELLO_FEATURE_BITS.macro_replay) | (1 << HELLO_FEATURE_BITS.macro_mode_keys)).toString(16) };
+const MUTE: BoundInvocation = { id: "media.act", args: { action: "mute" } };
+const SEEK_UP = (count?: number): BoundInvocation => ({ id: "media.act", args: { action: "seek", value: "up" }, ...(count !== undefined && { count }) });
+const LEAVE: BoundInvocation = { id: "mode.escape" };
+
+test("a step no normal key runs goes to the module as the row of each mode that runs it, with its count", async () => {
+  const { run, calls, kinds, place } = module_world({ hello: MODE_HELLO });
+  assert.deepEqual(await run(MUTE, place()), { ok: true });
+  assert.deepEqual(await run(LEAVE, place()), { ok: true });
+  assert.deepEqual(await run({ id: "media.act", args: { action: "seek", value: "percent" }, count: 40 }, place()), { ok: true });
+  assert.deepEqual(kinds, [MODE_REPLAY_STEP_KIND, MODE_REPLAY_STEP_KIND, MODE_REPLAY_STEP_KIND]);
+  assert.deepEqual(calls, [
+    { tab_id: LOCKED_TAB, rows: "media:m", count: 0 },
+    { tab_id: LOCKED_TAB, rows: "media:<C-[>", count: 0 },
+    { tab_id: LOCKED_TAB, rows: "media:%", count: 40 },
+  ]);
+});
+
+test("a step a normal key runs natively stays a normal step, the media keys included", async () => {
+  const { run, calls, kinds, place } = module_world({ hello: MODE_HELLO });
+  assert.deepEqual(await run(SEEK_UP(3), place()), { ok: true });
+  assert.deepEqual(await run({ id: "media.act", args: { action: "enter" } }, place()), { ok: true });
+  assert.deepEqual(kinds, [REPLAY_STEP_KIND, REPLAY_STEP_KIND]);
+  assert.deepEqual(calls, [
+    { tab_id: LOCKED_TAB, keys: "a l", count: 3 },
+    { tab_id: LOCKED_TAB, keys: "a a", count: 0 },
+  ]);
+});
+
+test("the router keeps a mode step for a module without macro_mode_keys, a page with page code, a step no row runs and a module that replays no such mode", async () => {
+  const older = module_world();
+  assert.equal(await older.run(MUTE, older.place()), undefined, "an older module keeps the needs-a-page stop");
+  assert.deepEqual(older.calls, []);
+  const { run, calls, place } = module_world({ hello: MODE_HELLO });
+  assert.equal(await run(MUTE, place(WEB_TAB)), undefined, "the content script runs it");
+  assert.equal(await run({ id: "media.act", args: { action: "quality", value: "1080" } }, place()), undefined, "no row picks a quality");
+  assert.equal(await run({ id: "caret.move", args: { unit: "char", direction: "forward" } }, place()), undefined, "the caret modes have no feature that replays them yet");
+  assert.deepEqual(calls, []);
+  const not_here = module_world({ hello: MODE_HELLO, answer: () => ({ ok: false, error: MODE_REPLAY_NOT_HERE }) });
+  assert.equal(await not_here.run(MUTE, not_here.place()), undefined, "a module whose media feature did not start hands the step back");
+  assert.deepEqual(not_here.refusals, []);
+});
+
+test("the module's refusal of a mode step stops the replay with its text", async () => {
+  const { run, refusals, place } = module_world({ hello: MODE_HELLO, answer: () => ({ ok: false, error: "Not in media mode" }) });
+  assert.deepEqual(await run(MUTE, place(LOCKED_TAB, 2)), { ok: false, refusal: { id: "media.act", message: "Not in media mode" } });
+  assert.deepEqual(refusals, ["Not in media mode"]);
+});
+
+test("mode_keys_of takes the shortest row of each mode, only a row of one step, and follows a remap", () => {
+  assert.deepEqual(mode_keys_of(DEFAULT, MUTE, real_check), [{ mode: "media", keys: ["m"] }]);
+  assert.deepEqual(mode_keys_of(DEFAULT, { id: "media.act", args: { action: "play_pause" } }, real_check), [{ mode: "media", keys: ["<Space>"] }]);
+  assert.deepEqual(mode_keys_of(DEFAULT, { id: "help.whichkey" }, real_check), [], "the which-key row records and replays nothing");
+  const remapped = compiled({ ...empty_config(), keymap: { media: { m: null, M: { id: "media.act", args: { action: "mute" } } } } } as never);
+  assert.deepEqual(mode_keys_of(remapped, MUTE, real_check), [{ mode: "media", keys: ["M"] }]);
+});
+
+// A stand-in for item mode's table, as item mode joins in its own change: `j` moves, `<Enter>` opens the item's link, which may wait for the user's own Enter.
+const STUB_ITEM = { item: (keymap: CompiledKeymap | undefined) => macro_rows_of(keymap, "item", [["j"], ["<Enter>"]]) };
+
+test("a mode records its Escape leave and its presses, and replays no press that waits for the user's Enter", async () => {
+  assert.deepEqual(macro_rows_of(DEFAULT, "item", [["j"], ["<Enter>"]]), { record: [["j"], ["<Enter>"], ["<Escape>"]], replay: [["j"], ["<Escape>"]] });
+  const { run, calls, place } = module_world({ hello: MODE_HELLO, mode_tables: STUB_ITEM });
+  assert.equal(await run({ id: "page.item_action", args: { action: "open" } }, place()), undefined, "the press goes to the router, which stops the replay");
+  assert.deepEqual(calls, []);
+  assert.deepEqual(mode_keys_of(DEFAULT, { id: "page.item", args: { direction: "down", hover: true } }, real_check, { item: STUB_ITEM.item(DEFAULT) }), [{ mode: "item", keys: ["j"] }]);
+});
+
+test("rows past the request's room stop the replay with a reason and send nothing", async () => {
+  // Two-byte characters, so six rows of two full tokens pass the room.
+  const long = "é".repeat(24);
+  const wide = Object.fromEntries((["caret", "visual", "visual_line", "item", "item_visual", "media"] as const).map((mode) => [mode, () => ({ record: [[long, long]], replay: [[long, long]] })]));
+  const mute_at_long_keys: TreeNode = { kind: "branch", children: { [long]: { kind: "branch", children: { [long]: { kind: "leaf", steps: [{ invocation: MUTE }] } } } } } as TreeNode;
+  const keymap = { ...DEFAULT, mode_parents: undefined, modes: { ...DEFAULT.modes, ...Object.fromEntries(["caret", "visual", "visual_line", "item", "item_visual", "media"].map((mode) => [mode, mute_at_long_keys])) } } as unknown as CompiledKeymap;
+  const { run, calls, refusals, place } = module_world({ keymap, hello: MODE_HELLO, mode_tables: wide as never });
+  assert.equal((await run({ id: "media.act", args: { action: "loop" } }, place())), undefined, "no row runs loop, so the router keeps it");
+  const kept = await run(MUTE, place(LOCKED_TAB, 5));
+  assert.equal(kept?.ok, false);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(refusals, ["Macro stopped at step 5: its mode keys are too long for the browser module"]);
+});
+
+test("a media key that found no video stops the replay with the notice's text", async () => {
+  const { run, refusals, place } = module_world({ hello: MODE_HELLO, answer: () => ({ ok: false, error: notice_refusal("media_none") }) });
+  assert.equal((await run(MUTE, place()))?.ok, false);
+  assert.deepEqual(refusals, ["No video or audio on this page"]);
 });

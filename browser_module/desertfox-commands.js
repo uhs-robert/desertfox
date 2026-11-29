@@ -55,6 +55,8 @@
   var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop", "lists"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
+  var MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
+  var MODE_REPLAY_NOT_HERE = "No mode of the module replays the step";
   var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused"];
   var is_notice_id = (value) => MODULE_NOTICE_IDS.includes(value);
   var MAX_NOTICE_COUNT = 1e6;
@@ -163,6 +165,7 @@
     if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${MODULE_MODES.join(", ")}`;
     if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? void 0 : "must be a page from the list";
     if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
+    if (kind === "macro_mode") return MACRO_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${MACRO_MODES.join(", ")}`;
     if (kind === "optional_open_where") return value === void 0 || FIREFOX_PAGE_WHERE.some((where) => where === value) ? void 0 : `must be one of ${FIREFOX_PAGE_WHERE.join(", ")}`;
     if (kind === "optional_text") return value === void 0 || typeof value === "string" ? void 0 : "must be text";
     if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? void 0 : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
@@ -721,25 +724,40 @@
       if (ran && tab_id !== void 0 && captures(leaf, token)) report_step(result, path, context, tab_id);
       return ran;
     }
-    const typed_on_tab = (win) => {
+    const recorded_tab_id = (tab) => {
       try {
-        return selected_tab_id(win);
+        return tab_id_of(tab);
       } catch (error) {
         core2.log_once(`a key was not recorded in the macro: ${error}`);
         return void 0;
       }
     };
+    const typed_on_tab = (win) => recorded_tab_id(win.gBrowser.selectedTab);
     const MACRO_STEPS_PER_SECOND = 20;
     let macro_window = { at: 0, sent: 0 };
-    function report_step(result, path, context, tab_id) {
-      if (context.event.repeat || result.register_keys_ !== void 0) return;
+    function take_macro_slot() {
       const now = Date.now();
       if (now - macro_window.at >= 1e3) macro_window = { at: now, sent: 0 };
-      if (macro_window.sent >= MACRO_STEPS_PER_SECOND) return;
+      if (macro_window.sent >= MACRO_STEPS_PER_SECOND) return false;
       macro_window.sent += 1;
+      return true;
+    }
+    function report_step(result, path, context, tab_id) {
+      if (context.event.repeat || result.register_keys_ !== void 0 || !take_macro_slot()) return;
       const sent = core2.send("macro.step", { keys: path.join(" "), count: result.count ?? 0, tab_id });
       if (!sent.ok) core2.log_once(`a key was not recorded in the macro: ${sent.problem}`);
     }
+    function report_mode_step(win, browser2, mode, keys, count, event) {
+      if (event?.repeat || !MACRO_MODES.includes(mode) || !Array.isArray(keys) || keys.length === 0 || keys.length > MAX_SEQUENCE_KEYS || !keys.every(is_key_token)) return;
+      if (!Number.isInteger(count) || count < 0 || count > MAX_COUNT) return;
+      const tree = core2.walk_tree(win);
+      if ((PrivateBrowsingUtils.isWindowPrivate(win) ? tree?.records_private_keys : tree?.records_keys) !== true) return;
+      const tab_id = recorded_tab_id(win.gBrowser.getTabForBrowser(browser2));
+      if (tab_id === void 0 || !take_macro_slot()) return;
+      const sent = core2.send("macro.mode_step", { mode, keys: keys.join(" "), count, tab_id });
+      if (!sent.ok) core2.log_once(`a mode key was not recorded in the macro: ${sent.problem}`);
+    }
+    core2.share_macro_report?.(report_mode_step);
     function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
       const text = tree === void 0 ? "" : tree_text(tree);
       if (text === "") return void 0;
@@ -962,7 +980,8 @@
       if (!win || win.closed || win.document?.documentElement?.getAttribute("windowtype") !== "navigator:browser" || !core2.may_act(win)) return void 0;
       return win;
     }
-    const selected_tab_id = (win) => ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
+    const tab_id_of = (tab) => ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent.apiManager.global.tabTracker.getId(tab);
+    const selected_tab_id = (win) => tab_id_of(win.gBrowser.selectedTab);
     core2.define_command("page.stop", { args: {}, run: ({ browser: browser2 }) => browser2.stop() });
     core2.define_command("mode.insert", { args: {}, run: ({ window: window2, browser: browser2 }) => enter_mode(window2, browser2, inserted) });
     core2.define_command("mode.pass_next", { args: {}, run: ({ window: window2, browser: browser2 }) => enter_mode(window2, browser2, pass_armed) });
@@ -1010,6 +1029,37 @@
       return { ok: false, error: "The keys do not run here" };
     });
     core2.set_hello_flag("macro_replay", true);
+    const MAX_MODE_REPLAY_ROWS = MACRO_MODES.length;
+    function replay_rows_of(text) {
+      const lines = text.split("\n");
+      if (lines.length > MAX_MODE_REPLAY_ROWS) return void 0;
+      const rows = /* @__PURE__ */ new Map();
+      for (const line of lines) {
+        const colon = line.indexOf(":");
+        const mode = line.slice(0, colon);
+        const keys = line.slice(colon + 1).split(" ");
+        if (colon < 0 || !MACRO_MODES.includes(mode) || rows.has(mode) || keys.length > MAX_SEQUENCE_KEYS || !keys.every(is_key_token)) return void 0;
+        rows.set(mode, keys);
+      }
+      return rows;
+    }
+    const mode_name = (mode) => mode.replace("_", " ");
+    if (typeof core2.mode_replays === "function") core2.register_kind("macro.mode_replay_step", async ({ tab_id, rows, count }) => {
+      const shown = shown_tab(tab_id);
+      if (!shown.ok) return shown;
+      const { win, tab } = shown;
+      const candidates = replay_rows_of(rows);
+      if (!candidates || count < 0 || count > MAX_COUNT) return { ok: false, error: "The keys do not run here" };
+      const replays = core2.mode_replays();
+      const replayed = [...candidates.keys()].filter((mode) => [...replays.values()].some((replay2) => replay2.modes.includes(mode)));
+      if (replayed.length === 0) return { ok: false, error: MODE_REPLAY_NOT_HERE };
+      const live = replays.get(core2.mode_owner(win));
+      const own = new Map([...candidates].filter(([mode]) => live?.modes.includes(mode)));
+      if (own.size === 0) return { ok: false, error: `Not in ${mode_name(replayed[0])} mode` };
+      const ran = await live.run({ window: win, browser: tab.linkedBrowser, tab, rows: own, count });
+      return ran?.ok === true ? { ok: true } : { ok: false, error: typeof ran?.error === "string" ? ran.error : "The step did not run" };
+    });
+    if (typeof core2.mode_replays === "function") core2.set_hello_flag("macro_mode_keys", true);
     const MODULE_STATE_KEY = "desertfox_browser_module_state";
     const MAX_REPLAY_HELD = 64;
     let replay;
