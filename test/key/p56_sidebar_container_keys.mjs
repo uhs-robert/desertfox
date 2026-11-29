@@ -14,7 +14,7 @@ const CONTAINER = "P56Work";
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown, rdp, extension_id, config_copy, load_config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
   const in_background = (code) => evaluate_in_background(rdp, extension_id, code);
   // Per gBrowser.tabs index: whether the tab sits in a container.
   const strip = () =>
@@ -54,7 +54,7 @@ export async function run_cases(context) {
     await open_page("page", "p56c_a", { new_tab: false });
     for (const page of ["p56c_b", "p56c_c"]) await open_page("page", page, { new_tab: true });
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`));
+    on_teardown(turn_vertical_tabs_off);
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     const made = await in_background(`browser.contextualIdentities.create({ name: ${JSON.stringify(CONTAINER)}, color: "orange", icon: "briefcase" }).then((identity) => identity.cookieStoreId)`);
     on_teardown(() => in_background(`browser.contextualIdentities.remove(${JSON.stringify(made)}).then(() => true)`));

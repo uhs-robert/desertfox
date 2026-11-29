@@ -156,8 +156,8 @@ function start_on(options: Options = {}, build = listing().build, { state_hints 
   );
   run.firefox.extension!.privateBrowsingAllowed = options.private_access === true;
   const copied: string[] = [];
-  run.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string) => copied.push(text) }) };
-  Object.assign(run.firefox.Components.interfaces, { nsIClipboardHelper: {} });
+  const flags: string[] = [];
+  run.firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string, _context: unknown, sensitivity: string) => (flags.push(sensitivity), copied.push(text)) }) };
   Object.assign(run.firefox.Services.scriptSecurityManager as object, { createNullPrincipal: (attrs: unknown) => ({ null_principal: attrs }) });
   Object.assign(run.firefox.Services, {
     io: {
@@ -205,7 +205,7 @@ function start_on(options: Options = {}, build = listing().build, { state_hints 
   const marked = () => page_layers().some((host) => host.shadow!.descendants().some((node) => node.className === "desertfox-confirm"));
   const label_nodes = () => page_layers().flatMap((host) => host.shadow!.descendants().filter((node) => node.className === "desertfox-hint"));
   const child_picks = () => child.received().filter((message) => message.name === `${PREFIX}pick`).map((message) => message.data);
-  return { ...run, chrome, child, core, copied, flush, hint_key, wants, collect, rows, id_of, label_all, pick, page_layers, marked, label_nodes, child_picks };
+  return { ...run, chrome, child, core, copied, flags, flush, hint_key, wants, collect, rows, id_of, label_all, pick, page_layers, marked, label_nodes, child_picks };
 }
 
 type Run = ReturnType<typeof start_on>;
@@ -1595,8 +1595,9 @@ const picture = (left: number, top: number, { origin = OWN_ORIGIN, cors = 0, red
   el("img", left, top, { currentSrc: `${origin}p.png`, complete: true, naturalWidth: 40, naturalHeight: 30, getRequest: () => ({ CORSMode: cors, hadCrossOriginRedirects: redirected, imagePrincipal: { spec: origin } }), ...props });
 
 // A page document that makes canvases, and a parent that writes images. `drawn` lists the canvases and `written` what reached the clipboard.
-function picture_run(build: (root: Node) => void, png: () => Buffer = () => PNG_BYTES) {
-  const run = start_on({}, build);
+function picture_run(build: (root: Node) => void, png: () => Buffer = () => PNG_BYTES, options: Options = {}) {
+  const run = start_on(options, build);
+  const contexts: unknown[] = [];
   const drawn: { width: number; height: number; from: unknown }[] = [];
   const written: unknown[] = [];
   const decoded: ArrayBuffer[] = [];
@@ -1613,13 +1614,13 @@ function picture_run(build: (root: Node) => void, png: () => Buffer = () => PNG_
   classes["@mozilla.org/image/tools;1"] = { getService: () => ({ decodeImageFromArrayBuffer: (buffer: ArrayBuffer) => (decoded.push(buffer), { decoded: true, width: 40, height: 30 }) }) };
   classes["@mozilla.org/widget/transferable;1"] = {
     createInstance: () => {
-      const transferable = { init: () => undefined, addDataFlavor: () => undefined, set: undefined as unknown, setTransferData: (flavor: string, image: unknown) => void (transferable.set = { flavor, image }) };
+      const transferable = { init: (context: unknown) => void contexts.push(context), addDataFlavor: () => undefined, set: undefined as unknown, setTransferData: (flavor: string, image: unknown) => void (transferable.set = { flavor, image }) };
       return transferable;
     },
   };
   Object.assign(interfaces, { nsITransferable: {}, nsIClipboard: { kGlobalClipboard: 0 }, imgITools: {} });
   Object.assign(run.firefox.Services, { clipboard: { setData: (transferable: { set: unknown }) => void written.push(transferable.set) } });
-  return { run, drawn, written, decoded };
+  return { run, drawn, written, decoded, contexts };
 }
 
 test("a picture copy on a restricted host draws the page's own image in the frame script, writes the PNG to the clipboard in chrome, and sends nothing of it to the extension", async () => {
@@ -2059,6 +2060,40 @@ test("the drop's reply is foreign input: only a boolean counts, extra fields are
   run.chrome.press("Enter");
   await run.flush();
   assert.deepEqual(board.drags, [], "a source no longer on the page was dragged");
+});
+
+const LOAD_CONTEXT = { load_context_of_the_private_window: true };
+
+test("a text copy from a private window asks the clipboard helper for Sensitive, and one from a normal window for NotSensitive", async () => {
+  for (const private_window of [true, false]) {
+    const note = prose(20, 20, "a private note", { id: "note" });
+    const run = start_on({ private_window, private_access: true }, (root) => root.append(note, prose(20, 80, "another box of text")));
+    const { pick } = await labelled(run, 5, "copy_text", { filter: "every" });
+    assert.equal((await pick(note))?.ok, true);
+    assert.deepEqual(run.copied, ["a private note"]);
+    assert.deepEqual(run.flags, [private_window ? "sensitive" : "not_sensitive"]);
+  }
+});
+
+test("an older extension's yank from a private window asks for Sensitive too", async () => {
+  const run = start_on({ private_window: true, private_access: true }, listing().build);
+  const { pick } = await labelled(run, 6, "yank");
+  assert.equal((await pick(run.chrome.page_root.children[0]!))?.ok, true);
+  assert.deepEqual(run.copied, ["https://addons.mozilla.org/en-US/firefox/addon/other/"]);
+  assert.deepEqual(run.flags, ["sensitive"]);
+});
+
+test("a picture copy from a private window gives the transferable the window's load context, and a normal window gives none", async () => {
+  for (const private_window of [true, false]) {
+    const own = picture(20, 20);
+    const { run, written, contexts } = picture_run((root) => root.append(own), () => PNG_BYTES, { private_window, private_access: true });
+    Object.assign(run.chrome.win, { docShell: { QueryInterface: () => LOAD_CONTEXT } });
+    Object.assign(run.firefox.Components.interfaces, { nsILoadContext: {} });
+    const { pick } = await labelled(run, 5, "copy_image", { filter: "images" });
+    assert.equal((await pick(own))?.ok, true);
+    assert.equal(written.length, 1);
+    assert.deepEqual(contexts, [private_window ? LOAD_CONTEXT : null]);
+  }
 });
 
 // ---- Grab move (`;Gg`) and the other `;g` sources in a content process.

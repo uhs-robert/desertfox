@@ -22,7 +22,7 @@ const PANEL_NOW = `(async () => {
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, which_key_delay_ms } = context;
   const steps = module_steps(context);
-  const { chrome, session_value } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value } = steps;
   const panel_now = () => chrome(PANEL_NOW);
   const show_ms = Math.max(3000, which_key_delay_ms + 2000);
 
@@ -109,7 +109,10 @@ export async function run_cases(context) {
 
   await run_case("in a tab range of the vertical strip, y and g show the range's own panels, and Escape and gg hide them", async () => {
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("sidebar.verticalTabs"); const w = ${W}; w.gBrowser.clearMultiSelectedTabs(); })()`));
+    on_teardown(async () => {
+      await chrome(`(async () => ${W}.gBrowser.clearMultiSelectedTabs())()`);
+      await turn_vertical_tabs_off();
+    });
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     const in_strip = () => chrome(`(async () => { ${HELPERS} return /^tab/.test(name(w.document.commandDispatcher.focusedElement) ?? ""); })()`);
     const fresh = async () => {
@@ -129,6 +132,6 @@ export async function run_cases(context) {
     await press_keys("g");
     await gone("gg in the range");
     await press_keys("-k", "Escape");
-    await chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`);
+    await turn_vertical_tabs_off();
   });
 }

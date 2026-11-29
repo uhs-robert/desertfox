@@ -24,7 +24,7 @@
   }
 
   function start(core) {
-    const missing = ["may_act", "on_shut_down", "on_hello", "watch_session", "send", "deep_active", "is_field", "set_hello_flag", "define_command", "claim_mode_keys"].find((name) => typeof core[name] !== "function");
+    const missing = ["may_act", "on_shut_down", "on_hello", "watch_session", "send", "deep_active", "is_field", "set_hello_flag", "define_command", "claim_mode_keys", "copy_text"].find((name) => typeof core[name] !== "function");
     if (missing) throw new Error(`the core has no ${missing}`);
     const CARET_PREF = "accessibility.browsewithcaret";
     // "unset", "true" or "false": what the pref was before a mode took it. Empty when no mode holds it.
@@ -33,7 +33,6 @@
     const STATE_KEY = "desertfox_browser_module_state";
     const MAX_FRAME_DEPTH = 4;
     const ELEMENT_NODE = 1;
-    const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 
     // ---- The caret-browsing pref. Windows hold it together: the first takes and saves it, the last gives it back.
@@ -237,6 +236,8 @@
       if (!place_caret(record, selection)) return;
       const exact_lines = record.mode === "visual_line" && record.anchor && record.focus;
       if (exact_lines) selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
+      const keeps_goal = exact_lines && (op === "line_up" || op === "line_down");
+      if (keeps_goal) record.goal_x ??= focus_rect(record.doc, selection)?.left;
       const alter = record.mode === "caret" ? "move" : "extend";
       const times = WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
       for (let step = 0; step < times; step++) {
@@ -249,11 +250,38 @@
           if (record.mode === "visual_line" && !exact_lines && granularity === "line") selection.modify(alter, direction, "lineboundary");
         }
       }
+      if (keeps_goal) {
+        show_focus(record.doc, selection);
+        return_to_goal_column(record, selection);
+      }
       if (exact_lines) {
         record.focus = { node: selection.focusNode, offset: selection.focusOffset };
         extend_to_lines(selection);
       }
       show_focus(record.doc, selection);
+    }
+
+    function focus_rect(doc, selection) {
+      if (!selection.focusNode) return undefined;
+      const range = doc.createRange();
+      range.setStart(selection.focusNode, selection.focusOffset);
+      range.collapse(true);
+      return range.getClientRects()[0] ?? range.getBoundingClientRect();
+    }
+
+    // Firefox keeps its x goal only over consecutive `modify` calls, and the restore before and the paint after each press reset it, so the saved x is hit-tested on the new line. A miss (no text there, or a hit more than a line away) keeps Firefox's own answer.
+    function return_to_goal_column(record, selection) {
+      if (record.goal_x === undefined) return;
+      const line = focus_rect(record.doc, selection);
+      if (!line) return;
+      const middle = (line.top + line.bottom) / 2;
+      const place = record.doc.caretPositionFromPoint?.(record.goal_x, middle);
+      if (place?.offsetNode?.nodeType !== TEXT_NODE) return;
+      const firefox_focus = { node: selection.focusNode, offset: selection.focusOffset };
+      selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, place.offsetNode, place.offset);
+      const landed = focus_rect(record.doc, selection);
+      if (landed && Math.abs((landed.top + landed.bottom) / 2 - middle) <= line.bottom - line.top) return;
+      selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, firefox_focus.node, firefox_focus.offset);
     }
 
     // Selection.modify leaves the view where it is (measured), so the focus end is brought into view here: each box that scrolls, from the inside out, then the page. The selection's own scrollIntoView is not there for chrome code (measured).
@@ -277,19 +305,9 @@
       else if (bottom > view.innerHeight) view.scrollBy(0, bottom - view.innerHeight);
     }
 
-    // A private tab's text goes on as private data: Firefox keeps it off disk and, on GTK, adds the password-manager hint so clipboard managers that honour it leave it out of their history. It still pastes after the private window closes. The load context given to `init` makes it private (`isPrivateData` is read-only). The clipboard helper's own document argument made the copy fail here (measured), so a private copy sets the transferable itself.
+    // A private tab's text goes on as private data: the core's `copy_text` marks it through the clipboard helper's `Sensitive` flag, and it still pastes after the private window closes.
     function copy_text(record, text) {
-      if (!PrivateBrowsingUtils.isBrowserPrivate(record.browser)) {
-        Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(Components.interfaces.nsIClipboardHelper).copyString(text);
-        return;
-      }
-      const transfer = Components.classes["@mozilla.org/widget/transferable;1"].createInstance(Components.interfaces.nsITransferable);
-      transfer.init(record.doc.defaultView.docShell.QueryInterface(Components.interfaces.nsILoadContext));
-      transfer.addDataFlavor("text/plain");
-      const string = Components.classes["@mozilla.org/supports-string;1"].createInstance(Components.interfaces.nsISupportsString);
-      string.data = text;
-      transfer.setTransferData("text/plain", string);
-      Services.clipboard.setData(transfer, null, Services.clipboard.kGlobalClipboard);
+      core.copy_text(text, record.doc.defaultView);
     }
 
     // A larger copy is refused, so a held key cannot fill the clipboard with megabytes.
@@ -435,6 +453,7 @@
     const table_for = (mode) => user_tables.get(mode) ?? FIXED_TABLES[mode];
 
     function run_op(record, op, count) {
+      if (op !== "line_up" && op !== "line_down") record.goal_x = undefined;
       if (op === "swap") swap_ends(record);
       else if (op === "yank") yank(record);
       else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));

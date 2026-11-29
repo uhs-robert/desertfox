@@ -27,6 +27,8 @@
 //   mode_owner(win)            In the sandbox: the owner whose mode holds `win`, or undefined.
 //   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a flag), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
+//   copy_text(text, win)       Copies text to the clipboard through the clipboard helper. A private window's copy is marked sensitive, which Firefox treats as private data.
+//   private_load_context(win)  The window's nsILoadContext when the window is private, else null. `Transferable.init` takes it, so a clipboard copy from a private window is marked private. `win` is a chrome window or a page's window.
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURE_BITS below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
@@ -1634,6 +1636,14 @@
         else content_pages = Object.freeze({ ...route });
       },
       content_pages: () => content_pages,
+      private_load_context(win) {
+        return PrivateBrowsingUtils.isWindowPrivate(win) ? win.docShell.QueryInterface(Components.interfaces.nsILoadContext) : null;
+      },
+      // The helper's second argument is a WindowContext, so a page's document made the copy fail. Its `Sensitive` flag marks the data private as a load context does, and the helper still fills the PRIMARY selection. This is how Firefox's own address bar copies.
+      copy_text(text, win) {
+        const helper = Components.interfaces.nsIClipboardHelper;
+        Components.classes["@mozilla.org/widget/clipboardhelper;1"].getService(helper).copyString(text, null, PrivateBrowsingUtils.isWindowPrivate(win) ? helper.Sensitive : helper.NotSensitive);
+      },
       share_grab(lent) {
         if (grab) log_once("two feature files share a grab, the first one stays");
         else grab = Object.freeze({ ...lent });

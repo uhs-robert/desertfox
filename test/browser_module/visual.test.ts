@@ -363,6 +363,62 @@ test("line visual mode keeps the character the caret sat on through j, o and v, 
   assert.deepEqual(ends(w.shown.selection), [7, 2], "the selection starts at the character j reached");
 });
 
+// Line visual mode with a scripted focus x. `hits` holds the x each hit test got, and `at.left` is where the focus shows.
+const goal_world = (hit: (x: number) => unknown = () => ({ offsetNode: TEXT[1], offset: 8 })) => {
+  const w = line_world();
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 2, focusNode: TEXT[1], focusOffset: 6 });
+  w.type("V");
+  const hits: number[] = [];
+  const at = w.shown.focus_place as { left?: number };
+  at.left = 200;
+  w.shown.document.caretPositionFromPoint = (x: number) => (hits.push(x), hit(x));
+  return { w, hits, at };
+};
+
+test("line visual mode hit-tests the x the first j started at, not the end of a shorter line", () => {
+  const { w, hits, at } = goal_world();
+  w.shown.selection.calls.length = 0;
+  w.type("j");
+  const first = w.shown.selection.calls.filter((call) => call.startsWith("ends "));
+  assert.ok(first.includes("ends 2 8"), `the focus went to the hit place, ends calls: ${first}`);
+  at.left = 40;
+  w.type("j");
+  assert.deepEqual(ends(w.shown.selection), [0, 9], "the screen still shows whole lines");
+  w.type("k");
+  assert.deepEqual(hits, [200, 200, 200]);
+});
+
+test("a move that is not j or k, o, and a mode switch drop the line visual x goal", () => {
+  for (const clear of [["l"], ["o"], ["v", "V"]]) {
+    const { w, hits, at } = goal_world();
+    w.type("j");
+    at.left = 70;
+    clear.forEach((key) => w.type(key));
+    w.type("j");
+    assert.deepEqual(hits, [200, 70], `after ${clear.join(" ")} the x is read again`);
+  }
+});
+
+test("a hit that lands more than a line from the focus line keeps the place Firefox chose", () => {
+  // The mock line is 20 high, so a rect 100 lower is five lines away.
+  const { w } = goal_world(() => {
+    Object.assign(w.shown.focus_place, { top: 110, bottom: 130 });
+    return { offsetNode: TEXT[1], offset: 8 };
+  });
+  w.shown.selection.calls.length = 0;
+  w.type("j");
+  const ends_calls = w.shown.selection.calls.filter((call) => call.startsWith("ends "));
+  assert.ok(ends_calls.includes("ends 2 8") && ends_calls.includes("ends 2 7"), `the hit was tried, then Firefox's place restored: ${ends_calls}`);
+});
+
+test("a hit test with no place keeps the move Firefox made", () => {
+  const { w, hits } = goal_world(() => null);
+  assert.doesNotThrow(() => w.type("j"));
+  assert.deepEqual(ends(w.shown.selection), [0, 9]);
+  assert.deepEqual(hits, [200]);
+});
+
 test("line visual mode entered directly keeps the caret character, so j, o and v land where the web does", () => {
   const w = line_world();
   const { selection } = w.shown;
@@ -906,7 +962,7 @@ test("y in visual and line visual mode copies the selection's plain text and goe
     Object.assign(w.shown.selection, { text: "some words", focusNode: { nodeType: 1 }, focusOffset: 7 });
     w.calls();
     assert.equal(w.type("y"), true);
-    assert.deepEqual(copied, [["some words"]], "the text alone");
+    assert.deepEqual(copied, [["some words", null, "not_sensitive"]], "the text, no window context, a normal copy");
     assert.deepEqual(w.calls(), ["collapse"], "the selection collapses");
     assert.equal(w.shown.selection.focusOffset, 7);
     assert.equal(w.reported().at(-1), "caret");
@@ -934,26 +990,16 @@ test("a copy sends one notice with the tab and the count and no text, and a seco
   assert.equal(w.notices().length, 1, "a held y cannot flood the bar");
 });
 
-test("a copy in a private tab goes on the clipboard as private data, never through the clipboard helper", () => {
-  const w = world();
-  const copied = with_clipboard(w);
-  Object.assign(w.a.browser, { private_browser: true });
-  const sets: unknown[] = [];
-  const fx = w.firefox as unknown as { Components: { classes: Record<string, unknown>; interfaces: Record<string, unknown> }; Services: Record<string, unknown> };
-  const transfer = { flavors: [] as string[], data: undefined as unknown, init(context: unknown) { this.context = context; }, context: undefined as unknown, addDataFlavor(flavor: string) { this.flavors.push(flavor); }, setTransferData(_flavor: string, value: unknown) { this.data = value; } };
-  fx.Components.classes["@mozilla.org/widget/transferable;1"] = { createInstance: () => transfer };
-  fx.Components.classes["@mozilla.org/supports-string;1"] = { createInstance: () => ({}) };
-  Object.assign(fx.Components.interfaces, { nsITransferable: {}, nsISupportsString: {}, nsILoadContext: {} });
-  Object.assign(w.shown.document.defaultView as object, { docShell: { QueryInterface: () => ({}) } });
-  Object.assign(fx.Services, { clipboard: { kGlobalClipboard: 1, setData: (...args: unknown[]) => void sets.push(args) } });
-  w.run("mode.visual");
-  w.shown.selection.text = "private words";
-  assert.equal(w.type("y"), true);
-  assert.deepEqual(copied, [], "not the helper");
-  assert.equal(sets.length, 1);
-  assert.ok(transfer.context, "the page's load context makes it private");
-  assert.deepEqual(transfer.flavors, ["text/plain"]);
-  assert.equal((transfer.data as { data: string }).data, "private words");
+test("a copy in a private tab asks the clipboard helper for Sensitive, and a normal tab for NotSensitive", () => {
+  for (const private_window of [true, false]) {
+    const w = world();
+    const copied = with_clipboard(w);
+    Object.assign(w.shown.document.defaultView as object, { private_window });
+    w.run("mode.visual");
+    w.shown.selection.text = "some words";
+    assert.equal(w.type("y"), true);
+    assert.deepEqual(copied, [["some words", null, private_window ? "sensitive" : "not_sensitive"]]);
+  }
 });
 
 test("a copy that throws keeps visual mode and the selection, so y can be tried again", () => {
@@ -1138,6 +1184,6 @@ test("swap and yank rows run only in a visual mode, and a pushed visual table mo
   assert.deepEqual(moves_of(w, ["n"]), ["extend forward line"]);
   w.shown.selection.text = "copied";
   moves_of(w, ["c"]);
-  assert.deepEqual(copied, [["copied"]]);
+  assert.deepEqual(copied, [["copied", null, "not_sensitive"]]);
   assert.deepEqual(w.reported().slice(-1), ["caret"], "the yank row copies and goes on in caret mode");
 });

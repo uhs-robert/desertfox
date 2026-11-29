@@ -10,7 +10,7 @@ const DEVTOOLS = `const { require } = ChromeUtils.importESModule("resource://dev
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, open_page, settle_focus, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, module_status } = steps;
+  const { chrome, turn_vertical_tabs_off, module_status } = steps;
 
   // The tab that shows the test page `id`, as its index in the strip, its split view id (0 for none) and whether it is selected.
   const tab_of = (id) =>
@@ -195,7 +195,10 @@ export async function run_cases(context) {
 
   await run_case("ee with vertical tabs and no panel puts the DOM focus on the strip, and j then moves the strip's focus", async () => {
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("sidebar.verticalTabs"); const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); w.gBrowser.selectedBrowser.focus(); })()`));
+    on_teardown(async () => {
+      await chrome(`(async () => { const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); })()`);
+      await turn_vertical_tabs_off();
+    });
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     await chrome(`(async () => { const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); })()`);
     await poll_until("the sidebar panel to be closed and the launcher to show", () => chrome(`(async () => { const s = ${W}.SidebarController; return !s.isOpen && s.launcherVisible === true; })()`));
