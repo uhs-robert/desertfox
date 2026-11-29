@@ -189,12 +189,13 @@
 
     // What one tab reported, with every field checked again here.
     function tab_view(record, now) {
-      const view = { mode: "normal", pending: [], count: undefined, pass: false, site: "", recording: "", toast: undefined };
+      const view = { mode: "normal", pending: [], count: undefined, pass: false, once: false, site: "", recording: "", toast: undefined };
       if (!is_record(record)) return view;
       if (typeof record.mode === "string" && Object.hasOwn(MODE_LABELS, record.mode)) view.mode = record.mode;
       view.pending = pending_of(record.pending);
       view.count = count_of(record.count);
       view.pass = record.pass === true;
+      view.once = record.once === true;
       view.site = clean(record.site, 24);
       view.recording = typeof record.recording === "string" && /^[\p{L}\p{N}"]$/u.test(record.recording) ? record.recording : "";
       view.toast = toast_view(record.toast, now);
@@ -374,9 +375,11 @@
       const view = facts.view;
       if (name === "mode") {
         if (!facts.enabled) return undefined;
-        const label = view.pass ? "PASS" : view.site || MODE_LABELS[view.mode];
+        // Pass-next wins over the one-shot normal prefix, which shows the mode it returns to in parentheses.
+        const base = view.pass ? "PASS" : view.site || MODE_LABELS[view.mode];
+        const label = view.once && !view.pass ? `(${base})` : base;
         // `pad` is the columns the style adds around the label: the badge's padding, or the text style's dashes.
-        return { name, text: label, role: view.pass ? MODE_ROLES.pass : view.site ? MODE_ROLES.site : MODE_ROLES[view.mode], pad: facts.mode_style === "badge" ? 2 : 6 };
+        return { name, text: label, role: view.pass ? MODE_ROLES.pass : view.once ? MODE_ROLES.normal : view.site ? MODE_ROLES.site : MODE_ROLES[view.mode], pad: facts.mode_style === "badge" ? 2 : 6 };
       }
       if (name === "pending") {
         const text = (view.count ?? "") + view.pending.join("");
@@ -633,6 +636,8 @@
       const now = Date.now();
       const view = tab_view(record, now);
       add_module_pending(view);
+      // An older core has no module_once.
+      if (typeof core().module_once === "function" && core().module_once(win) === true) view.once = true;
       // The module's own mode wins over the field inference: INSERT from `i` stays with no field, and IGNORE shows at all.
       const held = module_mode_of(browser, record);
       if (view.mode === "normal" && page_hints_shown()) view.mode = "hint";

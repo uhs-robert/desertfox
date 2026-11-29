@@ -1476,6 +1476,31 @@ test("the one-shot ends after its idle time, on a tab switch, when the window lo
   }
 });
 
+test("module_once is true from the chord until the command runs, and after every other end", () => {
+  const once_of = (world: ReturnType<typeof armed_world>) => (world.core as unknown as { module_once(win: unknown): boolean }).module_once(vm.runInContext("globalThis", world.window.win.context!));
+  const world = armed_world();
+  assert.equal(once_of(world), false);
+  world.chord();
+  assert.equal(once_of(world), true, "the chord armed it");
+  world.in_field("3");
+  assert.equal(once_of(world), true, "a count keeps waiting");
+  world.in_field("J");
+  assert.equal(once_of(world), false, "the command ran");
+  const enders: [string, (world: ReturnType<typeof armed_world>) => void][] = [
+    ["Escape", (each) => void each.in_field("Escape")],
+    ["the chord again", (each) => void each.chord()],
+    ["the idle time", (each) => each.window.run_timers()],
+    ["a tab switch", (each) => each.window.fire_tab_select()],
+  ];
+  for (const [name, end] of enders) {
+    const each = armed_world();
+    each.chord();
+    assert.equal(once_of(each), true, name);
+    end(each);
+    assert.equal(once_of(each), false, name);
+  }
+});
+
 test("only the user's own chord arms: not an untrusted one, not with another feature holding the keys, not with no chord in the state", () => {
   const untrusted = armed_world();
   assert.equal(untrusted.chord({ isTrusted: false }).prevented, false);

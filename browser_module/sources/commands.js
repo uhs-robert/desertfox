@@ -571,7 +571,7 @@ function define(core) {
     const chords = core.normal_once_keys(win);
     if (!chords.includes(token) || core.keys_held_by(win) !== undefined || win.gBrowser.selectedBrowser !== browser) return false;
     const once = { browser, inner: browser.innerWindowID, chords, in_field: context.in_field };
-    once.walk = core.key_walk(win, { hint_leaves: true, return_focus_to: core.focused_element?.(win) });
+    once.walk = core.key_walk(win, { hint_leaves: true, once: true, return_focus_to: core.focused_element?.(win) });
     if (!once.walk) return false;
     paste_armed.delete(browser);
     const end = () => onces.get(win) === once && end_once(win);
