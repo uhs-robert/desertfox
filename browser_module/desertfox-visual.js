@@ -85,6 +85,7 @@
     // ---- The page of a mode.
 
     const modes = new Map();
+    const MODE_OWNER = "visual";
 
     const tab_id_of = (tab) => {
       try {
@@ -500,6 +501,7 @@
       const record = modes.get(win);
       if (!record) return;
       modes.delete(win);
+      core.leave_mode?.(win, MODE_OWNER);
       try {
         for (const undo of record.undo.splice(0)) {
           try {
@@ -575,6 +577,8 @@
       leave(win, { quiet: true });
       const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: undefined } };
       modes.set(win, record);
+      // Another feature's mode of the window (the media mode) ends here, and a later one ends this.
+      core.enter_mode?.(win, MODE_OWNER, () => leave(win));
       try {
         take_caret_pref(win);
         const end = () => leave(win);

@@ -9,7 +9,7 @@ const FILE = "desertfox-visual.js";
 const CARET = "accessibility.browsewithcaret";
 const SAVED = "desertfox.browser_module.caret_saved";
 
-type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; shut_down(): void };
+type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; shut_down(): void; mode_owner(win: unknown): string | undefined };
 
 const shows = (visible: boolean) => ({ checkVisibility: () => visible, scrollHeight: 0, clientHeight: 0, parentElement: null });
 const TEXT = [
@@ -284,6 +284,8 @@ test("v and V switch modes as the web keymap does, and each switch keeps the pre
   assert.deepEqual(modes, ["visual", "visual_line", "visual", "visual_line", "caret"]);
   assert.equal(w.firefox.pref_writes, writes, "no switch gives the pref back or takes it again");
   assert.equal(w.firefox.read_pref(CARET), true);
+  // A switch is no new mode for the core's hand-over, so the window stays the visual feature's.
+  assert.equal(w.core.mode_owner(w.key_window), "visual");
 });
 
 // A selection of text 1 from offset 2 to text 1 offset 6, where a line boundary move goes to offset 0 or 9.
