@@ -35,6 +35,14 @@ ${Array.from({ length: 12 }, (_, index) => `<p>Paragraph ${index + 1}. The deser
 ${Array.from({ length: 12 }, (_, index) => `<p>More text ${index + 1}. It hunts small animals and eats fruit when it finds some, and it rests in a burrow through the heat.</p>`).join("\n")}
 </article></body></html>`;
 
+// The module's which-key panel in the newest window, read through its closed shadow root, or null while none is up.
+const PANEL_NOW = `(async () => {
+  const host = [...Services.wm.getMostRecentWindow("navigator:browser").document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
+  const root = host?.openOrClosedShadowRoot;
+  if (!root) return null;
+  return { rows: [...root.querySelectorAll(".row")].map((row) => row.textContent) };
+})()`;
+
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, url_of, run_line } = context;
   const steps = module_steps(context);
@@ -238,6 +246,18 @@ export async function run_cases(context) {
     await press_keys("l");
     await sleep(500);
     expect((await video("sound")).time === before, "l still seeks after the mode ended");
+  });
+
+  await tab_case("? in the media mode shows the mode's key list in the module's panel, and the next key closes it and still acts", async () => {
+    await open_media();
+    await enter_media();
+    await press_keys("?");
+    await poll_until("the media key list", async () => (await chrome(PANEL_NOW))?.rows.some((row) => row.includes("Seek forward")) === true, { timeout_ms: 5000 });
+    expect(await media_marked(), "the list ended the mode");
+    await press_keys("m");
+    await poll_until("the list to close", async () => (await chrome(PANEL_NOW)) === null, { timeout_ms: 5000 });
+    await poll_until("muted by the key that closed the list", async () => (await video("sound")).muted === true, { timeout_ms: 5000 });
+    expect(await media_marked(), "the mode ended");
   });
 
   await tab_case("tM in the media mode opens the command line panel with tab.move --offset= typed in, as it does out of the mode", async () => {

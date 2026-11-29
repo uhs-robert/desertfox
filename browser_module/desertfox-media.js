@@ -129,7 +129,7 @@
     const MODE_OWNER = "media";
     const MODE_ATTRIBUTE = "desertfox-module-media";
     const STATE_KEY = "desertfox_browser_module_state";
-    const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "leave", "quality"];
+    const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "leave", "quality", "which_key"];
     const MAX_MEDIA_KEY_ROWS = 64;
     const MAX_MEDIA_PASS_KEYS = 16;
     const MEDIA_APPLY_NOT_MINE = "The browser module has no media on this page";
@@ -270,6 +270,7 @@
       const row = after_prefix ?? table.rows.get(token);
       if (row === void 0) return table.pass.has(token) ? false : "page";
       if (row.action === "leave") leave(win);
+      else if (row.action === "which_key") return core2.show_root_list(win, "media") === true ? true : "page";
       else run_row(record, row, count);
       return true;
     }
@@ -349,6 +350,9 @@
       for (const asked of [...awaiting.values()]) asked.settle(void 0);
     });
     core2.add_frame_script_text(media_frame_default);
-    if (runs_mode) core2.set_hello_flag("hint_media_mode", true);
+    if (runs_mode) {
+      core2.set_hello_flag("hint_media_mode", true);
+      core2.set_hello_flag("media_which_key", true);
+    }
   }
 })();
