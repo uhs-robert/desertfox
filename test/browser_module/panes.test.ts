@@ -598,6 +598,19 @@ test("pane.focus_direction from docked DevTools focuses the page toward it and r
   assert.deepEqual(bottom.calls, []);
 });
 
+test("pane.focus_direction from side-docked DevTools in a split view focuses the toolbox's own tab, not the other pane", async () => {
+  for (const [host, toward] of [["left", "right"], ["right", "left"]] as const) {
+    const world = pane_world();
+    world.split_first_two();
+    // Pane a shows on the left. The toolbox sits inside the selected tab, so the other pane is never next to it.
+    world.select(world.tab(1));
+    world.toolbox.hostType = host;
+    world.focus_on("devtools");
+    assert.deepEqual(await world.ask("pane.focus_direction", { direction: toward }), OK, host);
+    assert.deepEqual(world.calls, ["focus page b"], host);
+  }
+});
+
 test("pane.focus_direction refuses a closed sidebar and opens nothing, but reaches a strip or launcher that shows", async () => {
   const world = pane_world();
   world.shim.initialized = false;

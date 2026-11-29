@@ -298,7 +298,14 @@
     // DevTools docked at the bottom has no left or right direction toward the page, so it refuses both.
     function focus_page_from_toolbox(where, toolbox, direction) {
       if (toolbox.hostType === direction || !["left", "right"].includes(toolbox.hostType)) return refuse(`Nothing to focus on the ${direction}`);
-      return focus_page_nearest(where, toolbox.hostType);
+      // A side toolbox docks inside its own tab's browser container, so the page next to it is that tab's, never the other split pane.
+      return focus_tab_page(where.tab);
+    }
+
+    function focus_tab_page(tab) {
+      if (!has_function(tab.linkedBrowser, "focus")) return refuse(NOT_SUPPORTED);
+      tab.linkedBrowser.focus();
+      return done();
     }
 
     // The page the focus enters from `side`: in a split view, the pane on that side.
@@ -310,8 +317,7 @@
         if (pane.tab) target = pane.tab;
       }
       if (target !== tab) gBrowser.selectedTab = target;
-      target.linkedBrowser.focus();
-      return done();
+      return focus_tab_page(target);
     }
 
     // The panes by where they show, so a right-to-left window needs no special case.
