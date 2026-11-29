@@ -54,7 +54,12 @@ export async function run_cases(context) {
     await open_page("page", "p56fa", { new_tab: false });
     for (const page of ["p56fb", "p56fc"]) await open_page("page", page, { new_tab: true });
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`));
+    // Leaving the vertical strip drops the focus it held into the chrome, where no page has it. The page is focused once the strip is horizontal, so the cleanup's key probe finds it.
+    on_teardown(async () => {
+      await chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`);
+      await poll_until("the strip to turn horizontal", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === false)()`));
+      await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; w.focus(); w.gBrowser.selectedBrowser.focus(); })()`);
+    });
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     await poll_until("the state to carry the n and N rows", async () => (await session_value(STATE_KEY))?.sidebar_keys?.some((row) => row.id === "sidebar.find_next") === true, { timeout_ms: 5000 });
   });
