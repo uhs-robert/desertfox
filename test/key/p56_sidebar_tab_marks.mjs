@@ -7,7 +7,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const STATE_KEY = "desertfox_browser_module_state";
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown, sleep } = context;
   const steps = module_steps(context);
   const { chrome, session_value, module_status } = steps;
 
@@ -53,7 +53,7 @@ export async function run_cases(context) {
     for (const page of ["p56m_b", "p56m_c", "p56m_d", "p56m_e"]) await open_page("page", page, { new_tab: true });
     await chrome(`(async () => { const w = ${W}; [...w.gBrowser.tabs].forEach((tab, index) => (tab.dfname = "abcde"[index])); Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
     on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`));
-    on_teardown(() => chrome(`(async () => { ${W}.gBrowser.clearMultiSelectedTabs(); })()`));
+    on_teardown(() => chrome(`(async () => { const w = ${W}; w.gBrowser.clearMultiSelectedTabs(); w.gBrowser.selectedBrowser.focus(); })()`));
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     await poll_until("the state to carry the mark rows", async () => {
       const state = await session_value(STATE_KEY);
@@ -124,6 +124,84 @@ export async function run_cases(context) {
     await expect_now("j to extend the range to e and keep the marks", (now) => same(now.marked, ["a", "b", "e"]));
     await press_keys("-k", "Escape");
     await expect_now("Escape to end the range and the marks", (now) => now.marked.length === 0);
+  });
+
+  await run_case("with a pinned tab and real tab groups J and K stop at the pinned edge and at a group's edge, step over a group as a whole and never change a tab's group", async () => {
+    // a is pinned, then b, an open group G1 of c and d, e, and a collapsed group G2 of f and g.
+    await chrome(`(async () => {
+      const w = ${W};
+      const by_name = (name) => [...w.gBrowser.tabs].find((tab) => tab.dfname === name);
+      for (const name of ["f", "g"]) {
+        const tab = w.gBrowser.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+        tab.dfname = name;
+      }
+      w.gBrowser.selectedTab = by_name("a");
+      w.gBrowser.clearMultiSelectedTabs();
+      w.gBrowser.pinTab(by_name("a"));
+      ["a", "b", "c", "d", "e", "f", "g"].forEach((name, index) => w.gBrowser.moveTabTo(by_name(name), { tabIndex: index }));
+      w.gBrowser.addTabGroup([by_name("c"), by_name("d")], { label: "G1" });
+      const closed = w.gBrowser.addTabGroup([by_name("f"), by_name("g")], { label: "G2" });
+      w.gBrowser.moveTabBefore(by_name("e"), closed);
+      closed.collapsed = true;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      w.focus();
+      w.gBrowser.selectedTab.focus();
+      w.gBrowser.tabContainer.ariaFocusedItem = by_name("b");
+    })()`);
+    const cleanup = () => chrome(`(async () => { const w = ${W}; for (const group of [...w.gBrowser.tabGroups]) group.ungroupTabs(); for (const tab of [...w.gBrowser.tabs]) if (tab.pinned) w.gBrowser.unpinTab(tab); for (const tab of [...w.gBrowser.tabs]) if (tab.dfname === "f" || tab.dfname === "g") w.gBrowser.removeTab(tab); })()`);
+    try {
+    // The tabs in strip order with each one's group label, and the tab holding the strip's focus.
+    const layout = () =>
+      chrome(`(async () => {
+        const w = ${W};
+        const tabs = [...w.gBrowser.tabs];
+        return { order: tabs.map((tab) => tab.dfname + (tab.group ? "@" + tab.group.label : "")), pinned: tabs.filter((tab) => tab.pinned).map((tab) => tab.dfname), focused: w.gBrowser.tabContainer.ariaFocusedItem?.dfname ?? w.gBrowser.tabContainer.ariaFocusedItem?.group?.label ?? null, window: w.document.commandDispatcher.focusedElement?.localName ?? null };
+      })()`);
+    const expect_layout = (what, order) => explain(poll_until(what, async () => same((await layout()).order, order), { timeout_ms: 5000 }));
+    const focus_on = (name) =>
+      chrome(`(async () => { const w = ${W}; w.gBrowser.tabContainer.ariaFocusedItem = [...w.gBrowser.tabs].find((tab) => tab.dfname === ${JSON.stringify(name)}); })()`);
+    const start = ["a", "b", "c@G1", "d@G1", "e", "f@G2", "g@G2"];
+    expect((await layout()).window === "tab" && same((await layout()).order, start), `the layout is not as built: ${JSON.stringify(await layout())}`);
+    // b sits under the pinned a: K stops at the pinned edge.
+    await press_keys("K");
+    await sleep(300);
+    expect(same((await layout()).order, start), `K crossed the pinned edge: ${JSON.stringify(await layout())}`);
+    await press_keys("J");
+    await expect_layout("J to step b over the open group", ["a", "c@G1", "d@G1", "b", "e", "f@G2", "g@G2"]);
+    await press_keys("J");
+    await expect_layout("J to step b past e", ["a", "c@G1", "d@G1", "e", "b", "f@G2", "g@G2"]);
+    await press_keys("J");
+    await expect_layout("J to step b over the collapsed group as a whole", ["a", "c@G1", "d@G1", "e", "f@G2", "g@G2", "b"]);
+    const end = (await layout()).order;
+    await press_keys("J");
+    await sleep(300);
+    expect(same((await layout()).order, end), "J at the end of the strip moved the tab");
+    await press_keys("K");
+    await expect_layout("K to step b back over the collapsed group", ["a", "c@G1", "d@G1", "e", "b", "f@G2", "g@G2"]);
+    // The edges of an open group: c is first and d last, so neither leaves it, and d and c swap inside it.
+    const inside = ["a", "b", "c@G1", "d@G1", "e", "f@G2", "g@G2"];
+    await focus_on("c");
+    await press_keys("K");
+    await sleep(300);
+    const after_k = (await layout()).order;
+    expect(after_k.includes("c@G1") && after_k.includes("d@G1"), `K changed the group of the first tab of a group: ${JSON.stringify(after_k)}`);
+    await focus_on("d");
+    await press_keys("J");
+    await sleep(300);
+    const after_j = (await layout()).order;
+    expect(after_j.includes("c@G1") && after_j.includes("d@G1") && after_j.includes("e"), `J changed the group of the last tab of a group: ${JSON.stringify(after_j)}`);
+    expect(inside.length === 7, "the layout list is wrong");
+    await focus_on("d");
+    await press_keys("K");
+    await explain(poll_until("K to swap d above c inside the group", async () => {
+      const order = (await layout()).order;
+      return order.indexOf("d@G1") < order.indexOf("c@G1") && order.includes("c@G1");
+    }, { timeout_ms: 5000 }));
+    const pinned = await layout();
+    expect(same(pinned.pinned, ["a"]), `the pinned tabs changed: ${JSON.stringify(pinned)}`);
+    } finally {
+      await cleanup();
+    }
   });
 
   await run_case("d closes the marked set, the active tab among it, with no range, and a plain d closes the focused tab", async () => {

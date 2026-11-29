@@ -1,5 +1,5 @@
 // The tab range of tab visual mode. Firefox's own multiselection is the display: the active tab is always in it, so the anchor is the
-// active tab and only the cursor end moves. The record `{ anchor, cursor }` per window lives in `storage.session`.
+// active tab and only the cursor end moves. The record `{ anchor, cursor, marks? }` per window lives in `storage.session`.
 
 import { TAB_VISUAL_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
@@ -89,7 +89,7 @@ export function make_tab_visual_handler(deps: TabVisualDeps, action_wait_ms = AC
     await select_only(tabs, new Set(marks));
   };
 
-  // Only `start` begins a range. A move with no record, or after a tab switch, is a late key or a typed command in normal mode, and does nothing.
+  // Only `start` or `start_marked` begins a range. A move with no record, or after a tab switch, is a late key or a typed command in normal mode, and does nothing.
   const move = async (window_id: number, action: "down" | "up" | "first" | "last", count: number) => {
     const { tabs, active, order } = await read_window(window_id);
     const record = await deps.read_record(window_id);
