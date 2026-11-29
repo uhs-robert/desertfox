@@ -47,7 +47,7 @@ J = "tab.next"
 b = "bookmark.open"
 gO = ":open -t @current_url"    # types the command into the command line and waits
 y = ""                          # removes a default binding
-ww = { run = ":open -w @current_url", label = "New window, edit current URL" }
+Ww = { run = ":open -w @current_url", label = "New window, edit current URL" }
 ```
 
 - `sa` searches with the `arch` engine in this tab, and `Sa` in a new tab.
