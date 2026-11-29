@@ -20,7 +20,7 @@ export async function run_cases(context) {
       const w = ${W};
       const view = [...w.document.querySelectorAll("panelview")].find((each) => each.hasAttribute("current") || each.getAttribute("visible") === "true");
       const focused = w.document.commandDispatcher.focusedElement;
-      return { state: w.PanelUI.panel.state, view: view?.id ?? null, focused: focused?.id || focused?.localName || null };
+      return { state: w.PanelUI.panel.state, view: view?.id ?? null, focused: focused?.id || focused?.localName || null, first: [...panel.querySelectorAll("#tools-overflow-list > *")].map((each) => each.localName + "#" + each.id + (each.hidden ? "H" : "") + (each === focused ? "F" : "")), panel_focus: panel.ownerDocument.activeElement?.localName };
     })()`);
   const menu_item = (selector) =>
     chrome(`(async () => {
@@ -606,6 +606,46 @@ export async function run_cases(context) {
     await set_pref(true);
     await close_popups();
     await close_selected_tab();
+  });
+
+  // Firefox shows More tools only when the launcher's buttons overflow, so the case caps the group's height. It sits in a finally, as the style and the vertical strip outlive a failed body.
+  await walk_case("in the sidebar's More tools panel j and k move between the tools, G and gg go to the last and the first, and Escape closes it", async () => {
+    await home("pw_more_tools");
+    await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.revamp", true); Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
+    try {
+      await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
+      await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = "40px"; group.style.overflow = "hidden"; })()`);
+      await poll_until("the More tools button to show", () => chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); return !!main.moreToolsButton && !main.moreToolsButton.hidden; })()`), { timeout_ms: 8000 });
+      const state = () => chrome(`(async () => {
+        const panel = ${W}.document.getElementById("sidebar-tools-overflow");
+        const items = [...panel.querySelectorAll("#tools-overflow-list > moz-button")].filter((each) => !each.hidden);
+        const focused = panel.ownerDocument.activeElement;
+        return { state: panel.state, count: items.length, at: items.indexOf(focused) };
+      })()`);
+      // Firefox's own focus of the first tool on a keyboard open lands in only some runs, so the case opens again until it does. Only the keys after it are under test.
+      const open_more_tools = () => chrome(`(async () => { const w = ${W}; const main = w.document.querySelector("sidebar-main"); w.document.getElementById("sidebar-tools-overflow").hidePopup(); main.showOverflowMenu({ detail: 0, target: main.moreToolsButton, preventDefault() {} }); })()`);
+      let focused = false;
+      for (let attempt = 0; attempt < 6 && !focused; attempt++) {
+        await open_more_tools();
+        focused = await poll_until("the focus on the first tool", async () => (await state()).state === "open" && (await state()).at === 0, { timeout_ms: 1500 }).then(() => true, () => false);
+      }
+      expect(focused, "Firefox never focused the first More tools button");
+      const { count } = await state();
+      expect(count >= 2, `the panel holds ${count} tools, too few to move between`);
+      await press_keys("j");
+      await poll_until("j to move to the second tool", async () => (await state()).at === 1);
+      await press_keys("k");
+      await poll_until("k to move back to the first tool", async () => (await state()).at === 0);
+      await press_keys("G");
+      await poll_until("G to reach the last tool", async () => (await state()).at === count - 1);
+      await press_keys("g", "g");
+      await poll_until("gg to reach the first tool", async () => (await state()).at === 0);
+      await press_keys("-k", "Escape");
+      await poll_until("Escape to close More tools", async () => (await state()).state === "closed");
+    } finally {
+      await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = ""; group.style.overflow = ""; })()`);
+      await steps.turn_vertical_tabs_off();
+    }
   });
 
   await walk_case("a permission prompt with the focus in the page leaves j to the page", async () => {

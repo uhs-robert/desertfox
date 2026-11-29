@@ -780,6 +780,7 @@ const WAITS = { after_pick: 0, after_enter: 1 };
 const PANEL_CASES: [string, string, Control, typeof ONCE, { find?: boolean; view_id?: string }?][] = [
   ["the extensions panel's extension button", "unified-extensions-panel", { name: "toolbarbutton", class_name: "unified-extensions-item-action-button" }, ONCE],
   ["the extensions panel's menu button", "unified-extensions-panel", { name: "toolbarbutton", class_name: "unified-extensions-item-menu-button" }, ONCE],
+  ["the More tools panel's tool button", "sidebar-tools-overflow", { name: "moz-button", id: "viewHistorySidebar" }, ONCE],
   ["the site panel's connection row", "trustpanel-popup", { name: "toolbarbutton", id: "trustpanel-popup-connection" }, ONCE],
   ["the site panel's clear-cookies row, which only opens its confirm view", "trustpanel-popup", { name: "toolbarbutton", id: "trustpanel-clear-cookies-button" }, ONCE],
   ["the site panel's back button", "trustpanel-popup", { name: "toolbarbutton", class_name: "subviewbutton subviewbutton-back" }, ONCE],

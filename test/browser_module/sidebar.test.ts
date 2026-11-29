@@ -390,7 +390,7 @@ test("nothing is taken with the module off, without a sidebar table, or while a 
   popups.push(popup("menupopup", "ignores", { ignorekeys: "true" }), popup("panel", "identity-popup"));
   assert.ok(press("j").prevented, "a menu that ignores keys or a plain panel took the key away");
   // Firefox's select popup sets "false" once its search box blurs, and "shortcuts" on Windows. It takes keys with either.
-  for (const owner of [popup("menupopup", "contentAreaContextMenu"), popup("menupopup", "ContentSelectDropdownPopup", { ignorekeys: "false" }), popup("menupopup", "ContentSelectDropdownPopup", { ignorekeys: "shortcuts" }), popup("panel", "appMenu-popup", {}, true), popup("panel", "unified-extensions-panel", {}, true), popup("panel", "downloadsPanel")]) {
+  for (const owner of [popup("menupopup", "contentAreaContextMenu"), popup("menupopup", "ContentSelectDropdownPopup", { ignorekeys: "false" }), popup("menupopup", "ContentSelectDropdownPopup", { ignorekeys: "shortcuts" }), popup("panel", "appMenu-popup", {}, true), popup("panel", "unified-extensions-panel", {}, true), popup("panel", "downloadsPanel"), popup("panel", "sidebar-tools-overflow")]) {
     popups.push(owner);
     assert.equal(press("j").prevented, false, `j was taken under ${owner.id}`);
     popups.pop();

@@ -187,6 +187,8 @@
       // The panel opens with the name field focused, so a start waits until the user leaves the field.
       { id: "editBookmarkPanel", take: "button, toolbarbutton, menulist, checkbox", at_once: (element) => element.localName === "menulist" || BOOKMARK_PANEL_AT_ONCE.has(element.id) },
       { id: "tab-group-editor", find: (doc) => doc.querySelectorAll("#tab-group-editor > panel.tab-group-editor-panel")[0], take: "toolbarbutton, moz-button, button, label.tab-group-editor-swatch", at_once: (element) => has_class(element, "tab-group-editor-swatch") || TAB_GROUP_AT_ONCE.has(element.id) },
+      // A pick opens a tool in the sidebar, which loses nothing.
+      { id: "sidebar-tools-overflow", take: "moz-button" },
       // The all-tabs panel is one view of Firefox's shared widget panel, which other views use too.
       { id: "customizationui-widget-panel", take: "toolbarbutton, button", view_ok: (view) => view.id.startsWith("allTabsMenu-") },
     ];

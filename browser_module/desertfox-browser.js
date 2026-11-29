@@ -86,6 +86,7 @@
 //                              Listener order cannot settle this, because Firefox calls the newest window watcher first.
 //   release_keys(win, owner)   In the sandbox: end `owner`'s hold on `win`. A release by another owner does nothing.
 //   keys_held_by(win)          In the sandbox: the owner holding the keys of `win`, or undefined.
+//   walking_panel(panel)       In the sandbox: whether the popup walk takes the keys of this open panel (the multi-view panels, the downloads list, the sidebar's More tools). The sidebar feature reads the same rule, so the two cannot differ.
 //   share_hint_drawing(drawing)  In the sandbox: chrome hints lend their label drawing (the layer, the label checks, a whole draw from its parts), so other hints draw alike. The first one stays.
 //   hint_drawing()             In the sandbox: that drawing, or undefined while no feature lent one.
 //   share_locked_page_rule(rule)  In the sandbox: the locked pages feature lends its page rule, rule = { hint_notice(browser, win) }, so the key taker knows where hints cannot run now or run as page hints. The first one stays.
@@ -1326,6 +1327,10 @@
     let hint_drawing;
     let locked_page_rule;
     let page_hints;
+    // Panels with no multi-view that the popup walk still takes the keys of.
+    const WALKING_PANEL_IDS = new Set(["downloadsPanel", "sidebar-tools-overflow"]);
+    // A permission prompt (`#notification-popup`) never walks: with the focus in the page, an arrow key goes to the page.
+    const walking_panel = (panel) => panel.localName === "panel" && panel.id !== "notification-popup" && (WALKING_PANEL_IDS.has(panel.id) || !!panel.querySelector("panelmultiview"));
     let content_pages;
     let grab;
     let item_lists;
@@ -1617,6 +1622,7 @@
         if (key_holders.get(win) === owner) key_holders.delete(win);
       },
       keys_held_by: (win) => key_holders.get(win),
+      walking_panel,
       share_hint_drawing(drawing) {
         if (hint_drawing) log_once("two feature files share a hint drawing, the first one stays");
         else hint_drawing = Object.freeze({ ...drawing });

@@ -32,7 +32,7 @@
   }
 
   function start(core) {
-    const missing = ["may_act", "on_shut_down", "sidebar_row", "type_key", "token_of", "is_field", "deep_active", "focused_element", "keys_held_by"].find((name) => typeof core[name] !== "function");
+    const missing = ["may_act", "on_shut_down", "sidebar_row", "type_key", "token_of", "is_field", "deep_active", "focused_element", "keys_held_by", "walking_panel"].find((name) => typeof core[name] !== "function");
     if (missing) {
       core.log_once(`the core has no ${missing}, so the sidebar keys stay off`);
       return;
@@ -104,7 +104,7 @@
       for (const popup of win.document.querySelectorAll("menupopup, panel")) {
         if (popup.state !== "open" && popup.state !== "showing") continue;
         if (popup.localName === "menupopup" && popup.getAttribute("ignorekeys") !== "true") return true;
-        if (popup.localName === "panel" && (popup.id === "downloadsPanel" || popup.querySelector("panelmultiview"))) return true;
+        if (core.walking_panel(popup)) return true;
       }
       return false;
     }
