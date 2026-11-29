@@ -7,7 +7,7 @@ export const areas = ["tabs"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, on_teardown, rdp, set_optional_permissions } = context;
+  const { run_case, setup, expect, poll_until, on_teardown, rdp } = context;
   const steps = module_steps(context);
   const { chrome, home } = steps;
 
@@ -123,9 +123,6 @@ export async function run_cases(context) {
       })()`);
     await poll_until("the notice to be accepted for DesertFox", () => confirmed("desertfox@uhs-robert"), { timeout_ms: 8000 });
     expect(!(await confirmed("someone.else@example.test")), "another id is not accepted");
-    // The grant comes from chrome code, as a click would give it, and goes again with the case.
-    await set_optional_permissions("grant", ["tabHide"]);
-    on_teardown(() => set_optional_permissions("remove", ["tabHide"]));
     expect((await evaluate_in_background(rdp, "desertfox@uhs-robert", `typeof browser.tabs.hide`)) === "function", "tabs.hide is there after the grant");
     const tab_id = await chrome(`(async () => {
       const w = ${W};

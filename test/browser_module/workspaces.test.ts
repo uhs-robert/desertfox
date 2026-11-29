@@ -24,9 +24,9 @@ function notice_world(options: { confirmed?: boolean; installed?: boolean; throw
       calls.set.push(id);
     }
   }
-  const listeners: { onInstalled(addon: { id: string }): void }[] = [];
+  const listeners: { onInstalled(addon: { id: string }): void; onEnabled(addon: { id: string }): void }[] = [];
   const AddonManager = {
-    addAddonListener: (listener: { onInstalled(addon: { id: string }): void }) => void listeners.push(listener),
+    addAddonListener: (listener: { onInstalled(addon: { id: string }): void; onEnabled(addon: { id: string }): void }) => void listeners.push(listener),
     removeAddonListener: (listener: unknown) => void listeners.splice(listeners.indexOf(listener as never), 1),
     getAddonByID: async (id: string) => {
       calls.lookups.push(id);
@@ -204,4 +204,20 @@ test("an install with consent off confirms nothing", async () => {
   notice.listeners[0]!.onInstalled({ id: ADDON_ID });
   await settle();
   assert.deepEqual(notice.calls.set, []);
+});
+
+test("DesertFox enabled again after the window loaded confirms the notice, and another add-on or consent off does not", async () => {
+  const notice = notice_world({ installed: false });
+  const { firefox } = fixture(true, notice);
+  await settle();
+  notice.listeners[0]!.onEnabled({ id: "other@example.test" });
+  await settle();
+  assert.deepEqual(notice.calls.lookups, [ADDON_ID]);
+  notice.listeners[0]!.onEnabled({ id: ADDON_ID });
+  await settle();
+  assert.deepEqual(notice.calls.lookups, [ADDON_ID, ADDON_ID]);
+  firefox.set_pref(false);
+  notice.listeners[0]!.onEnabled({ id: ADDON_ID });
+  await settle();
+  assert.deepEqual(notice.calls.lookups, [ADDON_ID, ADDON_ID]);
 });

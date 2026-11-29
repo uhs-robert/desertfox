@@ -64,14 +64,13 @@
       if (loaded) utils.removeSheetUsingURIString(sheet_uri, utils.USER_SHEET);
       loaded = false;
     });
-    // An add-on that installs after the window loaded (a temporary install, a reinstall that dropped Firefox's choice) gets its notice accepted when it arrives.
+    // An add-on that installs or is enabled again after the window loaded (a temporary install, a reinstall or a disable and enable that dropped Firefox's choice) gets its notice accepted when it arrives.
     try {
       const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
-      const install_listener = {
-        onInstalled(addon) {
-          if (addon?.id === EXTENSION_ID && consent_on()) accept_hidden_tabs_notice();
-        },
+      const accept_for_desertfox = (addon) => {
+        if (addon?.id === EXTENSION_ID && consent_on()) accept_hidden_tabs_notice();
       };
+      const install_listener = { onInstalled: accept_for_desertfox, onEnabled: accept_for_desertfox };
       AddonManager.addAddonListener(install_listener);
       undo.push(() => AddonManager.removeAddonListener(install_listener));
     } catch (error) {
