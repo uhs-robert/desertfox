@@ -188,7 +188,8 @@ export async function run_cases(context) {
       expect(after_j.state === "open" && after_j.active === first, `j acted with no row for it: ${JSON.stringify(after_j)}`);
       await press_keys("n");
       await sleep(200);
-      expect((await menu_item("#contentAreaContextMenu")).active !== first, "a second n did not move on");
+      const after_n = await menu_item("#contentAreaContextMenu");
+      expect(after_n.state === "open" && after_n.active !== null && after_n.active !== first, `a second n did not move on: ${JSON.stringify(after_n)}`);
       await close_context_menu();
     } finally {
       await close_popups();

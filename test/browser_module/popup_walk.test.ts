@@ -2,6 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { BROWSER_MODULE_PROTOCOL_VERSION, has_hello_feature, KEYMAP_MODE_OPS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import "../../src/background/command_modules.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
 import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
@@ -1073,4 +1081,23 @@ test("a row on a key the walk types stays Firefox's, so the typed key coming bac
   assert.equal(walk.browser.press("Home").prevented, false);
   walk.run_timers();
   assert.deepEqual(walk.typed.map(({ key }) => key), ["ArrowDown"], "one press typed more than one arrow key");
+});
+
+test("a keymap that unbinds every popup key publishes an empty table, which walks nothing, and no published table keeps the fixed keys", () => {
+  const checked = (id: string, args: Record<string, unknown> | undefined) => {
+    const command = registry.get(id);
+    const result = command && check_args(command, args);
+    return result?.ok ? result.args : undefined;
+  };
+  const keymap = { popup: Object.fromEntries(Object.keys(DEFAULT_KEYMAP.popup ?? {}).map((key) => [key, ""])) };
+  const compiled = compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+  const published = keymap_mode_rows_of(compiled, checked, ["popup"]);
+  for (const [name, keymap_modes] of Object.entries({ "every key unbound": published, "no table": undefined })) {
+    const walk = setup({ state: { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, ...(keymap_modes && { keymap_modes }) }, lend_matcher: true });
+    walk.browser.focus(walk.tab.browser as Node);
+    walk.browser.show(popup("menupopup"));
+    assert.equal(walk.browser.press("j").prevented, name === "no table", `${name}: j`);
+    walk.run_timers();
+    assert.equal(walk.typed.length, name === "no table" ? 1 : 0, name);
+  }
 });
