@@ -778,7 +778,7 @@
         const char = pending && captured_char_of(token);
         if (char !== void 0) return take(() => {
           run_op(record, pending.op, Math.max(1, pending.count), char);
-          core2.macro_report?.(win, browser, record.mode, [...pending.keys, token], pending.count, event);
+          core2.macro_report?.(win, browser, record.mode, [...pending.keys, token], pending.count, pending.event);
         });
         const prefix = typed.prefix;
         typed.prefix = void 0;
@@ -800,7 +800,7 @@
         const op = after_prefix ?? table.ops.get(token);
         if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) return cancels_in_reading_mode(token);
         if (FIND_CHAR_OPS.has(op)) {
-          typed.pending = { op, keys: after_prefix === void 0 ? [token] : [prefix, token], count: typed_count };
+          typed.pending = { op, keys: after_prefix === void 0 ? [token] : [prefix, token], count: typed_count, event };
           return true;
         }
         const typed_in = record.mode;

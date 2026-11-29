@@ -452,7 +452,8 @@ export function mode_leaf_at(keymap: CompiledKeymap | undefined, mode: MacroMode
 }
 
 // Whether keys a module reported are the record row `row`, where a row's last ANY_KEY stands for the character typed into its capture leaf.
-export const is_row_of = (row: readonly string[], keys: readonly string[]): boolean => row.length === keys.length && row.every((key, index) => key === keys[index] || (key === ANY_KEY && index === row.length - 1 && captured_char_of(keys[index]!) !== undefined));
+// ANY_KEY is the empty token, so a plain equality would let an empty reported key stand for the character.
+export const is_row_of = (row: readonly string[], keys: readonly string[]): boolean => row.length === keys.length && row.every((key, index) => (key === ANY_KEY ? index === row.length - 1 && captured_char_of(keys[index]!) !== undefined : key === keys[index]));
 
 // The trees a key of the strip's tab range comes from: `sidebar` for the key that starts it, `tab_visual` for a key of the range.
 export type RangeTree = "sidebar" | "tab_visual";

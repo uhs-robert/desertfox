@@ -245,6 +245,7 @@ test("a mode key is dropped unless its keys are a row of the table the extension
     { mode: "visual", keys: "f", count: 0, tab_id: NORMAL_TAB },
     { mode: "visual", keys: "f x y", count: 0, tab_id: NORMAL_TAB },
     { mode: "visual", keys: "f <Enter>", count: 0, tab_id: NORMAL_TAB },
+    { mode: "visual", keys: "f ", count: 0, tab_id: NORMAL_TAB },
     { mode: "visual", keys: "f live", count: 0, tab_id: NORMAL_TAB },
     { mode: "item", keys: "q q", count: 0, tab_id: NORMAL_TAB },
   ]) await in_mode(args);

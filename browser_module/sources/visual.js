@@ -193,7 +193,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       ["big_word_end_back", { unit: "word_end", direction: "back", big: true }],
       ["line_first", { unit: "line_first" }],
     ]);
-    // f t F T find the key typed after them, as the web page's `caret.find` does. The search stays per tab for ; and , (`last_finds`).
+    // f t F T find the key typed after them, as the web page's `caret.find` does. The search stays per tab for ; and , (`last_finds`). Its ops are FIND_CHAR_OPS in src/shared/browser_module_protocol.ts, and test/browser_module/visual.test.ts keeps the two equal.
     const FIND_CHAR_OPS = new Map([
       ["find_char_forward", { direction: "forward", till: false }],
       ["find_char_back", { direction: "back", till: false }],
@@ -682,10 +682,10 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const pending = typed.pending;
       typed.pending = undefined;
       const char = pending && captured_char_of(token);
-      // The find records once, with its character, so a replay sends the two keys together.
+      // The find records once, with its character, so a replay sends the two keys together. It reports with the find key's event, so a held f, whose first repeat is the character, still records as a first press.
       if (char !== undefined) return take(() => {
         run_op(record, pending.op, Math.max(1, pending.count), char);
-        core.macro_report?.(win, browser, record.mode, [...pending.keys, token], pending.count, event);
+        core.macro_report?.(win, browser, record.mode, [...pending.keys, token], pending.count, pending.event);
       });
       const prefix = typed.prefix;
       typed.prefix = undefined;
@@ -707,7 +707,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const op = after_prefix ?? table.ops.get(token);
       if (op === undefined || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op))) return cancels_in_reading_mode(token);
       if (FIND_CHAR_OPS.has(op)) {
-        typed.pending = { op, keys: after_prefix === undefined ? [token] : [prefix, token], count: typed_count };
+        typed.pending = { op, keys: after_prefix === undefined ? [token] : [prefix, token], count: typed_count, event };
         return true;
       }
       // The row is reported by the mode the key was typed in (`v` in caret mode is a caret row), and only when its op ran: a row that ends the mode in an error records nothing.
