@@ -1,6 +1,7 @@
 // DesertFox browser module, the item feature: item mode on Firefox's own about: pages that run in this process (about:addons, about:downloads, about:config, about:processes, about:support, about:profiles, about:policies). See docs/design/browser_module.md, "Item mode on about: pages".
 // `I` labels the lists of a fixed row table (ITEM_PAGES), and the pick runs `mode.item` with the list as its `target`. One list starts at once. The mode moves a cursor over the list's rows, and the bar shows ITEM, or VISUAL while a range is marked.
 // The keys come from the state's `item_keys` tables, through the core's mode key claim. A key with no row runs as in normal mode, as on a web page. Enter and Space press an element of the row through chrome hints' own pick (`press` of the page hint entry), so a control that grants waits for the user's Enter.
+// Ctrl+Enter opens the row's web link in a background tab. In a range, Enter opens the first link here and the rest in background tabs, and Space sets every toggle like the anchor's, except where a toggle waits for the user's Enter. Those refuse with a notice.
 // The box around the row is drawn in the browser window's own document, never in the page, so the page cannot see or move it. The page is only read. The writes are the focus that Tab moves, the downloads list's own selection and, with no chrome hints to draw with, an outline on the row that goes back at the end.
 // The mode ends on Escape, a tab switch, a page that goes away, a closing window, the window losing the focus, a text field taking the focus, the list leaving the page, a new DesertFox, the module or the setting turning off, and an error here.
 // In a window it asks the core to load it into the core sandbox, where it defines the command once per process.
@@ -214,17 +215,53 @@
       elements[next].focus();
     }
 
-    // The actions that wait for a later change: a background tab and the range actions run on web pages only so far.
-    const NOT_HERE_OPS = new Set(["open_background", "toggle_range", "open_range"]);
+    // ---- Ranges and background tabs. They run on a page's own rows only, and a range whose toggles wait for the user's Enter is refused.
+
     const NOTICE_MIN_GAP_MS = 250;
     const last_notice_at = new WeakMap();
-    function notify_not_here(record) {
+    function notify(record, notice) {
       const tab_id = tab_id_of(record.tab);
       const now = Date.now();
       if (tab_id === undefined || now - (last_notice_at.get(record.tab) ?? Number.NEGATIVE_INFINITY) < NOTICE_MIN_GAP_MS) return;
       last_notice_at.set(record.tab, now);
-      const sent = core.send("notice.show", { tab_id, notice: "item_not_here" });
+      const sent = core.send("notice.show", { tab_id, notice });
       if (!sent.ok) core.log_once(`the item notice was not sent: ${sent.problem}`);
+    }
+
+    // The rows of the visual range, or the cursor's row outside it. Empty when the range reaches a row the page took away.
+    function range_rows(record) {
+      const items = items_of(record.root, record.list);
+      if (record.mode !== "item_visual") return items.includes(record.item) ? [record.item] : [];
+      const [from, to] = [items.indexOf(record.anchor), items.indexOf(record.item)].sort((a, b) => a - b);
+      return from < 0 ? [] : items.slice(from, to + 1);
+    }
+
+    // chrome hints opens the address again and takes a web address only. This pick only chooses which row has a link, so a row with none is skipped, as on the web. A hidden link is no link: every about:addons card holds hidden badge links to a support page.
+    const web_link_in = (item) => [...item.querySelectorAll("a[href]")].find((link) => /^https?:\/\/\S+$/i.test(link.href) && link.checkVisibility() && !link.hidden && link.getAttribute("is") !== "moz-support-link");
+
+    // open_background: every linked row of the range in a background tab. open_range: the first one in this tab, after the rest are in background tabs.
+    function open_links(record, op) {
+      const rows = range_rows(record);
+      const links = rows.map(web_link_in).filter((link) => link !== undefined);
+      const open_link = core.page_hints()?.open_link;
+      if (typeof open_link !== "function") return notify(record, "item_range_refused");
+      if (links.length === 0) return notify(record, "item_no_link");
+      if (record.mode === "item_visual") switch_mode(record, "item");
+      const [first, ...rest] = links;
+      for (const link of op === "open_range" ? [...rest, first] : links) open_link(record.win, link, op === "open_range" && link === first ? "here" : "background");
+    }
+
+    const is_on = (element) => element.pressed === true || element.checked === true || element.getAttribute("aria-checked") === "true" || element.getAttribute("aria-pressed") === "true";
+
+    // Sets every toggle of the range to the opposite of the anchor's, one press each, from the last row to the first. A toggle that waits for the user's Enter (the page hints' `grants`) refuses the whole range before any press, so no write is confirmed in bulk.
+    function toggle_range(record) {
+      const rows = range_rows(record);
+      const toggles = rows.map((item) => (record.list.toggle ? item.querySelector(record.list.toggle) : null));
+      const grants = core.page_hints()?.grants;
+      const anchor_toggle = toggles[rows.indexOf(record.anchor)];
+      if (record.mode !== "item_visual" || !anchor_toggle || typeof grants !== "function" || toggles.some((toggle) => toggle && grants(record.win, toggle))) return notify(record, "item_range_refused");
+      const target = !is_on(anchor_toggle);
+      for (const toggle of toggles.reverse()) if (toggle && is_on(toggle) !== target) press(record, toggle);
     }
 
     function switch_mode(record, mode) {
@@ -255,7 +292,8 @@
         record.anchor = record.item;
         put_cursor(record, reached, "nearest");
       } else if (op === "escape") escape(record);
-      else if (NOT_HERE_OPS.has(op)) notify_not_here(record);
+      else if (op === "open_background" || op === "open_range") open_links(record, op);
+      else if (op === "toggle_range") toggle_range(record);
     }
 
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
@@ -566,5 +604,6 @@
     // Said last, so the extension sends `I` only to a module that runs it.
     core.set_hello_flag("item_mode", true);
     core.set_hello_flag("item_keys_2", true);
+    core.set_hello_flag("item_ranges", true);
   }
 })(this);
