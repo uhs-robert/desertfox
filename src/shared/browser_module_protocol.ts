@@ -24,7 +24,7 @@ export { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_FROM_EXTENSION_STORAGE
 export const MAX_KEY_ROWS = 32;
 export const MAX_STATE_TABS = 1024;
 export const MAX_KEY_CHARS = 24;
-export const MAX_HELLO_BYTES = 320;
+export const MAX_HELLO_BYTES = 1024;
 export const MAX_MESSAGES = 16;
 export const MAX_MESSAGE_LIST_BYTES = 4096;
 export const MAX_MESSAGE_ID_CHARS = 32;
@@ -503,8 +503,9 @@ export const MAX_WHICH_KEY_SKIP = 64;
 export const MAX_WHICH_KEY_DELAY_MS = 60_000;
 export const WHICH_KEY_BORDERS = ["square", "round", "chamfer"] as const satisfies readonly WhichKeyBorder[];
 // `bar` says the module built its status bar. `devtools_hints` says it runs hints in DevTools, so it may get the `hints.start` row. `devtools_visual` says it runs visual mode there, so it may get the `visual.start` row and the visual table. `bar_message` says the bar draws the `toast` of a tab, so a module without it keeps the desktop notice. `devtools_search` says it runs the Inspector search keys, so it may get the `search.` rows. `devtools_tools` says it runs the tool and tab keys there, so it may get the `tool.prefix`, `tab.next` and `tab.prev` rows. `page_hints` says it runs hints on Firefox's own pages. `firefox_pages` says it answers `firefox_page.open`. `pane_moves` says it answers `pane.move`. The `pane_focus_down` bit says `pane.focus_direction` takes `down`. `which_key_root` says it shows the which-key root list. `b` is the bit set of HELLO_FEATURE_BITS that the module runs, `f` lists the frozen codes of HELLO_FEATURES among them, and `has_hello_feature` is the one reader of both.
-export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string };
-// Each feature after the flags above says itself in the hello as one bit of `b`, not as a flag of its own: an extension before the 320 byte cap refuses a hello over 256 bytes, and the flags already fill most of that.
+export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number };
+// Each feature after the flags above says itself in the hello as one bit of `b`, not as a flag of its own: an extension from before the cap went to 1024 bytes refuses a hello over 320 bytes, and the flags already fill most of that.
+// `k`: the most key rows that the module reads in its caret tables (`caret_keys`: caret, visual and visual_line), a whole number. It is no limit for the other tables. A hello without it, or with a value that is not a whole number of at least 1, says MAX_KEY_ROWS. A larger value reads as MAX_HELLO_KEY_ROWS, the most the extension ever sends, so the privileged side cannot raise a table cap past the extension's own.
 // `b` is lowercase hex, most significant digit first, and bit n is worth 2^n, so "29" holds bits 0, 3 and 5. The module writes no leading zero digit.
 // Adding a feature: append a name with the next free index to HELLO_FEATURE_BITS here and in the core's copy in desertfox-browser.js, describe it below, and read it with `has_hello_feature(hello, name)`. It gets no code in HELLO_FEATURES. An index is never moved or reused: a feature that goes away moves its index to RETIRED_HELLO_FEATURE_BITS, so a hello from an older module never reads as a newer feature.
 // `hint_mode_keys`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
@@ -539,7 +540,7 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the longest version carries under the byte cap. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 30 and 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the real module version carries under the 320 byte cap of an extension from before the cap went to 1024. With `k` and the longest version of 32 characters the worst case is 325 bytes, which fits the 1024 cap but not the legacy one. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 30 and 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -573,6 +574,14 @@ function hello_features_of(value: unknown): string | undefined {
 
 // A hello's `b` as it came, or undefined for a value that is not lowercase hex of at most MAX_HELLO_FEATURE_BIT_DIGITS digits. A bit this version does not know stays in and is never read, so a newer module can add bits.
 const hello_feature_bits_of = (value: unknown): string | undefined => (typeof value === "string" && new RegExp(`^[0-9a-f]{1,${MAX_HELLO_FEATURE_BIT_DIGITS}}$`).test(value) ? value : undefined);
+
+export const MAX_HELLO_KEY_ROWS = 64;
+
+// A hello's `k` read as foreign input: a whole number from 1 up, cut to MAX_HELLO_KEY_ROWS, else undefined.
+const hello_key_rows_of = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, MAX_HELLO_KEY_ROWS) : undefined);
+
+// The key rows per caret table that the module's hello says it reads.
+export const module_key_rows = (hello: Pick<ModuleHello, "k"> | undefined): number => hello?.k ?? MAX_KEY_ROWS;
 
 // What the module takes for a tab id the state does not list.
 export const ABSENT_TAB: TabState = { mode: "normal", live: false };
@@ -1094,7 +1103,8 @@ export function validate_module_hello(value: unknown): Checked<ModuleHello> {
   if (typeof version !== "string" || version.length === 0 || version.length > MAX_MODULE_VERSION_CHARS || /[\p{Cc}\p{Cf}]/u.test(version)) return bad("module_version must be text of 1 to 32 characters");
   const features = hello_features_of(value.f);
   const feature_bits = hello_feature_bits_of(value.b);
-  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }) } };
+  const key_rows = hello_key_rows_of(value.k);
+  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }), ...(key_rows !== undefined && { k: key_rows }) } };
 }
 
 // What the settings page shows. `waiting`: no valid hello yet.

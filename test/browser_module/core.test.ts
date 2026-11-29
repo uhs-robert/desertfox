@@ -86,14 +86,20 @@ test("every feature at once reads back through validate_module_hello, each from 
   for (const name of features) assert.ok(protocol.has_hello_feature(checked.value, name), name);
 });
 
-test("the longest hello the core can say fits the cap: every flag, every frozen code, the longest version and a full b", () => {
+const LEGACY_MAX_HELLO_BYTES = 320;
+
+test("the hello the core says fits the cap of an extension from before 1024: every flag, every frozen code, a full b, k as the next change sends it and the module's own version", () => {
   const source = source_of(CORE_FILE);
   const flags: string[] = plain(vm.runInNewContext(/const HELLO_FLAGS = (\[[^\]]*\]);/.exec(source)![1]!));
   const codes: Record<string, string> = table_in(source, "HELLO_FEATURES");
-  const longest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "x".repeat(protocol.MAX_MODULE_VERSION_CHARS), ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS) };
-  const checked = protocol.validate_module_hello(longest);
-  assert.ok(checked.ok && checked.value.b === longest.b, "the longest hello kept its b");
-  assert.ok(new TextEncoder().encode(JSON.stringify(longest)).length <= protocol.MAX_HELLO_BYTES);
+  const module_version = JSON.parse(constant_in(source, "MODULE_VERSION")!) as string;
+  const fullest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version, ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS), k: 64 };
+  const checked = protocol.validate_module_hello(fullest);
+  assert.ok(checked.ok && checked.value.b === fullest.b && checked.value.k === 64, "the fullest hello kept its b and k");
+  const bytes = (hello: object) => new TextEncoder().encode(JSON.stringify(hello)).length;
+  assert.ok(bytes(fullest) <= LEGACY_MAX_HELLO_BYTES, `the fullest hello is ${bytes(fullest)} bytes`);
+  const longest = { ...fullest, module_version: "x".repeat(protocol.MAX_MODULE_VERSION_CHARS) };
+  assert.ok(bytes(longest) <= protocol.MAX_HELLO_BYTES && protocol.validate_module_hello(longest).ok, "the longest version the extension takes fits its own cap");
 });
 
 test("each feature the core says reads back through validate_module_hello as that feature alone, from b and from the frozen f", () => {
