@@ -117,6 +117,7 @@ export function text_document(body: FakeElement) {
         setStart(node: unknown, offset: number) {
           start = key_of(node, offset);
         },
+        setEnd() {},
         collapse() {},
         getClientRects: () => [{ left: 0, top: 10, bottom: 30 }],
         getBoundingClientRect: () => ({ left: 0, top: 10, bottom: 30 }),

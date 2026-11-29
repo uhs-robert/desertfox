@@ -459,7 +459,7 @@
         const from_carets = exact_lines || exact_chars;
         if (from_carets) selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, record.focus.node, record.focus.offset);
         const keeps_goal = from_carets && (op === "line_up" || op === "line_down");
-        if (keeps_goal) record.goal_x ??= focus_rect(record.doc, selection)?.left;
+        if (keeps_goal) record.goal_x ??= (exact_chars && char_rect(record.doc, record.focus) || focus_rect(record.doc, selection))?.left;
         const alter = record.mode === "caret" ? "move" : "extend";
         const moved_on_text = TEXT_MOTIONS.has(op) && move_over_text(record, selection, TEXT_MOTIONS.get(op), count, page_text);
         const times = moved_on_text ? 0 : WHOLE_DOCUMENT_MOVES.has(op) ? 1 : count;
@@ -478,10 +478,19 @@
         }
         if (from_carets) {
           const focus = { node: selection.focusNode, offset: selection.focusOffset };
-          record.focus = exact_chars && !moved_on_text ? caret_on_char(page_text(), focus) : focus;
+          const firefox_moved_chars = exact_chars && !moved_on_text;
+          if (!firefox_moved_chars) record.focus = focus;
+          else record.focus = op === "line_end" || op === "text_end" ? caret_before_focus(page_text(), focus) : caret_on_char(page_text(), focus);
           paint_ends(record, selection, page_text);
         }
         show_focus(record.doc, selection);
+      }
+      function char_rect(doc, caret) {
+        if (caret.node.nodeType !== TEXT_NODE2 || caret.offset >= caret.node.data.length) return void 0;
+        const range = doc.createRange();
+        range.setStart(caret.node, caret.offset);
+        range.setEnd(caret.node, caret.offset + 1);
+        return range.getClientRects()[0];
       }
       function focus_rect(doc, selection) {
         if (!selection.focusNode) return void 0;
@@ -497,8 +506,10 @@
         const middle = (line.top + line.bottom) / 2;
         const place = record.doc.caretPositionFromPoint?.(record.goal_x, middle);
         if (place?.offsetNode?.nodeType !== TEXT_NODE2) return;
+        const next_row_char = record.mode === "visual" && place.offset > 0 && char_rect(record.doc, { node: place.offsetNode, offset: place.offset })?.top >= line.bottom;
+        const offset = next_row_char ? place.offset - 1 : place.offset;
         const firefox_focus = { node: selection.focusNode, offset: selection.focusOffset };
-        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, place.offsetNode, place.offset);
+        selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, place.offsetNode, offset);
         const landed = focus_rect(record.doc, selection);
         if (landed && Math.abs((landed.top + landed.bottom) / 2 - middle) <= line.bottom - line.top) return;
         selection.setBaseAndExtent(record.anchor.node, record.anchor.offset, firefox_focus.node, firefox_focus.offset);
@@ -576,6 +587,12 @@
         record.mode = mode;
         report(record, mode);
       }
+      function caret_before_focus(text_window, focus) {
+        const index = text_window?.index_at(focus.node, focus.offset);
+        if (index === void 0) return focus;
+        const { text } = text_window;
+        return text_window.point_at(index > 0 && text[index - 1] !== "\n" ? index - 1 : clamp_index(text, index));
+      }
       function caret_on_char(text_window, caret) {
         const index = text_window?.index_at(caret.node, caret.offset);
         return index === void 0 ? caret : text_window.point_at(caret_of_boundary(text_window.text, index));
@@ -594,6 +611,7 @@
         if (record.mode !== "visual" || same_ends(selection, record.painted)) return;
         [record.anchor, record.focus] = caret_ends_of(page_text, selection) ?? [];
         record.painted = void 0;
+        record.goal_x = void 0;
       }
       function paint_ends(record, selection, page_text) {
         if (record.mode === "visual_line") return extend_to_lines(selection);

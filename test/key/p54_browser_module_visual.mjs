@@ -347,12 +347,12 @@ export async function run_cases(context) {
       win.getSelection().collapse(box.firstChild.firstChild, ${offset});
       return true;
     }`);
-  // Which paragraph holds each end of the selection, 1 or 2, and the end's offset in it.
+  // Which paragraph holds each end of the selection, from 1, or 0 outside them, and the end's offset in it.
   const word_ends = () =>
     in_selected_page(`(win) => {
       const s = win.getSelection();
-      const [first, second] = [...win.document.getElementById("desertfox-words").children].map((p) => p.firstChild);
-      const which = (node) => (node === first ? 1 : node === second ? 2 : 0);
+      const texts = [...win.document.getElementById("desertfox-words").children].map((p) => p.firstChild);
+      const which = (node) => texts.indexOf(node) + 1;
       return { focus: [which(s.focusNode), s.focusOffset], anchor: [which(s.anchorNode), s.anchorOffset], text: s.toString() };
     }`);
   // `focus` and `anchor` are [paragraph, offset] pairs, either left out, and `also` any other test of the ends.
@@ -452,13 +452,13 @@ export async function run_cases(context) {
     await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
   };
 
-  // Two lines of ten monospace letters at the top of about:support, "abcdefghij" and "klmnopqrst", so a column is the same offset on both.
-  const columns_at_top = () =>
+  // Monospace paragraphs at the top of about:support, by default "abcdefghij" and "klmnopqrst", so a column is the same offset on each. `width` in ch makes longer ones wrap.
+  const columns_at_top = (lines = ["abcdefghij", "klmnopqrst"], width = undefined) =>
     in_selected_page(`(win) => {
       const box = win.document.createElement("div");
       box.id = "desertfox-words";
-      box.style.fontFamily = "monospace";
-      for (const text of ["abcdefghij", "klmnopqrst"]) box.append(Object.assign(win.document.createElement("p"), { textContent: text }));
+      Object.assign(box.style, { fontFamily: "monospace", width: ${JSON.stringify(width === undefined ? "" : `${width}ch`)} });
+      for (const text of ${JSON.stringify(lines)}) box.append(Object.assign(win.document.createElement("p"), { textContent: text }));
       win.document.body.prepend(box);
       win.getSelection().collapse(box.firstChild.firstChild, 0);
       return true;
@@ -490,6 +490,43 @@ export async function run_cases(context) {
     await start_visual_at(0, 5);
     await press_keys("h", "h", "G");
     await poll_until("G on past f keeps it", () => in_selected_page(`(win) => { const s = win.getSelection(); return s.anchorNode === win.document.getElementById("desertfox-words").firstChild.firstChild && s.anchorOffset === 5 && s.toString().startsWith("fghij"); }`), { timeout_ms: 3000 });
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("visual mode on about:support: $ and j stop at a soft-wrapped row's last character, k keeps the column of the next row's first, and j j come back to the column past a shorter line", async () => {
+    const visual_rows = async (rows) => {
+      for (const [what, [paragraph, offset], keys, focus, anchor] of rows) {
+        await start_visual_at(paragraph, offset);
+        await press_keys(...keys);
+        await word_ends_settle(what, focus, anchor);
+        await back_to_caret();
+      }
+    };
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    // "klm nopqrstu" wraps after its space at ten columns.
+    await columns_at_top(["abcdefghij", "klm nopqrstu"], 10);
+    await visual_rows([
+      ["$ stops on the space at the end of the first row", [1, 0], ["$"], [2, 4], [2, 0]],
+      ["j from i onto the shorter first row stops on its space", [0, 8], ["j"], [2, 4], [1, 8]],
+      ["k from n, the second row's first character, goes to k", [1, 4], ["k"], [2, 0], [2, 5]],
+    ]);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await columns_at_top(["abcdefghij", "abc", "klmnopqrst"]);
+    await visual_rows([
+      ["j from f onto abc takes its c", [0, 5], ["j"], [2, 3], [1, 5]],
+      ["j j from f come back to the column at p", [0, 5], ["j", "j"], [3, 6], [1, 5]],
+    ]);
     await press_keys("-k", "Escape");
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();

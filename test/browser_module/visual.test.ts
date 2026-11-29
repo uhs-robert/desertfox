@@ -773,7 +773,29 @@ function words_world() {
       Object.assign(w.shown.selection, { focusNode: at(to).node, focusOffset: at(to).offset });
     };
   };
-  return { ...w, caret_after, ends_after, ends_then, caret_at, no_goal_column, line_boundaries, line_moves };
+  // Each character 10 px wide and each line 20 px high, the first line at the top, so j and k hit-test their goal column on the text.
+  const geometry = () => {
+    const make_range = w.shown.document["createRange"] as () => Record<string, unknown>;
+    w.shown.document["createRange"] = () => {
+      const range = make_range();
+      const set_start = range["setStart"] as (node: unknown, offset: number) => void;
+      let start = { node: undefined as unknown, offset: 0 };
+      const rect = () => ({ left: start.offset * 10, top: start.node === first ? 0 : 20, bottom: start.node === first ? 20 : 40 });
+      return Object.assign(range, {
+        setStart: (node: unknown, offset: number) => {
+          start = { node, offset };
+          set_start(node, offset);
+        },
+        getClientRects: () => [rect()],
+        getBoundingClientRect: rect,
+      });
+    };
+    w.shown.document["caretPositionFromPoint"] = (x: number, y: number) => {
+      const node = y < 20 ? first! : second!;
+      return { offsetNode: node, offset: Math.min(Math.round(x / 10), (node as { data: string }).data.length) };
+    };
+  };
+  return { ...w, caret_after, ends_after, ends_then, caret_at, no_goal_column, line_boundaries, line_moves, geometry };
 }
 
 test("caret mode: W B E e ge gE move the caret to the web page's stops, in both directions and over the line break", () => {
@@ -892,16 +914,16 @@ test("visual mode: the anchor's character stays in when Firefox's own moves cros
   b_j.no_goal_column();
   b_j.line_moves();
   assert.deepEqual(b_j.ends_after(8, 9, ["b"]), [9, 7]);
-  assert.deepEqual(b_j.ends_then(["j"]), [8, 22], "v b j keeps the t of three");
-  assert.deepEqual(from_t(["h", "j"]), [8, 22], "v h j keeps it");
+  assert.deepEqual(b_j.ends_then(["3", "j"]), [8, 24], "v b j keeps the t of three");
+  assert.deepEqual(from_t(["h", "3", "j"]), [8, 24], "v h j keeps it");
   const b_end = words_world();
   b_end.run("mode.visual");
   b_end.line_boundaries();
   b_end.ends_after(8, 9, ["b"]);
   assert.deepEqual(b_end.ends_then(["$"]), [8, 13], "v b $ keeps it");
   assert.deepEqual(b_end.ends_then(["h"]), [8, 12]);
-  assert.deepEqual(from_t(["k"]), [9, 0], "v k keeps the t in");
-  assert.deepEqual(from_t(["k", "3", "w"]), [8, 9], "and w forward onto the t does not take the dot before it");
+  assert.deepEqual(from_t(["3", "k"]), [9, 0], "v k keeps the t in");
+  assert.deepEqual(from_t(["3", "k", "3", "w"]), [8, 9], "and w forward onto the t does not take the dot before it");
 });
 
 test("visual mode: 0 toward the far side of the anchor takes the line's first character", () => {
@@ -927,6 +949,25 @@ test("visual mode: j and k land on the web page's column, also when they cross t
   assert.deepEqual(w.ends_after(16, 4, ["j"]), [15, 19], "from four's o back to two's t, j crosses to the comma and keeps the o");
   assert.deepEqual(w.ends_after(4, 17, ["k"]), [5, 2], "from two's t to four's u, k crosses back to one's e and keeps the t");
   assert.deepEqual(w.ends_after(21, 16, ["k"]), [21, 2], "from five's f back to four's u, k goes to one's e");
+});
+
+test("visual mode: j onto a shorter line takes its last character, and k back returns to the goal column", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  w.geometry();
+  w.line_moves();
+  w.ends_after(8, 13, []);
+  assert.deepEqual(w.ends_then(["j"]), [8, 24], "from three's e, j goes to five's e, not past it");
+  assert.deepEqual(w.ends_then(["k"]), [8, 13], "and k goes back to three's e, the column j started at");
+});
+
+test("visual mode: a new selection, as a drag makes, drops the column of the last j", () => {
+  const w = words_world();
+  w.run("mode.visual");
+  w.geometry();
+  w.line_moves();
+  w.ends_after(8, 13, ["j"]);
+  assert.deepEqual(w.ends_after(14, 15, ["k"]), [15, 0], "k from four's f aims at the f's column, not at three's e");
 });
 
 test("visual mode: 0 $ gg and G from either side of the anchor take the character they go to", () => {
