@@ -29,6 +29,14 @@ export async function run_cases(context) {
       win.getSelection().collapse(node, node.data.search(/\\S/));
       return true;
     }`);
+  // Five characters into the paragraph, so a line boundary and the caret's own character differ.
+  const caret_mid_intro = () =>
+    in_selected_page(`(win) => {
+      const node = [...win.document.querySelectorAll("p, div")].map((element) => element.firstChild).find((child) => child?.nodeType === 3 && /^\\s*This page contains/.test(child.data));
+      win.getSelection().collapse(node, node.data.search(/\\S/) + 5);
+      return true;
+    }`);
+  const anchor_end = () => in_selected_page(`(win) => { const s = win.getSelection(); return { node: s.anchorNode?.textContent?.slice(0, 40), offset: s.anchorOffset }; }`);
   // Where the selection is: its text, its ends and the text around the focus.
   const selection = () =>
     in_selected_page(`(win) => {
@@ -171,6 +179,67 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
+  });
+
+  await run_case("o then v in line visual mode on about:support keeps the exact character the caret sat on, as the web does", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await caret_mid_intro();
+    const start = await selection();
+    await press_keys("V");
+    await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+    await press_keys("j");
+    await selection_settles("j takes a second line", (now) => !now.same_node || now.focus !== now.anchor);
+    await press_keys("o");
+    const at_line_end = await anchor_end();
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    const kept = await selection_settles("the selection starts on the character the caret sat on", (now) => !now.collapsed && now.focus === start.focus && now.text.startsWith("page contains"));
+    const reached = await anchor_end();
+    expect(reached.node !== at_line_end.node || reached.offset !== at_line_end.offset, `v after o put the anchor back on the line end ${JSON.stringify(at_line_end)}, not on the character j reached`);
+    expect(kept.focus === start.focus, `v after o left the focus end at ${kept.focus}, not at ${start.focus}`);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("line visual mode entered from normal mode, then j o v on about:support, keeps the exact character the caret sat on, as the web does", async () => {
+    const dir = config_copy();
+    writeFileSync(join(dir, "keymap.d", "90-browser-module-visual-line.toml"), '[normal]\nX = "mode.set --mode=visual_line"\n');
+    let tab_open = false;
+    try {
+      await load_config_dir(dir);
+      await poll_until("the module to hold the line visual entry", async () => ((await session_value(STATE_KEY))?.caret_keys?.visual_line ?? []).length > 0, { timeout_ms: 8000 });
+      await open_tab("about:support");
+      tab_open = true;
+      await focus_page();
+      await caret_mid_intro();
+      const start = await selection();
+      await press_keys("X");
+      await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+      await press_keys("j");
+      await selection_settles("j takes a second line", (now) => !now.same_node || now.focus !== now.anchor);
+      await press_keys("o");
+      const at_line_end = await anchor_end();
+      await press_keys("v");
+      await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+      const kept = await selection_settles("the selection starts on the character the caret sat on", (now) => !now.collapsed && now.focus === start.focus && now.text.startsWith("page contains"));
+      const reached = await anchor_end();
+      expect(reached.node !== at_line_end.node || reached.offset !== at_line_end.offset, `v after o put the anchor back on the line end ${JSON.stringify(at_line_end)}, not on the character j reached`);
+      expect(kept.focus === start.focus, `v after o left the focus end at ${kept.focus}, not at ${start.focus}`);
+      await press_keys("-k", "Escape");
+      await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+      await close_selected_tab();
+      tab_open = false;
+    } finally {
+      if (tab_open) {
+        await press_keys("-k", "Escape");
+        await close_selected_tab();
+      }
+      await load_config_dir(config_dir);
+    }
   });
 
   await run_case(";V on about:support labels prose, and a pick starts VISUAL with the picked paragraph selected and no Enter", async () => {
