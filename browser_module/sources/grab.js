@@ -151,10 +151,10 @@ function define(core) {
       win.gBrowser.addTabsProgressListener(progress);
       record.undo.push(() => win.gBrowser.removeTabsProgressListener(progress));
     }
-    // A page in a content process has no document here: its frame script ends the drag when a field takes the focus there.
+    // A page in a content process has no document here: its frame script ends the drag when a field takes the focus there. A field in a shadow root reaches the listener as its host, so the deep target is tested.
     if (record.doc)
       listen(record, record.doc, "focusin", (event) => {
-        if (core.is_field?.(event.target) === true) end();
+        if (core.is_field?.(event.composedTarget ?? event.target) === true) end();
       });
     browser.setAttribute(MODE_ATTRIBUTE, String(record.inner));
     tell(win, record.tab, "grab_keys");

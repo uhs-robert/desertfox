@@ -52,7 +52,8 @@ function end_move(how) {
 
 // The page went away or hid, or a text field took the focus, which would type the mode's keys: the core gives a mode none while a field holds the focus.
 function ends_move(event) {
-  if (event.type === "focusin") return is_field(event.target);
+  // A field in a shadow root reaches this listener as its host.
+  if (event.type === "focusin") return is_field(event.composedTarget ?? event.target);
   if (event.type === "pagehide") return event.target === content?.document;
   return content?.document?.visibilityState !== "visible";
 }

@@ -49,11 +49,13 @@ function page_of() {
   const target = node(100, true);
   doc.elementFromPoint = (_x: number, y: number) => (y >= 50 ? target : source);
   doc.body = source;
-  const focus = (element: unknown) => [...focus_listeners].forEach((listener) => listener({ type: "focusin", target: element }));
+  const focus = (element: unknown, composedTarget: unknown = element) => [...focus_listeners].forEach((listener) => listener({ type: "focusin", target: element, composedTarget }));
   return { source, target, log, doc, focus, focus_listeners };
 }
 
 const TEXT_FIELD = { localName: "input", type: "text" };
+// A field in a shadow root: the document's listener sees the host as the target.
+const FIELD_HOST = { localName: "moz-input-text" };
 
 function world({ step }: { step?: number } = {}) {
   const firefox = create_firefox({ extra_files: { [FILE]: source_of(FILE) } });
@@ -231,8 +233,8 @@ test("a field that holds the focus at the pick starts no mode, and a field that 
   later.core.grab().hold(later.win, later.a.browser, other.source);
   other.focus({ localName: "button" });
   assert.ok(later.in_mode(), "a button taking the focus ended the mode");
-  other.focus(TEXT_FIELD);
-  assert.equal(later.in_mode(), false);
+  other.focus(FIELD_HOST, TEXT_FIELD);
+  assert.equal(later.in_mode(), false, "a field in a shadow root did not end the mode");
   assert.equal(other.log.at(-1), "dragend");
   assert.equal(other.log.includes("drop"), false);
   assert.equal(other.focus_listeners.size, 0, "the focus listener is gone");
@@ -360,7 +362,7 @@ function frame_child(firefox: World["firefox"]) {
   vm.runInContext(decodeURIComponent(url.slice(url.indexOf(",") + 1)), context);
   const routes = (context as unknown as { desertfox_grab_routes: { hold(element: unknown): boolean } }).desertfox_grab_routes;
   const op = (data: Record<string, unknown>) => listeners.get(PREFIX + "op")!({ data: { inner: 10, ...data } });
-  const fire = (type: string, target: unknown = document) => [...(events.get(type) ?? [])].forEach((listener) => listener({ type, target }));
+  const fire = (type: string, target: unknown = document, composedTarget: unknown = target) => [...(events.get(type) ?? [])].forEach((listener) => listener({ type, target, composedTarget }));
   const listening = () => [...events.values()].reduce((sum, set) => sum + set.size, 0);
   const ended = () => sent.filter((each) => each.name === PREFIX + "ended").map((each) => each.data);
   return { routes, op, fire, listening, ended, sent, page, content, timers };
@@ -395,7 +397,7 @@ test("the frame script puts the source back on a cancel, a page that hides or go
     ["a source that left the page", (child) => ((child.page.source.isConnected = false), child.op({ op: "drop" }))],
     ["a new document", (child) => ((child.content.windowGlobalChild.innerWindowId = 11), child.op({ op: "drop" }))],
     ["a start that never came", (child) => [...child.timers.values()][0]!()],
-    ["a text field taking the focus", (child) => (child.fire("focusin", { localName: "button" }), child.fire("focusin", TEXT_FIELD))],
+    ["a text field taking the focus", (child) => (child.fire("focusin", { localName: "button" }), child.fire("focusin", FIELD_HOST, TEXT_FIELD))],
   ];
   for (const [name, end] of ends) {
     const child = frame_child(world().firefox);
