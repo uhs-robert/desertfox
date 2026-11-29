@@ -355,6 +355,8 @@
     function swap_ends(record) {
       const selection = record.doc.defaultView.getSelection();
       if (selection.rangeCount === 0) return;
+      // The anchor kept for line visual mode swaps with the focus, so v after o returns to the end the user now holds as the anchor.
+      if (record.anchor) record.anchor = { node: selection.focusNode, offset: selection.focusOffset };
       selection.setBaseAndExtent(selection.focusNode, selection.focusOffset, selection.anchorNode, selection.anchorOffset);
     }
 

@@ -337,6 +337,17 @@ test("v in line visual mode goes back to the anchor character, and V in line vis
   assert.equal(w.shown.selection.isCollapsed, true, "no line stays highlighted");
 });
 
+test("o in line visual mode swaps the anchor too, so v keeps the selection's span", () => {
+  const w = line_world();
+  w.run("mode.visual");
+  Object.assign(w.shown.selection, { anchorNode: TEXT[1], anchorOffset: 2, focusNode: TEXT[1], focusOffset: 6 });
+  w.type("V");
+  w.type("o");
+  assert.deepEqual(ends(w.shown.selection), [9, 0]);
+  w.type("v");
+  assert.deepEqual(ends(w.shown.selection), [9, 0], "the anchor end is where o left it, not the old anchor");
+});
+
 test("v and V from caret mode extend from the caret, and V keeps the caret as the anchor for a later v", () => {
   const w = world();
   w.run("mode.caret");
