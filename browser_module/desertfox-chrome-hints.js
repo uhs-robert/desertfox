@@ -1475,7 +1475,7 @@
       if (tabs_of(win)?.selectedBrowser !== browser || browser.innerWindowID !== inner || page_document(browser) !== doc) return { ok: false, error: "The page changed" };
       core.keep_picked_links(tag, []);
       if (GRAB_ACTIONS.includes(action)) {
-        // Only a reorderable list takes a drag on a page of Firefox's own, so a source filter other than its handles has nothing to grab here.
+        // On a page of Firefox's own only a `moz-reorderable-list` reacts to a drag, so a source filter other than its handles has nothing to grab here.
         const found = options.filter === "draggable" || asked.page.grab !== undefined ? grab_targets(win, doc, asked.page.grab) : [];
         if (found.length === 0 && asked.page.grab === undefined) return { ok: false, error: GRAB_IGNORED };
         return open_session(tag, win, found, colors, { page: { doc, action, ...options, grab: asked.page.grab }, early_keys: asked.early_keys, keyed: true });
