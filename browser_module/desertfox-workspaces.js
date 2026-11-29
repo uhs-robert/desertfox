@@ -22,7 +22,7 @@
       return false;
     }
   };
-  // The gate is the pref, as for the sheet: the extension's own setting is not visible to this window file. Turning consent off never undoes this: the setting is Firefox's own and the user may have chosen it by the button too. "tabHideNotification" is a Firefox-internal name, so every call is guarded and a failure leaves Firefox as it is.
+  // The gate is the pref, as for the sheet: the extension's own setting is not visible to this window file. Turning the pref off never undoes this: the setting is Firefox's own and the user may have chosen it by the button too. "tabHideNotification" is a Firefox-internal name, so every call is guarded and a failure leaves Firefox as it is.
   const accept_hidden_tabs_notice = async () => {
     try {
       const { ExtensionControlledPopup } = ChromeUtils.importESModule("resource:///modules/ExtensionControlledPopup.sys.mjs");

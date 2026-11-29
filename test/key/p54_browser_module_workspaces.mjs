@@ -7,7 +7,7 @@ export const areas = ["tabs"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, on_teardown, rdp } = context;
+  const { run_case, setup, expect, poll_until, on_teardown, rdp, set_optional_permissions } = context;
   const steps = module_steps(context);
   const { chrome, home } = steps;
 
@@ -107,8 +107,8 @@ export async function run_cases(context) {
   on_teardown(() => remove_group());
 
   // With the module on, Firefox's "Keep Tabs Hidden" notice is already accepted for DesertFox and for no other id, so tabs.hide opens no notice panel.
-  // tabs.hide needs the optional tabHide grant, which the manifest declares only once the workspace commands ship. Until then the case checks the stored choice Firefox reads before it opens the panel.
-  await run_case("with the module on, Firefox holds the hidden tabs notice as accepted for DesertFox only (a real tabs.hide runs once it is granted)", async () => {
+  // The case checks the stored choice Firefox reads before it opens the panel, then hides a tab through the real tabs.hide.
+  await run_case("with the module on, tabs.hide from DesertFox opens no notice panel", async () => {
     const confirmed = (id) =>
       chrome(`(async () => {
         const { ExtensionControlledPopup } = ChromeUtils.importESModule("resource:///modules/ExtensionControlledPopup.sys.mjs");
@@ -116,8 +116,10 @@ export async function run_cases(context) {
       })()`);
     await poll_until("the notice to be accepted for DesertFox", () => confirmed("desertfox@uhs-robert"), { timeout_ms: 8000 });
     expect(!(await confirmed("someone.else@example.test")), "another id is not accepted");
-    const has_hide = await evaluate_in_background(rdp, "desertfox@uhs-robert", `typeof browser.tabs.hide`);
-    if (has_hide !== "function") return;
+    // The grant comes from chrome code, as a click would give it, and goes again with the case.
+    await set_optional_permissions("grant", ["tabHide"]);
+    on_teardown(() => set_optional_permissions("remove", ["tabHide"]));
+    expect((await evaluate_in_background(rdp, "desertfox@uhs-robert", `typeof browser.tabs.hide`)) === "function", "tabs.hide is there after the grant");
     const tab_id = await chrome(`(async () => {
       const w = ${W};
       const tab = w.gBrowser.addTrustedTab("about:blank");
