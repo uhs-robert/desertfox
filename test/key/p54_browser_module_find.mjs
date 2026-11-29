@@ -12,7 +12,7 @@ export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, on_teardown, clear_notices } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
-  const { chrome, open_tab, focus_page, in_selected_page } = steps;
+  const { chrome, close_private_windows, open_tab, focus_page, in_selected_page } = steps;
   const bar_message = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? bar.querySelector(".dfx-message")?.textContent ?? null : null; })()`);
   const message_matches = async (pattern, what) => {
     let seen = null;
@@ -176,7 +176,6 @@ export async function run_cases(context) {
         const change = { permissions: ["internal:privateBrowsingAllowed"], origins: [] };
         await (${allowed} ? ExtensionPermissions.add("${EXTENSION_ID}", change, extension) : ExtensionPermissions.remove("${EXTENSION_ID}", change, extension));
       })()`);
-    const close_private_windows = () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close(); })()`);
     const access_before = await private_access();
     on_teardown(() => set_private_access(access_before));
     on_teardown(close_private_windows);
