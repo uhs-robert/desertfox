@@ -171,6 +171,14 @@ test("a replayed row runs the mode's op, takes the row of the live mode, and rep
   assert.deepEqual(w.reported(), []);
 });
 
+test("a replayed count above the typed maximum runs the op by the maximum", async () => {
+  const w = world();
+  w.run("mode.caret");
+  w.shown.selection.calls.length = 0;
+  assert.deepEqual(await w.replay("caret:l", 999999), { ok: true });
+  assert.equal(w.shown.selection.calls.length, 99);
+});
+
 test("a replay in the wrong live mode refuses and runs nothing", async () => {
   const w = world();
   assert.deepEqual(await w.replay("visual:l"), { ok: false, error: "Not in visual mode" }, "no mode");

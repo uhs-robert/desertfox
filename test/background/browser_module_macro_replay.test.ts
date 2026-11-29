@@ -381,6 +381,13 @@ test("a step no normal key runs goes to the module as the row of each mode that 
   ]);
 });
 
+test("a replayed mode count is capped at the typed maximum, and the media mode keeps its own", async () => {
+  const { run, calls, place } = module_world({ hello: MODE_HELLO });
+  assert.deepEqual(await run({ id: "caret.move", args: { unit: "char", direction: "forward" }, count: 999999 }, place()), { ok: true });
+  assert.deepEqual(await run({ id: "media.act", args: { action: "seek", value: "up" }, count: 150 }, place()), { ok: true });
+  assert.deepEqual(calls.map((call) => call["count"]), [99, 150]);
+});
+
 test("a step a normal key runs natively stays a normal step, the media keys included", async () => {
   const { run, calls, kinds, place } = module_world({ hello: MODE_HELLO });
   assert.deepEqual(await run(SEEK_UP(3), place()), { ok: true });
