@@ -55,16 +55,11 @@ define("workspace.rename", {
 
 define("workspace.open", {
   label: "Open workspace",
-  intent: "Show a workspace by name, or start one with that name. The key prompt lists the workspaces as you type.",
+  intent: "Show the workspace of this exact name, or start one with that name. A partial name starts a new one.",
   params: [{ ...NEW_NAME, values: { from: "workspaces" }, description: "Switch to, or start, the workspace of this name." }],
   bridge: false,
   runs_in: "background",
-  run: async (ctx, args) => {
-    const name = normalize_session_name(args.name);
-    const held = (await browser_workspaces.slots(ctx.window_id)).some((slot) => slot.name.toLowerCase() === name.toLowerCase());
-    if (held) return browser_workspaces.switch_to(ctx.window_id, name);
-    await browser_workspaces.create(ctx.window_id, name);
-  },
+  run: (ctx, args) => browser_workspaces.open(ctx.window_id, normalize_session_name(args.name)),
 });
 
 define("workspace.close", {

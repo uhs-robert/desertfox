@@ -157,7 +157,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
     return queued;
   }
 
-  return {
+  const commands = {
     reconcile,
 
     reconcile_all: async () => void (await Promise.all((await deps.normal_window_ids()).map(reconcile))),
@@ -265,6 +265,17 @@ export function create_workspaces(deps: WorkspaceDeps) {
           return old_name;
         });
       });
+    },
+  };
+
+  return {
+    ...commands,
+
+    // The picker's rule: a name that equals a workspace of this window (ignoring case) switches to it, and any other text, a partial match too, starts a workspace of that name.
+    open: async (ctx_window_id: number | undefined, name: string): Promise<void> => {
+      const held = (await commands.slots(ctx_window_id)).some((slot) => slot.name.toLowerCase() === name.toLowerCase());
+      if (held) await commands.switch_to(ctx_window_id, name);
+      else await commands.create(ctx_window_id, name);
     },
   };
 }
