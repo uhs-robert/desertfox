@@ -368,7 +368,7 @@ const extended_choice = (action: unknown, filter: unknown): Mapped | undefined =
 // ---- The tab range in the vertical strip (see docs/design/browser_module.md, "Tab range in the strip").
 
 const RANGE_MOVES: readonly unknown[] = ["down", "up", "first", "last"];
-const START_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "start" } };
+const START_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "start_marked" } };
 const END_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "end" } };
 const ends_mode = ({ id, args }: BoundInvocation): boolean => id === "mode.escape" || (id === "mode.set" && args?.["mode"] === "normal");
 export const plain_leaf = (node: TreeNode | undefined): node is TreeLeaf =>

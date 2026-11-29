@@ -342,9 +342,9 @@ function range_setup({ answer = { ok: true } as RunResponse, one_tab = false, wa
       run: async (request) => {
         runs.push(request);
         const actions = request.invocations.map(({ args }) => args?.["action"]);
-        if (actions.includes("start") && one_tab) return { ok: false, refusal: { id: "tab.visual", message: "Only one tab to select" } };
+        if (actions.includes("start_marked") && one_tab) return { ok: false, refusal: { id: "tab.visual", message: "Only one tab to select" } };
         if (!answer.ok) return answer;
-        if (actions.includes("start")) window.range = true;
+        if (actions.includes("start_marked")) window.range = true;
         if (actions.includes("end")) window.range = false;
         return answer;
       },
@@ -367,7 +367,7 @@ test("the strip's range keys run the range commands of the default keymap, an ac
   await start("v");
   replies.push(await key("d"), await start("v"), await key("<Escape>"));
   assert.deepEqual(replies, ["on", "on", "off", "off", "on", "off"]);
-  assert.deepEqual(steps_of(runs), [["tab.visual start"], ["tab.visual down"], ["tab.visual first"], ["tab.act copy org", "tab.visual end"], ["tab.visual start"], ["tab.act close", "tab.visual end"], ["tab.visual start"], ["tab.visual end"]]);
+  assert.deepEqual(steps_of(runs), [["tab.visual start_marked"], ["tab.visual down"], ["tab.visual first"], ["tab.act copy org", "tab.visual end"], ["tab.visual start_marked"], ["tab.act close", "tab.visual end"], ["tab.visual start_marked"], ["tab.visual end"]]);
   assert.ok(runs.every((request) => request.mode === "normal" && request.may_prompt === false));
 });
 
@@ -386,7 +386,7 @@ test("a second action typed before the first one's reply finds no range and runs
   // Both p presses go out before the first reply comes back.
   const replies = await Promise.all([key("p"), key("p"), key("j")]);
   assert.deepEqual(replies, ["off", "off", "off"]);
-  assert.deepEqual(steps_of(runs), [["tab.visual start"], ["tab.visual down"], ["tab.act pin", "tab.visual end"]]);
+  assert.deepEqual(steps_of(runs), [["tab.visual start_marked"], ["tab.visual down"], ["tab.act pin", "tab.visual end"]]);
 });
 
 test("in a window with one tab, v d typed fast closes nothing: the start refuses and the d finds no range", async () => {
@@ -394,7 +394,7 @@ test("in a window with one tab, v d typed fast closes nothing: the start refuses
   const [started, closed] = await Promise.allSettled([start("v"), key("d")]);
   assert.equal(started.status, "rejected");
   assert.deepEqual(closed, { status: "fulfilled", value: "off" });
-  assert.deepEqual(steps_of(runs), [["tab.visual start"]]);
+  assert.deepEqual(steps_of(runs), [["tab.visual start_marked"]]);
 });
 
 test("a range key off the table refuses, and a key of another sidebar command or of normal mode never runs", async () => {
@@ -414,7 +414,7 @@ test("the range keys run one at a time in the order they came, however long the 
     range_anchor: async () => RANGE_ANCHOR,
   });
   await Promise.all([handlers["tab_range.start"]({ keys: "v" }), handlers["tab_range.key"]({ keys: "j" }), handlers["tab_range.key"]({ keys: "k" })]);
-  assert.deepEqual(order, ["start", "down", "up"]);
+  assert.deepEqual(order, ["start_marked", "down", "up"]);
 });
 
 test("a refused action throws, so the module keeps the range, and the next key still runs", async () => {

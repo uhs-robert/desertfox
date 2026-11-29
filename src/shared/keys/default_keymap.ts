@@ -658,6 +658,9 @@ const SIDEBAR_KEYS: ModeBindings = {
   v: { id: "sidebar.visual", label: "Select a range of tabs" },
   n: { id: "sidebar.find_next", label: "Next tab match" },
   N: { id: "sidebar.find_prev", label: "Previous tab match" },
+  "<Space>": { id: "sidebar.mark", label: "Mark the tab" },
+  J: { id: "sidebar.move_down", label: "Move the tabs down" },
+  K: { id: "sidebar.move_up", label: "Move the tabs up" },
 };
 
 // Each child mode takes the keys of its parent that it does not bind itself (`src/shared/keys/mode_parents.ts`).

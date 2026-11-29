@@ -26,7 +26,7 @@ function make(tabs: VisualTab[], collapsed: number[] = [], record?: RangeRecord,
 }
 
 const five = (active = 3) => [1, 2, 3, 4, 5].map((id) => tab(id, { active: id === active }));
-const run = (handler: ReturnType<typeof make>["handler"], action: "start" | "down" | "up" | "first" | "last" | "end", count = 1) => handler.run(1, { action, count });
+const run = (handler: ReturnType<typeof make>["handler"], action: "start" | "start_marked" | "down" | "up" | "first" | "last" | "end", count = 1) => handler.run(1, { action, count });
 
 test("the visible order skips hidden tabs and tabs of a collapsed group, but keeps the active tab", () => {
   const tabs = [tab(1), tab(2, { hidden: true }), tab(3, { group_id: 9 }), tab(4, { group_id: 9, active: true }), tab(5)];
@@ -261,4 +261,36 @@ test("forgetting a window drops its record", async () => {
   const { handler, record } = make(five(), [], { anchor: 3, cursor: 4 });
   await handler.forget_window(1);
   assert.equal(record(), undefined);
+});
+
+test("a plain start still drops a selection and a plain range keeps no marks, as before the marks", async () => {
+  const { handler, record, selected } = make(five().map((one) => ({ ...one, highlighted: one.id === 1 || one.id === 5 })));
+  await run(handler, "start");
+  assert.deepEqual([record(), selected()], [{ anchor: 3, cursor: 3 }, [3]]);
+  await run(handler, "down");
+  await run(handler, "up", 2);
+  assert.deepEqual([selected(), record()], [[2, 3], { anchor: 3, cursor: 2 }]);
+});
+
+test("start_marked keeps the selected tabs as marks, and every move keeps them with the range", async () => {
+  const { handler, record, selected } = make(five().map((one) => ({ ...one, highlighted: one.id === 1 || one.id === 5 })));
+  await run(handler, "start_marked");
+  assert.deepEqual([record(), selected()], [{ anchor: 3, cursor: 3, marks: [1, 5] }, [1, 3, 5]]);
+  await run(handler, "down");
+  assert.deepEqual(selected(), [1, 3, 4, 5]);
+  await run(handler, "up", 2);
+  assert.deepEqual(selected(), [1, 2, 3, 5]);
+  await run(handler, "first");
+  assert.deepEqual(selected(), [1, 2, 3, 5]);
+  await run(handler, "end", 1);
+  assert.deepEqual(selected(), [3]);
+});
+
+test("start_marked with no marks is a plain start, and moves typed faster than the replies run in order", async () => {
+  const plain = make(five());
+  await run(plain.handler, "start_marked");
+  assert.deepEqual(plain.record(), { anchor: 3, cursor: 3 });
+  const { handler, selected } = make(five().map((one) => ({ ...one, highlighted: one.id === 1 })));
+  await Promise.all([run(handler, "start_marked"), run(handler, "down"), run(handler, "down"), run(handler, "up")]);
+  assert.deepEqual(selected(), [1, 3, 4]);
 });
