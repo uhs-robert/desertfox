@@ -1,9 +1,19 @@
 // The grab feature's frame script, in each tab's process. tools/build_browser_module.ts bundles it with the web grab's drag, source test and drop target guess into text that browser_module/sources/grab.js loads.
-// It answers no message. It lends three pure functions to the content hints frame script (desertfox-content-hints.js), which holds the session and its elements: the frame scripts of a tab share one global, and a page reaches none of it.
+// It lends four functions to the content hints frame script (desertfox-content-hints.js), which holds the hint session and its elements: the frame scripts of a tab share one global, and a page reaches none of it.
+// `hold` is the pick of `;Gg`: it presses the element and keeps the drag here, for the grab mode in chrome to move, drop or put back with its `op` messages. Only chrome's message manager sends those, and only for the user's own keys.
 
+import { abort, nudge, press, release, scale_step } from "../../src/content/grab/drag.ts";
 import { drag } from "./grab_drag.js";
 import { is_draggable } from "../../src/content/lib/candidates.ts";
 import { drop_targets_of, keeps_narrowing } from "../../src/content/lib/drop_targets.ts";
+import { DEFAULT_GRAB_STEP_PX } from "../../src/shared/default_settings.ts";
+import { GRAB_STEPS_PX } from "../../src/shared/grab_steps.ts";
+
+const MESSAGE_PREFIX = "desertfox-browser-module:grab-";
+// The wait for chrome to start the mode after the press. A pick whose answer never reaches chrome then still lets the element go.
+const START_MS = 2000;
+const DIRECTIONS = ["left", "down", "up", "right"];
+const END_EVENTS = ["pagehide", "visibilitychange"];
 
 // The drop targets of the web's target pass, or undefined when they are too few to narrow, and the caller labels every element.
 function drop_targets(source) {
@@ -11,5 +21,61 @@ function drop_targets(source) {
   return found && keeps_narrowing(found.size) ? [...found] : undefined;
 }
 
+const inner_of = (win) => win?.windowGlobalChild?.innerWindowId;
+// The drag of the grab mode: { held, inner, url, started, timer }, or undefined.
+let moving;
+
+// Still the element the hint labelled, on the same page.
+const still_holds = (held_move) => inner_of(content) === held_move.inner && content.location.href === held_move.url && held_move.held.source.isConnected;
+
+// Every way out comes here. Only a drop on the same page releases the drag where it is. Every other end puts it back, as the web's Escape does. Chrome hears whether it dropped.
+function end_move(how) {
+  const ended = moving;
+  if (!ended) return;
+  moving = undefined;
+  clearTimeout(ended.timer);
+  for (const type of END_EVENTS) removeEventListener(type, on_page_gone, true);
+  let dropped = false;
+  try {
+    if (how === "drop" && still_holds(ended)) {
+      release(ended.held);
+      dropped = true;
+    } else abort(ended.held);
+  } catch (_) {
+    // A page that went away takes its events with it.
+  }
+  sendAsyncMessage(MESSAGE_PREFIX + "ended", { inner: ended.inner, dropped });
+}
+
+function on_page_gone(event) {
+  if (event.type === "pagehide" ? event.target === content?.document : content?.document?.visibilityState !== "visible") end_move("cancel");
+}
+
+function hold(element) {
+  end_move("cancel");
+  if (element?.ownerDocument !== content?.document) return false;
+  const held = press(element, DEFAULT_GRAB_STEP_PX);
+  if (!held) return false;
+  moving = { held, inner: inner_of(content), url: content.location.href, started: false, timer: setTimeout(() => end_move("cancel"), START_MS) };
+  for (const type of END_EVENTS) addEventListener(type, on_page_gone, true);
+  return true;
+}
+
+addMessageListener(MESSAGE_PREFIX + "op", ({ data }) => {
+  const held_move = moving;
+  if (!held_move || typeof data !== "object" || data === null || data.inner !== held_move.inner) return;
+  if (data.op === "cancel" || !still_holds(held_move)) return end_move("cancel");
+  if (data.op === "start" && !held_move.started) {
+    clearTimeout(held_move.timer);
+    held_move.started = true;
+    if (GRAB_STEPS_PX.includes(data.step)) held_move.held.step = data.step;
+    return;
+  }
+  if (!held_move.started) return;
+  if (data.op === "move" && DIRECTIONS.includes(data.direction)) nudge(held_move.held, data.direction);
+  else if (data.op === "finer" || data.op === "coarser") sendAsyncMessage(MESSAGE_PREFIX + "stepped", { inner: held_move.inner, step: scale_step(held_move.held, data.op === "finer" ? 0.5 : 2) ?? null });
+  else if (data.op === "drop") end_move("drop");
+});
+
 // A later load of the module defines it again, so it stays configurable. The property is configurable, and only privileged code can redefine it, which a page cannot reach.
-Object.defineProperty(globalThis, "desertfox_grab_routes", { value: Object.freeze({ draggable: (element) => is_draggable(element), drop_targets, drag }), configurable: true });
+Object.defineProperty(globalThis, "desertfox_grab_routes", { value: Object.freeze({ draggable: (element) => is_draggable(element), drop_targets, drag, hold }), configurable: true });

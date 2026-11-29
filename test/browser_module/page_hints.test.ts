@@ -2089,3 +2089,45 @@ test("a drop the page ignores says so, and a source gone before the Enter drags 
   assert.deepEqual(drags, [], "a source no longer on the page was dragged");
   assert.deepEqual(gone.pushes("notice.show"), []);
 });
+
+// ---- Grab move (`;Gg`) and the other `;g` sources on a page of Firefox's own.
+
+test("the ;Gg pick of a handle hands it to the grab mode at once, with no target pass and no Enter wait, and only for a typed label", async () => {
+  const { list, handles } = reorder_list();
+  const held: Node[] = [];
+  const holding = () => {
+    const run = start_on("about:preferences", (root) => root.append(list));
+    const core = run.firefox.Services.desertfox_browser_module as { share_grab(grab: unknown): void };
+    core.share_grab({ drag: async () => true, hold: (_win: unknown, _browser: unknown, element: Node) => (held.push(element), { ok: true }), hold_remote: () => ({ ok: false }) });
+    return run;
+  };
+  const untyped = holding();
+  assert.equal((await (await labelled_session(untyped, 5, "grab_move", { filter: "draggable" })).pick(handles[1]!, false))?.ok, false, "a pick with no typed label held the source");
+  assert.deepEqual(held, []);
+  const run = holding();
+  const { pick } = await labelled_session(run, 5, "grab_move", { filter: "draggable" });
+  assert.deepEqual(run.pushes("chrome_hints.texts"), [], "a grab sent the page's text");
+  const typed = (await pick(handles[1]!)) as { ok?: boolean; value?: string } | undefined;
+  assert.equal(typed?.ok, true);
+  assert.equal(typed?.value, undefined, "a grab move answered with a token");
+  assert.ok(held.length === 1 && held[0] === handles[1], "the mode got another element");
+  assert.equal(run.marked(), false, "the move waited for Enter: the mode's own Enter drops");
+});
+
+test("on a page of Firefox's own only the handles of a reorderable list take a drag, so the other ;g and ;G sources refuse with the notice, and a link never is a source", async () => {
+  for (const action of ["grab", "grab_move"]) {
+    for (const filter of ["buttons", "every", "prose", "inputs", "images", "media"]) {
+      const run = start_on("about:preferences", (root) => root.append(reorder_list().list, el("button", 300, 300)));
+      run.hint_key();
+      assert.equal((await run.collect(5, action, undefined, { filter }))?.error, "This page ignores a synthetic drag", `${action} ${filter}`);
+      assert.equal(run.held(), undefined, `${action} ${filter}: the refusal left the keys held`);
+    }
+    for (const filter of ["links", "drop", "frames", undefined]) {
+      if (action === "grab" && filter === "drop") continue;
+      const run = start_on("about:preferences", (root) => root.append(reorder_list().list));
+      run.hint_key();
+      assert.equal((await run.collect(5, action, undefined, filter === undefined ? {} : { filter }))?.ok, false, `${action} ${filter}`);
+      assert.equal(run.rows(5).length, 0, `${action} ${filter}`);
+    }
+  }
+});

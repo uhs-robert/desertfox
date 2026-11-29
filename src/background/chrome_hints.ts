@@ -30,7 +30,7 @@ export type ChromeHintSession = {
   yank?: true;
   // The notice for a copy the module made itself (`ht`): a fixed phrase, since no text comes back.
   copy_notice?: string;
-  // `grab_source`: the source pass of `;gg`. The pick's answer is the module's token for the target pass, which starts at once.
+  // `grab_source`: the source pass of `;gg` or another `;g` key. The pick's answer is the module's token for the target pass, which starts at once.
   grab_source?: true;
   // The tab the page session started on, which holds the picks of a copy until the extension reads them.
   tab_id?: number;
@@ -275,7 +275,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     if (starts !== asked_at) return { ok: false, error: STALE_START };
     // The module keeps a content page's session open after a pick only when its collect said rapid, so a toggleable session asks for it and each pick then says whether it stays.
     const toggles = chosen.rapid_toggle === true && RAPID_TOGGLE_ACTIONS.includes(chosen.action);
-    const grab_source = chosen.action === "grab" && chosen.filter === "draggable";
+    const grab_source = chosen.action === "grab" && chosen.filter !== "drop";
     const fields = { ...(grab_source && { grab_source: true as const }), ...(chosen.rapid && { rapid: true as const }), ...(toggles && { rapid_toggle: true as const }), ...(yank && { yank: true as const }), ...(copy_notice !== undefined && { copy_notice }), ...(tab_id !== undefined && { tab_id }) };
     const extra = { ...(chosen.filter !== undefined && { filter: chosen.filter }), ...((chosen.rapid || toggles) && { rapid: 1 }) };
     return begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));

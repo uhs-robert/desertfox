@@ -1,4 +1,4 @@
-// `;gg` on locked pages (browser_module/desertfox-grab.js, with the two passes of desertfox-chrome-hints.js and desertfox-content-hints.js): the source pass, the target pass, and the drop on the user's Enter.
+// `;gg` and `;Gg` on locked pages (browser_module/desertfox-grab.js, with the hint passes of desertfox-chrome-hints.js and desertfox-content-hints.js): the source pass, the target pass or the grab mode, and the drop on the user's Enter.
 // On about:preferences it reorders the search engines, on about:addons it refuses with a notice, and on a restricted host (a test host that network.dns.localDomains points at this piece's server) it reorders a page's own sortable list through the frame script.
 import { createServer } from "node:http";
 import { module_steps } from "./browser_module_steps.mjs";
@@ -91,6 +91,16 @@ export async function run_cases(context) {
     await sleep(LABELS_SEEN_MS);
   }
 
+  // The mode the module's status bar shows, and the grab mode's owner of the window.
+  const bar_mode = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? (bar.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null) : null; })()`);
+  const mode_owner = () => chrome(`(async () => Services.desertfox_browser_module.mode_owner(${W}) ?? null)()`);
+  async function wait_grab_mode(what) {
+    await poll_until(`${what}: the grab mode`, async () => (await mode_owner()) === "grab" && (await bar_mode()) === "GRAB", { timeout_ms: 5000 });
+  }
+  async function wait_no_grab_mode(what) {
+    await poll_until(`${what}: the grab mode to end`, async () => (await mode_owner()) === null && (await bar_mode()) !== "GRAB", { timeout_ms: 5000 });
+  }
+
   await setup("turn the module on, and point the test host at this piece's server as a restricted host", async () => {
     const read_pref = `(name) => !Services.prefs.prefHasUserValue(name) ? null : Services.prefs.getPrefType(name) === Services.prefs.PREF_BOOL ? Services.prefs.getBoolPref(name) : Services.prefs.getStringPref(name)`;
     const saved = await chrome(`(async () => Object.fromEntries(${JSON.stringify(TEST_PREFS)}.map((name) => [name, (${read_pref})(name)])))()`);
@@ -165,5 +175,85 @@ export async function run_cases(context) {
     await press_keys("-k", "Return");
     await poll_until("i1 to move after i3", async () => (await order()) === "i2,i3,i1", { timeout_ms: 5000 });
     await poll_until("the drop notice", async () => (await bar_message()) === "Grab dropped", { timeout_ms: 5000 });
+  });
+
+  async function open_sortable(name) {
+    await home(name);
+    await open_tab(`${origin}/sortable`);
+    await poll_until("the list to load", () => in_selected_page(`(win) => win.document.readyState === "complete" && !!win.document.getElementById("i3")`), { timeout_ms: 10000 });
+    await focus_page();
+    return () => in_selected_page(`(win) => [...win.document.querySelectorAll("li")].map((item) => item.id).join(",")`);
+  }
+
+  await tab_case(";ga on a restricted host grabs from every element, then drops on the user's Enter", async () => {
+    const order = await open_sortable("gr_every");
+    await start_hints([";", "g", "a"], ";ga");
+    await pick(`(win) => win.document.getElementById("i1")`, "i1");
+    await wait_target_pass(";ga on a restricted host");
+    await pick(`(win) => win.document.getElementById("i3")`, "i3");
+    await sleep(MARK_MS);
+    expect((await order()) === "i1,i2,i3", `the drop ran with no Enter: ${await order()}`);
+    await press_keys("-k", "Return");
+    await poll_until("i1 to move after i3", async () => (await order()) === "i2,i3,i1", { timeout_ms: 5000 });
+  });
+
+  await tab_case(";Gg on a restricted host moves the item with j and drops it on the user's Enter, and ] steps", async () => {
+    const order = await open_sortable("gr_move");
+    await start_hints([";", "G", "g"], ";Gg");
+    await pick(`(win) => win.document.getElementById("i1")`, "i1");
+    await wait_grab_mode(";Gg on a restricted host");
+    // 3 px doubled four times is 48 px, and two steps down put the pointer over i3. The bar shows one notice per tab in 250 ms, so the presses wait that out to see the last one.
+    for (let index = 0; index < 4; index++) {
+      await press_keys("-k", "bracketright");
+      await sleep(300);
+    }
+    await poll_until("the step notice", async () => (await bar_message()) === "Grab step 48 px", { timeout_ms: 5000 });
+    await press_keys("j", "j");
+    await sleep(300);
+    expect((await order()) === "i1,i2,i3", `the move dropped with no Enter: ${await order()}`);
+    await press_keys("-k", "Return");
+    await poll_until("i1 to move after i3", async () => (await order()) === "i2,i3,i1", { timeout_ms: 5000 });
+    await poll_until("the drop notice", async () => (await bar_message()) === "Grab dropped", { timeout_ms: 5000 });
+    await wait_no_grab_mode("the drop");
+  });
+
+  await tab_case(";Gg on a restricted host puts the item back on Escape and on a tab switch, and leaves no key claimed", async () => {
+    const order = await open_sortable("gr_cancel");
+    for (const end of ["Escape", "tab switch"]) {
+      await start_hints([";", "G", "g"], `;Gg before ${end}`);
+      await pick(`(win) => win.document.getElementById("i1")`, "i1");
+      await wait_grab_mode(`;Gg before ${end}`);
+      for (let index = 0; index < 4; index++) await press_keys("-k", "bracketright");
+      await press_keys("j", "j");
+      if (end === "Escape") await press_keys("-k", "Escape");
+      else await chrome(`(async () => { const g = ${W}.gBrowser; const here = g.selectedTab; g.selectedTab = g.tabs[0]; await new Promise((resolve) => setTimeout(resolve, 200)); g.selectedTab = here; })()`);
+      await wait_no_grab_mode(end);
+      await focus_page();
+      await press_keys("-k", "Return");
+      await sleep(300);
+      expect((await order()) === "i1,i2,i3", `${end} left the item dropped: ${await order()}`);
+    }
+  });
+
+  await tab_case(";Gg on about:preferences moves a search engine's handle with j and drops it on the user's Enter", async () => {
+    await home("gr_prefs_move");
+    await open_tab("about:preferences#search");
+    await poll_until("the engine list", () => in_selected_page(`(win) => (${ENGINE_ITEMS})(win).length >= 3 && !!(${engine_handle(0)})(win)`), { timeout_ms: 10000 });
+    const before = await engine_names();
+    on_teardown(() => chrome(`(async () => { const search = ${SEARCH}; for (const [index, name] of ${JSON.stringify(before)}.entries()) await search.moveEngine(search.getEngineByName(name), index); })()`));
+    await in_selected_page(`(win) => { win.document.querySelector("#engineList").scrollIntoView({ block: "center" }); return true; }`);
+    await focus_page();
+    await start_hints([";", "G", "g"], ";Gg");
+    await pick(engine_handle(0), "the first engine's handle");
+    await wait_grab_mode(";Gg on about:preferences");
+    // The rows are about 40 px apart, so 24 px steps reach the last engine in a few moves.
+    for (let index = 0; index < 3; index++) await press_keys("-k", "bracketright");
+    const rows = before.length;
+    for (let index = 0; index < rows * 2; index++) await press_keys("j");
+    await sleep(300);
+    expect(JSON.stringify(await engine_names()) === JSON.stringify(before), "the move dropped with no Enter");
+    await press_keys("-k", "Return");
+    await poll_until("the first engine to move down", async () => (await engine_names()).indexOf(before[0]) > 0, { timeout_ms: 5000 });
+    await wait_no_grab_mode("the drop");
   });
 }

@@ -26,7 +26,7 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 - `desertfox-content-hints.js`: hints on the hosts of Firefox's restricted list, in a content process: the page rule, the frame script that collects, picks and reads links there, and its transport.
 - `desertfox-media.js`: generated from `sources/media.js`, never edited. The one-shot media keys (`media.act`), the media mode and its key claim, and `media.apply` on the selected tab's top frame. Open it for the reply checks, the notices and the mode's ends.
 - `sources/media.js`: the source of `desertfox-media.js`. Its frame script `sources/media_frame.js` imports the extension's media code and goes into the file as text. `sources/frame_timers.js` gives every bundled frame script its timers.
-- `desertfox-grab.js`: generated from `sources/grab.js`, never edited. The drag of `;gg`, lent to chrome hints (`core.grab()`), and the frame script that lends the same drag to the content hints frame script. Open it for what the drop reports.
+- `desertfox-grab.js`: generated from `sources/grab.js`, never edited. The drag of `;gg` and the hold of `;Gg`, lent to chrome hints (`core.grab()`), the grab mode's keys, and the frame script that lends the drag and the hold to the content hints frame script. Open it for what the drop reports.
 - `sources/grab.js`: the source of `desertfox-grab.js`. `sources/grab_drag.js` holds the one drag both ends run, and `sources/grab_frame.js` is the frame script, with the web grab's drag code inside.
 - `install.sh`: `sudo browser_module/install.sh [--uninstall]` copies or removes every `desertfox-*.js` file here.
 

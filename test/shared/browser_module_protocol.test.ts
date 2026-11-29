@@ -84,6 +84,17 @@ test("blur_on_load is optional: kept when true or false, absent when not given, 
 });
 
 
+test("grab_step_px is kept only on the step ladder", () => {
+  for (const grab_step_px of [3, 24, 192]) {
+    const checked = validate_module_state(state({ grab_step_px }));
+    assert.ok(checked.ok && checked.value.grab_step_px === grab_step_px, String(grab_step_px));
+  }
+  for (const grab_step_px of [0, 5, 2.5, 384, "24", null]) {
+    const checked = validate_module_state(state({ grab_step_px }));
+    assert.ok(checked.ok && !("grab_step_px" in checked.value), String(grab_step_px));
+  }
+});
+
 test("a well formed state validates and keeps the args it was given", () => {
   const checked = validate_module_state(state({ keys: [{ key: "j", id: "scroll.lines", args: { count: 10001 } }] }));
   assert.ok(checked.ok, "the command schema owns the limits, so the protocol takes any whole number");
@@ -538,8 +549,10 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
 test("a notice is a small push of a listed id and a capped count, so no page text fits", () => {
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count" }, reply: false, max_bytes: 256 });
   const show = (args: unknown) => validate_message({ v: V, id: "n1", kind: "notice.show", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS);
-  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored"]);
+  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range"]);
   assert.deepEqual([MODULE_NOTICES.grab_dropped.text(), MODULE_NOTICES.grab_ignored.text()], ["Grab dropped", "This page ignores a synthetic drag"]);
+  // The grab mode's notices are the web grab's words (src/content/grab/main.ts).
+  assert.deepEqual([MODULE_NOTICES.grab_keys.text(), MODULE_NOTICES.grab_step.text(12), MODULE_NOTICES.grab_step.text(undefined), MODULE_NOTICES.grab_step_range.text()], ["Grab: h j k l move, [ ] step, Enter drops, Escape cancels", "Grab step 12 px", undefined, "A range input keeps its own step"]);
   for (const notice of MODULE_NOTICE_IDS) assert.ok(show({ tab_id: 3, notice, n: 1 }).ok, notice);
   assert.ok(show({ tab_id: 3, notice: "copied_chars" }).ok, "the count is optional");
   for (const n of [0, 1, MAX_NOTICE_COUNT]) assert.ok(show({ tab_id: 3, notice: "copied_chars", n }).ok, String(n));

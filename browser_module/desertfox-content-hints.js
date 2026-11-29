@@ -45,7 +45,7 @@
     const ALL_BITS = 7;
     // A frame script error names one of these. The text the user reads is chrome's own.
     const COLLECT_ERRORS = { not_here: "Hints do not run on this page", login_form: "Hints do not run on this page", changed: "The page changed", nothing: "Nothing to hint here" };
-    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field", image_not_loaded: "The image is not loaded", image_tainted: "The image is from another site, so it cannot be copied", image_too_large: "The image is too large to copy", image_failed: "Could not copy", play_refused: "The player refused to play" };
+    const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field", image_not_loaded: "The image is not loaded", image_tainted: "The image is from another site, so it cannot be copied", image_too_large: "The image is too large to copy", image_failed: "Could not copy", play_refused: "The player refused to play", drag_refused: "The page refused the drag" };
     const PAGE_CHANGED = "The page changed";
     const LINKS_NOT_HERE = "Links cannot be read on this page";
 
@@ -508,8 +508,11 @@
     const MAX_IMAGE_BASE64_CHARS = Math.ceil((8 * 1024 * 1024) / 3) * 4;
     const MAX_IMAGE_PIXELS = 1 << 24;
     const LINK_ACTIONS = ["tab", "background", "yank", "window"];
+    // The grabs and their sources, the same lists as chrome hints'. Only `grab` has a target pass, on `drop`.
+    const GRAB_ACTIONS = ["grab", "grab_move"];
+    const GRAB_SOURCES = ["draggable", "buttons", "every", "prose", "inputs", "images", "media"];
     function allowed_pair(action, filter) {
-      if (action === "grab" || filter === "draggable" || filter === "drop") return action === "grab" && (filter === "draggable" || filter === "drop");
+      if (GRAB_ACTIONS.includes(action) || filter === "draggable" || filter === "drop") return (action === "grab" && filter === "drop") || (GRAB_ACTIONS.includes(action) && GRAB_SOURCES.includes(filter));
       if (filter === "media") return action === "follow" || action === "yank" || action === "media_mode";
       if (action === "focus") return FOCUS_FILTERS.includes(filter);
       if (action === "follow") return filter === undefined || FOLLOW_FILTERS.includes(filter);
@@ -567,7 +570,7 @@
         if (seen.has(element) || (!guessed && !(images ? (action === IMAGE_ACTION ? image_loaded(element) : image_href(element) !== undefined) && element.checkVisibility() : source ? source.counts(element) : usable(element)))) continue;
         seen.add(element);
         // A play or a pause changes nothing the page keeps, so a media target acts at once on every page.
-        const flags = images ? LINK_BIT : filter === "media" || action === "grab" ? 0 : flags_of(element, page);
+        const flags = images ? LINK_BIT : filter === "media" || GRAB_ACTIONS.includes(action) ? 0 : flags_of(element, page);
         if (needs_link(action, filter, images) && !(images || link_counts(element, flags, action))) continue;
         const box = box_of(element);
         const center_x = box.left + box.width / 2;
@@ -651,7 +654,7 @@
         const { shown } = target;
         rows.push([id, shown.left, shown.top, shown.width, shown.height, target.flags]);
         // A grab sends no text of the page.
-        const text = action === "grab" ? null : text_of(target.element);
+        const text = GRAB_ACTIONS.includes(action) ? null : text_of(target.element);
         text_chars += text?.length ?? 0;
         texts.push(text_chars <= MAX_TEXTS_CHARS ? text : null);
       }
@@ -683,7 +686,7 @@
         if (options.filter === "drop") {
           if (!grab_source_holds(held_source, inner) || !grab_routes()) return reply({ error: "changed" });
           grab_source = held_source;
-        } else if (action === "grab" && !grab_routes()) return reply({ error: "not_here" });
+        } else if (GRAB_ACTIONS.includes(action) && !grab_routes()) return reply({ error: "not_here" });
         const found = collect_targets(win, doc, typeof action === "string" ? action : "follow", page, options.filter);
         if (found.length === 0) {
           release_grab_source();
@@ -814,7 +817,7 @@
         const now = box_of(element);
         if (Math.abs(now.left - target.box.left) > MOVED_PX || Math.abs(now.top - target.box.top) > MOVED_PX) return reply({ ok: false, error: "moved" });
         if (identity_of(element, owner.page) !== target.identity) return reply({ ok: false, error: "changed" });
-        if (owner.action === "grab") return grab_pick(owner, target, confirmed, reply);
+        if (GRAB_ACTIONS.includes(owner.action)) return grab_pick(owner, target, confirmed, reply);
         if (owner.action === "focus") {
           if (owner.filter !== "frames" && !element.hasAttribute("tabindex") && element.tabIndex < 0) {
             element.setAttribute("tabindex", "-1");
@@ -871,8 +874,10 @@
     });
 
     // The source pick keeps the element for the target pass. The drop runs only with `confirmed: true`, on a source that is still the one drawn, and answers only whether the page took it.
+    // A `grab_move` pick presses the element at once and leaves it to the grab feature's frame script, which moves it on chrome's keys and drops it on the user's Enter.
     function grab_pick(owner, target, confirmed, reply) {
-      if (owner.filter === "draggable") {
+      if (owner.action === "grab_move") return reply(grab_routes()?.hold?.(target.element) === true ? { ok: true } : { ok: false, error: "drag_refused" });
+      if (owner.filter !== "drop") {
         hold_grab_source({ element: target.element, inner: owner.inner, url: owner.url });
         return reply({ ok: true });
       }
