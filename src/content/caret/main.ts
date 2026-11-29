@@ -247,7 +247,7 @@ const handle_object = (args: Record<string, unknown>): Outcome | undefined => {
   find_mode.end();
   const open = sessions.require_("visual");
   if (typeof open !== "object") return no_session(open);
-  const cursor = select_object(open.model_.text, open.cursor, args as Parameters<typeof select_object>[2]);
+  const cursor = select_object(open.model_.text, open.cursor, args as Parameters<typeof select_object>[2], args.count as number);
   if (!cursor) return { ok: false, message: `No ${args.object} here` };
   open.cursor = cursor;
   open.goal_x_ = undefined;

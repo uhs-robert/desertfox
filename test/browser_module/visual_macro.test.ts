@@ -235,6 +235,21 @@ test("v i w records as two rows, i w by visual mode, and a replayed i w picks th
   assert.deepEqual(await w.replay("caret:i w"), { ok: false, error: "Not in caret mode" });
 });
 
+test("a replayed 3iw on a one-letter word grows it by the count, as vim does", async () => {
+  const w = world({ text: "a b c" });
+  const node = (w.shown.document["body"] as { childNodes: { childNodes: unknown[] }[] }).childNodes[0]!.childNodes[0];
+  const ends: number[][] = [];
+  w.shown.selection.setBaseAndExtent = function (anchor: unknown, anchor_offset: number, focus: unknown, focus_offset: number) {
+    Object.assign(this, { anchorNode: anchor, anchorOffset: anchor_offset, focusNode: focus, focusOffset: focus_offset });
+    ends.push([anchor_offset, focus_offset]);
+  };
+  w.run("mode.caret");
+  w.type("v");
+  Object.assign(w.shown.selection, { rangeCount: 1, anchorNode: node, anchorOffset: 0, focusNode: node, focusOffset: 1 });
+  assert.deepEqual(await w.replay("visual:i w\nvisual_line:i w", 3), { ok: true });
+  assert.deepEqual(ends.at(-1), [0, 3], "a b");
+});
+
 test("a replayed Escape ends the mode, and a replayed row clears a half-typed prefix and count", async () => {
   const w = world();
   w.run("mode.caret");

@@ -138,14 +138,20 @@
     if (at < 0) return void 0;
     return { anchor: first, caret: scope === "inner" ? units[at].to - 1 : around_end(units, at) };
   }
-  function select_object(text, cursor, { object, scope }) {
+  function select_object(text, cursor, { object, scope }, count = 1) {
     const reach = Math.max(cursor.anchor, cursor.caret);
     if (text[cursor.caret] === "\n" || cursor.anchor !== cursor.caret && text[reach + 1] === "\n") return void 0;
     const start = text.lastIndexOf("\n", cursor.caret - 1) + 1;
     const newline = text.indexOf("\n", cursor.caret);
     const line = text.slice(start, newline < 0 ? text.length : newline);
     const units = (object === "word" ? word_units : sentence_units)(line, start);
-    return cursor.anchor === cursor.caret ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
+    let selected = cursor.anchor === cursor.caret ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
+    for (let step = 1; step < count && selected; step++) {
+      const grown = grow(units, selected, scope);
+      if (!grown) break;
+      selected = grown;
+    }
+    return selected;
   }
 
   // browser_module/sources/visual_text.js
@@ -838,21 +844,15 @@
         const { text } = text_window;
         const [anchor, caret] = [record.anchor, record.focus].map(({ node, offset }) => text_window.index_at(node, offset));
         if (anchor === void 0 || caret === void 0) return;
-        const start2 = { anchor: clamp_index(text, anchor), caret: clamp_index(text, caret) };
-        let cursor = start2;
-        for (let step = 0; step < count; step++) {
-          const next = select_object_within_cap(text, cursor, TEXT_OBJECTS.get(op));
-          if (!next) break;
-          cursor = next;
-        }
-        if (cursor === start2) return;
+        const cursor = select_object_within_cap(text, { anchor: clamp_index(text, anchor), caret: clamp_index(text, caret) }, TEXT_OBJECTS.get(op), count);
+        if (!cursor) return;
         [record.anchor, record.focus] = [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
         paint_ends(record, selection, page_text);
         show_focus(record.doc, selection);
       }
-      function select_object_within_cap(text, cursor, object) {
+      function select_object_within_cap(text, cursor, object, count) {
         if (line_length_at(text, cursor.caret) > MAX_OBJECT_LINE_CHARS) return void 0;
-        return select_object(text, cursor, object);
+        return select_object(text, cursor, object, count);
       }
       function line_length_at(text, index) {
         const line_start = text.lastIndexOf("\n", index - 1) + 1;
