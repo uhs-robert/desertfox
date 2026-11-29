@@ -202,12 +202,13 @@ export async function run_cases(context) {
     await start_hints([";", "G", "g"], ";Gg");
     await pick(`(win) => win.document.getElementById("i1")`, "i1");
     await wait_grab_mode(";Gg on a restricted host");
-    // 3 px doubled four times is 48 px, and two steps down put the pointer over i3. The bar shows one notice per tab in 250 ms, so the presses wait that out to see the last one.
-    for (let index = 0; index < 4; index++) {
-      await press_keys("-k", "bracketright");
+    // 3 px doubled four times is 48 px, and two steps down put the pointer over i3.
+    // The bar shows one notice per tab in 250 ms and drops the rest, so each press waits for its own notice.
+    for (const px of [6, 12, 24, 48]) {
       await sleep(300);
+      await press_keys("-k", "bracketright");
+      await poll_until(`the ${px} px step notice`, async () => (await bar_message()) === `Grab step ${px} px`, { timeout_ms: 5000 });
     }
-    await poll_until("the step notice", async () => (await bar_message()) === "Grab step 48 px", { timeout_ms: 5000 });
     await press_keys("j", "j");
     await sleep(300);
     expect((await order()) === "i1,i2,i3", `the move dropped with no Enter: ${await order()}`);
