@@ -42,6 +42,7 @@ import {
   MAX_CHROME_HINT_KEY_TOKENS,
   MAX_SIDEBAR_KEY_TOKENS,
   sidebar_keys_of,
+  STRIP_FIND_COMMAND_IDS,
   SIDEBAR_ONCE_KIND,
   HELD_KEYS_TAKE_KIND,
   MAX_HELD_KEY_CHARS,
@@ -160,7 +161,8 @@ export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: C
 }
 
 // The sidebar mode's keys of one or two tokens (`gg`) whose leaf runs one sidebar command, in key order. The rest of the mode stays out: the module runs nothing else there.
-export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): SidebarKeyRow[] {
+// The `strip_find` commands go only to a module that says that hello feature, since an older module knows neither id.
+export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, strip_find = false): SidebarKeyRow[] {
   const sidebar_tree = (keymap?.modes as Record<string, TreeNode | undefined> | undefined)?.sidebar;
   const rows: SidebarKeyRow[] = [];
   const walk = (node: TreeNode | undefined, keys: string[]): void => {
@@ -171,7 +173,7 @@ export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: 
     }
     if (keys.length === 0 || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) return;
     const { invocation, capture, register } = node.steps[0]!;
-    if (capture === undefined && register === undefined && invocation.prompt === undefined && is_sidebar_command_id(invocation.id) && check_args(invocation.id, invocation.args)) rows.push({ keys, id: invocation.id });
+    if (capture === undefined && register === undefined && invocation.prompt === undefined && is_sidebar_command_id(invocation.id) && (strip_find || !STRIP_FIND_COMMAND_IDS.includes(invocation.id)) && check_args(invocation.id, invocation.args)) rows.push({ keys, id: invocation.id });
   };
   walk(sidebar_tree, []);
   const sorted = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_KEY_ROWS);
@@ -644,6 +646,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_hint_media = false;
   // The same for `hint_inspect`, the inspect pick on frames.
   let hello_hint_inspect = false;
+  // The same for `strip_find`: the module runs the find line of the vertical strip, so it gets the n and N rows of the sidebar table.
+  let hello_strip_find = false;
   // The same for `which_key_256`: without it the module drops a table of more than 64 panels whole, so the table is trimmed to that.
   let hello_which_key_256 = false;
   // The same for `hint_grab`, the drag of `;gg`.
@@ -873,6 +877,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const had_hint_grab = hello_hint_grab;
     hello_hint_grab = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_grab");
     hello_hint_media = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_media");
+    const had_strip_find = hello_strip_find;
+    hello_strip_find = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_find");
     const had_media_mode = hello_media_mode;
     hello_media_mode = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_media_mode");
     const had_item_mode = hello_item_mode;
@@ -882,7 +888,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const had_cmdline_hints = hello_cmdline_hints;
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_item_mode !== had_item_mode || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_item_mode !== had_item_mode || hello_caret_keys !== had_caret_keys || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -907,6 +913,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_hint_frames = false;
       hello_hint_visuals = false;
       hello_hint_inspect = false;
+      hello_strip_find = false;
       hello_hint_grab = false;
       hello_which_key_256 = false;
       hello_hint_media = false;
@@ -938,7 +945,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const stored = disabled ? undefined : await deps.read_keymap();
     const recording = (await deps.read_recording?.()) === true;
     const keymap = keymap_while_recording(stored, recording);
-    const sidebar_keys = sidebar_rows_of(keymap, deps.check_args);
+    const sidebar_keys = sidebar_rows_of(keymap, deps.check_args, hello_strip_find);
     const tab_range_keys = tab_range_rows_of(keymap, deps.check_args);
     const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
     // A tree over its cap is left out, and the module falls back to the single keys, which stay.

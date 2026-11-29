@@ -17,6 +17,8 @@ export const STYLE = `
   position: fixed; right: 16px; bottom: calc(44px * var(--desertfox-font-scale, 1)); max-width: calc(100vw - 32px);
   font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family, system-ui, sans-serif));
 }
+/* The status bar replaces the mode badge, so the panel needs no room for it. */
+.desertfox-whichkey.bar { bottom: 16px; }
 .frame { background: var(--border); padding: 1px; }
 .body { box-sizing: border-box; background: var(--bg); color: var(--fg); padding: 14px 14px 8px; overflow: auto; max-height: calc(100vh - 98px * var(--desertfox-font-scale, 1)); }
 .round, .round .body { border-radius: var(--desertfox-radius, 6px); }

@@ -1,8 +1,11 @@
+import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { NEEDS_MODULE, browser_module_call } from "../background/browser_module_call.ts";
 import type { CallResult } from "../background/browser_module_call.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { cleaned_module_selection } from "../background/selection_ask.ts";
 import { MAX_FIND_CHARS } from "../shared/find_line.ts";
+import type { StripFindStep } from "../shared/find_line.ts";
+import { STRIP_FIND_STEPS } from "../shared/find_line.ts";
 import type { FindDirection } from "../shared/find_line.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext, ParamDef } from "../shared/command.ts";
@@ -83,6 +86,9 @@ export function find_toast_of(reply: FindReply, text: string): { message: string
   return { message: `${reply.current}/${capped ? reply.limit : reply.total}${capped ? "+" : ""}${wrapped}`, kind: "info" };
 }
 
+// A strip find has at most one match per tab, so this stands for "no limit" in the toast's count.
+const STRIP_FIND_LIMIT = 1_000_000;
+
 export type FindPageDeps = {
   is_private: (ctx: CommandContext) => Promise<boolean>;
   // The command line over the tab as a find line, or false when no panel opened.
@@ -116,6 +122,14 @@ export function make_find_page_handlers(deps: FindPageDeps) {
     await show(ctx, await deps.call("find.search", { tab_id, text, backwards: direction === "backward" ? 1 : 0 }), text);
   };
   return {
+    // The strip find line's keys: each typed text, Enter and Escape go to the module, which owns the matches. Only Enter toasts, with the page find's words.
+    strip: async (ctx: CommandContext, args: { step: StripFindStep; text: string }): Promise<void> => {
+      const tab_id = tab_of(ctx);
+      if (await deps.is_private(ctx)) throw new RuntimeRefusal(FIND_PRIVATE_REFUSAL);
+      const answer = await deps.call("strip_find.search", { tab_id, text: args.text, step: STRIP_FIND_STEPS.indexOf(args.step) });
+      if (args.step === "commit") await show(ctx, answer, args.text);
+      else if (!answer.ok) throw refusal_of(answer.error);
+    },
     // `/` and `?` open the find line. `*` and `#` search the selected text at once.
     open: async (ctx: CommandContext, args: { direction: FindDirection; source: "typed" | "word" }): Promise<void> => {
       const tab_id = tab_of(ctx);
@@ -138,9 +152,39 @@ export function make_find_page_handlers(deps: FindPageDeps) {
   };
 }
 
+export type StripFindDeps = {
+  is_private: (tab_id: number) => Promise<boolean>;
+  // The command line over the tab as a strip find line, or false when no panel opened.
+  open_line: (tab_id: number) => Promise<boolean>;
+  refuse: (tab_id: number, message: string) => Promise<unknown>;
+  toast: (tab_id: number, message: string, kind: "info" | "warning") => Promise<void>;
+};
+
+// What the module sends from the vertical strip. The tab id is a fact chrome read. A refusal is a notice and no throw, since the key is already taken. A refused kind (an older DesertFox) is what sends the module back to Firefox's all tabs panel.
+export function create_strip_find_handlers(deps: StripFindDeps) {
+  const whole = (value: unknown, max: number): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max;
+  return {
+    "strip_find.ask": async (args: ModuleArgs): Promise<void> => {
+      const tab_id = args.tab_id;
+      if (typeof tab_id !== "number" || !Number.isInteger(tab_id)) throw new RuntimeRefusal("No tab to search from");
+      if (await deps.is_private(tab_id)) return void (await deps.refuse(tab_id, FIND_PRIVATE_REFUSAL));
+      if (!(await deps.open_line(tab_id))) await deps.refuse(tab_id, "The find line needs the browser module's command line panel");
+    },
+    "strip_find.report": async (args: ModuleArgs): Promise<void> => {
+      const { tab_id, result, current, total } = args;
+      if (typeof tab_id !== "number" || !Number.isInteger(tab_id) || !whole(result, FINDER_WRAPPED) || !whole(current, STRIP_FIND_LIMIT) || !whole(total, STRIP_FIND_LIMIT)) return;
+      if (await deps.is_private(tab_id)) return void (await deps.refuse(tab_id, FIND_PRIVATE_REFUSAL));
+      const toast = find_toast_of({ result, current, total, limit: STRIP_FIND_LIMIT }, "");
+      await deps.toast(tab_id, toast.message, toast.kind);
+    },
+  };
+}
+
 // `main.ts` wires the panel once it has built it, as it does for the tab insert hold.
 let open_find_line: FindPageDeps["open_find_line"] | undefined;
 export const wire_find_line = (open: FindPageDeps["open_find_line"]): void => void (open_find_line = open);
+let open_strip_find_line: StripFindDeps["open_line"] | undefined;
+export const wire_strip_find_line = (open: StripFindDeps["open_line"]): void => void (open_strip_find_line = open);
 
 const find_page = make_find_page_handlers({
   is_private: async (ctx) => ctx.tab_id !== undefined && (await ignore_refusal(browser.tabs.get(ctx.tab_id)))?.incognito === true,
@@ -153,6 +197,17 @@ const find_page = make_find_page_handlers({
   toast: (ctx, message, kind) => show_toast_on_tab(ctx, "find_page", message, kind),
 });
 
+const is_private_tab = async (tab_id: number): Promise<boolean> => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito === true;
+
+// The module's two messages of the strip find. `main.ts` hands them to the browser module's handler list, with the notice of a refusal.
+export const make_strip_find_handlers = (refuse: StripFindDeps["refuse"]) =>
+  create_strip_find_handlers({
+    is_private: is_private_tab,
+    open_line: async (tab_id) => (open_strip_find_line ? refused_as(open_strip_find_line(tab_id), false) : false),
+    refuse,
+    toast: (tab_id, message, kind) => show_toast_on_tab({ tab_id }, "find_strip", message, kind),
+  });
+
 const FIND_DIRECTION_PARAM = { name: "direction", type: "enum", values: FIND_DIRECTIONS, default: "forward", value_labels: { backward: "backward" }, description: { backward: "Search up the page, and let n go up." } } as const satisfies ParamDef;
 
 define("find.page", {
@@ -164,6 +219,20 @@ define("find.page", {
   runs_in: "background",
   repeatable: false,
   run: (ctx, args) => find_page.open(ctx, args),
+});
+
+define("find.strip", {
+  completion: "hidden",
+  label: "Find tabs",
+  intent: "Find tabs in the vertical tab strip by title or address. The strip find line runs it: each typed text highlights the matches, Enter focuses the first one and Escape clears the highlight.",
+  params: [
+    { name: "step", type: "enum", values: STRIP_FIND_STEPS, default: "type", value_labels: { commit: "commit", end: "end" }, description: { commit: "Focus the first match.", end: "Clear the highlight and keep the text for n and N." } },
+    { name: "text", type: "string", optional: true, pattern: FIND_TEXT_PATTERN, description: "Match this text in tab titles and addresses." },
+  ],
+  bridge: false,
+  runs_in: "background",
+  repeatable: false,
+  run: (ctx, args) => find_page.strip(ctx, args),
 });
 
 define("find.page_text", {

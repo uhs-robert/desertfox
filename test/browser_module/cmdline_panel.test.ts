@@ -240,6 +240,21 @@ test("a docked toolbox anchors the panel to the tab's whole browser container, a
   assert.equal(world.log.includes("focus opener"), false, "not the page");
 });
 
+test("a strip find line gives the focus back to the strip item that had it, and a plain line gives it to the page", async () => {
+  const strip = devtools_world();
+  const item = { isConnected: true, ownerDocument: { documentURI: "chrome://browser/content/browser.xhtml", defaultView: { focus: () => strip.log.push("focus window") } }, focus: () => strip.log.push("focus strip item") };
+  strip.win.document.commandDispatcher = { focusedElement: item };
+  assert.deepEqual(await strip.ask({ tab_id: 7, strip: 1 }), OPENED);
+  strip.browser()!.fire("DOMWindowClose");
+  assert.deepEqual(strip.log.slice(-2), ["focus window", "focus strip item"]);
+  assert.equal(strip.log.includes("focus opener"), false);
+  const plain_line = devtools_world();
+  plain_line.win.document.commandDispatcher = { focusedElement: item };
+  await plain_line.ask({ tab_id: 7 });
+  plain_line.browser()!.fire("DOMWindowClose");
+  assert.equal(plain_line.log.at(-1), "focus opener");
+});
+
 test("a tab switch while the panel shows closes it and leaves the focus alone, also from a docked toolbox", async () => {
   const world = devtools_world();
   world.container.docked = true;

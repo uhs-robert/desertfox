@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FIND_TEXT_PATTERN, find_reply_of, find_toast_of, make_find_page_handlers, FIND_NEEDS_NEWER_MODULE, FIND_PRIVATE_REFUSAL } from "../../src/commands/find.ts";
+import { FIND_TEXT_PATTERN, find_reply_of, find_toast_of, make_find_page_handlers, create_strip_find_handlers, FIND_NEEDS_NEWER_MODULE, FIND_PRIVATE_REFUSAL } from "../../src/commands/find.ts";
 import { cleaned_find_text } from "../../src/shared/find_line.ts";
-import type { FindPageDeps } from "../../src/commands/find.ts";
+import type { FindPageDeps, StripFindDeps } from "../../src/commands/find.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 
 const CTX: CommandContext = { tab_id: 7, window_id: 1, frame_id: 0, mode: "normal" };
@@ -122,4 +122,61 @@ test("the schema counts code points and lets through what the cleaning keeps", (
 test("a core with no find handler gets the install hint", async () => {
   const { handlers } = make({ call: async () => ({ ok: false, error: "no handler for this kind" }) });
   await assert.rejects(handlers.text(CTX, { text: "x", direction: "forward" }), new RegExp(FIND_NEEDS_NEWER_MODULE));
+});
+
+test("each key of the strip find goes to the module as a typed step, and only Enter toasts", async () => {
+  const { handlers, log } = make();
+  await handlers.strip(CTX, { step: "type", text: "ab" });
+  await handlers.strip(CTX, { step: "end", text: "" });
+  assert.deepEqual(log.toasts, []);
+  await handlers.strip(CTX, { step: "commit", text: "ab" });
+  assert.deepEqual(log.calls, [["strip_find.search", { tab_id: 7, text: "ab", step: 0 }], ["strip_find.search", { tab_id: 7, text: "", step: 2 }], ["strip_find.search", { tab_id: 7, text: "ab", step: 1 }]]);
+  assert.deepEqual(log.toasts, ["info: 3/12"]);
+});
+
+test("the strip find refuses a private tab before it sends the text, and says so when the module is older", async () => {
+  const private_tab = make({ is_private: async () => true });
+  await assert.rejects(private_tab.handlers.strip(CTX, { step: "type", text: "a" }), new RegExp(FIND_PRIVATE_REFUSAL));
+  assert.deepEqual(private_tab.log.calls, []);
+  const older = make({ call: async () => ({ ok: false, error: "no handler for this kind" }) });
+  await assert.rejects(older.handlers.strip(CTX, { step: "type", text: "a" }), new RegExp(FIND_NEEDS_NEWER_MODULE));
+  await assert.rejects(older.handlers.strip(CTX, { step: "commit", text: "a" }), new RegExp(FIND_NEEDS_NEWER_MODULE));
+});
+
+function make_strip(over: Partial<StripFindDeps> = {}) {
+  const log = { opened: [] as number[], refused: [] as string[], toasts: [] as string[] };
+  const handlers = create_strip_find_handlers({
+    is_private: async () => false,
+    open_line: async (tab_id) => (log.opened.push(tab_id), true),
+    refuse: async (_tab, message) => void log.refused.push(message),
+    toast: async (_tab, message, kind) => void log.toasts.push(`${kind}: ${message}`),
+    ...over,
+  });
+  return { handlers, log };
+}
+
+test("the strip's ask opens the line over its tab, and refuses a private tab or a missing panel with a notice", async () => {
+  const { handlers, log } = make_strip();
+  await handlers["strip_find.ask"]({ tab_id: 7 });
+  assert.deepEqual(log.opened, [7]);
+  const private_tab = make_strip({ is_private: async () => true });
+  await private_tab.handlers["strip_find.ask"]({ tab_id: 7 });
+  assert.deepEqual([private_tab.log.opened, private_tab.log.refused], [[], [FIND_PRIVATE_REFUSAL]]);
+  const no_panel = make_strip({ open_line: async () => false });
+  await no_panel.handlers["strip_find.ask"]({ tab_id: 7 });
+  assert.match(no_panel.log.refused[0]!, /needs the browser module's command line panel/);
+  await assert.rejects(handlers["strip_find.ask"]({}), /No tab/);
+});
+
+test("n and N in the strip toast the place, the wrap and a miss as the page find does, and a bad report shows nothing", async () => {
+  const { handlers, log } = make_strip();
+  await handlers["strip_find.report"]({ tab_id: 7, result: 0, current: 2, total: 5 });
+  await handlers["strip_find.report"]({ tab_id: 7, result: 2, current: 1, total: 5 });
+  await handlers["strip_find.report"]({ tab_id: 7, result: 1, current: 0, total: 0 });
+  assert.deepEqual(log.toasts, ["info: 2/5", "info: 1/5 (wrapped)", "warning: No match"]);
+  for (const bad of [{ tab_id: 7, result: 3, current: 1, total: 1 }, { tab_id: 7, result: 0, current: -1, total: 1 }, { tab_id: 7, result: 0, current: 1.5, total: 1 }, { tab_id: 7, result: 0, current: 1, total: 99999999 }, { result: 0, current: 1, total: 1 }]) await handlers["strip_find.report"](bad);
+  assert.equal(log.toasts.length, 3);
+  const private_tab = make_strip({ is_private: async () => true });
+  await private_tab.handlers["strip_find.report"]({ tab_id: 7, result: 0, current: 1, total: 1 });
+  assert.deepEqual([private_tab.log.toasts, private_tab.log.refused], [[], [FIND_PRIVATE_REFUSAL]]);
 });

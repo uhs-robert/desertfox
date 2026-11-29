@@ -66,6 +66,8 @@ function make_node(doc: FakeDocument, localName: string, more: Partial<FakeNode>
     focused: 0,
     getAttribute: (name: string) => node.attributes[name] ?? null,
     hasAttribute: (name: string) => name in node.attributes,
+    setAttribute: (name: string, value: string) => void (node.attributes[name] = value),
+    removeAttribute: (name: string) => void delete node.attributes[name],
     getRootNode: () => doc,
     closest: (selector: string) => (inside !== undefined && selector === `#${inside}` ? node : null),
     focus() {
@@ -366,7 +368,7 @@ test("/ focuses the panel's search box", () => {
   assert.equal(box.focused, 1);
 });
 
-test("in the vertical strip j and k move the strip's focus, gg and G go to the ends, Enter selects, d closes and / opens the all tabs panel", () => {
+test("in the vertical strip j and k move the strip's focus, gg and G go to the ends, Enter selects, d closes and / asks for the find line", () => {
   const { win, strip_tabs, label, tab_container, removed, all_tabs_panel, focus, press, typed } = setup({ vertical: true });
   win.gBrowser.selectedTab = strip_tabs[0];
   focus(strip_tabs[0]!);
@@ -388,7 +390,7 @@ test("in the vertical strip j and k move the strip's focus, gg and G go to the e
   assert.ok(press("d").prevented);
   assert.deepEqual(removed, [strip_tabs[2]]);
   assert.ok(press("/").prevented);
-  assert.deepEqual(all_tabs_panel, [1]);
+  assert.deepEqual(all_tabs_panel, [], "the all tabs panel opened before the extension refused the find");
   assert.deepEqual(typed, [], "the strip typed arrow keys");
 });
 
@@ -1487,8 +1489,7 @@ test("Escape ends the range at once, and a key off the table ends it with the ta
   press("j");
   assert.equal(tab_container.ariaFocusedItem, label);
   await start();
-  assert.ok(press("/").prevented);
-  assert.deepEqual(all_tabs_panel, [1], "/ did not run as a sidebar key");
+  assert.ok(press("/").prevented, "/ did not run as a sidebar key");
   await settle();
   assert.deepEqual(runs().map((args) => args?.["keys"]), ["v", "<Escape>", "v", "<Escape>"]);
 });
@@ -1780,6 +1781,18 @@ test("a key no sidebar row binds runs its native leaf on the selected tab, the f
   press("j");
   run_timers();
   assert.deepEqual([typed, scrolls().length], [["ArrowDown"], 1]);
+});
+
+test("n and N fall through to the page keys in a panel as before, while d there still does not", () => {
+  const tree = { ...FALL_TREE, children: { ...FALL_TREE.children, n: "forward", N: "forward", d: "forward" } };
+  const { panel_doc, focus, press, runs, run_timers } = fall_setup({ written: state({ tree, sidebar_keys: FIND_ROWS }) });
+  focus(panel_row(panel_doc));
+  assert.ok(press("n").prevented, "n did not reach the walk");
+  run_timers();
+  assert.ok(press("N").prevented, "N did not reach the walk");
+  assert.deepEqual(runs(), [{ keys: "n", count: 0 }, { keys: "N", count: 0 }]);
+  press("d");
+  assert.equal(runs().length, 2, "d in a panel reached the page tree");
 });
 
 test("a forwarded key goes out as a run, a prefix holds for its next key, and no root list stays up", async () => {
@@ -2302,4 +2315,208 @@ test("c on the tab that is already active changes no selection and puts none bac
   env.press("c");
   env.press("Escape");
   assert.equal(env.win.gBrowser.selectedTab, env.strip_tabs[0]);
+});
+
+// ---- The find in the vertical strip: `/` opens the extension's line, `strip_find.search` matches and highlights, n and N move.
+
+const FIND_ROWS = [...SIDEBAR_KEYS, { keys: ["n"], id: "sidebar.find_next" }, { keys: ["N"], id: "sidebar.find_prev" }];
+type Sent = { id: string; kind: string; args: Record<string, unknown> };
+
+function find_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = setup({ vertical: true, written: state({ sidebar_keys: FIND_ROWS }), ...options });
+  const tab_labels: [string, string][] = [["Inbox", "https://mail.example.org/"], ["Docs", "https://wiki.example.org/inbox"], ["News", "https://news.example.net/"]];
+  env.strip_tabs.forEach((node, index) => Object.assign(node, { label: tab_labels[index]![0], linkedBrowser: { currentURI: { spec: tab_labels[index]![1] } } }));
+  const sheets: string[] = [];
+  Object.assign(env.win.windowUtils as Record<string, unknown>, { USER_SHEET: 2, loadSheetUsingURIString: (uri: string) => sheets.push(`load ${uri.slice(0, 20)}`), removeSheetUsingURIString: () => sheets.push("remove") });
+  const from_module = () => plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as (Sent & { reply_to?: string; ok?: boolean; value?: string; error?: string })[];
+  const sent = (kind: string) => from_module().filter((message) => message.kind === kind);
+  const tab_id = (env.win as unknown as { ChromeUtils: { importESModule(url: string): { ExtensionParent: { apiManager: { global: { tabTracker: { getId(tab: unknown): number } } } } } } }).ChromeUtils.importESModule("x").ExtensionParent.apiManager.global.tabTracker.getId(env.tab);
+  Object.assign(env.tab, { closing: false });
+  let next = 0;
+  // The extension's `strip_find.search`, and the module's reply.
+  async function search(text: string, step: number, id = tab_id) {
+    const request = `s${next++}`;
+    const list = (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as unknown[]).slice(-10);
+    env.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, id: request, kind: "strip_find.search", args: { tab_id: id, text, step }, sent_at: Date.now() }]);
+    for (let turn = 0; turn < 8; turn++) await settle();
+    const reply = from_module().find((message) => message.reply_to === request);
+    assert.ok(reply, "no reply");
+    return { ok: reply.ok, error: reply.error, value: reply.value === undefined ? undefined : (JSON.parse(reply.value) as { result: number; current: number; total: number }) };
+  }
+  const marks = () => env.strip_tabs.map((node) => node.attributes["desertfox-strip-find"] ?? "");
+  const reports = () => sent("strip_find.report").map((message) => [message.args["result"], message.args["current"], message.args["total"]]);
+  env.focus(env.strip_tabs[0]!);
+  return { ...env, sheets, sent, search, marks, reports, tab_id };
+}
+
+test("a typed text highlights the tabs whose title or address holds it, and an empty text clears them", async () => {
+  const { search, marks, sheets } = find_setup();
+  assert.deepEqual((await search("inbox", 0)).value, { result: 0, current: 0, total: 2, limit: 1000000 } as never, "the title Inbox and the address of Docs both hold inbox");
+  assert.deepEqual(marks(), ["match", "match", ""]);
+  assert.equal(sheets.filter((line) => line.startsWith("load")).length, 1);
+  assert.equal((await search("news.example.net", 0)).value?.total, 1, "an address alone matches");
+  assert.deepEqual(marks(), ["", "", "match"]);
+  assert.equal((await search("", 0)).value?.total, 0);
+  assert.deepEqual(marks(), ["", "", ""]);
+  assert.equal(sheets.at(-1), "remove");
+  assert.equal((await search("zzz", 0)).value?.result, 1, "no match is the Finder's not found code");
+});
+
+test("a capital letter in the text makes it match case, as the page find does", async () => {
+  const { search, marks } = find_setup();
+  await search("DOCS", 0);
+  assert.deepEqual(marks(), ["", "", ""]);
+  await search("Docs", 0);
+  assert.deepEqual(marks(), ["", "match", ""]);
+  await search("docs", 0);
+  assert.deepEqual(marks(), ["", "match", ""]);
+});
+
+test("Enter focuses the first match through the strip's own focus and marks it current", async () => {
+  const { search, marks, strip_tabs, tab_container } = find_setup();
+  const reply = await search("example", 1);
+  assert.deepEqual(reply.value, { result: 0, current: 1, total: 3, limit: 1000000 } as never);
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[0]);
+  assert.deepEqual(marks(), ["current", "match", "match"]);
+  assert.equal((await search("nothing at all", 1)).value?.result, 1);
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[0], "an Enter with no match moved the focus");
+});
+
+test("n and N move between the matches, wrap round and report the place for the toast", async () => {
+  const { search, press, marks, strip_tabs, tab_container, reports } = find_setup();
+  await search("example", 1);
+  press("n");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[1]);
+  assert.deepEqual(marks(), ["match", "current", "match"]);
+  press("n");
+  press("n");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[0], "n did not wrap");
+  press("N");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[2], "N did not wrap");
+  press("N");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[1]);
+  assert.deepEqual(reports(), [[0, 2, 3], [0, 3, 3], [2, 1, 3], [2, 3, 3], [0, 2, 3]]);
+});
+
+test("Escape clears the highlight and keeps the text, so n and N still move, with no highlight", async () => {
+  const { search, press, marks, sheets, strip_tabs, tab_container, reports } = find_setup();
+  await search("example", 1);
+  assert.equal((await search("", 2)).ok, true);
+  assert.deepEqual(marks(), ["", "", ""]);
+  assert.equal(sheets.at(-1), "remove");
+  press("n");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[1]);
+  assert.deepEqual(marks(), ["", "", ""], "n showed the highlight again");
+  assert.deepEqual(reports(), [[0, 2, 3]]);
+});
+
+test("Escape in the strip clears the highlight too, and the text stays for n", async () => {
+  const { search, press, marks, strip_tabs, tab_container } = find_setup();
+  await search("inbox", 0);
+  press("Escape");
+  assert.deepEqual(marks(), ["", "", ""]);
+  tab_container.ariaFocusedItem = strip_tabs[0]!;
+  press("n");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[1]);
+});
+
+test("a line that closes with no Enter or Escape clears the highlight, and one that ends with Enter keeps it", async () => {
+  const env = find_setup();
+  let hide: (() => void) | undefined;
+  const line = { state: "open", addEventListener: (_type: string, listener: () => void) => void (hide = listener) };
+  Object.assign(env.main_doc, { getElementById: (id: string) => (id === "desertfox-cmdline-panel" ? line : null) });
+  await env.search("inbox", 0);
+  assert.deepEqual(env.marks(), ["match", "match", ""]);
+  hide!();
+  assert.deepEqual(env.marks(), ["", "", ""], "a click away left the highlight");
+  await env.search("inbox", 0);
+  await env.search("inbox", 1);
+  hide!();
+  assert.deepEqual(env.marks(), ["current", "match", ""], "Enter's highlight was cleared when the line hid");
+});
+
+test("a tab in a collapsed group and a hidden tab are skipped", async () => {
+  const { search, marks, group, strip_tabs } = find_setup();
+  group.collapsed = true;
+  assert.equal((await search("example", 0)).value?.total, 2, "the grouped tab matched while its group is folded");
+  assert.deepEqual(marks(), ["match", "", "match"]);
+  Object.assign(strip_tabs[2]!, { hidden: true });
+  assert.equal((await search("example", 0)).value?.total, 1, "a hidden tab matched");
+});
+
+test("n with no earlier find, or no match, reports none and moves nothing", async () => {
+  const { press, search, tab_container, reports } = find_setup();
+  press("n");
+  assert.deepEqual(reports(), [[1, 0, 0]]);
+  assert.equal(tab_container.ariaFocusedItem, null);
+  await search("zzz", 1);
+  press("N");
+  assert.deepEqual(reports().at(-1), [1, 0, 0]);
+});
+
+test("a private tab is refused as the page find refuses it, and n and N take no key in a panel", async () => {
+  const { search, tab, page, marks, press, focus, panel_doc } = find_setup();
+  (tab as unknown as { browser: Record<string, unknown> }).browser["private_browser"] = true;
+  const refused = await search("inbox", 0);
+  assert.deepEqual([refused.ok, refused.error], [false, "Find is off in private tabs"]);
+  assert.deepEqual(marks(), ["", "", ""]);
+  focus(panel_row(panel_doc));
+  assert.equal(press("n").prevented, false, "n was taken in a panel");
+  assert.ok(page);
+});
+
+test("the text is cut at 256 characters", async () => {
+  const { search, strip_tabs, marks } = find_setup();
+  Object.assign(strip_tabs[0]!, { label: "x".repeat(256) });
+  assert.equal((await search("x".repeat(300), 0)).value?.total, 1, "the whole text was matched");
+  assert.deepEqual(marks(), ["match", "", ""]);
+  Object.assign(strip_tabs[0]!, { label: "x".repeat(255) });
+  assert.equal((await search("x".repeat(300), 0)).value?.total, 0);
+});
+
+test("control and format characters are dropped from the text before it matches", async () => {
+  const { search, marks } = find_setup();
+  await search("In\u0000bo\u200bx", 0);
+  assert.deepEqual(marks(), ["match", "", ""]);
+});
+
+test("a request for a tab that is gone, a horizontal strip or an unknown window is refused and highlights nothing", async () => {
+  const gone = find_setup();
+  assert.equal((await gone.search("inbox", 0, 9999)).ok, false);
+  const horizontal = find_setup({ vertical: false });
+  const reply = await horizontal.search("inbox", 0);
+  assert.deepEqual([reply.ok, reply.error], [false, "The vertical tab strip is not on"]);
+});
+
+test("/ in the strip asks the extension for the find line over the selected tab and opens the all tabs panel only when the ask is refused", async () => {
+  const { press, sent, all_tabs_panel, tab_id, firefox } = find_setup();
+  assert.ok(press("/").prevented);
+  await settle();
+  assert.deepEqual(sent("strip_find.ask").map((message) => message.args), [{ tab_id }]);
+  assert.deepEqual(all_tabs_panel, []);
+  const ask = sent("strip_find.ask")[0]!;
+  const list = (plain(firefox.read_holder(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as unknown[]).slice(-10);
+  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, sent_at: Date.now(), reply_to: ask.id, ok: false, error: "no handler for this kind" }]);
+  await settle();
+  await settle();
+  assert.deepEqual(all_tabs_panel, [1], "an extension without the strip find left / with no effect");
+});
+
+test("/ in a panel still focuses the search box and asks the extension for nothing", async () => {
+  const { panel_doc, focus, press, sent } = find_setup();
+  const box = make_node(panel_doc, "moz-input-search");
+  focus(panel_row(panel_doc));
+  assert.ok(press("/").prevented);
+  assert.equal(box.focused, 1);
+  assert.deepEqual(sent("strip_find.ask"), []);
+});
+
+test("the module says the strip find in its hello, and a window that closes drops its highlight", async () => {
+  const { firefox, search, marks, win, own } = find_setup();
+  const hello = firefox.hello() as { b?: string } | undefined;
+  assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-5) ?? "0", 16) & 0x4) !== 0, "bit 18 is missing from the hello");
+  await search("inbox", 0);
+  (own as unknown as { fire(type: string, event: unknown): void }).fire("unload", {});
+  assert.deepEqual(marks(), ["", "", ""]);
+  assert.ok(win);
 });
