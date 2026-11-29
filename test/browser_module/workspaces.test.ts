@@ -72,12 +72,10 @@ test("the sheet leaves at the next pref change once the core has turned itself o
   assert.deepEqual(removes, loads);
 });
 
-test("a pref of the wrong type counts as off and throws nothing", () => {
+test("a pref of the wrong type removes the sheet and throws nothing", () => {
   const { firefox, loads, removes } = fixture();
-  (firefox.Services as { prefs: { setStringPref(name: string, value: string): void } }).prefs.setStringPref("desertfox.browser_module.enabled", "yes");
-  firefox.set_pref(true);
-  firefox.set_pref(false);
   assert.equal(loads.length, 1);
+  assert.doesNotThrow(() => firefox.set_pref("yes"));
   assert.deepEqual(removes, loads);
 });
 
