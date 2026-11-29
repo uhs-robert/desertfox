@@ -153,6 +153,18 @@ export async function run_cases(context) {
       await close_selected_tab();
     });
 
+    // The web grab bundle runs in the page code too: a ;Ga pick starts its grab mode, and Escape ends it.
+    await run_case(`;Ga on ${name} loads the grab bundle in the page code and runs its grab mode`, async () => {
+      await home(`pc_grab_${name.replace(/\W+/g, "_")}`);
+      await open_locked(name);
+      await pick_hint_at(selector, name, [";", "G", "a"]);
+      await poll_until(`grab mode on ${name}`, async () => /grab/i.test(String(await mode_now())), { timeout_ms: 5000 });
+      await press_keys("j");
+      await press_keys("-k", "Escape");
+      await poll_until(`grab mode to end on ${name}`, async () => /normal/i.test(String(await mode_now())), { timeout_ms: 5000 });
+      await close_selected_tab();
+    });
+
     await run_case(`a page script on ${name} sees neither desertfox_host, the transport nor the sandbox's browser`, async () => {
       await home(`pc_hidden_${name.replace(/\W+/g, "_")}`);
       await open_locked(name);

@@ -57,6 +57,7 @@
 //   sidebar_row(win, keys)     In the sandbox: the sidebar table's row for `keys` (one or two key tokens) as { id }, { prefix: true } when they begin a longer row, else undefined. Undefined too whenever may_act(win) is false.
 //   insert_row(win, token)     In the sandbox: the command id the state's insert table binds to the key `token` (as the taker's field_key reads it), else undefined. Undefined with no insert table, and whenever may_act(win) is false.
 //   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }.
+//   sidebar_keys_for(win, id)  In the sandbox: the keys of the sidebar table's first row that runs the command `id`, or undefined, and undefined whenever may_act(win) is false.
 //   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
 //   scope_tree(win)            In the sandbox: the state's raw tree of the keys a locked page runs, or undefined, and undefined whenever may_act(win) is false. A feature reads it as data, never trusting its shape.
 //   module_once(win)           Anywhere: true while a key_walk started with `once` waits for its one command in that window. The status bar shows the return mode in parentheses then.
@@ -92,7 +93,8 @@
 //   page_hints_wanted(win)     In the sandbox: whether the state says the extension answers a page hint start, and false whenever may_act(win) is false.
 //   share_content_pages(route)  In the sandbox: the content hints feature lends its route to pages in a content process, route = { labels(browser), refuses(browser), collect(win, browser, action), links(browser, scope), excluded_host(host) }, so chrome hints and the locked page rule reach them. The first one stays.
 //   content_pages()            In the sandbox: that route, or undefined while no feature lent one.
-//   share_grab(grab)           In the sandbox: the grab feature lends its drag, grab = { drag(source, target) }, a promise of whether the page took the drop, so chrome hints drop on a page of this process. The first one stays.
+//   share_grab(grab)           In the sandbox: the grab feature lends its drag, grab = { drag(source, target), hold(win, browser, element), hold_remote(win, browser, inner) }, so chrome hints drop on a page of this process and hand a `;Gg` pick to the grab mode.
+//                              `drag` gives a promise of whether the page took the drop. `hold` presses an element of this process, `hold_remote` takes over the element a tab's frame script pressed, and each answers { ok, error? }. The first one stays.
 //   grab()                     In the sandbox: that drag, or undefined while no feature lent one.
 //   share_item_lists(lists)    In the sandbox: the item feature lends its row table's lists, lists = { lists(doc) }, the list roots of a page of its table, so chrome hints label them for `I`. The first one stays.
 //   item_lists()               In the sandbox: those lists, or undefined while no feature lent them.
@@ -183,13 +185,13 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "item"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "grab_move", "item"];
     const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop", "lists"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
     const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
-    const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "item_not_here"];
+    const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "grab_keys", "grab_step", "grab_step_range", "item_not_here"];
     const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame"];
     const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
     const MAX_NOTICE_COUNT = 1000000;
@@ -449,7 +451,7 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19 };
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21 };
     // The extension drops a longer `b` whole.
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
@@ -1558,6 +1560,10 @@
       sidebar_row: (win, keys) => state_for(win)?.sidebar_keys.get(keys.join(" ")),
       insert_row: (win, token) => state_for(win)?.insert_keys?.get(token),
       tab_range_row: (win, keys) => state_for(win)?.tab_range_keys.get(keys.join(" ")),
+      sidebar_keys_for(win, id) {
+        for (const [keys, row] of state_for(win)?.sidebar_keys ?? []) if (row.id === id) return keys.split(" ");
+        return undefined;
+      },
       tab_range_end(win) {
         for (const [keys, row] of state_for(win)?.tab_range_keys ?? []) if (row.kind === "end") return keys.split(" ");
         return undefined;

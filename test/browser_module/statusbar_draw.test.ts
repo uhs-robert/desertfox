@@ -679,6 +679,23 @@ test("the media feature's attribute draws MEDIA for the document it names, and a
   assert.deepEqual(fixture.firefox.errors, []);
 });
 
+test("the grab feature's attribute draws GRAB for the document it names", () => {
+  const fixture = started_watching();
+  fixture.firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, bar: BAR_CONFIG });
+  const browser = fixture.tabs[0]!.browser;
+  const grab = (inner: string | undefined) => {
+    if (inner === undefined) browser.removeAttribute("desertfox-module-grab");
+    else browser.setAttribute("desertfox-module-grab", inner);
+    fixture.mutate();
+    fixture.run_frames();
+    return fixture.widgets("left")[0];
+  };
+  assert.equal(grab("10"), "GRAB");
+  assert.equal(grab("99"), "NORMAL", "a load ended the mode");
+  assert.equal(grab(undefined), "NORMAL");
+  assert.deepEqual(fixture.firefox.errors, []);
+});
+
 test("the mode attribute is read through its own checks: another document, a value the module never sets, and a live tab show nothing", () => {
   const fixture = started_watching();
   fixture.firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, bar: BAR_CONFIG });
@@ -731,7 +748,7 @@ test("a change of the mode attribute draws: the bar watches the tab panels for i
   fixture.load();
   const watching = observed.filter((each) => each.options.attributeFilter !== undefined);
   assert.equal(watching.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify([watching[0]!.options.attributes, watching[0]!.options.subtree, watching[0]!.options.attributeFilter])), [true, true, ["desertfox-module-mode", "desertfox-module-document", "desertfox-module-media"]]);
+  assert.deepEqual(JSON.parse(JSON.stringify([watching[0]!.options.attributes, watching[0]!.options.subtree, watching[0]!.options.attributeFilter])), [true, true, ["desertfox-module-mode", "desertfox-module-document", "desertfox-module-media", "desertfox-module-grab"]]);
   assert.equal(watching[0]!.target, (fixture.window.win.gBrowser as unknown as { tabpanels: unknown }).tabpanels);
   fixture.firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, bar: BAR_CONFIG });
   fixture.run_frames();

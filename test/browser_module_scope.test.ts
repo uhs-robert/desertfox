@@ -670,6 +670,22 @@ test("a module with the hint_grab feature maps ;gg to the grab of a draggable el
   assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "draggable", rapid: true }, true, true, true, true, true, true, true, true, true), refused);
 });
 
+test("a module with the hint_grab_move feature also maps the other ;g sources and the ;G keys, and never a link, the target pass or a rapid grab", () => {
+  const keymap = compiled();
+  const refused = { ok: false, problem: "This hint does not run on this page" };
+  const action = (keys: string, moves = true) => page_hint_action_of(keymap, keys, true, true, true, true, true, true, true, true, true, true, moves);
+  const sources = { g: "draggable", b: "buttons", a: "every", t: "prose", i: "inputs", I: "images", m: "media" } as const;
+  for (const [letter, filter] of Object.entries(sources)) {
+    assert.deepEqual(action(`; g ${letter}`), { ok: true, action: "grab", filter }, `;g${letter}`);
+    assert.deepEqual(action(`; G ${letter}`), { ok: true, action: "grab_move", filter }, `;G${letter}`);
+    assert.deepEqual(action(`; G ${letter}`, false), refused, `;G${letter} without hint_grab_move`);
+    if (letter !== "g") assert.deepEqual(action(`; g ${letter}`, false), refused, `;g${letter} without hint_grab_move`);
+  }
+  const choice = (args: Record<string, unknown>) => page_hint_choice_of(args, true, true, true, true, true, true, true, true, true, true, true);
+  for (const args of [{ action: "grab_move", filter: "drop" }, { action: "grab", filter: "links" }, { action: "grab_move", filter: "links" }, { action: "grab_move", filter: "frames" }, { action: "grab_move", filter: "draggable", rapid: true }]) assert.deepEqual(choice(args), refused, JSON.stringify(args));
+  assert.deepEqual(page_hint_action_of(keymap, "; G g", true, true, true, true, true, true, true, true, false, true, true), refused, "a module with no hint_grab at all");
+});
+
 test("a module with the hint_frames feature maps ;ff, ;hf and ;yf to the frames filter, and a module without it, an inspect, a delete or a click on frames is refused", () => {
   const keymap = compiled({ normal: { gI: { id: "hint.run", args: { action: "here", filter: "frames" } }, gR: { id: "hint.run", args: { action: "copy", filter: "frames", rapid: true } } } });
   const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true, true);

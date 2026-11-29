@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 563 (normal 286, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 13, hint 8, cmdline 19, caret 36, visual 44, visual_line 45, insert 5, ignore 1, browser 5)
+bound: 566 (normal 286, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, hint 8, cmdline 19, caret 36, visual 44, visual_line 45, insert 5, ignore 1, browser 5)
 
 ### normal
 
@@ -507,6 +507,9 @@ A tab range also takes `c` and a container key (from `container_keys`, `c` by de
 | `v` | `sidebar_visual` | Select a range of tabs |
 | `n` | `sidebar_find_next` | Next tab match |
 | `N` | `sidebar_find_prev` | Previous tab match |
+| `<Space>` | `sidebar_mark` | Mark the tab |
+| `J` | `sidebar_move_down` | Move the tabs down |
+| `K` | `sidebar_move_up` | Move the tabs up |
 
 In the vertical tab strip, the container key groups of normal mode (`c` and `C` by default, from `container_keys` and `container_prefixes`) also work. The prefix makes the focused tab the active one and opens the group's which-key panel. The key then acts on that tab. Escape or a key the group lacks puts the old active tab back. These rows depend on the user's config, so they are not in the table.
 

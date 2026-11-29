@@ -2060,3 +2060,51 @@ test("the drop's reply is foreign input: only a boolean counts, extra fields are
   await run.flush();
   assert.deepEqual(board.drags, [], "a source no longer on the page was dragged");
 });
+
+// ---- Grab move (`;Gg`) and the other `;g` sources in a content process.
+
+test("the other ;g sources label what their filter names, with no text, and a target pass follows their pick as for ;gg", async () => {
+  const board = grab_board();
+  const button = el("button", 400, 40, { text: "Go" });
+  const run = start_on({}, (root) => (board.build(root), root.append(button)));
+  run.child.global.desertfox_grab_routes = board.routes;
+  const { pick } = await labelled(run, 5, "grab", { filter: "buttons" });
+  assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, button)]);
+  assert.deepEqual(run.pushes("chrome_hints.texts"), [], "a grab sent the page's text");
+  const picked = (await pick(button)) as { ok?: boolean; value?: string } | undefined;
+  assert.equal(picked?.ok, true);
+  assert.equal((await run.collect(6, "grab", Number(picked!.value), { filter: "drop" }))?.ok, true);
+  for (const filter of ["links", "frames", "headings"]) {
+    const other = await grab_start(grab_board());
+    other.hint_key();
+    assert.equal((await other.collect(5, "grab_move", undefined, { filter }))?.ok, false, filter);
+  }
+});
+
+test("a ;Gg pick presses the source through the grab feature's frame script and hands the mode to chrome, with no target pass and no Enter wait", async () => {
+  const board = grab_board();
+  const held: Node[] = [];
+  const handed: unknown[] = [];
+  const run = await grab_start(board);
+  run.child.global.desertfox_grab_routes = { ...board.routes, hold: (element: Node) => (held.push(element), true) };
+  const core = run.core as unknown as { share_grab(grab: unknown): void };
+  core.share_grab({ drag: async () => true, hold: () => ({ ok: false }), hold_remote: (_win: unknown, browser: unknown, inner: number) => (handed.push([browser === run.chrome.browser, inner]), { ok: true }) });
+  const { pick } = await labelled(run, 5, "grab_move", { filter: "draggable" });
+  const picked = (await pick(board.cards[1]!)) as { ok?: boolean; value?: string } | undefined;
+  assert.equal(picked?.ok, true, JSON.stringify(picked));
+  assert.equal(picked?.value, undefined, "a grab move answered with a token");
+  assert.ok(held.length === 1 && held[0] === board.cards[1], "the frame script pressed another element");
+  assert.deepEqual(handed, [[true, 10]]);
+  assert.equal(run.marked(), false);
+  assert.ok(run.child_picks().every((data) => data.confirmed !== true));
+
+  // A page that refuses the press starts no mode.
+  const refusing_board = grab_board();
+  const refusing = await grab_start(refusing_board);
+  const no_hold: unknown[] = [];
+  refusing.child.global.desertfox_grab_routes = { ...refusing_board.routes, hold: () => false };
+  (refusing.core as unknown as { share_grab(grab: unknown): void }).share_grab({ drag: async () => true, hold: () => ({ ok: false }), hold_remote: () => (no_hold.push(true), { ok: true }) });
+  const refused = (await (await labelled(refusing, 5, "grab_move", { filter: "draggable" })).pick(refusing_board.cards[0]!)) as { ok?: boolean; error?: string } | undefined;
+  assert.deepEqual([refused?.ok, refused?.error], [false, "The page refused the drag"]);
+  assert.deepEqual(no_hold, []);
+});

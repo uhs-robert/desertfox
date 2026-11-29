@@ -666,6 +666,15 @@ Measured in Firefox 161 in the key test (`test/key/p57_tab_visual.mjs`), and rea
 - The tabs of a collapsed group stay in `tabs.query`, so the range reads `tabGroups.query({ collapsed: true })` to skip them. `j` from the tab before a collapsed group selects the tab after it and leaves the group's tabs out (p57).
 - `pinTab` puts the tab after the pinned tabs, and `unpinTab` puts it before the other tabs. Unpinning [A, B] in that order gives [B, A]. Pinning in strip order and unpinning in reverse, one tab at a time, keeps the order (p57, the `p` round trip).
 
+## Marks in the vertical strip (strip-marks)
+
+Read from `Tabbrowser.sys.mjs` and `tabs.mjs` in Firefox 161, and measured in the key test (`test/key/p56_sidebar_tab_marks.mjs`).
+
+- The strip's own Space key (`tabs.mjs`) toggles the focused tab with `addToMultiSelectedTabs` and `removeFromMultiSelectedTabs`. Adding a tab puts the active tab in the selection too, and taking the active tab out switches to another selected tab. The module's Space row does the same, and does nothing on the active tab.
+- `moveTabsBefore(tabs, target)` and `moveTabsAfter(tabs, target)` take a tab or a tab group as the target, so a tab steps over a whole group with the group as the target. A tab group label as the target stands for the group's edge: after an open group's label means inside the group, so the module never uses a label. A tab target inside a group puts the moved tab in that group. A pinned tab is forced to stay among the pinned tabs and an unpinned one among the others, so the module plans that edge itself.
+- Measured with a pinned tab, an open group and a collapsed group (`addTabGroup`): a tab group label carries `.group`, `moveTabsAfter` and `moveTabsBefore` with the group as the target put a loose tab outside the whole group, and the collapsed group is one row. The pinned edge and a group's own edges stop the module's move before the call.
+- `ariaFocusableItems` lists the pinned tabs, then each loose tab and each group's label followed by its visible tabs. The tabs of a collapsed group are not in it, so the group is one row.
+
 ## Escape in the console input and the Inspector search box (devtools-keys)
 
 - With `devtools.editor.keymap` set to `vim` (Firefox 161), Escape never reaches CodeMirror's Vim keymap in the console input: `i a b Escape x` leaves `abx`, and Ctrl+C leaves insert mode. Measured by `p54_browser_module_devtools_search`.
