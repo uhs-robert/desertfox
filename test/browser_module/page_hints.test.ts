@@ -1872,3 +1872,82 @@ test("the hello says cmdline_hints once the chrome hints file loaded", () => {
   const run = start_on("about:preferences", preferences().build);
   assert.equal(protocol.has_hello_feature(protocol.validate_module_hello(run.firefox.hello()).ok ? (protocol.validate_module_hello(run.firefox.hello()) as { ok: true; value: protocol.ModuleHello }).value : undefined, "cmdline_hints"), true);
 });
+
+// The inspect action of `hint_inspect` on a parent-process about: page: chrome makes the reference itself and hands it to DevTools after its own checks.
+function with_devtools(run: ReturnType<typeof start_on>, { enabled = true } = {}) {
+  const inspected: [unknown, unknown][] = [];
+  const asked: unknown[] = [];
+  // Reference id 3 names a frame of the picked tab's page, and id 4 one of another tab.
+  const page_context = {};
+  Object.assign(run.chrome.browser, { browsingContext: page_context });
+  Object.assign(run.chrome.win, { BrowsingContext: { get: (id: number) => (id === 3 ? { top: page_context } : id === 4 ? { top: {} } : null) } });
+  Object.assign(run.firefox.module_exports, {
+    ContentDOMReference: { get: (element: Node) => (asked.push(element), { browsingContextId: (run.chrome.win as unknown as { ref_context?: number }).ref_context ?? 3, id: 0.5 }) },
+    DevToolsShim: { isEnabled: () => enabled, inspectNode: (tab: unknown, ref: unknown) => void inspected.push([tab, ref]) },
+  });
+  return { inspected, asked };
+}
+
+test("an inspect pick on a frame of about:addons opens the inspector on a reference chrome made for that element, after the typed label and with no Enter", async () => {
+  const remote = frame_element("browser", 20, 100, { currentURI: { spec: "https://example.test/options" } });
+  const inline = frame_element("iframe", 20, 300, { src: "about:blank" });
+  const build = (root: Node) => root.append(remote, inline, el("button", 300, 40));
+  const run = start_on("about:addons", build);
+  const shim = with_devtools(run);
+  const inspecting = await labelled_session(run, 5, "inspect", { filter: "frames" });
+  assert.deepEqual(run.rows(5).map(([id]) => id).sort(), [run.id_of(5, remote)!, run.id_of(5, inline)!].sort(), "the frames got a label, a button did not");
+  assert.equal((await inspecting.pick(inline))?.ok, true);
+  assert.deepEqual(shim.asked, [inline]);
+  assert.deepEqual(plain(shim.inspected), [[plain(run.chrome.tabs.selectedTab), { browsingContextId: 3, id: 0.5 }]]);
+  assert.deepEqual([inline.focused, inline.clicks, run.marked()], [0, 0, false]);
+
+  const untyped = start_on("about:addons", build);
+  const none = with_devtools(untyped);
+  const again = await labelled_session(untyped, 6, "inspect", { filter: "frames" });
+  assert.equal((await again.pick(remote, false))?.ok, false);
+  assert.deepEqual(none.inspected, [], "a pick of a label the user did not type opened the inspector");
+});
+
+test("an inspect pick on about:addons opens nothing when DevTools is off or locked off for the system page, when the tab changed or the window may not act, or after a page change", async () => {
+  const remote = frame_element("browser", 20, 100, { currentURI: { spec: "https://example.test/options" } });
+  const attempt = async (setup: (run: ReturnType<typeof start_on>) => void, shim = {}) => {
+    const run = start_on("about:addons", (root) => root.append(remote));
+    const devtools = with_devtools(run, shim);
+    const inspecting = await labelled_session(run, 5, "inspect", { filter: "frames" });
+    setup(run);
+    return { reply: await inspecting.pick(remote), inspected: devtools.inspected };
+  };
+  const off = await attempt(() => undefined, { enabled: false });
+  assert.deepEqual([off.reply?.ok, off.inspected], [false, []]);
+  assert.match(String(off.reply?.error), /DevTools is turned off/);
+  const locked = await attempt((run) => (run.firefox.locked_prefs.add("devtools.chrome.enabled"), run.firefox.set_named_pref("devtools.chrome.enabled", false)));
+  assert.deepEqual([locked.reply?.ok, locked.inspected], [false, []]);
+  assert.match(String(locked.reply?.error), /locked off/);
+  const free = await attempt((run) => run.firefox.set_named_pref("devtools.chrome.enabled", false));
+  assert.equal(free.reply?.ok, true, "only a lock refuses: Firefox opens the inspector on a page of its own with the pref at its default");
+  const switched = await attempt((run) => Object.assign(run.chrome.tabs, { selectedBrowser: new Node("browser") }));
+  assert.deepEqual([switched.reply?.ok, switched.inspected], [false, []]);
+  const foreign = await attempt((run) => Object.assign(run.chrome.win, { ref_context: 4 }));
+  assert.deepEqual([foreign.reply?.ok, foreign.inspected], [false, []], "a reference to another tab's frame opened the inspector");
+  const no_inspector = await attempt((run) => run.firefox.set_named_pref("devtools.inspector.enabled", false));
+  assert.deepEqual([no_inspector.reply?.ok, no_inspector.inspected], [false, []], "the inspector is turned off");
+  const private_now = await attempt((run) => Object.assign(run.chrome.win, { private_window: true }));
+  assert.deepEqual([private_now.reply?.ok, private_now.inspected], [false, []]);
+  const navigated = await attempt((run) => Object.assign(run.chrome.browser, { contentDocument: undefined }));
+  assert.deepEqual([navigated.reply?.ok, navigated.inspected], [false, []]);
+});
+
+test("the inspect action goes with the frames filter only, on a page of Firefox's own", async () => {
+  for (const filter of [undefined, "links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable"]) {
+    const run = start_on("about:addons", (root) => root.append(frame_element("browser", 20, 100, { currentURI: { spec: "https://example.test/o" } }), el("button", 300, 40), link("https://example.test/", 300, 200)));
+    with_devtools(run);
+    assert.equal(run.hint_key(), true);
+    assert.equal((await run.collect(8, "inspect", undefined, filter === undefined ? {} : { filter }))?.ok, false, String(filter));
+    assert.equal(run.rows(8).length, 0, String(filter));
+  }
+});
+
+test("a module says hint_inspect in its hello", () => {
+  const run = start_on("about:addons", () => undefined);
+  assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_inspect"));
+});

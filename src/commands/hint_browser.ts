@@ -32,7 +32,7 @@ export const chrome_hints = create_chrome_hints({
   new_session: () => 1 + Math.floor(Math.random() * 0x7ffffffe),
   page_action: async (keys) => {
     const hello = await read_module_hello();
-    const chosen = page_hint_action_of(await stored_keymap(browser.storage.local), keys, has_hello_feature(hello, "hint_links"), has_hello_feature(hello, "hint_filters"), has_hello_feature(hello, "hint_states"), has_hello_feature(hello, "hint_texts"), has_hello_feature(hello, "hint_frames"), module_runs_visual_hints(hello), has_hello_feature(hello, "hint_media"));
+    const chosen = page_hint_action_of(await stored_keymap(browser.storage.local), keys, has_hello_feature(hello, "hint_links"), has_hello_feature(hello, "hint_filters"), has_hello_feature(hello, "hint_states"), has_hello_feature(hello, "hint_texts"), has_hello_feature(hello, "hint_frames"), module_runs_visual_hints(hello), has_hello_feature(hello, "hint_media"), has_hello_feature(hello, "hint_inspect"));
     return module_toggles_rapid(hello) ? { ...chosen, rapid_toggle: true } : chosen;
   },
   // The picks stay in the module until this read, and then the page's own copy path runs on them. The tab is the one the session started on, and the module hands the picks only to that tab.

@@ -110,6 +110,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     fail_tab_moves: false,
     // More exports every importESModule call gives, for a feature file that imports a module the core does not.
     module_exports: {} as Record<string, unknown>,
+    // The prefs an enterprise policy locks, for `Services.prefs.prefIsLocked`.
+    locked_prefs: new Set<string>(),
     // The container service the status bar reads names from. Unset, as in a build with no containers.
     identity_service: undefined as unknown,
     errors,
@@ -180,6 +182,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
         prefs.set(name, value);
       },
       prefHasUserValue: (name: string) => prefs.has(name),
+      prefIsLocked: (name: string) => firefox.locked_prefs.has(name),
       clearUserPref(name: string) {
         prefs.delete(name);
         pref_observers.forEach((observer) => observer());

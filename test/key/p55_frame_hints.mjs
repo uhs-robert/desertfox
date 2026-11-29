@@ -1,4 +1,4 @@
-// Frame hints on locked pages (browser_module/desertfox-chrome-hints.js and desertfox-content-hints.js): ;ff focuses a frame, ;hf hovers it and ;yf copies its address, and gF and ;fF take the focus back.
+// Frame hints on locked pages (browser_module/desertfox-chrome-hints.js and desertfox-content-hints.js): ;ff focuses a frame, ;hf hovers it and ;yf copies its address, ;of opens the DevTools inspector on it, and gF and ;fF take the focus back.
 // On about:addons (a parent-process page) the piece adds a remote <browser> and an iframe to the page, and checks that keys from a focused remote frame still reach the module.
 // On a restricted host (offline, a test host that network.dns.localDomains points at this piece's server) the frame is an iframe of the page.
 import { createServer } from "node:http";
@@ -267,5 +267,34 @@ export async function run_cases(context) {
     await pick_page_frame();
     await poll_until("the copy", async () => (await chrome(clipboard_text)) === `${origin}/inner`, { timeout_ms: 5000 });
     await expect_ended(";yf pick");
+  });
+
+  // The Inspector's selected node, read in chrome as the frame element's own id. The first toolbox takes longer than one debugger call, so a read only polls.
+  const DEVTOOLS = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
+  const inspected_id = () => chrome(`(async () => { ${DEVTOOLS} return gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab)?.getPanel("inspector")?.selection?.nodeFront?.id ?? null; })()`);
+  const close_toolbox = () => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`);
+  async function expect_inspected(id, what) {
+    await poll_until(`${what}: the Inspector to select ${id}`, async () => (await inspected_id()) === id, { timeout_ms: 20000 });
+    await expect_ended(what);
+  }
+
+  await tab_case(";of on about:addons opens the Inspector on the picked iframe and on the picked remote frame", async () => {
+    on_teardown(close_toolbox);
+    await open_addons();
+    for (const id of ["fh-inline", "fh-remote"]) {
+      await start_hints([";", "o", "f"], ";of");
+      await pick_chrome_element(id);
+      await expect_inspected(id, `;of on ${id}`);
+      await close_toolbox();
+      await focus_page();
+    }
+  });
+
+  await tab_case(";of on a restricted host opens the Inspector on the picked iframe, from the frame script's reference", async () => {
+    on_teardown(close_toolbox);
+    await open_outer();
+    await start_hints([";", "o", "f"], ";of");
+    await pick_page_frame();
+    await expect_inspected("inner", ";of on the restricted host");
   });
 }
