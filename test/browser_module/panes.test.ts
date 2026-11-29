@@ -567,7 +567,7 @@ test("pane.focus_direction down refuses from the sidebar and from DevTools, even
 test("the pane feature says pane_focus_down in the hello bits", () => {
   const world = pane_world();
   const bits = parseInt((world.firefox.hello() as { b?: string }).b ?? "0", 16);
-  assert.notEqual(bits & (1 << 15), 0);
+  assert.notEqual(bits & (1 << 16), 0);
 });
 
 const SIDEBAR_SURFACES = ["sidebar_panel", "launcher", "strip"] as const;
