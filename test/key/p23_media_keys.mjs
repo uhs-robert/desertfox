@@ -31,7 +31,10 @@ export async function run_cases({ run_case, setup, open_page, press_keys, wait_e
 
   await run_case("aP opens picture-in-picture on the playing video, and a second aP closes it", async () => {
     let mark = events.length;
-    // Nothing plays yet, and picture-in-picture needs a playing video.
+    // The framed video plays at the start, and ap acts on the playing one. The first ap pauses it, and the second plays the largest video, the top one, which picture-in-picture needs.
+    await press_keys("a", "p");
+    await wait_event(mark, report(inner, "pause"), "the framed video to pause");
+    mark = events.length;
     await press_keys("a", "p");
     await wait_event(mark, report(top, "play"), "the top video to play");
     mark = events.length;
