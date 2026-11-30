@@ -9,7 +9,7 @@ import type { CompiledKeymap, TreeLeaf, TreeNode } from "../shared/prefix_tree.t
 
 const MOVES: readonly string[] = ["down", "up", "left", "right", "first", "last", "next_section", "prev_section"];
 const ITEM_ACTIONS: readonly string[] = ["open", "open_background", "toggle", "toggle_range", "open_range"];
-// These keys run in normal mode, with no row: `I` picks another list and `?` shows the keys. The tree keys (`za`) have no tree here, so a module with `item_keys_2` gets a dead row for each, and an older one runs them in normal mode (`zo` zooms out).
+// These keys run in normal mode, with no row: `I` picks another list, and the module reads the key list's key off the normal tree itself. The tree keys (`za`) have no tree here, so a module with `item_keys_2` gets a dead row for each, and an older one runs them in normal mode (`zo` zooms out).
 const NORMAL_COMMANDS: readonly string[] = ["hint.run", "help.whichkey"];
 
 // A site row's own item selector, link or extent names elements of a web page, which these lists are not.

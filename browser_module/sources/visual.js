@@ -7,7 +7,7 @@
 
 import { find_char_hit, move_once, repeated_find } from "../../src/shared/text_motion.ts";
 import { select_object } from "../../src/shared/text_object.ts";
-import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_window_of } from "./visual_text.js";
+import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_window_around, text_window_of } from "./visual_text.js";
 
 (function desertfox_browser_module_visual(scope) {
   "use strict";
@@ -243,21 +243,32 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       return undefined;
     }
 
-    // The text window of one key, built on first use, so every step of the key shares one walk of the page. A page over the cap gets no window for the rest of the mode, so its moves go straight to Selection.modify with no walk. A new mode makes a new record and walks again.
+    // The text window of one key that holds a boundary. Each is built on first use, so the steps of the key share one walk of the page. On a page over the cap, for the rest of the mode, a boundary gets the part of the page around it: one for the caret, and one each for an anchor or a caret that Firefox moved outside the parts the key already has. The next key builds its parts again, so each follows its caret and the page's text.
     function text_window_once(record) {
       let walked = false;
       let text_window;
-      return () => {
-        if (walked || record.over_cap) return text_window;
-        walked = true;
-        text_window = text_window_of(record.doc, () => (record.over_cap = true));
-        return text_window;
+      const parts = [];
+      return ({ node, offset }) => {
+        if (!walked && !record.over_cap) {
+          walked = true;
+          text_window = text_window_of(record.doc, () => (record.over_cap = true));
+        }
+        if (!record.over_cap) return text_window;
+        let part = parts.find((held) => held.index_at(node, offset) !== undefined);
+        if (!part) {
+          part = text_window_around(record.doc, node, offset);
+          if (part) parts.push(part);
+        }
+        return part;
       };
     }
 
+    const anchor_of = (selection) => ({ node: selection.anchorNode, offset: selection.anchorOffset });
+    const focus_of_selection = (selection) => ({ node: selection.focusNode, offset: selection.focusOffset });
+
     // `count` steps on the string of the key's text window. False when the window cannot place the ends, so the caret stays or a Selection.modify move takes over.
     function move_over_text(record, selection, motion, count, page_text) {
-      const text_window = page_text();
+      const text_window = page_text(focus_of_selection(selection));
       const focus = text_window?.index_at(selection.focusNode, selection.focusOffset);
       if (focus === undefined) return false;
       const { text } = text_window;
@@ -268,21 +279,27 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         const steps = past_line_end && motion.unit === "char" && motion.direction === "back" ? count - 1 : count;
         let caret = from;
         for (let step = 0; step < steps; step++) caret = step_once(text_window, selection, caret, motion);
-        if (caret === from && steps === count) return true;
+        if (caret === from && steps === count) return !is_held_at_edge(text_window, motion);
         const place = text_window.point_at(caret);
         selection.collapse(place.node, place.offset);
         return true;
       }
-      const anchor = text_window.index_at(selection.anchorNode, selection.anchorOffset);
+      const anchor = text_window.rank_at(selection.anchorNode, selection.anchorOffset);
       if (anchor === undefined) return false;
       // The selection holds the two carets here (`move` restores them and paints after), so its ends are the characters after them whichever way it runs. A charwise caret may sit on a line's break, which the selection then holds. Line visual mode reads a caret at a line's end as on its last character.
       const caret_at = record.mode === "visual_line" ? caret_of_boundary : clamp_index;
-      const ends = { anchor: caret_at(text, anchor), focus: caret_at(text, focus) };
-      for (let step = 0; step < count; step++) ends.focus = visual_step(text_window, selection, ends.focus, motion);
-      const [from, to] = [text_window.point_at(ends.anchor), text_window.point_at(ends.focus)];
+      let caret = caret_at(text, focus);
+      for (let step = 0; step < count; step++) caret = visual_step(text_window, selection, caret, motion);
+      if (caret === caret_at(text, focus) && is_held_at_edge(text_window, motion)) return false;
+      // An anchor outside the window stays where it is.
+      const from = Number.isFinite(anchor) ? text_window.point_at(caret_at(text, anchor)) : anchor_of(selection);
+      const to = text_window.point_at(caret);
       selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
       return true;
     }
+
+    // A word motion that stays, at an edge where the page goes on, has more elements or hidden rows before it than a window reaches over. w and b go on by Firefox's own moves.
+    const is_held_at_edge = (text_window, motion) => motion.unit === "word" && text_window.goes_on(motion.direction);
 
     // A visual selection can hold a line's break, where Firefox's own selection grows over it. The web page's h and l never move off a break, so from one they step to the next line's start or this line's end.
     function visual_step(text_window, selection, caret, motion) {
@@ -372,11 +389,11 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         return_to_goal_column(record, selection);
       }
       if (from_carets) {
-        const focus = { node: selection.focusNode, offset: selection.focusOffset };
+        const focus = focus_of_selection(selection);
         const firefox_moved_chars = exact_chars && !moved_on_text;
         // A j or k onto a shorter line leaves the focus after the line's last character.
         if (!firefox_moved_chars) record.focus = focus;
-        else record.focus = op === "line_end" || op === "text_end" ? caret_before_focus(page_text(), focus) : caret_on_char(page_text(), focus);
+        else record.focus = op === "line_end" || op === "text_end" ? caret_before_focus(page_text(focus), focus) : caret_on_char(page_text(focus), focus);
         paint_ends(record, selection, page_text);
       }
       show_focus(record.doc, selection);
@@ -491,11 +508,11 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         record.anchor = mode === "visual_line" ? caret : undefined;
         record.focus = record.anchor;
       } else if (mode === "visual_line") {
-        if (!(record.anchor && record.focus)) [record.anchor, record.focus] = caret_ends_of(page_text, selection) ?? [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
+        if (!(record.anchor && record.focus)) [record.anchor, record.focus] = caret_ends_of(page_text, selection) ?? [anchor_of(selection), focus_of_selection(selection)];
         extend_to_lines(selection);
       } else if (record.anchor && record.focus) {
         record.mode = mode;
-        [record.anchor, record.focus] = [record.anchor, record.focus].map((caret) => caret_on_char(page_text(), caret));
+        [record.anchor, record.focus] = [record.anchor, record.focus].map((caret) => caret_on_char(page_text(caret), caret));
         paint_ends(record, selection, page_text);
       }
       if (mode === "caret" || (mode === "visual" && from === "caret")) record.anchor = record.focus = record.painted = undefined;
@@ -517,17 +534,30 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       return index === undefined ? caret : text_window.point_at(caret_of_boundary(text_window.text, index));
     }
 
-    // The carets before a selection's two end characters, or undefined where the page has no text window for them.
-    function caret_ends_of(page_text, selection) {
-      const boundaries = [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
-      const text_window = page_text();
-      const [anchor, focus] = boundaries.map(({ node, offset }) => text_window?.index_at(node, offset));
-      if (anchor === undefined || focus === undefined) return undefined;
-      const cursor = cursor_of_boundaries(text_window.text, anchor, focus);
-      return [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
+    // Two ends as each end's own window reads them: `convert` gets that window's text and the two ranks, the other end -Infinity or Infinity where it is outside. Undefined where an end has no window.
+    function convert_ends(page_text, anchor, focus, convert) {
+      // The focus goes first, so its window reaches as far each way as the next motion needs.
+      const [focus_window, anchor_window] = [focus, anchor].map(page_text);
+      if (!focus_window || !anchor_window) return undefined;
+      const converted_in = (text_window) => {
+        const [anchor_rank, focus_rank] = [anchor, focus].map(({ node, offset }) => text_window.rank_at(node, offset));
+        return anchor_rank === undefined || focus_rank === undefined ? undefined : convert(text_window.text, anchor_rank, focus_rank);
+      };
+      const at_anchor = converted_in(anchor_window);
+      const at_focus = converted_in(focus_window);
+      return at_anchor && at_focus && [anchor_window.point_at(at_anchor.anchor), focus_window.point_at(at_focus.focus)];
     }
 
-    const clamp_index = (text, index) => Math.min(index, text.length - 1);
+    // The carets before a selection's two end characters, or undefined where the page has no text window for them.
+    function caret_ends_of(page_text, selection) {
+      return convert_ends(page_text, anchor_of(selection), focus_of_selection(selection), (text, anchor, focus) => {
+        const cursor = cursor_of_boundaries(text, anchor, focus);
+        return { anchor: cursor.anchor, focus: cursor.caret };
+      });
+    }
+
+    // An end outside the window keeps its infinite rank, so it stays before or after every character.
+    const clamp_index = (text, index) => (index === Infinity ? index : Math.min(index, text.length - 1));
     const same_ends = (selection, ends) => !!ends && selection.anchorNode === ends.anchor.node && selection.anchorOffset === ends.anchor.offset && selection.focusNode === ends.focus.node && selection.focusOffset === ends.focus.offset;
 
     // Charwise visual mode keeps the carets of its two end characters, as line visual mode does, and paints the selection from them. A selection the module did not paint (a drag, a find, a mode just started) gives new carets.
@@ -557,11 +587,8 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
 
     // V to v the other way: the stored carets become a selection that takes both end characters.
     function selection_ends_of(page_text, anchor_caret, focus_caret) {
-      const text_window = page_text();
-      const [anchor, focus] = [anchor_caret, focus_caret].map(({ node, offset }) => text_window?.index_at(node, offset));
-      if (anchor === undefined || focus === undefined) return [anchor_caret, focus_caret];
-      const ends = boundaries_of_cursor({ anchor: clamp_index(text_window.text, anchor), caret: clamp_index(text_window.text, focus) });
-      return [text_window.point_at(ends.anchor), text_window.point_at(ends.focus)];
+      const ends = convert_ends(page_text, anchor_caret, focus_caret, (text, anchor, focus) => boundaries_of_cursor({ anchor: clamp_index(text, anchor), caret: clamp_index(text, focus) }));
+      return ends ?? [anchor_caret, focus_caret];
     }
 
     // Takes whole lines from the anchor's line to the focus's line, the focus end staying the focus end.
@@ -657,7 +684,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       return kept?.inner_window_id === browser.innerWindowID ? kept.find : undefined;
     };
 
-    // f takes its count as the match to go to, in one step, and ; takes it as that many repeats. A repeat skips the match a till find stopped next to, so `t x ;` goes on. Where the page has no text window the caret stays: Firefox has no find of its own to fall back to.
+    // f takes its count as the match to go to, in one step, and ; takes it as that many repeats. A repeat skips the match a till find stopped next to, so `t x ;` goes on. Where the page has no text window the caret stays: Firefox has no find of its own to fall back to. A page over the cap is searched as far as its window around the caret.
     function run_find(record, op, count, char) {
       const reverses = FIND_REPEATS.get(op);
       if (reverses === undefined) {
@@ -673,32 +700,34 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     function run_object(record, op, count) {
       const selection = record.doc.defaultView.getSelection();
       const page_text = text_window_once(record);
-      const text_window = page_text();
-      if (!text_window || selection.rangeCount === 0) return;
+      if (selection.rangeCount === 0) return;
       if (record.mode === "visual_line") {
         // A caret the window cannot place (a shadow tree), or a caret on a line over the cap, refuses here, before the switch, so line visual mode and its selection stay.
-        const carets = record.anchor && record.focus ? [record.anchor, record.focus] : [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
-        const [anchor_index, focus_index] = carets.map(({ node, offset }) => text_window.index_at(node, offset));
-        if (anchor_index === undefined || focus_index === undefined) return;
-        if (line_length_at(text_window.text, caret_of_boundary(text_window.text, focus_index)) > MAX_OBJECT_LINE_CHARS) return;
+        const carets = record.anchor && record.focus ? [record.anchor, record.focus] : [anchor_of(selection), focus_of_selection(selection)];
+        const text_window = page_text(carets[1]);
+        const [anchor_rank, focus_rank] = carets.map(({ node, offset }) => text_window?.rank_at(node, offset));
+        if (anchor_rank === undefined || focus_rank === undefined) return;
+        if (!has_object_line(text_window, caret_of_boundary(text_window.text, focus_rank))) return;
         switch_mode(record, "visual", page_text);
       }
       sync_visual_ends(record, selection, page_text);
       if (!(record.anchor && record.focus)) return;
-      const { text } = text_window;
-      const [anchor, caret] = [record.anchor, record.focus].map(({ node, offset }) => text_window.index_at(node, offset));
+      const text_window = page_text(record.focus);
+      const [anchor, caret] = [record.anchor, record.focus].map(({ node, offset }) => text_window?.rank_at(node, offset));
       if (anchor === undefined || caret === undefined) return;
-      const cursor = select_object_within_cap(text, { anchor: clamp_index(text, anchor), caret: clamp_index(text, caret) }, TEXT_OBJECTS.get(op), count);
+      const { text } = text_window;
+      const at = clamp_index(text, caret);
+      const cursor = has_object_line(text_window, at) ? select_object(text, { anchor: clamp_index(text, anchor), caret: at }, TEXT_OBJECTS.get(op), count) : undefined;
       if (!cursor) return;
-      [record.anchor, record.focus] = [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
+      // An anchor outside the window stays where it is.
+      if (Number.isFinite(cursor.anchor)) record.anchor = text_window.point_at(cursor.anchor);
+      record.focus = text_window.point_at(cursor.caret);
       paint_ends(record, selection, page_text);
       show_focus(record.doc, selection);
     }
 
-    function select_object_within_cap(text, cursor, object, count) {
-      if (line_length_at(text, cursor.caret) > MAX_OBJECT_LINE_CHARS) return undefined;
-      return select_object(text, cursor, object, count);
-    }
+    // An object takes the whole line, so a line that goes on outside the window has none either.
+    const has_object_line = (text_window, index) => !text_window.cuts_line_at(index) && line_length_at(text_window.text, index) <= MAX_OBJECT_LINE_CHARS;
 
     function line_length_at(text, index) {
       const line_start = text.lastIndexOf("\n", index - 1) + 1;

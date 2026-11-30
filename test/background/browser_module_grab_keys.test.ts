@@ -24,10 +24,10 @@ const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
   compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
 const pairs = (rows: GrabKeyRow[] | undefined) => (rows ?? []).map((row) => `${row.key}=${row.op}`);
 
-// The module's fixed table, so a default keymap and an older extension run the same keys.
-const DEFAULT_ROWS = ["<C-[>=cancel", "<Enter>=drop", "[=finer", "]=coarser", "h=left", "j=down", "k=up", "l=right"];
+// The module's fixed table, so a default keymap and an older extension run the same keys, and the two keys of the key list, which an older extension does not send.
+const DEFAULT_ROWS = ["<A-?>=which_key", "<C-[>=cancel", "<Enter>=drop", "?=which_key", "[=finer", "]=coarser", "h=left", "j=down", "k=up", "l=right"];
 
-test("the default keymap gives the module's fixed grab keys, with Escape left to the module", () => {
+test("the default keymap gives the module's fixed grab keys and the key list, with Escape left to the module", () => {
   assert.deepEqual(pairs(grab_rows_of(compiled(), real_check)), DEFAULT_ROWS);
 });
 
