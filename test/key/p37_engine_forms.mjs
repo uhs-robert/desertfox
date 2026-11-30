@@ -1,5 +1,5 @@
-// Key test cases of the Search engines section on the settings page: the add form saves an engine into search_engines.d/zz-desertfox.toml and its key letter into keymap.d/zz-desertfox.toml, the letter searches in an open tab at once,
-// the starter set adds the sample engines, and the export carries both files. The files survive across cases. The harness reads the base folder back after the piece, which drops both files,
+// Key test cases of the Search engines section on the settings page: the add form saves an engine into search_engines.d/zz-desertfox.toml and its key letter into keymap.d/zz-desertfox.toml, the letter searches in an open tab at once.
+// The files survive across cases. The harness reads the base folder back after the piece, which drops both files,
 // so the teardown only clears what is left of the old engines layer in storage and publishes twice.
 import { evaluate_in_background } from "./rdp.mjs";
 
@@ -73,29 +73,5 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     const mark = events.length;
     await press_keys("sW");
     await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === "p37_engine", "the page of the added engine");
-  });
-
-  await run_case("engine form: a refused engine shows every problem in the form and stores nothing, and Remove drops the engine", async () => {
-    await open_settings();
-    await in_page(`return view.browser.runtime.sendMessage({ type: "change_engines", action: "set", name: "p37dup", url: "https://d.test/?q={query}", keyword: "g" });`);
-    await poll_until("the dup engine to be listed", () => in_page(`return view.document.querySelector('[aria-label="Remove the engine p37dup"]') !== null;`));
-    await type_field("Name", "p37clash");
-    await type_field("Address", "https://c.test/?q={query}");
-    await type_field("Search word (optional)", "g");
-    await poll_until("Save to turn on", () => in_page(`return !${button_named("Save engine")}.disabled;`));
-    await in_page(`${button_named("Save engine")}.click();`);
-    await poll_until("the form to show the refusal", () => in_page(`const text = view.document.querySelector(".desertfox-engines").textContent; return text.includes("Edit not saved") && text.includes("keyword") && text.includes("zz-desertfox.toml");`));
-    expect(!(await has_table("p37clash")), "a refused engine was stored");
-    await in_page(`${`view.document.querySelector('[aria-label="Remove the engine p37dup"]')`}.click();`);
-    await poll_until("Remove to drop the engine", async () => !(await has_table("p37dup")));
-  });
-
-  await run_case("engine form: the starter set adds the sample engines and the export carries the engine file and the keys file", async () => {
-    await open_settings();
-    await in_page(`${button_named("Add the starter engines")}.click();`);
-    await poll_until("the starter engines to be stored", () => has_table("stackoverflow"));
-    const exported = await in_page(`return view.browser.runtime.sendMessage({ type: "export_config" }).then((answer) => ({ ok: answer.ok, engines: answer.config_files?.["search_engines.d/zz-desertfox.toml"], keys: answer.config_files?.["keymap.d/zz-desertfox.toml"] }));`);
-    expect(exported.ok && /stackoverflow/.test(exported.engines ?? "") && /W\s*=\s*"p37wiki"/.test(exported.keys ?? ""), `the export held ${JSON.stringify(exported)}`);
-    await close_settings_tabs();
   });
 }

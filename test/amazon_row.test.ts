@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { load } from "cheerio";
 import { DEFAULT_SITE_ROWS } from "../src/background/default_site_rows.ts";
+import { step_from } from "../src/content/item/pick.ts";
 
 type Item_args = { selector: string; link: string };
 
@@ -30,4 +31,15 @@ test("each item has one title link, the anchor around the h2, and not the image 
     assert.equal(links.first().find("> h2").length, 1);
     assert.ok(!links.first().hasClass("s-no-outline"));
   }
+});
+
+test("l and h walk a row, and j and k step by column across a full-width widget that is no item", () => {
+  const tile = (column: number, row: number, extra_top = 0) => ({ left: column * 110, top: row * 100 + extra_top, right: column * 110 + 100, bottom: row * 100 + extra_top + 60 });
+  // Three columns: o0 o1 beside the sponsored slot, o2 o3 o4, then the widget's height of 100 px, then o5 o6 o7.
+  const boxes = [tile(1, 0), tile(2, 0), tile(0, 1), tile(1, 1), tile(2, 1), tile(0, 2, 100), tile(1, 2, 100), tile(2, 2, 100)];
+  assert.equal(step_from(boxes, 0, "right"), 1);
+  assert.equal(step_from(boxes, 1, "down"), 4);
+  assert.equal(step_from(boxes, 4, "down"), 7);
+  assert.equal(step_from(boxes, 7, "up"), 4);
+  assert.equal(step_from(boxes, 4, "left"), 3);
 });

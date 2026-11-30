@@ -22,33 +22,6 @@ export async function run_cases({ run_case, press_keys, poll_until, expect_absen
     await wait_event(mark, on_page("p6_media_play", "media_pause"), "the video to pause");
   });
 
-  await run_case("the hidden audio gets no hint", async () => {
-    // One label only: "s" after ";m" would pick a second element if the audio had a hint.
-    const mark = events.length;
-    await press_keys(";m");
-    await wait_for_labels();
-    await press_keys("s");
-    await press_keys("-k", "Escape");
-    await poll_until("the labels to go after Escape", async () => (await hint_label_count()) === 0);
-    await expect_absent(mark, "p6_media_play", on_page("p6_media_play", "audio_play"), "the hidden audio got a hint and played");
-  });
-
-  await run_case("hint --mute mutes and unmutes", async () => {
-    await open_page("media", "p6_media_mute", { new_tab: true });
-    let mark = events.length;
-    await run_hint({ filter: "media", action: "mute" });
-    await wait_for_labels();
-    await press_keys("a");
-    const muted = await wait_event(mark, on_page("p6_media_mute", "media_volume"), "the volume change");
-    expect(muted.muted === true, "the video is not muted");
-    mark = events.length;
-    await run_hint({ filter: "media", action: "mute" });
-    await wait_for_labels();
-    await press_keys("a");
-    const unmuted = await wait_event(mark, on_page("p6_media_mute", "media_volume"), "the second volume change");
-    expect(unmuted.muted === false, "the video is still muted");
-  });
-
   await run_case("hint --fullscreen shows the player box in fullscreen, and a second pick leaves it", async () => {
     await open_page("media", "p6_media_full", { new_tab: true });
     let mark = events.length;

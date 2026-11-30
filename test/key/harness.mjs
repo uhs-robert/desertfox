@@ -47,6 +47,22 @@ export const ALT = (key) => ["-M", "alt", key, "-m", "alt"];
 export const CTRL = (key) => ["-M", "ctrl", key, "-m", "ctrl"];
 export const SHIFT_ESCAPE = ["-M", "shift", "-k", "Escape", "-m", "shift"];
 
+// The two run in the extension's background, as source text, so they use no outer name.
+// The mark stays until the next publish, which writes the whole status. Removing the status instead would take the browser module off until that publish.
+// The files config has no such reader, so it is removed. It goes first: an earlier reload that publishes before the marking is marked over, and its late files do not count.
+export async function mark_reload_pending(storage) {
+  await storage.remove("desertfox_files_config");
+  const { desertfox_config_status: status } = await storage.get("desertfox_config_status");
+  if (status) await storage.set({ desertfox_config_status: { ...status, key_test_reload_pending: true } });
+  return true;
+}
+// A reload writes the status before the files config, so only both together show that it finished. A reload to the same config counts too, because its status has no mark.
+// The test runs in the background, so a large value (a built config) never crosses the debugger.
+export async function reload_stored(storage) {
+  const { desertfox_files_config: files_config, desertfox_config_status: status } = await storage.get(["desertfox_files_config", "desertfox_config_status"]);
+  return files_config != null && status != null && !status.key_test_reload_pending;
+}
+
 async function free_port() {
   const probe = net.createServer();
   await new Promise((resolve_listen) => probe.listen(0, "127.0.0.1", resolve_listen));
@@ -132,7 +148,10 @@ export async function create_session({ name: session_name, timings, sweep = true
         // With the browser gone each case would wait out its own timeouts, so the rest of the piece fails at once.
         const lost_before = rdp?.lost_reason();
         if (lost_before) throw new Error(`connection to Firefox lost: ${lost_before}`);
-        await within_case_cap(name, body);
+        await within_case_cap(name, async () => {
+          await clear_leftover_notices(name);
+          await body();
+        });
         results.push({ name, pass: true, setup: !selected });
         console.log(`${label}PASS ${name}`);
       } catch (error) {
@@ -526,17 +545,15 @@ export async function create_session({ name: session_name, timings, sweep = true
   // The debugger answers null for undefined, so the checks below compare with == null.
   const in_background = (code) => evaluate_in_background(rdp, EXTENSION_ID, code).catch(() => undefined);
   const read_local = (key) => in_background(`(async () => (await browser.storage.local.get("${key}"))["${key}"])()`);
-  // Whether the key holds a value. The test runs in the background, so a large value (a built config) never crosses the debugger.
-  const has_local = (key) => in_background(`browser.storage.local.get("${key}").then((stored) => stored["${key}"] != null)`);
-  // Presses ,r and waits until the reload stores the files config. The key is removed first, so an earlier reload does not count.
+  // Presses ,r and waits until the reload stores the files config and publishes a new config status.
   async function reload_in_place() {
-    await in_background(`browser.storage.local.remove(["desertfox_files_config", "desertfox_config_status"])`);
+    // A failed marking would leave the old values in place, and they read as a finished reload.
+    expect((await in_background(`(${mark_reload_pending})(browser.storage.local)`)) === true, "the stored config could not be marked before ,r");
     await send_keys(",r");
     waiting_for = ",r to store the files config and publish the config status";
     for (let attempt = 0; attempt < 200; attempt++) {
       await sleep(50);
-      // The background writes the status before the files config, so only the pair shows that this reload finished.
-      if ((await has_local("desertfox_files_config")) && (await has_local("desertfox_config_status"))) return;
+      if ((await in_background(`(${reload_stored})(browser.storage.local)`)) === true) return;
     }
     // The host call made by hand tells a missing permission or host from a refused build.
     const probe = await in_background(`(async () => ({ granted: await browser.permissions.contains({ permissions: ["nativeMessaging"] }), host: await browser.runtime.sendNativeMessage("desertfox_host", { cmd: "read_config" }).then((reply) => ({ ok: reply.ok, error: reply.error, files: Object.keys(reply.files ?? {}).length }), (error) => String(error)) }))()`);
@@ -559,13 +576,13 @@ export async function create_session({ name: session_name, timings, sweep = true
   const extension_view = (name) => `(browser.extension.getViews({ type: "tab" }).find((view) => view.location.pathname === "/${name}"))`;
 
   // Points the native host at a config folder and reloads it in place with ,r. The which-key shots use it to show a copy of the user config.
-  // Null until the first reset loads config_dir: a new profile starts on defaults, and the files config reaches the extension only through the host.
+  // Null until the first reset loads config_dir, and while a reload runs or after one failed: a new profile starts on defaults, and the files config reaches the extension only through the host.
   let linked_config_dir = null;
   const load_config_dir = async (dir) => {
     rmSync(active_config);
     symlinkSync(dir, active_config);
-    // Moving away is recorded at once, so a failed reload still gets restored. Moving back counts only once the reload worked, so a lost ,r is retried by the next reset.
-    if (dir !== config_dir) linked_config_dir = dir;
+    // No folder counts as loaded until the reload worked, so the next reset restores after a lost ,r, a reload of config_dir included.
+    linked_config_dir = null;
     await reload_in_place();
     linked_config_dir = dir;
   };
@@ -583,7 +600,12 @@ export async function create_session({ name: session_name, timings, sweep = true
     return value;
   };
   // Firefox shows a notice in a window of its own (user.js), which holds the keyboard focus until it closes.
-  const clear_notices = () => in_background(`(async () => { for (const id of Object.keys(await browser.notifications.getAll())) await browser.notifications.clear(id); })()`);
+  const clear_notices = () => in_background(`(async () => { const shown = await browser.notifications.getAll(); for (const id of Object.keys(shown)) await browser.notifications.clear(id); return Object.values(shown).map((notice) => notice.message); })()`);
+  // For the start of a step that types keys. The log line keeps a late notice of the product visible, which this clear hides from the step.
+  const clear_leftover_notices = async (step) => {
+    const cleared = await clear_notices();
+    if (cleared?.length) console.log(`cleared before ${step}: ${JSON.stringify(cleared)}`);
+  };
   // Grants or removes optional permissions from chrome code, as Firefox does after the user answers its prompt. The third argument tells the running background at once, so no reload follows.
   const set_optional_permissions = async (action, permissions, data_collection = []) => {
     const result = await evaluate_in_chrome(rdp, `(async () => {
@@ -780,6 +802,7 @@ export async function create_session({ name: session_name, timings, sweep = true
 
   // Every piece starts from the same state: one window with one tab at home_<piece>, active and focused, on the base config with no saved or temp edits.
   async function reset_for_piece(home_id) {
+    await clear_leftover_notices(home_id);
     const mark = events.length;
     const home = await background_call(`(async () => {
       const keep = await browser.windows.getLastFocused();
@@ -813,6 +836,7 @@ export async function create_session({ name: session_name, timings, sweep = true
       results.push({ name: `${file} ${step}`, pass: false, reason: error.message, setup: false });
       console.log(`FAIL ${file} ${step}: ${error.message}`);
     };
+    await clear_leftover_notices(`the cleanup of ${file}`);
     for (const teardown_step of state.teardowns.reverse()) {
       try {
         await teardown_step();
@@ -958,7 +982,10 @@ export async function create_session({ name: session_name, timings, sweep = true
       if (state.setup_failure) return;
       await timings.time_case("(setup)", { setup: true }, async () => {
         try {
-          await within_case_cap(name, body);
+          await within_case_cap(name, async () => {
+            await clear_leftover_notices(name);
+            await body();
+          });
           console.log(`SETUP ${name}`);
         } catch (error) {
           state.setup_failure = { name, reason: error.message };

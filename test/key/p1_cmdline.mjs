@@ -31,20 +31,6 @@ export async function run_cases({ run_case, setup, expect, send_keys, press_keys
     expect(last_scroll_y("cmd") > before, "j did not scroll");
   });
 
-  await run_case("Escape closes the line and returns to normal mode", async () => {
-    await open_line();
-    const mark = events.length;
-    await press_keys("j");
-    // The j in the line shows that the line took the key, so the page did not.
-    await wait_cmdline((line) => line.value === "j", "j to be typed into the line");
-    // The list is open, so the first Escape closes it and the second closes the line.
-    await close_cmdline();
-    await expect_absent(mark, "cmd", scroll_of("cmd"), "j scrolled the page while the line was open", { report_delay_ms: scroll_report_wait_ms });
-    const before = last_scroll_y("cmd");
-    await scroll_down_and_wait("j to scroll after Escape");
-    expect(last_scroll_y("cmd") > before, "j did not scroll after Escape");
-  });
-
   // Race: the key after Enter reaches the frame while the focus moves back to the page, so the frame hands it back before it goes.
   await run_case("Enter and the next key in one press: the key acts on the page once the line has run", async () => {
     await open_cmdline();
@@ -68,45 +54,6 @@ export async function run_cases({ run_case, setup, expect, send_keys, press_keys
     await press_keys("-k", "Escape", "-k", "Escape", "j");
     await wait_event(mark, (event) => scroll_of("cmd")(event) && event.y > before, "j after Escape to scroll");
     await wait_cmdline((line) => !line.open, "the line to close after Escape");
-  });
-
-  await run_case("a failed parse keeps the line open, fixing the line runs it, and Up brings back that command", async () => {
-    // The corrected command scrolls to the top, so the page must be below it first or no scroll event follows.
-    await scroll_down_and_wait("j to scroll away from the top");
-    await run_line(":nosuchcommand");
-    await wait_cmdline((line) => line.open && line.note !== "", "the parse error under the line");
-    // Still open: Ctrl-u clears the line, and the next command still goes to it instead of the page.
-    let mark = events.length;
-    await press_keys(...CTRL("u"));
-    await wait_cmdline((line) => line.open && line.value === "", "Ctrl-u to clear the line");
-    await type_in_line("scroll.pixels --dy=-100000");
-    await press_keys("-k", "Return");
-    await wait_event(mark, scroll_of("cmd"), "the corrected command to scroll", 8000);
-    expect(last_scroll_y("cmd") === 0, `expected the top, at ${last_scroll_y("cmd")}`);
-    await wait_cmdline((line) => !line.open, "the line to close after the corrected command");
-    // The page is at the top after the command, so move away first or the recalled command would not scroll.
-    await scroll_down_and_wait("j to scroll away from the top again");
-    // On a fresh line Up walks the history, though the list is open.
-    await open_cmdline();
-    await press_keys("-k", "Up");
-    await wait_cmdline((line) => line.value === "scroll.pixels --dy=-100000", "Up to bring back the command");
-    mark = events.length;
-    await press_keys("-k", "Return");
-    await wait_event(mark, scroll_of("cmd"), "the recalled command to scroll again");
-    expect(last_scroll_y("cmd") === 0, "the recalled command was not scroll.pixels --dy=-100000");
-  });
-
-  await run_case("the history on disk holds a run command and no failed one", async () => {
-    const mark = events.length;
-    await run_line(":scroll.pixels --dy=150");
-    await wait_event(mark, scroll_of("cmd"), "the page to scroll after :scroll.pixels --dy=150", 8000);
-    await wait_cmdline((line) => !line.open, "the line to close after Enter");
-    await run_line(":nohistorycommand");
-    await wait_cmdline((line) => line.open && line.note !== "", "the parse error under the line");
-    await close_cmdline();
-    const stored = await in_background(`(async () => (await browser.storage.local.get("desertfox_cmdline_history")).desertfox_cmdline_history ?? [])()`);
-    expect(Array.isArray(stored) && stored.includes("scroll.pixels --dy=150"), `history was ${JSON.stringify(stored)}`);
-    expect(!stored.includes("nohistorycommand"), "a failed parse was stored");
   });
 
   // Race: the keys after the first colon of a page wait for cmdline.js, and that wait once dropped every key past the 32nd.

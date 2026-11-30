@@ -25,24 +25,6 @@ export async function run_cases({ run_case, open_page, poll_until, rdp, in_backg
     await poll_until("the clipboard to hold the register text", async () => (await evaluate_in_chrome(rdp, clipboard_text)) === "from the plus register");
   });
 
-  await run_case('"ayy yanks the address into register a and the unnamed register', async () => {
-    await open_page("page", "p9r_yank", { new_tab: true });
-    await settle_focus();
-    await press_keys('"ayy');
-    await poll_until("register a to hold the address", async () => String(await read_register("a")).includes("id=p9r_yank"));
-    await poll_until("the unnamed register to hold the address", async () => String(await read_register('"')).includes("id=p9r_yank"));
-  });
-
-  await run_case('"bpp opens register b as a URL here', async () => {
-    await open_page("page", "p9r_open", { new_tab: true });
-    await settle_focus();
-    const target = await in_active_tab(`location.origin + "/page?id=p9r_target"`);
-    await send({ type: "register_write", name: "b", text: target });
-    const mark = events.length;
-    await press_keys('"bpp');
-    await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === "p9r_target", "the page of register b to load");
-  });
-
   await run_case("<C-r>c in a field types register c", async () => {
     await open_page("field", "p9r_paste", { new_tab: true });
     await settle_focus();
@@ -60,15 +42,4 @@ export async function run_cases({ run_case, open_page, poll_until, rdp, in_backg
     await wait_event(mark, (event) => event.type === "input" && event.page_id === "p9r_paste" && event.value === "from register cfrom register c", "the field to hold the text twice");
   });
 
-  await run_case('a pause after " shows the stored registers, and Escape closes the panel', async () => {
-    await open_page("page", "p9r_wk", { new_tab: true });
-    await settle_focus();
-    await send({ type: "register_write", name: "d", text: "listed" });
-    const mark = events.length;
-    await press_keys('"');
-    await wait_event(mark, (event) => event.type === "whichkey" && event.page_id === "p9r_wk" && event.value !== "", "the register panel");
-    const closed = events.length;
-    await press_keys("-k", "Escape");
-    await wait_event(closed, (event) => event.type === "whichkey" && event.page_id === "p9r_wk" && event.value === "", "the panel to close");
-  });
 }

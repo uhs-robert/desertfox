@@ -169,7 +169,7 @@ export type CompleteItemsDeps = typeof browser_complete_items_deps & {
   quality_levels: (tab_id: number) => Promise<RegisterItem[]>;
   // Only the quickmarks this window may delete.
   saved_quickmarks: (is_private: boolean) => Promise<RegisterItem[]>;
-  // The workspaces of the line's window in slot order, as name rows. Empty where the window has none.
+  // The workspaces of the line's window in slot order, then those other windows hold, as name rows.
   workspaces: (window_id: number) => Promise<SessionItem[]>;
   // The quickmarks this window opens, key to full address.
   quickmark_table: (is_private: boolean) => Promise<Record<string, string>>;

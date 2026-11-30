@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Node } from "./chrome_dom.ts";
 import { box, chrome_document, chrome_window, plain, settle, started, STATE } from "./chrome_windows.ts";
 import type { Firefox } from "./chrome_windows.ts";
+import { COMMANDS_FILE } from "./fake_firefox.ts";
 
 const HISTORY_URL = "chrome://browser/content/sidebar/sidebar-history.html";
 const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
@@ -17,13 +18,13 @@ const SIDEBAR_KEYS = [
 ];
 const SIDEBAR_STATE = { ...STATE, sidebar_keys: SIDEBAR_KEYS };
 type Make = Parameters<typeof started>[0];
-// The gB binding in the sidebar's places is the sidebar feature's, so those tests load it beside chrome hints.
+// The ;c binding in the sidebar's places is the sidebar feature's, so those tests load it beside chrome hints.
 // Keys typed where the focus is, as the sidebar's own listener reads the target.
 const typed_at_focus = (run: ReturnType<typeof started>, keys: string[]) => {
   const target = (run.chrome.win as unknown as { document: { commandDispatcher: { focusedElement: unknown } } }).document.commandDispatcher.focusedElement;
   return keys.map((key) => run.chrome.press(key, { target, originalTarget: target }));
 };
-const type_gb = (run: ReturnType<typeof started>) => typed_at_focus(run, ["g", "B"]);
+const type_binding = (run: ReturnType<typeof started>) => typed_at_focus(run, [";", "c"]);
 const with_sidebar = (make: Make, state: Record<string, unknown> = SIDEBAR_STATE) => started(make, { files: [SIDEBAR_FILE], state });
 
 // A row of the revamped panels: the main link and a delete button in the row's closed shadow root, the link filling the row as in Firefox.
@@ -62,9 +63,9 @@ function sidebar_window(firefox: Firefox, { url = HISTORY_URL, system = true, pa
 
 const history = (firefox: Firefox) => sidebar_window(firefox);
 
-test("gB with the focus in the history list labels the visible rows and the group header, and not the delete buttons or a row below the view", async () => {
+test(";c with the focus in the history list labels the visible rows and the group header, and not the delete buttons or a row below the view", async () => {
   const run = with_sidebar(history);
-  const [g, b] = type_gb(run);
+  const [g, b] = type_binding(run);
   assert.ok(g!.prevented && b!.prevented);
   const reply = await run.collect_here(5);
   assert.equal(reply?.ok, true, JSON.stringify(reply));
@@ -77,7 +78,7 @@ test("gB with the focus in the history list labels the visible rows and the grou
 
 test("a row pick clicks the row's own link once, never its delete button, and picking the header folds it", async () => {
   const run = with_sidebar(history);
-  type_gb(run);
+  type_binding(run);
   await run.collect_here(5);
   const sidebar = run.chrome as unknown as ReturnType<typeof history>;
   const rows = run.target_rows();
@@ -86,7 +87,7 @@ test("a row pick clicks the row's own link once, never its delete button, and pi
   assert.deepEqual(sidebar.rows.map(({ main }) => main.clicks), [0, 1, 0]);
   assert.deepEqual(sidebar.rows.map(({ remove }) => remove.clicks), [0, 0, 0]);
   assert.equal(run.held(), undefined);
-  type_gb(run);
+  type_binding(run);
   await run.collect_here(6);
   const again = run.target_rows().slice(-(1 + ROW_COUNT));
   await run.draw(6, again.map(([id], index) => [id!, String.fromCharCode(97 + index)]));
@@ -99,7 +100,7 @@ test("a row's text never goes to the extension, even with hint mode keys on", as
   const sidebar = run.chrome as unknown as ReturnType<typeof history>;
   sidebar.rows.forEach(({ row }, index) => row.setAttribute("title", `Private page ${index}`));
   sidebar.rows.forEach(({ row }) => (row.text = "Private title"));
-  type_gb(run);
+  type_binding(run);
   await run.collect_here(5);
   assert.equal(run.target_rows().length, 1 + ROW_COUNT);
   assert.deepEqual(run.pushes("chrome_hints.texts"), []);
@@ -107,7 +108,7 @@ test("a row's text never goes to the extension, even with hint mode keys on", as
 
 test("the synced tabs panel gets labels too", async () => {
   const run = with_sidebar((firefox) => sidebar_window(firefox, { url: SYNCED_URL }));
-  type_gb(run);
+  type_binding(run);
   assert.equal((await run.collect_here(5))?.ok, true);
   assert.equal(run.target_rows().length, 1 + ROW_COUNT);
 });
@@ -115,18 +116,18 @@ test("the synced tabs panel gets labels too", async () => {
 test("a panel off the list, one without the system principal and an add-on's sidebar get no start", () => {
   for (const options of [{ url: "chrome://browser/content/webext-panels.xhtml" }, { url: "chrome://browser/content/places/historySidebar.xhtml" }, { system: false }]) {
     const run = with_sidebar((firefox) => sidebar_window(firefox, options));
-    assert.ok(!type_gb(run)[1]!.prevented, JSON.stringify(options));
+    assert.ok(!type_binding(run)[1]!.prevented, JSON.stringify(options));
     assert.deepEqual(run.tokens(), []);
   }
 });
 
-test("gB typed in the panel's search box starts nothing", () => {
+test(";c typed in the panel's search box starts nothing", () => {
   const run = with_sidebar((firefox) => {
     const window = sidebar_window(firefox);
     window.focus(window.search);
     return window;
   });
-  assert.ok(!type_gb(run).some((event) => event.prevented));
+  assert.ok(!type_binding(run).some((event) => event.prevented));
   assert.deepEqual(run.tokens(), []);
 });
 
@@ -136,7 +137,7 @@ test("a row that has not rendered its link yet gets no label", async () => {
     window.rows[1]!.row.openOrClosedShadowRoot = null;
     return window;
   });
-  type_gb(run);
+  type_binding(run);
   await run.collect_here(5);
   assert.equal(run.target_rows().length, ROW_COUNT);
 });
@@ -146,7 +147,7 @@ test("the lent sidebar start takes only a whole binding of the state, with a tru
   const sidebar = run.chrome as unknown as ReturnType<typeof history>;
   const lent = (run.firefox.Services.desertfox_browser_module as { page_hints(): { start_sidebar(args: unknown): boolean } }).page_hints();
   const event = { isTrusted: true };
-  const ask = (patch: Record<string, unknown> = {}) => lent.start_sidebar({ window: run.chrome.win, event, keys: "g B", ...patch });
+  const ask = (patch: Record<string, unknown> = {}) => lent.start_sidebar({ window: run.chrome.win, event, keys: "; c", ...patch });
   assert.equal(ask({ keys: "g x" }), false);
   assert.equal(ask({ event: { isTrusted: false } }), false);
   assert.deepEqual(run.tokens(), []);
@@ -160,7 +161,7 @@ test("the lent sidebar start takes only a whole binding of the state, with a tru
 
 test("chrome hints alone leave the keys of the panel alone, so the sidebar's gg is never split", () => {
   const panel = started(history);
-  assert.ok(!type_gb(panel).some((event) => event.prevented));
+  assert.ok(!type_binding(panel).some((event) => event.prevented));
   assert.deepEqual(panel.tokens(), []);
   assert.equal(panel.held(), undefined);
 });
@@ -183,7 +184,7 @@ function strip_window(firefox: Firefox, { addresses = ["https://one.test/", "abo
 
 test("chrome hints alone leave the keys of the vertical strip alone", () => {
   const strip = started(strip_window);
-  assert.ok(!type_gb(strip).some((event) => event.prevented));
+  assert.ok(!type_binding(strip).some((event) => event.prevented));
   assert.deepEqual(strip.tokens(), []);
 });
 
@@ -200,9 +201,9 @@ for (const order of ["chrome hints first", "sidebar first"]) {
     return run;
   };
 
-  test(`${order}: gB starts hints once, and the last key reaches no label until a separate label key`, async () => {
+  test(`${order}: ;c starts hints once, and the last key reaches no label until a separate label key`, async () => {
     const run = make();
-    const [g, b] = type_gb(run);
+    const [g, b] = type_binding(run);
     assert.ok(g!.prevented && b!.prevented);
     assert.equal(run.tokens().length, 1);
     assert.equal((await run.collect_here(5))?.ok, true);
@@ -226,7 +227,7 @@ for (const order of ["chrome hints first", "sidebar first"]) {
     assert.deepEqual(run.typed, ["Home"]);
   });
 
-  test(`${order}: in the vertical strip gg moves to the first tab and gB starts hints`, () => {
+  test(`${order}: in the vertical strip gg moves to the first tab and ;c starts hints`, () => {
     const run = with_sidebar(strip_window, SIDEBAR_STATE);
     if (order === "sidebar first") {
       const listeners = run.chrome.window_root.listeners.get("keydown")!;
@@ -239,7 +240,7 @@ for (const order of ["chrome hints first", "sidebar first"]) {
     assert.ok(typed_at_focus(run, ["g", "g"]).every((event) => event.prevented), "a g of gg reached Firefox");
     assert.equal(strip.tab_container.ariaFocusedItem, strip.tabs[0]);
     assert.deepEqual(run.tokens(), []);
-    assert.ok(typed_at_focus(run, ["g", "B"]).every((event) => event.prevented));
+    assert.ok(typed_at_focus(run, [";", "c"]).every((event) => event.prevented));
     assert.equal(run.tokens().length, 1);
   });
 }
@@ -265,9 +266,9 @@ test("gg then B starts nothing, and a binding of three keys is kept and consumed
   assert.deepEqual(failed.tokens(), []);
 });
 
-test("with vertical tabs gB in the strip labels the window's controls and a tab pick selects the tab", async () => {
+test("with vertical tabs ;c in the strip labels the window's controls and a tab pick selects the tab", async () => {
   const run = with_sidebar(strip_window);
-  const [g, b] = type_gb(run);
+  const [g, b] = type_binding(run);
   assert.ok(g!.prevented && b!.prevented);
   assert.equal((await run.collect_here(5))?.ok, true);
   const rows = run.target_rows();
@@ -290,8 +291,124 @@ test("the horizontal strip keeps its keys", () => {
     window.focus(tab);
     return window;
   });
-  assert.ok(!type_gb(run).some((event) => event.prevented));
+  assert.ok(!type_binding(run).some((event) => event.prevented));
 });
+
+// ---- The start key of a plain collect, with a doorhanger open: a key typed in a panel of the sidebar or in the strip went on to no page, so it starts no session that labels Allow.
+
+const CUSTOMIZE_URL = "chrome://browser/content/sidebar/sidebar-customize.html";
+const C_GROUP_TREE = { children: { c: { children: { w: "forward" } }, ";": { children: { c: "forward" } } }, line_keys: [] };
+
+function with_doorhanger(make: Make, { sidebar_first, c_group = false }: { sidebar_first: boolean; c_group?: boolean }) {
+  const run = started((firefox) => {
+    const window = make(firefox);
+    const panel = new Node("panel", { id: "notification-popup", state: "open", box: box(700, 80, 360, 220) });
+    const prompt = new Node("popupnotification", { id: "geolocation-notification", box: box(700, 80, 360, 220) });
+    prompt.setAttribute("popupid", "geolocation");
+    prompt.append(new Node("moz-button", { className: "popup-notification-primary-button", box: box(900, 250) }));
+    Object.assign(prompt, { notification: { timeShown: 0, mainAction: {}, secondaryActions: [] } });
+    panel.append(prompt);
+    window.root.append(panel);
+    // A walk reads the selected tab's page.
+    const page = new Node("browser", { isRemoteBrowser: true, box: box(300, 80, 900, 700) } as never);
+    Object.assign(page, { currentURI: { spec: "https://page.test/" } });
+    window.root.append(page);
+    Object.assign(window.win.gBrowser as object, { selectedBrowser: page, getTabForBrowser: () => undefined });
+    window.own();
+    return window;
+  }, { files: [SIDEBAR_FILE, COMMANDS_FILE], state: { ...SIDEBAR_STATE, normal_once_keys: ["<A-o>"], ...(c_group && { tree: C_GROUP_TREE }) } });
+  if (sidebar_first) {
+    const listeners = run.chrome.window_root.listeners.get("keydown")!;
+    const handlers = [...listeners].reverse();
+    listeners.clear();
+    handlers.forEach((handler) => listeners.add(handler));
+  }
+  const plain_collect = async () => {
+    const id = run.send("chrome_hints.collect", { session: 5, window_id: run.chrome.id, colors: "" });
+    await settle();
+    return run.reply(id);
+  };
+  return { ...run, plain_collect };
+}
+const customize = (firefox: Firefox) => sidebar_window(firefox, { url: CUSTOMIZE_URL });
+const selected_page = (run: ReturnType<typeof with_doorhanger>) => (run.chrome.win.gBrowser as unknown as { selectedBrowser: Node }).selectedBrowser;
+const focused_element = (run: ReturnType<typeof with_doorhanger>) => (run.chrome.win as unknown as { document: { commandDispatcher: { focusedElement: unknown } } }).document.commandDispatcher.focusedElement;
+// A sidebar that holds a page of another process, as the AI chat and an add-on's sidebar do.
+const remote_page_in_sidebar = (remote_type: string | null | undefined) => (firefox: Firefox) => {
+  const window = sidebar_window(firefox, { url: "chrome://browser/content/genai/chat.html" });
+  const page = new Node("browser", { isRemoteBrowser: true, remoteType: remote_type, box: box(0, 0, 290, 600) } as never);
+  window.panel.document.documentElement.append(page);
+  window.panel.own();
+  window.focus(page);
+  return window;
+};
+const NO_START_KEY = "Type the hint key to label the prompt";
+
+for (const sidebar_first of [false, true]) {
+  const order = sidebar_first ? "sidebar first" : "chrome hints first";
+  for (const c_group of [false, true])
+    test(`${order}, ${c_group ? "a" : "no"} c group: ;c on the Customize page is no start key for a plain collect`, async () => {
+      const run = with_doorhanger(customize, { sidebar_first, c_group });
+      if (c_group) {
+        typed_at_focus(run, ["c"]);
+        assert.equal(run.held(), "sidebar_once", "c alone started no walk, so the test proves nothing");
+        typed_at_focus(run, ["Escape"]);
+      }
+      type_binding(run);
+      assert.equal(run.held(), undefined, ";c started the walk");
+      assert.equal((await run.plain_collect())?.error, NO_START_KEY);
+    });
+
+  for (const [name, make] of [["history list", history], ["strip", strip_window]] as [string, Make][])
+    test(`${order}: ;c in the ${name} still starts by its token, and its keys are no start key once that start ended`, async () => {
+      const answered = with_doorhanger(make, { sidebar_first });
+      type_binding(answered);
+      assert.equal((await answered.collect_here(5))?.ok, true);
+      const run = with_doorhanger(make, { sidebar_first });
+      type_binding(run);
+      assert.equal(run.tokens().length, 1);
+      typed_at_focus(run, ["Escape"]);
+      assert.equal(run.held(), undefined);
+      assert.equal((await run.plain_collect())?.error, NO_START_KEY);
+    });
+
+  test(`${order}: ;c in the page is a start key`, async () => {
+    const run = with_doorhanger(history, { sidebar_first });
+    run.chrome.focus(selected_page(run));
+    type_binding(run);
+    assert.equal((await run.plain_collect())?.ok, true);
+  });
+
+  test(`${order}: a ; typed on the Customize page and a c typed in the page are no start key`, async () => {
+    const run = with_doorhanger(customize, { sidebar_first });
+    typed_at_focus(run, [";"]);
+    run.chrome.focus(selected_page(run));
+    typed_at_focus(run, ["c"]);
+    assert.equal((await run.plain_collect())?.error, NO_START_KEY);
+  });
+
+  // A crashed or unloaded browser has no process type.
+  const WEB_TYPES = ["web", "webIsolated=https://chat.test", "webIsolated=http://localhost:8080^userContextId=1", "webCOOP+COEP=https://chat.test"];
+  const OTHER_TYPES = ["extension", "privilegedabout", "file", "", null, undefined];
+  for (const [remote_type, counts] of [...WEB_TYPES.map((type) => [type, true] as const), ...OTHER_TYPES.map((type) => [type, false] as const)])
+    test(`${order}: ;c in a remote page in the sidebar of process type ${JSON.stringify(remote_type)} is ${counts ? "a" : "no"} start key`, async () => {
+      const run = with_doorhanger(remote_page_in_sidebar(remote_type), { sidebar_first });
+      type_binding(run);
+      const reply = await run.plain_collect();
+      assert.deepEqual([reply?.ok, reply?.error], counts ? [true, undefined] : [false, NO_START_KEY]);
+    });
+
+  // The sidebar takes each key of the walk, so chrome hints see them only when their listener runs first.
+  test(`${order}: ;c in the walk after <A-o> on the Customize page is ${sidebar_first ? "no" : "a"} start key`, async () => {
+    const run = with_doorhanger(customize, { sidebar_first, c_group: true });
+    const target = focused_element(run);
+    run.chrome.press("o", { altKey: true, target, originalTarget: target } as never);
+    assert.equal(run.held(), "sidebar_once");
+    type_binding(run);
+    const reply = await run.plain_collect();
+    assert.deepEqual([reply?.ok, reply?.error], sidebar_first ? [false, NO_START_KEY] : [true, undefined]);
+  });
+}
 
 // ---- Page hint keys: the page tree's hint keys typed in the sidebar start the page session, and the extension names its action.
 
@@ -343,7 +460,7 @@ test("F in the history list asks the extension for the key's action, holds the k
   const [key] = typed_at_focus(run, ["F"]);
   assert.ok(key!.prevented);
   assert.deepEqual(run.wants().map(({ keys, count }) => ({ keys, count })), [{ keys: "F", count: 0 }]);
-  assert.deepEqual(run.tokens(), [], "the page key went out as a gB start");
+  assert.deepEqual(run.tokens(), [], "the page key went out as a ;c start");
   assert.equal(run.held(), "chrome_hints");
   assert.equal((await run.collect(5, "tab"))?.ok, true);
   assert.deepEqual(run.rows(5).map((row) => row[2]), [130, 210], "the header, the about: row or a row below the view got a label");
@@ -406,7 +523,7 @@ test("a row whose link left the web between the collect and the pick opens nothi
   assert.deepEqual(run.opened, []);
 });
 
-test("follow labels every row and the header as gB does, and a pick clicks the row's link", async () => {
+test("follow labels every row and the header as ;c does, and a pick clicks the row's link", async () => {
   const run = page_run();
   typed_at_focus(run, ["f"]);
   assert.equal((await run.collect(5, "follow", { filter: "links" }))?.ok, true);

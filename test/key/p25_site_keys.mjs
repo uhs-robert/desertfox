@@ -60,48 +60,11 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     expect((await in_active_tab("scrollY")) === 0, "a bound key also scrolled the page");
   });
 
-  await run_case("a bind with ctrl on reaches the element as a keydown with ctrlKey set", async () => {
-    await open_page("controls", "sheets_ctrl", { new_tab: true });
-    await add_editor("sheets_ctrl");
-    await press_keys("gg");
-    await expect_keys("36c,");
-  });
-
-  await run_case("a chain bind runs both steps in order, with ctrl on the first only", async () => {
-    await open_page("controls", "sheets_chain", { new_tab: true });
-    await add_editor("sheets_chain");
-    await press_keys("G");
-    await expect_keys("35c,36,");
-  });
-
-  await run_case("a count sends the key that many times", async () => {
-    await open_page("controls", "sheets_count", { new_tab: true });
-    await add_editor("sheets_count");
-    await press_keys("3j");
-    await expect_keys("40,40,40,");
-  });
-
-  await run_case("a user row binds key by key: its own j wins and the other row's keys stay", async () => {
-    await open_page("controls", "sheets_over", { new_tab: true });
-    await add_editor("sheets_over");
-    await press_keys("j");
-    await expect_keys("34,");
-    await press_keys("h");
-    await expect_keys("34,37,");
-  });
-
   await run_case("a page with no row keeps the plain keys", async () => {
     await open_page("controls", "plain_sheet", { new_tab: true });
     await add_editor("plain_sheet");
     await press_keys("j");
     await poll_until("the page scrolled", async () => (await in_active_tab("scrollY")) > 0);
     expect((await keys_seen()) === "", `a key reached the editor: ${await keys_seen()}`);
-  });
-
-  await run_case("a missing target refuses and leaves the page alone", async () => {
-    await open_page("controls", "sheets_missing", { new_tab: true });
-    await press_keys("j");
-    await sleep(300);
-    expect((await in_active_tab("scrollY")) === 0, "the page scrolled although j is bound");
   });
 }

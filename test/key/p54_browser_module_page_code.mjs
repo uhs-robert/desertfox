@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { make_article, make_linked_pdf, module_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["hints", "caret", "bundles", "ui"];
+export const areas = ["hints", "caret", "bundles", "ui", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 // LAYERS.hints in src/shared/layers.ts, which the test cannot import.

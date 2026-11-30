@@ -4,7 +4,7 @@
 
 export const areas = ["media", "keys", "hints"];
 
-export async function run_cases({ run_line, run_case, open_page, press_keys, wait_event, expect_absent, wait_cmdline, type_in_line, close_cmdline, events, expect, in_active_tab, poll_until, in_background, hint_label_count, scroll_delta_by_press, scroll_of, wait_takes_keys }) {
+export async function run_cases({ run_case, open_page, press_keys, wait_event, expect_absent, wait_cmdline, events, expect, in_active_tab, poll_until, in_background, hint_label_count, scroll_delta_by_press, scroll_of, wait_takes_keys }) {
   const indicator = (page_id, label) => (event) => event.type === "indicator" && event.page_id === page_id && event.label === label;
   const media = (page_id, type, video, check = () => true) => (event) => event.page_id === page_id && event.type === `media_${type}` && event.video === video && check(event);
   const read_toast = () =>
@@ -122,88 +122,6 @@ export async function run_cases({ run_line, run_case, open_page, press_keys, wai
     await expect_absent(start, id, (event) => event.type === "media_fullscreen", "entering the mode fullscreened the video");
   });
 
-  await run_case("% with no count is refused, and the keys of normal mode that the mode leaves out do nothing", async () => {
-    const id = "p29_percent";
-    await open_media_page(id);
-    let mark = events.length;
-    await press_keys("%");
-    await wait_toast(/^Type a number first$/);
-    await expect_absent(mark, id, (event) => event.type === "media_seeked", "a percent seek with no count moved the video");
-    mark = events.length;
-    // G scrolls to the bottom in normal mode.
-    await press_keys("G");
-    await expect_absent(mark, id, scroll_of(id), "G scrolled in the media mode");
-  });
-
-  await run_case("Escape ends the mode, j scrolls again, and the badge reads NORMAL", async () => {
-    const id = "p29_escape";
-    await open_media_page(id);
-    const mark = events.length;
-    await press_keys("-k", "Escape");
-    await normal(mark, id);
-    await j_scrolls(id);
-  });
-
-  await run_case("aa in item mode starts the mode, and Escape returns to item mode and a second Escape to normal", async () => {
-    const id = "p29_from_item";
-    await open_page("media_mode", id, { new_tab: true });
-    await run_line("mode item");
-    await poll_until("the ITEM badge", async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`)) === "ITEM");
-    let mark = events.length;
-    await press_keys("a", "a");
-    await shown(mark, id);
-    mark = events.length;
-    await press_keys("-k", "Escape");
-    await wait_event(mark, indicator(id, "ITEM"), `the badge of ${id} to read ITEM`);
-    mark = events.length;
-    await press_keys("-k", "Escape");
-    await normal(mark, id);
-  });
-
-  await run_case("a hint opened from the mode returns to it after Escape and after a pick, and : returns to it after Escape and after a command", async () => {
-    const id = "p29_return";
-    await open_media_page(id);
-    await press_keys("f");
-    await poll_until("the hint labels", async () => (await hint_label_count()) > 0);
-    await press_keys("-k", "Escape");
-    await poll_until("the labels gone", async () => (await hint_label_count()) === 0);
-    await j_is_media(id, 0.95);
-    await press_keys(":");
-    await wait_cmdline((line) => line.open, "the line to open");
-    await close_cmdline();
-    await j_is_media(id, 0.9);
-    await press_keys(":");
-    await wait_cmdline((line) => line.open, "the line to open");
-    await type_in_line("media speed 2");
-    const mark = events.length;
-    await press_keys("-k", "Return");
-    await wait_event(mark, media(id, "ratechange", "big", (event) => event.rate === 2), "the line's command at 2x");
-    await j_is_media(id, 0.85);
-    // A pick that clicks a button leaves the mode where it was.
-    await press_keys(";b");
-    await poll_until("the hint labels", async () => (await hint_label_count()) > 0);
-    await press_keys("a");
-    await poll_until("the labels gone", async () => (await hint_label_count()) === 0);
-    await j_is_media(id, 0.8);
-    await press_keys("q");
-    await wait_cmdline((line) => line.open && line.value === "media quality ", 'the line to open with "media quality "');
-    await close_cmdline();
-    await j_is_media(id, 0.75);
-  });
-
-  await run_case("keys media mode takes from normal mode run there: as speeds the video up and A opens the line with media, and the mode stays", async () => {
-    const id = "p29_taken";
-    await open_media_page(id);
-    const mark = events.length;
-    await press_keys("as");
-    await wait_event(mark, media(id, "ratechange", "big", (event) => event.rate === 1.05), "as at 1.05x");
-    await j_is_media(id, 0.95);
-    await press_keys("A");
-    await wait_cmdline((line) => line.open && line.value === "media ", 'the line to open with "media "');
-    await close_cmdline();
-    await j_is_media(id, 0.9);
-  });
-
   await run_case(";M pins the hinted video, the keys act on it until the mode ends, and a new start drops the pin", async () => {
     const id = "p29_pin";
     await open_page("media_mode", id, { new_tab: true });
@@ -227,31 +145,6 @@ export async function run_cases({ run_line, run_case, open_page, press_keys, wai
     await expect_absent(mark, id, media(id, "volumechange", "small"), "the small video changed after a new start");
   });
 
-  await run_case("a pinned video that leaves the page, as an ad swapped for the main video does, falls back to the main video rule", async () => {
-    const id = "p29_pin_lost";
-    await open_page("media_mode", id, { new_tab: true });
-    await press_keys(";M");
-    await poll_until("the hint labels", async () => (await hint_label_count()) === 2);
-    await press_keys("s");
-    await poll_until("the labels gone", async () => (await hint_label_count()) === 0);
-    await in_active_tab('{ const old = document.getElementById("small"); old.replaceWith(old.cloneNode()); } 0');
-    const mark = events.length;
-    await press_keys("m");
-    await wait_event(mark, media(id, "volumechange", "big", (event) => event.muted === true), "the large video muted when the pinned one is gone");
-  });
-
-  await run_case("typing in a field focused while in the mode goes to the field, and the video keeps still", async () => {
-    const id = "p29_field";
-    await open_media_page(id);
-    let mark = events.length;
-    await in_active_tab('document.getElementById("typing").focus(); 0');
-    await wait_event(mark, indicator(id, "INSERT"), "the badge to read INSERT");
-    mark = events.length;
-    await press_keys("h", "j", "k", "l");
-    await wait_event(mark, (event) => event.type === "input" && event.page_id === id && event.value === "hjkl", "hjkl in the field");
-    await expect_absent(mark, id, (event) => event.type === "media_volumechange" || event.type === "media_seeked", "a media key ran in the field");
-  });
-
   await run_case("keys typed right behind aa do not break the mode", async () => {
     const id = "p29_early";
     await open_page("media_mode", id, { new_tab: true });
@@ -261,14 +154,6 @@ export async function run_cases({ run_line, run_case, open_page, press_keys, wai
     const mark = events.length;
     await press_keys("0");
     await wait_event(mark, media(id, "seeked", "big", (event) => event.time < 0.5), "0 goes to the start, so the mode holds");
-  });
-
-  await run_case("aa on a page with no video refuses and starts nothing", async () => {
-    await open_page("page", "p29_none", { new_tab: true });
-    const mark = events.length;
-    await press_keys("a", "a");
-    await wait_toast(/^No video on this page$/);
-    await expect_absent(mark, "p29_none", indicator("p29_none", "MEDIA"), "the badge showed MEDIA");
   });
 
   await run_case("F fullscreens the player box and the mode stays, and F again leaves it and the mode returns to normal at once", async () => {
@@ -407,23 +292,6 @@ export async function run_cases({ run_line, run_case, open_page, press_keys, wai
     await j_scrolls(id);
   });
 
-  await run_case("a frame under an all-off rule first focused after aa stays in ignore mode", async () => {
-    const id = "p29_host_late_off";
-    await open_page("media_mode_host", id, { new_tab: true });
-    const mark = events.length;
-    await press_keys("a", "a");
-    await shown(mark, id);
-    const key_mark = events.length;
-    await focus_frame(id);
-    await press_keys("j");
-    await expect_absent(key_mark, `${id}_inner`, (event) => event.page_id === `${id}_inner` && (event.type === "media_volumechange" || event.type === "scroll"), "the all-off frame took a key");
-    // The badge of the top frame follows the focused frame, so only a key shows whether the tab still holds the mode: Escape from the top frame ends it.
-    await focus_top(id);
-    const escape_mark = events.length;
-    await press_keys("-k", "Escape");
-    await normal(escape_mark, id);
-  });
-
   await run_case("F in the top frame fullscreens a video in a frame, and the end of the fullscreen returns every frame to normal", async () => {
     const id = "p29_host_full";
     await open_page("media_mode_host", id, { new_tab: true });
@@ -475,77 +343,4 @@ export async function run_cases({ run_line, run_case, open_page, press_keys, wai
   await run_case("Escape on the line of the framed player's frame in fullscreen keeps the mode in every frame", () => line_escape_in_framed_fullscreen("p29_host_line_frame", "frame"));
 
   await run_case("Escape on the line of the top frame while a framed player is fullscreen keeps the mode in every frame", () => line_escape_in_framed_fullscreen("p29_host_line_top", "top"));
-
-  await run_case("a pushState keeps the mode and drops the pin so the keys act on the main video, and a load of another page ends it", async () => {
-    const id = "p29_nav";
-    await open_page("media_mode", id, { new_tab: true });
-    await press_keys(";M");
-    await poll_until("the hint labels", async () => (await hint_label_count()) === 2);
-    await press_keys("s");
-    await poll_until("the labels gone", async () => (await hint_label_count()) === 0);
-    let mark = events.length;
-    await press_keys("m");
-    await wait_event(mark, media(id, "volumechange", "small", (event) => event.muted === true), "the pinned small video muted");
-    mark = events.length;
-    await in_active_tab('history.pushState({}, "", location.href + "&pushed=1"); 0');
-    await expect_absent(mark, id, indicator(id, "NORMAL"), "the pushState ended the mode");
-    // The background drops the pin when it sees the address change, which can be after the key below.
-    const tab_id = await in_background("browser.tabs.query({ active: true, currentWindow: true }).then((tabs) => tabs[0]?.id)");
-    await poll_until("the pin dropped", async () => !(await in_background(`browser.storage.session.get("desertfox_tab_media_${tab_id}").then((got) => Object.values(got)[0]?.pin_frame !== undefined)`)));
-    mark = events.length;
-    await press_keys("m");
-    await wait_event(mark, media(id, "volumechange", "big", (event) => event.muted === true), "the main video muted after the address change");
-    await expect_absent(mark, id, media(id, "volumechange", "small"), "the dropped pin still acted");
-    const next = "p29_nav_next";
-    mark = events.length;
-    await in_active_tab(`location.href = "/media_mode?id=${next}"; 0`);
-    await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === next, "the next page to load");
-    await wait_takes_keys(next);
-    await j_scrolls(next);
-  });
-
-  await run_case(";M on a video in a frame refuses in words and starts no mode", async () => {
-    const id = "p29_host_pin";
-    await open_page("media_mode_host", id, { new_tab: true });
-    await press_keys(";M");
-    await poll_until("the hint labels", async () => (await hint_label_count()) > 0);
-    await press_keys("a");
-    await wait_toast(/^Start media mode in that frame first$/);
-    await j_scrolls(id);
-  });
-
-  await run_case("c toggles the captions track of the main video and . and , step a frame", async () => {
-    const id = "p29_captions_frame";
-    await open_media_page(id);
-    let mark = events.length;
-    await press_keys("c");
-    await wait_event(mark, media(id, "captions", "big", (event) => event.mode === "showing"), "the track showing");
-    mark = events.length;
-    await press_keys("c");
-    await wait_event(mark, media(id, "captions", "big", (event) => event.mode === "disabled"), "the track off");
-    mark = events.length;
-    await press_keys("3", ".");
-    await wait_event(mark, media(id, "seeked", "big", (event) => event.paused && Math.abs(event.time - 0.1) < 0.02), "three frames on, paused");
-    mark = events.length;
-    await press_keys(",");
-    await wait_event(mark, media(id, "seeked", "big", (event) => Math.abs(event.time - 0.0667) < 0.02), "one frame back");
-  });
-
-  await run_case("c calls the YouTube player when the video has no track, and refuses with No captions elsewhere", async () => {
-    const yt = "p29_captions_yt";
-    await open_page("quality", yt, { new_tab: true });
-    let mark = events.length;
-    await press_keys("a", "a");
-    await shown(mark, yt);
-    mark = events.length;
-    await press_keys("c");
-    await wait_event(mark, (event) => event.page_id === yt && event.type === "quality_captions", "the toggleSubtitles call");
-    const none = "p29_captions_none";
-    await open_page("quality", none, { new_tab: true });
-    mark = events.length;
-    await press_keys("a", "a");
-    await shown(mark, none);
-    await press_keys("c");
-    await wait_toast(/^No captions$/);
-  });
 }

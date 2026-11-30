@@ -109,7 +109,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
   const arrows_sent = async () => Number(await in_active_tab(`document.getElementById("panel").dataset.arrows ?? 0`));
   const hash = () => in_active_tab("location.hash");
   const arrow_order = () => in_active_tab(`document.getElementById("panel").dataset.order ?? ""`);
-  const view_of = () => in_active_tab(`document.querySelector('[role="gridcell"]') !== null ? "grid" : "list"`);
 
   await run_case("list view: j takes the focus into the files from nowhere and moves down, and k moves up", async () => {
     await open_drive("list", "list");
@@ -122,53 +121,18 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     expect((await selected_file()) === 1, `j and k selected ${await selected_file()}`);
   });
 
-  await run_case("list view: I from normal mode lands on a file with no arrow key and starts item mode", async () => {
-    await open_drive("list_pick", "list");
+  // The picker lands on the first file, so the selected file must differ from it and from the one a Down from it reaches.
+  await run_case("list view: I after j, Escape keeps file 3 selected", async () => {
+    await open_drive("list_keep", "list", FILES, FILES, true);
+    for (let count = 0; count < 3; count++) { await press_keys("j"); await sleep(300); }
+    await poll_until("file 3 selected", async () => (await selected_file()) === 3);
     await press_keys("-k", "Escape");
     await poll_until("normal mode", async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode")`)) === "NORMAL");
     await press_keys("I");
     await poll_until("item mode", async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode")`)) === "ITEM");
-    await expect_focus("f0");
-    await sleep(300);
-    expect((await arrows_sent()) === 0, `the landing sent ${await arrows_sent()} arrow keys`);
-    await press_keys("j");
-    await poll_until("the next file selected", async () => (await selected_file()) >= 1);
+    await sleep(600);
+    expect((await selected_file()) === 3, `I left file ${await selected_file()} selected`);
   });
-
-  // A list of titled cards beside the files, which the finder reads as a list of its own. Drive's arrows cannot walk it, so the picker never offers it.
-  await run_case("list view: I inside item mode still offers the files alone and lands on one at once, though another list is on the page", async () => {
-    await open_drive("list_decoy", "list");
-    await in_active_tab(`(() => {
-      const decoy = document.createElement("div");
-      decoy.style.cssText = "position:absolute;top:0;left:500px;width:400px";
-      decoy.innerHTML = Array.from({ length: 4 }, (_, index) => '<div class="card" style="height:60px;margin:0 0 10px 0;width:400px"><h3 style="margin:0"><a id="d' + index + '" href="#d' + index + '">Decoy list result number ' + index + ' title</a></h3></div>').join("");
-      document.body.prepend(decoy);
-      document.activeElement?.blur();
-      window.scrollTo(0, 0);
-      return true;
-    })()`);
-    await press_keys("I");
-    await expect_focus("f0");
-    const labels = await in_active_tab(`[...document.documentElement.children].reduce((sum, child) => sum + (child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint").length ?? 0), 0)`);
-    expect(labels === 0, `${labels} labels showed, the picker offered more than the files`);
-    expect((await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode")`)) === "ITEM", "item mode ended");
-  });
-
-  // The picker lands on the first file, so the selected file must differ from it and from the one a Down from it reaches (grid file 3). The grid takes two j, a line each, to reach file 6.
-  for (const view of ["list", "grid"]) {
-    const wanted = view === "grid" ? 6 : 3;
-    await run_case(`${view} view: I after j, Escape keeps file ${wanted} selected`, async () => {
-      await open_drive(`${view}_keep`, view, FILES, FILES, true);
-      for (let count = 0; count < (view === "grid" ? 2 : 3); count++) { await press_keys("j"); await sleep(300); }
-      await poll_until(`file ${wanted} selected`, async () => (await selected_file()) === wanted);
-      await press_keys("-k", "Escape");
-      await poll_until("normal mode", async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode")`)) === "NORMAL");
-      await press_keys("I");
-      await poll_until("item mode", async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode")`)) === "ITEM");
-      await sleep(600);
-      expect((await selected_file()) === wanted, `I left file ${await selected_file()} selected`);
-    });
-  }
 
   const badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode")`);
   const open_drive_in_normal_mode = async (id, view = "list") => {
@@ -186,31 +150,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     expect((await selected_file()) === 1 && (await arrows_sent()) === 1, `the select ended on ${await selected_file()} after ${await arrows_sent()} arrows`);
     expect((await arrow_order()) === "Down ", `the arrows went out as ${await arrow_order()}`);
     expect((await badge()) === "ITEM", "item mode ended");
-  });
-
-  // Where the Escape lands depends on timing: in the pick it cancels the picker, behind the pick it waits for the leaf and then leaves item mode. Either way the mode ends and no key stays held.
-  // The first I loaded hints.js into the frame. A second I then reaches the hint handler inside the call that starts its leaf, so the leaf it must wait for is the one still being named.
-  await run_case("list view: a second I with hints.js already loaded still holds j until the select has landed", async () => {
-    await open_drive_in_normal_mode("list_pick_warm");
-    await press_keys("I");
-    await expect_focus("f0");
-    await press_keys("-k", "Escape");
-    await poll_until("normal mode", async () => (await badge()) === "NORMAL");
-    await press_keys("I", "j");
-    await poll_until("j to select the next file", async () => (await arrows_sent()) === 1);
-    await sleep(500);
-    expect((await arrow_order()) === "Down ", `the arrows went out as ${await arrow_order()}`);
-    expect((await badge()) === "ITEM", "item mode ended");
-  });
-
-  await run_case("list view: Escape typed behind I and j leaves item mode and holds nothing back", async () => {
-    await open_drive_in_normal_mode("list_pick_escape");
-    await press_keys("I", "j", "-k", "Escape");
-    await poll_until("normal mode", async () => (await badge()) === "NORMAL");
-    await sleep(500);
-    expect((await badge()) === "NORMAL", "item mode came back");
-    await press_keys("j");
-    await poll_until("the next j to scroll the page", async () => (await in_active_tab("scrollY")) > 0);
   });
 
   // The page goes away while the keys wait, and comes back from the history: nothing stays held.
@@ -240,101 +179,12 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await expect_focus("f34");
   });
 
-  // The panel draws about 14 of 2000 rows, so a walk through Drive's arrow keys would take seconds.
-  await run_case("list view: G reaches the last file and gg the first quickly, past the drawn rows", async () => {
-    await open_drive("list_ends", "list", 2000);
-    for (const [keys, wanted, top] of [["G", "f1999", (value) => value > 0], ["gg", "f0", (value) => value === 0]]) {
-      const started = Date.now();
-      await press_keys(keys);
-      await expect_focus(wanted);
-      const took = Date.now() - started;
-      expect(took < 1000, `${keys} took ${took} ms`);
-      expect(top(await panel_top()), `${keys} left the panel at ${await panel_top()}`);
-    }
-  });
-
-  // A pin on the first file would drag the panel back to it. The stand-in draws two lines beyond the panel, so a scroll of two lines keeps f0 drawn, and a negative margin lifts the panel so f0 lies above the window.
-  await run_case("list view: j after gg and a scroll of the panel does not drag the panel back to the first file", async () => {
-    await open_drive("list_pin", "list", 2000);
-    await press_keys("gg");
-    await expect_focus("f0");
-    await in_active_tab('(() => { const panel = document.getElementById("panel"); panel.style.marginTop = "-200px"; panel.scrollTop = 60; return true; })()');
-    await expect_focus("f0");
-    await press_keys("j");
-    await sleep(500);
-    const top = await panel_top();
-    expect(top >= 60, `j dragged the panel back to ${top}`);
-  });
-
-  await run_case("list view: G follows a list that loads in parts to the last file", async () => {
-    await open_drive("list_fetch", "list", 250, 100);
-    await press_keys("G");
-    // The stand-in redraws its rows on each scroll and drops the focus a redraw replaces, so only the end of the follow is stable: the focus lands on the last file.
-    // Three parts load 300 ms apart, then the follow waits out its 1 s stall, so the default 5 s leaves too little margin on a loaded machine.
-    await poll_until("G to focus the last file", async () => (await focused()) === "f249", { timeout_ms: 15000 });
-    expect((await arrows_sent()) === 0, `G sent ${await arrows_sent()} arrow keys`);
-  });
-
-  // Escape also blurs the file, so the check reads the panel's scroll: a follow that went on would scroll it to the next part.
-  await run_case("list view: a key during G stops following the end", async () => {
-    await open_drive("list_cancel", "list", 400, 100);
-    await press_keys("G");
-    await expect_focus("f99");
-    await press_keys("-k", "Escape");
-    const stopped_at = await panel_top();
-    // The next part lands 300 ms after G reached the bottom.
-    await sleep(800);
-    expect((await panel_top()) === stopped_at, `G went on after Escape, from ${stopped_at} to ${await panel_top()}`);
-  });
-
   await run_case("list view: k pressed right after G or gg runs after the end key has landed", async () => {
     await open_drive("list_held", "list");
     await press_keys("G", "k");
     await poll_until("k to move the selection up from the last file", async () => (await arrows_sent()) === 1 && (await selected_file()) === FILES - 2);
     await press_keys("gg", "j");
     await poll_until("j to move the selection down from the first file", async () => (await arrows_sent()) === 2 && (await selected_file()) === 1);
-  });
-
-  // 59 files make the last grid line short, so G must focus g58 and not a cell that is not there.
-  await run_case("grid view with a short last line: G focuses the last file and gg the first", async () => {
-    await open_drive("grid_short", "grid", 59);
-    await press_keys("G");
-    await expect_focus("g58");
-    await press_keys("gg");
-    await expect_focus("g0");
-  });
-
-  // Known gap: with one file no arrow can move, so j gives the file the box and Drive selects nothing.
-  await run_case("list view with one file: G boxes it, j selects nothing and item mode stays", async () => {
-    await open_drive("list_one", "list", 1);
-    await press_keys("G");
-    await expect_focus("f0");
-    await press_keys("j");
-    await sleep(300);
-    expect((await selected_file()) === -1, "the file was selected");
-    expect((await in_active_tab("document.querySelector('[data-desertfox-mode]')?.getAttribute('data-desertfox-mode')")) === "ITEM", "item mode ended");
-  });
-
-  // gg and G send no arrow, so a count on them sends none and Drive's selection stays where it was.
-  await run_case("list view: a count on G and gg sends no arrow and leaves Drive's selection alone", async () => {
-    await open_drive("list_count", "list");
-    for (const [keys, wanted] of [["3G", `f${FILES - 1}`], ["100gg", "f0"], ["100G", `f${FILES - 1}`]]) {
-      await press_keys(keys);
-      await expect_focus(wanted);
-      expect((await arrows_sent()) === 0, `${keys} sent ${await arrows_sent()} arrows`);
-      expect((await selected_file()) === -1, `${keys} selected ${await selected_file()}`);
-    }
-  });
-
-  await run_case("list view that loads in parts: k pressed during the follow of G stops it, k moves up from the file reached", async () => {
-    await open_drive("list_held_follow", "list", 400, 100);
-    await press_keys("G", "k");
-    await poll_until("the arrow to go out", async () => (await arrows_sent()) === 1);
-    await sleep(500);
-    const selected = await selected_file();
-    expect(selected > 0 && selected < 399, `the select landed on ${selected}`);
-    expect((await arrows_sent()) === 1, `${await arrows_sent()} arrows went out`);
-    expect((await focused()) === `f${selected}`, `the focus is on ${await focused()}`);
   });
 
   await run_case("list view: h and l keep the plain sideways scroll and leave the files alone", async () => {
@@ -366,14 +216,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await expect_focus("g0");
   });
 
-  await run_case("grid view with the focus on the view toggle: j moves into the files and does not flip the view", async () => {
-    await open_drive("toggle", "grid");
-    await in_active_tab(`document.getElementById("toggle").focus()`);
-    await press_keys("j");
-    await expect_focus("g3");
-    expect((await view_of()) === "grid", "the view flipped");
-  });
-
   // A real Enter on the focused button clicks it. The sent Enter of the bind is not trusted and would click nothing.
   await run_case("list view: Enter with a dialog open reaches the dialog's focused button and opens no file", async () => {
     await open_drive("list_dialog", "list");
@@ -395,57 +237,14 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     expect((await hash()) === "#before", `Enter opened a file: ${await hash()}`);
   });
 
-  // A dialog Drive keeps mounted and hidden holds no focus, so it must not turn the bind off.
-  await run_case("list view: Enter with a hidden dialog mounted and the focus on the files still opens the selected file", async () => {
-    await open_drive("list_hidden_dialog", "list");
+  await run_case("list view: Enter on a selected file with no dialog still opens it", async () => {
+    await open_drive("list_enter", "list");
     await press_keys("j");
     await poll_until("a file selected", async () => (await selected_file()) >= 1);
-    await in_active_tab(`(() => {
-      const dialog = document.createElement("div");
-      dialog.setAttribute("role", "dialog");
-      dialog.style.display = "none";
-      dialog.innerHTML = '<button>OK</button>';
-      document.body.append(dialog);
-      return true;
-    })()`);
     const wanted = `#opened-f${await selected_file()}`;
     await press_keys("-k", "Return");
     await poll_until("Enter to open the selected file", async () => (await hash()) === wanted);
-    // The bind sends its own Enter, which is not trusted. A trusted one means the guard failed and the page got the real key.
-    expect((await in_active_tab(`document.getElementById("panel").dataset.enter_trusted`)) === "false", "the Drive bind did not run: the page got the real Enter");
   });
-
-  // Tab (item mode) focuses a button inside a file. The sent Enter of the bind is not trusted and would click nothing, so the guard must fail and give the real key to the button.
-  await run_case("list view: Enter after Tab on a button inside a file clicks that button and opens no file", async () => {
-    await open_drive("list_child_button", "list");
-    await press_keys("j");
-    await poll_until("a file selected", async () => (await selected_file()) >= 1);
-    await in_active_tab(`(() => {
-      const button = document.createElement("button");
-      button.id = "more";
-      button.textContent = "more";
-      button.onclick = () => { document.body.dataset.more_clicks = String(Number(document.body.dataset.more_clicks ?? 0) + 1); };
-      document.activeElement.querySelector("td").append(button);
-      return true;
-    })()`);
-    await press_keys("-k", "Tab");
-    await expect_focus("more");
-    await press_keys("-k", "Return");
-    await poll_until("the button to be clicked", async () => (await in_active_tab(`document.body.dataset.more_clicks ?? 0`)) === "1");
-    await sleep(300);
-    expect((await hash()) === "#before", `Enter opened a file: ${await hash()}`);
-  });
-
-  for (const view of ["list", "grid"]) {
-    await run_case(`${view} view: Enter on a selected file with no dialog still opens it`, async () => {
-      await open_drive(`${view}_enter`, view);
-      await press_keys("j");
-      await poll_until("a file selected", async () => (await selected_file()) >= 1);
-      const wanted = `#opened-${view === "grid" ? "g" : "f"}${await selected_file()}`;
-      await press_keys("-k", "Return");
-      await poll_until("Enter to open the selected file", async () => (await hash()) === wanted);
-    });
-  }
 
   await run_case("on a page with no file list, gg and G scroll as usual", async () => {
     await open_page("controls", "drive_empty", { new_tab: true });

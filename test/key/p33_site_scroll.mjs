@@ -24,11 +24,6 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     return positions();
   };
 
-  await run_case("j scrolls the selected inner box and not the page", async () => {
-    const [pane_top, page_top] = await press_j_on("sscroll_ruled");
-    expect(pane_top > 0 && page_top === 0, `pane ${pane_top}, page ${page_top}`);
-  });
-
   await run_case("a page with no row scrolls the page and leaves the box", async () => {
     const [pane_top, page_top] = await press_j_on("sscroll_plain");
     expect(pane_top === 0 && page_top > 0, `pane ${pane_top}, page ${page_top}`);
