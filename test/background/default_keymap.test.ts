@@ -160,7 +160,7 @@ test("visual item mode takes the other item keys, each after a step back to item
 test("plain r, t, x, tu and tU are prefixes only", () => {
   const normal = Object.keys(DEFAULT_KEYMAP.normal ?? {});
   for (const key of ["r", "t", "x", "tu", "tU", "tH"]) assert.ok(!normal.includes(key), key);
-  for (const key of ["rr", "rh", "tt", "tT", "td", "tm", "tn", "tp", "ta", "t0", "t$", "tl", "gl", "tL", "gL", "tuu", "tuh", "tul", "tUh", "tUl", "xx", "xp"]) assert.ok(normal.includes(key), key);
+  for (const key of ["rr", "rh", "tt", "tT", "td", "tm", "tp", "ta", "t0", "t$", "tl", "gl", "tL", "gL", "tuu", "tuh", "tul", "tUh", "tUl", "xx", "xp"]) assert.ok(normal.includes(key), key);
   for (const key of ["tL", "gL"]) assert.deepEqual(DEFAULT_KEYMAP.normal?.[key], { id: "tab.alternate_any_window" });
   for (const prefix of ["tu", "tU"]) assert.ok(DEFAULT_KEYMAP.group_names?.[prefix], prefix);
 });
@@ -216,6 +216,9 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   for (const mode of ["hint", "cmdline", "caret", "visual", "visual_line"] as const) {
     assert.equal(leaf_id(mode, "<Escape>"), "mode.escape {}", mode);
   }
+  assert.deepEqual(DEFAULT_KEYMAP.normal?.tp, { id: "tab.pin" });
+  assert.equal(DEFAULT_KEYMAP.normal?.tn, undefined);
+  assert.equal(DEFAULT_KEYMAP.normal?.["<A-p>"], undefined);
   for (const key of ["<Tab>", "<C-n>", "<A-ArrowDown>"]) assert.equal(leaf_id("cmdline", key), "cmdline.next_completion {}", key);
   for (const key of ["<S-Tab>", "<C-p>", "<A-ArrowUp>"]) assert.equal(leaf_id("cmdline", key), "cmdline.prev_completion {}", key);
   assert.equal(leaf_id("cmdline", "<C-Space>"), 'list.select {"action":"toggle"}');
