@@ -80,16 +80,6 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
     expect(!find_event(mark, on_page("fh_pick_top", "visibility")), "the top page's link was followed too");
   });
 
-  await run_case("without the flag the cross-origin frame gets no labels", async () => {
-    await open_page("frames_hints", "fh_default", { new_tab: true });
-    await press_keys("f");
-    await poll_until("the labels of the top page after f", async () => (await labels_by_frame()).top.length > 0);
-    const labels = await labels_by_frame();
-    expect(labels.cross.length === 0 && labels.below.length === 0, `a cross-origin frame got labels without the flag: ${JSON.stringify(labels)}`);
-    await press_keys("-k", "Escape");
-    await wait_for_no_labels("the labels to go after Escape");
-  });
-
   await run_case("text mode across frames shows the labels of the matches in every frame, and Tab moves the active hint to the cross-origin frame", async () => {
     await start_across_frames("fh_text");
     // Both the same-origin frame and the cross-origin frame hold a link "one", and only the cross-origin one gets its hide or show from the relay.

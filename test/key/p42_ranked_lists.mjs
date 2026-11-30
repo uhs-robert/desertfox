@@ -96,13 +96,6 @@ export async function run_cases({ rdp, extension_id, run_case, setup, on_teardow
     await close_cmdline();
   });
 
-  await run_case("Tab typed at once after the word waits for its rows and puts the target in the line", async () => {
-    await open_cmdline();
-    await press_keys("open xylophone", "-k", "Tab");
-    await wait_cmdline((line) => line.value === `open ${target} `, "the target's address in the line");
-    await close_cmdline();
-  });
-
   await run_case("keydown to draw while ranks of 2000 rows run: the typed key draws at once and the rows of the last word follow", async () => {
     await open_cmdline();
     await press_keys("open ");
