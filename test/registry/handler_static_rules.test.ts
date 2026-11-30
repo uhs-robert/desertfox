@@ -124,6 +124,9 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // The stub browser has no add-on to read the install type from.
   "native.update": [/Host update failed/],
   "media.act": [/No video or audio on this page/, /No quality control on this page/, /No next video/, /needs Firefox 153 or newer/, /No video on this page/],
+  // The stub tab keeps its zoom, as the PDF viewer does.
+  "zoom.by": [/^This page did not zoom/],
+  "zoom.set": [/^This page takes no zoom level/],
 };
 
 const SOURCES: EnumSources = { search_engines: ["stub_engine"], containers: ["stub_container"] };

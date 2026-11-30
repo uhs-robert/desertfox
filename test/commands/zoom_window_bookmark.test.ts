@@ -5,7 +5,11 @@ import { make_bookmark_handlers, pick_bookmark, pick_folder } from "../../src/co
 import { pick_filter_folder } from "../../src/shared/folder_pick.ts";
 import { open_in, open_many } from "../../src/commands/open_target.ts";
 import { make_browser_handlers } from "../../src/commands/browser.ts";
-import { clamp_zoom, make_zoom_handlers } from "../../src/commands/zoom.ts";
+import { NEEDS_MODULE } from "../../src/background/browser_module_call.ts";
+import type { CallResult } from "../../src/background/browser_module_call.ts";
+import { clamp_zoom, make_zoom_handlers, PDF_LARGE_STEPS, PDF_NEEDS_MODULE, PDF_NO_LEVEL, pdf_zoom_by } from "../../src/commands/zoom.ts";
+import type { PdfZoom } from "../../src/commands/zoom.ts";
+import { MAX_ZOOM_TIMES, ZOOM_NOT_PDF, ZOOM_NOT_SELECTED } from "../../src/shared/browser_module_protocol.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { make_window_handlers } from "../../src/commands/window.ts";
@@ -20,12 +24,75 @@ test("clamp_zoom limits to Firefox bounds and rounds", () => {
   assert.equal(clamp_zoom(1.1 + 0.1), 1.2);
 });
 
-test("zoom.by adds to the current zoom and clamps", async () => {
+// A web page takes the level that setZoom gives it. The PDF viewer takes none and reads 1.
+function zoom_world({ level = 1, pdf = false, answer = { ok: false, error: ZOOM_NOT_PDF } as CallResult } = {}) {
   const set: number[] = [];
-  const handlers = make_zoom_handlers({ get_zoom: async () => 4.9, set_zoom: async (_id, level) => void set.push(level) });
+  const asked: PdfZoom[] = [];
+  const handlers = make_zoom_handlers({
+    get_zoom: async () => level,
+    set_zoom: async (_id, wanted) => {
+      set.push(wanted);
+      if (!pdf) level = wanted;
+    },
+    zoom_pdf: async (_id, zoom) => {
+      asked.push(zoom);
+      return answer;
+    },
+  });
+  return { handlers, set, asked };
+}
+
+test("zoom.by adds to the current zoom and clamps, and a page that moved asks the module nothing", async () => {
+  const { handlers, set, asked } = zoom_world({ level: 4.9 });
   await handlers.by(ctx, { delta: 0.5 });
   await handlers.set(ctx, { level: 0.1 });
   assert.deepEqual(set, [5, 0.3]);
+  assert.deepEqual(asked, []);
+});
+
+test("a web page already at the level stays with no error, whatever the module answers", async () => {
+  for (const answer of [{ ok: false, error: ZOOM_NOT_PDF }, { ok: false, error: NEEDS_MODULE }, { ok: false, error: NEEDS_MODULE, unanswered: true }, { ok: false, error: "the kind is not on the allow list" }] as CallResult[]) {
+    const { handlers } = zoom_world({ level: 5, answer });
+    await handlers.by(ctx, { delta: 0.1 });
+    await handlers.set(ctx, { level: 5 });
+    const at_default = zoom_world({ answer });
+    await at_default.handlers.set(ctx, { level: 1 });
+  }
+});
+
+test("on the PDF viewer the zoom keys become steps: one for 0.1, PDF_LARGE_STEPS for 0.5, and a reset for level 1", async () => {
+  assert.equal(PDF_LARGE_STEPS, 3);
+  const { handlers, asked } = zoom_world({ pdf: true, answer: { ok: true } });
+  for (const delta of [0.1, -0.1, 0.5, -0.5]) await handlers.by(ctx, { delta });
+  await handlers.set(ctx, { level: 1 });
+  assert.deepEqual(asked, [{ step: "in", times: 1 }, { step: "out", times: 1 }, { step: "in", times: 3 }, { step: "out", times: 3 }, { step: "reset", times: 1 }]);
+});
+
+test("any delta stays within the times the protocol takes, and a delta of 0 is no step", () => {
+  assert.equal(pdf_zoom_by(0), undefined);
+  assert.deepEqual(pdf_zoom_by(0.01), { step: "in", times: 1 });
+  assert.deepEqual(pdf_zoom_by(-100), { step: "out", times: MAX_ZOOM_TIMES });
+  assert.deepEqual(pdf_zoom_by(Infinity), { step: "in", times: MAX_ZOOM_TIMES });
+});
+
+test("on the PDF viewer a level is refused and the module is not asked", async () => {
+  const { handlers, asked } = zoom_world({ pdf: true, answer: { ok: true } });
+  for (const level of [3, 0.3, 1.5]) await assert.rejects(handlers.set(ctx, { level }), { name: "RuntimeRefusal", message: PDF_NO_LEVEL });
+  assert.deepEqual(asked, []);
+});
+
+test("on the PDF viewer with no module, an old one or no answer, a zoom that stayed is refused", async () => {
+  for (const answer of [{ ok: false, error: NEEDS_MODULE }, { ok: false, error: NEEDS_MODULE, unanswered: true }, { ok: false, error: "the kind is not on the allow list" }] as CallResult[]) {
+    const { handlers, asked } = zoom_world({ pdf: true, answer });
+    await assert.rejects(handlers.by(ctx, { delta: 0.1 }), { name: "RuntimeRefusal", message: PDF_NEEDS_MODULE });
+    assert.equal(asked.length, 1, "the request is not sent again");
+  }
+});
+
+test("a PDF tab that is no longer selected is refused, a reset too", async () => {
+  const { handlers } = zoom_world({ pdf: true, answer: { ok: false, error: ZOOM_NOT_SELECTED } });
+  await assert.rejects(handlers.by(ctx, { delta: 0.1 }), { message: ZOOM_NOT_SELECTED });
+  await assert.rejects(handlers.set(ctx, { level: 1 }), { message: ZOOM_NOT_SELECTED });
 });
 
 test("window.new turns an empty url into a blank window", async () => {

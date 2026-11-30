@@ -59,7 +59,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `url.ts`: `url.parent`, `url.root` and `url.increment`.
 - `visual.ts`: `visual.act`, `visual.object` and `visual.open`. The code sits in a bundle.
 - `window.ts`: `window.new`, `window.close`, `window.undo_close` and `tab.attach`.
-- `zoom.ts`: `zoom.by` and `zoom.set`.
+- `zoom.ts`: `zoom.by` and `zoom.set`. Open it for the steps they become on the PDF viewer and its refusals.
 
 To add a command: pick the module of its group, or add one. Call `define` with the id, label, intent and params. Import the module in `src/background/command_modules.ts`, which the
 commands.json build tool reads too. Put browser access in `run` and keep URL math in a pure function with a test. A command that only opens a URL is better as an engine in the user's config,
