@@ -375,7 +375,8 @@ export async function run_cases(context) {
 
   await tab_case("on about:config a pref toggle waits for Enter, and the risk warning's button never gets a label", async () => {
     await home("ph_config");
-    on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("${TEST_PREF}"); Services.prefs.clearUserPref("browser.aboutConfig.showWarning"); })()`));
+    const warning_before = await chrome(`(async () => Services.prefs.getBoolPref("browser.aboutConfig.showWarning"))()`);
+    on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("${TEST_PREF}"); Services.prefs.setBoolPref("browser.aboutConfig.showWarning", ${warning_before}); })()`));
     await chrome(`(async () => { Services.prefs.setBoolPref("browser.aboutConfig.showWarning", true); Services.prefs.setBoolPref("${TEST_PREF}", false); })()`);
     await open_page("about:config", `(win) => !!win.document.getElementById("warningButton")?.checkVisibility()`);
     await start_hints("f", "the about:config warning");

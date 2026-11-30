@@ -204,7 +204,6 @@ const BASE_SECTIONS: KeymapConfig = {
     eL: { id: "pane.move", args: { direction: "right" }, label: "Move right" },
     eJ: { id: "pane.move", args: { direction: "down" }, label: "Dock DevTools at the bottom" },
     gF: { id: "frame.exit" },
-    gB: { id: "hint.browser" },
     g0: { id: "tab.goto", args: { index: 1 }, label: "First tab" },
     g$: { id: "tab.goto", args: { index: -1 }, label: "Last tab" },
     T: { id: "tab.switch", prompt: { param: "tab" } },
@@ -428,6 +427,7 @@ const BASE_SECTIONS: KeymapConfig = {
     ";fs": { id: "hint.run", args: { action: "focus", filter: "scrollable" }, label: "Focus scroll box" },
     ";fe": { id: "page.focus_input", label: "Main input" },
     ";fh": { id: "hint.run", args: { action: "focus", filter: "headings" }, label: "Focus heading" },
+    ";c": { id: "hint.browser" },
     ";m": { id: "hint.run", args: { filter: "media" }, label: "Play or pause media", variant_label: "Media" },
     ";M": { id: "hint.run", args: { action: "enter_media", filter: "media" }, label: "Start media mode at a video" },
     // `;g` and `;G` are modifiers, so these two keys are the draggable group under them: the filter letter `g` follows the modifier `g`.
