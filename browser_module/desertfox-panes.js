@@ -29,7 +29,6 @@
     // DevTools' switchHost settles on its own "host-changed" event, which never comes when the move fails inside DevTools. The extension stops waiting at 2 s, so this answers first.
     const SWITCH_HOST_WAIT_MS = 1800;
 
-    const NOTHING_BELOW = "Nothing to focus below";
     const NOT_SUPPORTED = "Not supported in this Firefox version";
     const refuse = (error) => ({ ok: false, error });
     const done = () => ({ ok: true });
@@ -186,23 +185,23 @@
       return done();
     }
 
-    // Focus whatever the sidebar shows, in this order: the open panel, the vertical tab strip, the launcher buttons. Only a sidebar that shows nothing opens, on the panel it showed last, and a directional move (`may_open` false) never opens it.
-    async function focus_sidebar({ may_open = true } = {}) {
+    // Focus whatever the sidebar shows, in this order: the open panel, the vertical tab strip, the launcher buttons. Only a sidebar that shows nothing opens, on the panel it showed last.
+    async function focus_sidebar() {
       const where = focused_window();
       if (where.problem) return refuse(where.problem);
       const { win } = where;
       const sidebar = win.SidebarController;
       if (typeof sidebar?.isOpen !== "boolean" || !has_function(sidebar, "toggle")) return refuse(NOT_SUPPORTED);
-      if (sidebar.isOpen) return focus_panel(sidebar);
+      if (sidebar.isOpen) return focus_panel(win, sidebar);
       if (sidebar.launcherVisible === true) {
         if (win.gBrowser.tabContainer?.verticalMode === true) return focus_strip(win);
         // A false answer means the buttons did not take the focus, so a panel opens instead.
         if (has_function(sidebar.sidebarMain, "focusButtonGroup") && sidebar.sidebarMain.focusButtonGroup() === true) return done();
       }
-      return may_open ? open_last_panel(win, sidebar) : refuse("The sidebar is closed");
+      return open_last_panel(win, sidebar);
     }
 
-    function focus_panel(sidebar) {
+    function focus_panel(win, sidebar) {
       if (!has_function(sidebar.browser, "focus")) return refuse(NOT_SUPPORTED);
       sidebar.browser.focus();
       return done();
@@ -225,7 +224,7 @@
       // The panel loads before the toggle settles, and the user can switch windows meanwhile. The focus stays where they put it.
       if (Services.focus?.activeWindow !== win) return refuse("The window lost the focus before the sidebar opened");
       if (!sidebar.isOpen) return refuse("The sidebar did not open");
-      return focus_panel(sidebar);
+      return focus_panel(win, sidebar);
     }
 
     // DevTools loads on first use. The shim says whether it has, so a call here never loads it: with DevTools never opened there is no toolbox to focus.
@@ -258,60 +257,132 @@
       return done();
     }
 
-    // The page's neighbours on one side, nearest first: DevTools docked on that side, then the other split pane, then the sidebar on that side.
-    // From the right pane the sidebar on the left is two moves away, through the left pane.
-    async function focus_direction({ direction }) {
+    // ---- The pane graph: the panes a direction moves between. It is read anew for each move, so a pane that closed or hid since the key is no target.
+
+    // Edges this near, in screen pixels, count as level, and a shared edge this short as none: borders and splitters put a pixel between two panes.
+    const EDGE_SLACK = 2;
+    const NOTHING_TOWARD = { left: "Nothing to focus on the left", right: "Nothing to focus on the right", up: "Nothing to focus above", down: "Nothing to focus below" };
+    // `lies`: the pane starts and ends farther on that side. It can overlap the start, as a launcher that expands on hover lies over the page. `gap` is below 0 then.
+    const TOWARD = {
+      left: { lies: (from, to) => to.left < from.left && to.right < from.right, gap: (from, to) => from.left - to.right },
+      right: { lies: (from, to) => to.left > from.left && to.right > from.right, gap: (from, to) => to.left - from.right },
+      up: { lies: (from, to) => to.top < from.top && to.bottom < from.bottom, gap: (from, to) => from.top - to.bottom },
+      down: { lies: (from, to) => to.top > from.top && to.bottom > from.bottom, gap: (from, to) => to.top - from.bottom },
+    };
+    const facing_length = (from, to, direction) =>
+      direction === "left" || direction === "right" ? Math.min(from.bottom, to.bottom) - Math.max(from.top, to.top) : Math.min(from.right, to.right) - Math.max(from.left, to.left);
+
+    // When each pane last had the focus at a pane key, by its root element. Weak, so a closed pane's element goes away.
+    const last_focused = new WeakMap();
+    let focus_count = 0;
+    const remember_focus = (pane) => void (pane?.root && last_focused.set(pane.root, ++focus_count));
+
+    // Each pane as { root, kind, focus }. A page's root is its browser's stack: in Responsive Design Mode the browser has the device's size and scrolls in it. DevTools is one pane, docked inside the panel of its own tab, and a split view shows the DevTools of both its tabs.
+    function open_panes({ win, gBrowser, tab }) {
+      const panes = [];
+      const partners = Array.isArray(tab.splitview?.tabs) ? tab.splitview.tabs.filter((each) => each !== tab) : [];
+      for (const shown of [tab, ...partners]) {
+        if (shown.closing) continue;
+        const in_its_tab = (focus) => () => {
+          if (gBrowser.selectedTab !== shown) gBrowser.selectedTab = shown;
+          return focus();
+        };
+        panes.push({ root: page_root(shown), kind: "page", focus: in_its_tab(() => focus_tab_page(shown)) });
+        const { toolbox } = docked_toolbox(shown);
+        if (toolbox) panes.push({ kind: "devtools", root: win.document.getElementById(shown.linkedPanel)?.querySelector?.(".devtools-toolbox-iframe"), focus: in_its_tab(() => focus_toolbox(toolbox)) });
+      }
+      const sidebar = win.SidebarController;
+      if (sidebar?.isOpen === true) panes.push({ root: win.document.getElementById("sidebar-box"), kind: "sidebar", focus: () => focus_panel(win, sidebar) });
+      if (sidebar?.launcherVisible === true) panes.push({ root: sidebar.sidebarMain, kind: "sidebar", focus: () => focus_launcher(win, sidebar) });
+      return panes.filter(({ root }) => root);
+    }
+
+    const page_root = (tab) => tab.linkedBrowser?.closest?.(".browserStack") ?? tab.linkedBrowser;
+
+    function focus_launcher(win, sidebar) {
+      if (win.gBrowser.tabContainer?.verticalMode === true) return focus_strip(win);
+      const took_focus = has_function(sidebar.sidebarMain, "focusButtonGroup") && sidebar.sidebarMain.focusButtonGroup() === true;
+      return took_focus ? done() : refuse("The sidebar buttons did not take the focus");
+    }
+
+    // The element's rectangle on the screen, or undefined when it does not show.
+    function place_on_screen(win, element) {
+      if (!has_function(element, "getBoundingClientRect") || (has_function(element, "checkVisibility") && !element.checkVisibility({ visibilityProperty: true }))) return undefined;
+      const box = element.getBoundingClientRect();
+      if (box.width < 1 || box.height < 1) return undefined;
+      const { x, y, width, height } = win.windowUtils.toScreenRect(box.left, box.top, box.width, box.height);
+      return { left: x, top: y, right: x + width, bottom: y + height };
+    }
+
+    // The element of the window's own document that holds `element`: itself, or the frame it is in. Null and undefined for none.
+    function element_in_window(win, element) {
+      let node = element;
+      for (let depth = 0; node && node.ownerDocument !== win.document && depth < 8; depth++) {
+        const inner = node.ownerDocument?.defaultView;
+        node = inner?.frameElement ?? inner?.browsingContext?.embedderElement;
+      }
+      return node?.ownerDocument === win.document ? node : undefined;
+    }
+
+    // Across shadow roots: the launcher's buttons sit in the shadow root of <sidebar-main>.
+    function within(node, root) {
+      for (let depth = 0; node && depth < 8; node = node.getRootNode?.()?.host, depth++) {
+        if (node === root || root?.contains?.(node)) return true;
+      }
+      return false;
+    }
+
+    // Undefined with the focus outside every pane (a toolbar, the address bar) or nowhere.
+    function pane_with_focus(win, panes) {
+      const node = element_in_window(win, core.focused_element?.(win));
+      return node ? panes.find(({ root }) => within(node, root)) : undefined;
+    }
+
+    // Where a move starts. A toolbar starts it from its own place. A popup, and a focus that is nowhere, start it from the selected tab's page.
+    function start_of({ win, tab }, panes) {
+      const pane = pane_with_focus(win, panes);
+      if (pane) return pane;
+      const node = element_in_window(win, core.focused_element(win));
+      const nowhere = !node || node === win.document.documentElement || node === win.document.body || !!node.closest?.("panel, menupopup");
+      const at = nowhere ? undefined : place_on_screen(win, node);
+      return at ? { at } : panes.find(({ root }) => root === page_root(tab));
+    }
+
+    // The nearest pane on that side that faces the start. Panes level with each other (a page and the DevTools below it, seen from the sidebar) go by the last focus, then by the longer facing edge.
+    function neighbour(start, panes, direction) {
+      const facing = panes
+        .filter(({ at }) => TOWARD[direction].lies(start.at, at))
+        .map((pane) => ({ pane, gap: Math.max(0, TOWARD[direction].gap(start.at, pane.at)), length: facing_length(start.at, pane.at, direction), focused: last_focused.get(pane.root) ?? 0 }))
+        .filter(({ length }) => length > EDGE_SLACK);
+      const nearest = Math.min(...facing.map(({ gap }) => gap));
+      const level = facing.filter(({ gap }) => gap <= nearest + EDGE_SLACK);
+      return level.sort((a, b) => b.focused - a.focused || b.length - a.length)[0]?.pane;
+    }
+
+    // A pane this Firefox shows and the graph cannot see can be nearer than the target: DevTools from a page with no shim, the sidebar on its side with no controller. A page next to a page needs neither.
+    function misses_a_pane(where, start, target, direction) {
+      if (start.kind === "sidebar" || target?.kind === "page") return false;
+      if (docked_toolbox(where.tab).problem === NOT_SUPPORTED) return true;
+      return !target && typeof where.win.SidebarController?.isOpen !== "boolean" && sidebar_side_of(where.win) === direction;
+    }
+
+    // Never opens anything: a pane that does not show is no pane.
+    function focus_toward({ direction }) {
       const where = focused_window();
       if (where.problem) return refuse(where.problem);
-      const { win, gBrowser, tab } = where;
-      if (!split_supported(tab)) return refuse(NOT_SUPPORTED);
-      const place = focus_place(where);
-      if (place.problem) return refuse(place.problem);
-      if (direction === "down") return focus_down(tab, place);
-      if (place.sidebar) return focus_page_from_sidebar(where, direction);
-      if (place.toolbox) return focus_page_from_toolbox(where, place.toolbox, direction);
-      // A side toolbox docks inside the page's own tab, so it is nearer than the other split pane.
-      const { toolbox, problem } = docked_toolbox(tab);
-      if (toolbox?.hostType === direction) return focus_toolbox(toolbox);
-      if (tab.splitview) {
-        const pane = pane_toward(win, tab, direction);
-        if (pane.problem) return refuse(pane.problem);
-        if (pane.tab) {
-          gBrowser.selectedTab = pane.tab;
-          pane.tab.linkedBrowser.focus();
-          return done();
-        }
-      }
-      // Without the shim, DevTools may sit on this side unseen, so the sidebar is not the answer.
-      if (problem === NOT_SUPPORTED) return refuse(NOT_SUPPORTED);
-      const sidebar_side = sidebar_side_of(win);
-      if (sidebar_side === undefined) return refuse(NOT_SUPPORTED);
-      if (sidebar_side !== direction) return refuse(`Nothing to focus on the ${direction}`);
-      // A move never opens the sidebar, ee does.
-      return focus_sidebar({ may_open: false });
-    }
-
-    // Down reaches only the bottom-docked DevTools of the page's own tab. From the sidebar or from DevTools nothing is below.
-    function focus_down(tab, place) {
-      if (place.sidebar || place.toolbox) return refuse(NOTHING_BELOW);
-      const { toolbox, problem } = docked_toolbox(tab);
-      if (problem === NOT_SUPPORTED) return refuse(NOT_SUPPORTED);
-      return toolbox?.hostType === "bottom" ? focus_toolbox(toolbox) : refuse(NOTHING_BELOW);
-    }
-
-    // Only the direction away from the sidebar's side leads to the page. A move from the sidebar never refocuses it.
-    function focus_page_from_sidebar(where, direction) {
-      const sidebar_side = sidebar_side_of(where.win);
-      if (sidebar_side === undefined) return refuse(NOT_SUPPORTED);
-      if (sidebar_side === direction) return refuse(`Nothing to focus on the ${direction}`);
-      return focus_page_nearest(where, sidebar_side);
-    }
-
-    // DevTools docked at the bottom has no left or right direction toward the page, so it refuses both.
-    function focus_page_from_toolbox(where, toolbox, direction) {
-      if (toolbox.hostType === direction || !["left", "right"].includes(toolbox.hostType)) return refuse(`Nothing to focus on the ${direction}`);
-      // A side toolbox docks inside its own tab's browser container, so the page next to it is that tab's, never the other split pane.
-      return focus_tab_page(where.tab);
+      const { win } = where;
+      if (!Object.hasOwn(TOWARD, direction) || !has_function(core, "focused_element") || !has_function(win.windowUtils, "toScreenRect")) return refuse(NOT_SUPPORTED);
+      const panes = open_panes(where)
+        .map((pane) => ({ ...pane, at: place_on_screen(win, pane.root) }))
+        .filter(({ at }) => at);
+      const start = start_of(where, panes);
+      const target = start && neighbour(start, panes, direction);
+      if (start && misses_a_pane(where, start, target, direction)) return refuse(NOT_SUPPORTED);
+      if (!target) return refuse(NOTHING_TOWARD[direction]);
+      remember_focus(start);
+      const result = target.focus();
+      if (result.ok) remember_focus(target);
+      return result;
     }
 
     function focus_tab_page(tab) {
@@ -320,16 +391,25 @@
       return done();
     }
 
-    // The page the focus enters from `side`: in a split view, the pane on that side.
-    function focus_page_nearest({ win, gBrowser, tab }, side) {
-      let target = tab;
-      if (tab.splitview) {
-        const pane = pane_toward(win, tab, side);
-        if (pane.problem) return refuse(pane.problem);
-        if (pane.tab) target = pane.tab;
+    // There and back. In a split view the selected tab is the pane that had the focus, so the way back needs no memory.
+    function toggle_sidebar_focus() {
+      const where = focused_window();
+      if (where.problem) return refuse(where.problem);
+      return in_sidebar(where.win, element_in_window(where.win, core.focused_element?.(where.win))) ? focus_page() : focus_sidebar();
+    }
+
+    const focus_by_region = { page: focus_page, split: focus_split, sidebar: toggle_sidebar_focus, devtools: focus_devtools };
+
+    function focus_region({ region }) {
+      if (!Object.hasOwn(focus_by_region, region)) return refuse(NOT_SUPPORTED);
+      // Only a tie between panes reads it, so an error here costs no focus.
+      try {
+        const where = focused_window();
+        if (!where.problem) remember_focus(pane_with_focus(where.win, open_panes(where)));
+      } catch (error) {
+        core.log_once(`the pane with the focus was not noted: ${error}`);
       }
-      if (target !== tab) gBrowser.selectedTab = target;
-      return focus_tab_page(target);
+      return focus_by_region[region]();
     }
 
     // The panes by where they show, so a right-to-left window needs no special case.
@@ -468,17 +548,17 @@
       return pane_toward(win, tab, direction).tab ? refuse("The panes did not swap") : done();
     }
 
-    const focus_by_region = { page: focus_page, split: focus_split, sidebar: focus_sidebar, devtools: focus_devtools };
-
     core.register_kind("pane.split_new_tab", split_new_tab);
     core.register_kind("pane.split_next_tab", split_next_tab);
     core.register_kind("pane.unsplit", unsplit);
     core.register_kind("pane.close_both", close_both);
     core.register_kind("pane.resize", resize);
     core.register_kind("pane.equalize", equalize);
-    core.register_kind("pane.focus_direction", focus_direction);
+    core.register_kind("pane.focus_toward", focus_toward);
+    // What an extension from before `pane.focus_toward` sends.
+    core.register_kind("pane.focus_direction", focus_toward);
     core.register_kind("pane.move", move);
-    core.register_kind("pane.focus_region", ({ region }) => (Object.hasOwn(focus_by_region, region) ? focus_by_region[region]() : refuse(NOT_SUPPORTED)));
+    core.register_kind("pane.focus_region", focus_region);
     // An older core has no flag for it, and the extension then refuses the move itself.
     if (has_function(core, "set_hello_flag")) {
       core.set_hello_flag("pane_moves", true);
