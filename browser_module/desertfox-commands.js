@@ -50,6 +50,7 @@
   var PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
   var MAX_RESIZE_STEPS = 20;
   var PANE_DIRECTIONS = ["left", "right", "down"];
+  var PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
   var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "grab_move", "item"];
   var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop", "lists"];
@@ -155,6 +156,7 @@
     if (kind === "axis") return value === "x" || value === "y" ? void 0 : "must be x or y";
     if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? void 0 : `must be one of ${PANE_REGIONS.join(", ")}`;
     if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
+    if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
     if (kind === "move_direction") return PANE_MOVE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_MOVE_DIRECTIONS.join(", ")}`;
     if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.some((action) => action === value) ? void 0 : `must be one of ${PAGE_HINT_ACTIONS.join(", ")}`;
     if (kind === "page_hint_filter") return value === void 0 || PAGE_HINT_FILTERS.some((filter) => filter === value) ? void 0 : `must be one of ${PAGE_HINT_FILTERS.join(", ")}`;

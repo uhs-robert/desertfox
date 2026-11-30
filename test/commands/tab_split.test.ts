@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { browser_module_call } from "../../src/background/browser_module_call.ts";
@@ -29,16 +30,18 @@ async function move_with_hello(hello: unknown): Promise<{ sent: string[]; refusa
   }
 }
 
-// Runs pane.focus_side down the same way: the module calls it made and its refusal, if any.
-async function focus_down_with_hello(hello: unknown): Promise<{ sent: string[]; refusal?: string }> {
+const KIND_REFUSALS = ["the kind is not on the allow list", "no handler for this kind"];
+
+// Runs pane.focus_side with `hello` in the session store, against a module that answers each kind with `answers`, ok for the rest: the module calls it made and its refusal, if any.
+async function focus_side(direction: string, answers: Record<string, string>, hello: unknown = HELLO): Promise<{ sent: string[]; refusal?: string }> {
   const globals = globalThis as { browser?: unknown };
   const saved_browser = globals.browser;
   const saved_call = browser_module_call.call;
   const sent: string[] = [];
   globals.browser = { storage: { session: { get: async (key: string) => (key === BROWSER_MODULE_HELLO_STORAGE_KEY && hello !== undefined ? { [key]: hello } : {}) } } };
-  browser_module_call.call = async (kind, args) => (sent.push(`${kind} ${JSON.stringify(args)}`), hello === undefined ? { ok: false, error: "Needs the browser module" } : { ok: true });
+  browser_module_call.call = async (kind, args) => (sent.push(`${kind} ${JSON.stringify(args)}`), answers[kind] === undefined ? { ok: true } : { ok: false, error: answers[kind] });
   try {
-    await registry.get("pane.focus_side")!.run!(ctx, { direction: "down" });
+    await registry.get("pane.focus_side")!.run!(ctx, { direction });
     return { sent };
   } catch (error) {
     assert.ok(error instanceof RuntimeRefusal, String(error));
@@ -65,16 +68,34 @@ test("pane.move with no hello leaves the refusal to the module call, which needs
   assert.deepEqual(await move_with_hello(undefined), { sent: ['pane.move {"direction":"left"}'], refusal: "Needs the browser module" });
 });
 
-test("pane.focus_side down refuses for a module without the pane_focus_down bit, and sends nothing", async () => {
-  const { sent, refusal } = await focus_down_with_hello({ ...HELLO, pane_moves: true });
-  assert.deepEqual(sent, []);
+test("pane.focus_side sends each direction once, with no look at the hello", async () => {
+  for (const direction of ["left", "right", "up", "down"]) assert.deepEqual(await focus_side(direction, {}, undefined), { sent: [`pane.focus_toward {"direction":"${direction}"}`] });
+});
+
+test("pane.focus_side falls back to the old calls for a module that does not know the kind", async () => {
+  const down_hello = { ...HELLO, b: (1 << HELLO_FEATURE_BITS.pane_focus_down).toString(16) };
+  for (const refusal of KIND_REFUSALS) {
+    const answers = { "pane.focus_toward": refusal };
+    for (const direction of ["left", "right", "down"]) assert.deepEqual((await focus_side(direction, answers, down_hello)).sent.slice(1), [`pane.focus_direction {"direction":"${direction}"}`], direction);
+    // The page is what is above the one lower pane such a module knows.
+    assert.deepEqual(await focus_side("up", answers), { sent: ['pane.focus_toward {"direction":"up"}', 'pane.focus_region {"region":"page"}'] });
+  }
+});
+
+test("pane.focus_side down refuses for an old module without the pane_focus_down bit, and sends no old call", async () => {
+  const { sent, refusal } = await focus_side("down", { "pane.focus_toward": KIND_REFUSALS[0]! });
+  assert.deepEqual(sent, ['pane.focus_toward {"direction":"down"}']);
   assert.equal(refusal, "The browser module is too old to focus down. Rerun its install script.");
 });
 
-test("pane.focus_side down goes to a module whose hello has the pane_focus_down bit", async () => {
-  assert.deepEqual(await focus_down_with_hello({ ...HELLO, b: (1 << HELLO_FEATURE_BITS.pane_focus_down).toString(16) }), { sent: ['pane.focus_direction {"direction":"down"}'] });
+test("pane.focus_side shows any other refusal and makes no second move", async () => {
+  for (const refusal of ["Nothing to focus above", "Needs the browser module"]) {
+    assert.deepEqual(await focus_side("up", { "pane.focus_toward": refusal }), { sent: ['pane.focus_toward {"direction":"up"}'], refusal });
+  }
+  assert.deepEqual(await focus_side("left", { "pane.focus_toward": KIND_REFUSALS[0]!, "pane.focus_direction": "Nothing to focus on the left" }), { sent: ['pane.focus_toward {"direction":"left"}', 'pane.focus_direction {"direction":"left"}'], refusal: "Nothing to focus on the left" });
 });
 
-test("pane.focus_side down with no hello leaves the refusal to the module call", async () => {
-  assert.deepEqual(await focus_down_with_hello(undefined), { sent: ['pane.focus_direction {"direction":"down"}'], refusal: "Needs the browser module" });
+test("the refusals that start the fallback are the module core's own words", () => {
+  const core = readFileSync(new URL("../../browser_module/desertfox-browser.js", import.meta.url), "utf8");
+  for (const refusal of KIND_REFUSALS) assert.ok(core.includes(JSON.stringify(refusal)), refusal);
 });

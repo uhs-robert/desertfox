@@ -149,7 +149,7 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
   });
 
-  await run_case("eD and ej put the focus in the bottom-docked toolbox, ek brings it back to the page, and ej refuses with a side dock", async () => {
+  await run_case("eD and ej put the focus in the bottom-docked toolbox, ek goes up to the page, and ej refuses with a side dock", async () => {
     await select_page("p55_a");
     on_teardown(() => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`));
     // The first toolbox takes longer than one debugger call may run, so the call starts it and the case waits for it.

@@ -103,7 +103,7 @@ bound: 593 (normal 299, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `eh` | `pane.focus_side left` | Focus left | yes |
 | `el` | `pane.focus_side right` | Focus right | yes |
 | `ej` | `pane.focus_side down` | Focus down | yes |
-| `ek` | `pane.focus page` | Focus page | yes |
+| `ek` | `pane.focus_side up` | Focus up | yes |
 | `ee` | `pane.focus sidebar` | Focus sidebar | yes |
 | `eD` | `pane.focus devtools` | Focus DevTools | yes |
 | `eH` | `pane.move left` | Move left | yes |

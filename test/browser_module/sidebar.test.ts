@@ -848,6 +848,20 @@ test("module_once is true while <A-o> waits in the sidebar, false after the comm
   assert.equal(once(), false, "the e group walk is no one-shot prefix");
 });
 
+test("the auto-repeat of an e held since before the focus came here starts no walk, and the next e does", () => {
+  for (const vertical of [false, true]) {
+    const { panel_doc, strip_tabs, focus, press, held } = once_setup({ written: state({ tree: E_TREE }), vertical });
+    focus(vertical ? strip_tabs[0]! : panel_row(panel_doc));
+    for (let repeat = 0; repeat < 3; repeat++) {
+      const event = press("e", { repeat: true });
+      assert.ok(event.prevented && event.stopped, "Firefox got the repeat");
+      assert.equal(held(), undefined);
+    }
+    press("e");
+    assert.equal(held(), "sidebar_once");
+  }
+});
+
 // The walk reads a repeated e as the group key again, so a held e refuses nothing.
 test("the auto-repeat of a held e in the sidebar ends nothing and sends nothing", async () => {
   const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree: E_TREE }) });
@@ -2303,6 +2317,72 @@ test("the fall-through reads the site rule tree the walk reads: its passed keys,
   }
   assert.ok(env.press("Q").prevented);
   assert.deepEqual([env.runs(), env.advanced], [[{ keys: "Q", count: 0 }], []]);
+});
+
+// A launcher button or a header button: in the window's document, and in a shadow root or not.
+const launcher_button = (doc: FakeDocument, inside: "sidebar-main" | "#sidebar-box", more: Partial<FakeNode> = {}) => {
+  const host = make_node(doc, inside, { closest: (selector: string) => (selector.split(", ").includes(inside) ? host : null) } as Partial<FakeNode>);
+  return make_node(doc, "button", { getRootNode: () => ({ host }), ...more } as Partial<FakeNode>);
+};
+
+test("on the launcher buttons and the panel header the pane group and a plain key run, and the sidebar's rows do not", async () => {
+  for (const inside of ["sidebar-main", "#sidebar-box"] as const) {
+    const tree = { children: { ...FALL_TREE.children, ...E_TREE.children, d: "forward" }, line_keys: [":"] };
+    const { main_doc, focus, press, runs, held, typed, advanced, run_timers } = fall_setup({ written: state({ tree }) });
+    const button = launcher_button(main_doc, inside);
+    focus(button);
+    assert.ok(press("e").prevented, inside);
+    assert.equal(held(), "sidebar_once");
+    press("H", { shiftKey: true });
+    assert.deepEqual(runs(), [{ keys: "e H", count: 0 }]);
+    run_timers();
+    focus(button);
+    assert.ok(press("J").prevented);
+    assert.deepEqual(advanced, [1]);
+    run_timers();
+    focus(button);
+    // j and d are rows of the sidebar's table and keys of the tree: the tree's run.
+    press("j");
+    assert.ok(press("d").prevented);
+    assert.deepEqual([typed, runs().at(-1)], [[], { keys: "d", count: 0 }]);
+    press("e", { repeat: true });
+    assert.equal(held(), undefined, "a repeat started a walk");
+  }
+});
+
+test("the buttons keep Enter, Space, Escape, Tab, the arrows and every chord, and an unbound letter", () => {
+  for (const inside of ["sidebar-main", "#sidebar-box"] as const) {
+    const named = ["Enter", "Escape", "Tab", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End", "F1"].map((key) => `<${key}>`);
+    const tree = { children: { ...FALL_TREE.children, ...Object.fromEntries([...named, "<Space>", "<C-e>", "<A-e>"].map((key) => [key, "forward"])) } };
+    const { main_doc, focus, press, runs, held } = fall_setup({ written: state({ tree }) });
+    focus(launcher_button(main_doc, inside));
+    for (const key of [...named.map((token) => token.slice(1, -1)), " ", "z"]) assert.equal(press(key).prevented, false, `${inside} ${key}`);
+    for (const chord of [{ ctrlKey: true }, { altKey: true }]) assert.equal(press("e", chord).prevented, false, inside);
+    assert.equal(press("d", { ctrlKey: true }).prevented, false);
+    assert.deepEqual([runs(), held()], [[], undefined]);
+  }
+});
+
+test("a field among the buttons types its letters, and so does the open list of the panel switcher", () => {
+  const { main_doc, win, focus, press, runs, held } = fall_setup({ written: state({ tree: { children: { ...FALL_TREE.children, ...E_TREE.children } } }) });
+  focus(Object.assign(launcher_button(main_doc, "#sidebar-box"), { localName: "input", type: "search" }));
+  for (const key of ["e", "t", "J"]) assert.equal(press(key).prevented, false, key);
+  focus(launcher_button(main_doc, "#sidebar-box"));
+  const list = { open: true };
+  Object.assign(win.document as object, { getElementById: (id: string) => (id === "sidebar-panel-header" ? { switcher: { panelList: list } } : null) });
+  for (const key of ["e", "t", "J"]) assert.equal(press(key).prevented, false, `open list ${key}`);
+  list.open = false;
+  assert.ok(press("e").prevented);
+  assert.deepEqual([runs(), held()], [[], "sidebar_once"]);
+});
+
+test("the panel's own browser and a button elsewhere in the window are no sidebar buttons", () => {
+  const { main_doc, focus, press, held } = once_setup({ written: state({ tree: E_TREE }) });
+  focus(Object.assign(launcher_button(main_doc, "#sidebar-box"), { localName: "browser" }));
+  assert.equal(press("e").prevented, false);
+  focus(make_node(main_doc, "toolbarbutton"));
+  assert.equal(press("e").prevented, false);
+  assert.equal(held(), undefined);
 });
 
 test("in the vertical strip a key no row binds falls through too, and the strip's focus stays", () => {
