@@ -133,8 +133,7 @@ Behavior of the `src/content/site_actions` files, moved here from `src/content/s
 
 The `site_actions` bundle (`site_actions.js`, its limit is in `MAX_BYTES` in `tools/build.mjs`). The content script loads it on the first press of a command that site rows bind to keys, so these handlers stay out of `content.js`.
 
-- `arrow.ts`: the `page.arrow` handler, bound by the shipped `arrow` site mode. Firefox ignores a script's arrow keys on its own controls, so it works on the focused element by kind: a select steps over disabled options, a range steps up or down, a radio gets a click on the next radio of its group (the browser checks it and fires `click`, `input` and `change`, which a script framework reads), and a select or range fires `input` and `change` itself. The body or no focus scrolls 50 px through the host. Any other element gets `send_key` arrows, which only page scripts read, and the page scrolls when it did not cancel the keydown. A count repeats the step inside one queue entry, one `KEY_PAIR_GAP_MS` apart. The focus lookup (deepest element through shadow roots), the scroll function and the event maker are parameters, so a test passes fakes.
-- `main.ts`: registers the three handlers (`page.send_key`, `page.arrow` and `page.clipboard`) with the host. Not unit tested, it needs a DOM.
+- `main.ts`: registers the two handlers (`page.send_key` and `page.clipboard`) with the host. Not unit tested, it needs a DOM.
 
 The `page.item` handler is not here: it lives in the `item` bundle (`src/content/item/`), because the move and its box do not fit this bundle's size limit.
 

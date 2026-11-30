@@ -10,7 +10,7 @@ import { KEYMAP_MODES, type KeymapConfig } from "../keymap.ts";
 import type { SiteRuleRow } from "../match_pattern.ts";
 import { MAX_QUICKMARK_URL_CHARS, QUICKMARK_KEY } from "../quickmark_names.ts";
 import { is_plain_object } from "./errors.ts";
-import { is_setting_name, SETTING_NAMES, SETTING_SPECS } from "../settings_schema.ts";
+import { is_setting_name, SETTING_NAMES, SETTING_SPECS, without_retired_values } from "../settings_schema.ts";
 import type { DataLayer } from "./source_files.ts";
 
 // Where each merged entry came from, so a later check can name the file and key.
@@ -177,7 +177,7 @@ function merge_settings(layers: DataLayer[], origins: Origins, problems: string[
 }
 
 function merge_setting_layers(layers: DataLayer[], origins: Origins, problems: string[]): Partial<Settings> {
-  return merge_map_layers(layers, "settings", origins, (value, where, name) => {
+  return merge_map_layers(layers.map((layer) => ({ ...layer, data: without_retired_values(layer.data) })), "settings", origins, (value, where, name) => {
     if (!is_setting_name(name)) {
       problems.push(`${where}: unknown setting (known: ${SETTING_NAMES.join(", ")})`);
       return false;

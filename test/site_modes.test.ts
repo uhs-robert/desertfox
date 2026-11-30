@@ -7,6 +7,8 @@ import { compile_config } from "../src/background/compile.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import "../src/background/command_modules.ts";
 import { DEFAULT_KEYMAP } from "../src/shared/keys/default_keymap.ts";
+import { site_mode } from "../src/content/site_mode.ts";
+import { mode_site } from "../src/content/handlers/mode.ts";
 import { badge_state } from "../src/content/badge_state.ts";
 import { create_key_flow } from "../src/content/key_flow.ts";
 import { create_mode_state } from "../src/content/mode_state.ts";
@@ -189,4 +191,72 @@ test("a keymap bind that starts a mode no site row defines warns, and one that n
   });
   assert.ok(warnings.some((text) => /^normal: bind "gz" starts the site mode "ghost"/.test(text)), warnings.join("\n"));
   assert.equal(warnings.filter((text) => /starts the site mode/.test(text)).length, 1);
+});
+
+test("a browser chord that starts a mode no site row defines warns like a normal-mode bind", () => {
+  const { warnings } = compile_config({
+    config: { ...empty_config(), keymap: { browser: { "<A-y>": { id: "mode.site", args: { name: "ghost", toggle: true } } } } },
+    default_keymap: DEFAULT_KEYMAP,
+    get_command: (command_id) => registry.get(command_id),
+    enum_sources: {},
+  });
+  assert.ok(warnings.some((text) => /^browser: bind "<A-y>" starts the site mode "ghost"/.test(text)), warnings.join("\n"));
+});
+
+test("a mode with the sticky flag keeps running through a mouse press or an uncancelled key, and a mode change ends it", () => {
+  site_mode.modes_ = { pick: { label: "PICK", tree: {}, sticky: true }, visual: { label: "VISUAL", tree: {} } };
+  let changes = 0;
+  site_mode.on_change_ = () => void changes++;
+  site_mode.set_("pick");
+  site_mode.end_on_input_();
+  assert.equal(site_mode.name_, "pick");
+  assert.equal(changes, 1);
+  site_mode.set_();
+  assert.equal(site_mode.name_, undefined);
+  site_mode.set_("visual");
+  site_mode.end_on_input_();
+  assert.equal(site_mode.name_, undefined, "another mode keeps the ordinary exit rules");
+  site_mode.set_("pick");
+  site_mode.set_();
+  assert.equal(site_mode.name_, undefined, "a mode change, a keymap update and Escape end it through set_");
+  site_mode.modes_ = undefined;
+  site_mode.on_change_ = () => {};
+});
+
+test("mode.site with toggle leaves the focused field alone when the page has no such mode", async () => {
+  class FakeField {
+    tagName = "TEXTAREA";
+    isContentEditable = false;
+    blurred = false;
+    blur() {
+      this.blurred = true;
+    }
+  }
+  const field = new FakeField();
+  Object.assign(globalThis, { document: { activeElement: field, body: {} }, HTMLElement: FakeField, HTMLInputElement: class {}, window: { frameElement: null } });
+  site_mode.modes_ = {};
+  await mode_site.run({ name: "pick", toggle: true }, false);
+  assert.equal(field.blurred, false);
+  site_mode.modes_ = { pick: { label: "PICK", tree: {}, sticky: true } };
+  site_mode.on_change_ = () => {};
+  await mode_site.run({ name: "pick", toggle: true }, false);
+  assert.equal(field.blurred, true, "with the mode there, the start blurs the field");
+  site_mode.set_();
+  site_mode.modes_ = undefined;
+});
+
+test("mode.site with toggle starts the mode the first time and ends it the second", async () => {
+  // The start reads the focus, which a top frame with nothing focused answers with no element.
+  Object.assign(globalThis, { document: { activeElement: null }, HTMLElement: class {}, window: { frameElement: null } });
+  site_mode.modes_ = { pick: { label: "PICK", tree: {}, sticky: true } };
+  site_mode.on_change_ = () => {};
+  await mode_site.run({ name: "pick", toggle: true }, false);
+  assert.equal(site_mode.name_, "pick");
+  await mode_site.run({ name: "pick", toggle: true }, false);
+  assert.equal(site_mode.name_, undefined);
+  await mode_site.run({ name: "pick" }, false);
+  await mode_site.run({ name: "pick" }, false);
+  assert.equal(site_mode.name_, "pick", "without toggle a second start changes nothing");
+  site_mode.set_();
+  site_mode.modes_ = undefined;
 });
