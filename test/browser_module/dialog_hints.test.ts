@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { IME_ENABLED, key_event } from "./fake_firefox.ts";
+import type { FakeEvent } from "./fake_firefox.ts";
 import { Node } from "./chrome_dom.ts";
 import { box, browser_with_dialog, button, chrome_window, library, page_info, settle, started, STATE } from "./chrome_windows.ts";
 
@@ -286,6 +287,267 @@ function print_dialog({ system = true, state = {} as Record<string, unknown> } =
   return { ...run, picker, field: chrome.field, lent, trusted };
 }
 const PRINT_URL = "chrome://global/content/print.html";
+
+// The same dialog with its preview beside the settings frame and the focus on the preview. `broken` takes one part of the structure away, and `unloaded` leaves the preview with no shown version yet.
+type Broken = "remote" | "stack" | "print-preview" | "settings" | "system" | "detached";
+function print_preview_dialog({ broken = undefined as Broken | undefined, unloaded = false, state = {} as Record<string, unknown> } = {}) {
+  const print = print_dialog({ system: broken !== "system", state });
+  const chrome = print.chrome as unknown as { frame: Node; dialog_view: Node; dialog_doc: { document: { documentURI: string } }; cancel: Node };
+  Object.assign(chrome.frame, { contentDocument: chrome.dialog_doc.document });
+  if (broken === "settings") chrome.dialog_doc.document.documentURI = "about:blank";
+  if (broken === "detached") Object.assign(chrome.dialog_view, { browsingContext: { embedderElement: null } });
+  const preview_element = new Node(broken === "print-preview" ? "vbox" : "print-preview", { box: box(10, 200, 280, 400) });
+  const stack = new Node("stack", { className: broken === "stack" ? "" : "previewStack", box: box(10, 200, 280, 400) });
+  const preview = Object.assign(new Node("browser", { className: "printPreviewBrowser", box: box(10, 200, 280, 400) }), { isRemoteBrowser: broken !== "remote" });
+  if (unloaded) preview.visible = false;
+  else {
+    stack.setAttribute("previewtype", "source");
+    preview.setAttribute("previewtype", "source");
+  }
+  stack.append(preview);
+  preview_element.append(stack);
+  preview_element.query[":scope > stack.previewStack"] = [stack];
+  print.chrome.root.append(preview_element);
+  print.chrome.own();
+  const focusable = [preview, print.picker, chrome.cancel];
+  for (const node of focusable) Object.assign(node, { focus: () => print.chrome.focus(node) });
+  print.chrome.focus(preview);
+  const focused = () => (print.chrome.win as unknown as { document: { commandDispatcher: { focusedElement: Node | undefined } } }).document.commandDispatcher.focusedElement;
+  const start = (patch: Partial<FakeEvent> = {}, keys = "; c") => print.lent().start_print({ window: print.chrome.win, event: { ...print.trusted, ...patch }, keys });
+  // The boxes of the targets in the window. The toolbar button of the window behind the dialog is the one 10 px from the top.
+  const PICKER = [320, 300, 200, 24];
+  const CANCEL = [600, 350, 60, 24];
+  const PREVIEW = [10, 200, 280, 400];
+  const boxes = () => print.target_rows().map((row) => row.slice(1));
+  const id_at = (at: number[]) => print.target_rows().find((row) => JSON.stringify(row.slice(1)) === JSON.stringify(at))![0]!;
+  // One label on the target, typed as the user does once the labels showed a while.
+  const pick_at = async (at: number[]) => {
+    const id = id_at(at);
+    await print.draw(5, [[id, "a"]]);
+    print.chrome.clock.now += 300;
+    print.chrome.press("a");
+    return print.pick(5, id);
+  };
+  return { ...print, preview, dialog_view: chrome.dialog_view, dialog_document: chrome.dialog_doc.document, cancel: chrome.cancel, focused, start, boxes, pick_at, PICKER, CANCEL, PREVIEW };
+}
+
+test("from the print preview the lent start labels the settings and the preview, not the window behind, and picking a settings label focuses it", async () => {
+  const env = print_preview_dialog();
+  assert.equal(env.start(), true);
+  assert.equal(env.held(), "chrome_hints");
+  assert.equal((await env.collect_here(5))?.ok, true);
+  for (const at of [env.PICKER, env.CANCEL, env.PREVIEW]) assert.ok(env.boxes().some((one) => JSON.stringify(one) === JSON.stringify(at)), `no label at ${at}`);
+  assert.ok(!env.boxes().some(([, top]) => top === 10), "the window behind the dialog got a label");
+  assert.equal((await env.pick_at(env.PICKER))?.ok, true);
+  assert.equal(env.focused(), env.picker);
+  assert.equal(env.held(), undefined);
+});
+
+test("from the print preview a pick of a settings button focuses and clicks it, and a pick of the preview focuses the preview", async () => {
+  const button_pick = print_preview_dialog();
+  button_pick.start();
+  await button_pick.collect_here(5);
+  assert.equal((await button_pick.pick_at(button_pick.CANCEL))?.ok, true);
+  assert.equal(button_pick.focused(), button_pick.preview, "a button that waits for Enter took the focus before it");
+  assert.equal(button_pick.cancel.clicks, 0);
+  button_pick.chrome.clock.now += 5000;
+  button_pick.chrome.press("Enter", { timeStamp: button_pick.chrome.clock.now, originalTarget: undefined as never });
+  assert.equal(button_pick.focused(), button_pick.cancel);
+  assert.equal(button_pick.cancel.clicks, 1);
+
+  const back = print_preview_dialog();
+  back.start();
+  await back.collect_here(5);
+  back.chrome.focus(back.picker);
+  assert.equal((await back.pick_at(back.PREVIEW))?.ok, true);
+  assert.equal(back.focused(), back.preview);
+
+  const from_settings = print_preview_dialog();
+  from_settings.chrome.focus(from_settings.picker);
+  from_settings.start();
+  await from_settings.collect_here(5);
+  await from_settings.pick_at(from_settings.CANCEL);
+  from_settings.chrome.clock.now += 5000;
+  from_settings.chrome.press("Enter", { timeStamp: from_settings.chrome.clock.now, originalTarget: undefined as never });
+  assert.equal(from_settings.focused(), from_settings.picker, "a click from the settings moved the focus");
+  assert.equal(from_settings.cancel.clicks, 1);
+});
+
+test("Escape ends the labels of the print preview and leaves the focus on the preview", async () => {
+  const env = print_preview_dialog();
+  env.start();
+  await env.collect_here(5);
+  assert.equal(env.chrome.layers().length, 1);
+  assert.ok(env.chrome.press("Escape").prevented);
+  assert.equal(env.chrome.layers().length, 0);
+  assert.equal(env.held(), undefined);
+  assert.equal(env.focused(), env.preview);
+});
+
+test("from the print preview the start refuses an untrusted event, keys no binding lists, a field in the clone, a broken structure, a held window and a module that may not act", () => {
+  const ime = print_preview_dialog();
+  ime.chrome.win.windowUtils.IMEStatus = IME_ENABLED;
+  const held = print_preview_dialog();
+  (held.firefox.Services.desertfox_browser_module as { hold_keys(win: unknown, owner: string): boolean }).hold_keys(held.chrome.win, "another_feature");
+  const off = print_preview_dialog();
+  off.firefox.set_pref(false);
+  const refusing: [string, ReturnType<typeof print_preview_dialog>, Partial<FakeEvent>, string][] = [
+    ["untrusted", print_preview_dialog(), { isTrusted: false }, "; c"],
+    ["unlisted", print_preview_dialog(), {}, "g x"],
+    ["a field in the clone", ime, {}, "; c"],
+    ["another holder", held, {}, "; c"],
+    ["off", off, {}, "; c"],
+    ...(["remote", "stack", "print-preview", "settings", "system", "detached"] as const).map((broken): [string, ReturnType<typeof print_preview_dialog>, Partial<FakeEvent>, string] => [broken, print_preview_dialog({ broken }), {}, "; c"]),
+  ];
+  for (const [what, env, patch, keys] of refusing) {
+    assert.equal(env.start(patch, keys), false, what);
+    assert.deepEqual(env.tokens(), [], what);
+  }
+  assert.equal(print_preview_dialog().start(), true, "the whole structure does not start, so the refusals prove nothing");
+});
+
+test("a preview that has not loaded gets no label, and the settings still get theirs", async () => {
+  const env = print_preview_dialog({ unloaded: true });
+  assert.equal(env.start(), true);
+  assert.equal((await env.collect_here(5))?.ok, true);
+  assert.ok(env.boxes().length > 0);
+  assert.ok(!env.boxes().some((at) => JSON.stringify(at) === JSON.stringify(env.PREVIEW)));
+  assert.ok(!env.boxes().some(([, top]) => top === 10), "the window behind the dialog got a label");
+});
+
+test("a page hint key in the print preview asks for the action, and a plain follow labels and picks as gB does there", async () => {
+  const state = { page_hints: true, tree: { children: {}, hint_keys: ["f", "F"] } };
+  const page_start = (env: ReturnType<typeof print_preview_dialog>, keys = "f", event: unknown = env.trusted) => env.lent().start_print_page({ window: env.chrome.win, event, keys, count: 0 });
+  const collect = async (env: ReturnType<typeof print_preview_dialog>, action: string) => {
+    const id = env.send("page_hints.collect", { session: 5, start: env.pushes("page_hints.want").at(-1)!.start, action, colors: "" });
+    await settle();
+    return env.reply(id);
+  };
+  const follow = print_preview_dialog({ state });
+  assert.equal(page_start(follow), true);
+  assert.equal((await collect(follow, "follow"))?.ok, true);
+  for (const at of [follow.PICKER, follow.CANCEL, follow.PREVIEW]) assert.ok(follow.boxes().some((one) => JSON.stringify(one) === JSON.stringify(at)), `no label at ${at}`);
+  assert.ok(!follow.boxes().some(([, top]) => top === 10), "the window behind the dialog got a label");
+  assert.equal((await follow.pick_at(follow.PICKER))?.ok, true);
+  assert.equal(follow.focused(), follow.picker);
+
+  const waiting = print_preview_dialog({ state });
+  page_start(waiting);
+  await collect(waiting, "follow");
+  await waiting.pick_at(waiting.CANCEL);
+  assert.equal(waiting.cancel.clicks, 0, "a button that waits for Enter was clicked at once");
+
+  const other_action = print_preview_dialog({ state });
+  assert.equal(page_start(other_action, "F"), true);
+  assert.equal((await collect(other_action, "tab"))?.ok, false);
+  assert.equal(other_action.chrome.layers().length, 0);
+  assert.equal(other_action.held(), undefined);
+
+  for (const end of ["unload", "TabSelect"]) {
+    const ended = print_preview_dialog({ state });
+    page_start(ended);
+    if (end === "unload") ended.dialog_view.fire(end);
+    else ended.chrome.win.fire(end);
+    assert.equal(ended.held(), undefined, end);
+    assert.equal((await collect(ended, "follow"))?.error, "The hint key is stale", end);
+  }
+
+  const left = print_preview_dialog({ state });
+  page_start(left);
+  left.chrome.focus(Object.assign(new Node("browser"), { isRemoteBrowser: true, ownerDocument: left.preview.ownerDocument }));
+  assert.equal((await collect(left, "follow"))?.error, "The print dialog changed");
+
+  const untrusted = print_preview_dialog({ state });
+  assert.equal(page_start(untrusted, "f", { ...untrusted.trusted, isTrusted: false }), false);
+  assert.equal(page_start(untrusted, "z"), false);
+  const broken = print_preview_dialog({ state, broken: "stack" });
+  assert.equal(page_start(broken), false);
+  assert.deepEqual([...untrusted.pushes("page_hints.want"), ...broken.pushes("page_hints.want")], []);
+});
+
+test("the dialog's close, a tab switch, a click and the window leaving the front each end a start from the preview and a session of it", async () => {
+  const ends: [string, (env: ReturnType<typeof print_preview_dialog>) => void][] = [
+    ["close", (env) => void env.dialog_view.fire("unload")],
+    ["a tab switch", (env) => void env.chrome.win.fire("TabSelect")],
+    ["a click on the preview", (env) => void env.chrome.win.fire("mousedown")],
+    ["a click in the settings", (env) => void env.dialog_view.fire("mousedown")],
+    ["deactivate", (env) => void env.chrome.win.fire("deactivate")],
+  ];
+  for (const [what, end] of ends) {
+    const asked = print_preview_dialog();
+    asked.start();
+    end(asked);
+    assert.equal(asked.held(), undefined, `${what} kept the keys of a start`);
+    assert.equal((await asked.collect_here(5))?.error, "The hint key is stale", what);
+    const shown = print_preview_dialog();
+    shown.start();
+    await shown.collect_here(5);
+    await shown.draw(5, [[shown.target_rows()[0]![0]!, "a"]]);
+    end(shown);
+    assert.equal(shown.held(), undefined, `${what} kept the keys of a session`);
+    assert.equal(shown.chrome.layers().length, 0, what);
+    assert.equal((await shown.pick(5, shown.target_rows()[0]![0]!))?.error, "The hints have ended", what);
+  }
+});
+
+test("a start from the preview labels nothing once another place or another print dialog has the focus, or another window is in front", async () => {
+  const other_dialog = print_preview_dialog();
+  other_dialog.start();
+  const second = print_preview_dialog();
+  // Another dialog's settings document in the same window, as a dialog of another tab has.
+  const second_frame = Object.assign(new Node("browser", { box: box(300, 200, 400, 200) }), { classList: { contains: (name: string) => name === "dialogFrame" } });
+  const second_view = { browsingContext: { embedderElement: second_frame } };
+  Object.assign(second.dialog_document, { defaultView: second_view });
+  second_frame.ownerDocument = other_dialog.preview.ownerDocument;
+  other_dialog.chrome.focus(second.picker);
+  assert.equal((await other_dialog.collect_here(5))?.error, "The print dialog changed");
+
+  const closed = print_preview_dialog();
+  closed.start();
+  closed.chrome.focus(Object.assign(new Node("browser"), { isRemoteBrowser: true, ownerDocument: closed.preview.ownerDocument }));
+  assert.equal((await closed.collect_here(5))?.error, "Nothing to hint here");
+
+  const behind = print_preview_dialog();
+  behind.start();
+  const other_window = page_info(behind.firefox);
+  (behind.firefox.Services.focus as { activeWindow: unknown }).activeWindow = other_window.win;
+  assert.equal((await behind.collect_here(5))?.error, "The window is not in front");
+  for (const env of [other_dialog, closed, behind]) {
+    assert.equal(env.chrome.layers().length, 0);
+    assert.equal(env.held(), undefined);
+  }
+  assert.equal(other_window.layers().length, 0);
+});
+
+test("a preview of one window starts nothing for another window", () => {
+  const env = print_preview_dialog();
+  const other = page_info(env.firefox);
+  assert.equal(env.lent().start_print({ window: other.win, event: env.trusted, keys: "; c" }), false);
+  const browser_window = chrome_window(env.firefox, "navigator:browser", (root) => root.append(button("reload-button", 10)));
+  browser_window.focus(env.preview);
+  assert.equal(env.lent().start_print({ window: browser_window.win, event: env.trusted, keys: "; c" }), false);
+  assert.deepEqual(env.tokens(), []);
+});
+
+test("in a private window the preview starts only when the extension may run in private windows", () => {
+  for (const allowed of [false, true]) {
+    const env = print_preview_dialog();
+    Object.assign(env.chrome.win, { private_window: true });
+    (env.firefox.extension as { privateBrowsingAllowed: boolean }).privateBrowsingAllowed = allowed;
+    assert.equal(env.start(), allowed);
+    assert.equal(env.tokens().length, allowed ? 1 : 0);
+  }
+});
+
+test("with labels up from the preview the binding's keys are the session's, and no second start runs", async () => {
+  const env = print_preview_dialog();
+  env.start();
+  await env.collect_here(5);
+  await env.draw(5, [[env.target_rows()[0]![0]!, "a"]]);
+  env.type_binding();
+  assert.equal(env.tokens().length, 1);
+  assert.equal(env.chrome.layers().length, 1);
+});
 
 test("in the print dialog the ;c binding is the print dialog feature's: the free key leaves it, and the lent start labels with a select focused but not from a text field", () => {
   const print = print_dialog();

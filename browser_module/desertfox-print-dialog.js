@@ -2,7 +2,7 @@
 // No content script runs in either: the settings are a chrome page, and the preview is a static clone of the page in a browser of its own. So this file runs each key sequence on the commands feature's walk (`core.key_walk`), the selected tab's tree with counts, holds and the which-key panels.
 // The scroll commands scroll the dialog, never the tab under it: the settings pane here in the parent, and the preview through the scroll frame script of desertfox-tabs-scroll.js. Every other leaf runs as on a page.
 // It never types a key. An arrow key would change a focused drop-down or radio, and Enter would print. Enter always goes on to Firefox, so Print stays behind the user's own Enter.
-// In the settings the `hint.browser` bindings and the page hint keys are leaves of the same walk, so the `g` of `gg` and of `gB` never splits between two listeners. A whole one calls the start chrome hints lend (`start_print`, `start_print_page`).
+// The `hint.browser` bindings and the page hint keys are leaves of the same walk, so the `g` of `gg` and of `gB` never splits between two listeners. A whole one calls the start chrome hints lend (`start_print`, `start_print_page`).
 // A text field keeps its keys. Escape, or a key the insert table binds to `mode.escape`, leaves the field first, and the next Escape closes the dialog as Firefox does.
 
 (function desertfox_browser_module_print_dialog(scope) {
@@ -199,8 +199,9 @@
           return scroll_settings(sequence.place, id, args, context.repeat);
         },
         // A key that opens the command line is spent and runs nothing: the line would open in the page under the dialog, where it never gets the focus.
-        // In the preview a `hint.browser` binding goes on to the extension, as from a page: chrome hints label no preview.
-        forward: (keys, count, has_register) => opens_line(win, keys) || (!has_register && sequence.place.kind === "settings" && is_hint_binding(win, keys) && (start_hints(sequence, keys, count, sequence.event), true)),
+        // A `hint.browser` binding listed in `chrome_hint_keys` starts here: the extension's own start labels the window behind the dialog. One with a register typed before it runs nothing.
+        // A binding the list leaves out (`chrome_hint_keys_of_keymap`) still goes on to the extension.
+        forward: (keys, count, has_register) => opens_line(win, keys) || (is_hint_binding(win, keys) && (has_register || start_hints(sequence, keys, count, sequence.event), true)),
         hint_start: (keys, count, event) => start_hints(sequence, keys, count, event),
         hint_paths: core.chrome_hint_keys(win).map((binding) => binding.join(" ")),
         modes: true,
@@ -225,9 +226,9 @@
     // Where the core hands out no walk (a site rule turned DesertFox off on the tab, or no tree yet), the `hint.browser` bindings still start, as chrome hints' own listener did before this file took the settings' keys.
     // Per window, the binding's tokens typed so far.
     const binding_keys = new WeakMap();
-    function binding_key(win, place, event) {
+    function binding_key(win, event) {
       const lent = lent_starts();
-      if (place.kind !== "settings" || typeof lent?.match_binding !== "function" || typeof lent.start_print !== "function") return;
+      if (typeof lent?.match_binding !== "function" || typeof lent.start_print !== "function") return;
       const step = lent.match_binding(core.chrome_hint_keys(win), binding_keys.get(win) ?? [], event);
       binding_keys.set(win, step.held);
       if (!step.take) return;
@@ -264,7 +265,7 @@
         return take(event);
       }
       const sequence = current ?? begin(win, place, event);
-      if (!sequence) return binding_key(win, place, event);
+      if (!sequence) return binding_key(win, event);
       binding_keys.delete(win);
       sequence.place = place;
       sequence.event = event;
