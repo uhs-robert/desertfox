@@ -7,7 +7,7 @@ This page is the user guide: install, uninstall, what it unlocks, its settings a
 ## What you need
 
 - Linux and a Firefox install folder that root can write to. The default is `/usr/lib/firefox`. Set `DESERTFOX_FIREFOX_DIR` to use another folder.
-- DesertFox 1.0.3, or a beta after 1.0.2.88. An older DesertFox refuses the module's hello (its first message) as too large.
+- DesertFox 1.0.3, or a beta after 1.0.2.88.
 - A loader that is already in place. The module needs two things from it: Firefox AutoConfig (an `autoconfig.js` file in `defaults/pref` that names a `mozilla.cfg` file) and a `mozilla.cfg` that runs every `*.js` file in the `chrome.d` folder once per browser window. This repository does not ship a loader. `install.sh` never makes one, never touches `mozilla.cfg` and never creates `chrome.d`. Oasis Dots is one optional source of such a loader. Any loader with the same contract works.
 - The `chrome.d` folder must be a real folder, owned by root and not writable by group or others. The loader skips a folder that anyone else can write, and `install.sh` refuses it too.
 
