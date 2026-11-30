@@ -267,13 +267,14 @@ test("gB and f in the settings call the lent print starts, with a walk and with 
   assert.equal(no_tree.press("j").prevented, false, "a key off the binding was taken with no walk");
 });
 
-test("gB in the preview calls the lent print start, with a walk and with none, and never reaches the extension", () => {
+test("gB and f in the preview call the lent print starts, gB with a walk and with none, and neither reaches the extension", () => {
   const walked = setup();
   const started = lend_starts(walked.core);
   walked.focus(walked.preview);
   assert.ok(walked.type("g", "B").every((event) => event.prevented));
-  assert.deepEqual(started, [{ kind: "print", keys: "g B" }]);
-  assert.deepEqual(walked.runs(), [], "gB in the preview went to the extension, which labels the window behind the dialog");
+  assert.ok(walked.press("f").prevented);
+  assert.deepEqual(started, [{ kind: "print", keys: "g B" }, { kind: "page", keys: "f" }]);
+  assert.deepEqual(walked.runs(), [], "a hint key in the preview went to the extension, which labels the window behind the dialog");
   assert.equal(walked.holder(), undefined, "a whole binding kept the dialog's hold");
   const no_tree = setup({ written: state({ tree: undefined }) });
   const fallback = lend_starts(no_tree.core);

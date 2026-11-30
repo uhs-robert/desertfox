@@ -2,7 +2,7 @@
 // No content script runs in either: the settings are a chrome page, and the preview is a static clone of the page in a browser of its own. So this file runs each key sequence on the commands feature's walk (`core.key_walk`), the selected tab's tree with counts, holds and the which-key panels.
 // The scroll commands scroll the dialog, never the tab under it: the settings pane here in the parent, and the preview through the scroll frame script of desertfox-tabs-scroll.js. Every other leaf runs as on a page.
 // It never types a key. An arrow key would change a focused drop-down or radio, and Enter would print. Enter always goes on to Firefox, so Print stays behind the user's own Enter.
-// The `hint.browser` bindings, and in the settings the page hint keys, are leaves of the same walk, so the `g` of `gg` and of `gB` never splits between two listeners. A whole one calls the start chrome hints lend (`start_print`, `start_print_page`).
+// The `hint.browser` bindings and the page hint keys are leaves of the same walk, so the `g` of `gg` and of `gB` never splits between two listeners. A whole one calls the start chrome hints lend (`start_print`, `start_print_page`).
 // A text field keeps its keys. Escape, or a key the insert table binds to `mode.escape`, leaves the field first, and the next Escape closes the dialog as Firefox does.
 
 (function desertfox_browser_module_print_dialog(scope) {
@@ -199,7 +199,8 @@
           return scroll_settings(sequence.place, id, args, context.repeat);
         },
         // A key that opens the command line is spent and runs nothing: the line would open in the page under the dialog, where it never gets the focus.
-        // A `hint.browser` binding never goes on to the extension, whose start labels the window behind the dialog. One with a register typed before it runs nothing.
+        // A `hint.browser` binding listed in `chrome_hint_keys` starts here: the extension's own start labels the window behind the dialog. One with a register typed before it runs nothing.
+        // A binding the list leaves out (`chrome_hint_keys_of_keymap`) still goes on to the extension.
         forward: (keys, count, has_register) => opens_line(win, keys) || (is_hint_binding(win, keys) && (has_register || start_hints(sequence, keys, count, sequence.event), true)),
         hint_start: (keys, count, event) => start_hints(sequence, keys, count, event),
         hint_paths: core.chrome_hint_keys(win).map((binding) => binding.join(" ")),

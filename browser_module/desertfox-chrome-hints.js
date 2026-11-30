@@ -19,7 +19,7 @@
 // In text mode the check is of the typed text: the target's own text must match it, and the last key must be Enter or a character that left that one match.
 // A page in a content process that the content hints route labels (desertfox-content-hints.js, through the core's `share_content_pages`) runs the same session. Its targets carry no element: the route's frame script holds them, and a pick goes to it.
 // A page hint key typed in a sidebar panel or the vertical strip runs the same page session over the sidebar's rows (`start_sidebar_page`, called by desertfox-sidebar.js). A link action there opens or copies the web address the row stands for, read here at the pick.
-// In the print dialog the print dialog feature (desertfox-print-dialog.js) matches the binding and the page hint keys on its walk and calls `start_print` or `start_print_page`. A page hint key runs `follow` only, from the settings only, over the dialog's controls and its preview.
+// In the print dialog the print dialog feature (desertfox-print-dialog.js) matches the binding and the page hint keys on its walk and calls `start_print` or `start_print_page`. A page hint key there runs `follow` only, over the dialog's controls and its preview.
 // In the results of the address bar and the search bar, once the user moved into them, the popup walk (desertfox-popup-walk.js) matches them and calls `start_urlbar` or `start_urlbar_page`. A pick there is Firefox's own mouse pick of the result.
 
 (function desertfox_browser_module_chrome_hints(scope) {
@@ -713,7 +713,7 @@
       const opened = open_panels(win.document).find(({ panel }) => holds(panel, focused) || nothing_focused);
       if (opened) return { opened };
       const settings = previewed_settings(win, focused);
-      return settings ? { doc: settings, frame_win: settings.defaultView, print: true, preview: focused } : undefined;
+      return settings ? { doc: settings, frame_win: settings.defaultView, print: true } : undefined;
     }
 
     // The print dialog's settings, by its exact address and the system principal, so no page passes as it. desertfox-print-dialog.js owns its keys.
@@ -1104,7 +1104,7 @@
 
     // The print dialog's starts, for a key the print dialog feature matched on its own walk: the `g` of `gg` and of `gB` is the walk's there, so no listener order splits a binding.
     // `start_print` takes a `hint.browser` binding. `start_print_page` takes a page hint key, whose action the extension names, and `page_collect` runs only `follow` there.
-    // `start_print` runs with the focus in the settings or on the preview, `start_print_page` only with it in the settings, and neither from a text field.
+    // Both run with the focus in the settings or on the preview, and neither from a text field.
     function print_place(win, event) {
       if (event?.isTrusted !== true || !core.may_act(win)) return undefined;
       const place = chrome_place(win);
@@ -1118,7 +1118,7 @@
     }
     function start_print_page({ window: win, event, keys, count }) {
       const place = print_place(win, event);
-      if (!place || place.preview || typeof keys !== "string" || !Number.isInteger(count) || !sidebar_page_keys(win).some((path) => path.join(" ") === keys)) return false;
+      if (!place || typeof keys !== "string" || !Number.isInteger(count) || !sidebar_page_keys(win).some((path) => path.join(" ") === keys)) return false;
       begin_start(win, { frame_win: place.frame_win, page: { print: true, doc: place.doc, keys, count } });
       return starting?.win === win;
     }

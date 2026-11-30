@@ -415,10 +415,54 @@ test("a preview that has not loaded gets no label, and the settings still get th
   assert.ok(!env.boxes().some(([, top]) => top === 10), "the window behind the dialog got a label");
 });
 
-test("a page hint key in the print preview starts nothing", () => {
-  const env = print_preview_dialog({ state: { page_hints: true, tree: { children: {}, hint_keys: ["f"] } } });
-  assert.equal(env.lent().start_print_page({ window: env.chrome.win, event: env.trusted, keys: "f", count: 0 }), false);
-  assert.deepEqual(env.pushes("page_hints.want"), []);
+test("a page hint key in the print preview asks for the action, and a plain follow labels and picks as gB does there", async () => {
+  const state = { page_hints: true, tree: { children: {}, hint_keys: ["f", "F"] } };
+  const page_start = (env: ReturnType<typeof print_preview_dialog>, keys = "f", event: unknown = env.trusted) => env.lent().start_print_page({ window: env.chrome.win, event, keys, count: 0 });
+  const collect = async (env: ReturnType<typeof print_preview_dialog>, action: string) => {
+    const id = env.send("page_hints.collect", { session: 5, start: env.pushes("page_hints.want").at(-1)!.start, action, colors: "" });
+    await settle();
+    return env.reply(id);
+  };
+  const follow = print_preview_dialog({ state });
+  assert.equal(page_start(follow), true);
+  assert.equal((await collect(follow, "follow"))?.ok, true);
+  for (const at of [follow.PICKER, follow.CANCEL, follow.PREVIEW]) assert.ok(follow.boxes().some((one) => JSON.stringify(one) === JSON.stringify(at)), `no label at ${at}`);
+  assert.ok(!follow.boxes().some(([, top]) => top === 10), "the window behind the dialog got a label");
+  assert.equal((await follow.pick_at(follow.PICKER))?.ok, true);
+  assert.equal(follow.focused(), follow.picker);
+
+  const waiting = print_preview_dialog({ state });
+  page_start(waiting);
+  await collect(waiting, "follow");
+  await waiting.pick_at(waiting.CANCEL);
+  assert.equal(waiting.cancel.clicks, 0, "a button that waits for Enter was clicked at once");
+
+  const other_action = print_preview_dialog({ state });
+  assert.equal(page_start(other_action, "F"), true);
+  assert.equal((await collect(other_action, "tab"))?.ok, false);
+  assert.equal(other_action.chrome.layers().length, 0);
+  assert.equal(other_action.held(), undefined);
+
+  for (const end of ["unload", "TabSelect"]) {
+    const ended = print_preview_dialog({ state });
+    page_start(ended);
+    if (end === "unload") ended.dialog_view.fire(end);
+    else ended.chrome.win.fire(end);
+    assert.equal(ended.held(), undefined, end);
+    assert.equal((await collect(ended, "follow"))?.error, "The hint key is stale", end);
+  }
+
+  const left = print_preview_dialog({ state });
+  page_start(left);
+  left.chrome.focus(Object.assign(new Node("browser"), { isRemoteBrowser: true, ownerDocument: left.preview.ownerDocument }));
+  assert.equal((await collect(left, "follow"))?.error, "The print dialog changed");
+
+  const untrusted = print_preview_dialog({ state });
+  assert.equal(page_start(untrusted, "f", { ...untrusted.trusted, isTrusted: false }), false);
+  assert.equal(page_start(untrusted, "z"), false);
+  const broken = print_preview_dialog({ state, broken: "stack" });
+  assert.equal(page_start(broken), false);
+  assert.deepEqual([...untrusted.pushes("page_hints.want"), ...broken.pushes("page_hints.want")], []);
 });
 
 test("the dialog's close, a tab switch, a click and the window leaving the front each end a start from the preview and a session of it", async () => {
