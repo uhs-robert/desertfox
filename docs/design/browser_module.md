@@ -156,7 +156,7 @@ A normal key that no row of the sidebar table binds runs in the sidebar's panels
 
 ## Keymap modes in the module
 
-A keymap mode of the module is a keymap mode whose keys a module surface runs, outside any page: `popup` today. The extension writes its rows into the state's `keymap_modes`, one table per mode, and only for a module whose hello says that mode's bit (`KEYMAP_MODE_FEATURES`, `popup_keymap` for `popup`).
+A keymap mode of the module is a keymap mode whose keys a module surface runs, outside any page: `popup` today. `devtools` is one too, but no surface reads its rows yet. The extension writes the rows into the state's `keymap_modes`, one table per mode. A mode with a feature in `KEYMAP_MODE_FEATURES` (`popup_keymap` for `popup`) goes only to a module whose hello says that bit. A mode with none (`devtools`) goes out whatever the hello says, and a module that does not know it ignores it.
 
 - A row is `{ keys, op }`: one to `MAX_SEQUENCE_KEYS` key tokens and an op of that mode's closed list (`KEYMAP_MODE_OPS`). The background builds the rows from the compiled mode, keeps leaves of one plain step only and maps each command and its checked args to an op (`src/background/browser_module_keymap_modes.ts`). A remap in the user's `popup:` section reaches the module that way.
 - Both validators (`keymap_modes_of` in the protocol and the core's copy) drop a whole table with a bad row, more than `MAX_KEY_ROWS` rows or a row that begins another, and skip a row with an op they do not know. The surface of a dropped table keeps its fixed keys.

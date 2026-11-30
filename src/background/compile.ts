@@ -266,7 +266,7 @@ function keep_node(node: TreeNode, path: string[], mode: string, input: CompileI
     return Object.keys(node.children).length > 0;
   }
   if (mode === "devtools" && path.some(is_chord)) {
-    warnings.push(`devtools: skipped "${path.join("")}": DevTools keeps every key with Ctrl, Alt or Meta`);
+    warnings.push(`devtools: skipped "${path.join("")}": the devtools mode takes no key with Ctrl, Alt or Meta`);
     return false;
   }
   for (const step of node.steps) {

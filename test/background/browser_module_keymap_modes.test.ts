@@ -115,7 +115,6 @@ test("the popup rows and panels go only to a module whose hello says popup_keyma
   assert.deepEqual(pairs(state().keymap_modes, "devtools"), DEFAULT_DEVTOOLS, "no hello yet");
   await say_hello([HELLO_FEATURE_BITS.visual_mode]);
   assert.equal(state().keymap_modes?.popup, undefined, "an older module");
-  assert.equal(state().which_key?.keymap_modes?.devtools?.panels["g"], undefined);
   assert.equal(state().which_key?.keymap_modes?.popup, undefined, "an older module got panels");
   await say_hello([HELLO_FEATURE_BITS.visual_mode, HELLO_FEATURE_BITS.popup_keymap]);
   assert.deepEqual(pairs(state().keymap_modes), DEFAULT_POPUP);
