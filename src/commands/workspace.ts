@@ -1,6 +1,6 @@
 import { RuntimeRefusal } from "../shared/command.ts";
 import { key_paths } from "../shared/bound_keys.ts";
-import type { CommandMeta } from "../shared/command.ts";
+import type { CommandContext, CommandMeta } from "../shared/command.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { define, registry } from "../shared/registry/builtin.ts";
 import { stored_keymap } from "../background/keymap_source.ts";
@@ -25,6 +25,26 @@ async function tell_where_tabs_went(window_id: number | undefined, first: string
   const slot = (await browser_workspaces.slots(window_id)).find((candidate) => candidate.name === first)?.slot;
   const key = slot === undefined ? undefined : slot_key(await stored_keymap(browser.storage.local), registry.list(), slot);
   await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", first_workspace_notice(first, key), "info");
+}
+
+const tab_count = (count: number) => `${count} ${count === 1 ? "tab" : "tabs"}`;
+
+type SendResult = Awaited<ReturnType<typeof browser_workspaces.send>>;
+
+// Undefined for a plain send. A skipped tab, or a start that put the tabs that stayed in a workspace, is nothing the user asked for.
+export function send_notice({ name, sent, pinned, first }: SendResult): string | undefined {
+  if (pinned === 0 && first === undefined) return undefined;
+  const skipped = pinned === 0 ? "" : `, skipped ${pinned} pinned`;
+  const others = first === undefined ? "" : `. Your other tabs are in workspace ${first}`;
+  return `Sent ${tab_count(sent)} to workspace ${name}${skipped}${others}`;
+}
+
+// The steps of `tab.act --workspace`. The toast goes to the tab the window shows now, because the asking tab can be hidden by then.
+export async function send_tabs_to_workspace(ctx: CommandContext, tab_ids: number[], name: string, follow: boolean): Promise<void> {
+  const notice = send_notice(await browser_workspaces.send(ctx.window_id, tab_ids, normalize_session_name(name), { follow }));
+  if (notice === undefined || ctx.window_id === undefined) return;
+  const [shown] = await browser.tabs.query({ windowId: ctx.window_id, active: true });
+  await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", notice, "info");
 }
 
 define("workspace.new", {

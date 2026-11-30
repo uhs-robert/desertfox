@@ -315,7 +315,7 @@ function engine_rows(engines: readonly EngineItem[], usage: string, marks_unavai
 const live_kind_of = (param: ParamDef | undefined): LiveKind | undefined => {
   if (!param || !is_dynamic_values(param.values)) return undefined;
   const from = param.values.from;
-  return from === "tabs" || from === "bookmarks" || from === "windows" || from === "headings" || from === "sessions" || from === "registers" || from === "folders" || from === "marks" || from === "quickmarks" || from === "saved_quickmarks" || from === "groups" || from === "workspaces" ? from : from === "search_engines" ? "engines" : undefined;
+  return from === "tabs" || from === "bookmarks" || from === "windows" || from === "headings" || from === "sessions" || from === "registers" || from === "folders" || from === "marks" || from === "quickmarks" || from === "saved_quickmarks" || from === "groups" || from === "workspaces" || from === "send_workspaces" ? from : from === "search_engines" ? "engines" : undefined;
 };
 
 // The engine takes the first word of `search`, ahead of the query that follows it.
@@ -395,7 +395,7 @@ export function create_completer(
               ? window_rows(read.items as WindowItem[], usage)
               : kind === "headings"
                 ? heading_rows(read.items as HeadingItem[], usage)
-                : kind === "sessions" || kind === "groups" || kind === "workspaces" || kind === "registers" || kind === "folders" || kind === "marks" || kind === "quickmarks" || kind === "saved_quickmarks" || kind === "quality_levels"
+                : kind === "sessions" || kind === "groups" || kind === "workspaces" || kind === "send_workspaces" || kind === "registers" || kind === "folders" || kind === "marks" || kind === "quickmarks" || kind === "saved_quickmarks" || kind === "quality_levels"
                   ? name_rows(read.items as SessionItem[], usage)
                   : bookmark_folder_rows(read.items as BookmarkRows, context.kind === "subject" ? context.typed.folder : undefined, usage);
       const ranked = rank(context.word, rows);

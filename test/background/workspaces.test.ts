@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { default_name, plan_close, plan_move, plan_reconcile, slots_of, read_registry, with_ids } from "../../src/background/workspaces.ts";
+import { default_name, plan_close, plan_move, plan_reconcile, plan_send, slots_of, read_registry, with_ids } from "../../src/background/workspaces.ts";
 import type { WorkspaceTab } from "../../src/background/workspaces.ts";
 import { browser_workspace_deps, create_workspaces, NO_WORKSPACES, wire_workspace_events } from "../../src/background/workspace_browser.ts";
 import type { WorkspaceDeps } from "../../src/background/workspace_browser.ts";
 import { WORKSPACES_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 
-type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; value?: string | undefined; reads_before_restore?: number };
+type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; highlighted?: boolean; value?: string | undefined; reads_before_restore?: number };
 type Listener = (...args: never[]) => void;
 
 // A small Firefox with the measured behavior of 161 (docs/firefox-behavior.md, "Workspaces"): `tabs.hide` skips the active and pinned
@@ -57,6 +57,9 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
         if (next) fake.activate(next.id);
       }
     },
+    before_tag: undefined as ((id: number) => void | Promise<void>) | undefined,
+    before_activate: undefined as ((id: number) => void) | undefined,
+    collapsed_groups: new Set<number>(),
     refused_removes: new Set<number>(),
     events: {
       tabs: { onActivated: on("tabs.onActivated"), onCreated: on("tabs.onCreated"), onAttached: on("tabs.onAttached"), onDetached: on("tabs.onDetached"), onRemoved: on("tabs.onRemoved"), onUpdated: on("tabs.onUpdated") },
@@ -70,7 +73,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
         target.hidden = false;
         emit("tabs.onUpdated", id, { hidden: false });
       }
-      for (const other of state) if (other.window_id === target.window_id) other.active = other.id === id;
+      for (const other of state) if (other.window_id === target.window_id) other.active = other.highlighted = other.id === id;
       target.last_accessed = clock += 1;
       target.discarded = false;
       emit("tabs.onActivated", { tabId: id, windowId: target.window_id });
@@ -128,6 +131,8 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     },
     write_tag: async (id, workspace) => {
       await yield_now();
+      await fake.before_tag?.(id);
+      if (!tab(id)) throw new Error("Invalid tab ID");
       log.push(`tag ${id} ${workspace}`);
       tab(id)!.value = workspace;
     },
@@ -149,6 +154,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     },
     activate: async (id) => {
       await yield_now();
+      fake.before_activate?.(id);
       if (!tab(id)) throw new Error("Invalid tab ID");
       log.push(`activate ${tab(id)!.value}`);
       fake.activate(id);
@@ -190,6 +196,18 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     },
     focus_window: async (window_id) => void (await yield_now(), log.push(`focus ${window_id}`)),
     recent_window_ids: async () => (await yield_now(), fake.recent),
+    groups_of: async (window_id) =>
+      (await yield_now(), new Map(state.flatMap((other) => (other.window_id === window_id && other.group_id !== -1 ? [[other.id, { group_id: other.group_id, collapsed: fake.collapsed_groups.has(other.group_id) }]] : [])))),
+    ungroup: async (id) => {
+      await yield_now();
+      if (!tab(id)) throw new Error("Invalid tab ID");
+      tab(id)!.group_id = -1;
+    },
+    deselect: async (id) => {
+      await yield_now();
+      if (!tab(id)) throw new Error("Invalid tab ID");
+      tab(id)!.highlighted = false;
+    },
     new_id: () => `w${(ids += 1)}`,
     local: { get: async (key) => structuredClone(local.get(key)), set: async (key, value) => void local.set(key, structuredClone(value)) },
     session: { get: async (key) => structuredClone(session.get(key)), set: async (key, value) => void session.set(key, structuredClone(value)) },
@@ -1238,4 +1256,265 @@ test("the browser calls of a move name the target window, so Firefox never picks
     ["group", 9, { windowId: 4, index: -1 }],
     ["tab", 5, { windowId: 4, index: -1 }],
   ]);
+});
+
+const no_groups = new Map<number, { group_id: number; collapsed: boolean }>();
+
+const sends = (tabs: WorkspaceTab[], ids: number[], options: Parameters<typeof plan_send>[5] = {}, groups = no_groups) => plan_send(new Set(ids), "b", "a", tabs, groups, options);
+
+test("plan_send stays on the nearest tab outside, the one after on a tie, and skips pinned tabs and tabs already there", () => {
+  const tabs = [plain(1, { pinned: true, workspace: undefined }), plain(2), plain(3, { active: true }), plain(4), plain(5, { workspace: "b", hidden: true })];
+  assert.deepEqual(sends(tabs, [1, 3, 5]), { send: [3], ungroup: [], tag_left: [], activate: 4, stays: true });
+  assert.equal(sends(tabs, [3], { refused: new Set([4]) }).activate, 2, "a tab that did not activate is passed over");
+  assert.equal(sends(tabs, [2]).activate, undefined, "the active tab stays");
+  const collapsed = new Map([[4, { group_id: 9, collapsed: true }]]);
+  assert.equal(sends(tabs, [3], {}, collapsed).activate, 2, "a tab of a collapsed group comes last");
+  assert.equal(sends(tabs.filter((tab) => tab.id !== 2 && tab.id !== 1), [3], {}, collapsed).activate, 4);
+});
+
+test("plan_send follows with --follow and when only pinned, hidden foreign or other workspaces' tabs stay", () => {
+  const tabs = [plain(1, { pinned: true, workspace: undefined }), plain(2, { active: true }), plain(3), plain(4, { workspace: undefined, hidden: true }), plain(5, { workspace: "c", hidden: true })];
+  assert.deepEqual(sends(tabs, [2], { follow: true }), { send: [2], ungroup: [], tag_left: [], activate: undefined, stays: false });
+  assert.deepEqual(sends(tabs, [3], { follow: true }).activate, 3, "the sent tab used last shows when the active one is not sent");
+  assert.equal(sends(tabs, [2, 3]).stays, false);
+  assert.equal(sends(tabs, [2]).activate, 3);
+});
+
+test("plan_send takes tabs out of a group that does not go whole, and keeps a group that ends up in one workspace", () => {
+  const groups = new Map([1, 2, 3].map((id) => [id, { group_id: 9, collapsed: false }]));
+  const tabs = [plain(1, { active: true }), plain(2), plain(3), plain(4)];
+  assert.deepEqual(sends(tabs, [1], {}, groups).ungroup, [1]);
+  assert.deepEqual(sends(tabs, [1, 2], {}, groups).ungroup, [1, 2]);
+  assert.deepEqual(sends(tabs, [1, 2, 3], {}, groups).ungroup, []);
+  assert.deepEqual(sends([plain(1, { active: true }), plain(2, { workspace: "b", hidden: true }), plain(3, { workspace: "b", hidden: true }), plain(4)], [1], {}, groups).ungroup, [], "the rest is there already");
+});
+
+// Window 1 shows "1" with tabs 1, 2 and 3, and "mail" holds one hidden tab.
+async function two_workspaces() {
+  const harness = await started([{}, {}, {}]);
+  await harness.workspaces.create(1, "mail");
+  await harness.settled();
+  const mail_tab = harness.fake.state.find((tab) => tab.active)!.id;
+  await harness.workspaces.switch_to(1, "1");
+  harness.fake.activate(2);
+  await harness.settled();
+  return { ...harness, mail_tab, shown_tab: () => harness.fake.state.find((tab) => tab.window_id === 1 && tab.active)!.id };
+}
+
+test("a send hides the tabs in the target and stays, and --follow shows them", async () => {
+  const stay = await two_workspaces();
+  assert.deepEqual(await stay.workspaces.send(1, [2], "MAIL"), { name: "mail", sent: 1, pinned: 0, first: undefined, stayed: true });
+  await stay.settled();
+  assert.deepEqual([stay.fake.visible(), stay.shown_tab(), stay.fake.value_of(2)], [[1, 3], 3, stay.id_of("mail")]);
+  assert_invariant(stay.fake);
+  const follow = await two_workspaces();
+  // No event tags an unloaded tab, so only the send itself can keep it.
+  const opened = follow.fake.open({ discarded: true });
+  await follow.workspaces.send(1, [2], "mail", { follow: true });
+  await follow.settled();
+  assert.deepEqual([follow.fake.visible(), follow.shown_tab()], [[2, follow.mail_tab], 2]);
+  assert.equal(follow.fake.value_of(opened), follow.id_of("1"), "an untagged tab stays in the workspace the window leaves");
+  assert_invariant(follow.fake);
+});
+
+test("a send of every tab follows and ends the workspace they left", async () => {
+  const { workspaces, fake, settled, names, shown_tab } = await two_workspaces();
+  assert.equal((await workspaces.send(1, [1, 2, 3], "mail")).stayed, false);
+  await settled();
+  assert.deepEqual([names(), shown_tab()], [["mail"], 2]);
+  assert_invariant(fake);
+});
+
+test("a send to a new name starts that workspace with the tabs alone", async () => {
+  const { workspaces, fake, settled, names, id_of } = await two_workspaces();
+  await workspaces.send(1, [1], "read later");
+  await settled();
+  assert.deepEqual(names(), ["1", "mail", "read later"]);
+  assert.deepEqual(fake.state.filter((tab) => tab.value === id_of("read later")).map((tab) => tab.id), [1]);
+  assert_invariant(fake);
+});
+
+test("a send skips pinned tabs with a count and refuses pinned tabs alone, its own workspace, a private window and another window's workspace", async () => {
+  const { fake, workspaces, settled, names } = await started([{}, {}, { pinned: true }, { window_id: 2, active: true }, { window_id: 2 }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }, { id: 3, incognito: true }] });
+  await workspaces.create(2, "far");
+  await workspaces.create(1, "mail");
+  await settled();
+  assert.deepEqual(await workspaces.send(1, [3, fake.state.find((tab) => tab.window_id === 1 && tab.active)!.id], "2"), { name: "2", sent: 1, pinned: 1, first: undefined, stayed: false });
+  await settled();
+  const before = structuredClone(fake.state);
+  const names_before = names();
+  await assert.rejects(workspaces.send(1, [3], "fresh"), /Pinned tabs show in every workspace/);
+  await assert.rejects(workspaces.send(1, [1, 2], "2"), /The tabs are already in workspace "2"/);
+  await assert.rejects(workspaces.send(1, [1], "2"), /The tab is already in workspace "2"/);
+  await assert.rejects(workspaces.send(1, [1], "FAR"), /"far" is in another window. wm moves it/);
+  await assert.rejects(workspaces.send(3, [1], "2"), /not available in private windows/);
+  await assert.rejects(workspaces.send(1, [4, 999], "fresh"), /not in this window any more/);
+  await settled();
+  assert.deepEqual([fake.state, names()], [before, names_before], "a refusal changes nothing");
+});
+
+test("a send whose pinned active tab stays takes the hidden tabs out of the selection", async () => {
+  const { fake, workspaces, settled } = await started([{ pinned: true, highlighted: true }, { highlighted: true }, {}]);
+  await workspaces.create(1, "mail");
+  await workspaces.switch_to(1, "1");
+  fake.activate(1);
+  await settled();
+  for (const tab of fake.state) tab.highlighted = tab.id === 1 || tab.id === 2;
+  await workspaces.send(1, [1, 2], "mail");
+  await settled();
+  assert.deepEqual(fake.state.filter((tab) => tab.highlighted).map((tab) => tab.id), [1]);
+  assert.deepEqual(fake.visible(), [1, 3]);
+  assert_invariant(fake);
+});
+
+test("a single tab leaves its group before it hides, and a whole group keeps together", async () => {
+  const { fake, workspaces, settled } = await two_workspaces();
+  for (const id of [1, 2]) fake.state.find((tab) => tab.id === id)!.group_id = 7;
+  await workspaces.send(1, [1], "mail");
+  assert.deepEqual(fake.state.filter((tab) => tab.group_id === 7).map((tab) => tab.id), [2]);
+  fake.state.find((tab) => tab.id === 3)!.group_id = 7;
+  await workspaces.send(1, [2, 3], "mail");
+  await settled();
+  assert.deepEqual(fake.state.filter((tab) => tab.group_id === 7).map((tab) => tab.id), [2, 3]);
+  assert_invariant(fake);
+});
+
+test("a dormant window starts workspaces for a new name only, and the tabs that stay take the first one", async () => {
+  const { fake, workspaces, settled, names, id_of } = await started([{}, {}, { pinned: true }, { discarded: true }, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await workspaces.create(2, "far");
+  await assert.rejects(workspaces.send(1, [1], "far"), /in another window/);
+  assert.equal(fake.window_values.get(1), undefined, "the refused send left the window dormant");
+  assert.deepEqual(await workspaces.send(1, [1], "mail"), { name: "mail", sent: 1, pinned: 0, first: "2", stayed: true });
+  await settled();
+  assert.deepEqual(names(), ["1", "far", "2", "mail"]);
+  assert.deepEqual([1, 2, 3, 4].map((id) => fake.value_of(id)), [id_of("mail"), id_of("2"), undefined, id_of("2")]);
+  assert.equal(fake.window_values.get(1), id_of("2"));
+  assert.deepEqual(fake.visible(), [2, 3, 4]);
+  assert_invariant(fake);
+});
+
+test("a dormant window that holds a tagged tab refuses that workspace's name", async () => {
+  const { fake, workspaces } = await started([{}, { value: "old" }]);
+  fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: [{ id: "old", name: "mail" }] });
+  await assert.rejects(workspaces.send(1, [1], "mail"), new RegExp(NO_WORKSPACES.slice(0, 30)));
+  assert.equal(fake.window_values.get(1), undefined);
+});
+
+test("a dormant window that sends every tab starts only the new workspace", async () => {
+  const { fake, workspaces, settled, names } = await started([{}, {}, { pinned: true }]);
+  assert.deepEqual(await workspaces.send(1, [1, 2], "mail"), { name: "mail", sent: 2, pinned: 0, first: undefined, stayed: false });
+  await settled();
+  assert.deepEqual([names(), fake.visible()], [["mail"], [1, 2, 3]]);
+  assert_invariant(fake);
+});
+
+test("two windows that start one new name by a send at once get one workspace of that name", async () => {
+  const { fake, workspaces, settled, names } = await started([{}, {}, { window_id: 2, active: true }, { window_id: 2 }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  const results = await Promise.allSettled([workspaces.send(1, [1], "mail"), workspaces.send(2, [3], "mail")]);
+  await settled();
+  assert.deepEqual(results.map((result) => result.status).toSorted(), ["fulfilled", "rejected"]);
+  assert.equal(names().filter((name) => name === "mail").length, 1);
+  assert_invariant(fake, results[0].status === "fulfilled" ? 1 : 2);
+});
+
+test("a send queued behind a switch acts on the tabs it was asked for and leaves the window on the switch's workspace", async () => {
+  const { fake, workspaces, settled, id_of, mail_tab, shown_tab } = await two_workspaces();
+  fake.log.length = 0;
+  await Promise.all([workspaces.switch_to(1, "mail"), workspaces.send(1, [2], "done")]);
+  await settled();
+  assert.deepEqual([fake.value_of(2), shown_tab(), fake.visible()], [id_of("done"), mail_tab, [mail_tab]]);
+  assert.ok(fake.log.indexOf(`window ${id_of("mail")}`) < fake.log.indexOf(`tag 2 ${id_of("done")}`), "the send ran after the switch");
+  assert_invariant(fake);
+});
+
+test("a switch queued behind a send wins, and a burst of both keeps one turn at a time", async () => {
+  const { fake, workspaces, settled, id_of, mail_tab, shown_tab } = await two_workspaces();
+  fake.log.length = 0;
+  await Promise.all([workspaces.send(1, [2], "mail", { follow: true }), workspaces.switch_to(1, "1"), workspaces.send(1, [3], "mail"), workspaces.switch_to(1, "mail")]);
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("mail"));
+  assert.deepEqual([1, 2, 3].map((id) => fake.value_of(id)), [id_of("1"), id_of("mail"), id_of("mail")]);
+  assert.deepEqual(fake.visible(), [2, 3, mail_tab]);
+  assert.ok([2, 3, mail_tab].includes(shown_tab()));
+  const at = (line: string) => fake.log.indexOf(line);
+  assert.ok(at(`tag 2 ${id_of("mail")}`) < at(`window ${id_of("1")}`) && at(`window ${id_of("1")}`) < at(`tag 3 ${id_of("mail")}`), `turns interleaved: ${fake.log.join(", ")}`);
+  assert_invariant(fake);
+});
+
+test("a tab that closes mid-send drops out and the rest arrive", async () => {
+  const { fake, workspaces, settled, id_of } = await two_workspaces();
+  fake.before_tag = (id) => {
+    if (id === 2 && fake.state.some((tab) => tab.id === 2)) fake.remove(2);
+  };
+  assert.equal((await workspaces.send(1, [1, 2], "mail")).sent, 1);
+  await settled();
+  assert.equal(fake.value_of(1), id_of("mail"));
+  assert_invariant(fake);
+});
+
+test("a send whose only tab closes mid-send refuses and leaves the window consistent", async () => {
+  const { fake, workspaces, settled } = await two_workspaces();
+  fake.before_tag = (id) => {
+    if (id === 1) fake.remove(1);
+  };
+  await assert.rejects(workspaces.send(1, [1], "fresh"), /closed before/);
+  await settled();
+  assert.deepEqual((await workspaces.slots(1)).map((slot) => slot.name), ["1", "mail"]);
+  assert_invariant(fake);
+});
+
+test("the tab to stay on closes mid-send: the next one shows, and with none left the window follows", async () => {
+  const next = await two_workspaces();
+  next.fake.before_activate = (id) => {
+    if (id === 3) next.fake.remove(3);
+  };
+  assert.equal((await next.workspaces.send(1, [2], "mail")).stayed, true);
+  await next.settled();
+  assert.deepEqual(next.fake.visible(), [1]);
+  assert_invariant(next.fake);
+  const none = await two_workspaces();
+  none.fake.before_activate = (id) => {
+    if (id === 1 || id === 3) none.fake.remove(id);
+  };
+  assert.equal((await none.workspaces.send(1, [2], "mail")).stayed, false);
+  await none.settled();
+  assert.deepEqual([none.shown_tab(), none.names()], [2, ["mail"]]);
+  assert_invariant(none.fake);
+});
+
+test("the target's last tab closes mid-send: it keeps its name, which another window cannot take meanwhile", async () => {
+  const { fake, workspaces, settled, names, id_of } = await started([{}, {}, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await workspaces.create(1, "mail");
+  const mail_tab = fake.state.find((tab) => tab.window_id === 1 && tab.active)!.id;
+  await workspaces.switch_to(1, "1");
+  await settled();
+  const mail = id_of("mail");
+  fake.before_tag = async () => {
+    fake.before_tag = undefined;
+    fake.remove(mail_tab);
+    await assert.rejects(workspaces.create(2, "mail"), /A workspace named "mail" exists/);
+  };
+  await workspaces.send(1, [2], "mail");
+  await settled();
+  assert.equal(fake.value_of(2), mail);
+  assert.equal(id_of("mail"), mail);
+  assert.deepEqual(names(), ["1", "mail"]);
+  assert_invariant(fake);
+});
+
+test("a tab the user activates mid-send takes the window to its workspace", async () => {
+  const { fake, workspaces, settled, id_of, shown_tab } = await two_workspaces();
+  fake.before_hide = () => fake.activate(2);
+  await workspaces.send(1, [2], "mail");
+  await settled();
+  assert.deepEqual([shown_tab(), fake.window_values.get(1)], [2, id_of("mail")]);
+  assert_invariant(fake);
+});
+
+test("the send targets leave out the shown workspace and keep each slot number", async () => {
+  const { workspaces } = await two_workspaces();
+  assert.deepEqual(await workspaces.send_targets(1), [{ slot: 2, name: "mail" }]);
+  await workspaces.switch_to(1, "mail");
+  assert.deepEqual(await workspaces.send_targets(1), [{ slot: 1, name: "1" }]);
+  assert.deepEqual(await (await started([{}])).workspaces.send_targets(1), []);
 });
