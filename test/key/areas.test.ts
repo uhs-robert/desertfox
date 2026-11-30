@@ -141,7 +141,7 @@ test("the first rule of a file covers the areas of every later rule that names i
 test("a file selects the pieces that a narrower rule missed", () => {
   const owners: Record<string, string[]> = {
     "commands/find": ["p11_find", "p7_caret", "p9_registers", "p1_cmdline", "p0_bundles", "p22_insert_keys"],
-    "commands/caret": ["p7_caret", "p98_fresh_loads", "p0_bundles"],
+    "commands/caret": ["p7_caret", "p0_bundles"],
     "commands/visual": ["p7_caret"],
     "commands/help": ["p13_help_page", "p4_whichkey"],
     "commands/cmdline": ["p1_cmdline", "p2_prompts"],

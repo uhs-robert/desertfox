@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_router, JUMP_READ_TIMEOUT_MS } from "../../src/background/router.ts";
 import { make_fake } from "./fakes.ts";
+import "../../src/background/command_modules.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
 
 test("a background command runs with checked args and the count rule", async () => {
   const seen: unknown[] = [];
@@ -965,6 +968,16 @@ test("a command that jumps records the place it left, after it ran", async () =>
   assert.equal(fake.log[0], "read");
   assert.ok(fake.log[1]!.startsWith("send 7"));
   assert.equal(fake.log[2], 'record 1 false {"url":"https://example.org/","x":3,"y":420}');
+});
+
+test("the result row ends gg and G run page.item to an end, which records the place it left, and a step does not", async () => {
+  const bind = DEFAULT_SITE_ROWS.find((entry) => entry.name === "google")!.row.keymap!.item! as Record<string, { id: string; args: { direction: string } }>;
+  assert.deepEqual([bind["gg"]!.id, bind["gg"]!.args.direction, bind["G"]!.id, bind["G"]!.args.direction], ["page.item", "first", "page.item", "last"]);
+  for (const [direction, recorded] of [["first", 1], ["last", 1], ["down", 0]] as const) {
+    const fake = make_jumps({ get_command: (id) => registry.get(id) });
+    await create_router(fake.deps).run({ invocations: [{ id: "page.item", args: { selector: "li", direction } }], mode: "normal", sender_tab_id: 7 });
+    assert.equal(fake.log.filter((line) => line.startsWith("record")).length, recorded, direction);
+  }
 });
 
 test("the offset read finishes before the command runs, so the command cannot move the view first", async () => {
