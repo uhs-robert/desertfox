@@ -315,3 +315,30 @@ test("uninstall keeps a changed or foreign loader, and keeps ours while other sc
   assert.equal(as_root(shared, "--uninstall").status, 0);
   assert.ok(!existsSync(pref_path(shared)) && !existsSync(join(shared, "mozilla.cfg")));
 });
+
+test("uninstall removes the module even when defaults/pref is a link, and keeps the loader files it cannot check", { skip: !namespaces_work }, (t) => {
+  const dir = make_firefox(t);
+  assert.equal(as_root(dir).status, 0);
+  const real = make_tmp_dir("desertfox-module-install-", t);
+  rmSync(join(dir, "defaults", "pref"), { recursive: true });
+  symlinkSync(real, join(dir, "defaults", "pref"));
+  writeFileSync(join(real, "autoconfig.js"), shipped("autoconfig.js"));
+  writeFileSync(join(dir, "mozilla.cfg"), shipped("mozilla.cfg"));
+  const result = as_root(dir, "--uninstall");
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(join(dir, "chrome.d")), []);
+  assert.ok(existsSync(join(real, "autoconfig.js")) && existsSync(join(dir, "mozilla.cfg")));
+});
+
+test("a pref line with no newline at the end of its file is still read", { skip: !namespaces_work }, (t) => {
+  refused(make_firefox(t, { prefs: { "autoconfig.js": pref_text(), "zz.js": 'pref("general.config.sandbox_enabled", true);' } }), /different values/);
+});
+
+test("uninstall takes autoconfig.js away when its cfg is gone, even with other scripts in chrome.d", { skip: !namespaces_work }, (t) => {
+  const dir = without_loader(t);
+  writeFileSync(join(dir, "chrome.d", "bigicons.uc.js"), "// other\n");
+  assert.equal(as_root(dir, "--run-existing").status, 0);
+  rmSync(join(dir, "mozilla.cfg"));
+  assert.equal(as_root(dir, "--uninstall").status, 0);
+  assert.ok(!existsSync(pref_path(dir)));
+});

@@ -18,7 +18,7 @@ script_path="$source_dir/$(basename "${BASH_SOURCE[0]}")"
 module_name='^desertfox-[a-z0-9-]+\.js$'
 loader_marker='// desertfox-loader v1'
 # Every shipped version of the two loader files. A file is ours only when it matches one of these, so an edited copy counts as foreign. A new version adds a hash and keeps the old ones.
-shipped_cfg_sha256=(2c9190f6e10dd4ab35f9c1d7c277872bdbf01ad2a3afa893acc91d4860e3f5f2)
+shipped_cfg_sha256=(4164569fd57faf07fe1dd92ee9e976d775e445bd5b89c370e2237a9cefe40066)
 shipped_autoconfig_sha256=(b2352e01c88089103a0435fbcfad128e63983289b93d58bfb1ecda77c4314827)
 
 die() {
@@ -44,7 +44,7 @@ done
 
 # A folder is safe when it is real, owned by root, and no group or other can write it. The loader skips any other folder.
 require_safe_folder() {
-  [ ! -L "$1" ] && [ -d "$1" ] || die "$1 is not a real folder"
+  [ ! -L "$1" ] && [ -d "$1" ] || die "$1 is not a real folder (a link or missing; use --no-loader, or point DESERTFOX_FIREFOX_DIR at the real folder)"
   [ "$(stat -c %u "$1")" -eq 0 ] || die "$1 is not owned by root"
   (( ($(stat -c %#a "$1") & 8#022) == 0 )) || die "$1 can be written by group or others"
 }
@@ -120,7 +120,7 @@ read_prefs() {
     grep -q 'general\.config' -- "$file" || continue
     pref_seen=yes
     ! grep -q '/\*' -- "$file" || die "$file mentions general.config in a file with a block comment, so its prefs cannot be read for certain. Nothing changed."
-    while IFS= read -r line; do
+    while IFS= read -r line || [ -n "$line" ]; do
       [[ "$line" == *general.config* ]] || continue
       [[ "$line" =~ ^[[:space:]]*(//|\*) ]] && continue
       if [[ "$line" =~ $pref_line ]]; then
@@ -144,11 +144,16 @@ if [ "$mode" = uninstall ]; then
   if exists_or_linked "$drop_in_dir"; then require_safe_folder "$drop_in_dir"; fi
   autoconfig_state=$(file_state "$autoconfig_path" shipped_autoconfig_sha256)
   cfg_state=$(file_state "$cfg_path" shipped_cfg_sha256)
-  if [ "$autoconfig_state" != absent ]; then require_safe_folder "$pref_dir"; fi
+  # A loader file is removed only from a folder that passes the install checks. Otherwise it stays, and the module files still go.
+  folders_safe() { ( require_safe_folder "$firefox_dir" && require_safe_folder "$pref_dir" ) > /dev/null 2>&1; }
   if [ "$autoconfig_state" = other ] || [ "$cfg_state" = other ]; then
     echo "kept the loader files: autoconfig.js is $autoconfig_state and mozilla.cfg is $cfg_state, and a loader goes only when both are ours and unchanged."
-  elif [ "$autoconfig_state$cfg_state" != absentabsent ] && [ -n "$(other_scripts)" ]; then
+  elif [ "$autoconfig_state$cfg_state" = absentabsent ]; then
+    :
+  elif [ "$cfg_state" != absent ] && [ -n "$(other_scripts)" ]; then
     echo "kept the loader: other scripts still run from $drop_in_dir: $(other_scripts | tr '\n' ' ')"
+  elif ! folders_safe; then
+    echo "kept the loader files: $firefox_dir or $pref_dir is a link, not owned by root or open to group or others."
   else
     # autoconfig.js goes first: Firefox must never name a cfg that is gone.
     remove_ours "$autoconfig_path" shipped_autoconfig_sha256
@@ -175,6 +180,7 @@ if [ "$add_loader" = yes ]; then
   require_safe_folder "$firefox_dir"
   require_safe_folder "$pref_dir"
   [ -w "$firefox_dir" ] && [ -w "$pref_dir" ] || die "$firefox_dir or $pref_dir is on a read-only mount"
+  in_list "$(sha_of "$source_dir/loader/mozilla.cfg")" "${shipped_cfg_sha256[@]}" && in_list "$(sha_of "$source_dir/loader/autoconfig.js")" "${shipped_autoconfig_sha256[@]}" || die "the loader files in $source_dir/loader are not a shipped version (add their hashes to install.sh)"
   read_prefs
   autoconfig_state=$(file_state "$autoconfig_path" shipped_autoconfig_sha256)
   cfg_state=$(file_state "$cfg_path" shipped_cfg_sha256)
@@ -208,7 +214,7 @@ if [ "$loader_plan" = none ] && ! exists_or_linked "$drop_in_dir"; then
   make_folder=yes
 else
   make_folder=no
-  exists_or_linked "$drop_in_dir" || die "$drop_in_dir is missing. Install a loader for it first, or let this script add one."
+  exists_or_linked "$drop_in_dir" || die "$drop_in_dir is missing. Install a loader that reads it first."
   require_safe_folder "$drop_in_dir"
   [ -w "$drop_in_dir" ] || die "$drop_in_dir is on a read-only mount"
 fi
