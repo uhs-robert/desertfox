@@ -19,7 +19,7 @@
 // In text mode the check is of the typed text: the target's own text must match it, and the last key must be Enter or a character that left that one match.
 // A page in a content process that the content hints route labels (desertfox-content-hints.js, through the core's `share_content_pages`) runs the same session. Its targets carry no element: the route's frame script holds them, and a pick goes to it.
 // A page hint key typed in a sidebar panel or the vertical strip runs the same page session over the sidebar's rows (`start_sidebar_page`, called by desertfox-sidebar.js). A link action there opens or copies the web address the row stands for, read here at the pick.
-// In the print dialog's settings the print dialog feature (desertfox-print-dialog.js) matches the binding and the page hint keys on its walk and calls `start_print` or `start_print_page`. A page hint key there runs `follow` only, over the dialog's controls and its preview.
+// In the print dialog the print dialog feature (desertfox-print-dialog.js) matches the binding and the page hint keys on its walk and calls `start_print` or `start_print_page`. A page hint key there runs `follow` only, over the dialog's controls and its preview.
 // In the results of the address bar and the search bar, once the user moved into them, the popup walk (desertfox-popup-walk.js) matches them and calls `start_urlbar` or `start_urlbar_page`. A pick there is Firefox's own mouse pick of the result.
 
 (function desertfox_browser_module_chrome_hints(scope) {
@@ -718,7 +718,9 @@
       // A panel view that slid in, such as the blocked-download view, can leave no element focused. The keys then go to the window's own document, under the open panel.
       const nothing_focused = focused === win.document.documentElement || focused === win.document.body;
       const opened = open_panels(win.document).find(({ panel }) => holds(panel, focused) || nothing_focused);
-      return opened ? { opened } : undefined;
+      if (opened) return { opened };
+      const settings = previewed_settings(win, focused);
+      return settings ? { doc: settings, frame_win: settings.defaultView, print: true } : undefined;
     }
 
     // The print dialog's settings, by its exact address and the system principal, so no page passes as it. desertfox-print-dialog.js owns its keys.
@@ -728,6 +730,17 @@
       } catch {
         return false;
       }
+    }
+
+    // The settings document beside the preview browser `element`, by the structure Firefox builds: the preview's address is the source page's. Undefined for any other element and while the settings have not loaded.
+    function previewed_settings(win, element) {
+      if (element?.localName !== "browser" || !element.classList.contains("printPreviewBrowser") || element.ownerDocument !== win.document || element.isRemoteBrowser !== true) return undefined;
+      const stack = element.parentElement;
+      const preview = stack?.parentElement;
+      if (!stack?.classList.contains("previewStack") || preview?.localName !== "print-preview") return undefined;
+      const frame = [...(preview.parentElement?.children ?? [])].find((child) => child.localName === "browser" && child.classList.contains("dialogFrame"));
+      const doc = frame?.contentDocument;
+      return doc && print_settings(doc) && doc.defaultView?.browsingContext?.embedderElement === frame ? doc : undefined;
     }
 
     // The print dialog's preview of the page, beside the settings frame in the same dialog box: `<print-preview>` holds one preview browser per version, and its stack names the one it shows.
@@ -996,15 +1009,16 @@
     // `page`: the page of Firefox's own the hint key was typed on, with that key and its count. Its start asks with page_hints.want, and a refusal of it ends the start at once.
     // `quiet`: the extension asked for the token itself (`start_line`), so nothing is pushed.
     // `urlbar`: the bar whose results the binding was typed in.
-    function begin_start(win, { frame_win, page, urlbar, quiet } = {}) {
+    // `print_doc`: the settings of the print dialog the binding was typed in. Another tab can show a print dialog of its own, so a tab switch ends the start.
+    function begin_start(win, { frame_win, page, urlbar, quiet, print_doc } = {}) {
       end_start();
       const token = 1 + Math.floor(Math.random() * 0x7ffffffe);
-      starting = { win, token, made_at: Date.now(), early_keys: [], undo: [], page, urlbar };
+      starting = { win, token, made_at: Date.now(), early_keys: [], undo: [], page, urlbar, print_doc };
       if (!core.hold_keys(win, KEY_OWNER)) return end_start();
       starting.undo.push(() => core.release_keys(win, KEY_OWNER));
       for (const type of ["mousedown", "deactivate", "unload"]) listen(starting, win, type, end_start);
       if (frame_win) for (const type of ["mousedown", "unload"]) listen(starting, frame_win, type, end_start);
-      if (page) listen(starting, win, "TabSelect", end_start);
+      if (page || print_doc) listen(starting, win, "TabSelect", end_start);
       if (page?.doc) for (const type of ["mousedown", "pagehide"]) listen(starting, page.doc.defaultView, type, end_start);
       const timer = win.setTimeout(end_start, START_TOKEN_MS);
       starting.undo.push(() => win.clearTimeout(timer));
@@ -1097,7 +1111,7 @@
 
     // The print dialog's starts, for a key the print dialog feature matched on its own walk: the `g` of `gg` and of `gB` is the walk's there, so no listener order splits a binding.
     // `start_print` takes a `hint.browser` binding. `start_print_page` takes a page hint key, whose action the extension names, and `page_collect` runs only `follow` there.
-    // Both run only with the focus in the print settings and out of a text field.
+    // Both run with the focus in the settings or on the preview, and neither from a text field.
     function print_place(win, event) {
       if (event?.isTrusted !== true || !core.may_act(win)) return undefined;
       const place = chrome_place(win);
@@ -1106,7 +1120,7 @@
     function start_print({ window: win, event, keys }) {
       const place = print_place(win, event);
       if (!place || typeof keys !== "string" || !core.chrome_hint_keys(win).some((binding) => binding.join(" ") === keys)) return false;
-      begin_start(win, { frame_win: place.frame_win });
+      begin_start(win, { frame_win: place.frame_win, print_doc: place.doc });
       return starting?.win === win;
     }
     function start_print_page({ window: win, event, keys, count }) {
@@ -1483,6 +1497,7 @@
       if (asked.urlbar) return open_session(tag, win, urlbar_targets(win, asked.urlbar), colors, { urlbar: asked.urlbar, early_keys: asked.early_keys, keyed: true });
       const place = chrome_place(win);
       if (!place) return { ok: false, error: "Nothing to hint here" };
+      if (asked.print_doc && place.doc !== asked.print_doc) return { ok: false, error: "The print dialog changed" };
       if (place.opened) {
         const { found, places } = panel_place(place.opened);
         return open_session(tag, win, found, colors, { ...places, early_keys: asked.early_keys, keyed: true });
@@ -2440,6 +2455,8 @@
 
     function run_target(win, { element, kind }) {
       const tabs = tabs_of(win);
+      // Typed on the preview, a pick in the settings brings the focus there, as a mouse click does.
+      if (print_settings(element.ownerDocument) && previewed_settings(win, core.focused_element(win)) === element.ownerDocument) element.focus();
       if (kind === "tab" && tabs) tabs.selectedTab = element;
       // A left press and release at the element, with no modifier, which the view's own mouse handlers turn into its pick: the press selects what a click selects, so search mode follows the pick and not the keyboard's selection.
       // A row has no click handler, and Enter needs Firefox's private selection.

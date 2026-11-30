@@ -631,6 +631,16 @@ A blob: page in its tab (Firefox 161, same key piece):
 
 Not measured: the real `storage.session` channel, a dark theme, scanned, large or form PDFs, real Reader View articles, and an IME.
 
+## Page moves in the PDF viewer (pdf-viewer-keys)
+
+Measured in Firefox 161 (en-US) in the key-test session, on a PDF of 6 pages. The test's code in the content process called `click()` on pdf.js's `#next` and `#previous`.
+
+- Three `#next` clicks in one tick move three pages, and the page number is up to date at once. Ten stop at the last page.
+- `#previous` on the first page and `#next` on the last are disabled, and a click on them does nothing. pdf.js sets the disabled state at once with the page number.
+- A click works with the toolbar at `display: none`, with the `hidden` attribute on `#toolbarContainer` and in presentation mode.
+
+Not measured: the spread modes, and a PDF that failed to load.
+
 ## Processes of Firefox's own pages (locked-page-hints)
 
 Firefox 161, the key-test copy, read from each tab's `<browser>` (key piece `test/key/p55_page_hints.mjs`):

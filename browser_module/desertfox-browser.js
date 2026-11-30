@@ -8,8 +8,9 @@
 //
 // The surface for feature files, on `Services.desertfox_browser_module` (a feature file sorts after this one in name order, so the core exists when it loads):
 //   adopt(file_url)            In a window: load the feature file into the core sandbox, once per process. Only a file beside this one is taken.
-//   define_command(id, spec)   In the sandbox: run command `id` when a key row names it. spec = { args: { name: { type: "int" | "optional_int" | "number" | "enum", values? } }, run(context) }.
+//   define_command(id, spec)   In the sandbox: run command `id` when a key row names it. spec = { args: { name: { type: "int" | "optional_int" | "number" | "enum", values? } }, run(context), skips_live_page?(browser) }.
 //                              The core checks every arg against `args` before `run`, and a row whose args fail is not taken.
+//                              Where `skips_live_page` is true for a page DesertFox's own page code serves, a key walk from outside the page (the sidebar, DevTools) has no leaf of the command.
 //                              context = { window, browser, tab, args, repeat, instant? }. `instant` (a macro replay) scrolls at once as a repeat does, but the step still counts as a first press.
 //   add_frame_script(fn)       In the sandbox: load `fn` as a frame script into every tab, once, when the module turns on. The script stays loaded for the session, so it checks the pref itself.
 //   add_frame_script_text(text)  The same for the text of a script, for a feature that tools/build_browser_module.ts generated: the bundled code is no one function. The text is the feature file's own, never from storage or a page.
@@ -206,7 +207,7 @@
     const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
     const MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
-    const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused"];
+    const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "page_no_next", "page_no_previous"];
     const ZOOM_STEPS = ["in", "out", "reset"];
     const MAX_ZOOM_TIMES = 10;
     const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
@@ -604,6 +605,27 @@
       const report = reports.get(browser);
       if (report?.inner === browser.innerWindowID && report.listeners > 0) return true;
       return tab_state?.live === true;
+    }
+
+    // The raw tree, `address` its site rules' entry if any, for a walk of the selected tab from outside its page.
+    // Over a page DesertFox serves itself, a command that only means something on other pages is left out, and so is a prefix that leads only to it. Its keys then go on as keys the tree does not bind.
+    function outside_tree(state, address, win, browser) {
+      const tree = address?.tree ?? state.tree;
+      const skipped = new Set([...commands].filter(([, spec]) => spec.skips_live_page?.(browser) === true).map(([id]) => id));
+      if (skipped.size === 0 || !is_record(tree) || !desertfox_live(browser, state.tabs.get(String(tab_id_of(win.gBrowser.getTabForBrowser(browser)))))) return tree;
+      return tree_without(tree, skipped);
+    }
+
+    // The tree is raw, so a node of another shape stays as it is for the check of the walk.
+    function tree_without(node, skipped, depth = 0) {
+      if (!is_record(node) || !is_record(node.children) || depth > MAX_SEQUENCE_KEYS) return node;
+      const children = Object.entries(node.children).flatMap(([token, child]) => {
+        if (is_record(child) && skipped.has(child.native)) return [];
+        const kept = tree_without(child, skipped, depth + 1);
+        const emptied = kept !== child && Object.keys(kept.children).length === 0 && Object.keys(child.children).length > 0;
+        return emptied ? [] : [[token, kept]];
+      });
+      return { ...node, children: Object.fromEntries(children) };
     }
 
     function tab_id_of(tab) {
@@ -1563,7 +1585,7 @@
         const address = address_entry(state, win, browser);
         if (address?.off) return undefined;
         const { run_native, forward, hint_start, hint_paths, modes } = options ?? {};
-        const walk = key_taker.walk({ window: win, browser, tree: address?.tree ?? state.tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths, modes: modes === true });
+        const walk = key_taker.walk({ window: win, browser, tree: outside_tree(state, address, win, browser) }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths, modes: modes === true });
         if (!walk) return undefined;
         // The holder stops the keydown before the which-key feature's own listener hears it, so the list closes here.
         let root_shown = options?.group === undefined && options?.root_list !== false;
@@ -1631,7 +1653,7 @@
         const browser = win?.gBrowser?.selectedBrowser;
         if (!state || !browser) return undefined;
         const address = address_entry(state, win, browser);
-        return address?.off ? undefined : (address?.tree ?? state.tree);
+        return address?.off ? undefined : outside_tree(state, address, win, browser);
       },
       normal_once_keys: (win) => state_for(win)?.normal_once_keys ?? [],
       focus_keys: (win) => state_for(win)?.focus_keys ?? [],

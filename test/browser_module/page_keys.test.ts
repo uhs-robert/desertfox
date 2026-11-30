@@ -249,6 +249,51 @@ test("frame.exit blurs the frame element that holds the focus and focuses the wi
   assert.equal(world.content.window_focuses, 0);
 });
 
+test("]] and [[ click the PDF viewer's own buttons, a count that many times, and stop where the viewer disables them", () => {
+  const button = (pages_left: number) => {
+    const made = { clicks: 0, get disabled() { return made.clicks >= pages_left; }, click: () => void made.clicks++ };
+    return made;
+  };
+  const viewer = (patch: Record<string, unknown> = {}) => {
+    const world = frame_world(() => {});
+    const [next, previous] = [button(5), button(0)];
+    const selected: string[] = [];
+    Object.assign(world.document, {
+      contentType: "application/pdf",
+      nodePrincipal: { spec: "resource://pdf.js/web/viewer.html" },
+      querySelector: (selector: string) => (selected.push(selector), { "#toolbarContainer button#next": next, "#toolbarContainer button#previous": previous }[selector] ?? null),
+      ...patch,
+    });
+    return { world, next, previous, selected };
+  };
+  const { world, next, previous, selected } = viewer();
+  world.key("page.follow", { direction: "next", steps: 3 });
+  assert.equal(next.clicks, 3);
+  world.key("page.follow", { direction: "next", steps: 2_000_000 });
+  assert.equal(next.clicks, 5, "the viewer's end");
+  world.key("page.follow", { direction: "prev", steps: 1 });
+  assert.equal(previous.clicks, 0, "a disabled button is not clicked");
+  selected.length = 0;
+  world.key("page.follow", { direction: "constructor", steps: 1 });
+  world.key("page.follow", { direction: "button#next", steps: 1 });
+  assert.deepEqual(selected, [], "a direction off the list reads nothing from the page");
+  const endless = viewer({ querySelector: () => endless_button });
+  const endless_button = button(Number.POSITIVE_INFINITY);
+  endless.world.key("page.follow", { direction: "next", steps: 2_000_000 });
+  assert.equal(endless_button.clicks, 1000, "the count is capped");
+  for (const [what, patch] of [
+    ["a web page that says it is a PDF", { nodePrincipal: { spec: "https://example.org/resource://pdf.js/" } }],
+    ["the viewer's principal on another type", { contentType: "text/html" }],
+    ["a principal with no address", { nodePrincipal: {} }],
+  ] as const) {
+    const other = viewer(patch);
+    other.world.key("page.follow", { direction: "next", steps: 1 });
+    assert.deepEqual([other.next.clicks, other.selected], [0, []], what);
+  }
+  const bare = viewer({ querySelector: () => null });
+  bare.world.key("page.follow", { direction: "next", steps: 1 });
+});
+
 test("the frame script does nothing with the pref off, for another document, or for a message it does not own", () => {
   const off = frame_world((page) => page.add(control("input", 10)), { enabled: false });
   off.key("page.focus_input");
