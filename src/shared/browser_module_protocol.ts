@@ -46,7 +46,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -61,6 +61,8 @@ export const MAX_POSITION_PIXELS = 10_000_000;
 export const MAX_POSITION_STEPS = 1000;
 
 export const PANE_REGIONS = ["sidebar", "page", "split", "devtools"] as const;
+// The panels of Firefox's own sidebar that a request may name. The module holds the id of each.
+export const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs", "ai_chat"] as const;
 export const MAX_RESIZE_STEPS = 20;
 // Down only reaches DevTools docked at the bottom, and only from the page.
 export const PANE_DIRECTIONS = ["left", "right", "down"] as const;
@@ -614,6 +616,7 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "text") return typeof value === "string" ? undefined : "must be text";
   if (kind === "axis") return value === "x" || value === "y" ? undefined : "must be x or y";
   if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? undefined : `must be one of ${PANE_REGIONS.join(", ")}`;
+  if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? undefined : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
   if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
   if (kind === "move_direction") return PANE_MOVE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_MOVE_DIRECTIONS.join(", ")}`;
   if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.some((action) => action === value) ? undefined : `must be one of ${PAGE_HINT_ACTIONS.join(", ")}`;
@@ -1226,6 +1229,9 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "pane.equalize": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   // Sent only to a module whose hello says `pane_moves`. The module reads where the focus is when the move runs, so the request names only the direction.
   "pane.move": { args: { direction: "move_direction" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // No hello bit says a module knows these: an older one refuses the kind, and the extension says so.
+  "sidebar_panel.toggle": { args: { panel: "sidebar_panel" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  "sidebar_panel.close": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   // A key asks for a value and the tab has no command line: the module opens the address bar of the active window with `df ` and `text` typed in. The text is the printed command, which the user reads and edits there. The module only puts it in the field.
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, so the text never lands in a window the user switched to. An older extension leaves it out.
   "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: ADDRESS_BAR_BYTES },

@@ -90,6 +90,9 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
 
   const sidebar = {
     isOpen: false,
+    currentID: "",
+    inSingleTabWindow: false,
+    sidebars: new Map<string, { visible?: boolean; url?: string }>(["viewBookmarksSidebar", "viewHistorySidebar", "viewTabsSidebar", "viewGenaiChatSidebar"].map((id) => [id, {}])),
     opens: true,
     // The launcher shows its buttons, and with vertical tabs the strip, while no panel is open.
     launcherVisible: false,
@@ -99,7 +102,9 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
     browser: { focus: () => calls.push("focus sidebar") },
     toggle: async (id?: string) => {
       calls.push(id === undefined ? "toggle sidebar" : `toggle sidebar ${id}`);
-      sidebar.isOpen = sidebar.opens;
+      const hides = sidebar.isOpen && id === sidebar.currentID;
+      sidebar.isOpen = !hides && sidebar.opens;
+      sidebar.currentID = sidebar.isOpen && id !== undefined ? id : "";
     },
     reversePosition: (() => {
       calls.push("reverse sidebar");
@@ -121,6 +126,7 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
   const shim = { initialized: true, toolbox: toolbox as typeof toolbox | null, isInitialized: () => shim.initialized, getToolboxes: () => (shim.toolbox ? [shim.toolbox] : []), getToolboxForTab: (tab: FakeTab) => (tab === selected ? shim.toolbox : null) };
   firefox.module_exports = { DevToolsShim: shim };
 
+  const customizing = { on: false };
   const win = window.win as Record<string, unknown>;
   Object.assign(win, {
     gBrowser,
@@ -140,7 +146,7 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
     RTL_UI: false,
   });
   Object.assign(window.win.document, {
-    documentElement: { getAttribute: (name: string) => (name === "windowtype" ? "navigator:browser" : null) },
+    documentElement: { getAttribute: (name: string) => (name === "windowtype" ? "navigator:browser" : null), hasAttribute: (name: string) => name === "customizing" && customizing.on },
     getElementById: (id: string) => {
       if (id === "panel-first") return first_panel;
       if (id === "panel-second") return second_panel;
@@ -158,6 +164,8 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
   const focus_targets = {
     page: { ...no_match, ownerDocument: window.win.document },
     sidebar_panel: { ...no_match, ownerDocument: sidebar_document },
+    // The close button of a panel's header sits in the header's shadow root, in the window's own document.
+    panel_header: { ...no_match, ownerDocument: window.win.document, getRootNode: () => ({ host: { closest: (selector: string) => (selector.includes("#sidebar-box") ? {} : null) } }) },
     // The launcher's buttons sit in the shadow root of <sidebar-main>.
     launcher: { ...no_match, ownerDocument: window.win.document, getRootNode: () => ({ host: { closest: (selector: string) => (selector.includes("sidebar-main") ? {} : null) } }) },
     strip: { ownerDocument: window.win.document, closest: (selector: string) => (selector.includes("#tabbrowser-tabs") ? {} : null), getRootNode: () => ({}) },
@@ -178,7 +186,7 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
     return rest;
   }
   const split_first_two = () => make_split([tab_at(0), tab_at(1)]);
-  return { firefox, window, win, gBrowser, tab: tab_at, calls, panel, panel_left, tabpanels, sidebar, toolbox, shim, services, ask, strip, split_first_two, focus_on, select: (tab: FakeTab) => (selected = tab) };
+  return { firefox, window, win, gBrowser, tab: tab_at, calls, panel, panel_left, tabpanels, sidebar, toolbox, shim, services, ask, strip, split_first_two, focus_on, customizing, select: (tab: FakeTab) => (selected = tab) };
 }
 
 type PrefReader = { prefs: { getBoolPref(name: string, fallback: boolean): boolean } };
@@ -951,4 +959,361 @@ test("pane.move from a DevTools window docks its own toolbox, and refuses a wind
   world.firefox.module_exports = {};
   assert.deepEqual(await world.ask("pane.move", { direction: "right" }), refused(NOT_SUPPORTED));
   assert.equal(world.calls.length, 2);
+});
+
+// Lends list focus calls to the pane feature, as the sidebar feature does, and records them.
+function lend_lists(world: ReturnType<typeof pane_world>) {
+  const core = world.services.desertfox_browser_module as { share_sidebar_lists(lists: unknown): void };
+  core.share_sidebar_lists({ focus: () => void world.calls.push("focus list"), drop: () => void world.calls.push("drop list") });
+}
+
+// As in Firefox, the toggle decides at once whether it hides or shows, `show` carries that out when the view transition gets there, and the call settles at the end of the animation.
+function slow_toggle(world: ReturnType<typeof pane_world>) {
+  const lands: ((() => void) & { show: () => void })[] = [];
+  world.sidebar.toggle = (id?: string) => {
+    world.calls.push(`toggle sidebar ${id}`);
+    const hides = world.sidebar.isOpen && id === world.sidebar.currentID;
+    let shown = false;
+    const show = () => {
+      if (shown) return;
+      shown = true;
+      world.sidebar.isOpen = !hides;
+      world.sidebar.currentID = hides ? "" : id!;
+    };
+    return new Promise<void>((resolve) => lands.push(Object.assign(() => (show(), resolve()), { show })));
+  };
+  return lands;
+}
+
+const toggle = (world: ReturnType<typeof pane_world>, panel: string) => world.ask("sidebar_panel.toggle", { panel });
+// Sends a request whose answer comes later, and lets its handler run up to its first wait.
+async function start_ask(world: ReturnType<typeof pane_world>, kind: string, args: Record<string, unknown> = {}) {
+  world.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: `slow_${slow_count++}`, kind, args, sent_at: Date.now() }]);
+  await settled();
+}
+const start_toggle = (world: ReturnType<typeof pane_world>, panel: string) => start_ask(world, "sidebar_panel.toggle", { panel });
+const start_close = (world: ReturnType<typeof pane_world>) => start_ask(world, "sidebar_panel.close");
+const land_all = async (lands: (() => void)[]) => {
+  for (let index = 0; index < lands.length; index++) {
+    lands[index]!();
+    await settled();
+  }
+};
+// A panel's own window and the window's SidebarShown listeners, which a request adds and must take away again.
+function watch_listeners(world: ReturnType<typeof pane_world>) {
+  const shown: (() => void)[] = [];
+  const focused: (() => void)[] = [];
+  const list_of = (type: string) => (type === "SidebarShown" ? shown : type === "SidebarFocused" ? focused : []);
+  const add = (type: string, run: () => void) => void list_of(type).push(run);
+  const remove = (type: string, run: () => void) => {
+    const list = list_of(type);
+    if (list.includes(run)) list.splice(list.indexOf(run), 1);
+  };
+  Object.assign(world.win, { addEventListener: add, removeEventListener: remove });
+  const content = { location: { href: "chrome://old" }, addEventListener: add, removeEventListener: remove };
+  (world.sidebar.browser as Record<string, unknown>).contentWindow = content;
+  world.sidebar.sidebars.set("viewHistorySidebar", { url: "chrome://history" });
+  return { shown, focused, content };
+}
+let slow_count = 0;
+const settled = async () => {
+  for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+};
+const replies = (world: ReturnType<typeof pane_world>) => ((world.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as Reply[]).map(({ ok, error }) => error ?? ok);
+
+test("sidebar_panel.toggle opens each panel by its name with the focus on its list", async () => {
+  for (const [panel, id] of [["bookmarks", "viewBookmarksSidebar"], ["history", "viewHistorySidebar"], ["synced_tabs", "viewTabsSidebar"], ["ai_chat", "viewGenaiChatSidebar"]] as const) {
+    const world = pane_world();
+    lend_lists(world);
+    assert.deepEqual(await toggle(world, panel), OK, panel);
+    assert.deepEqual(world.calls, ["drop list", `toggle sidebar ${id}`, "focus sidebar", "focus list"]);
+  }
+});
+
+test("pane.focus_region sidebar puts the focus on the list too, of an open panel and of one it opens", async () => {
+  const world = pane_world();
+  lend_lists(world);
+  assert.deepEqual(await world.ask("pane.focus_region", { region: "sidebar" }), OK);
+  assert.deepEqual(await world.ask("pane.focus_region", { region: "sidebar" }), OK);
+  assert.deepEqual(world.calls, ["drop list", "toggle sidebar viewBookmarksSidebar", "focus sidebar", "focus list", "focus sidebar", "focus list"]);
+});
+
+test("the AI chat gets Firefox's own SidebarFocused, and no other panel does", async () => {
+  const world = pane_world();
+  (world.sidebar.browser as Record<string, unknown>).contentWindow = { CustomEvent: class { type: string; constructor(type: string) { this.type = type; } }, dispatchEvent: (event: { type: string }) => world.calls.push(event.type) };
+  await toggle(world, "history");
+  assert.equal(world.calls.at(-1), "focus sidebar");
+  await toggle(world, "ai_chat");
+  await toggle(world, "ai_chat");
+  assert.deepEqual(world.calls.slice(2), ["toggle sidebar viewGenaiChatSidebar", "focus sidebar", "SidebarFocused", "focus sidebar", "SidebarFocused"]);
+});
+
+test("sidebar_panel.toggle focuses a shown panel, and closes it only with the focus in the panel or its header", async () => {
+  for (const place of ["sidebar_panel", "panel_header"] as const) {
+    const world = pane_world();
+    await toggle(world, "history");
+    world.calls.length = 0;
+    for (const elsewhere of ["page", "launcher", "strip", "devtools"] as const) {
+      world.focus_on(elsewhere);
+      assert.deepEqual(await toggle(world, "history"), OK, elsewhere);
+    }
+    assert.deepEqual(world.calls, Array(4).fill("focus sidebar"));
+    world.focus_on(place);
+    assert.deepEqual(await toggle(world, "history"), OK);
+    assert.equal(world.sidebar.isOpen, false, place);
+  }
+});
+
+test("with the focus in a panel another panel's key switches to it", async () => {
+  const world = pane_world();
+  await toggle(world, "history");
+  world.focus_on("sidebar_panel");
+  assert.deepEqual(await toggle(world, "bookmarks"), OK);
+  assert.equal(world.sidebar.currentID, "viewBookmarksSidebar");
+});
+
+test("sidebar_panel.close closes any panel from anywhere, and refuses with none open or one that stays", async () => {
+  const world = pane_world();
+  assert.deepEqual(await world.ask("sidebar_panel.close"), refused("No sidebar panel is open"));
+  world.sidebar.isOpen = true;
+  world.sidebar.currentID = "another-sidebar-action";
+  assert.deepEqual(await world.ask("sidebar_panel.close"), OK);
+  assert.equal(world.sidebar.isOpen, false);
+  world.sidebar.isOpen = true;
+  world.sidebar.toggle = async () => undefined;
+  assert.deepEqual(await world.ask("sidebar_panel.close"), refused("The panel did not close"));
+});
+
+test("a panel Firefox has off, a popup window, Customize mode and a show Firefox refuses each give their reason", async () => {
+  const world = pane_world();
+  // Without the new sidebar Firefox has no open tabs panel, and a pref that is off leaves a panel in the table, not visible.
+  assert.deepEqual(await toggle(world, "open_tabs"), refused("The open tabs panel is off in Firefox"));
+  world.sidebar.sidebars.set("viewGenaiChatSidebar", { visible: false });
+  assert.deepEqual(await toggle(world, "ai_chat"), refused("The AI chat panel is off in Firefox"));
+  world.sidebar.inSingleTabWindow = true;
+  assert.deepEqual(await toggle(world, "history"), refused("This window has no sidebar"));
+  world.sidebar.inSingleTabWindow = false;
+  world.customizing.on = true;
+  assert.deepEqual(await toggle(world, "history"), refused("The sidebar does not open in Customize mode"));
+  assert.deepEqual(await world.ask("sidebar_panel.close"), refused("The sidebar does not open in Customize mode"));
+  assert.deepEqual(world.calls, []);
+  world.customizing.on = false;
+  world.sidebar.opens = false;
+  assert.deepEqual(await toggle(world, "history"), refused("The sidebar did not open"));
+  (world.sidebar as Record<string, unknown>).sidebars = undefined;
+  assert.deepEqual(await toggle(world, "history"), refused(NOT_SUPPORTED));
+});
+
+test("a show Firefox refuses never takes the panel that was open for the asked one", async () => {
+  const world = pane_world();
+  await toggle(world, "history");
+  world.sidebar.toggle = async () => undefined;
+  world.calls.length = 0;
+  assert.deepEqual(await toggle(world, "bookmarks"), refused("The sidebar did not open"));
+  assert.deepEqual(world.calls, []);
+});
+
+test("a private window takes the panel keys only when DesertFox may run in private windows", async () => {
+  const shut_out = pane_world({ private_window: true });
+  assert.deepEqual(await toggle(shut_out, "history"), refused("DesertFox may not run in this private window"));
+  assert.deepEqual(await shut_out.ask("sidebar_panel.close"), refused("DesertFox may not run in this private window"));
+  assert.deepEqual(shut_out.calls, []);
+  assert.deepEqual(await toggle(pane_world({ private_window: true, private_access: true }), "history"), OK);
+});
+
+test("a panel name off the list, or an id, never reaches the handler", async () => {
+  const world = pane_world();
+  for (const panel of ["viewHistorySidebar", "constructor", "", 1]) assert.deepEqual(await world.ask("sidebar_panel.toggle", { panel }), refused("sidebar_panel.toggle panel has the wrong shape"));
+  assert.deepEqual(world.calls, []);
+});
+
+test("the same panel key twice while the panel loads opens it once and leaves it open", async () => {
+  const world = pane_world();
+  const lands = slow_toggle(world);
+  await start_toggle(world, "history");
+  // Once its animation starts, Firefox calls the panel open.
+  lands[0]!.show();
+  await start_toggle(world, "history");
+  assert.equal(lands.length, 1, "a later press toggled too");
+  lands[0]!();
+  await settled();
+  assert.deepEqual(world.calls, ["toggle sidebar viewHistorySidebar", "focus sidebar"]);
+  assert.deepEqual(replies(world), [true, true]);
+});
+
+test("a second panel's key while the first panel loads wins, and the first one moves no focus when it lands", async () => {
+  const world = pane_world();
+  const lands = slow_toggle(world);
+  await start_toggle(world, "history");
+  await start_toggle(world, "bookmarks");
+  lands[0]!();
+  await settled();
+  assert.deepEqual(world.calls, ["toggle sidebar viewHistorySidebar", "toggle sidebar viewBookmarksSidebar"]);
+  lands[1]!();
+  await settled();
+  assert.equal(world.calls.at(-1), "focus sidebar");
+  assert.equal(world.sidebar.currentID, "viewBookmarksSidebar");
+});
+
+test("the focus goes to the list as Firefox focuses the panel, and a toggle that settles later moves it no more", async () => {
+  const world = pane_world();
+  const lands = slow_toggle(world);
+  const { shown, focused, content } = watch_listeners(world);
+  await start_toggle(world, "history");
+  shown[0]!();
+  assert.equal(focused.length, 0, "the event of another panel counted");
+  content.location.href = "chrome://history";
+  lands[0]!.show();
+  shown[0]!();
+  focused[0]!();
+  await settled();
+  assert.deepEqual(world.calls, ["toggle sidebar viewHistorySidebar", "focus sidebar"]);
+  assert.deepEqual(replies(world), [true]);
+  assert.deepEqual([shown.length, focused.length], [0, 0], "a listener stayed");
+  lands[0]!();
+  await settled();
+  assert.equal(world.calls.length, 2);
+});
+
+test("a close while a panel is on its way closes it when it lands, before or after Firefox reports it open", async () => {
+  for (const reported of [false, true]) {
+    const world = pane_world();
+    const lands = slow_toggle(world);
+    await start_toggle(world, "history");
+    if (reported) lands[0]!.show();
+    await start_close(world);
+    assert.deepEqual(replies(world), [], "an answer came before the panel landed");
+    await land_all(lands);
+    assert.deepEqual(world.calls, ["toggle sidebar viewHistorySidebar", "toggle sidebar viewHistorySidebar"]);
+    assert.equal(world.sidebar.isOpen, false);
+    assert.deepEqual(replies(world), [true, true]);
+  }
+});
+
+test("a close of a panel that Firefox then refuses to show closes the one that stayed, and none is no refusal", async () => {
+  const world = pane_world();
+  await toggle(world, "history");
+  const lands = slow_toggle(world);
+  await start_toggle(world, "bookmarks");
+  await start_close(world);
+  // The show settles and history is still the open panel.
+  lands[0]!.show();
+  world.sidebar.currentID = "viewHistorySidebar";
+  await land_all(lands);
+  assert.equal(world.sidebar.isOpen, false);
+  const none = pane_world();
+  const none_lands = slow_toggle(none);
+  await start_toggle(none, "history");
+  await start_close(none);
+  none_lands[0]!.show();
+  none.sidebar.isOpen = false;
+  none_lands[0]!();
+  await settled();
+  assert.deepEqual(replies(none), [true, true]);
+});
+
+test("the newest key wins over a request on its way: the panel's own key after a close, and a key of the panel still shown", async () => {
+  const reopened = pane_world();
+  const lands = slow_toggle(reopened);
+  await start_toggle(reopened, "history");
+  await start_close(reopened);
+  await start_toggle(reopened, "history");
+  await land_all(lands);
+  assert.deepEqual(reopened.calls, ["toggle sidebar viewHistorySidebar", "focus sidebar"]);
+
+  // Firefox's toggle of the panel it still shows would hide it.
+  const back = pane_world();
+  await toggle(back, "history");
+  const back_lands = slow_toggle(back);
+  await start_toggle(back, "bookmarks");
+  await start_toggle(back, "history");
+  await land_all(back_lands);
+  assert.equal(back.sidebar.currentID, "viewHistorySidebar");
+  assert.deepEqual(replies(back), [true, true, true]);
+
+  const closing = pane_world();
+  await toggle(closing, "history");
+  const closing_lands = slow_toggle(closing);
+  await start_close(closing);
+  await start_toggle(closing, "history");
+  await land_all(closing_lands);
+  assert.equal(closing.sidebar.currentID, "viewHistorySidebar");
+  assert.deepEqual(replies(closing), [true, true, true]);
+});
+
+test("ee while a panel is on its way waits for it and opens no other", async () => {
+  const world = pane_world();
+  const lands = slow_toggle(world);
+  await start_toggle(world, "history");
+  await start_ask(world, "pane.focus_region", { region: "sidebar" });
+  await land_all(lands);
+  assert.deepEqual(world.calls, ["toggle sidebar viewHistorySidebar", "focus sidebar"]);
+  assert.deepEqual(replies(world), [true, true]);
+});
+
+test("a request that a newer one replaces, or that the module's end cuts off, takes its listeners away and moves no focus", async () => {
+  const world = pane_world();
+  const lands = slow_toggle(world);
+  const { shown, focused, content } = watch_listeners(world);
+  content.location.href = "chrome://history";
+  await start_toggle(world, "history");
+  shown[0]!();
+  assert.deepEqual([shown.length, focused.length], [1, 1]);
+  await start_toggle(world, "bookmarks");
+  assert.deepEqual([shown.length, focused.length], [0, 0], "a replaced request kept a listener");
+  // The first show never settles, as after a hide that replaced the panel.
+  lands[1]!();
+  await settled();
+  world.calls.length = 0;
+  await start_toggle(world, "history");
+  shown[0]!();
+  world.calls.length = 0;
+  (world.services.desertfox_browser_module as { shut_down(): void }).shut_down();
+  await settled();
+  assert.deepEqual([shown.length, focused.length], [0, 0], "the module's end left a listener");
+  assert.deepEqual(world.calls, []);
+});
+
+test("a close of a panel slower than the cap answers, and the panel still closes when it lands", async () => {
+  const world = pane_world();
+  const lands = slow_toggle(world);
+  const timers: (() => void)[] = [];
+  world.win.setTimeout = (run: () => void) => timers.push(run);
+  await start_toggle(world, "history");
+  await start_close(world);
+  timers.splice(0).forEach((run) => run());
+  await settled();
+  assert.deepEqual(replies(world), [true, true]);
+  await land_all(lands);
+  assert.equal(world.sidebar.isOpen, false);
+});
+
+test("a window that closed or lost the focus while the panel loaded gets no focus", async () => {
+  for (const leave of [(world: ReturnType<typeof pane_world>) => (world.win.closed = true), (world: ReturnType<typeof pane_world>) => (world.services.focus = { activeWindow: null })]) {
+    const world = pane_world();
+    const lands = slow_toggle(world);
+    await start_toggle(world, "history");
+    leave(world);
+    lands[0]!();
+    await settled();
+    assert.deepEqual(replies(world), ["The window lost the focus before the sidebar opened"]);
+    assert.deepEqual(world.calls, ["toggle sidebar viewHistorySidebar"]);
+  }
+});
+
+test("a panel slower than the cap answers with a reason, still ends on its list, and its key works again meanwhile", async () => {
+  const world = pane_world();
+  const lands = slow_toggle(world);
+  const timers: (() => void)[] = [];
+  world.win.setTimeout = (run: () => void) => timers.push(run);
+  await start_toggle(world, "history");
+  timers.splice(0).forEach((run) => run());
+  await settled();
+  assert.deepEqual(replies(world), ["The sidebar is still opening"]);
+  lands[0]!.show();
+  assert.deepEqual(await toggle(world, "history"), OK);
+  world.calls.length = 0;
+  lands[0]!();
+  await settled();
+  assert.deepEqual(world.calls, ["focus sidebar"]);
 });

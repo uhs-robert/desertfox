@@ -1,4 +1,4 @@
-// DesertFox browser module, the pane feature: it answers the extension's pane.* requests (split, unsplit, close both, resize, equal widths, focus a region or a side, move what has the focus) in the focused browser window. See docs/design/interfaces_tabs.md, "Split view".
+// DesertFox browser module, the pane feature: it answers the extension's pane.* requests (split, unsplit, close both, resize, equal widths, focus a region or a side, move what has the focus) and its sidebar_panel.* requests in the focused browser window. See docs/design/interfaces_tabs.md, "Split view" and "Sidebar panels".
 // The core (desertfox-browser.js, which sorts first) reads and checks the requests. In a window this file asks the core to load it into the core sandbox, where it registers its kinds once per process.
 // Each handler reaches Firefox internals only when it runs and feature-detects each one, so a Firefox that changed them gets a refusal, never a module turned off at start.
 
@@ -193,7 +193,9 @@
       const { win } = where;
       const sidebar = win.SidebarController;
       if (typeof sidebar?.isOpen !== "boolean" || !has_function(sidebar, "toggle")) return refuse(NOT_SUPPORTED);
-      if (sidebar.isOpen) return focus_panel(sidebar);
+      const on_its_way = request_on_its_way(win);
+      if (on_its_way && on_its_way.wanted !== "") return on_its_way.answer;
+      if (sidebar.isOpen) return focus_panel(win, sidebar);
       if (sidebar.launcherVisible === true) {
         if (win.gBrowser.tabContainer?.verticalMode === true) return focus_strip(win);
         // A false answer means the buttons did not take the focus, so a panel opens instead.
@@ -202,10 +204,19 @@
       return may_open ? open_last_panel(win, sidebar) : refuse("The sidebar is closed");
     }
 
-    function focus_panel(sidebar) {
+    // Firefox focuses a panel's search box, where j and k type. An add-on's panel has no list DesertFox knows and keeps the focus Firefox gave it.
+    function focus_panel(win, sidebar) {
       if (!has_function(sidebar.browser, "focus")) return refuse(NOT_SUPPORTED);
       sidebar.browser.focus();
+      core.sidebar_lists?.()?.focus(win);
+      if (sidebar.currentID === PANEL_IDS.ai_chat) focus_chat_page(sidebar);
       return done();
+    }
+
+    // The chat's page sits in a browser of its own inside the panel. A plain focus of a shown chat stays on the panel's body, where no key runs. The chat moves the focus on the event Firefox's show fires.
+    function focus_chat_page(sidebar) {
+      const content = sidebar.browser.contentWindow;
+      if (has_function(content, "dispatchEvent")) content.dispatchEvent(new content.CustomEvent("SidebarFocused", { bubbles: true }));
     }
 
     // The strip's own focused item is the selected tab, and the tab holds the DOM focus, which is where the sidebar key mode looks for the strip.
@@ -220,12 +231,144 @@
     }
 
     // Firefox's own default for a sidebar never opened is the first panel in its table, History. Bookmarks is the plain choice.
-    async function open_last_panel(win, sidebar) {
-      await sidebar.toggle(typeof sidebar.lastOpenedId === "string" ? sidebar.lastOpenedId : "viewBookmarksSidebar");
-      // The panel loads before the toggle settles, and the user can switch windows meanwhile. The focus stays where they put it.
-      if (Services.focus?.activeWindow !== win) return refuse("The window lost the focus before the sidebar opened");
-      if (!sidebar.isOpen) return refuse("The sidebar did not open");
-      return focus_panel(sidebar);
+    const open_last_panel = (win, sidebar) => open_panel(win, sidebar, typeof sidebar.lastOpenedId === "string" ? sidebar.lastOpenedId : "viewBookmarksSidebar");
+
+    // ---- The sidebar's panels.
+
+    // The fixed table the request's name indexes. An id never crosses the channel.
+    const PANEL_IDS = { bookmarks: "viewBookmarksSidebar", history: "viewHistorySidebar", synced_tabs: "viewTabsSidebar", open_tabs: "viewOpenTabsSidebar", ai_chat: "viewGenaiChatSidebar" };
+    const PANEL_WORDS = { bookmarks: "bookmarks", history: "history", synced_tabs: "synced tabs", open_tabs: "open tabs", ai_chat: "AI chat" };
+    // Firefox settles a show on the panel's own load, which never comes when a hide replaces the panel meanwhile. The extension stops waiting at 2 s, so this answers first.
+    const PANEL_WAIT_MS = 1800;
+    // Per window, the newest panel request: { id, wanted, loading, answer, stop }. `id` is the panel Firefox was asked for, "" for a close. `wanted` is what a later key made of it meanwhile. An older request that settles later moves no focus.
+    const latest_panel = new WeakMap();
+    const request_on_its_way = (win) => (latest_panel.get(win)?.loading ? latest_panel.get(win) : undefined);
+
+    function start_request(win, sidebar, id) {
+      latest_panel.get(win)?.stop();
+      const request = { id, wanted: id, loading: true, answer: undefined, stop: () => undefined };
+      latest_panel.set(win, request);
+      core.sidebar_lists?.()?.drop(win);
+      let timer;
+      const gave_up = new Promise((resolve) => {
+        timer = win.setTimeout(() => {
+          request.loading = false;
+          resolve(request.wanted === "" ? end_closed(win, sidebar, request) : refuse("The sidebar is still opening"));
+        }, PANEL_WAIT_MS);
+      });
+      request.answer = Promise.race([land(win, sidebar, request), gave_up]).finally(() => win.clearTimeout?.(timer));
+      return request.answer;
+    }
+
+    const open_panel = start_request;
+    const close_shown = (win, sidebar) => start_request(win, sidebar, "");
+
+    // Until a request lands, Firefox can still report the panel from before it, and its toggle would hide that one or find none to hide. So a key that asks for it, or for a close, changes what the request ends on.
+    function redirect(request, wanted) {
+      request.wanted = wanted;
+      return request.answer;
+    }
+
+    // Runs on after the cap gave its answer, so a slow panel still ends where it was wanted.
+    async function land(win, sidebar, request) {
+      const focused = panel_focused(win, sidebar, request.id);
+      request.stop = focused.stop;
+      try {
+        await Promise.race([sidebar.toggle(request.id === "" ? sidebar.currentID : request.id), focused.moment]);
+      } finally {
+        request.loading = false;
+        focused.stop();
+      }
+      if (latest_panel.get(win) !== request) return done();
+      const { id, wanted } = request;
+      if (wanted === "" && !win.closed) return end_closed(win, sidebar, request);
+      // The panel loads before the toggle settles, and the user can close or switch windows meanwhile. The focus stays where they put it.
+      if (win.closed || Services.focus?.activeWindow !== win) return refuse("The window lost the focus before the sidebar opened");
+      if (wanted !== id && sidebar.currentID !== wanted) return open_panel(win, sidebar, wanted);
+      // A show Firefox refused leaves the panel that was open. Only an id Firefox no longer has opens another panel in its place.
+      if (!sidebar.isOpen || (sidebar.sidebars?.has?.(wanted) && sidebar.currentID !== wanted)) return refuse("The sidebar did not open");
+      return focus_panel(win, sidebar);
+    }
+
+    function end_closed(win, sidebar, request) {
+      if (!sidebar.isOpen) return done();
+      return request.id === "" ? refuse("The panel did not close") : close_shown(win, sidebar);
+    }
+
+    // `moment` settles as Firefox gives the panel the focus, or at `stop`. Firefox's toggle also waits for the opening animation, and by then the user can have typed or moved the focus.
+    // SidebarShown comes just before SidebarFocused, which goes to the panel's own window. The event of a panel that was still loading before this one has another address.
+    function panel_focused(win, sidebar, id) {
+      const url = sidebar.sidebars?.get?.(id)?.url;
+      let stop;
+      const moment = new Promise((resolve) => {
+        const on_focused = () => resolve();
+        const on_shown = () => {
+          const content = sidebar.browser?.contentWindow;
+          if (content?.location?.href === url) content.addEventListener("SidebarFocused", on_focused, { once: true });
+        };
+        const listens = has_function(win, "addEventListener") && typeof url === "string";
+        if (listens) win.addEventListener("SidebarShown", on_shown);
+        stop = () => {
+          if (listens) {
+            win.removeEventListener("SidebarShown", on_shown);
+            // A window that another page replaced took its listener along.
+            const content = sidebar.browser?.contentWindow;
+            if (has_function(content, "removeEventListener")) content.removeEventListener("SidebarFocused", on_focused);
+          }
+          resolve();
+        };
+      });
+      return { moment, stop };
+    }
+
+    function drop_requests() {
+      for (const win of Services.wm.getEnumerator("navigator:browser")) {
+        const request = latest_panel.get(win);
+        latest_panel.delete(win);
+        request?.stop();
+      }
+    }
+
+    // Firefox's toggle does nothing in Customize mode, and its show does nothing in a popup window, so each gets its own reason here.
+    function panel_window() {
+      const where = focused_window();
+      if (where.problem) return where;
+      const { win } = where;
+      const sidebar = win.SidebarController;
+      if (typeof sidebar?.isOpen !== "boolean" || typeof sidebar.currentID !== "string" || !has_function(sidebar, "toggle") || !has_function(sidebar.sidebars, "get")) return { problem: NOT_SUPPORTED };
+      if (sidebar.inSingleTabWindow === true) return { problem: "This window has no sidebar" };
+      if (win.document.documentElement.hasAttribute?.("customizing")) return { problem: "The sidebar does not open in Customize mode" };
+      return { win, sidebar };
+    }
+
+    // A panel that is not shown opens. A shown one takes the focus, and closes only with the focus already in it.
+    async function toggle_panel({ panel }) {
+      const { win, sidebar, problem } = panel_window();
+      if (problem) return refuse(problem);
+      const id = PANEL_IDS[panel];
+      const entry = sidebar.sidebars.get(id);
+      // Firefox keeps a panel whose pref is off in its table, not visible. A panel with no pref has no such field.
+      if (!entry || entry.visible === false) return refuse(`The ${PANEL_WORDS[panel]} panel is off in Firefox`);
+      const on_its_way = request_on_its_way(win);
+      if (on_its_way && (on_its_way.id === id || sidebar.currentID === id)) return redirect(on_its_way, id);
+      if (!sidebar.isOpen || sidebar.currentID !== id) return open_panel(win, sidebar, id);
+      return panel_has_focus(win) ? close_shown(win, sidebar) : focus_panel(win, sidebar);
+    }
+
+    async function close_panel() {
+      const { win, sidebar, problem } = panel_window();
+      if (problem) return refuse(problem);
+      const on_its_way = request_on_its_way(win);
+      if (on_its_way) return redirect(on_its_way, "");
+      return sidebar.isOpen ? close_shown(win, sidebar) : refuse("No sidebar panel is open");
+    }
+
+    // The panel's document, or its header or frame in the window. The launcher and the tab strip are the sidebar but no panel.
+    function panel_has_focus(win) {
+      const element = has_function(core, "focused_element") ? core.focused_element(win) : undefined;
+      if (!element) return false;
+      if (element.ownerDocument === win.SidebarController.browser?.contentDocument) return true;
+      return element.ownerDocument === win.document && closest_across_shadows(element, "#sidebar-box");
     }
 
     // DevTools loads on first use. The shim says whether it has, so a call here never loads it: with DevTools never opened there is no toolbox to focus.
@@ -395,6 +538,10 @@
       if (element.ownerDocument === win.SidebarController?.browser?.contentDocument) return true;
       if (element.ownerDocument !== win.document) return false;
       const selector = win.gBrowser.tabContainer?.verticalMode === true ? "#sidebar-box, sidebar-main, #tabbrowser-tabs" : "#sidebar-box, sidebar-main";
+      return closest_across_shadows(element, selector);
+    }
+
+    function closest_across_shadows(element, selector) {
       for (let node = element, depth = 0; node && depth < 8; node = node.getRootNode?.()?.host, depth++) {
         if (node.closest?.(selector)) return true;
       }
@@ -478,6 +625,9 @@
     core.register_kind("pane.equalize", equalize);
     core.register_kind("pane.focus_direction", focus_direction);
     core.register_kind("pane.move", move);
+    core.register_kind("sidebar_panel.toggle", toggle_panel);
+    core.register_kind("sidebar_panel.close", close_panel);
+    if (has_function(core, "on_shut_down")) core.on_shut_down(drop_requests);
     core.register_kind("pane.focus_region", ({ region }) => (Object.hasOwn(focus_by_region, region) ? focus_by_region[region]() : refuse(NOT_SUPPORTED)));
     // An older core has no flag for it, and the extension then refuses the move itself.
     if (has_function(core, "set_hello_flag")) {

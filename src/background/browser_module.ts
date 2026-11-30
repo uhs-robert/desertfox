@@ -321,7 +321,7 @@ export function normal_once_keys_of_keymap(keymap: CompiledKeymap | undefined): 
 }
 
 // The commands that move the focus on purpose. A leaf with one of them leaves the focus where it went, so the sidebar's one-shot prefix does not pull it back.
-export const FOCUS_COMMAND_IDS: readonly string[] = ["pane.focus", "pane.focus_side", "browser.focus_page"];
+export const FOCUS_COMMAND_IDS: readonly string[] = ["pane.focus", "pane.focus_side", "browser.focus_page", "sidebar_panel.toggle", "sidebar_panel.close"];
 
 // The key paths of the scope tree's forward leaves that run a focus command, found on the compiled normal tree.
 export function focus_keys_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree): string[] {
@@ -478,6 +478,13 @@ function drop_deepest_panels(panels: Record<string, WhichKeyTablePanel>, max: nu
   return dropped;
 }
 
+// The first rows that fit the module's limit. The last plain keys go before any group, because a group row stands for many keys.
+export function rows_within_limit<Row extends { more?: boolean }>(rows: readonly Row[]): Row[] {
+  let over = rows.length - MAX_WHICH_KEY_ROWS;
+  const kept = [...rows].reverse().filter((row) => row.more || over-- <= 0).reverse();
+  return kept.slice(0, MAX_WHICH_KEY_ROWS);
+}
+
 // The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. Over the panel or byte limit, the deepest panels are left out first. Undefined when which-key is off or the table still fails.
 export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false, hint_inspect = false, max_panels = LEGACY_MAX_WHICH_KEY_PANELS, hint_grab = false, hint_media_mode = false, hint_grab_move = false, hint_items = false, media_which_key = false): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
@@ -487,7 +494,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap, hint_links, hint_filters, hint_states, hint_texts, hint_frames, hint_visuals, hint_media, hint_inspect, hint_grab, hint_media_mode, hint_grab_move, hint_items));
   const panels: Record<string, WhichKeyTablePanel> = {};
   const table_panel_of = (panel: WhichKeyPanel): WhichKeyTablePanel | undefined => {
-    const rows = panel.rows.slice(0, MAX_WHICH_KEY_ROWS).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));
+    const rows = rows_within_limit(panel.rows).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));
     return rows.length > 0 ? { title: panel.title.slice(-MAX_WHICH_KEY_TITLE_PARTS).map((part) => shown_text(part, MAX_WHICH_KEY_LABEL_CHARS)), rows } : undefined;
   };
   const add_panels = (into: Record<string, WhichKeyTablePanel>, top: TreeBranch, branch: TreeBranch, path: string[]): void => {

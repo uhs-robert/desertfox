@@ -102,6 +102,8 @@
 //   grab()                     In the sandbox: that drag, or undefined while no feature lent one.
 //   share_item_lists(lists)    In the sandbox: the item feature lends its row table's lists, lists = { lists(doc), content_lists(win, browser) }, the list roots of a page of its table and a promise of a restricted host's lists from its frame script, so chrome hints label them for `I`. The first one stays.
 //   item_lists()               In the sandbox: those lists, or undefined while no feature lent them.
+//   share_sidebar_lists(lists)  In the sandbox: the sidebar feature lends its panel focus, lists = { focus(win), drop(win) }, so the pane feature opens a panel on its list. `focus` moves the focus from the panel's search box to the list, now or when the list renders, and answers false for a panel it does not know. `drop` ends such a wait. The first one stays.
+//   sidebar_lists()            In the sandbox: that focus, or undefined while no feature lent one.
 //   share_keymap_modes(matcher)  In the sandbox: the commands feature lends the shared matcher for the keymap modes, matcher = { feed(win, mode, event), reset(win, mode?) }, so a surface walks the state's rows of its mode.
 //                              feed gives { op } for a row the key ends, { pending: true } for keys that begin a longer row, and undefined for a key no row takes or a mode with no rows. It reports the half-typed keys itself (set_pending_keys with the source `keymap:<mode>`), and starts again when another source took the pending keys.
 //                              reset drops what `win` holds half typed, of `mode` only when given. A surface calls it when its surface opens or closes. The first one stays.
@@ -195,6 +197,7 @@
     const MESSAGE_ENVELOPE_BYTES = 512;
     const MAX_RESIZE_STEPS = 20;
     const PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
+    const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs", "ai_chat"];
     const DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
@@ -224,6 +227,8 @@
       "pane.focus_direction": { args: { direction: "direction" }, reply: true, max_bytes: 256 },
       "pane.equalize": { args: {}, reply: true, max_bytes: 256 },
       "pane.move": { args: { direction: "move_direction" }, reply: true, max_bytes: 256 },
+      "sidebar_panel.toggle": { args: { panel: "sidebar_panel" }, reply: true, max_bytes: 256 },
+      "sidebar_panel.close": { args: {}, reply: true, max_bytes: 256 },
       "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: 4096 },
       "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int" }, reply: true, max_bytes: 256 },
       "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
@@ -1130,6 +1135,7 @@
       if (kind === "axis") return value === "x" || value === "y";
       if (kind === "text") return typeof value === "string";
       if (kind === "region") return PANE_REGIONS.includes(value);
+      if (kind === "sidebar_panel") return SIDEBAR_PANELS.includes(value);
       if (kind === "direction") return value === "left" || value === "right" || value === "down";
       if (kind === "move_direction") return value === "left" || value === "right" || value === "down";
       if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.includes(value);
@@ -1373,6 +1379,7 @@
     let content_pages;
     let grab;
     let item_lists;
+    let sidebar_lists;
     let keymap_modes;
     let macro_reporter;
     const mode_replays = new Map();
@@ -1705,6 +1712,11 @@
         else item_lists = Object.freeze({ ...lent });
       },
       item_lists: () => item_lists,
+      share_sidebar_lists(lent) {
+        if (sidebar_lists) log_once("two feature files share sidebar lists, the first one stays");
+        else sidebar_lists = Object.freeze({ ...lent });
+      },
+      sidebar_lists: () => sidebar_lists,
       share_keymap_modes(lent) {
         if (keymap_modes) log_once("two feature files share a keymap mode matcher, the first one stays");
         else keymap_modes = Object.freeze({ ...lent });

@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
-import { chrome_hint_keys_of_keymap, create_browser_module, sidebar_page_hint_keys_of, sidebar_rows_of, tab_range_rows_of, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
+import { chrome_hint_keys_of_keymap, create_browser_module, rows_within_limit, sidebar_page_hint_keys_of, sidebar_rows_of, tab_range_rows_of, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { grab_rows_of } from "../../src/background/browser_module_grab_keys.ts";
 import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
 import { item_rows_of } from "../../src/background/browser_module_item_keys.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_CMDLINE_KEY, DEVTOOLS_FLAGGED_KEYS, DEVTOOLS_TOOL_SECOND_KEYS, DEVTOOLS_TREE_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, KEYMAP_MODE_NAMES, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_CMDLINE_KEY, DEVTOOLS_FLAGGED_KEYS, DEVTOOLS_TOOL_SECOND_KEYS, DEVTOOLS_TREE_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, KEYMAP_MODE_NAMES, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, MAX_WHICH_KEY_ROWS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { resolve_mode_parents } from "../../src/shared/keys/mode_parents.ts";
@@ -53,13 +53,32 @@ test("the default table has a panel for every branch of the locked-page tree and
 });
 
 test("the table's root panel lists the first keys of the scope tree, as the page's manual list does", () => {
-  const table = table_of()!;
+  const table = full_table();
   const page = panel_after_prefix(DEFAULT_KEYMAP_COMPILED.modes.normal, [], find_command);
   assert.deepEqual(table.root!.title, ["keys"]);
-  assert.deepEqual(table.root!.rows.map((row) => row.keys).sort(), Object.keys(SHOWN_TREE.children).filter((token) => token !== "").sort());
+  // `item_mode`, the last flag, adds the first key `I`.
+  const shown_tree = tree_with_hint_keys(DEFAULT_TREE, DEFAULT_KEYMAP_COMPILED, true, true, true, true, true, true, true, true, true, true, true, true);
+  const first_keys = Object.keys(shown_tree.children).filter((token) => token !== "");
+  assert.ok(first_keys.includes("I"));
+  const listed = table.root!.rows.map((row) => row.keys);
+  assert.deepEqual(listed.filter((keys) => !first_keys.includes(keys)), []);
+  assert.equal(listed.length, Math.min(first_keys.length, MAX_WHICH_KEY_ROWS));
+  // More first keys than the module takes leave out plain keys only, and every group stays.
+  const groups = branch_paths(shown_tree).filter((path) => first_keys.includes(path));
+  assert.deepEqual(groups.filter((token) => !listed.includes(token)), []);
   const page_labels = new Map(page.rows.map((row) => [row.keys, row.command]));
   for (const row of table.root!.rows) assert.equal(row.command, page_labels.get(row.keys), row.keys);
   assert.deepEqual(which_key_table_of(table), table);
+});
+
+test("a panel over the row limit loses its last plain keys first, and groups only when they alone are too many", () => {
+  const leaf = (keys: string) => ({ keys, more: false });
+  const group = (keys: string) => ({ keys, more: true });
+  const leaves = Array.from({ length: MAX_WHICH_KEY_ROWS - 1 }, (_, index) => leaf(`l${index}`));
+  assert.deepEqual(rows_within_limit([...leaves, leaf("last"), group("g1"), group("g2")]).map(({ keys }) => keys), [...leaves.slice(0, -1).map(({ keys }) => keys), "g1", "g2"]);
+  const groups = Array.from({ length: MAX_WHICH_KEY_ROWS + 1 }, (_, index) => group(`g${index}`));
+  assert.deepEqual(rows_within_limit([leaf("a"), ...groups]), groups.slice(0, MAX_WHICH_KEY_ROWS));
+  assert.deepEqual(rows_within_limit([leaf("a"), group("b")]), [leaf("a"), group("b")]);
 });
 
 test("the table's hint panel lists the hint mode keys whole, as content hint mode's manual list does", () => {
@@ -266,7 +285,7 @@ test("a module without which_key_256 gets at most 64 panels and one with it gets
   t.mock.method(console, "warn", () => undefined);
   const wide = keymap_with_groups(200);
   const bit_14 = (1 << HELLO_FEATURE_BITS.which_key_256).toString(16);
-  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true, f: "v" }, 64], [{ v: 1, module_version: "1", which_key_root: true, b: bit_14 }, 238]] as const) {
+  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true, f: "v" }, 64], [{ v: 1, module_version: "1", which_key_root: true, b: bit_14 }, 239]] as const) {
     const { module, config, state } = setup({ hello });
     config.keymap = wide;
     await module.sync();

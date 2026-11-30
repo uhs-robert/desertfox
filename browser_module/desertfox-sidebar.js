@@ -4,7 +4,7 @@
 // A `hint.browser` binding (`gB`) typed in the history, synced tabs and open tabs lists, the bookmarks tree or the strip starts chrome hints through the start they lend. This feature alone matches it there, since it takes the `g` of `gg`.
 // A hint key of the page tree (`f`, `F`, `;yl` and the rest) starts the page hint session of chrome hints there, whose action the extension names: a new tab, a background tab, a new window or a copy of a row's address.
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`e` by default) there starts the same hold inside the group, so eH, eL and eJ run from the sidebar.
-// A key the sidebar table does not bind falls through to that walk when it begins a path of the tree, so `gt`, `J`, `t`, `:` and the scrolls run as on a locked page, with the focus left in the sidebar. A mode key (`i`, `V`) stays Firefox's.
+// A key the sidebar table does not bind falls through to that walk when it begins a path of the tree, so `gt`, `J`, `t`, `:` and the scrolls run as on a locked page, with the focus left in the sidebar. A mode key (`i`, `V`) stays Firefox's. In the AI chat's start page the keys only fall through.
 // Digits before a key are a count, read here and not by the extension: before j, k, h or l it repeats the move, up to 100 times. Before G, gg and the other rows it is dropped. Before a key that falls through, the digits go into the walk, so `3gt` and `3:` run as on a page. Digits typed in a search box stay text.
 // `/` in the strip opens the extension's command line as a find of the strip's tabs (`strip_find.ask`). Each key, Enter and Escape reach this file as `strip_find.search`, which matches tab titles and addresses and highlights them. n and N move between the matches.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
@@ -61,6 +61,10 @@
       ["chrome://browser/content/syncedtabs/sidebar.html", "syncedtabs"],
       ["chrome://browser/content/sidebar/sidebar-customize.html", "customize"],
     ]);
+    // The AI chat's own page. With no provider chosen it is Firefox's start page, where the keys fall through and no row runs. Else its provider's page takes the keys, in a browser of its own.
+    const CHAT_PAGE = "chrome://browser/content/genai/chat.html";
+    const CHAT_PROVIDER_PREF = "browser.ml.chat.provider";
+    const CHAT_START = "chat_start";
     // The most a count repeats a move. The commands feature caps its native repeats at the same number.
     const MAX_REPEAT = 100;
     const MAX_COUNT_DIGITS = 6;
@@ -81,18 +85,22 @@
     // ---- Where the key is.
 
     const sidebar_document = (win) => win.SidebarController?.browser?.contentDocument ?? null;
-    const panel_of = (doc) => PANELS.get(String(doc?.documentURI ?? "").replace(/[?#].*$/, ""));
+    const page_address = (doc) => String(doc?.documentURI ?? "").replace(/[?#].*$/, "");
+    const panel_of = (doc) => PANELS.get(page_address(doc));
+    // The start page can show a provider's page as a preview, in a browser that holds its own focus.
+    const in_chat_start = (doc, element) => page_address(doc) === CHAT_PAGE && element.localName !== "browser" && Services.prefs.getStringPref(CHAT_PROVIDER_PREF, "") === "";
     const vertical_strip = (win) => win.gBrowser?.tabContainer?.verticalMode === true;
 
-    // The place of `element`: a scoped panel, the vertical strip, or undefined anywhere else (the page, the toolbars, an add-on's sidebar).
+    // The place of `element`: a scoped panel, the chat's start page, the vertical strip, or undefined anywhere else (the page, the toolbars, an add-on's sidebar).
     // `field` says whether the focus is in a text field there, a field inside a shadow root included.
     function place_of(win, element) {
       const doc = element?.ownerDocument;
       if (!doc) return undefined;
       if (doc === sidebar_document(win)) {
         const panel = panel_of(doc);
-        if (!panel) return undefined;
-        return { kind: "panel", panel, doc, field: is_field(element) || is_field(deep_active(doc)) };
+        const field = is_field(element) || is_field(deep_active(doc));
+        if (panel) return { kind: "panel", panel, doc, field };
+        return in_chat_start(doc, element) ? { kind: CHAT_START, doc, field } : undefined;
       }
       if (doc === win.document && vertical_strip(win) && element.closest?.("#tabbrowser-tabs")) return { kind: "strip", field: false };
       return undefined;
@@ -503,6 +511,58 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       return leave_to_page(win);
     }
 
+    // ---- The list focus the pane feature borrows, for a panel it just opened or focused.
+
+    // Firefox renders a panel's rows after it loads, so a list that is not there yet is looked for this long.
+    const LIST_WAIT_MS = 1500;
+    const LIST_STEP_MS = 30;
+    // Per window, the wait that is on. A newer one, a drop or the window's end replaces it.
+    const list_waits = new Map();
+
+    function focus_list_now(doc) {
+      const list = list_of(doc);
+      if (!has_function(list, "focus")) return false;
+      list.focus();
+      return !is_field(deep_active(doc));
+    }
+
+    function drop_list_wait(win) {
+      const wait = list_waits.get(win);
+      list_waits.delete(win);
+      if (wait) win.clearTimeout?.(wait.timer);
+    }
+
+    // With no list yet the search box lets go of the focus at once, so a key typed fast is a sidebar key and no text. An empty panel keeps the focus on its document, where the keys run too.
+    function focus_list(win) {
+      drop_list_wait(win);
+      const doc = sidebar_document(win);
+      const panel = panel_of(doc);
+      if (stopped || !panel || panel === "customize") return false;
+      if (focus_list_now(doc)) return true;
+      const active = deep_active(doc);
+      if (is_field(active) && has_function(active, "blur")) active.blur();
+      const wait = { doc, steps: Math.ceil(LIST_WAIT_MS / LIST_STEP_MS), timer: undefined };
+      list_waits.set(win, wait);
+      list_step(win, wait);
+      return true;
+    }
+
+    function list_step(win, wait) {
+      wait.timer = win.setTimeout(() => {
+        if (list_waits.get(win) !== wait) return;
+        try {
+          // A focus that left the panel, or that went back to its search box, is the user's move.
+          const place = win.closed || Services.focus?.activeWindow !== win ? undefined : place_of(win, core.focused_element(win));
+          const waiting = place?.doc === wait.doc && !place.field && !focus_list_now(wait.doc);
+          if (waiting && --wait.steps > 0) list_step(win, wait);
+          else list_waits.delete(win);
+        } catch (error) {
+          list_waits.delete(win);
+          core.log_once(`a panel's list did not take the focus: ${error}`);
+        }
+      }, LIST_STEP_MS);
+    }
+
     // ---- The Customize page. It is a form with no tree view, so arrow keys do nothing there. The moves shift the focus between its controls instead.
 
     // The controls the Tab key reaches, in document order with a shadow root read where its host stands. Native elements only: a custom element's own input sits in its shadow root.
@@ -831,7 +891,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const tokens = pair === undefined ? [token] : [held, token];
       const node = pair ?? tree_node_at(win, tokens);
       if (node === undefined || is_mode_leaf(node)) return;
-      if (asks_key_list(node) && show_key_list(win, "sidebar", event)) {
+      if (asks_key_list(node) && show_sidebar_list(win, place, event)) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -884,7 +944,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       event.stopPropagation();
       // The list is up before the walk ends, so the end's report of no pending keys leaves it.
       // A path of one key asked before the walk began.
-      if (once.fell?.typed.length > 0 && asks_key_list(fell_to) && show_key_list(win, "sidebar", event)) return end_once(win);
+      if (once.fell?.typed.length > 0 && asks_key_list(fell_to) && show_sidebar_list(win, place_of(win, once.element), event)) return end_once(win);
       owe_alt_up(win, event);
       // The auto-repeat of the chord that armed the hold ends nothing.
       if (once.chords.includes(token) && event.repeat) return;
@@ -1069,6 +1129,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       return true;
     }
 
+    // The sidebar's list names the rows of its table, and none of them runs in the chat's start page. The walk shows the normal list there.
+    const show_sidebar_list = (win, place, event) => place?.kind !== CHAT_START && show_key_list(win, "sidebar", event);
+
     function field_key(win, place, token) {
       if (field_keys_missing) return false;
       const row = core.insert_row(win, token);
@@ -1143,6 +1206,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         event.stopPropagation();
         return;
       }
+      if (place.kind === CHAT_START) return fall_through(win, place, undefined, token, event, [], undefined);
       const range = ranges.get(win);
       if (range && range_key(win, range, place, token, event)) {
         event.preventDefault();
@@ -1311,6 +1375,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (finds.has(win)) clear_highlight(win, finds.get(win));
       finds.delete(win);
       end_once(win);
+      drop_list_wait(win);
       focus_after_switch.delete(win);
       ranges.delete(win);
       attached.get(win)?.();
@@ -1376,6 +1441,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
           ranges.clear();
           for (const win of records.keys()) retell_pending(win);
         });
+      // An older core lends nothing, and ee then leaves the focus where Firefox puts it.
+      if (typeof core.share_sidebar_lists === "function") core.share_sidebar_lists({ focus: focus_list, drop: drop_list_wait });
       // Space, J and K in the strip are plain actions of this file, so the flag needs nothing from the core but the flag call.
       if (typeof core.set_hello_flag === "function") core.set_hello_flag("strip_marks", true);
       if (!find_missing) {
