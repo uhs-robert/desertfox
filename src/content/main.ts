@@ -346,7 +346,7 @@ const open_blur = (by_switch: boolean) => {
 };
 
 let matcher_installed = false;
-// Whether the last install matched an all-off rule. An install enters ignore mode only on the change into all-off, so a manual `,i` or `<S-Escape>` survives an unrelated edit.
+// Whether the last install matched an all-off rule. An install enters ignore mode only on the change into all-off, so a manual `<S-Escape>` survives an unrelated edit.
 let was_all_off = false;
 
 let grab_step_px: number = DEFAULT_GRAB_STEP_PX;

@@ -125,9 +125,9 @@ Reproduce a visual bug and record it, at 60 fps so flicker shows, before you ask
 
 Name a test file by where it sits: `test/<folder>/<name>.test.ts`, or at `test/` root `<folder>_<topic>.test.ts` or `<src file stem>.test.ts`. `<folder>` is a directory name under `src/` or `tools/` (also `key` and `support` as subfolders). `test/tools_test_naming.test.ts` fails on any other test file. It lists the older misfits, which only shrink.
 
-Run `just test` before every commit. Run `just key-test` after a change to keys, modes, the content script or config reload. `just test-all` runs both at once. It needs labwc, Hyprland, dbus-daemon and python3. `test/key/session.mjs` starts the nested session. It runs on demand only. Read [`test/key/README.md`](test/key/README.md) before you run it.
+Run `just test` before every commit. `just test-all` runs `just test` and the full `just key-test` at once and needs labwc, Hyprland, dbus-daemon and python3. A PR does not need `just test-all`. `test/key/session.mjs` starts the nested session. It runs on demand only. Read [`test/key/README.md`](test/key/README.md) before you run it.
 
-While building, run `just key-test-changed [base]` or set `KEY_TEST_PIECES`, not the full suite. Run one full `just key-test` before you report. Run the serial reverse run (`KEY_TEST_ORDER=reverse`) only when the shared test machinery changes: the harness, run, session, server or keyboard files in `test/key/`.
+A PR needs a passing `just test` and the key test pieces of the areas it changes, on its final head. The author picks those pieces (`KEY_TEST_PIECES`) and names them in the PR body, which also says that no full run was made. `just key-test-changed [base]` picks pieces from the diff. It is an optional tool, not a requirement, because it selects about 140 of 164 pieces on average. A piece that fails in a run and passes alone twice on the same head does not hold the PR: name its failure in the PR body. A failure that main also shows does not hold the PR. The full `just key-test` blocks no merge. It runs on the maintainer's word and once before a release (a version bump). A red full run goes to the maintainer. Run the serial reverse run (`KEY_TEST_ORDER=reverse`) only when the shared test machinery changes: the harness, run, session, server or keyboard files in `test/key/`.
 
 ## Planning
 

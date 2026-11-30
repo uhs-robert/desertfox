@@ -21,7 +21,7 @@ const leaves_of = (node: TreeBranch | undefined, path = ""): Map<string, TreeLea
 const normalized = (sequence: string) => (parse_sequence(sequence).tokens ?? []).join("");
 
 // The lists the default keymap copied from normal mode before the rule.
-const NORMAL_ONLY_HINT_KEYS = [";fF", ";fe"];
+const NORMAL_ONLY_HINT_KEYS = [";fF", ";fe", ";c"];
 const KEPT_IN_ITEM = ["J", "K", "gt", "gT", "<C-d>", "<C-u>", "<C-f>", "<C-b>", ":", "<F1>", "g?", "f", "F", "/", "]]", "[[", "<C-o>", "<C-i>", "gi", "H", "L", "am", "aa", "ap", "as", "aS", "ar", "av", "aV", "al", "ah", "aP", "af", "A", "i", "gV", "n", "N", "*", "#", "<S-Escape>", "<S-Insert>", "<AC-Escape>", "<AC-`>", ",i", "<C-v>"].map(normalized);
 const COPIED: Record<"item" | "media", (sequence: string) => boolean> = {
   item: (sequence) => (KEPT_IN_ITEM.includes(sequence) || sequence.startsWith(";")) && !NORMAL_ONLY_HINT_KEYS.includes(sequence),
@@ -30,8 +30,8 @@ const COPIED: Record<"item" | "media", (sequence: string) => boolean> = {
 
 // The keys the rule adds. Each one is a normal key whose commands all list the mode in the registry.
 const GAINED = {
-  item: [",?", ",h", ",s", "<A-m>", "[T", "[j", "[t", "[v", "]T", "]j", "]t", "]v", "g$", "g0", "sh", "t$", "t0", "tM", "tn", "tp", "wh"],
-  media: ["A", "[v", "]v", "aP", "aS", "aV", "af", "ah", "al", "ap", "ar", "as", "av", "sh", "tM", "wh"],
+  item: [",?", ",h", ",s", "<A-m>", "[T", "[j", "[t", "[v", "]T", "]j", "]t", "]v", "g$", "g0", "sh", "t$", "t0", "tM", "tn", "tp", "Wh"],
+  media: ["A", "[v", "]v", "aP", "aS", "aV", "af", "ah", "al", "ap", "ar", "as", "av", "sh", "tM", "Wh"],
 };
 
 const old_keys = (mode: "item" | "media"): Map<string, TreeLeaf> => {
@@ -55,7 +55,7 @@ for (const mode of ["item", "media"] as const) {
     for (const [sequence, leaf] of before) assert.deepEqual(now.get(sequence), leaf, sequence);
   });
 
-  test(`${mode} mode: the rule adds exactly the reviewed keys, and ;fF, ;fe and gF stay out`, () => {
+  test(`${mode} mode: the rule adds exactly the reviewed keys, and ;fF, ;fe, ;c and gF stay out`, () => {
     const before = old_keys(mode);
     const gained = [...leaves_of(resolved[mode]).keys()].filter((sequence) => !before.has(sequence));
     assert.deepEqual(gained.sort(), [...GAINED[mode]].sort());

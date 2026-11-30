@@ -288,7 +288,7 @@ function define(core) {
   function run_row(record, row, count, replayed = false) {
     if (row.value === "percent" && count === 0) return Promise.resolve({ ok: true });
     const args = { action: row.action, ...(row.value !== undefined && { value: row.value }), ...(count > 0 && { times: count }) };
-    return act(record.browser, args, { gesture: true, reader_only: false }).then(
+    return act(record.browser, args, { gesture: !replayed, reader_only: false }).then(
       (notice) => outcome_of(record.win, record.tab, notice, replayed),
       (error) => {
         core.log_once(`a media mode key failed: ${error}`);
@@ -297,7 +297,7 @@ function define(core) {
     );
   }
 
-  // An exact pass path (`sh`, `tM`, `wh`): the claim held its first key, so the normal walk gets both keys here and runs the leaf. The walk ends at once, as the one-shot's does after a leaf.
+  // An exact pass path (`sh`, `tM`, `Wh`): the claim held its first key, so the normal walk gets both keys here and runs the leaf. The walk ends at once, as the one-shot's does after a leaf.
   function walk_path(win, first_event, event) {
     const walk = typeof core.key_walk === "function" && core.key_walk(win, { hint_leaves: true, root_list: false, return_focus_to: core.focused_element?.(win) });
     if (!walk) return true;
@@ -369,12 +369,12 @@ function define(core) {
   const TIMES_ARG = { type: "optional_int" };
   core.define_command("media.act", {
     args: { action: ACTION_ARG, value: VALUE_ARG, times: TIMES_ARG },
-    // The core runs a command only for the user's own key, so a play or a picture-in-picture may count as user input here.
+    // A play or a picture-in-picture counts as user input only for the user's own key. A replay runs with `instant` and marks none.
     // `pin` comes only from a `;M` pick of chrome hints, which runs the command with the reference its frame script made. No key or request carries one.
     // The promise settles with the outcome once the act is done, so a macro replay's next step (a mode key after `aa`) finds the mode started, and a step that found no video stops the replay. A replay runs with `instant`.
     run({ window: win, browser, tab, args, pin, instant }) {
       if (!core.may_act(win) || win.gBrowser?.selectedBrowser !== browser) return;
-      const done = args.action === "enter" ? enter(win, browser, tab, pin) : act(browser, args, { gesture: true, reader_only: false });
+      const done = args.action === "enter" ? enter(win, browser, tab, pin) : act(browser, args, { gesture: instant !== true, reader_only: false });
       return done.then(
         (notice) => outcome_of(win, tab, notice, instant === true),
         (error) => {

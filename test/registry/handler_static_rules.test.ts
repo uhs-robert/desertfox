@@ -23,7 +23,7 @@ const VALID_SETTING_TEXT: Record<string, string> = { which_key_delay_ms: "500", 
 const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // The stub's toggleReaderMode rejects, as Firefox does for a tab that is no article.
   // The stub window has one tab, so a close range holds every tab.
-  "tab.act": [/holds every tab in the window/],
+  "tab.act": [/holds every shown tab in the window/],
   "page.reader": [/cannot show this page in Reader View/],
   "help.key": [/has no normal-mode binding/],
   // The stub has no browser module, and only the module opens the shortcuts view or replaces a tab.
@@ -102,6 +102,15 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "session.open": [/No session named/],
   "session.delete": [/No session named/],
   "session.rename": [/No session named/],
+  // The stub keeps no sessions window value, so even a new finds no workspace in the window after its write.
+  "workspace.new": [/has no workspaces/],
+  // A switch or move looks the name up first, and the stub registry holds none.
+  "workspace.switch": [/No workspace named/],
+  "workspace.move": [/No workspace named/],
+  "workspace.rename": [/has no workspaces/],
+  "workspace.close": [/has no workspaces/],
+  "workspace.open": [/has no workspaces/],
+  "workspace.slot": [/No workspace in slot/],
   "command.repeat": [/Nothing to repeat/],
   "url.increment": [/has no number/],
   "register.list": [/is empty/],

@@ -678,3 +678,33 @@ test("after <A-o> : in DevTools the extension's take of the held text ends the h
   assert.equal(world.core.keys_held_by(world.global), undefined);
   assert.equal(page_focuses, 1, "the focus stayed in DevTools");
 });
+
+test("the key of help.whichkey shows the DevTools list and goes on with its default prevented, so the menu bar stays closed", async () => {
+  const tree = { children: { "<A-?>": { native: "help.whichkey", args: {} } } };
+  const alt = (env: ReturnType<typeof started>, target: Node = env.tree) => env.window.press(key_event("?", { altKey: true, target, originalTarget: target }));
+  const watched = (env: ReturnType<typeof started>, draws = true) => {
+    const asked: unknown[] = [];
+    (env.firefox.Services.desertfox_browser_module as unknown as { watch_root_list(fn: (win: unknown, shown: boolean, which?: string) => boolean): void }).watch_root_list((_win, shown, which) => (shown && asked.push(which), draws));
+    return asked;
+  };
+  const env = started({ written: { ...STATE, tree } });
+  await settle();
+  const asked = watched(env);
+  const event = alt(env);
+  assert.deepEqual([event.prevented, event.stopped, asked], [true, false, ["keymap:devtools"]]);
+  // A field keeps the key, and so does a held g, which ends.
+  assert.equal(alt(env, env.dom.element("input")).prevented, false);
+  env.press("g");
+  assert.equal(alt(env).prevented, true);
+  assert.equal(env.press("t"), false, "the hold outlived the list");
+  assert.equal(asked.length, 2);
+  const bare = started({ written: { ...STATE, tree } });
+  await settle();
+  watched(bare, false);
+  assert.equal(alt(bare).prevented, false, "nothing drew");
+  const older = started({ table: null, written: { ...STATE, tree } });
+  await settle();
+  const none = watched(older);
+  assert.equal(alt(older).prevented, false, "no pushed table");
+  assert.deepEqual(none, []);
+});

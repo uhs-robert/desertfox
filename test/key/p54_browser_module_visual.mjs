@@ -67,6 +67,7 @@ export async function run_cases(context) {
   const show_config_rows = async () => {
     await in_selected_page(`(win) => {
       const box = win.document.getElementById("about-config-search");
+      if (!box) throw new Error("about:config has no search box (its risk warning page may be showing)");
       box.focus();
       box.value = "browser.startup";
       box.dispatchEvent(new win.Event("input", { bubbles: true }));
@@ -242,7 +243,7 @@ export async function run_cases(context) {
     let tab_open = false;
     try {
       await load_config_dir(dir);
-      await poll_until("the module to hold the line visual entry", async () => ((await session_value(STATE_KEY))?.caret_keys?.visual_line ?? []).length > 0, { timeout_ms: 8000 });
+      await poll_until("the module to hold the line visual entry", async () => (await session_value(STATE_KEY))?.tree?.children?.X?.native === "mode.visual", { timeout_ms: 8000 });
       await open_tab("about:support");
       tab_open = true;
       await focus_page();
@@ -853,6 +854,120 @@ export async function run_cases(context) {
     await press_keys("x");
     await poll_until("x typed into the search box", () => in_selected_page(`(win) => win.document.getElementById("about-config-search").value.endsWith("x")`), { timeout_ms: 3000 });
     await poll_until("CARET gone from the bar", async () => (await bar_mode()) !== "CARET", { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("about:config with Show All, a page over the text window's cap: e E W B ge gE f t F T ; , and aw iw as is run on the part around the caret, and the next key follows a caret that G moved", async () => {
+    await open_tab("about:config");
+    await focus_page();
+    await in_selected_page(`(win) => { win.document.getElementById("show-all").click(); return true; }`);
+    await poll_until("thousands of rows", () => in_selected_page(`(win) => win.document.querySelectorAll("#prefs > tr").length > 3000`), { timeout_ms: 20_000 });
+    // The search box has the focus, and v there would type.
+    await press_keys("-k", "Escape");
+    const shown = await in_selected_page(`(win) => {
+      const rows = [...win.document.querySelectorAll("#prefs > tr")].filter((row) => row.getClientRects().length > 0);
+      return { rows: rows.length, chars: rows.reduce((sum, row) => sum + row.textContent.replace(/\\s+/g, " ").length, 0), in_search: win.document.activeElement?.id === "about-config-search" };
+    }`);
+    expect(shown.rows > 3000 && shown.chars > 200_000 && !shown.in_search, `the rows still show, over the cap, and the search box lost the focus: ${JSON.stringify(shown)}`);
+    // A row in the middle of the page. Its name's dots are at 7 and 12, the dash at 16 and the last character at 27.
+    const NAME = "network.http.max-connections";
+    const caret_in_name = (offset) =>
+      in_selected_page(`(win) => {
+        const th = [...win.document.querySelectorAll("#prefs > tr > th")].find((cell) => cell.textContent.trim() === ${JSON.stringify(NAME)});
+        th.scrollIntoView({ block: "center" });
+        const walker = win.document.createTreeWalker(th, 4);
+        let left = ${offset};
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (left <= node.data.length) return win.getSelection().collapse(node, left), true;
+          left -= node.data.length;
+        }
+        return false;
+      }`);
+    // The focus as an offset in the name, whatever text nodes its cell splits it into, or the text around it elsewhere.
+    const name_place = () =>
+      in_selected_page(`(win) => {
+        const s = win.getSelection();
+        const th = s.focusNode?.parentElement?.closest("th");
+        if (th?.textContent.trim() !== ${JSON.stringify(NAME)}) return s.focusNode?.textContent?.slice(0, 40);
+        const range = win.document.createRange();
+        range.setStart(th, 0);
+        range.setEnd(s.focusNode, s.focusOffset);
+        return range.toString().length;
+      }`);
+    const name_settles = async (what, offset) => {
+      let last;
+      try {
+        await poll_until(what, async () => (last = await name_place()) === offset, { timeout_ms: 5000 });
+      } catch (error) {
+        throw new Error(`${error.message}, the caret is at ${JSON.stringify(last)}, not ${offset}`);
+      }
+    };
+    await caret_in_name(0);
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    for (const [from, keys, to] of [
+      [0, ["e"], 6], [0, ["E"], 27], [8, ["B"], 0], [13, ["ge"], 12], [14, ["3ge"], 7], [8, ["w"], 12], [8, ["b"], 7],
+      [0, ["fh"], 8], [0, ["2ft"], 9], [0, ["th"], 7], [20, ["Fk"], 6], [20, ["Tk"], 7], [0, ["ft", ";"], 9], [0, ["ft", ";", ","], 2],
+    ]) {
+      await caret_in_name(from);
+      await press_keys(...keys);
+      await name_settles(`${keys.join(" ")} from ${from}`, to);
+    }
+    await caret_in_name(0);
+    await press_keys("W");
+    await poll_until("W leaves the name", async () => typeof (await name_place()) === "string", { timeout_ms: 5000 });
+    await press_keys("gE");
+    await name_settles("gE goes back to its last character", 27);
+    // A character that none of the 600 rows from the name on holds, put after them: a find from the name misses it, so the key read only the part around the caret, and the repeat near it finds it.
+    const marker = await in_selected_page(`(win) => {
+      const rows = [...win.document.querySelectorAll("#prefs > tr")];
+      const at = rows.findIndex((row) => row.querySelector("th").textContent.trim() === ${JSON.stringify(NAME)});
+      const text = rows.slice(at, at + 600).map((row) => row.textContent).join("");
+      const marker = [..."~^|@#%QZXJ"].find((char) => !text.includes(char));
+      if (marker) rows[at + 600].querySelector("th").append(marker);
+      return marker ?? null;
+    }`);
+    expect(marker !== null, "a character that none of those rows holds");
+    await caret_in_name(0);
+    await press_keys(`f${marker}`, "l");
+    await name_settles("the find misses the far character, and l moves from where it was", 1);
+    await in_selected_page(`(win) => {
+      const rows = [...win.document.querySelectorAll("#prefs > tr")];
+      const at = rows.findIndex((row) => row.querySelector("th").textContent.trim() === ${JSON.stringify(NAME)});
+      const near = rows[at + 590].querySelector("th");
+      near.scrollIntoView({ block: "center" });
+      win.getSelection().collapse(win.document.createTreeWalker(near, 4).nextNode(), 0);
+      return true;
+    }`);
+    await press_keys(";");
+    await poll_until("the repeat near the character finds it", () => in_selected_page(`(win) => { const s = win.getSelection(); return s.focusNode.data?.[s.focusOffset] === ${JSON.stringify(marker)}; }`), { timeout_ms: 5000 });
+    const visual_in_name = async (offset) => {
+      await press_keys("-k", "Escape");
+      await poll_until("no mode in the bar", async () => !["VISUAL", "CARET"].includes(await bar_mode()), { timeout_ms: 5000 });
+      await caret_in_name(offset);
+      await press_keys("v", "v");
+      await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    };
+    for (const [keys, offset, text] of [["iw", 9, "http"], ["aw", 9, "http"], ["is", 2, NAME], ["as", 2, NAME]]) {
+      await visual_in_name(offset);
+      await press_keys(keys);
+      await selection_settles(`${keys} selects ${text}`, (now) => now.text.trim() === text);
+    }
+    await visual_in_name(9);
+    await press_keys("G");
+    // The selection is too long to send whole.
+    const reach = () => in_selected_page(`(win) => { const text = win.getSelection().toString(); return { length: text.length, start: text.slice(0, 19) }; }`);
+    const reach_settles = async (what, test) => {
+      let last;
+      await poll_until(what, async () => test((last = await reach())), { timeout_ms: 5000 });
+      return last;
+    };
+    const grown = await reach_settles("G takes the rest of the page", (now) => now.length > 20_000);
+    await press_keys("ge", "ge");
+    const shrunk = await reach_settles("ge ge gives some of it back", (now) => now.length < grown.length);
+    expect(shrunk.length > 20_000 && shrunk.start === "ttp.max-connections", `the anchor stays: ${JSON.stringify({ grown, shrunk })}`);
+    await press_keys("-k", "Escape");
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
 

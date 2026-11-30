@@ -11,7 +11,7 @@ import "../../src/background/command_modules.ts";
 const ctx = { tab_id: 3, window_id: 5 } as CommandContext;
 const tab = (id: number, over: Partial<ActTab> = {}): ActTab => ({ id, index: id - 1, active: false, pinned: false, muted: false, hidden: false, group_id: -1, url: `https://t${id}.test/`, title: `T${id}`, cookie_store_id: "firefox-default", incognito: false, ...over });
 
-function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }) {
+function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }, has_other_workspace = false) {
   const log: string[] = [];
   const refused_urls = new Set<string>();
   const deps: TabActDeps = {
@@ -38,6 +38,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     copy: async (_ctx, ids, format) => void log.push(`copy ${ids.join(",")} ${format}`),
     attach: async (_ctx, ids) => void log.push(`attach ${ids.join(",")}`),
     bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
+    show_another_workspace: async (id) => (log.push(`show another in ${id}`), has_other_workspace),
   };
   return { run: make_tab_act_handler(deps), log, refused_urls };
 }
@@ -113,10 +114,20 @@ test("close takes the limit and refuses one tab more, naming the count and D", a
   assert.equal(forced.log.length, CLOSE_LIMIT + 2);
 });
 
-test("close refuses a range that holds every tab of the window", async () => {
+test("close refuses a range of every shown tab when the window has no other workspace, hidden tabs of another add-on or not", async () => {
   const { run, log } = make(strip(3), [1, 2, 3]);
-  await assert.rejects(run(ctx, { action: "close" }), refused(/every tab/));
-  assert.deepEqual(log, []);
+  await assert.rejects(run(ctx, { action: "close" }), refused(/every shown tab/));
+  const with_hidden = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3]);
+  await assert.rejects(with_hidden.run(ctx, { action: "close", force: true }), refused(/every shown tab/));
+  assert.deepEqual([...log, ...with_hidden.log], ["show another in 5", "show another in 5"]);
+});
+
+test("close of every shown tab shows another workspace first and closes only the range, with and without force", async () => {
+  for (const force of [false, true]) {
+    const { run, log } = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3], [], {}, true);
+    await run(ctx, { action: "close", force });
+    assert.deepEqual(log, ["show another in 5", "remove 1", "remove 2", "remove 3"]);
+  }
 });
 
 test("the schema takes each action and a format only with copy", () => {

@@ -97,6 +97,7 @@ function entry_of(tab: Tab, window_numbers: WindowNumbers, containers: Container
       container_icon: container?.icon ?? "",
       group_id: tab.groupId ?? -1,
       split_id: tab.splitViewId ?? -1,
+      hidden: tab.hidden === true,
     },
   };
 }
@@ -104,7 +105,7 @@ function entry_of(tab: Tab, window_numbers: WindowNumbers, containers: Container
 const group_row_of = (group: Group): GroupRow => ({ id: group.id, window_id: group.windowId, title: group.title ?? "", color: group.color, collapsed: group.collapsed });
 
 // The fields an update may change. Position, `active`, `previous` and `window_number` stay the model's own, because their events arrive in order and the tab object in an update can be stale.
-const UPDATABLE = ["title", "url", "favicon_url", "site", "pinned", "muted", "audible", "discarded", "container", "container_name", "container_color", "container_icon", "group_id", "split_id"] as const;
+const UPDATABLE = ["title", "url", "favicon_url", "site", "pinned", "muted", "audible", "discarded", "container", "container_name", "container_color", "container_icon", "group_id", "split_id", "hidden"] as const;
 // A tab unloaded while it still loads reads about:blank with no title. The row keeps the address it had.
 const ADDRESS_FIELDS: ReadonlySet<keyof TabRow> = new Set(["title", "url", "site"]);
 const is_unloaded_blank = (row: TabRow) => row.discarded && row.url === "about:blank";
@@ -528,9 +529,15 @@ export function create_tab_model(deps: TabModelDeps) {
       void reconcile();
     }),
   );
-  // A window opening or closing shifts the numbers of the windows after it.
+  // A window opening or closing shifts the numbers of the windows after it. A close also reconciles: the browser module moves a closing
+  // window's hidden tabs into another window, where they arrive under new ids with no onCreated or onAttached.
   deps.window_events.onCreated.addListener(when_loaded(() => void reread_windows()));
-  deps.window_events.onRemoved.addListener(when_loaded(() => void reread_windows()));
+  deps.window_events.onRemoved.addListener(
+    when_loaded(() => {
+      void reread_windows();
+      void reconcile();
+    }),
+  );
   for (const event of [deps.container_events?.onCreated, deps.container_events?.onUpdated, deps.container_events?.onRemoved]) {
     event?.addListener(when_loaded(() => void reread_containers()));
   }

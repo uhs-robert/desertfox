@@ -296,6 +296,20 @@ Measured in Firefox 160 in the key-test session with a throwaway piece: an exten
 
 What it means for the `zoom` setting: setting the level writes Firefox's memory for the host, so DesertFox sets it only the first time a tab reaches the host in a browser session, keyed by host as Firefox keys it, with the private windows apart. A manual zoom after that sticks across reloads, pages of the site, new tabs and a round trip to another site. Because the memory is per host, a level for one path of a host acts on the whole host.
 
+## Zoom on the PDF viewer (pdf-viewer-keys)
+
+Measured in Firefox 161 in the key-test session with throwaway pieces, on a PDF of 6 pages over http. Chrome code called `FullZoom`, and an extension background called `tabs.setZoom`. The scale is `PDFViewerApplication.pdfViewer.currentScale`. It starts at `auto`, which was 1.25 in that window.
+
+- `tabs.setZoom` on a PDF tab resolves and does nothing. `getZoom` reads 1 before it and up to 2 s after it, and pdf.js keeps its scale.
+- `FullZoom.sendMessageToPDFViewer(browser, name)` zooms pdf.js. `PDFJS:ZoomIn` went 1.25, 1.4, 1.6, 1.8, and `PDFJS:ZoomOut` went 1.6, 1.4, 1.2. A step is 0.1 to 0.2, because pdf.js multiplies by 1.1 and rounds to a tenth. Five steps in one tick all applied (1.25 to 2.2). `PDFJS:ZoomReset` goes to `auto`, not to 1. The browser's own zoom stayed 1 throughout.
+- `FullZoom.enlarge`, `reduce` and `reset` make the same steps on a PDF. With a site zoom of 1.5 saved for the PDF's host, `FullZoom.reset()` drops it. The three messages keep it.
+- A zoom message sent before the viewer has loaded is lost with no error. Sent 0 and 40 ms after the tab was added it was lost, though at 40 ms the tab had the viewer's principal already. At 150 ms and later it applied. Each time is one sample on one machine.
+- A message to a loaded PDF in a background tab applies.
+- A PDF in an embed or an iframe: the tab's principal is the web page's, `_isPDFViewer` is false, and `tabs.setZoom` zooms the web page with the viewer in it.
+- A reload and a switch to another tab and back keep the scale. A new tab of the same PDF opens at `auto`.
+
+Not measured: zoom messages in a private window, in a window without the focus, and to a PDF that failed to load.
+
 ## content.js size (content-size)
 
 Measured in Firefox 160 on Linux, headless unless stated, at main fd5825ff (content.js 16366 B minified). The scripts are in `tools/measure/`, see its README. These numbers back the guard and the ceiling in [design.md](design.md), "Content script size".
@@ -704,3 +718,19 @@ Results:
 - The toolbox binds `selectNextTool` and `selectPreviousTool` to Ctrl+] and Ctrl+[ on Linux (`toolbox.nextTool.key` and `toolbox.previousTool.key`, `CmdOrCtrl`). Its key shortcuts listen for `keydown` on the toolbox's `chromeEventHandler` and check no `isTrusted`. Read from Firefox 161 code.
 - A keydown with `ctrlKey` and the key `]` or `[`, dispatched by chrome code on the focused element in the markup view (a frame in the Inspector panel in the toolbox frame), selects the next or previous tool, wrapping at the ends, in docked DevTools and in a DevTools window. Measured by `p54_browser_module_devtools` (the chord from the markup view docked and in a window, and `gt` and `gT` in both).
 - On macOS the chord is Cmd+] and Cmd+[, which are Firefox's Forward and Back. Not measured.
+
+## Hidden tabs and workspaces (workspaces)
+
+Measured in Firefox 161 with a probe extension (`tabs`, `tabHide`, `tabGroups`, `sessions`) in the key-test session. The workspace code in `src/background/workspaces.ts` and `workspace_browser.ts` relies on these facts.
+
+- `tabs.hide` on the active tab or a pinned tab does nothing and gives no error: it returns `[]` and the tab stays shown. So a switch activates a tab of the target first, and a pinned tab shows in every workspace. Pinning a hidden tab shows it.
+- Anything that selects a hidden tab shows it first: `tabs.update(id, { active: true })`, `gBrowser.selectedTab` from chrome code (the path of notifications and other add-ons) and the address bar's switch to tab. Only that tab shows, in a group too. `tabs.onUpdated` with `hidden: false` fires before `tabs.onActivated`, in the same millisecond, on every path tried. So the workspace code acts on `onActivated` and has no `onUpdated` listener.
+- A window closed with hidden tabs keeps them in recently closed windows. Reopening it brings them back hidden, with the same group id, history and `sessions` tab and window values. After a quit with session restore on, the hidden flags, groups and values are back before the extension loads, and loading it shows no tab. So the start reconciles every window from the values and needs no event from before it loaded.
+- A window closed before a quit came back after the restart on three runs, also with no hidden tab in it. The cause is unknown.
+- `tabs.move` and `tabGroups.move` into another window show the moved tabs. The tabs keep their ids, history and `sessions` values, and a move inside one window keeps them hidden. A mover hides them again after the move.
+- `tabs.discard` works on hidden tabs, loose or grouped, and they stay hidden. A hidden 300 MB page's content process exited after the discard.
+- A group whose tabs are all hidden keeps its label in the strip, horizontal and vertical. Hiding tabs fires no `tabGroups` event.
+- A `tabs.hide` shows Firefox's hidden tabs panel (`extension-notification-panel`) on the toolbar, and the panel takes the focus from the page, so keys go nowhere until it closes. Measured in the key test (`test/key/p58_workspaces.mjs`): closing the panel without an answer brings it back at the next hide, and after Keep Tabs Hidden it stays away. With the browser module on, the module sets that answer for DesertFox's id and `tabs.hide` opens no panel (`test/key/p54_browser_module_workspaces.mjs`).
+- Read from the 161 sources, not measured: Firefox records the hiding add-on (`hiddenBy`) and restores it. Disabling the add-on shows every tab it hid. Ctrl+Tab steps over hidden tabs.
+- Read from the 161 sources, not measured: `onUpdate` in `ext-tabs.js` shows every tab the add-on hid unless the new manifest's `permissions` lists `tabHide`. DesertFox lists it there, so an update shows nothing. Firefox shows the hidden tabs when the add-on is disabled or uninstalled: `shutdownExtension` in `ExtensionParent.sys.mjs` runs `onDisable` for `ADDON_DISABLE` and `ADDON_UNINSTALL`, and `onDisable` calls `showHiddenTabs`.
+- Not measured: a real notification click, a `target=` link into a hidden tab, and a hidden tab that plays audio when it is discarded.

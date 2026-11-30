@@ -11,6 +11,9 @@ import {
   type TabDeps,
   type TabInfo,
 } from "../../src/commands/tab.ts";
+import { create_model_client } from "../../src/shared/completion/model_client.ts";
+import { listed_tabs } from "../../src/shared/completion/tab_rows.ts";
+import type { TabRow } from "../../src/shared/messages/ports.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import type { ListedTab } from "../../src/shared/completion/tab_rows.ts";
@@ -56,6 +59,7 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}) {
     last_used_tab_of: async () => undefined,
     discard: {} as TabDeps["discard"],
     toast: async () => {},
+    show_another_workspace: async (id) => (log.push(`show another in ${id}`), true),
   };
   return { handlers: make_tab_handlers(deps), log, deps };
 }
@@ -150,6 +154,45 @@ test("tab.close all_before and all_after leave hidden tabs open", async () => {
   await handlers.close(ctx_at(102), { side: "all_before" });
   await handlers.close(ctx_at(102), { side: "all_after" });
   assert.deepEqual(log, ["remove 100", "remove 104"]);
+});
+
+test("tab.close on the last shown tab shows another workspace first, so the window stays open", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{ hidden: true, active: false }, {}, { hidden: true, active: false }]));
+  await handlers.close(ctx_at(101), { side: "none" });
+  assert.deepEqual(log, ["show another in 1", "remove 101"]);
+});
+
+test("tab.close with side=site that takes every shown tab shows another workspace first, and a close that leaves a shown tab does not", async () => {
+  const same = "https://same.test/";
+  const { handlers, log } = make_fake(make_tabs(3, [{ url: same, active: false }, { url: same }, { hidden: true, active: false }]));
+  await handlers.close(ctx_at(101), { side: "site" });
+  assert.deepEqual(log, ["show another in 1", "remove 100,101"]);
+  const kept = make_fake(make_tabs(3, [{ active: false }, {}, { hidden: true, active: false }]));
+  await kept.handlers.close(ctx_at(101), { side: "none" });
+  assert.deepEqual(kept.log, ["activate 100", "remove 101"]);
+});
+
+test("a close that ends the workspace answers cancelled, which ends a count, and another close does not", async () => {
+  const last = make_fake(make_tabs(2, [{ hidden: true, active: false }]));
+  assert.deepEqual(await last.handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
+  const kept = make_fake(make_tabs(2));
+  assert.equal(await kept.handlers.close(ctx_at(100), { side: "none" }), undefined);
+  // Only another add-on's hidden tab: no workspace took over, so Firefox closes the window.
+  const alone = make_fake(make_tabs(2, [{ hidden: true, active: false }]));
+  alone.deps.show_another_workspace = async () => false;
+  assert.equal(await alone.handlers.close(ctx_at(101), { side: "none" }), undefined);
+});
+
+test("closing the last unpinned shown tab ends the workspace and a count, although a pinned tab stays shown", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{ pinned: true, active: false }, {}, { hidden: true, active: false }]));
+  assert.deepEqual(await handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
+  assert.deepEqual(log, ["activate 100", "show another in 1", "remove 101"]);
+});
+
+test("tab.close of the only tab, with no hidden tab, shows nothing and closes", async () => {
+  const { handlers, log } = make_fake(make_tabs(1));
+  await handlers.close(ctx_at(100), { side: "none" });
+  assert.deepEqual(log, ["remove 100"]);
 });
 
 const move_args = (over: Partial<{ tab: string; offset: number }> = {}) => ({ tab: "", offset: 0, ...over });
@@ -625,4 +668,26 @@ test("tab.alternate_any_window refuses with no previous tab, a closed one, the c
     await assert.rejects(handlers.alternate_any_window(ctx_at(102)), /no previous tab/);
     assert.deepEqual(log, []);
   }
+});
+
+test("tab.move N counts the tabs the strip shows and lands on the real index of that place", async () => {
+  const tabs = make_tabs(5, [{ active: false }, { active: false, hidden: true }, { active: false, hidden: true }, { active: false }, { active: false }]);
+  const { handlers, log } = make_fake(tabs);
+  await handlers.move(ctx_at(104), move_args({ tab: "2" }));
+  await handlers.move(ctx_at(100), move_args({ tab: "-1" }));
+  assert.deepEqual(log, ["move 104 3", "move 100 4"]);
+});
+
+// The window [A1, B1 hidden, A2, A3]: the line's list (the tab model) and the background's list (`listed_tabs`) number the same, and a pick resolves to the tab it names.
+test("a pick from the line's tab list resolves to its tab when a hidden tab sits before it", () => {
+  const titles = ["A1", "B1", "A2", "A3"];
+  const row = (index: number, hidden: boolean): TabRow => ({ id: 100 + index, window_id: 1, index, title: titles[index]!, url: `https://t${index}.test/`, favicon_url: "", site: "", pinned: false, muted: false, audible: false, discarded: false, active: index === 0, previous: false, window_number: 1, container: "", container_name: "", container_color: "", container_icon: "", group_id: -1, split_id: -1, hidden });
+  const rows = titles.map((_, index) => row(index, index === 1));
+  const client = create_model_client({ line_window_id: 1, all_windows: false, request_resync: () => {}, on_change: () => {} });
+  client.receive({ type: "snapshot", rev: 0, tabs: rows, groups: [] });
+  const line_items = client.items()!;
+  assert.deepEqual(line_items.map((item) => `${item.number} ${item.title}`), ["1 A1", "2 A2", "3 A3"]);
+  const background_items = listed_tabs(rows.map((r) => ({ id: r.id, index: r.index, windowId: 1, title: r.title, url: r.url, incognito: false, active: r.active, hidden: r.hidden })), { window_id: 1, incognito: false });
+  assert.deepEqual(background_items.map((item) => `${item.number} ${item.title}`), ["1 A1", "2 A2", "3 A3"]);
+  for (const item of line_items) assert.equal(pick_tab(background_items, `${item.number} ${item.title}`, 1).id, item.id);
 });

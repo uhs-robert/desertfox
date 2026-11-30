@@ -55,7 +55,8 @@
     "sessions",
     "tabGroups",
     "webNavigation",
-    "<all_urls>"
+    "<all_urls>",
+    "tabHide"
   ],
   "optional_permissions": [
     "nativeMessaging",

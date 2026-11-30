@@ -35,6 +35,8 @@ export const MAX_PENDING_KEYS = 8;
 export const MAX_PENDING_TOKEN_CHARS = 16;
 export const MAX_SITE_LABEL_CHARS = 24;
 export const MAX_COUNT = 999999;
+// The most a typed count takes in caret, visual and item modes (the media mode takes MAX_COUNT). A replayed step takes no more.
+export const MAX_MODE_KEY_COUNT = 99;
 // The extension reads the hello at most this often.
 export const HELLO_MIN_INTERVAL_MS = 1000;
 // The extension reads the module's message list at most this often. It is short because a call the module starts, such as a key on a locked page, must not wait a second. The list is capped, so a read is cheap.
@@ -44,7 +46,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -307,6 +309,13 @@ export const CAPTURE_NATIVES: Readonly<Record<string, { param: string; sample: s
 // The directions of the jump list: `<C-o>` is older and `<C-i>` newer.
 export const JUMP_DIRECTIONS = ["older", "newer"] as const;
 
+// `zoom.apply`: one step of the PDF viewer's own zoom, and how many of them one request runs.
+export const ZOOM_STEPS = ["in", "out", "reset"] as const;
+export const MAX_ZOOM_TIMES = 10;
+// Its two errors the extension tells apart from a module that does not know the kind. A page that is not the PDF viewer has no zoom for the module.
+export const ZOOM_NOT_PDF = "This page is not the PDF viewer";
+export const ZOOM_NOT_SELECTED = "The tab that asked is no longer selected";
+
 // The media keys the module runs itself on a locked page (`media.act`), on the top frame of the selected tab. The values are the step words of the default keys. A number value and `quality` need DesertFox's page code.
 // `enter` starts the media mode and the actions after it are its keys: they go only to a module whose hello says `hint_media_mode` (MEDIA_MODE_ACTIONS).
 export const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"] as const;
@@ -382,7 +391,7 @@ export type KeymapModeRow<M extends KeymapModeName = KeymapModeName> = { keys: s
 export type KeymapModes = { [M in KeymapModeName]?: KeymapModeRow<M>[] };
 // The hello feature that lets the extension send each mode's rows and panels.
 export const KEYMAP_MODE_FEATURES = { popup: "popup_keymap" } as const satisfies Record<KeymapModeName, HelloFeature>;
-// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`WhichKeyTable.media`) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: a first key whose group runs in media mode too (`;` and the hints, `:`), and exact two-key paths such as `sh`, `tM` and `wh`, written with a space. Every other key goes to the page. Digits count, and Escape always ends the mode.
+// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`WhichKeyTable.media`) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: a first key whose group runs in media mode too (`;` and the hints, `:`), and exact two-key paths such as `sh`, `tM` and `Wh`, written with a space. Every other key goes to the page. Digits count, and Escape always ends the mode.
 export const MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"] as const;
 export type MediaKeyAction = (typeof MEDIA_KEY_ACTIONS)[number];
 export type MediaKeyValue = (typeof MODULE_MEDIA_VALUES)[number];
@@ -391,8 +400,8 @@ export type MediaKeys = { rows: MediaKeyRow[]; pass: string[] };
 // The own rows and the inherited `a` keys of the default keymap come to about 40.
 export const MAX_MEDIA_KEY_ROWS = 64;
 export const MAX_MEDIA_PASS_KEYS = 16;
-// The keys of the grab mode on a locked page, from the keymap's `grab` mode (`grab_rows_of`), for a module with `hint_grab_move`. A row is one key token and one op: a `grab.move` direction, a `grab.step` scale, `drop` or `cancel`. Escape always cancels, so no row takes it. Every other key goes to the page.
-export const GRAB_KEY_OPS = ["left", "down", "up", "right", "finer", "coarser", "drop", "cancel"] as const;
+// The keys of the grab mode on a locked page, from the keymap's `grab` mode (`grab_rows_of`), for a module with `hint_grab_move`. A row is one key token and one op: a `grab.move` direction, a `grab.step` scale, `drop`, `cancel` or `which_key`, which shows the mode's key list. A module skips a row whose op it does not know. Escape always cancels, so no row takes it. Every other key goes to the page.
+export const GRAB_KEY_OPS = ["left", "down", "up", "right", "finer", "coarser", "drop", "cancel", "which_key"] as const;
 export type GrabKeyOp = (typeof GRAB_KEY_OPS)[number];
 export type GrabKeyRow = { key: string; op: GrabKeyOp };
 export const MAX_GRAB_KEY_ROWS = 32;
@@ -490,9 +499,14 @@ export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"] as const;
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 // `keymap_modes` holds each keymap mode's panels, apart from `modes` so a mode may share a set's name: `root`, which `show_root_list(win, "keymap:<name>")` draws, and the prefix panels keyed by path, which a feature picks with the source `keymap:<name>` of `set_pending_keys`. An older module ignores the field.
+// `WHICH_KEY_ROOT_MODES` are the other modes that hold a root list there, with no panels of their own. Their rows come from their own tables, so they are no keymap modes of KEYMAP_MODE_OPS. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
+// A module refuses a whole table with more than MAX_WHICH_KEY_KEYMAP_MODES names.
+export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools"] as const;
+export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
+export const MAX_WHICH_KEY_KEYMAP_MODES = 8;
 export type WhichKeyModePanels = { root?: WhichKeyTablePanel; panels: Record<string, WhichKeyTablePanel> };
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName, WhichKeyModePanels>> };
-// The default table is about 13 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode, WhichKeyModePanels>> };
+// The default table is about 26 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 256;
 export const LEGACY_MAX_WHICH_KEY_PANELS = 64;
@@ -626,6 +640,8 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "optional_text") return value === undefined || typeof value === "string" ? undefined : "must be text";
   if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? undefined : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
   if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.some((each) => each === value) ? undefined : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
+  if (kind === "zoom_step") return ZOOM_STEPS.some((step) => step === value) ? undefined : `must be one of ${ZOOM_STEPS.join(", ")}`;
+  if (kind === "zoom_times") return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_ZOOM_TIMES ? undefined : `must be a whole number from 1 to ${MAX_ZOOM_TIMES}`;
   if (kind === "module_notice") return is_notice_id(value) ? undefined : "must be a notice from the list";
   if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_NOTICE_COUNT) ? undefined : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
   if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && is_every_count(value)) ? undefined : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;
@@ -990,7 +1006,7 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (value.keymap_modes !== undefined) {
     if (!is_record(value.keymap_modes)) return undefined;
     keymap_modes = {};
-    for (const name of KEYMAP_MODE_NAMES) {
+    for (const name of [...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES]) {
       const given = value.keymap_modes[name];
       if (given === undefined) continue;
       const mode_panels = is_record(given) ? which_key_panels_of(given.panels, MAX_WHICH_KEY_MODE_PANELS) : undefined;
@@ -1273,6 +1289,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // A media key in Reader View, whose page code cannot reach the video: the module runs `media.act` on the tab's top frame and refuses any page but Reader View. `gesture` is 1 for a key the user typed on the page, and only then may a play or a picture-in-picture count as user input. The reply value is a `media_` notice (`media_notice_of`).
   "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // Zooms the PDF viewer of the selected tab, which `tabs.setZoom` does not reach. An older module refuses the kind.
+  "zoom.apply": { args: { tab_id: "int", step: "zoom_step", times: "zoom_times" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // One step of a macro replay on the selected tab `tab_id` with no page code, for a module whose hello says `macro_replay`. `keys` are the tokens of a key path the extension found for the step in its own keymap for the page, a captured key last, and `count` the step's count or 0. The module matches them against its own tree for the tab and runs only a native leaf, with no `macro.step` report. The reply refuses a tab that is gone or not selected and keys that reach no native leaf there.
   "macro.replay_step": { args: { tab_id: "int", keys: "text", count: "int" }, reply: true, max_bytes: RUN_BYTES },
   // One step of a macro replay on the selected tab `tab_id` that no normal key runs there, for a module whose hello says `macro_mode_keys`. `rows` holds one `mode:keys` line per mode whose key row runs the step (`mode_replay_rows_text`), because a mode the module entered may not have reached the extension yet. The module runs the row of the mode it holds the tab in, with the count, and refuses when it holds the tab in none of them. It sends no `macro.mode_step`.

@@ -15,6 +15,7 @@ function op_of(leaf: TreeLeaf, check_args: CheckCommandArgs): GrabKeyOp | undefi
   const { id } = step.invocation;
   if (id === "grab.drop") return "drop";
   if (id === "grab.cancel") return "cancel";
+  if (id === "help.whichkey") return "which_key";
   const args = id === "grab.move" || id === "grab.step" ? check_args(id, step.invocation.args) : undefined;
   const op = id === "grab.move" ? args?.["direction"] : args?.["scale"];
   return (GRAB_KEY_OPS as readonly unknown[]).includes(op) ? (op as GrabKeyOp) : undefined;

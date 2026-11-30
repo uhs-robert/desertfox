@@ -80,9 +80,11 @@ export async function run_cases(context) {
     })()`);
     await steps.turn_on_module();
     await home("py_home");
+    const pages_setting_on = async () => (await session_value("desertfox_browser_module_snapshot_config"))?.value?.settings?.browser_module_pages === true;
+    // The module writes its first snapshot late. Without this wait, the wait for off passes before that write.
+    await poll_until("the config snapshot with browser_module_pages on", pages_setting_on);
     await run_line(":set browser_module_pages false");
-    await sleep(500);
-    expect((await session_value("desertfox_browser_module_snapshot_config"))?.value?.settings?.browser_module_pages !== true, "browser_module_pages is on");
+    await poll_until("the config snapshot with browser_module_pages off", async () => !(await pages_setting_on()));
   });
 
   // Presses `keys` with the clipboard on a sentinel and gives the clipboard once it changes.

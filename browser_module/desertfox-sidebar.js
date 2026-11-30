@@ -167,12 +167,28 @@
         return holds;
       });
 
+    const is_tab = (item) => item?.localName === "tab";
+
+    // Firefox still lists the label of a group the workspace sheet hides (desertfox-workspaces.js). The sheet is the one rule: the walk asks the style whether the group shows, and never repeats the sheet's selector. With no sheet the label shows and stays in the walk.
+    const label_is_shown = (win, item) => {
+      const group = item?.group;
+      if (is_tab(item) || !group || typeof win.getComputedStyle !== "function") return true;
+      try {
+        return win.getComputedStyle(group).display !== "none";
+      } catch (_) {
+        return true;
+      }
+    };
+
     function strip_items(win) {
       const strip = win.gBrowser.tabContainer;
-      const items = strip.ariaFocusableItems;
-      if (!Array.isArray(items) || !("ariaFocusedItem" in strip) || items.length === 0) return undefined;
-      const current = strip.ariaFocusedItem ?? win.gBrowser.selectedTab;
-      return { strip, items, index: Math.max(0, items.indexOf(current)), current };
+      const listed = strip.ariaFocusableItems;
+      if (!Array.isArray(listed) || !("ariaFocusedItem" in strip)) return undefined;
+      const items = listed.filter((item) => label_is_shown(win, item));
+      if (items.length === 0) return undefined;
+      // A focus left on a label that is now hidden (a workspace switch, Firefox's own arrows) counts as the selected tab.
+      const focused = items.includes(strip.ariaFocusedItem) ? strip.ariaFocusedItem : win.gBrowser.selectedTab;
+      return { strip, items, index: Math.max(0, items.indexOf(focused)), current: focused };
     }
 
     const strip_focus = (pick) => (win) => {
@@ -181,8 +197,6 @@
       where.strip.ariaFocusedItem = where.items[Math.min(where.items.length - 1, Math.max(0, pick(where)))];
       return true;
     };
-
-    const is_tab = (item) => item?.localName === "tab";
 
     function strip_open(win) {
       const where = strip_items(win);
@@ -299,9 +313,10 @@
     const FIND_WRAPPED = 2;
     const FIND_LIMIT = 1000000;
     const FIND_ATTRIBUTE = "desertfox-strip-find";
+    // The fill and the ring are inset box-shadows. One measured theme paints container tabs with a more specific background rule and sets no box-shadow on them, so a background color here lost to it. Another theme could set box-shadow too.
     const FIND_SHEET = `data:text/css,${encodeURIComponent(
-      `tab[${FIND_ATTRIBUTE}] .tab-background { background-color: color-mix(in srgb, Highlight 45%, transparent) !important; }
-tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight !important; outline-offset: -2px; }`,
+      `tab[${FIND_ATTRIBUTE}] .tab-background { box-shadow: inset 0 0 0 100vmax color-mix(in srgb, Highlight 45%, transparent) !important; }
+tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px Highlight, inset 0 0 0 100vmax color-mix(in srgb, Highlight 45%, transparent) !important; }`,
     )}`;
     // Per window: the last text, the tabs now carrying the attribute and whether the sheet is loaded. The text outlives the highlight, for n and N after Escape.
     const finds = new Map();
@@ -438,11 +453,19 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       return true;
     };
 
-    // `/`: the extension opens the line. An extension before the strip find refuses the kind, and the all tabs panel opens then.
+    // The two replies of an extension that does not know the kind: the message list check refuses a kind off its list, and the background answers a listed kind with no handler. Pinned against both sources in test/browser_module/sidebar.test.ts.
+    const KIND_NOT_LISTED = "the kind is not on the allow list";
+    const KIND_NO_HANDLER = "no handler for this kind";
+
+    // `/`: the extension opens the line. Only an extension that does not know the kind gets the all tabs panel, since a panel would show beside a command line the extension may have opened. Any other failed reply opens nothing here and the console log holds its error. A send that reached nothing opens the panel too.
     function strip_filter(win) {
       if (find_missing) return all_tabs_panel(win);
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
-      const sent = core.send("strip_find.ask", { tab_id }, (reply) => reply.ok || all_tabs_panel(win));
+      const sent = core.send("strip_find.ask", { tab_id }, (reply) => {
+        if (reply.ok) return;
+        if (reply.error === KIND_NOT_LISTED || reply.error === KIND_NO_HANDLER) all_tabs_panel(win);
+        else core.log_once(`the strip find was refused: ${reply.error}`);
+      });
       return sent.ok || all_tabs_panel(win);
     }
 
@@ -793,6 +816,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       return node;
     }
     const is_branch = (node) => typeof node?.children === "object" && node.children !== null;
+    const asks_key_list = (node) => node?.native === "help.whichkey";
     const is_mode_leaf = (node) => typeof node?.native === "string" && node.native.startsWith("mode.");
 
     // `held` is the sidebar's held first key of a row (the `g` of `gg`), which the walk reads first, so `gt` and `gT` still run. A held key that begins no path with this one drops, and the key runs alone, as on a page (`gJ` runs `J`).
@@ -807,6 +831,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       const tokens = pair === undefined ? [token] : [held, token];
       const node = pair ?? tree_node_at(win, tokens);
       if (node === undefined || is_mode_leaf(node)) return;
+      if (asks_key_list(node) && show_key_list(win, "sidebar", event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const group = count.length === 0 && (tokens.length > 1 || is_branch(node)) ? tokens[0] : undefined;
       if (!start_once(win, group, true).ok) return;
       const once = onces.get(win);
@@ -816,9 +845,6 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       event.preventDefault();
       event.stopPropagation();
     }
-
-    // Whether `token`, after the held key if any, begins one of the hint keys.
-    const starts_hint_key = (hint_keys, held, token) => hint_keys.some((keys) => keys[0] === token || (held !== undefined && keys[0] === held && keys[1] === token));
 
     // Feeds keys the sidebar already took into the walk as plain objects, which the walk reads by key and modifiers only. `typed` are the tokens among them that are no count digits.
     // False, with the walk ended, when the walk takes any of them as more than a pending key.
@@ -849,9 +875,13 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       if (!core.may_act(win) || core.keys_held_by(win) !== ONCE_OWNER || popup_owns_keys(win)) return end_once(win);
       const token = core.token_of(event);
       if (!token) return;
-      if (once.fell && is_mode_leaf(tree_node_at(win, [...once.fell.typed, token]))) return end_once(win);
+      const fell_to = once.fell && tree_node_at(win, [...once.fell.typed, token]);
+      if (is_mode_leaf(fell_to)) return end_once(win);
       event.preventDefault();
       event.stopPropagation();
+      // The list is up before the walk ends, so the end's report of no pending keys leaves it.
+      // A path of one key asked before the walk began.
+      if (once.fell?.typed.length > 0 && asks_key_list(fell_to) && show_key_list(win, "sidebar", event)) return end_once(win);
       owe_alt_up(win, event);
       // The auto-repeat of the chord that armed the hold ends nothing.
       if (once.chords.includes(token) && event.repeat) return;
@@ -968,8 +998,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       if (keys) send_range_key(win, undefined, RANGE_KEY, keys);
     }
 
-    // True when the range took the key. A key off the table ends the range and goes on as a sidebar key.
-    function range_key(win, range, place, token) {
+    // True when the range took the key. A key off the table ends the range and goes on as a sidebar key, unless it asks for the key list, which needs no end.
+    function range_key(win, range, place, token, event) {
       if (place.kind !== "strip") {
         end_range(win, true);
         return false;
@@ -984,6 +1014,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         return true;
       }
       if (!row?.kind) {
+        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_key_list(win, "range", event)) return true;
         end_range(win, true);
         return false;
       }
@@ -1001,7 +1032,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       const range = ranges.get(win);
       if (range?.pending !== undefined) return { source: "range", keys: [range.pending] };
       // The held keys of a binding such as `g x B` run longer than the sidebar's one held key, which they begin.
-      const keys = record.hint_held.length > 0 ? record.hint_held : record.pending === undefined ? [] : [record.pending];
+      const keys = record.hint_held.length > 0 && !record.hints_inert ? record.hint_held : record.pending === undefined ? [] : [record.pending];
       return keys.length > 0 ? { source: "sidebar", keys: [...keys] } : undefined;
     }
 
@@ -1026,6 +1057,14 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
 
     // The windows where a key of this feature drew the root list.
     const lists_up = new WeakSet();
+
+    // Draws the list of one of the sidebar's own modes (WHICH_KEY_ROOT_MODES in the protocol). False with nothing drawn, so an extension that sends no list keeps the normal one, which the walk shows.
+    function show_key_list(win, mode, event) {
+      if (field_keys_missing || core.show_root_list(win, `keymap:${mode}`) !== true) return false;
+      lists_up.add(win);
+      owe_alt_up(win, event);
+      return true;
+    }
 
     function field_key(win, place, token) {
       if (field_keys_missing) return false;
@@ -1102,7 +1141,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         return;
       }
       const range = ranges.get(win);
-      if (range && range_key(win, range, place, token)) {
+      if (range && range_key(win, range, place, token, event)) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1112,6 +1151,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         event.stopPropagation();
         return;
       }
+      // The auto-repeat of a hint key's key on Customize is still that key, so it counts as no key of its own.
+      if (place.panel === "customize" && event.repeat && token === record.inert_key) return;
+      record.inert_key = undefined;
       // A held hint key goes on first, so the `e` of a hint key `;e` starts no pane group.
       if (record.pending === undefined && record.hint_held.length === 0 && group_key(win, place, token, event)) return;
       if (count_key(win, record, place, token, event)) return;
@@ -1124,16 +1166,23 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       const browser_keys = lent ? core.chrome_hint_keys(win) : [];
       const held_before = record.hint_held;
       const hint_keys = lent ? [...browser_keys, ...page_hint_keys(win, lent)] : [];
-      // Customize has no hint targets, so a hint key there starts nothing and falls to no walk either.
-      const hint = lent && place.panel !== "customize" ? lent.match_binding(hint_keys, held_before, event) : { take: false, held: [] };
+      const hint = lent ? lent.match_binding(hint_keys, held_before, event) : { take: false, held: [] };
       // A key that goes on with held hint keys is the hint's, even one the sidebar binds alone: the `l` of `;yl` is no expand. Else a sidebar row on the key wins, so a hint key rebound onto `d` still closes the tab.
       const hint_goes_on = held_before.length > 0 && hint.take && (hint.done ? hint.keys.length : hint.held.length) > held_before.length;
       const hint_wins = hint_goes_on || choice.id === undefined;
       // Held keys stay only while no sidebar action ran on the key, so gg then B starts nothing. A key that ends the held keys is tried alone, so gg still works after a failed binding.
       record.hint_held = hint_wins ? hint.held : [];
       if (choice.pending === undefined && record.hint_held.length === 0) record.count = [];
+      // Customize has no hint targets: a hint key is followed to its end there and its keys stay Firefox's. It starts no hints, runs no row, falls to no walk and shows no which-key panel.
+      record.hints_inert = place.panel === "customize";
+      if (record.hints_inert && hint.take && (hint_goes_on || !choice.take)) {
+        record.pending = undefined;
+        record.count = [];
+        record.inert_key = token;
+        return;
+      }
       // A refused start on a key that goes on with held hint keys still takes a key the sidebar binds, so the `l` of `;yl` never expands a row. An unbound key goes on to Firefox.
-      if (hint.done && hint_wins && (start_hint(win, lent, browser_keys, hint.keys.join(" "), event) || (hint_goes_on && choice.take))) {
+      if (hint.done && hint_wins && !record.hints_inert && (start_hint(win, lent, browser_keys, hint.keys.join(" "), event) || (hint_goes_on && choice.take))) {
         drop_held(record);
         event.preventDefault();
         event.stopPropagation();
@@ -1149,7 +1198,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         return;
       }
       if (!choice.take) {
-        if (choice.unbound && record.hint_held.length === 0 && !(place.panel === "customize" && starts_hint_key(hint_keys, choice.held, token))) fall_through(win, place, choice.held, token, event, count, held_event);
+        if (choice.unbound && record.hint_held.length === 0) fall_through(win, place, choice.held, token, event, count, held_event);
         return;
       }
       // The action runs first, so one that refuses or throws leaves the key to Firefox.
@@ -1160,7 +1209,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
 
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
-      const record = { pending: undefined, hint_held: [], count: [], held_event: undefined, told: undefined };
+      const record = { pending: undefined, hint_held: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined };
       records.set(win, record);
       const guarded = (handler) => (event) => {
         try {

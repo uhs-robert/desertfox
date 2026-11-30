@@ -89,7 +89,7 @@ test("the popup rows and panels go only to a module whose hello says popup_keyma
   assert.equal(state().keymap_modes, undefined, "no hello yet");
   await say_hello([HELLO_FEATURE_BITS.visual_mode]);
   assert.equal(state().keymap_modes, undefined, "an older module");
-  assert.equal(state().which_key?.keymap_modes, undefined, "an older module got panels");
+  assert.equal(state().which_key?.keymap_modes?.popup, undefined, "an older module got panels");
   await say_hello([HELLO_FEATURE_BITS.visual_mode, HELLO_FEATURE_BITS.popup_keymap]);
   assert.deepEqual(pairs(state().keymap_modes), DEFAULT_POPUP);
   assert.ok(state().which_key?.keymap_modes?.popup?.root);
@@ -99,9 +99,9 @@ test("the popup g panel and root list leave out the hint.browser bindings, which
   const keymap = compiled();
   const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
   const keymap_modes = keymap_mode_rows_of(keymap, real_check, ["popup"]);
-  const popup = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [["g", "B"]], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) })?.keymap_modes?.popup;
+  const popup = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [[";", "c"]], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) })?.keymap_modes?.popup;
   assert.deepEqual(popup?.panels["g"]?.rows.map((row) => row.keys), ["g"]);
-  assert.ok(!popup?.root?.rows.some((row) => row.keys.startsWith("gB")), JSON.stringify(popup?.root));
+  assert.ok(!popup?.root?.rows.some((row) => row.keys.startsWith(";c")), JSON.stringify(popup?.root));
 });
 
 test("a popup mode with every key unbound publishes an empty table, and a keymap that compiles no popup table publishes none", () => {

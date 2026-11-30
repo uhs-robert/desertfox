@@ -384,6 +384,12 @@ function start(core) {
     }
   }
 
+  // `help.whichkey` has no row in the item tables, so the mode reads the key off the normal tree. An extension that sends no list for the mode keeps the normal one.
+  function shows_key_list(win, record, token) {
+    const keys = core.walk_tree?.(win)?.children;
+    return is_record(keys) && Object.hasOwn(keys, token) && keys[token]?.native === "help.whichkey" && core.show_root_list?.(win, `keymap:${record.mode}`) === true;
+  }
+
   // about:policies hides a list in place when its tab changes, so a root that stays attached but shows nothing ends the mode too.
   const list_gone = (record) => !record.root.isConnected || !record.root.checkVisibility();
 
@@ -404,6 +410,10 @@ function start(core) {
       }
       const { prefix, prefix_event, count_events } = record.typed;
       let op = op_after(record, table_for(record.mode), token, event);
+      if (op === undefined && shows_key_list(win, record, token)) {
+        record.typed = fresh_typed();
+        return true;
+      }
       // A key that marks no range in item_visual ends the range, and then runs as in item mode.
       if (op === undefined && record.mode === "item_visual") {
         switch_mode(record, "item");
@@ -449,7 +459,7 @@ function start(core) {
     const op = table_for(record.mode).ops.get(row_keys);
     if (op === undefined || op === "none") return { ok: false, error: "The keys do not run here" };
     if (REFUSED_ON_REPLAY.includes(op)) return { ok: false, error: "A macro cannot press a page control" };
-    run_op(record, op, Math.max(1, count));
+    run_op(record, op, Math.min(MAX_COUNT, Math.max(1, count)));
     return { ok: true };
   }
 

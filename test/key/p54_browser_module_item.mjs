@@ -153,6 +153,7 @@ export async function run_cases(context) {
     const search = () =>
       in_selected_page(`(win) => {
         const box = win.document.getElementById("about-config-search");
+        if (!box) throw new Error("about:config has no search box (its risk warning page may be showing)");
         box.focus();
         box.value = "desertfox.itemtest";
         box.dispatchEvent(new win.Event("input", { bubbles: true }));
@@ -187,6 +188,33 @@ export async function run_cases(context) {
     await poll_until("Enter wrote the pref", () => pref(3), { timeout_ms: 5000 });
     expect((await pref(0)) === false && (await pref(2)) === false, "another row's pref changed");
     expect(await mode_is("ITEM")(), "the mode ended after the write");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  const listed_labels = () =>
+    chrome(`(async () => {
+      const host = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
+      return host?.openOrClosedShadowRoot ? [...host.openOrClosedShadowRoot.querySelectorAll(".row .label")].map((label) => label.textContent) : [];
+    })()`);
+
+  await run_case("in item mode on about:config Alt+? lists the item keys, then the range's keys in a range, and keeps the mode", async () => {
+    await config_rows();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    await press_keys("-M", "alt", "?", "-m", "alt");
+    await poll_until("the item list", async () => (await listed_labels()).includes("Select a range of items"), { timeout_ms: 3000 });
+    await press_keys("j");
+    await box_on_row("#prefs > tr", 1);
+    await poll_until("the list to close on j", async () => (await listed_labels()).length === 0, { timeout_ms: 3000 });
+    await press_keys("v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 5000 });
+    await press_keys("-M", "alt", "?", "-m", "alt");
+    await poll_until("the range's list", async () => (await listed_labels()).includes("Swap the ends of the selection"), { timeout_ms: 3000 });
+    expect(await mode_is("VISUAL")(), "Alt+? ended the range");
+    await press_keys("-k", "Escape");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 5000 });
     await press_keys("-k", "Escape");
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
     await close_selected_tab();

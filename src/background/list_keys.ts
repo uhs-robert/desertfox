@@ -18,6 +18,7 @@ import { page_mode_trees_for } from "./page_keymap.ts";
 import { shown_steps } from "../shared/keys/mode_parents.ts";
 import { normal_tree_for, site_columns_for } from "../shared/site/site_columns.ts";
 import { warn_and_go } from "../shared/swallow.ts";
+import type { WorkspaceSlot } from "./workspaces.ts";
 
 // The modes where the matcher reads `"` as the register prefix.
 const REGISTER_PREFIX_MODES: readonly string[] = ["normal", "caret", "visual", "visual_line"];
@@ -112,13 +113,14 @@ export type ListKeysOptions = {
   marks?: () => Promise<MarkItem[]>;
   quickmarks?: () => Promise<QuickmarkTable>;
   macros?: () => Promise<RegisterItem[]>;
+  workspaces?: () => Promise<WorkspaceSlot[]>;
 };
 
 export async function list_keys(
   storage: KeymapStorage,
   find_command: (id: string) => CommandMeta | undefined,
   request: Pick<ListKeys, "mode" | "prefix">,
-  { availability, addresses = [], registers, marks, quickmarks, macros }: ListKeysOptions = {},
+  { availability, addresses = [], registers, marks, quickmarks, macros, workspaces }: ListKeysOptions = {},
 ): Promise<WhichKeyPanel> {
   const keymap = await stored_keymap(storage);
   // The register prefix is no key of the tree: it waits for a register name, so the panel lists the registers that hold something. A user binding of `"` keeps its own tree.
@@ -136,7 +138,31 @@ export async function list_keys(
   const panel = panel_after_prefix(shown, request.prefix, find_command, keymap?.which_key_border);
   const marked = marks ? await with_page_marks(panel, shown, request.prefix, marks) : panel;
   const quickmarked = quickmarks ? await with_quickmarks(marked, shown, request.prefix, quickmarks) : marked;
-  return macros ? with_stored_macros(quickmarked, shown, request.prefix, macros) : quickmarked;
+  const with_macros = macros ? await with_stored_macros(quickmarked, shown, request.prefix, macros) : quickmarked;
+  return workspaces ? with_workspace_names(with_macros, shown, request.prefix, workspaces) : with_macros;
+}
+
+// A slot key reads its workspace's name once the window has workspaces, and a slot with no workspace has no row. The rows are found by their command, so the panel follows a rebound prefix.
+async function with_workspace_names(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], workspaces: () => Promise<WorkspaceSlot[]>): Promise<WhichKeyPanel> {
+  let node: TreeNode | undefined = root;
+  for (const token of prefix) node = node?.kind === "branch" ? node.children[token] : undefined;
+  if (node?.kind !== "branch") return panel;
+  const slot_of = new Map<string, number>();
+  for (const [token, child] of Object.entries(node.children)) {
+    const first = child.kind === "leaf" ? shown_steps(child)[0] : undefined;
+    const slot = first?.invocation.id === "workspace.slot" ? first.invocation.args?.["slot"] : undefined;
+    if (typeof slot === "number") slot_of.set(token_label(token), slot);
+  }
+  if (slot_of.size === 0) return panel;
+  const named = await workspaces().catch(warn_and_go("list_keys.workspaces", [] as WorkspaceSlot[]));
+  if (named.length === 0) return panel;
+  const rows = panel.rows.flatMap((row) => {
+    const slot = slot_of.get(row.keys);
+    if (slot === undefined) return [row];
+    const found = named.find((candidate) => candidate.slot === slot);
+    return found ? [{ ...row, command: found.name, description: "" }] : [];
+  });
+  return { ...panel, rows };
 }
 
 // The capture row `<key>` under `go` and `gn` says a key is expected. Once a quickmark exists the rows name the keys with their addresses.

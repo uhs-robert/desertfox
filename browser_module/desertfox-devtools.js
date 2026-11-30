@@ -146,6 +146,13 @@
       return { ok: true };
     });
 
+    // The key of the page's tree that runs `help.whichkey` lists the table's keys. A DevTools window has no tab browser, so the tree has none there and nothing draws.
+    // The caller lets the keydown go on with its default prevented, as `<A-o>` does, so the menu bar does not read Alt as pressed alone.
+    function shows_key_list(win, token) {
+      const keys = actions.size > 0 ? core.walk_tree?.(win)?.children : undefined;
+      return typeof keys === "object" && keys !== null && typeof token === "string" && Object.hasOwn(keys, token) && keys[token]?.native === "help.whichkey" && core.show_root_list?.(win, "keymap:devtools") === true;
+    }
+
     core.claim_devtools_keys(({ window: win, event, token }) => {
       const taken_by_once = once_walk.answer_key(win, event, token);
       if (taken_by_once !== undefined) return taken_by_once;
@@ -163,6 +170,10 @@
       // The one-shot chord arms in a field too, as on a page. Not on a frame of another process, where the field it would read is out of sight.
       const armed = is_frame(target) ? undefined : once_walk.arm(win, event, token, target);
       if (armed !== undefined) return armed;
+      if (!in_editable(target) && !is_frame(target) && shows_key_list(win, token)) {
+        event.preventDefault();
+        return false;
+      }
       if (event.ctrlKey || event.altKey || event.metaKey) return false;
       const action = actions.get(token);
       // A group key has no row unless the keymap moved the group onto a table key, and then the row wins. A pushed table is the sign of a DesertFox that answers the forwarded keys.
@@ -690,7 +701,7 @@
 
     // A key in the window of an ask or a session: true to take it, false to leave it to DevTools, undefined when no hints hold the window.
     // A letter or a hint key is the session's once labels show, and dropped before. Escape, and a key the hint keymap binds to `mode.escape`, end the hints there.
-    // A key bound to `help.whichkey` ends them and goes on, since DevTools has no which-key panel. Any other key (a modifier chord, an arrow, F6, the context menu key) ends them and goes on too,
+    // A key bound to `help.whichkey` ends them and goes on, since a DevTools window draws no list. Any other key (a modifier chord, an arrow, F6, the context menu key) ends them and goes on too,
     // because it can move the focus out of DevTools, where no key would reach this file to end them.
     // A stray letter right after a text pick is dropped for a moment, so the rest of the typed word does not run DevTools keys.
     function answer_key(win, event, token) {

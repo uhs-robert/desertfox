@@ -712,6 +712,7 @@ test("closing a window renumbers the later windows in one patch of the changed r
   await f.model.start();
   const p = await f.connect_port();
   f.fire("onRemoved", 2, { windowId: 2, isWindowClosing: true });
+  f.set_tabs([tab(1, 1, 0), tab(3, 3, 0), tab(4, 3, 1)]);
   f.set_windows([win(1), win(3)]);
   f.fire("windows.onRemoved", 2);
   await tick();
@@ -1086,6 +1087,25 @@ describe("reconcile against Firefox", () => {
     assert.deepEqual(patch.upserts.map((r) => `${r.window_id}:${r.index}:${r.id}:${r.active}`), ["2:1:2:true"]);
   });
 
+  // The browser module's close move: Firefox reports every tab of the closing window as removed, and the moved tabs come back in the
+  // other window under new ids with no onCreated or onAttached, so only the reconcile after the window's removal finds them.
+  test("tabs moved out of a closing window under new ids appear after the window's removal", async () => {
+    const f = make([tab(1, 1, 0), tab(2, 2, 0), tab(3, 2, 1, { hidden: true })]);
+    await f.model.start();
+    const p = await f.connect_port();
+    f.fire("onRemoved", 2, { windowId: 2, isWindowClosing: true });
+    f.fire("onRemoved", 3, { windowId: 2, isWindowClosing: true });
+    f.set_tabs([tab(1, 1, 0), tab(9, 1, 1, { hidden: true })]);
+    f.set_windows([win(1)]);
+    f.fire("windows.onRemoved", 2);
+    await tick();
+    f.run_timers();
+    await tick();
+    f.run_timers();
+    const upserts = (p.messages as unknown as TabModelMessage[]).flatMap((m) => (m.type === "patch" ? m.upserts.map((r) => `${r.window_id}:${r.index}:${r.id}`) : []));
+    assert.ok(upserts.includes("1:1:9"), `the moved tab never reached the port: ${JSON.stringify(upserts)}`);
+  });
+
   test("a tab whose attach was missed comes back on the next resync", async () => {
     const f = make([...abc(), tab(4, 2, 0)]);
     await f.model.start();
@@ -1197,6 +1217,18 @@ describe("native tab groups", () => {
     f.fire("onUpdated", 2, { splitViewId: -1 }, tab(2, 1, 1, { splitViewId: -1 }));
     f.run_timers();
     assert.deepEqual(patch_of(p.messages[1]).upserts.map((row) => [row.id, row.split_id]), [[1, -1], [2, -1]]);
+  });
+
+  test("a tab carries its hidden flag, and an update that hides it patches the row", async () => {
+    const f = make([tab(1, 1, 0), tab(2, 1, 1)]);
+    await f.model.start();
+    const p = await f.connect_port();
+    const snapshot = p.messages[0];
+    if (snapshot?.type !== "snapshot") return assert.fail("no snapshot");
+    assert.deepEqual(snapshot.tabs.map((row) => row.hidden), [false, false]);
+    f.fire("onUpdated", 2, { hidden: true }, tab(2, 1, 1, { hidden: true }));
+    f.run_timers();
+    assert.deepEqual(patch_of(p.messages[1]).upserts.map((row) => [row.id, row.hidden]), [[2, true]]);
   });
 
   test("a created group patches the table and sends no tab rows", async () => {

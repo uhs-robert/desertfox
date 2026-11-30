@@ -1,0 +1,102 @@
+import { RuntimeRefusal } from "../shared/command.ts";
+import { key_paths } from "../shared/bound_keys.ts";
+import type { CommandMeta } from "../shared/command.ts";
+import type { CompiledKeymap } from "../shared/prefix_tree.ts";
+import { define, registry } from "../shared/registry/builtin.ts";
+import { stored_keymap } from "../background/keymap_source.ts";
+import { show_toast_on_tab } from "../background/browser_deps.ts";
+import { NEW_NAME_PATTERN, normalize_session_name } from "../background/session_store.ts";
+import { browser_workspaces } from "../background/workspace_browser.ts";
+
+// A workspace name follows the session name rule, so a name picked from a list later runs again as typed.
+const NEW_NAME = { name: "name", type: "string", rest: true, main: true, pattern: NEW_NAME_PATTERN } as const;
+
+// The key is the one bound to the slot the old tabs' workspace holds. Without a key the typed command says the same.
+export const first_workspace_notice = (first: string, slot_key: string | undefined) => `Your other tabs are in workspace ${first}. ${slot_key ?? `:workspace.switch ${first}`} shows them`;
+
+export const slot_key = (compiled: CompiledKeymap | undefined, commands: CommandMeta[], slot: number): string | undefined => key_paths(compiled, commands, { mode: "normal", id: "workspace.slot", args: { slot } })[0]?.join("");
+
+// A window's first workspace hides its tabs at once, so a user who never asked for workspaces needs to hear where they went.
+// The asking tab is hidden by then, so the toast goes to the tab the window shows now, and falls back to the bar or a notification.
+// Slots follow creation order, so after a move of an older workspace into a dormant window the old tabs sit in slot 2, not 1.
+async function tell_where_tabs_went(window_id: number | undefined, first: string | undefined): Promise<void> {
+  if (first === undefined || window_id === undefined) return;
+  const [shown] = await browser.tabs.query({ windowId: window_id, active: true });
+  const slot = (await browser_workspaces.slots(window_id)).find((candidate) => candidate.name === first)?.slot;
+  const key = slot === undefined ? undefined : slot_key(await stored_keymap(browser.storage.local), registry.list(), slot);
+  await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", first_workspace_notice(first, key), "info");
+}
+
+define("workspace.new", {
+  label: "New workspace",
+  intent:
+    "Start a workspace in this window and switch to it. It opens in a new tab, and the other tabs hide until you switch back. The first one in a window also puts the open tabs in a workspace of their own, named with the next free number. Pinned tabs show in every workspace. With no name the workspace gets the next free number. Needs the tabHide permission, and private windows have no workspaces.",
+  params: [{ ...NEW_NAME, optional: true, description: "Name the new workspace." }],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.create(ctx.window_id, normalize_session_name(args.name))).first),
+});
+
+define("workspace.switch", {
+  label: "Switch workspace",
+  intent: "Show the named workspace. The tabs of the others hide, and focus goes to the tab you used last there. A workspace that another window hides moves here first, and a workspace that another window shows stays there and that window gets the focus.",
+  params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" }, description: "Switch to the workspace of this name." }],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.bring(ctx.window_id, normalize_session_name(args.name)))?.first),
+});
+
+define("workspace.move", {
+  label: "Move workspace here",
+  intent: "Bring a workspace another window hides here and show it. Its tabs keep their history, and a tab group moves whole when all its tabs belong to the workspace. A workspace that another window shows is not moved: that window gets the focus. Private windows have no workspaces.",
+  params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" }, description: "Move the workspace of this name." }],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.bring(ctx.window_id, normalize_session_name(args.name)))?.first),
+});
+
+define("workspace.slot", {
+  label: "Switch to workspace by slot",
+  intent: "Show the workspace in this slot of the window. Slots count the workspaces of the window in creation order, so closing one moves the later ones down.",
+  params: [{ name: "slot", type: "int", min: 1, description: "Switch to this slot, counted from 1." }],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx, args) => {
+    const found = (await browser_workspaces.slots(ctx.window_id)).find((candidate) => candidate.slot === args.slot);
+    if (!found) throw new RuntimeRefusal(`No workspace in slot ${args.slot}`);
+    await browser_workspaces.switch_to(ctx.window_id, found.name);
+  },
+});
+
+define("workspace.rename", {
+  label: "Rename workspace",
+  intent: "Give the workspace this window shows a new name. Names are unique across windows, ignoring case.",
+  params: [{ ...NEW_NAME, description: "Give the workspace this name." }],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx, args) => {
+    const name = normalize_session_name(args.name);
+    const old_name = await browser_workspaces.rename(ctx.window_id, name);
+    await show_toast_on_tab(ctx, "workspace", `Workspace ${old_name} is now ${name}`, "success");
+  },
+});
+
+define("workspace.open", {
+  label: "Open workspace",
+  intent: "Show a workspace by exact name, or start one. A partial name starts a new one. A workspace of another window moves or gets the focus, as with workspace.switch.",
+  params: [{ ...NEW_NAME, values: { from: "workspaces" }, description: "Switch to, or start, the workspace of this name." }],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.open(ctx.window_id, normalize_session_name(args.name)))?.first),
+});
+
+define("workspace.close", {
+  label: "Close workspace",
+  intent: "Close every tab of a workspace. With no name it closes the shown one. The window shows the workspace you used last first. Pinned tabs stay. The only workspace of a window cannot close.",
+  params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "workspaces" }, description: "Close the workspace of this name." }],
+  bridge: false,
+  runs_in: "background",
+  // A replay after the close would close the next workspace the window shows.
+  repeatable: false,
+  run: async (ctx, args) => void (await browser_workspaces.close(ctx.window_id, normalize_session_name(args.name ?? ""))),
+});

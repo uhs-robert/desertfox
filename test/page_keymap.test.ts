@@ -25,7 +25,7 @@ import type { CompiledKeymap, PageKeymap } from "../src/shared/prefix_tree.ts";
 
 const resolve = () => ({ runs_in: "content" as const, label: "x", count: "ignore" as const });
 const KEYMAP: KeymapConfig = {
-  normal: { j: { id: "a.j" }, k: { id: "a.k" }, gg: { id: "a.gg" }, ",i": { id: "a.ignore" }, "<S-Escape>": { id: "a.leave" }, "<C-v>": { id: "a.v" } },
+  normal: { j: { id: "a.j" }, k: { id: "a.k" }, gg: { id: "a.gg" }, "<S-Escape>": { id: "a.leave" }, "<C-v>": { id: "a.v" } },
   browser: { "<A-j>": { id: "a.tab" } },
 };
 const compile = (site_rules: { site: string; off?: boolean; pass?: string; only?: string }[]) => compile_keymap(KEYMAP, { site_rules }, resolve).compiled;
@@ -62,13 +62,13 @@ test("an only rule keeps the listed keys and frees every other key", async () =>
   assert.equal(is_freed(reply.frees!, "j"), false);
 });
 
-test("an all-off page keeps the whole normal tree, so ,i and the way out stay", async () => {
+test("an all-off page keeps the whole normal tree, so <S-Escape> and the way out stay", async () => {
   const compiled = compile([{ site: "https://a.test/*" }]);
   const reply = (await ask(compiled, "https://a.test/"))!;
   assert.equal(reply.all_off, true);
   assert.equal(reply.frees, undefined);
   assert.deepEqual(reply.keymap.modes.normal, compiled.modes.normal);
-  assert.ok((reply.keymap.modes.normal?.children[","] as { children: Record<string, unknown> }).children["i"]);
+  assert.ok(reply.keymap.modes.normal?.children["<S-Escape>"]);
 });
 
 test("the first matching key rule wins", async () => {
@@ -436,6 +436,29 @@ test("the shipped sheets rows bind x and p to cut and paste on the grid editor, 
   const plain = (await ask(compiled, "https://example.org/"))?.keymap ?? compiled;
   assert.equal(plain.modes.normal?.children["x"]?.kind, "branch");
   assert.equal(plain.modes.normal?.children["p"]?.kind, "branch");
+});
+
+test("the shipped sheets rows give v and V a VISUAL mode: shift arrows, clipboard keys that leave the mode first, and y outside it copies the cell", async () => {
+  const compiled = with_defaults({});
+  for (const url of [SHEETS, SHEETS_DOMAIN]) {
+    const reply = (await ask(compiled, url))!;
+    const normal = reply.keymap.modes.normal!.children;
+    for (const key of ["v", "V"]) assert.deepEqual((normal[key] as TreeLeaf).steps.map((step) => [step.invocation.id, step.invocation.args?.name]), [["mode.site", "visual"]], `${key} on ${url}`);
+    const visual = reply.site_modes!["visual"]!;
+    assert.equal(visual.label, "VISUAL");
+    const steps_of = (key: string) => (visual.tree[key] as TreeLeaf).steps.map((step) => [step.invocation.id, step.invocation.args?.key ?? step.invocation.args?.action ?? step.invocation.args?.name, step.invocation.args?.ctrl, step.invocation.args?.shift]);
+    for (const [key, arrow] of [["h", "ArrowLeft"], ["j", "ArrowDown"], ["k", "ArrowUp"], ["l", "ArrowRight"]] as const) {
+      assert.deepEqual(steps_of(key), [["page.send_key", arrow, false, true]], key);
+      assert.deepEqual(steps_of(`<C-${key}>`), [["page.send_key", arrow, true, true]], `<C-${key}>`);
+    }
+    for (const [key, action] of [["x", "cut"], ["y", "copy"], ["p", "paste"]] as const) {
+      assert.deepEqual(steps_of(key), [["mode.site", "off", undefined, undefined], ["page.clipboard", action, undefined, undefined]], `${key} leaves the mode before the clipboard action`);
+    }
+    // Escape has no bind of its own: the generic mode exit takes it, and no collapse key follows.
+    assert.equal(visual.tree["<Escape>"], undefined);
+    const copy = normal["y"] as TreeLeaf;
+    assert.deepEqual(copy.steps.map((step) => [step.invocation.id, step.invocation.args?.action]), [["page.clipboard", "copy"]]);
+  }
 });
 
 test("the shipped sheets rows turn escape_to_page and the parked cell editor rule on, a user row beats it, and no other page gets it", async () => {

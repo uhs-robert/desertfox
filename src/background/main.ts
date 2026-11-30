@@ -21,6 +21,7 @@ import { make_favicon_saver, redraw_icon_png } from "./favicon_saver.ts";
 import { shared_previous_tabs } from "./previous_tab.ts";
 import { shared_last_used_tabs } from "./last_used_tab.ts";
 import { browser_discard_deps } from "./tab_discard.ts";
+import { browser_workspaces, wire_workspace_events } from "./workspace_browser.ts";
 import { browser_complete_items_deps, create_complete_items, fallback_history } from "./complete_items.ts";
 import { browser_tab_action_deps } from "./tab_actions.ts";
 import { create_open_help } from "./open_help.ts";
@@ -305,6 +306,7 @@ const complete_items = create_complete_items({
   quality_levels: async (tab_id) => quality_rows(await ignore_refusal(ask_quality_in_tab(tab_id, { type: "quality_apply", op: "list", value: undefined, times: 1 }))),
   quickmarks: async (is_private) => quickmark_list_rows(await browser_quickmark_store.table((await get_config()).quickmarks, is_private)),
   saved_quickmarks: async (is_private) => quickmark_list_rows(await browser_quickmark_store.saved(is_private)),
+  workspaces: (window_id) => browser_workspaces.listing(window_id),
   quickmark_table: async (is_private) => browser_quickmark_store.table((await get_config()).quickmarks, is_private),
   read_tab: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)),
   discard: browser_discard_deps,
@@ -327,6 +329,8 @@ browser.windows.onRemoved.addListener((window_id) => {
   void last_used_tabs.window_removed(window_id);
   void tab_visual.forget_window(window_id).catch(warn_and_go("tab_visual.forget_window"));
 });
+
+void wire_workspace_events(browser, browser_workspaces);
 
 const inspect_relay = create_inspect_relay(browser.storage.session, Date.now);
 // Only the extension's own devtools page may register, because a content script can open a port too.

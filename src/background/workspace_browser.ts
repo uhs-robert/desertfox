@@ -1,0 +1,633 @@
+// The browser side of workspaces: the Firefox calls behind `WorkspaceDeps`, one turn queue per window, the reconcile and the commands' steps.
+// The plans are pure, in `workspaces.ts`. Behavior: `docs/design/interfaces_tabs.md`, "Workspaces".
+
+import { RuntimeRefusal } from "../shared/command.ts";
+import { WORKSPACE_MOVING_STORAGE_KEY, WORKSPACE_SEEN_STORAGE_KEY, WORKSPACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { ignore_refusal, warn_and_go } from "../shared/swallow.ts";
+import type { SessionStorage } from "./session_store.ts";
+import { create_write_queue } from "./store_turns.ts";
+import { read_recent_window_ids } from "./window_focus.ts";
+import { ACTIVE_WORKSPACE_WINDOW_VALUE, default_name, find_by_name, plan_close, plan_move, plan_reconcile, plan_switch, slots_of, read_registry, registry_value, with_ids, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
+import type { ReconcileOptions, WorkspaceEntry, WorkspaceSlot, WorkspaceTab } from "./workspaces.ts";
+
+export type WorkspaceDeps = {
+  // Undefined for a window that is gone.
+  window_of: (window_id: number) => Promise<{ incognito: boolean } | undefined>;
+  normal_window_ids: () => Promise<number[]>;
+  tabs_of: (window_id: number) => Promise<Omit<WorkspaceTab, "workspace">[]>;
+  read_tag: (tab_id: number) => Promise<string | undefined>;
+  write_tag: (tab_id: number, workspace: string) => Promise<void>;
+  remove_tag: (tab_id: number) => Promise<void>;
+  read_active: (window_id: number) => Promise<string | undefined>;
+  write_active: (window_id: number, workspace: string) => Promise<void>;
+  hide: (tab_ids: number[]) => Promise<void>;
+  show: (tab_ids: number[]) => Promise<void>;
+  activate: (tab_id: number) => Promise<void>;
+  create_tab: (window_id: number) => Promise<number>;
+  remove: (tab_ids: number[]) => Promise<void>;
+  // A move into another window shows the tab and keeps its id and values. Both name the window, because a group call without one
+  // acts on the focused window.
+  move_group: (group_id: number, window_id: number) => Promise<void>;
+  move_tab: (tab_id: number, window_id: number) => Promise<void>;
+  // Undefined for a tab that is gone.
+  window_of_tab: (tab_id: number) => Promise<number | undefined>;
+  focus_window: (window_id: number) => Promise<void>;
+  // Window ids, the one focused last first.
+  recent_window_ids: () => Promise<number[]>;
+  new_id: () => string;
+  local: SessionStorage;
+  session: SessionStorage;
+};
+
+// The ids each window held at its last reconcile, in `storage.session`, so a tab close can tell which workspace lost its last tab.
+type SeenIds = Record<string, string[]>;
+
+// Tab id to workspace id, for the tabs a move sent whose attach has not run yet (`WORKSPACE_MOVING_STORAGE_KEY`).
+type MovingTabs = Record<string, string>;
+
+// The window that holds a tab of a workspace, and whether it shows it.
+type Place = { window_id: number; shown: boolean };
+
+export const NO_WORKSPACES = "This window has no workspaces. Start one with :workspace.new";
+
+export function create_workspaces(deps: WorkspaceDeps) {
+  const window_turns = new Map<number, ReturnType<typeof create_write_queue>>();
+  // The registry and the seen ids are global, so every window's turn writes them through this one queue.
+  const registry_turn = create_write_queue();
+
+  function in_window<T>(window_id: number, job: () => Promise<T>): Promise<T> {
+    let turn = window_turns.get(window_id);
+    if (!turn) window_turns.set(window_id, (turn = create_write_queue()));
+    return turn(job);
+  }
+
+  const read_entries = async () => read_registry(await deps.local.get(WORKSPACES_STORAGE_KEY));
+  const write_entries = (entries: readonly WorkspaceEntry[]) => deps.local.set(WORKSPACES_STORAGE_KEY, registry_value(entries));
+
+  async function tagged_tabs(window_id: number): Promise<WorkspaceTab[]> {
+    const tabs = await deps.tabs_of(window_id);
+    return Promise.all(tabs.map(async (tab) => ({ ...tab, workspace: await ignore_refusal(deps.read_tag(tab.id)) })));
+  }
+
+  // Read again just before the write: session restore can fill a tab's value after the first read, and that value wins.
+  // Returns false when a value arrived, so the caller plans again with it.
+  async function tag_if_untagged(tab_id: number, workspace: string): Promise<boolean> {
+    if ((await ignore_refusal(deps.read_tag(tab_id))) !== undefined) return false;
+    await ignore_refusal(deps.write_tag(tab_id, workspace));
+    return true;
+  }
+
+  // The ids a `create` has written to the registry but not yet given a tab, so no other window's name check takes their names.
+  const creating = new Set<string>();
+
+  async function ids_on_tabs(skip_window?: number): Promise<Set<string>> {
+    const ids = new Set<string>();
+    for (const window_id of await deps.normal_window_ids()) if (window_id !== skip_window) for (const id of workspaces_in(await tagged_tabs(window_id))) ids.add(id);
+    return ids;
+  }
+
+  const live_ids = async (skip_window?: number): Promise<Set<string>> => new Set([...creating, ...(await ids_on_tabs(skip_window))]);
+
+  const read_moving = async () => ((await deps.session.get(WORKSPACE_MOVING_STORAGE_KEY)) ?? {}) as MovingTabs;
+  const change_moving = (change: (moving: MovingTabs) => MovingTabs) => registry_turn(async () => deps.session.set(WORKSPACE_MOVING_STORAGE_KEY, change(await read_moving())));
+  const without_tabs = (tab_ids: readonly number[]) => (moving: MovingTabs) => Object.fromEntries(Object.entries(moving).filter(([tab_id]) => !tab_ids.includes(Number(tab_id))));
+
+  // Gives each id on a tab an entry, and ends the workspaces that lost their last tab in this window and have none in another.
+  // A window that closes ends nothing: reopening it brings its hidden tabs back.
+  const settle_registry = (window_id: number, present: Set<string>) =>
+    registry_turn(async () => {
+      const seen = ((await deps.session.get(WORKSPACE_SEEN_STORAGE_KEY)) ?? {}) as SeenIds;
+      const before = seen[window_id] ?? [];
+      const gone = before.filter((id) => !present.has(id));
+      if (gone.length > 0 || before.length !== present.size) await deps.session.set(WORKSPACE_SEEN_STORAGE_KEY, { ...seen, [window_id]: [...present] });
+      const entries = await read_entries();
+      const elsewhere = gone.length === 0 ? new Set<string>() : await live_ids(window_id);
+      const kept = with_ids(entries, present).filter((entry) => !gone.includes(entry.id) || elsewhere.has(entry.id));
+      if (kept.length !== entries.length || kept.some((entry, at) => entry !== entries[at])) await write_entries(kept);
+    });
+
+  // A dormant window's start: its untagged visible tabs join `first_id`, which the window then shows. A command also takes discarded
+  // tabs. A wake does not, because a restored tab's value can still arrive (the rule `plan_reconcile` keeps).
+  async function fill_first_workspace(window_id: number, first_id: string, { tag_discarded }: { tag_discarded: boolean }): Promise<void> {
+    const tabs = await tagged_tabs(window_id);
+    const discarded = new Set(tabs.filter((tab) => tab.discarded).map((tab) => tab.id));
+    for (const tab_id of plan_switch(first_id, tabs).tag_left) if (tag_discarded || !discarded.has(tab_id)) await tag_if_untagged(tab_id, first_id);
+    // A dormant window has no seen record, so the reconcile's stray check skips it. Its reopened tabs settle here.
+    await settle_strays(window_id, first_id, tabs.filter((tab) => !tab.hidden && !tab.pinned && tab.workspace !== undefined));
+    await deps.write_active(window_id, first_id);
+  }
+
+  // The windows the next reconcile may wake: only a window close sets them, because only the browser module's close move brings
+  // another workspace's tabs into a dormant window, and reading every tab's value on each event there would cost every user.
+  // It lives only in memory on purpose: it is set and used within one close's handling, and losing it leaves the window dormant until the next close.
+  const wake_wanted = new Set<number>();
+
+  // A dormant window starts workspaces as its first `create` would, with the default name, which it then shows.
+  async function start_first_workspace(window_id: number, options: { tag_discarded: boolean }): Promise<WorkspaceEntry> {
+    const first = await registry_turn(async () => {
+      const live = await live_ids();
+      const entries = await read_entries();
+      const entry = { id: deps.new_id(), name: default_name(entries.filter((each) => live.has(each.id))) };
+      await write_entries([...entries.filter((each) => live.has(each.id) || !find_by_name([entry], each.name)), entry]);
+      creating.add(entry.id);
+      return entry;
+    });
+    try {
+      await fill_first_workspace(window_id, first.id, options);
+    } finally {
+      creating.delete(first.id);
+    }
+    return first;
+  }
+
+  // Undefined when the dormant window holds no hidden tab of a workspace. A shown tagged tab alone never wakes it: a closed tab reopened there brings its value back.
+  async function wake_if_holding(window_id: number): Promise<string | undefined> {
+    if (!(await tagged_tabs(window_id)).some((tab) => tab.hidden && tab.workspace !== undefined)) return undefined;
+    return (await start_first_workspace(window_id, { tag_discarded: false })).id;
+  }
+
+  // A shown tab with the id of a workspace this window did not hold at its last reconcile and another window holds joins the shown
+  // workspace, as a dragged-in tab does. That is a closed tab of another window reopened here. Followed instead, it would make the
+  // window show a workspace that another window shows or hides. The tabs of a move are the exception, because they are meant to arrive.
+  // Returns true when it wrote a tag, so the caller reads the window again.
+  async function take_strays(window_id: number, window_active: string, tabs: readonly WorkspaceTab[]): Promise<boolean> {
+    const strangers = tabs.filter((tab) => !tab.hidden && !tab.pinned && tab.workspace !== undefined && tab.workspace !== window_active);
+    if (strangers.length === 0) return false;
+    const seen_here = (((await deps.session.get(WORKSPACE_SEEN_STORAGE_KEY)) ?? {}) as SeenIds)[window_id];
+    // No record yet: this background has not reconciled the window, or Firefox cleared `storage.session` (an update or a restart).
+    // A shown tab of another workspace then is as likely a move cut short as a reopened tab, and keeping its tag loses nothing.
+    if (seen_here === undefined) return false;
+    const held = new Set(seen_here);
+    return settle_strays(window_id, window_active, strangers.filter((tab) => !held.has(tab.workspace!)));
+  }
+
+  async function settle_strays(window_id: number, workspace: string, candidates: readonly WorkspaceTab[]): Promise<boolean> {
+    const moving = await read_moving();
+    const new_here = candidates.filter((tab) => !(tab.id in moving));
+    if (new_here.length === 0) return false;
+    // Not `live_ids`: a workspace this window is creating right now counts as held there, and its own tabs are no strays.
+    const elsewhere = await ids_on_tabs(window_id);
+    const strays = new_here.filter((tab) => elsewhere.has(tab.workspace!));
+    for (const tab of strays) await ignore_refusal(deps.write_tag(tab.id, workspace));
+    return strays.length > 0;
+  }
+
+  async function reconcile_now(window_id: number, options: ReconcileOptions = {}): Promise<void> {
+    const may_wake = wake_wanted.delete(window_id);
+    const window = await deps.window_of(window_id);
+    if (!window || window.incognito) return;
+    const window_active = (await deps.read_active(window_id)) ?? (may_wake ? await wake_if_holding(window_id) : undefined);
+    if (window_active === undefined) return;
+    let tabs = await tagged_tabs(window_id);
+    if (await take_strays(window_id, window_active, tabs)) tabs = await tagged_tabs(window_id);
+    let plan = plan_reconcile(window_active, tabs, options);
+    if (plan.activate !== undefined) {
+      await ignore_refusal(deps.activate(plan.activate));
+      tabs = await tagged_tabs(window_id);
+      plan = plan_reconcile(window_active, tabs, options);
+    }
+    let tagged_all = true;
+    for (const tab_id of plan.tag) tagged_all = (await tag_if_untagged(tab_id, plan.active)) && tagged_all;
+    if (!tagged_all) {
+      tabs = await tagged_tabs(window_id);
+      plan = plan_reconcile(window_active, tabs, options);
+    }
+    for (const tab_id of plan.untag) await ignore_refusal(deps.remove_tag(tab_id));
+    if (plan.active !== window_active) await deps.write_active(window_id, plan.active);
+    if (plan.show.length > 0) await ignore_refusal(deps.show(plan.show));
+    // A tab the user activated after the read is skipped by Firefox without an error. Its onActivated turn runs next and heals it.
+    if (plan.hide.length > 0) await ignore_refusal(deps.hide(plan.hide));
+    await settle_registry(window_id, new Set([...workspaces_in(tabs), plan.active]));
+  }
+
+  async function ready_window(window_id: number | undefined): Promise<number> {
+    if (window_id === undefined) throw new RuntimeRefusal("No window to act on");
+    const window = await deps.window_of(window_id);
+    if (!window) throw new RuntimeRefusal("The window is gone");
+    if (window.incognito) throw new RuntimeRefusal("Workspaces are not available in private windows");
+    return window_id;
+  }
+
+  async function active_of(window_id: number): Promise<string> {
+    const active = await deps.read_active(window_id);
+    if (active === undefined) throw new RuntimeRefusal(NO_WORKSPACES);
+    return active;
+  }
+
+  // A name held only by a workspace with no open tab is free: the old entry drops, and a window reopened later names that workspace again.
+  async function free_name(entries: WorkspaceEntry[], name: string, live: Set<string>, own_id?: string): Promise<WorkspaceEntry[]> {
+    const holder = find_by_name(entries, name);
+    if (!holder || holder.id === own_id) return entries;
+    if (live.has(holder.id)) throw new RuntimeRefusal(`A workspace named "${holder.name}" exists`);
+    return entries.filter((entry) => entry !== holder);
+  }
+
+  // The order keeps a crash safe: up to the window value write the active tab still names the left workspace, so the next reconcile
+  // undoes the switch, and after the activation it names the target, so the next reconcile finishes it.
+  async function switch_now(window_id: number, target: string): Promise<void> {
+    const left = await active_of(window_id);
+    const plan = plan_switch(target, await tagged_tabs(window_id));
+    for (const tab_id of plan.tag_left) await tag_if_untagged(tab_id, left);
+    await deps.write_active(window_id, target);
+    const activated = plan.activate !== undefined && (await ignore_refusal(deps.activate(plan.activate).then(() => true)));
+    if (!activated) await tag_if_untagged(await deps.create_tab(window_id), target);
+    await reconcile_now(window_id, { tag_discarded: true });
+  }
+
+  // At most one reconcile waits per window: a reconcile reads everything fresh, so a burst of events (a held tab key) needs only one.
+  const waiting_reconcile = new Map<number, Promise<void>>();
+  function reconcile(window_id: number): Promise<void> {
+    const waiting = waiting_reconcile.get(window_id);
+    if (waiting) return waiting;
+    const queued = in_window(window_id, () => {
+      waiting_reconcile.delete(window_id);
+      return reconcile_now(window_id);
+    }).catch(warn_and_go("workspace reconcile"));
+    waiting_reconcile.set(window_id, queued);
+    return queued;
+  }
+
+  // The window's first workspace is named when this call starts it, so the command can say where the old tabs went.
+  type Created = { name: string; first: string | undefined };
+
+  // The steps of `create`, `switch_to`, `open` and `close` run inside the window's turn. `open` chooses between two of them, so the choice and the step share one turn.
+  async function create_now(window_id: number, name: string): Promise<Created> {
+    const window_active = await deps.read_active(window_id);
+    const { first, next } = await registry_turn(async () => {
+      const live = await live_ids();
+      let entries = await read_entries();
+      if (name !== "") entries = await free_name(entries, name, live);
+      // Default numbers count only names a workspace with an open tab holds, and the asked name is held back from the open tabs.
+      const held = entries.filter((entry) => live.has(entry.id));
+      const first = window_active === undefined ? { id: deps.new_id(), name: default_name(name === "" ? held : [...held, { id: "", name }]) } : undefined;
+      const next = { id: deps.new_id(), name: name === "" ? default_name(first ? [...held, first] : held) : name };
+      const taken = [first, next].flatMap((entry) => (entry ? [entry] : []));
+      const kept = entries.filter((entry) => live.has(entry.id) || !find_by_name(taken, entry.name));
+      await write_entries([...kept, ...taken]);
+      for (const entry of taken) creating.add(entry.id);
+      return { first, next };
+    });
+    try {
+      if (first) await fill_first_workspace(window_id, first.id, { tag_discarded: true });
+      await switch_now(window_id, next.id);
+    } finally {
+      creating.delete(next.id);
+      if (first) creating.delete(first.id);
+    }
+    return { name: next.name, first: first?.name };
+  }
+
+  async function switch_to_now(window_id: number, name: string): Promise<void> {
+    const active = await active_of(window_id);
+    const entry = find_by_name(await read_entries(), name);
+    if (!entry) throw new RuntimeRefusal(`No workspace named "${name}"`);
+    if (entry.id === active) return;
+    if (!workspaces_in(await tagged_tabs(window_id)).has(entry.id)) throw new RuntimeRefusal(`Workspace "${entry.name}" is not in this window`);
+    await switch_now(window_id, entry.id);
+  }
+
+  // Sends the tabs of the workspaces from one window to the other, inside the turns of both, groups whole where they can. The tabs arrive
+  // shown, and the caller hides or shows them in the same turn. Returns how many tabs arrived.
+  async function move_workspaces(workspace_ids: ReadonlySet<string>, from: number, to: number): Promise<number> {
+    const tabs = await tagged_tabs(from);
+    const carried = tabs.filter((tab) => !tab.pinned && tab.workspace !== undefined && workspace_ids.has(tab.workspace));
+    if (carried.length === 0) return 0;
+    // Stored before the first move, so the attach events and a background that restarts mid-move keep the tags.
+    await change_moving((moving) => ({ ...moving, ...Object.fromEntries(carried.map((tab) => [tab.id, tab.workspace!])) }));
+    // One call per tab or group: a tab that closed meanwhile makes Firefox refuse a whole batch.
+    for (const step of plan_move(workspace_ids, tabs)) await ignore_refusal("group" in step ? deps.move_group(step.group, to) : deps.move_tab(step.tab, to));
+    const arrived = new Set((await deps.tabs_of(to)).map((tab) => tab.id));
+    // Firefox keeps the values on a move. A tab whose value did not come along gets it again.
+    for (const tab of carried) if (arrived.has(tab.id) && (await ignore_refusal(deps.read_tag(tab.id))) !== tab.workspace) await ignore_refusal(deps.write_tag(tab.id, tab.workspace!));
+    // A tab that stayed gets no attach event to take its entry.
+    const stayed = carried.filter((tab) => !arrived.has(tab.id)).map((tab) => tab.id);
+    if (stayed.length > 0) await change_moving(without_tabs(stayed));
+    return carried.length - stayed.length;
+  }
+
+  // Both windows' turns, taken in id order, so two moves between the same windows in opposite directions cannot wait on each other.
+  function in_windows<T>(window_ids: readonly number[], job: () => Promise<T>): Promise<T> {
+    const [first, ...rest] = [...new Set(window_ids)].sort((a, b) => a - b);
+    if (first === undefined) return job();
+    return in_window(first, () => in_windows(rest, job));
+  }
+
+  // The window to check first is the caller's, so a workspace with tabs in two windows (a move cut short) stays where it is shown.
+  // A dormant window is no workspace's home: a tagged tab there is a closed tab reopened, which its stray check never ran on.
+  async function locate(workspace_id: string, first_window: number): Promise<Place | undefined> {
+    const window_ids = await deps.normal_window_ids();
+    for (const window_id of [first_window, ...window_ids.filter((id) => id !== first_window)]) {
+      if (!window_ids.includes(window_id)) continue;
+      const shown = await deps.read_active(window_id);
+      if (shown === undefined || !workspaces_in(await tagged_tabs(window_id)).has(workspace_id)) continue;
+      return { window_id, shown: shown === workspace_id };
+    }
+    return undefined;
+  }
+
+  // The workspaces of the window other than the one it shows, by its tabs. Empty for a dormant window.
+  async function hidden_workspaces(window_id: number): Promise<Set<string>> {
+    const active = await deps.read_active(window_id);
+    if (active === undefined) return new Set();
+    return new Set([...workspaces_in(await tagged_tabs(window_id))].filter((id) => id !== active));
+  }
+
+  async function bring_now(window_id: number, entry: WorkspaceEntry, from: number): Promise<Created | undefined> {
+    // A tab the user selected meanwhile may show the workspace. The reconcile makes the window follow it before the place is read.
+    await reconcile_now(from);
+    // Checked again inside the turns: since it was found, the workspace can have moved, ended, or been shown by its window.
+    const place = await locate(entry.id, from);
+    if (place?.window_id !== from) throw new RuntimeRefusal(`Workspace "${entry.name}" moved meanwhile`);
+    if (place.shown) return void (await deps.focus_window(from));
+    const first = (await deps.read_active(window_id)) === undefined ? await start_first_workspace(window_id, { tag_discarded: true }) : undefined;
+    if ((await move_workspaces(new Set([entry.id]), from, window_id)) === 0) throw new RuntimeRefusal(`Firefox moved no tab of "${entry.name}"`);
+    await switch_now(window_id, entry.id);
+    return { name: entry.name, first: first?.name };
+  }
+
+  // Shows the named workspace wherever it is: a workspace of this window shows, one another window hides moves here, and the window that
+  // shows one gets the focus. Undefined when nothing moved.
+  async function bring(window_id: number, name: string): Promise<Created | undefined> {
+    const entry = find_by_name(await read_entries(), name);
+    if (!entry) throw new RuntimeRefusal(`No workspace named "${name}"`);
+    const place = await locate(entry.id, window_id);
+    if (!place) throw new RuntimeRefusal(`Workspace "${entry.name}" has no open tab`);
+    if (place.window_id === window_id) return void (await in_window(window_id, () => switch_to_now(window_id, entry.name)));
+    if (place.shown) return void (await deps.focus_window(place.window_id));
+    return in_windows([place.window_id, window_id], () => bring_now(window_id, entry, place.window_id));
+  }
+
+  async function other_window(window_id: number): Promise<number | undefined> {
+    const others = (await deps.normal_window_ids()).filter((id) => id !== window_id);
+    return (await deps.recent_window_ids()).find((id) => others.includes(id)) ?? others[0];
+  }
+
+  const slots_now = async (window_id: number): Promise<WorkspaceSlot[]> => ((await deps.read_active(window_id)) === undefined ? [] : slots_of(await read_entries(), workspaces_in(await tagged_tabs(window_id))));
+
+  const commands = {
+    reconcile,
+
+    reconcile_all: async () => void (await Promise.all((await deps.normal_window_ids()).map(reconcile))),
+
+    // After a window close: the browser module's move can have brought hidden workspace tabs into a dormant window.
+    reconcile_after_close: async () => {
+      const window_ids = await deps.normal_window_ids();
+      for (const window_id of window_ids) wake_wanted.add(window_id);
+      await Promise.all(window_ids.map(reconcile));
+    },
+
+    // A tab the user dragged in joins the window's shown workspace, or none in a window with no workspaces. Its old id means nothing here.
+    // A tab a workspace move sent keeps its workspace. The move's own turn reconciled the window already, so the attaches of a move share
+    // one waiting reconcile. Its entry goes only after that reconcile, which would otherwise take the tab for a stray.
+    attached: async (tab_id: number, window_id: number) => {
+      const carried = await in_window(window_id, async () => {
+        const window = await deps.window_of(window_id);
+        if (!window || window.incognito) return undefined;
+        const carried = (await read_moving())[tab_id];
+        if (carried !== undefined) {
+          await ignore_refusal(deps.write_tag(tab_id, carried));
+          return carried;
+        }
+        const active = await deps.read_active(window_id);
+        await ignore_refusal(active === undefined ? deps.remove_tag(tab_id) : deps.write_tag(tab_id, active));
+        await reconcile_now(window_id);
+        return undefined;
+      }).catch(warn_and_go("workspace attach", undefined));
+      if (carried === undefined) return;
+      await reconcile(window_id);
+      // Inside the turn, and only while the tab is here: a second move that took it on has an entry of its own for the next attach.
+      await in_window(window_id, async () => {
+        if ((await deps.window_of_tab(tab_id)) === window_id) await change_moving(without_tabs([tab_id]));
+      }).catch(warn_and_go("workspace attach"));
+    },
+
+    // At the start: a move that a background restart cut short left entries whose attach events went to the old background. The
+    // reconcile after this leaves those tabs out of its stray check, so they stay in their workspace. Returns the tabs.
+    restore_moves: () =>
+      registry_turn(async () => {
+        const moving = await read_moving();
+        for (const [tab_id, workspace] of Object.entries(moving)) await ignore_refusal(deps.write_tag(Number(tab_id), workspace));
+        return Object.keys(moving).map(Number);
+      }).catch(warn_and_go("workspace restore_moves", [])),
+
+    // Drops only the entries `restore_moves` found: a command can start a move while the start still reconciles, and its attach
+    // events have yet to read their entries.
+    finish_moves: (tab_ids: readonly number[]) => (tab_ids.length === 0 ? Promise.resolve() : change_moving(without_tabs(tab_ids)).catch(warn_and_go("workspace finish_moves"))),
+
+    window_removed: (window_id: number) => {
+      window_turns.delete(window_id);
+      waiting_reconcile.delete(window_id);
+      return registry_turn(async () => {
+        const seen = ((await deps.session.get(WORKSPACE_SEEN_STORAGE_KEY)) ?? {}) as SeenIds;
+        if (!(window_id in seen)) return;
+        delete seen[window_id];
+        await deps.session.set(WORKSPACE_SEEN_STORAGE_KEY, seen);
+      }).catch(warn_and_go("workspace window_removed"));
+    },
+
+    // The first new in a window puts its tabs in a workspace of their own before it opens the new one.
+    create: async (ctx_window_id: number | undefined, name: string): Promise<Created> => {
+      const window_id = await ready_window(ctx_window_id);
+      return in_window(window_id, () => create_now(window_id, name));
+    },
+
+    switch_to: async (ctx_window_id: number | undefined, name: string): Promise<void> => {
+      const window_id = await ready_window(ctx_window_id);
+      await in_window(window_id, () => switch_to_now(window_id, name));
+    },
+
+    bring: async (ctx_window_id: number | undefined, name: string): Promise<Created | undefined> => bring(await ready_window(ctx_window_id), name),
+
+    // Before a close takes every shown tab, which makes Firefox close the window: the window shows the workspace used last, as `close`
+    // does, so only the shown workspace ends. False when the window has no other workspace, and the window then closes.
+    // A switch that ran since the close read its tabs can have shown another workspace already. Its tabs then keep the window open.
+    show_another: async (window_id: number, closing: readonly number[]): Promise<boolean> => {
+      const window = await deps.window_of(window_id);
+      if (!window || window.incognito) return false;
+      return in_window(window_id, async () => {
+        const active = await deps.read_active(window_id);
+        if (active === undefined) return false;
+        const staying = (await tagged_tabs(window_id)).filter((tab) => !closing.includes(tab.id));
+        if (staying.some((tab) => !tab.pinned && !tab.hidden)) return true;
+        const next = plan_close(active, active, staying)?.show_first;
+        if (next === undefined) return false;
+        await switch_now(window_id, next);
+        return true;
+      });
+    },
+
+    // Before DesertFox closes a window: its hidden workspaces go to the window focused last, which hides them again in the same turn.
+    // The browser module's own move on close then finds nothing left to move. A dormant target starts workspaces first, as a wake does.
+    move_out: async (window_id: number): Promise<void> => {
+      const window = await deps.window_of(window_id);
+      // Checked before the turns too, so a window with no hidden workspace never waits behind the target's queue.
+      if (!window || window.incognito || (await hidden_workspaces(window_id)).size === 0) return;
+      const target = await other_window(window_id);
+      if (target === undefined) return;
+      await in_windows([window_id, target], async () => {
+        // A tab the user selected meanwhile may show another workspace. The reconcile makes the window follow it before the move picks.
+        await reconcile_now(window_id);
+        const leaving = await hidden_workspaces(window_id);
+        if (leaving.size === 0) return;
+        if ((await deps.read_active(target)) === undefined) await start_first_workspace(target, { tag_discarded: false });
+        await move_workspaces(leaving, window_id, target);
+        await reconcile_now(target);
+      });
+    },
+
+    // The completion rows: this window's workspaces in slot order, then the ones other windows hold, which `bring` moves or focuses.
+    // It reads without a turn, as `slots` does.
+    listing: async (window_id: number | undefined): Promise<{ name: string; description: string }[]> => {
+      const rows = (window_id === undefined ? [] : await slots_now(window_id)).map(({ slot, name }) => ({ name, description: `slot ${slot}` }));
+      const entries = await read_entries();
+      for (const other of await deps.normal_window_ids()) {
+        if (other === window_id) continue;
+        // A dormant window is no workspace's home (see `locate`), and skipping it spares reading its tabs.
+        const shown = await deps.read_active(other);
+        if (shown === undefined) continue;
+        const held = workspaces_in(await tagged_tabs(other));
+        for (const entry of entries) if (held.has(entry.id) && !rows.some((row) => row.name === entry.name)) rows.push({ name: entry.name, description: entry.id === shown ? "shown in another window" : "in another window" });
+      }
+      return rows;
+    },
+
+    // The workspaces this window holds in slot order, for the slot keys, the picker and the which-key rows. Empty where the window has none.
+    // It reads without a turn: a list that is a moment old is harmless, and a which-key panel must not wait behind a switch.
+    slots: async (window_id: number | undefined): Promise<WorkspaceSlot[]> => (window_id === undefined ? [] : slots_now(window_id)),
+
+    // Closes the tabs of the named workspace, or of the shown one. The window shows another workspace first, so Firefox does not pick a
+    // tab to activate. The registry entry ends with the last tab, as with any workspace.
+    close: async (ctx_window_id: number | undefined, name: string): Promise<string> => {
+      const window_id = await ready_window(ctx_window_id);
+      return in_window(window_id, async () => {
+        const active = await active_of(window_id);
+        const entries = await read_entries();
+        const entry = name === "" ? entries.find((candidate) => candidate.id === active) : find_by_name(entries, name);
+        if (!entry) throw new RuntimeRefusal(`No workspace named "${name}"`);
+        const tabs = await tagged_tabs(window_id);
+        if (!workspaces_in(tabs).has(entry.id) && entry.id !== active) throw new RuntimeRefusal(`Workspace "${entry.name}" is not in this window`);
+        const plan = plan_close(entry.id, active, tabs);
+        if (!plan) throw new RuntimeRefusal(`"${entry.name}" is the only workspace in this window`);
+        if (plan.show_first !== undefined) await switch_now(window_id, plan.show_first);
+        // The switch tagged the tabs opened since the last reconcile with the workspace it left, so the tabs to close are read again.
+        // An unloaded tab with no readable value may still get its workspace from session restore, so it is never closed.
+        const unreadable = new Set(tabs.filter((tab) => !tab.pinned && tab.workspace === undefined && tab.discarded).map((tab) => tab.id));
+        const still_closing = async () => (await tagged_tabs(window_id)).filter((tab) => !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id));
+        // One tab at a time: a tab that closed meanwhile makes Firefox refuse a whole batch, and nothing would close.
+        for (const tab of await still_closing()) await ignore_refusal(deps.remove([tab.id]));
+        const after = await tagged_tabs(window_id);
+        const left = after.filter((tab) => !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id));
+        if (left.length > 0) throw new RuntimeRefusal(`${left.length} ${left.length === 1 ? "tab" : "tabs"} of "${entry.name}" stayed open`);
+        // Only the shown workspace's close tags the skipped tabs with it, so only then did they belong to it.
+        const skipped = plan.show_first === undefined ? [] : after.filter((tab) => unreadable.has(tab.id));
+        if (skipped.length > 0) throw new RuntimeRefusal(`${skipped.length} unloaded ${skipped.length === 1 ? "tab" : "tabs"} stayed in "${entry.name}"`);
+        return entry.name;
+      });
+    },
+
+    rename: async (ctx_window_id: number | undefined, name: string): Promise<string> => {
+      const window_id = await ready_window(ctx_window_id);
+      return in_window(window_id, async () => {
+        const active = await active_of(window_id);
+        return registry_turn(async () => {
+          const entries = await free_name(with_ids(await read_entries(), [active]), name, await live_ids(), active);
+          const old_name = entries.find((entry) => entry.id === active)?.name ?? "";
+          await write_entries(entries.map((entry) => (entry.id === active ? { ...entry, name } : entry)));
+          return old_name;
+        });
+      });
+    },
+  };
+
+  return {
+    ...commands,
+
+    // The picker's rule: a name that equals a workspace of this window (ignoring case) switches to it, and any other text, a partial match too, starts a workspace of that name.
+    open: async (ctx_window_id: number | undefined, name: string): Promise<Created | undefined> => {
+      const window_id = await ready_window(ctx_window_id);
+      const entry = find_by_name(await read_entries(), name);
+      const place = entry && (await locate(entry.id, window_id));
+      if (place && place.window_id !== window_id) return bring(window_id, name);
+      return in_window(window_id, async () => {
+        if ((await slots_now(window_id)).some((slot) => slot.name.toLowerCase() === name.toLowerCase())) return void (await switch_to_now(window_id, name));
+        return create_now(window_id, name);
+      });
+    },
+  };
+}
+
+export type Workspaces = ReturnType<typeof create_workspaces>;
+
+type WorkspaceEvents = {
+  tabs: {
+    onActivated: { addListener: (listener: (info: { tabId: number; windowId: number }) => void) => void };
+    onCreated: { addListener: (listener: (tab: { windowId?: number | undefined }) => void) => void };
+    onAttached: { addListener: (listener: (tab_id: number, info: { newWindowId: number }) => void) => void };
+    onDetached: { addListener: (listener: (tab_id: number, info: { oldWindowId: number }) => void) => void };
+    onRemoved: { addListener: (listener: (tab_id: number, info: { windowId: number; isWindowClosing: boolean }) => void) => void };
+  };
+  windows: {
+    onCreated: { addListener: (listener: (window: { id?: number | undefined }) => void) => void };
+    onRemoved: { addListener: (listener: (window_id: number) => void) => void };
+  };
+};
+
+// No `tabs.onUpdated` listener: activating a hidden tab sends `hidden: false` before `onActivated`, and only the activation says
+// which workspace the window moves to. Events from before the background loaded are gone, so the start reconciles every window.
+export function wire_workspace_events(events: WorkspaceEvents, workspaces: Workspaces): Promise<void> {
+  const reconcile = (window_id: number | undefined) => void (window_id !== undefined && workspaces.reconcile(window_id));
+  events.tabs.onActivated.addListener(({ windowId }) => reconcile(windowId));
+  events.tabs.onCreated.addListener((tab) => reconcile(tab.windowId));
+  events.tabs.onAttached.addListener((tab_id, { newWindowId }) => void workspaces.attached(tab_id, newWindowId));
+  events.tabs.onDetached.addListener((_tab_id, { oldWindowId }) => reconcile(oldWindowId));
+  events.tabs.onRemoved.addListener((_tab_id, { windowId, isWindowClosing }) => reconcile(isWindowClosing ? undefined : windowId));
+  events.windows.onCreated.addListener((window) => reconcile(window.id));
+  // The browser module moves a closing window's hidden tabs into another window, where they arrive under new ids with no event this
+  // code hears. The reconcile of every window after the close picks them up, and wakes a dormant window that received them.
+  events.windows.onRemoved.addListener((window_id) => void workspaces.window_removed(window_id).then(workspaces.reconcile_after_close).catch(warn_and_go("workspace reconcile after a window close")));
+  return workspaces.restore_moves().then((tab_ids) => workspaces.reconcile_all().then(() => workspaces.finish_moves(tab_ids)));
+}
+
+export const browser_workspace_deps: WorkspaceDeps = {
+  window_of: async (window_id) => {
+    const window = await ignore_refusal(browser.windows.get(window_id));
+    return window && { incognito: window.incognito };
+  },
+  normal_window_ids: async () => (await browser.windows.getAll({ windowTypes: ["normal"] })).filter((window) => !window.incognito).map((window) => window.id!),
+  tabs_of: async (window_id) =>
+    (await browser.tabs.query({ windowId: window_id })).map((tab) => ({
+      id: tab.id!,
+      active: tab.active,
+      pinned: tab.pinned,
+      hidden: tab.hidden ?? false,
+      discarded: tab.discarded ?? false,
+      last_accessed: tab.lastAccessed ?? 0,
+      group_id: tab.groupId ?? -1,
+    })),
+  read_tag: async (tab_id) => {
+    const value: unknown = await browser.sessions.getTabValue(tab_id, WORKSPACE_TAB_VALUE);
+    return typeof value === "string" ? value : undefined;
+  },
+  write_tag: (tab_id, workspace) => browser.sessions.setTabValue(tab_id, WORKSPACE_TAB_VALUE, workspace),
+  remove_tag: (tab_id) => browser.sessions.removeTabValue(tab_id, WORKSPACE_TAB_VALUE),
+  read_active: async (window_id) => {
+    const value: unknown = await ignore_refusal(browser.sessions.getWindowValue(window_id, ACTIVE_WORKSPACE_WINDOW_VALUE));
+    return typeof value === "string" ? value : undefined;
+  },
+  write_active: (window_id, workspace) => browser.sessions.setWindowValue(window_id, ACTIVE_WORKSPACE_WINDOW_VALUE, workspace),
+  hide: async (tab_ids) => void (await browser.tabs.hide(tab_ids)),
+  show: (tab_ids) => browser.tabs.show(tab_ids),
+  activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
+  create_tab: async (window_id) => (await browser.tabs.create({ windowId: window_id, active: true })).id!,
+  remove: (tab_ids) => browser.tabs.remove(tab_ids),
+  move_group: async (group_id, window_id) => void (await browser.tabGroups.move(group_id, { windowId: window_id, index: -1 })),
+  move_tab: async (tab_id, window_id) => void (await browser.tabs.move(tab_id, { windowId: window_id, index: -1 })),
+  window_of_tab: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.windowId,
+  focus_window: async (window_id) => void (await browser.windows.update(window_id, { focused: true })),
+  recent_window_ids: () => read_recent_window_ids(browser.storage.session),
+  new_id: () => crypto.randomUUID(),
+  local: { get: async (key) => (await browser.storage.local.get(key))[key], set: (key, value) => browser.storage.local.set({ [key]: value }) },
+  session: { get: async (key) => (await browser.storage.session.get(key))[key], set: (key, value) => browser.storage.session.set({ [key]: value }) },
+};
+
+export const browser_workspaces = create_workspaces(browser_workspace_deps);

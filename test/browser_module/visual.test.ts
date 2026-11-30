@@ -1369,6 +1369,158 @@ test("f on a page with no text window moves nothing, as Firefox has no find to f
   assert.deepEqual(moves_of(w, ["f", "x", ";"]).filter((call) => call !== "collapse"), []);
 });
 
+// ---- A page over the text window's cap: 8,000 rows of "row 00000 holds some, words." (28 characters each), read as the part around the caret.
+
+const long_rows = Array.from({ length: 8000 }, (_, index) => `row ${String(index).padStart(5, "0")} holds some, words.`);
+
+function long_world(row_texts = long_rows) {
+  const w = world({ text_body: el("body", ...row_texts.map((text) => el("p", text))) });
+  const rows = (w.shown.document["body"] as FakeElement).childNodes.map((p) => (p as FakeElement).childNodes[0] as unknown as { data: string });
+  const at = (node: unknown, offset: number) => [rows.indexOf(node as { data: string }), offset];
+  const selection = w.shown.selection;
+  return {
+    ...w,
+    rows,
+    caret_after(row: number, offset: number, keys: string[]) {
+      Object.assign(selection, { rangeCount: 1, focusNode: rows[row], focusOffset: offset });
+      moves_of(w, keys);
+      return at(selection.focusNode, selection.focusOffset);
+    },
+    ends_after(anchor: [number, number], focus: [number, number], keys: string[]) {
+      Object.assign(selection, { rangeCount: 1, anchorNode: rows[anchor[0]], anchorOffset: anchor[1], focusNode: rows[focus[0]], focusOffset: focus[1] });
+      return this.ends_then(keys);
+    },
+    ends_then(keys: string[]) {
+      moves_of(w, keys);
+      return [at(selection.anchorNode, selection.anchorOffset), at(selection.focusNode, selection.focusOffset)];
+    },
+  };
+}
+
+test("a page over the cap: e E W B ge gE f t F T ; and , move the caret by the part of the page around it", () => {
+  const w = long_world();
+  w.run("mode.caret");
+  // From the last digit of the row's number.
+  for (const [keys, offset] of [
+    ["e", 14], ["E", 14], ["w", 10], ["W", 10], ["b", 4], ["B", 4], ["g e", 2], ["g E", 2], ["3 e", 20],
+    ["f s", 14], ["t s", 13], ["F r", 0], ["T r", 1], ["f s ;", 16], ["f s ; ,", 14],
+  ] as [string, number][]) {
+    assert.deepEqual(w.caret_after(4000, 8, keys.split(" ")), [4000, offset], keys);
+  }
+  assert.deepEqual(w.caret_after(0, 0, ["b"]), [0, 0], "the page's own start");
+  assert.deepEqual(w.caret_after(7999, 26, ["e"]), [7999, 27], "and its end");
+});
+
+test("a page over the cap: a count that reaches past the part stops at the part's edge, the next key goes on from there, and a find with no match in it leaves the caret", () => {
+  // Lines of 500 characters, so a part holds the 18 whole lines after the caret's and the 19 before it.
+  const texts = [...long_rows.slice(0, 4000), ...Array.from({ length: 200 }, (_, index) => `${"a".repeat(499)}${index % 10}`), "z", ...long_rows.slice(4000)];
+  const w = long_world(texts);
+  w.run("mode.caret");
+  for (const motion of ["W", "w", "e", "E"]) assert.deepEqual(w.caret_after(4100, 0, ["9", "9", motion]), [4118, 499], motion);
+  for (const motion of ["B", "b"]) assert.deepEqual(w.caret_after(4100, 0, ["9", "9", motion]), [4081, 0], motion);
+  for (const keys of ["g e", "g E"]) assert.deepEqual(w.caret_after(4100, 0, ["9", "9", ...keys.split(" ")]), [4081, 0], keys);
+  assert.deepEqual(w.caret_after(4118, 499, ["W"]), [4119, 0]);
+  assert.deepEqual(w.caret_after(4081, 0, ["B"]), [4080, 0]);
+  assert.deepEqual(w.caret_after(4100, 0, ["2", "f", "0"]), [4110, 499], "both matches are in the part");
+  assert.deepEqual(w.caret_after(4100, 0, ["3", "f", "0"]), [4100, 0], "the third is not");
+  assert.deepEqual(w.caret_after(4100, 0, ["f", "z"]), [4100, 0], "the z is past the part");
+  assert.deepEqual(w.caret_after(4190, 0, ["f", "z"]), [4200, 0]);
+  const v = long_world(texts);
+  v.run("mode.visual");
+  assert.deepEqual(v.ends_after([4100, 0], [4100, 1], ["9", "9", "W"]), [[4100, 0], [4118, 500]]);
+  assert.deepEqual(v.ends_after([4100, 0], [4100, 1], ["9", "9", "B"]), [[4100, 1], [4081, 0]]);
+});
+
+for (const length of [9_002, 12_002]) {
+  const texts = [...long_rows];
+  texts[4000] = "cd ".repeat((length - 2) / 3) + "cd";
+
+  test(`a page over the cap: word motions and finds go forward into a line of ${length} characters after the caret's`, () => {
+    const w = long_world(texts);
+    w.run("mode.caret");
+    for (const [keys, offset] of [["w", 0], ["w w w w", 9], ["W", 0], ["e", 1], ["E", 1], ["f c", 0]] as [string, number][]) assert.deepEqual(w.caret_after(3999, 27, keys.split(" ")), [4000, offset], keys);
+    const v = long_world(texts);
+    v.run("mode.visual");
+    assert.deepEqual(v.ends_after([3999, 22], [3999, 28], ["e"]), [[3999, 22], [4000, 2]]);
+  });
+
+  test(`a page over the cap: word motions and finds go back into a line of ${length} characters before the caret's`, () => {
+    const w = long_world(texts);
+    w.run("mode.caret");
+    for (const [keys, offset] of [["b", length - 2], ["b b", length - 5], ["b b g e", length - 7], ["B", length - 2], ["g e", length - 1], ["g E", length - 1], ["F c", length - 2]] as [string, number][]) assert.deepEqual(w.caret_after(4001, 0, keys.split(" ")), [4000, offset], keys);
+    const v = long_world(texts);
+    v.run("mode.visual");
+    assert.deepEqual(v.ends_after([4001, 1], [4001, 0], ["b"]), [[4001, 1], [4000, length - 2]]);
+  });
+}
+
+test("a page over the cap: a word longer than the part stops a motion at the part's edge, and the next key goes on to its end", () => {
+  const texts = [...long_rows];
+  texts[4000] = "x".repeat(12_002);
+  const w = long_world(texts);
+  w.run("mode.caret");
+  assert.deepEqual(w.caret_after(3999, 27, ["w"]), [4000, 0]);
+  const [row, offset] = w.caret_after(3999, 27, ["e"]) as [number, number];
+  assert.ok(row === 4000 && offset > 9_900 && offset < 10_000, `${row} ${offset}`);
+  assert.deepEqual(w.caret_after(3999, 27, ["e", "e"]), [4000, 12_001]);
+  assert.deepEqual(w.caret_after(4001, 0, ["b", "b"]), [4000, 0]);
+  assert.deepEqual(w.caret_after(4001, 0, ["g", "e"]), [4000, 12_001]);
+  assert.deepEqual(w.caret_after(4000, 0, ["w", "w", "w"])[0], 4001);
+});
+
+test("a page over the cap: w and b go on by Firefox's moves where more elements than a part counts follow, and the page's own ends hold them", () => {
+  const gap = Array.from({ length: 10_100 }, () => el("b"));
+  const w = world({ text_body: el("body", ...long_rows.map((text, index) => el("p", text, ...(index === 4000 ? gap : [])))) });
+  w.run("mode.caret");
+  const rows = (w.shown.document["body"] as FakeElement).childNodes.map((p) => (p as FakeElement).childNodes[0]!);
+  const word_moves_after = (row: number, offset: number, key: string) => {
+    Object.assign(w.shown.selection, { rangeCount: 1, focusNode: rows[row], focusOffset: offset });
+    return moves_of(w, [key]).filter((call) => call.endsWith(" word"));
+  };
+  assert.deepEqual(word_moves_after(4000, 27, "w"), ["move forward word", "move forward word", "move backward word"]);
+  assert.deepEqual(word_moves_after(4001, 0, "b"), ["move backward word"]);
+  assert.deepEqual(word_moves_after(7999, 27, "w"), []);
+  assert.deepEqual(word_moves_after(0, 0, "b"), []);
+});
+
+test("a page over the cap: aw iw as is select around the caret, and the text of the page as it is at the key", () => {
+  const w = long_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after([4000, 11], [4000, 12], ["i", "w"]), [[4000, 10], [4000, 15]]);
+  assert.deepEqual(w.ends_after([4000, 11], [4000, 12], ["a", "w"]), [[4000, 10], [4000, 16]]);
+  assert.deepEqual(w.ends_after([4000, 11], [4000, 12], ["i", "s"]), [[4000, 0], [4000, 28]]);
+  w.rows[4000]!.data = "other words now";
+  w.rows[3999]!.data = "";
+  assert.deepEqual(w.ends_after([4000, 7], [4000, 8], ["i", "w"]), [[4000, 6], [4000, 11]]);
+  assert.deepEqual(w.ends_after([4000, 7], [4000, 8], ["e"]), [[4000, 7], [4000, 11]]);
+});
+
+test("a page over the cap: no text object takes a line that goes on outside the part, and a motion on it still moves", () => {
+  const w = long_world([...long_rows, "ab ".repeat(30_000)]);
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after([8000, 45_000], [8000, 45_001], ["i", "w", "a", "s"]), [[8000, 45_000], [8000, 45_001]]);
+  assert.deepEqual(w.ends_after([8000, 45_000], [8000, 45_001], ["e"]), [[8000, 45_000], [8000, 45_002]]);
+});
+
+test("a page over the cap: an anchor outside the part stays with its character, whichever side it is on", () => {
+  const w = long_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after([10, 4], [4000, 5], ["e"]), [[10, 4], [4000, 9]], "a forward selection");
+  assert.deepEqual(w.ends_then(["i", "w"]), [[10, 4], [4000, 10]], "an object grows it");
+  assert.deepEqual(w.ends_then(["o"]), [[4000, 10], [10, 4]], "o puts the caret at the far end");
+  assert.deepEqual(w.ends_then(["e"]), [[4000, 10], [10, 8]], "a backward selection keeps the last character of its anchor");
+  assert.deepEqual(w.ends_after([4000, 10], [10, 4], ["b"]), [[4000, 10], [10, 0]]);
+});
+
+test("a page over the cap: a caret that Firefox moves past the part, by gg and G, is in a part of its own", () => {
+  const w = long_world();
+  w.run("mode.visual");
+  assert.deepEqual(w.ends_after([4000, 4], [4000, 9], ["G"]), [[4000, 4], [7999, 28]], "both end characters stay in");
+  assert.deepEqual(w.ends_then(["b"]), [[4000, 4], [7999, 23]]);
+  assert.deepEqual(w.ends_then(["g", "g"]), [[4000, 5], [0, 0]], "across the anchor, the anchor's character stays in");
+  assert.deepEqual(w.ends_then(["e"]), [[4000, 5], [0, 2]]);
+});
+
 test("^ on a page with no text window falls back to Firefox's line start", () => {
   const w = world();
   w.run("mode.caret");

@@ -131,13 +131,13 @@ export async function run_cases(context) {
       await close_others();
     });
 
-    await run_case(`on ${page}: zi zooms, wn opens a window, and : opens the command line panel`, async () => {
+    await run_case(`on ${page}: zi zooms, Wn opens a window, and : opens the command line panel`, async () => {
       await two_tabs("bar");
       const zoom_before = await zoom();
       on_teardown(() => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) for (const tab of w.gBrowser.tabs) w.FullZoom.reset(tab.linkedBrowser); })()`));
       await press_keys("zi");
       if (url === pdf_url) {
-        // The browser's zoom does not reach the PDF viewer's own scale, so the case checks only that the module sent zi on, and reads what became of it.
+        // The browser's zoom does not reach the PDF viewer's own scale, so the case checks only that the module sent zi on, and reads what became of it. p54_browser_module_zoom checks the scale.
         const sent = async () => ((await session_value("desertfox_browser_module_from_module")) ?? []).find((message) => message.kind === "run" && message.args.keys === "z i");
         await poll_until("the module to send zi", async () => !!(await sent()));
         const id = (await sent()).id;
@@ -151,8 +151,8 @@ export async function run_cases(context) {
       const windows = await window_count();
       const first_window = await chrome(`(async () => { Services.desertfox_key_test_first_window = ${W}; return true; })()`);
       expect(first_window, "the window was not kept");
-      await press_keys("wn");
-      await poll_until(`wn on ${page} to open a window`, async () => (await window_count()) === windows + 1);
+      await press_keys("Wn");
+      await poll_until(`Wn on ${page} to open a window`, async () => (await window_count()) === windows + 1);
       await chrome(`(async () => { const first = Services.desertfox_key_test_first_window; delete Services.desertfox_key_test_first_window; for (const w of Services.wm.getEnumerator("navigator:browser")) if (w !== first) w.close(); first.focus(); })()`);
       await poll_until("the new window to close", async () => (await window_count()) === windows);
       await focus_page();

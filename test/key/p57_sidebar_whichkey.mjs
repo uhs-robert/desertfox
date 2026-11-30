@@ -1,4 +1,4 @@
-// The which-key panel the browser module draws for the sidebar's own prefixes: g in the history list (gg and gB) and g and y in a tab range of the vertical strip.
+// The which-key panel the browser module draws for the sidebar's own prefixes: g in the history list (gg) and g and y in a tab range of the vertical strip.
 // The sidebar tells the core its held keys (`set_pending_keys`), and the panel lists that table's rows, not the normal Go group. Escape, a second key, a tab switch and closing the sidebar hide it.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -59,8 +59,8 @@ export async function run_cases(context) {
     return panel_now();
   };
   const gone = (what) => explain(poll_until(`the panel to go: ${what}`, async () => (await panel_now()) === null, { timeout_ms: 2000 }));
-  // The sidebar's g lists gg and gB only, not the Go group.
-  const sidebar_g = (panel) => panel.title === "+Go" && panel.rows.length === 2 && panel.rows.some((row) => row.startsWith("g") && row.endsWith("First row")) && panel.rows.some((row) => row.startsWith("B"));
+  // The sidebar's g lists gg only, not the Go group.
+  const sidebar_g = (panel) => panel.title === "+Go" && panel.rows.length === 1 && panel.rows.some((row) => row.startsWith("g") && row.endsWith("First row"));
 
   await setup("turn the module on, open two pages and wait for the state's sidebar panels", async () => {
     await steps.turn_on_module();
@@ -107,6 +107,34 @@ export async function run_cases(context) {
     expect((await panel_now()) === null, "a panel came back after the sidebar closed");
   });
 
+  await run_case("Alt+? in the history list shows the sidebar's own keys, and the next key hides them and runs", async () => {
+    await select_first_tab();
+    await show_history();
+    await press_keys("-M", "alt", "?", "-m", "alt");
+    await explain(poll_until("the sidebar's list", async () => (await panel_now()) !== null, { timeout_ms: 3000 }));
+    const list = await panel_now();
+    const has = (key, label) => list.rows.some((row) => row.startsWith(key) && row.endsWith(label));
+    expect(has("j", "Next row") && has("<Space>", "Mark the tab") && has("<Escape>", "Leave the sidebar"), `the sidebar's list is ${JSON.stringify(list)}`);
+    expect(!list.rows.some((row) => row.startsWith("t➜")), `a normal key is in the sidebar's list: ${JSON.stringify(list)}`);
+    expect((await focus()).in_panel, "Alt+? left the sidebar");
+    await press_keys("j");
+    await gone("j after the list");
+    expect((await focus()).in_panel, "j after the list left the sidebar");
+    // Each ends a pending key in the same turn that draws the list, and the list stays.
+    const stays = async (what) => {
+      await explain(poll_until(`the sidebar's list after ${what}`, async () => (await panel_now())?.rows.some((row) => row.endsWith("Next row")) === true, { timeout_ms: 3000 }));
+      await sleep(which_key_delay_ms + 300);
+      expect((await panel_now())?.rows.some((row) => row.endsWith("Next row")), `the list went after ${what}`);
+      await press_keys("j");
+      await gone(`j after ${what}`);
+    };
+    await press_keys("g", "-M", "alt", "?", "-m", "alt");
+    await stays("g Alt+?");
+    await press_keys(",", "?");
+    await stays(", ?");
+    await hide_sidebar();
+  });
+
   await run_case("in a tab range of the vertical strip, y and g show the range's own panels, and Escape and gg hide them", async () => {
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
     on_teardown(async () => {
@@ -131,6 +159,8 @@ export async function run_cases(context) {
     expect(go.rows.length === 2 && go.rows.some((row) => row.startsWith("g") && row.endsWith("Extend to the first tab")), `the range's g panel lists ${JSON.stringify(go)}`);
     await press_keys("g");
     await gone("gg in the range");
+    await press_keys("g", "-M", "alt", "?", "-m", "alt");
+    await explain(poll_until("the range's list", async () => (await panel_now())?.rows.some((row) => row.endsWith("Extend to the next tab")) === true, { timeout_ms: 3000 }));
     await press_keys("-k", "Escape");
     await turn_vertical_tabs_off();
   });
