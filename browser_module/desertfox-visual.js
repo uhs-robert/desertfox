@@ -155,19 +155,54 @@
   }
 
   // browser_module/sources/visual_text.js
-  var SHOW_ELEMENT = 1;
-  var SHOW_TEXT = 4;
+  var SHOW_ALL = 4294967295;
+  var ELEMENT_NODE = 1;
   var TEXT_NODE = 3;
   var MAX_WINDOW_CHARS = 2e5;
   var MAX_READ_CHARS = 2 * MAX_WINDOW_CHARS;
+  var WINDOW_REACH = 1e4;
   var SKIPPED_TAGS = /* @__PURE__ */ new Set(["script", "style", "noscript", "template", "textarea", "input", "select", "head"]);
   var KEEPS_BLANKS = /^(pre|pre-wrap|break-spaces)$/;
   var KEEPS_NEWLINES = /^(pre|pre-wrap|pre-line|break-spaces)$/;
+  var root_of = (doc) => doc.body ?? doc.documentElement;
+  var hides_subtree = (view, element) => SKIPPED_TAGS.has(element.localName) || !element.checkVisibility() && view.getComputedStyle(element).display === "none";
   function text_window_of(doc, on_over_cap = () => {
   }) {
+    return root_of(doc) ? read_window(doc, { on_over_cap }) : void 0;
+  }
+  function text_window_around(doc, node, offset) {
+    const root = root_of(doc);
+    if (!root?.contains(node)) return void 0;
+    const { start, spent } = walk_back(doc.defaultView, root, node, offset);
+    return read_window(doc, { start, budget: spent + WINDOW_REACH, center: { node, offset } });
+  }
+  var walk_cost = (node) => 1 + (node.nodeType === TEXT_NODE ? node.length : 0);
+  function walk_back(view, root, node, offset) {
+    const deepest_last = (from) => {
+      let at2 = from;
+      while (at2.lastChild && !hides_subtree(view, at2)) at2 = at2.lastChild;
+      return at2;
+    };
+    const step_back = (from) => from.previousSibling ? deepest_last(from.previousSibling) : from.parentNode;
+    let spent = 0;
+    let at;
+    if (node.nodeType === TEXT_NODE) {
+      if (offset >= WINDOW_REACH) return { start: { node, offset: offset - WINDOW_REACH }, spent: WINDOW_REACH };
+      spent = 1 + offset;
+      at = step_back(node);
+    } else at = offset > 0 && node.childNodes[offset - 1] ? deepest_last(node.childNodes[offset - 1]) : node;
+    for (; at && at !== root; at = step_back(at)) {
+      const left = WINDOW_REACH - spent;
+      const cost = walk_cost(at);
+      if (cost < left) spent += cost;
+      else return { start: { node: at, offset: at.nodeType === TEXT_NODE ? Math.max(0, at.length - left) : 0 }, spent: WINDOW_REACH };
+    }
+    return { start: void 0, spent };
+  }
+  function read_window(doc, { on_over_cap = () => {
+  }, start, budget = Infinity, center }) {
     const view = doc.defaultView;
-    const root = doc.body ?? doc.documentElement;
-    if (!root) return void 0;
+    const root = root_of(doc);
     const chars = [];
     const nodes = [];
     const offsets = [];
@@ -203,8 +238,7 @@
       if (last_block !== void 0 && block !== last_block) end_line();
       last_block = block;
     };
-    const hides_subtree = (element) => SKIPPED_TAGS.has(element.localName) || !element.checkVisibility() && style_of(element).display === "none";
-    const walker = doc.createTreeWalker(root, SHOW_ELEMENT | SHOW_TEXT);
+    const walker = doc.createTreeWalker(root, SHOW_ALL);
     const past_subtree = () => {
       for (; ; ) {
         const next = walker.nextSibling();
@@ -213,12 +247,23 @@
       }
     };
     const over_cap = () => void on_over_cap();
+    if (start) walker.currentNode = start.node;
+    let stop;
+    let spent = 0;
     let skip_subtree = false;
-    for (let node = walker.nextNode(); node; node = skip_subtree ? past_subtree() : walker.nextNode()) {
+    for (let node = start?.node ?? walker.nextNode(); node && !stop; node = skip_subtree ? past_subtree() : walker.nextNode()) {
       skip_subtree = false;
+      if (spent >= budget) {
+        stop = { node, offset: 0 };
+        break;
+      }
       if (chars.length > MAX_WINDOW_CHARS) return over_cap();
+      const read_from = node === start?.node ? start.offset : 0;
+      const read_limit = read_from + budget - spent;
+      spent += walk_cost(node) - read_from;
+      if (node.nodeType !== TEXT_NODE && node.nodeType !== ELEMENT_NODE) continue;
       if (node.nodeType !== TEXT_NODE) {
-        if (hides_subtree(node)) {
+        if (hides_subtree(view, node)) {
           skip_subtree = true;
           continue;
         }
@@ -230,57 +275,102 @@
         continue;
       }
       const parent = node.parentElement;
-      if (!parent || node.data.length === 0 || !shows(parent)) continue;
-      read += node.data.length;
+      const read_to = Math.min(node.length, read_limit);
+      if (read_to < node.length) stop = { node, offset: read_to };
+      if (!parent || read_to === read_from || !shows(parent)) continue;
+      read += read_to - read_from;
       if (read > MAX_READ_CHARS) return over_cap();
+      const data = node.substringData(read_from, read_to - read_from);
       const white_space = style_of(parent).whiteSpace;
       const keeps_blanks = KEEPS_BLANKS.test(white_space);
       const keeps_newlines = KEEPS_NEWLINES.test(white_space);
-      if (!keeps_blanks && !/\S/.test(node.data) && !(keeps_newlines && node.data.includes("\n"))) {
-        if (chars.length > 0 && chars.at(-1) !== " " && chars.at(-1) !== "\n" && block_ancestor(parent) === last_block) push(" ", node, 0);
+      if (!keeps_blanks && !/\S/.test(data) && !(keeps_newlines && data.includes("\n"))) {
+        if (chars.length > 0 && chars.at(-1) !== " " && chars.at(-1) !== "\n" && block_ancestor(parent) === last_block) push(" ", node, read_from);
         continue;
       }
       enter_block_of(parent);
-      const data = node.data;
       for (let at = 0; at < data.length; at++) {
         const char = data[at];
+        const offset = read_from + at;
         if (char === "\n" && keeps_newlines) {
           if (!keeps_blanks) drop_blank();
-          push("\n", node, at);
+          push("\n", node, offset);
         } else if (/\s/.test(char) && !keeps_blanks) {
-          if (chars.length > 0 && chars.at(-1) !== " " && chars.at(-1) !== "\n") push(" ", node, at);
-        } else push(char, node, at);
+          if (chars.length > 0 && chars.at(-1) !== " " && chars.at(-1) !== "\n") push(" ", node, offset);
+        } else push(char, node, offset);
       }
     }
-    while (chars.at(-1) === " " || chars.at(-1) === "\n") for (const list of [chars, nodes, offsets]) list.pop();
+    const index_of = (node, offset) => {
+      const range = doc.createRange();
+      let low = 0;
+      let high = chars.length;
+      range.setStart(node, offset);
+      range.collapse(true);
+      while (low < high) {
+        const middle = low + high >> 1;
+        if (range.comparePoint(nodes[middle], offsets[middle]) >= 0) high = middle;
+        else low = middle + 1;
+      }
+      return low;
+    };
+    const point_of = (index) => ({ node: nodes[index], offset: offsets[index] });
+    let before = start;
+    let after = stop;
+    let cuts_start = start !== void 0;
+    let cuts_end = stop !== void 0;
+    let center_index = -1;
+    if (center) {
+      center_index = index_of(center.node, center.offset);
+      const has_text = (from, to) => chars.slice(from, to).some((char) => /\S/.test(char));
+      const center_line_end = chars.indexOf("\n", center_index);
+      const last_break = chars.lastIndexOf("\n");
+      if (cuts_end && center_line_end >= 0 && has_text(center_line_end, last_break)) {
+        after = point_of(last_break);
+        for (const list of [chars, nodes, offsets]) list.length = last_break;
+        cuts_end = false;
+      }
+      const first_break = chars.indexOf("\n");
+      const center_line_start = chars.slice(0, center_index).lastIndexOf("\n") + 1;
+      if (cuts_start && first_break >= 0 && has_text(first_break, center_line_start)) {
+        before = point_of(first_break);
+        for (const list of [chars, nodes, offsets]) list.splice(0, first_break + 1);
+        center_index -= first_break + 1;
+        cuts_start = false;
+      }
+    }
+    const is_trailing = (char) => char === " " || char === "\n";
+    while (is_trailing(chars.at(-1)) && (after === void 0 || chars.length - 1 > center_index)) {
+      if (after !== void 0) after = point_of(chars.length - 1);
+      for (const list of [chars, nodes, offsets]) list.pop();
+    }
     if (chars.length > MAX_WINDOW_CHARS) return over_cap();
     if (chars.length === 0) return void 0;
     const text = chars.join("");
-    const end_point = { node: nodes.at(-1), offset: offsets.at(-1) + 1 };
-    const point_at = (index) => {
-      if (index >= text.length) return end_point;
+    const boundary_of = (index, past) => {
       const node = nodes[index];
-      if (node.nodeType === TEXT_NODE) return { node, offset: offsets[index] };
-      return { node: node.parentNode, offset: Array.prototype.indexOf.call(node.parentNode.childNodes, node) };
+      if (node.nodeType === TEXT_NODE) return { node, offset: offsets[index] + past };
+      return { node: node.parentNode, offset: Array.prototype.indexOf.call(node.parentNode.childNodes, node) + past };
     };
-    function index_at(node, offset) {
-      const range = doc.createRange();
-      let low = 0;
-      let high = text.length;
+    const point_at = (index) => index >= text.length ? boundary_of(text.length - 1, 1) : boundary_of(index, 0);
+    function rank_at(node, offset) {
       try {
+        const range = doc.createRange();
         range.setStart(node, offset);
         range.collapse(true);
-        while (low < high) {
-          const middle = low + high >> 1;
-          if (range.comparePoint(nodes[middle], offsets[middle]) >= 0) high = middle;
-          else low = middle + 1;
-        }
+        if (before && range.comparePoint(before.node, before.offset) >= 0) return -Infinity;
+        if (after && range.comparePoint(after.node, after.offset) <= 0) return Infinity;
+        return index_of(node, offset);
       } catch (_) {
         return void 0;
       }
-      return low;
     }
-    return { text, point_at, index_at };
+    function index_at(node, offset) {
+      const rank = rank_at(node, offset);
+      return Number.isFinite(rank) ? rank : void 0;
+    }
+    const cuts_line_at = (index) => cuts_start && text.lastIndexOf("\n", index - 1) < 0 || cuts_end && text.indexOf("\n", index) < 0;
+    const goes_on = (direction) => (direction === "forward" ? after : before) !== void 0;
+    return { text, point_at, index_at, rank_at, cuts_line_at, goes_on };
   }
   var clamp = (text, index) => Math.min(Math.max(index, 0), text.length - 1);
   function caret_of_boundary(text, boundary) {
@@ -322,7 +412,7 @@
       const ENABLED_PREF = "desertfox.browser_module.enabled";
       const STATE_KEY = "desertfox_browser_module_state";
       const MAX_FRAME_DEPTH = 4;
-      const ELEMENT_NODE = 1;
+      const ELEMENT_NODE2 = 1;
       const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
       const holders = /* @__PURE__ */ new Set();
       let writing = false;
@@ -383,7 +473,7 @@
         }
         return { doc, element };
       }
-      const is_target = (target) => typeof target === "object" && target !== null && target.nodeType === ELEMENT_NODE && !!target.ownerDocument?.defaultView;
+      const is_target = (target) => typeof target === "object" && target !== null && target.nodeType === ELEMENT_NODE2 && !!target.ownerDocument?.defaultView;
       const START_POINTS = [[0.25, 0.25], [0.5, 0.3], [0.3, 0.5], [0.5, 0.5], [0.2, 0.15], [0.6, 0.2], [0.4, 0.7], [0.15, 0.4]];
       function select_for_visual(doc, target, line, started) {
         const selection = doc.defaultView.getSelection();
@@ -404,7 +494,7 @@
         return false;
       }
       function caret_at_first_text(doc, target) {
-        const walker = doc.createTreeWalker(target, SHOW_TEXT2);
+        const walker = doc.createTreeWalker(target, SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           if (!/\S/.test(node.data)) continue;
           doc.defaultView.getSelection().collapse(node, node.data.search(/\S/));
@@ -462,7 +552,7 @@
       const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank", ...TEXT_OBJECTS.keys()]);
       const MAX_COUNT = 99;
       const SCROLLS = /^(auto|scroll)$/;
-      const SHOW_TEXT2 = 4;
+      const SHOW_TEXT = 4;
       const TEXT_NODE2 = 3;
       const same_place = (selection, node, offset) => selection.focusNode === node && selection.focusOffset === offset;
       function next_word_start(selection, alter) {
@@ -474,7 +564,7 @@
         selection.modify(alter, "backward", "word");
       }
       function document_end(doc, forward) {
-        const walker = doc.createTreeWalker(doc.body ?? doc.documentElement, SHOW_TEXT2);
+        const walker = doc.createTreeWalker(doc.body ?? doc.documentElement, SHOW_TEXT);
         const step = forward ? () => walker.previousNode() : () => walker.nextNode();
         if (forward) while (walker.lastChild()) ;
         for (let node = forward ? walker.currentNode : step(); node; node = step()) {
@@ -486,15 +576,25 @@
       function text_window_once(record) {
         let walked = false;
         let text_window;
-        return () => {
-          if (walked || record.over_cap) return text_window;
-          walked = true;
-          text_window = text_window_of(record.doc, () => record.over_cap = true);
-          return text_window;
+        const parts = [];
+        return ({ node, offset }) => {
+          if (!walked && !record.over_cap) {
+            walked = true;
+            text_window = text_window_of(record.doc, () => record.over_cap = true);
+          }
+          if (!record.over_cap) return text_window;
+          let part = parts.find((held) => held.index_at(node, offset) !== void 0);
+          if (!part) {
+            part = text_window_around(record.doc, node, offset);
+            if (part) parts.push(part);
+          }
+          return part;
         };
       }
+      const anchor_of = (selection) => ({ node: selection.anchorNode, offset: selection.anchorOffset });
+      const focus_of_selection = (selection) => ({ node: selection.focusNode, offset: selection.focusOffset });
       function move_over_text(record, selection, motion, count, page_text) {
-        const text_window = page_text();
+        const text_window = page_text(focus_of_selection(selection));
         const focus = text_window?.index_at(selection.focusNode, selection.focusOffset);
         if (focus === void 0) return false;
         const { text } = text_window;
@@ -502,22 +602,25 @@
           const from2 = caret_of_boundary(text, focus);
           const past_line_end = from2 < focus;
           const steps = past_line_end && motion.unit === "char" && motion.direction === "back" ? count - 1 : count;
-          let caret = from2;
-          for (let step = 0; step < steps; step++) caret = step_once(text_window, selection, caret, motion);
-          if (caret === from2 && steps === count) return true;
-          const place = text_window.point_at(caret);
+          let caret2 = from2;
+          for (let step = 0; step < steps; step++) caret2 = step_once(text_window, selection, caret2, motion);
+          if (caret2 === from2 && steps === count) return !is_held_at_edge(text_window, motion);
+          const place = text_window.point_at(caret2);
           selection.collapse(place.node, place.offset);
           return true;
         }
-        const anchor = text_window.index_at(selection.anchorNode, selection.anchorOffset);
+        const anchor = text_window.rank_at(selection.anchorNode, selection.anchorOffset);
         if (anchor === void 0) return false;
         const caret_at = record.mode === "visual_line" ? caret_of_boundary : clamp_index;
-        const ends = { anchor: caret_at(text, anchor), focus: caret_at(text, focus) };
-        for (let step = 0; step < count; step++) ends.focus = visual_step(text_window, selection, ends.focus, motion);
-        const [from, to] = [text_window.point_at(ends.anchor), text_window.point_at(ends.focus)];
+        let caret = caret_at(text, focus);
+        for (let step = 0; step < count; step++) caret = visual_step(text_window, selection, caret, motion);
+        if (caret === caret_at(text, focus) && is_held_at_edge(text_window, motion)) return false;
+        const from = Number.isFinite(anchor) ? text_window.point_at(caret_at(text, anchor)) : anchor_of(selection);
+        const to = text_window.point_at(caret);
         selection.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
         return true;
       }
+      const is_held_at_edge = (text_window, motion) => motion.unit === "word" && text_window.goes_on(motion.direction);
       function visual_step(text_window, selection, caret, motion) {
         const { text } = text_window;
         const on_line_break = text[caret] === "\n" && caret > 0 && text[caret - 1] !== "\n";
@@ -591,10 +694,10 @@
           return_to_goal_column(record, selection);
         }
         if (from_carets) {
-          const focus = { node: selection.focusNode, offset: selection.focusOffset };
+          const focus = focus_of_selection(selection);
           const firefox_moved_chars = exact_chars && !moved_on_text;
           if (!firefox_moved_chars) record.focus = focus;
-          else record.focus = op === "line_end" || op === "text_end" ? caret_before_focus(page_text(), focus) : caret_on_char(page_text(), focus);
+          else record.focus = op === "line_end" || op === "text_end" ? caret_before_focus(page_text(focus), focus) : caret_on_char(page_text(focus), focus);
           paint_ends(record, selection, page_text);
         }
         show_focus(record.doc, selection);
@@ -636,7 +739,7 @@
         range.collapse(true);
         const place = () => range.getClientRects()[0] ?? range.getBoundingClientRect();
         const view = doc.defaultView;
-        for (let box = node.nodeType === ELEMENT_NODE ? node : node.parentElement; box && box !== doc.documentElement && box !== doc.body; box = box.parentElement) {
+        for (let box = node.nodeType === ELEMENT_NODE2 ? node : node.parentElement; box && box !== doc.documentElement && box !== doc.body; box = box.parentElement) {
           if (box.scrollHeight <= box.clientHeight || !SCROLLS.test(view.getComputedStyle(box).overflowY)) continue;
           const top2 = box.getBoundingClientRect().top + box.clientTop;
           const { top: focus_top, bottom: focus_bottom } = place();
@@ -689,11 +792,11 @@
           record.anchor = mode === "visual_line" ? caret : void 0;
           record.focus = record.anchor;
         } else if (mode === "visual_line") {
-          if (!(record.anchor && record.focus)) [record.anchor, record.focus] = caret_ends_of(page_text, selection) ?? [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
+          if (!(record.anchor && record.focus)) [record.anchor, record.focus] = caret_ends_of(page_text, selection) ?? [anchor_of(selection), focus_of_selection(selection)];
           extend_to_lines(selection);
         } else if (record.anchor && record.focus) {
           record.mode = mode;
-          [record.anchor, record.focus] = [record.anchor, record.focus].map((caret) => caret_on_char(page_text(), caret));
+          [record.anchor, record.focus] = [record.anchor, record.focus].map((caret) => caret_on_char(page_text(caret), caret));
           paint_ends(record, selection, page_text);
         }
         if (mode === "caret" || mode === "visual" && from === "caret") record.anchor = record.focus = record.painted = void 0;
@@ -710,15 +813,24 @@
         const index = text_window?.index_at(caret.node, caret.offset);
         return index === void 0 ? caret : text_window.point_at(caret_of_boundary(text_window.text, index));
       }
-      function caret_ends_of(page_text, selection) {
-        const boundaries = [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
-        const text_window = page_text();
-        const [anchor, focus] = boundaries.map(({ node, offset }) => text_window?.index_at(node, offset));
-        if (anchor === void 0 || focus === void 0) return void 0;
-        const cursor = cursor_of_boundaries(text_window.text, anchor, focus);
-        return [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
+      function convert_ends(page_text, anchor, focus, convert) {
+        const [focus_window, anchor_window] = [focus, anchor].map(page_text);
+        if (!focus_window || !anchor_window) return void 0;
+        const converted_in = (text_window) => {
+          const [anchor_rank, focus_rank] = [anchor, focus].map(({ node, offset }) => text_window.rank_at(node, offset));
+          return anchor_rank === void 0 || focus_rank === void 0 ? void 0 : convert(text_window.text, anchor_rank, focus_rank);
+        };
+        const at_anchor = converted_in(anchor_window);
+        const at_focus = converted_in(focus_window);
+        return at_anchor && at_focus && [anchor_window.point_at(at_anchor.anchor), focus_window.point_at(at_focus.focus)];
       }
-      const clamp_index = (text, index) => Math.min(index, text.length - 1);
+      function caret_ends_of(page_text, selection) {
+        return convert_ends(page_text, anchor_of(selection), focus_of_selection(selection), (text, anchor, focus) => {
+          const cursor = cursor_of_boundaries(text, anchor, focus);
+          return { anchor: cursor.anchor, focus: cursor.caret };
+        });
+      }
+      const clamp_index = (text, index) => index === Infinity ? index : Math.min(index, text.length - 1);
       const same_ends = (selection, ends) => !!ends && selection.anchorNode === ends.anchor.node && selection.anchorOffset === ends.anchor.offset && selection.focusNode === ends.focus.node && selection.focusOffset === ends.focus.offset;
       function sync_visual_ends(record, selection, page_text) {
         if (record.mode !== "visual" || same_ends(selection, record.painted)) return;
@@ -739,11 +851,8 @@
         record.anchor = record.focus = record.painted = void 0;
       }
       function selection_ends_of(page_text, anchor_caret, focus_caret) {
-        const text_window = page_text();
-        const [anchor, focus] = [anchor_caret, focus_caret].map(({ node, offset }) => text_window?.index_at(node, offset));
-        if (anchor === void 0 || focus === void 0) return [anchor_caret, focus_caret];
-        const ends = boundaries_of_cursor({ anchor: clamp_index(text_window.text, anchor), caret: clamp_index(text_window.text, focus) });
-        return [text_window.point_at(ends.anchor), text_window.point_at(ends.focus)];
+        const ends = convert_ends(page_text, anchor_caret, focus_caret, (text, anchor, focus) => boundaries_of_cursor({ anchor: clamp_index(text, anchor), caret: clamp_index(text, focus) }));
+        return ends ?? [anchor_caret, focus_caret];
       }
       function extend_to_lines(selection) {
         const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
@@ -830,30 +939,30 @@
       function run_object(record, op, count) {
         const selection = record.doc.defaultView.getSelection();
         const page_text = text_window_once(record);
-        const text_window = page_text();
-        if (!text_window || selection.rangeCount === 0) return;
+        if (selection.rangeCount === 0) return;
         if (record.mode === "visual_line") {
-          const carets = record.anchor && record.focus ? [record.anchor, record.focus] : [{ node: selection.anchorNode, offset: selection.anchorOffset }, { node: selection.focusNode, offset: selection.focusOffset }];
-          const [anchor_index, focus_index] = carets.map(({ node, offset }) => text_window.index_at(node, offset));
-          if (anchor_index === void 0 || focus_index === void 0) return;
-          if (line_length_at(text_window.text, caret_of_boundary(text_window.text, focus_index)) > MAX_OBJECT_LINE_CHARS) return;
+          const carets = record.anchor && record.focus ? [record.anchor, record.focus] : [anchor_of(selection), focus_of_selection(selection)];
+          const text_window2 = page_text(carets[1]);
+          const [anchor_rank, focus_rank] = carets.map(({ node, offset }) => text_window2?.rank_at(node, offset));
+          if (anchor_rank === void 0 || focus_rank === void 0) return;
+          if (!has_object_line(text_window2, caret_of_boundary(text_window2.text, focus_rank))) return;
           switch_mode(record, "visual", page_text);
         }
         sync_visual_ends(record, selection, page_text);
         if (!(record.anchor && record.focus)) return;
-        const { text } = text_window;
-        const [anchor, caret] = [record.anchor, record.focus].map(({ node, offset }) => text_window.index_at(node, offset));
+        const text_window = page_text(record.focus);
+        const [anchor, caret] = [record.anchor, record.focus].map(({ node, offset }) => text_window?.rank_at(node, offset));
         if (anchor === void 0 || caret === void 0) return;
-        const cursor = select_object_within_cap(text, { anchor: clamp_index(text, anchor), caret: clamp_index(text, caret) }, TEXT_OBJECTS.get(op), count);
+        const { text } = text_window;
+        const at = clamp_index(text, caret);
+        const cursor = has_object_line(text_window, at) ? select_object(text, { anchor: clamp_index(text, anchor), caret: at }, TEXT_OBJECTS.get(op), count) : void 0;
         if (!cursor) return;
-        [record.anchor, record.focus] = [text_window.point_at(cursor.anchor), text_window.point_at(cursor.caret)];
+        if (Number.isFinite(cursor.anchor)) record.anchor = text_window.point_at(cursor.anchor);
+        record.focus = text_window.point_at(cursor.caret);
         paint_ends(record, selection, page_text);
         show_focus(record.doc, selection);
       }
-      function select_object_within_cap(text, cursor, object, count) {
-        if (line_length_at(text, cursor.caret) > MAX_OBJECT_LINE_CHARS) return void 0;
-        return select_object(text, cursor, object, count);
-      }
+      const has_object_line = (text_window, index) => !text_window.cuts_line_at(index) && line_length_at(text_window.text, index) <= MAX_OBJECT_LINE_CHARS;
       function line_length_at(text, index) {
         const line_start = text.lastIndexOf("\n", index - 1) + 1;
         const line_end = text.indexOf("\n", index);
