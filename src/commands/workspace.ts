@@ -16,15 +16,18 @@ export const first_workspace_notice = (first: string, slot_key: string | undefin
 
 export const slot_key = (compiled: CompiledKeymap | undefined, commands: CommandMeta[], slot: number): string | undefined => key_paths(compiled, commands, { mode: "normal", id: "workspace.slot", args: { slot } })[0]?.join("");
 
+async function key_of_workspace(window_id: number, name: string): Promise<string | undefined> {
+  const slot = (await browser_workspaces.slots(window_id)).find((candidate) => candidate.name === name)?.slot;
+  return slot === undefined ? undefined : slot_key(await stored_keymap(browser.storage.local), registry.list(), slot);
+}
+
 // A window's first workspace hides its tabs at once, so a user who never asked for workspaces needs to hear where they went.
 // The asking tab is hidden by then, so the toast goes to the tab the window shows now, and falls back to the bar or a notification.
 // Slots follow creation order, so after a move of an older workspace into a dormant window the old tabs sit in slot 2, not 1.
 async function tell_where_tabs_went(window_id: number | undefined, first: string | undefined): Promise<void> {
   if (first === undefined || window_id === undefined) return;
   const [shown] = await browser.tabs.query({ windowId: window_id, active: true });
-  const slot = (await browser_workspaces.slots(window_id)).find((candidate) => candidate.name === first)?.slot;
-  const key = slot === undefined ? undefined : slot_key(await stored_keymap(browser.storage.local), registry.list(), slot);
-  await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", first_workspace_notice(first, key), "info");
+  await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", first_workspace_notice(first, await key_of_workspace(window_id, first)), "info");
 }
 
 const tab_count = (count: number) => `${count} ${count === 1 ? "tab" : "tabs"}`;
@@ -32,16 +35,18 @@ const tab_count = (count: number) => `${count} ${count === 1 ? "tab" : "tabs"}`;
 type SendResult = Awaited<ReturnType<typeof browser_workspaces.send>>;
 
 // Undefined for a plain send. A skipped tab, or a start that put the tabs that stayed in a workspace, is nothing the user asked for.
-export function send_notice({ name, sent, pinned, first }: SendResult): string | undefined {
+// The key back goes with it only when the window followed, because then those tabs are out of view.
+export function send_notice({ name, sent, pinned, first, stayed }: SendResult, first_key: string | undefined): string | undefined {
   if (pinned === 0 && first === undefined) return undefined;
   const skipped = pinned === 0 ? "" : `, skipped ${pinned} pinned`;
-  const others = first === undefined ? "" : `. Your other tabs are in workspace ${first}`;
+  const others = first === undefined ? "" : stayed ? `. Your other tabs are in workspace ${first}` : `. ${first_workspace_notice(first, first_key)}`;
   return `Sent ${tab_count(sent)} to workspace ${name}${skipped}${others}`;
 }
 
 // The steps of `tab.act --workspace`. The toast goes to the tab the window shows now, because the asking tab can be hidden by then.
 export async function send_tabs_to_workspace(ctx: CommandContext, tab_ids: number[], name: string, follow: boolean): Promise<void> {
-  const notice = send_notice(await browser_workspaces.send(ctx.window_id, tab_ids, normalize_session_name(name), { follow }));
+  const result = await browser_workspaces.send(ctx.window_id, tab_ids, normalize_session_name(name), { follow });
+  const notice = send_notice(result, result.first === undefined || ctx.window_id === undefined ? undefined : await key_of_workspace(ctx.window_id, result.first));
   if (notice === undefined || ctx.window_id === undefined) return;
   const [shown] = await browser.tabs.query({ windowId: ctx.window_id, active: true });
   await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", notice, "info");

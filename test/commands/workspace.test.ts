@@ -29,7 +29,8 @@ test("the first workspace of a window names the key bound to its slot, and the t
 
 test("a send says what it skipped and where the tabs that stayed are, and a plain send says nothing", () => {
   const plain = { name: "mail", sent: 1, pinned: 0, first: undefined, stayed: true };
-  assert.equal(send_notice(plain), undefined);
-  assert.equal(send_notice({ ...plain, sent: 2, pinned: 1 }), "Sent 2 tabs to workspace mail, skipped 1 pinned");
-  assert.equal(send_notice({ ...plain, first: "1" }), "Sent 1 tab to workspace mail. Your other tabs are in workspace 1");
+  assert.equal(send_notice(plain, "w1"), undefined);
+  assert.equal(send_notice({ ...plain, sent: 2, pinned: 1 }, "w1"), "Sent 2 tabs to workspace mail, skipped 1 pinned");
+  assert.equal(send_notice({ ...plain, first: "1" }, "w1"), "Sent 1 tab to workspace mail. Your other tabs are in workspace 1");
+  assert.equal(send_notice({ ...plain, first: "1", stayed: false }, "w1"), "Sent 1 tab to workspace mail. Your other tabs are in workspace 1. w1 shows them");
 });

@@ -141,18 +141,20 @@ export function plan_move(workspace_ids: ReadonlySet<string>, tabs: readonly Wor
   return steps;
 }
 
-// What a send needs of a tab's group. A tab in no group has no entry.
-export type TabGroups = ReadonlyMap<number, { group_id: number; collapsed: boolean }>;
+// What a send needs of a tab's group and split view, by tab id. -1 is none, as in Firefox. A tab in neither can have no entry.
+export type TabPlaces = ReadonlyMap<number, { group_id: number; collapsed: boolean; split_id: number }>;
+
+const place_id = (places: TabPlaces, tab: WorkspaceTab, kind: "group_id" | "split_id") => places.get(tab.id)?.[kind] ?? -1;
 
 // The tabs that keep the shown workspace alive once `leaving` go. Pinned tabs show everywhere, so they keep none. A dormant window has no
-// shown workspace yet, and its untagged visible tabs are what its first one takes.
+// shown workspace yet, and every visible tab counts: one that kept an old id from a window it closed in is still a tab the user sees.
 export const tabs_left_behind = (leaving: ReadonlySet<number>, shown: string | undefined, tabs: readonly WorkspaceTab[]): WorkspaceTab[] =>
-  tabs.filter((tab) => !leaving.has(tab.id) && !tab.pinned && (takes_tag(tab, true) || (shown !== undefined && tab.workspace === shown)));
+  tabs.filter((tab) => !leaving.has(tab.id) && !tab.pinned && (shown === undefined ? counts_as_visible(tab) : takes_tag(tab, true) || tab.workspace === shown));
 
 export type SendPlan = {
   send: number[];
-  // Members of a group that does not go whole: a group never ends up split by a send.
-  ungroup: number[];
+  // One tab of a split view goes without its partner. Firefox hides and shows the two together, so the partner would hide with it.
+  parts_split: boolean;
   // The untagged tabs that stay take the shown workspace first, so a window that follows the send does not take them along.
   tag_left: number[];
   // The tab to activate before the tabs go. Undefined when the active tab is already where the window ends up.
@@ -161,12 +163,12 @@ export type SendPlan = {
 };
 
 // `tabs` is in strip order. `shown` is undefined for a window the send starts with the target as its only workspace. `refused` are tabs Firefox did not activate, so a plan made again picks another.
-export function plan_send(asked: ReadonlySet<number>, target: string, shown: string | undefined, tabs: readonly WorkspaceTab[], groups: TabGroups, { follow = false, refused = new Set<number>() as ReadonlySet<number> } = {}): SendPlan {
+export function plan_send(asked: ReadonlySet<number>, target: string, shown: string | undefined, tabs: readonly WorkspaceTab[], places: TabPlaces, { follow = false, refused = new Set<number>() as ReadonlySet<number> } = {}): SendPlan {
   const workspace_of = (tab: WorkspaceTab) => tab.workspace ?? (takes_tag(tab, true) ? shown : undefined);
   const sent = tabs.filter((tab) => asked.has(tab.id) && !tab.pinned && workspace_of(tab) !== target);
   const send = new Set(sent.map((tab) => tab.id));
-  const group_of = (tab: WorkspaceTab) => groups.get(tab.id)?.group_id;
-  const goes_whole = (group_id: number) => tabs.every((tab) => group_of(tab) !== group_id || send.has(tab.id) || workspace_of(tab) === target);
+  const split_of = (tab: WorkspaceTab) => place_id(places, tab, "split_id");
+  const ends_elsewhere = (tab: WorkspaceTab) => !send.has(tab.id) && workspace_of(tab) !== target;
   const left = tabs_left_behind(send, shown, tabs);
   const can_activate = (tab: WorkspaceTab) => !refused.has(tab.id);
   const stays = !follow && left.some(can_activate);
@@ -175,17 +177,27 @@ export function plan_send(asked: ReadonlySet<number>, target: string, shown: str
   // The rule of `tab.act close`: the nearest tab, the one after on a tie, and a tab of a collapsed group only when no other is left.
   const nearest_outside = (): WorkspaceTab | undefined => {
     const outside = tabs.flatMap((tab, at) => (can_activate(tab) && (left.includes(tab) || (tab.pinned && !tab.hidden)) ? [{ tab, distance: Math.abs(at - active_at), after: at > active_at }] : []));
-    const open = outside.filter(({ tab }) => !groups.get(tab.id)?.collapsed);
+    const open = outside.filter(({ tab }) => !places.get(tab.id)?.collapsed);
     return (open.length > 0 ? open : outside).toSorted((a, b) => a.distance - b.distance || Number(b.after) - Number(a.after))[0]?.tab;
   };
   const next_active = stays ? (active_goes ? nearest_outside() : undefined) : active_goes ? undefined : last_used(sent.filter(can_activate));
   return {
     send: [...send],
-    ungroup: sent.filter((tab) => group_of(tab) !== undefined && !goes_whole(group_of(tab)!)).map((tab) => tab.id),
+    parts_split: sent.some((tab) => split_of(tab) !== -1 && tabs.some((other) => split_of(other) === split_of(tab) && ends_elsewhere(other))),
     tag_left: left.filter((tab) => tab.workspace === undefined).map((tab) => tab.id),
     activate: next_active?.id,
     stays,
   };
+}
+
+// The sent tabs that leave their group, in strip order. Only a group of two or more that was asked for whole goes along, so no group is in two workspaces.
+export function leaving_groups(sent: ReadonlySet<number>, asked: ReadonlySet<number>, tabs: readonly WorkspaceTab[], places: TabPlaces): number[] {
+  const group_of = (tab: WorkspaceTab) => place_id(places, tab, "group_id");
+  const goes_whole = (group_id: number) => {
+    const members = tabs.filter((tab) => group_of(tab) === group_id);
+    return members.length > 1 && members.every((tab) => asked.has(tab.id));
+  };
+  return tabs.filter((tab) => sent.has(tab.id) && group_of(tab) !== -1 && !goes_whole(group_of(tab))).map((tab) => tab.id);
 }
 
 export type WorkspaceSlot = { slot: number; name: string };
