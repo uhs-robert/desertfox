@@ -161,7 +161,7 @@ function merge_quickmarks(layers: DataLayer[], origins: Origins, problems: strin
 // The popup's recheck reads the files through this too, so it judges the list the build produces.
 export function site_rule_rows(layers: readonly DataLayer[]): { file: string; row: SiteRuleRow }[] {
   return layers.flatMap((layer) => {
-    const rows = layer.data.site_rules;
+    const rows = without_retired_values(layer.data).site_rules;
     return SETTING_SPECS.site_rules.check(rows) ? (rows as SiteRuleRow[]).map((row) => ({ file: layer.file, row })) : [];
   });
 }

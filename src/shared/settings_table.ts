@@ -21,7 +21,7 @@ export type BindChoices = readonly BindRun[] | readonly (readonly BoundInvocatio
 export type BindingTable = Readonly<Record<string, BindStep | readonly BindStep[] | BindRun | BindChoices>>;
 
 // A site mode: its badge label and its own table of binds, in the same formats as `bind`.
-export type SiteModeTable = Readonly<Record<string, { label: string; bind: BindingTable; sticky?: boolean }>>;
+export type SiteModeTable = Readonly<Record<string, { label: string; bind: BindingTable }>>;
 
 export { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS };
 // The keymap modes a site row can bind keys in. `normal` is what the `bind` column writes in short form.
