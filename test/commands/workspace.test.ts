@@ -27,10 +27,31 @@ test("the first workspace of a window names the key bound to its slot, and the t
   assert.equal(first_workspace_notice("1", undefined), "Your other tabs are in workspace 1. :workspace.switch 1 shows them");
 });
 
-test("a send says what it skipped and where the tabs that stayed are, and a plain send says nothing", () => {
-  const plain = { name: "mail", sent: 1, pinned: 0, first: undefined, stayed: true };
-  assert.equal(send_notice(plain, "w1"), undefined);
-  assert.equal(send_notice({ ...plain, sent: 2, pinned: 1 }, "w1"), "Sent 2 tabs to workspace mail, skipped 1 pinned");
-  assert.equal(send_notice({ ...plain, first: "1" }, "w1"), "Sent 1 tab to workspace mail. Your other tabs are in workspace 1");
-  assert.equal(send_notice({ ...plain, first: "1", stayed: false }, "w1"), "Sent 1 tab to workspace mail. Your other tabs are in workspace 1. w1 shows them");
+const plain_send = { name: "mail", started: false, sent: 1, pinned: 0, already_there: 0, first: undefined, stayed: true };
+
+test("a plain send says nothing", () => {
+  assert.equal(send_notice(plain_send, "w1"), undefined);
+});
+
+test("a send to a new name says it started that workspace", () => {
+  assert.equal(send_notice({ ...plain_send, started: true }, "w1"), "Sent 1 tab to new workspace mail");
+});
+
+test("a dormant send of every tab says it started the workspace", () => {
+  assert.equal(send_notice({ ...plain_send, started: true, sent: 2, stayed: false }, "w1"), "Sent 2 tabs to new workspace mail");
+});
+
+test("a dormant send that leaves tabs says where they are, with the key back when they are out of view", () => {
+  const start = { ...plain_send, started: true, first: "1" };
+  assert.equal(send_notice(start, "w1"), "Sent 1 tab to new workspace mail. Your other tabs are in workspace 1");
+  assert.equal(send_notice({ ...start, stayed: false }, "w1"), "Sent 1 tab to new workspace mail. Your other tabs are in workspace 1. w1 shows them");
+});
+
+test("a send that skips pinned tabs says how many", () => {
+  assert.equal(send_notice({ ...plain_send, sent: 2, pinned: 1 }, "w1"), "Sent 2 tabs to workspace mail, skipped 1 pinned");
+});
+
+test("a send that skips tabs already there says how many, also beside pinned ones", () => {
+  assert.equal(send_notice({ ...plain_send, already_there: 2 }, "w1"), "Sent 1 tab to workspace mail, skipped 2 already there");
+  assert.equal(send_notice({ ...plain_send, pinned: 1, already_there: 2 }, "w1"), "Sent 1 tab to workspace mail, skipped 1 pinned and 2 already there");
 });

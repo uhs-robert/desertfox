@@ -255,8 +255,8 @@ export function create_workspaces(deps: WorkspaceDeps) {
   // The window's first workspace is named when this call starts it, so the command can say where the old tabs went.
   type Created = { name: string; first: string | undefined };
 
-  // `first` names the workspace the tabs that stay took, when the send started the window's first one.
-  type Sent = { name: string; sent: number; pinned: number; first: string | undefined; stayed: boolean };
+  // `started` is true when the send started the target, and `first` names the workspace the tabs that stay took when the send started the window's first one.
+  type Sent = { name: string; started: boolean; sent: number; pinned: number; already_there: number; first: string | undefined; stayed: boolean };
 
   // Registers the new workspace, and the window's first one when it has none. The ids count as live until the caller drops them from `creating`.
   const register_new = (name: string, { with_first }: { with_first: boolean }) =>
@@ -414,6 +414,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
       if (first) {
         await fill_first_workspace(window_id, first.id, { tag_discarded: true });
         // A visible tab with an old id stays in view, so it joins the workspace the window shows.
+        // That ends the old workspace when no other tab holds it. Its name stays in the registry, free for the next workspace that asks.
         for (const tab of tabs_left_behind(asked, undefined, tabs)) if (tab.workspace !== undefined) await ignore_refusal(deps.write_tag(tab.id, first.id));
       } else if (shown === undefined) await deps.write_active(window_id, target.id);
       const refused = new Set<number>();
@@ -441,7 +442,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
       if (plan.stays && plan.activate === undefined) for (const tab_id of plan.send) await ignore_refusal(deps.deselect(tab_id));
       await reconcile_now(window_id, { tag_discarded: true });
       if (sent === 0) throw new RuntimeRefusal("The tabs closed or left the window before they were sent");
-      return { name: target.name, sent, pinned, first: first?.name, stayed: plan.stays };
+      return { name: target.name, started: !known, sent, pinned, already_there: found.length - pinned - movable.length, first: first?.name, stayed: plan.stays };
     } finally {
       creating.delete(target.id);
       if (first) creating.delete(first.id);
