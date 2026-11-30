@@ -1,4 +1,4 @@
-// The screenshot keys: pc (the visible page) and pC (the full page), read back as pixels from the clipboard and from the saved file, zoomed and in a private window too.
+// The screenshot keys: pc (the visible page), pC (the full page) and ;S (one picked element), read back as pixels from the clipboard and from the saved file, zoomed and in a private window too.
 // With the browser module on: pages with no content script, and a page Firefox protects, which must leave the clipboard alone.
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -24,6 +24,11 @@ const PAGES = {
   })),
   "/huge": `<!doctype html><style>body { margin: 0 }</style><div style="height:40000px;background:red"></div>`,
   "/article": make_article(),
+  // One table of 300 x 120 px, 1200 px down. A div is no block, so the table gets the only label.
+  "/block": `<!doctype html><title>block</title><style>html { scrollbar-width: none } body { margin: 0 }</style><div style="height:1200px"></div><table style="border-collapse:collapse;margin-left:40px"><tr><td style="width:300px;height:120px;padding:0;background:rgb(0,0,255)"></td></tr></table><div style="height:3000px"></div>`,
+  // The same kind of table in a frame of the same site with a border and padding, so the box has to count both.
+  "/framed": `<!doctype html><title>framed</title><style>html { scrollbar-width: none } body { margin: 0 }</style><div style="height:1000px"></div><iframe src="/framed_inner" style="display:block;margin-left:60px;border:5px solid red;padding:7px;background:white;width:400px;height:300px"></iframe><div style="height:3000px"></div>`,
+  "/framed_inner": `<!doctype html><style>body { margin: 0 }</style><div style="height:20px"></div><table style="border-collapse:collapse;margin-left:30px"><tr><td style="width:200px;height:90px;padding:0;background:rgb(0,128,0)"></td></tr></table>`,
 };
 
 export async function run_cases(context) {
@@ -215,6 +220,75 @@ export async function run_cases(context) {
     const { name, path, image } = await saved("the screenshot", band_points);
     expect(/^screenshot-127\.0\.0\.1-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.png$/.test(name), `the file is ${name}`);
     same(image.colors, band_colors, "the bands");
+    expect((await clipboard_text()) === "before", "the clipboard changed");
+    rmSync(path);
+  });
+
+  // The labels of the hint layer, in the page and in its readable frames. Only the table is a block on these pages, so there is one.
+  const HINTS_LAYER = 2147483647 - 4;
+  const hint_labels = () => in_active_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.getAttribute("data-desertfox-layer") === "${HINTS_LAYER}"); return [...(host?.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint") ?? [])].map((label) => label.textContent); })()`);
+  async function pick_block(keys) {
+    await clear_clipboard();
+    await press_keys(keys);
+    let labels = [];
+    await poll_until("the label of the block", async () => (labels = await hint_labels()).length > 0);
+    same(labels.length, 1, "the number of labels");
+    await press_keys(labels[0]);
+  }
+  async function scrolled_to(y) {
+    await in_selected_page(`(win) => (win.scrollTo(0, ${y}), true)`);
+    await poll_until("the scroll", async () => (await in_selected_page(`(win) => win.scrollY`)) === y);
+  }
+
+  await run_case(";S copies exactly the box of the table, with nothing around it, from a scrolled page", async () => {
+    await open("/block");
+    const { scale } = await page_view();
+    await scrolled_to(1000);
+    await pick_block(";S");
+    const image = await copied(";S");
+    near(image.width, 300 * scale, "the width");
+    near(image.height, 120 * scale, "the height");
+    same(image.colors_seen, [BLUE], "the colors of the image");
+    await poll_until("every layer to show again", async () => (await in_active_tab(`(() => [...document.querySelectorAll(":root > [data-desertfox-layer]")].every((host) => getComputedStyle(host).opacity === "1"))()`)) === true);
+  });
+
+  await run_case(";S in a frame of the same site counts the frame's border, padding and the page scroll", async () => {
+    await open("/framed");
+    const { scale } = await page_view();
+    await scrolled_to(900);
+    await pick_block(";S");
+    const image = await copied(";S in a frame");
+    near(image.width, 200 * scale, "the width");
+    near(image.height, 90 * scale, "the height");
+    same(image.colors_seen, [GREEN], "the colors of the image");
+  });
+
+  await run_case("at 150 percent zoom ;S has the size of the zoomed table", async () => {
+    await open("/block");
+    on_teardown(() => in_background(`browser.tabs.query({}).then((tabs) => Promise.all(tabs.filter((tab) => tab.url.startsWith("${origin}")).map((tab) => browser.tabs.setZoom(tab.id, 1))))`));
+    const before = await page_view();
+    await in_background(`browser.tabs.setZoom(1.5)`);
+    await poll_until("the zoom to apply", async () => Math.abs((await page_view()).scale - before.scale * 1.5) < 0.02);
+    await scrolled_to(1000);
+    await pick_block(";S");
+    const image = await copied(";S at 150 percent");
+    near(image.width, 300 * before.scale * 1.5, "the width");
+    near(image.height, 120 * before.scale * 1.5, "the height");
+    same(image.colors_seen, [BLUE], "the colors of the image");
+    await in_background(`browser.tabs.setZoom(1)`);
+  });
+
+  await run_case("the screenshot file action saves the element and leaves the clipboard", async () => {
+    await open("/block");
+    const { scale } = await page_view();
+    await scrolled_to(1000);
+    await clear_clipboard();
+    await run_line(":hint --screenshot-file --blocks");
+    await poll_until("the label of the block", async () => (await hint_labels()).length > 0);
+    await press_keys((await hint_labels())[0]);
+    const { path, image } = await saved("the element screenshot", [[0.5, 0.5]]);
+    near(image.width, 300 * scale, "the width");
+    near(image.height, 120 * scale, "the height");
     expect((await clipboard_text()) === "before", "the clipboard changed");
     rmSync(path);
   });

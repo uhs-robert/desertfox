@@ -2,6 +2,8 @@
 
 import { enter_for_click, hover, leave_toward } from "./hover.ts";
 import { selector_of } from "./selector_of.ts";
+import { page_box } from "./page_box.ts";
+import type { PageBox } from "./page_box.ts";
 import type { FrameCue, MediaPin } from "../../shared/messages/content.ts";
 import { parent_across_shadow, player_box } from "../player_box.ts";
 import { best_effort } from "../../shared/swallow.ts";
@@ -10,7 +12,7 @@ import type { Hoverable } from "../pointer_events.ts";
 
 declare const browser: MessagingBrowser;
 
-export type HintAction = "here" | "tab" | "background" | "window" | "caret" | "visual" | "copy" | "copy_text" | "copy_image" | "copy_selector" | "copy_html" | "inspect" | "download" | "delete" | "focus" | "hover" | "double_click" | "play_pause" | "mute" | "fullscreen" | "enter_media" | "enter_item" | "prompt" | "grab" | "grab_move" | "grab_swipe";
+export type HintAction = "here" | "tab" | "background" | "window" | "caret" | "visual" | "copy" | "copy_text" | "copy_image" | "copy_selector" | "copy_html" | "inspect" | "download" | "delete" | "focus" | "hover" | "double_click" | "play_pause" | "mute" | "fullscreen" | "enter_media" | "enter_item" | "prompt" | "screenshot" | "screenshot_file" | "grab" | "grab_move" | "grab_swipe";
 
 export type Place = "here" | "tab" | "background" | "window";
 
@@ -21,6 +23,9 @@ export type ModeAction = "caret" | "visual" | "grab" | "grab_move" | "grab_swipe
 
 export const starts_mode = (action: HintAction): action is ModeAction => /^(?:caret|visual|grab)/.test(action);
 
+// What the background does with a picture or a box of the page. A screenshot goes to the clipboard, and a screenshot file to the downloads folder.
+export type ImageRequest = { action: "copy_image" | "download"; address: string } | { action: "screenshot" | "screenshot_file"; rect: PageBox };
+
 export type ActionDeps = {
   // A promise settles when the action is finished, so the sequence that started the hints goes on after it.
   open_link_: (url: string, place: Place) => void | Promise<unknown>;
@@ -29,7 +34,7 @@ export type ActionDeps = {
   // Drops the tracking parameters of an address a copy puts on the clipboard.
   strip_: (address: string) => string;
   // The background fetches the address. The content script never does, because the page's rules would block a picture from another site.
-  image_action: (action: "copy_image" | "download", address: string) => Promise<unknown>;
+  image_action: (request: ImageRequest) => Promise<unknown>;
   start_mode_: (target: Element, mode: ModeAction) => void | Promise<unknown>;
   // Sends the element to the Inspector through the devtools page. A failed outcome carries the toast text.
   inspect_: (target: Element) => Promise<unknown>;
@@ -262,10 +267,14 @@ export function perform(action: HintAction, target: Target, deps: ActionDeps, wi
   if (action === "play_pause" || action === "mute" || action === "fullscreen") return act_on_media(action, target);
   if (action === "enter_media") return pin_media(target);
   if (starts_mode(action)) return deps.start_mode_(target as unknown as Element, action);
+  if (action === "screenshot" || action === "screenshot_file") {
+    const rect = page_box(target as unknown as Element);
+    return rect ? deps.image_action({ action, rect }) : { ok: false, message: "Not in a frame of another site" };
+  }
   const address = element_address(target, with_background);
   // A copy of the address falls back to the text for an element that has none, except a picture, whose text is empty.
   if (action === "copy") return address === undefined && (is_image_element(target) || is_media(target) || is_frame_element(target)) ? NO_WEB_ADDRESS : deps.copy(address === undefined ? (target.textContent ?? "").trim() : deps.strip_(address));
-  if (action === "copy_image" || action === "download") return address === undefined ? NO_WEB_ADDRESS : deps.image_action(action, address);
+  if (action === "copy_image" || action === "download") return address === undefined ? NO_WEB_ADDRESS : deps.image_action({ action, address });
   if (action === "copy_text") return is_frame_element(target) ? { ok: false, message: "A frame has no text" } : deps.copy((target.textContent ?? "").trim());
   if (action === "copy_selector") {
     const element = target as unknown as Element;

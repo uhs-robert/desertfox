@@ -5,6 +5,7 @@ import type { HintFramesPick, HintFramesPickAnswer, HintFramesReport, HintFrames
 import { CONFIG_STATUS_STORAGE_KEY } from "../../shared/storage_watch.ts";
 import type { PageHostApi } from "../bundle_host.ts";
 import { unhover } from "../lib/hover.ts";
+import type { ImageRequest } from "../lib/actions.ts";
 import { click_like_a_hint, enter_frame, has_usable_address, is_inside_link, is_media, OPEN_PLACES, perform, starts_mode, takes_typing } from "../lib/actions.ts";
 import { click_first_shown } from "./click_first.ts";
 import { is_shown } from "../shown.ts";
@@ -210,11 +211,11 @@ function copy_to_clipboard(text: string, register: string | undefined, what?: st
   });
 }
 
-// The background answers an `Outcome`. A failed one carries the refusal to the caller, which shows it once.
-function image_action(action: "copy_image" | "download", address: string): Promise<Outcome> {
-  return browser.runtime.sendMessage({ type: "image_action", action, address }).then((outcome: Outcome | undefined) => {
+// The background answers an `Outcome`. A failed one carries the refusal to the caller, which shows it once. A screenshot shows its own notice, because only the background knows whether the image was cropped.
+function image_action(request: ImageRequest): Promise<Outcome> {
+  return browser.runtime.sendMessage({ type: "image_action", ...request }).then((outcome: Outcome | undefined) => {
     if (!outcome) return { ok: false, message: "The picture action got no answer" };
-    if (outcome.ok) create_view().show_message_(action === "copy_image" ? "Copied image" : "Started the download");
+    if (outcome.ok && !("rect" in request)) create_view().show_message_(request.action === "copy_image" ? "Copied image" : "Started the download");
     return outcome;
   });
 }
