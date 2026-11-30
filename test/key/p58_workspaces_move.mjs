@@ -209,6 +209,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await press_keys(key);
   };
   await last_tab_case("dd on the last shown tab shows the other workspace and keeps the window", "p58b_dd", () => press_keys("dd"));
+  await last_tab_case("3dd ends with the workspace and closes no tab of the one shown next", "p58b_count", () => press_keys("3dd"));
   await last_tab_case("gv then d on every shown tab shows the other workspace and keeps the window", "p58b_gvd", range_close("d"));
   await last_tab_case("gv then D on every shown tab shows the other workspace and keeps the window", "p58b_gvs", range_close("D"));
   await last_tab_case("tgD on a group of every shown tab shows the other workspace and keeps the window", "p58b_tgd", async (tag) => {

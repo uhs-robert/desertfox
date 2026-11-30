@@ -29,6 +29,8 @@ export type WorkspaceDeps = {
   // acts on the focused window.
   move_group: (group_id: number, window_id: number) => Promise<void>;
   move_tab: (tab_id: number, window_id: number) => Promise<void>;
+  // Undefined for a tab that is gone.
+  window_of_tab: (tab_id: number) => Promise<number | undefined>;
   focus_window: (window_id: number) => Promise<void>;
   // Window ids, the one focused last first.
   recent_window_ids: () => Promise<number[]>;
@@ -110,6 +112,8 @@ export function create_workspaces(deps: WorkspaceDeps) {
     const tabs = await tagged_tabs(window_id);
     const discarded = new Set(tabs.filter((tab) => tab.discarded).map((tab) => tab.id));
     for (const tab_id of plan_switch(first_id, tabs).tag_left) if (tag_discarded || !discarded.has(tab_id)) await tag_if_untagged(tab_id, first_id);
+    // A dormant window has no seen record, so the reconcile's stray check skips it. Its reopened tabs settle here.
+    await settle_strays(window_id, first_id, tabs.filter((tab) => !tab.hidden && !tab.pinned && tab.workspace !== undefined));
     await deps.write_active(window_id, first_id);
   }
 
@@ -154,13 +158,17 @@ export function create_workspaces(deps: WorkspaceDeps) {
     // A shown tab of another workspace then is as likely a move cut short as a reopened tab, and keeping its tag loses nothing.
     if (seen_here === undefined) return false;
     const held = new Set(seen_here);
+    return settle_strays(window_id, window_active, strangers.filter((tab) => !held.has(tab.workspace!)));
+  }
+
+  async function settle_strays(window_id: number, workspace: string, candidates: readonly WorkspaceTab[]): Promise<boolean> {
     const moving = await read_moving();
-    const new_here = strangers.filter((tab) => !held.has(tab.workspace!) && !(tab.id in moving));
+    const new_here = candidates.filter((tab) => !(tab.id in moving));
     if (new_here.length === 0) return false;
     // Not `live_ids`: a workspace this window is creating right now counts as held there, and its own tabs are no strays.
     const elsewhere = await ids_on_tabs(window_id);
     const strays = new_here.filter((tab) => elsewhere.has(tab.workspace!));
-    for (const tab of strays) await ignore_refusal(deps.write_tag(tab.id, window_active));
+    for (const tab of strays) await ignore_refusal(deps.write_tag(tab.id, workspace));
     return strays.length > 0;
   }
 
@@ -385,7 +393,10 @@ export function create_workspaces(deps: WorkspaceDeps) {
       }).catch(warn_and_go("workspace attach", undefined));
       if (carried === undefined) return;
       await reconcile(window_id);
-      await change_moving(without_tabs([tab_id])).catch(warn_and_go("workspace attach"));
+      // Inside the turn, and only while the tab is here: a second move that took it on has an entry of its own for the next attach.
+      await in_window(window_id, async () => {
+        if ((await deps.window_of_tab(tab_id)) === window_id) await change_moving(without_tabs([tab_id]));
+      }).catch(warn_and_go("workspace attach"));
     },
 
     // At the start: a move that a background restart cut short left entries whose attach events went to the old background. The
@@ -601,6 +612,7 @@ export const browser_workspace_deps: WorkspaceDeps = {
   remove: (tab_ids) => browser.tabs.remove(tab_ids),
   move_group: async (group_id, window_id) => void (await browser.tabGroups.move(group_id, { windowId: window_id, index: -1 })),
   move_tab: async (tab_id, window_id) => void (await browser.tabs.move(tab_id, { windowId: window_id, index: -1 })),
+  window_of_tab: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.windowId,
   focus_window: async (window_id) => void (await browser.windows.update(window_id, { focused: true })),
   recent_window_ids: () => read_recent_window_ids(browser.storage.session),
   new_id: () => crypto.randomUUID(),

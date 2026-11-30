@@ -243,6 +243,8 @@ export function create_router(deps: RouterDeps): Router {
     for (let time = 0; time < times; time++) {
       const result = outcome_of_reply(await command.run!(marked(time === 0 ? context : (await read_now(request, false)).context), args));
       if (!result.ok) return result;
+      // A cancelled run ends its count. The runs before it are done, so the steps after it and the replay still see a done command.
+      if (result.cancelled) return done;
     }
     return done;
   }

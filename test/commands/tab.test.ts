@@ -172,6 +172,17 @@ test("tab.close with side=site that takes every shown tab shows another workspac
   assert.deepEqual(kept.log, ["activate 100", "remove 101"]);
 });
 
+test("a close that ends the workspace answers cancelled, which ends a count, and another close does not", async () => {
+  const last = make_fake(make_tabs(2, [{ hidden: true, active: false }]));
+  assert.deepEqual(await last.handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
+  const kept = make_fake(make_tabs(2));
+  assert.equal(await kept.handlers.close(ctx_at(100), { side: "none" }), undefined);
+  // Only another add-on's hidden tab: no workspace took over, so Firefox closes the window.
+  const alone = make_fake(make_tabs(2, [{ hidden: true, active: false }]));
+  alone.deps.show_another_workspace = async () => false;
+  assert.equal(await alone.handlers.close(ctx_at(101), { side: "none" }), undefined);
+});
+
 test("tab.close of the only tab, with no hidden tab, shows nothing and closes", async () => {
   const { handlers, log } = make_fake(make_tabs(1));
   await handlers.close(ctx_at(100), { side: "none" });

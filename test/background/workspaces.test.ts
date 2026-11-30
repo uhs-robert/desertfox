@@ -181,6 +181,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       tab(id)!.group_id = -1;
       fake.attach(id, window_id);
     },
+    window_of_tab: async (id) => (await yield_now(), tab(id)?.window_id),
     focus_window: async (window_id) => void (await yield_now(), log.push(`focus ${window_id}`)),
     recent_window_ids: async () => (await yield_now(), fake.recent),
     new_id: () => `w${(ids += 1)}`,
@@ -978,6 +979,48 @@ test("show_another is false in a window with one workspace, in a dormant window 
   assert.equal(await workspaces.show_another(1), false, "only mail is left");
 });
 
+test("a tab of another window's workspace reopened in a dormant window joins its first workspace, on new, move and a close elsewhere alike", async () => {
+  const starts: [string, (workspaces: ReturnType<typeof create_workspaces>) => Promise<unknown>][] = [
+    ["new", (workspaces) => workspaces.create(1, "fresh")],
+    ["wm", (workspaces) => workspaces.bring(1, "mail")],
+    ["Wc elsewhere", (workspaces) => workspaces.move_out(2)],
+  ];
+  for (const [what, start] of starts) {
+    const { fake, workspaces, id_of } = await two_windows();
+    const reopened = fake.open({ window_id: 1, value: id_of("docs")! });
+    fake.activate(reopened);
+    await settle_all(workspaces);
+    await start(workspaces);
+    await settle_all(workspaces);
+    assert.equal(fake.value_of(reopened), fake.value_of(1), `${what}: the reopened tab joined the old tabs`);
+    assert.ok(!(await workspaces.slots(1)).some((slot) => slot.name === "docs"), what);
+    await assert.rejects(workspaces.switch_to(1, "docs"), /not in this window/, what);
+    assert_invariant(fake, 1);
+    assert_invariant(fake, 2);
+  }
+});
+
+test("two moves of the same tabs in a row keep every tab's workspace, whatever the gap", async () => {
+  for (const gap of [0, 1, 2, 5, 10, 40]) {
+    const { fake, workspaces, id_of } = await started([{}, { window_id: 2, active: true }, { window_id: 3, active: true }], { windows: [1, 2, 3].map((id) => ({ id, incognito: false })) });
+    await workspaces.create(3, "third");
+    await workspaces.create(1, "own");
+    await workspaces.create(2, "mail");
+    for (let at = 0; at < 4; at += 1) fake.open({ window_id: 2 });
+    await workspaces.create(2, "docs");
+    for (let round = 0; round < 3; round += 1) for (const id of [1, 2, 3]) await workspaces.reconcile(id);
+    fake.recent = [1, 3, 2];
+    await workspaces.move_out(2);
+    fake.recent = [3, 2, 1];
+    await pass_turns(gap);
+    await workspaces.move_out(1);
+    await pass_turns(800);
+    const mail = fake.state.filter((tab) => tab.value === id_of("mail"));
+    assert.deepEqual(mail.map((tab) => [tab.window_id, tab.hidden]), Array.from({ length: 5 }, () => [3, true]), `gap ${gap}`);
+    assert.deepEqual(moving_entries(fake), [], `gap ${gap}`);
+  }
+});
+
 test("a move's attaches share one reconcile, so the tab reads do not grow with the tabs moved", async () => {
   const reads_for = async (extra_tabs: number) => {
     const { fake, workspaces } = await two_windows();
@@ -1035,7 +1078,8 @@ test("a dormant window that holds a reopened tab is no workspace's home: a move 
   assert.equal(fake.reads - before, 1, "only window 2 was read");
   await workspaces.bring(1, "mail");
   await settle_all(workspaces);
-  assert.ok([reopened, ...mail_tabs].every((id) => fake.state.find((tab) => tab.id === id)!.window_id === 1 && fake.value_of(id) === id_of("mail")));
+  assert.equal(fake.value_of(reopened), id_of("2"), "the reopened tab joined the old tabs");
+  assert.ok(mail_tabs.every((id) => fake.state.find((tab) => tab.id === id)!.window_id === 1 && fake.value_of(id) === id_of("mail")));
   assert_invariant(fake, 1);
 });
 

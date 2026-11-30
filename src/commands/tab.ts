@@ -1,5 +1,6 @@
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
+import type { Outcome } from "../shared/messages/content.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
 import type { ListedTab } from "../shared/completion/tab_rows.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
@@ -208,16 +209,16 @@ export function make_tab_handlers(deps: TabDeps) {
       await set_muted(deps, [current.id], !current.muted);
     },
     // A close never activates or closes a hidden tab, as Firefox's own tab menu skips them.
-    close: async (ctx: CommandContext, args: { side: CloseSide }) => {
+    close: async (ctx: CommandContext, args: { side: CloseSide }): Promise<Outcome | undefined> => {
       const { tabs, current } = await position_of(ctx);
       const visible = tabs.filter(counts_as_visible);
       // A close of the shown workspace's last tabs ends that workspace and keeps the window, as tmux does when a session's last window
       // closes. With no other workspace the window closes, as Firefox does. A failed switch stops the close, which would take the window.
-      const close_tabs = async (tab_ids: number[]) => {
-        if (ctx.window_id !== undefined && tabs.some((tab) => !counts_as_visible(tab)) && closes_every_shown_tab(tabs, tab_ids)) {
-          await deps.show_another_workspace(ctx.window_id);
-        }
+      // The close that ends the workspace also ends a count, so `5dd` never closes tabs of the workspace shown next.
+      const close_tabs = async (tab_ids: number[]): Promise<Outcome | undefined> => {
+        const ends_workspace = ctx.window_id !== undefined && tabs.some((tab) => !counts_as_visible(tab)) && closes_every_shown_tab(tabs, tab_ids) && (await deps.show_another_workspace(ctx.window_id));
         await deps.remove(tab_ids);
+        return ends_workspace ? { ok: true, cancelled: true } : undefined;
       };
       if (args.side === "site") {
         const closing = site_tabs(visible, current).map((tab) => tab.id);
@@ -226,24 +227,21 @@ export function make_tab_handlers(deps: TabDeps) {
         const outside = nearest_tab(visible, current.index, (tab) => site_key(tab.url ?? "").key !== site);
         // Focus moves first, as for one tab, so Firefox does not pick its own tab after the close.
         if (outside && current.active) await deps.activate(outside.id);
-        await close_tabs(closing);
-        return;
+        return close_tabs(closing);
       }
       if (args.side === "all_before" || args.side === "all_after") {
-        await close_tabs(side_tab_ids(visible, current.index, args.side === "all_before" ? "before" : "after"));
-        return;
+        return close_tabs(side_tab_ids(visible, current.index, args.side === "all_before" ? "before" : "after"));
       }
       // The other pane takes the focus, as Firefox does for a pair whose tab closes.
       const partner = current.split_id === -1 ? undefined : tabs.find((tab) => tab.split_id === current.split_id && tab.id !== current.id);
       if (partner) {
         if (current.active) await deps.activate(partner.id);
-        await close_tabs([current.id]);
-        return;
+        return close_tabs([current.id]);
       }
       const neighbor_index = focus_index_after_close(visible.indexOf(current), visible.length, args.side === "focus_previous" ? "previous" : "next");
       // Focus moves first so Firefox does not pick the tab it would choose after the close. A tab that is no longer active (the key came from it before a tab switch) leaves focus where it is.
       if (neighbor_index !== undefined && current.active) await activate_at(visible, neighbor_index);
-      await close_tabs([current.id]);
+      return close_tabs([current.id]);
     },
     undo_close: async () => {
       if (!(await deps.restore_last_closed_tab())) throw new RuntimeRefusal("no closed tab to restore");
