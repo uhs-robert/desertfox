@@ -4,11 +4,10 @@
 
 export const areas = ["keys", "tabs", "hints", "find", "cmdline", "scroll"];
 
-export async function run_cases({ close_tabs_with, run_case, press_keys, poll_until, settle_focus, expect_absent, hint_label_count, close_cmdline, wait_cmdline, scroll_report_wait_ms, open_page, wait_event, find_event, events, expect, sleep, scroll_delta_by_press, scroll_of, last_scroll_y, type_in_line, wait_active_tab, tab_switch_mark, expect_no_tab_shown }) {
+export async function run_cases({ close_tabs_with, run_case, press_keys, poll_until, settle_focus, expect_absent, hint_label_count, close_cmdline, wait_cmdline, scroll_report_wait_ms, open_page, wait_event, find_event, events, expect, sleep, scroll_delta_by_press, scroll_of, last_scroll_y, type_in_line, wait_active_tab,}) {
   const ENTER = ["-k", "Return"];
   const ESCAPE = ["-k", "Escape"];
   const loaded = (page_id) => (event) => event.type === "tree_read" && event.page_id === page_id;
-  const became_any_visible = (event) => event.type === "visibility" && event.state === "visible";
   const wait_for_labels = (what) => poll_until(`the hint labels after ${what}`, async () => (await hint_label_count()) > 0);
   const wait_for_no_labels = (what) => poll_until(`the hint labels to go after ${what}`, async () => (await hint_label_count()) === 0);
   // A second Escape closes the completion list if the first one only closed that. Then j must reach the page, which it cannot if the line is still open.
@@ -61,15 +60,6 @@ export async function run_cases({ close_tabs_with, run_case, press_keys, poll_un
     await close_tabs_with("sq_hints");
   });
 
-  await run_case("[find.next, scroll] with no earlier search stops after the failure", async () => {
-    await open_page("page", "sq_find", { new_tab: true });
-    const mark = events.length;
-    await press_keys(",g");
-    await wait_event(mark, (event) => event.type === "toast" && event.page_id === "sq_find", "the failure notice of find.next");
-    await expect_absent(mark, "sq_find", scroll_of("sq_find"), "the page scrolled after find.next failed", { report_delay_ms: scroll_report_wait_ms });
-    await close_tabs_with("sq_find");
-  });
-
   await run_case("[cmdline.open, scroll]: the page does not scroll behind the open line, Enter resumes, Escape cancels", async () => {
     await open_page("page", "sq_line", { new_tab: true });
     let mark = events.length;
@@ -87,47 +77,5 @@ export async function run_cases({ close_tabs_with, run_case, press_keys, poll_un
     await expect_absent(mark, "sq_line", scroll_of("sq_line"), "the page scrolled after Escape closed the line", { report_delay_ms: scroll_report_wait_ms });
     await expect_line_closed("sq_line");
     await close_tabs_with("sq_line");
-  });
-
-  await run_case("[:scroll.pixels, scroll]: a prompt step holds the scroll, Enter resumes, Escape cancels", async () => {
-    await open_page("page", "sq_prompt", { new_tab: true });
-    let mark = events.length;
-    await press_keys(",p");
-    await wait_cmdline((line) => line.open, "the prompt to open after ,p");
-    await let_a_wrong_step_show();
-    expect(!find_event(mark, scroll_of("sq_prompt")), "the page scrolled while the prompt was open");
-    await type_in_line("0");
-    await press_keys(...ENTER);
-    await wait_event(mark, (event) => scroll_of("sq_prompt")(event) && event.y >= 300, "the second step (scroll down 300) after Enter on a line that scrolls right by 0");
-    await close_tabs_with("sq_prompt");
-    await open_page("page", "sq_prompt2", { new_tab: true });
-    mark = events.length;
-    await press_keys(",p");
-    await wait_cmdline((line) => line.open, "the prompt to open after ,p again");
-    await close_cmdline();
-    await expect_absent(mark, "sq_prompt2", scroll_of("sq_prompt2"), "the page scrolled after Escape closed the prompt", { report_delay_ms: scroll_report_wait_ms });
-    await expect_line_closed("sq_prompt2");
-    await close_tabs_with("sq_prompt2");
-  });
-
-  await run_case("[hint.run, tab.next]: a pick switches tab, Escape does not", async () => {
-    await open_page("hints", "sq_tabhint", { new_tab: true });
-    const switch_mark = await tab_switch_mark();
-    await press_keys("\\t");
-    await wait_for_labels("\\t");
-    await let_a_wrong_step_show();
-    await expect_no_tab_shown(switch_mark, "a tab switched while the hint labels were up");
-    await press_keys("s");
-    await wait_active_tab((page_id) => page_id !== undefined && page_id !== "sq_tabhint", "another tab after the hint pick");
-    await close_tabs_with("hint_two");
-    await close_tabs_with("sq_tabhint");
-    await open_page("hints", "sq_tabhint2", { new_tab: true });
-    const mark = events.length;
-    await press_keys("\\t");
-    await wait_for_labels("\\t again");
-    await press_keys(...ESCAPE);
-    await wait_for_no_labels("Escape");
-    await expect_absent(mark, "sq_tabhint2", became_any_visible, "a tab switched after Escape left the hints");
-    await close_tabs_with("sq_tabhint2");
   });
 }

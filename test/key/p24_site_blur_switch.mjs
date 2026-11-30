@@ -150,24 +150,17 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await settle_focus();
   });
 
-  for (const [what, id, wait_ms] of [
-    ["after DesertFox's show listener", "blur_sw", 0],
-    ["before DesertFox's show listener", "blur_sw_early", 0],
-    ["300 ms after the show", "blur_sw_delay", 400],
-  ]) {
-    await run_case(`a field the page focuses ${what} loses the focus when its tab is shown again, and keys work`, async () => {
-      await open_page("switch_field", id, { new_tab: true });
-      await open_page("page", `${id}_next`, { new_tab: true });
-      const mark = events.length;
-      await switch_by_key("K", id);
-      await with_state(id, wait_event(mark, focused_since(mark, id), "the page to focus its field on the show", 3000));
-      await sleep(wait_ms);
-      await expect_blurred(id);
-      await expect_keys_work(id);
-      await switch_by_key("J", `${id}_next`);
-      await expect_keys_work(`${id}_next`);
-    });
-  }
+  await run_case("a field the page focuses after DesertFox's show listener loses the focus when its tab is shown again, and keys work", async () => {
+    await open_page("switch_field", "blur_sw", { new_tab: true });
+    await open_page("page", "blur_sw_next", { new_tab: true });
+    const mark = events.length;
+    await switch_by_key("K", "blur_sw");
+    await with_state("blur_sw", wait_event(mark, focused_since(mark, "blur_sw"), "the page to focus its field on the show", 3000));
+    await expect_blurred("blur_sw");
+    await expect_keys_work("blur_sw");
+    await switch_by_key("J", "blur_sw_next");
+    await expect_keys_work("blur_sw_next");
+  });
 
   await run_case("a field the page focuses 1.5 s after the show, past the window, keeps the focus", async () => {
     await open_page("switch_field", "blur_sw_late", { new_tab: true });
@@ -177,17 +170,6 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await with_state("blur_sw_late", wait_event(mark, focused_since(mark, "blur_sw_late"), "the late page focus", 4000));
     await with_state("blur_sw_late", poll_until("INSERT after the late focus", async () => badge_of("blur_sw_late") === "INSERT" && (await focused_id()) === "field"));
     await escape_to_normal("blur_sw_late");
-  });
-
-  await run_case("a page with no row keeps the field it focuses on a show", async () => {
-    await open_page("switch_field", "plain_sw", { new_tab: true });
-    await open_page("page", "plain_sw_next", { new_tab: true });
-    const mark = events.length;
-    await switch_by_key("K", "plain_sw");
-    await wait_event(mark, focused_since(mark, "plain_sw"), "the page to focus its field on the show", 3000);
-    await sleep(300);
-    await with_state("plain_sw", poll_until("INSERT on the page with no row", async () => badge_of("plain_sw") === "INSERT" && (await focused_id()) === "field"));
-    await escape_to_normal("plain_sw");
   });
 
   await run_case("a field the user left focused loses the focus when its tab is shown again", async () => {

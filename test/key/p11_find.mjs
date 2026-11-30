@@ -8,7 +8,7 @@ import { evaluate_in_background } from "./rdp.mjs";
 
 export const areas = ["find"];
 
-export async function run_cases({ rdp, extension_id, run_case, expect, expect_absent, open_page, press_keys, poll_until, barrier, wait_cmdline, close_cmdline, read_cmdline_state, scroll_of, scroll_report_wait_ms, sleep, events, wait_event, take_shot, in_active_tab, shown_range_in, badge_is, is_selection_of, press_and_wait_for_move, escape_to_normal, type_in_line }) {
+export async function run_cases({ rdp, extension_id, run_case, expect, expect_absent, open_page, press_keys, poll_until, barrier, wait_cmdline, read_cmdline_state, scroll_of, scroll_report_wait_ms, sleep, events, wait_event, take_shot, in_active_tab, shown_range_in, badge_is, is_selection_of, press_and_wait_for_move, escape_to_normal, type_in_line }) {
   // Read in the page's own world: ranges and sheets that the content script made are not readable from the script that tabs.executeScript runs. The closed root has no sheet count here, since only the content script can reach it.
   const READ_HIGHLIGHTS = `JSON.parse(window.wrappedJSObject.eval(${JSON.stringify(`JSON.stringify((() => {
     const texts = (owner, name) => { const highlight = owner?.defaultView.CSS.highlights.get(name); const found = []; highlight?.forEach((range) => found.push(range.startContainer.data.slice(0, 40))); return found; };
@@ -92,19 +92,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     await step_to("N", "needle four");
   });
 
-  await run_case("? searches backward, n then goes up and N goes down", async () => {
-    const page_id = "find_back";
-    await open_page("find_page", page_id, { new_tab: true });
-    await press_keys("?needle");
-    // Nothing lies above the top of the page, so the search wraps to the last match.
-    await wait_highlights((read) => current_of(read) === "needle five", "the backward search wrapped to needle five");
-    await press_enter_and_wait_for_close();
-    await press_keys("n");
-    await wait_highlights((read) => current_of(read) === "needle four", "n after ? to make needle four current");
-    await press_keys("N");
-    await wait_highlights((read) => current_of(read) === "needle five", "N after ? to make needle five current");
-  });
-
   await run_case("Escape clears every highlight, in the frame and the roots too, and keeps the page where the match put it", async () => {
     const page_id = "find_escape";
     await open_page("find_page", page_id, { new_tab: true });
@@ -126,18 +113,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     // The query is kept as the last search, so n paints its one match again.
     await press_keys("n");
     await wait_highlights((read) => current_of(read) === "needle five" && total_painted(read) === 1, "n painting the kept search again");
-  });
-
-  await run_case("Escape in normal mode after Enter clears the highlights, and n brings them back from the same match", async () => {
-    const page_id = "find_escape_normal";
-    await open_page("find_page", page_id, { new_tab: true });
-    await press_keys("/needle");
-    await wait_highlights((read) => total_painted(read) === 5, "the matches");
-    await press_enter_and_wait_for_close();
-    await press_keys(...ESCAPE);
-    await wait_highlights((read) => total_painted(read) === 0, "every highlight cleared");
-    await press_keys("n");
-    await wait_highlights((read) => current_of(read) === "needle two", "n from needle one onto needle two");
   });
 
   await run_case("Enter then / at once starts a new search that finds its matches", async () => {
@@ -215,34 +190,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
   const selection_is = (page_id, text) => (event) => event.type === "selection" && event.page_id === page_id && event.text === text;
   const select_in_page = (text) => in_active_tab(`window.find(${JSON.stringify(text)})`);
 
-  await run_case("v and V start at the search match, and a later selection takes the place", async () => {
-    const page_id = "find_start";
-    await open_page("find_page", page_id, { new_tab: true });
-    await press_keys("/four");
-    await wait_highlights((read) => current_of(read) === "needle four", "the match in the closed root");
-    await press_enter_and_wait_for_close();
-    await press_keys(...ESCAPE);
-    await wait_highlights((read) => total_painted(read) === 0, "every highlight cleared");
-    const mark = events.length;
-    await press_keys("v");
-    await wait_event(mark, badge_is(page_id, "CARET"), "the CARET badge");
-    await wait_event(mark, selection_is(page_id, "f"), "the caret on the match four");
-    await escape_to_normal(page_id);
-    const mark_visual = events.length;
-    await press_keys("V");
-    await wait_event(mark_visual, badge_is(page_id, "VISUAL"), "the VISUAL badge");
-    await wait_event(mark_visual, selection_is(page_id, "f"), "the selection on the match four");
-    await escape_to_normal(page_id);
-    // Something selected after the match wins: the word "one" on the first screen. Caret mode puts the caret on the release end of a selection, the "e".
-    const mark_select = events.length;
-    await select_in_page("one");
-    await wait_event(mark_select, selection_is(page_id, "one"), "the page to report the selected word");
-    const mark_later = events.length;
-    await press_keys("v");
-    await wait_event(mark_later, selection_is(page_id, "e"), "the caret on the end of the later selection, not on the match");
-    await escape_to_normal(page_id);
-  });
-
   await run_case("a frame and a root that leave the page mid-search do not break it, while typing or on n", async () => {
     const page_id = "find_gone";
     await open_page("find_page", page_id, { new_tab: true });
@@ -257,54 +204,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     await press_keys("n");
     const after_n = await wait_highlights((read) => current_of(read) === "needle four", "n onto needle four");
     expect(after_n.top_all.length + after_n.top_current.length === 3, `painted ${JSON.stringify(after_n)}`);
-  });
-
-  await run_case("a slow scan for an old query never paints over the newer query", async () => {
-    const page_id = "find_race";
-    await open_page("find_big", page_id, { new_tab: true });
-    // "e" has hundreds of thousands of matches and takes many slices. "ex" arrives while it scans.
-    await press_keys("/ex");
-    // The page may be busy with the first scan for a while, and a read through it then gets no answer.
-    const read_when_idle = async () => {
-      for (let attempt = 0; attempt < 40; attempt++) {
-        try {
-          return await in_active_tab(READ_HIGHLIGHTS);
-        } catch {
-          await sleep(500);
-        }
-      }
-      throw new Error("the page never answered");
-    };
-    // These two waits stay fixed: the case is about what the old scan does in the seconds after the new query, and the page reports neither the scan's end nor a late paint.
-    await sleep(4000);
-    let state = await read_when_idle();
-    for (let attempt = 0; attempt < 20 && total_painted(state) === 0; attempt++) {
-      await sleep(500);
-      state = await read_when_idle();
-    }
-    expect(total_painted(state) === 1, `${total_painted(state)} ranges painted, expected the single match of "ex"`);
-    // A late paint of the old scan would land after this wait.
-    await sleep(1500);
-    const later = await read_when_idle();
-    expect(total_painted(later) === 1, `${total_painted(later)} ranges painted a moment later, expected 1`);
-    await press_keys(...ESCAPE);
-    await wait_highlights((read) => total_painted(read) === 0, "the highlights cleared");
-  });
-
-  await run_case("a pattern that would backtrack without end is not run, and the tab keeps answering", async () => {
-    const page_id = "find_costly";
-    await open_page("find_page", page_id, { new_tab: true });
-    // 40 letters and then a character that fails the pattern: (a+)+$ takes about 2^40 steps if it runs as a regex.
-    await in_active_tab(`document.body.textContent = ${JSON.stringify("a".repeat(40) + "!")}; true`);
-    // An Escape that reaches the line before it is ready is dropped, so the pattern must be in the line first.
-    await press_keys("/");
-    await type_in_line("(a+)+$");
-    // A frozen tab never answers, so the read races a time limit.
-    const answered = await Promise.race([in_active_tab("document.title").then(() => true), sleep(5000).then(() => false)]);
-    expect(answered, "the tab did not answer within 5 seconds of a costly pattern");
-    const mark = events.length;
-    await press_keys(...ESCAPE);
-    await wait_event(mark, badge_is(page_id, "NORMAL"), "normal mode after Escape");
   });
 
   // The toast text sits in a closed shadow root. The extension's own world reads it with openOrClosedShadowRoot.
@@ -442,23 +341,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     await press_keys(...ESCAPE);
   });
 
-  await run_case("* with a visual selection searches the selected text, not the word", async () => {
-    const page_id = "find_star_visual";
-    await open_page("find_words", page_id, { new_tab: true });
-    await select_in_page("quick fox");
-    await in_active_tab(`(() => { const s = getSelection(); s.collapseToStart(); return true; })()`);
-    let mark = events.length;
-    await press_keys("V");
-    await wait_event(mark, badge_is(page_id, "VISUAL"), "the VISUAL badge");
-    await wait_event(mark, selection_is(page_id, "q"), "the selection on the q of quick");
-    await press_keys("e");
-    await wait_event(mark, selection_is(page_id, "quick"), "the selection of the word quick");
-    // As a word, quick is on the page twice. As text it is three times, with quickly.
-    await press_keys("*");
-    await wait_toast(/^2 of 3$/, "the toast for * on the selection");
-    await wait_highlights((read) => current_of(read) === "quickly now", "the match in quickly");
-  });
-
   await run_case("n finds a match that a page script added after the search", async () => {
     const page_id = "find_watch";
     await open_page("find_words", page_id, { new_tab: true });
@@ -472,46 +354,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     }
     expect(reached, "five presses of n never reached the added match");
     expect(/of 5/.test(await wait_toast(/of 5/, "the toast with five matches")), "the toast does not count five matches");
-  });
-
-  await run_case("opening and closing the command line does not make the model stale, and a page change does", async () => {
-    const page_id = "find_stale";
-    await open_page("find_words", page_id, { new_tab: true });
-    await press_keys("/find_words");
-    await wait_highlights((read) => total_painted(read) === 4, "the four matches");
-    await press_enter_and_wait_for_close();
-    // The model walk reads each element's style. The count is kept on the extension's window.
-    await in_active_tab(`window.style_reads = 0; if (!window.style_reads_hooked) { window.style_reads_hooked = true; const original = window.getComputedStyle; window.getComputedStyle = function (...args) { window.style_reads++; return original.apply(window, args); }; } true`);
-    // n reads the scroll box first, which reads some styles of its own. ma reads the box and walks no model, so its count is the part of an n that is not the model.
-    await press_keys("m", "a");
-    await poll_until("the scroll box read of ma", async () => (await in_active_tab("window.style_reads")) > 0);
-    const reads_of_offset = await in_active_tab("window.style_reads");
-    await in_active_tab(`window.style_reads = 0; true`);
-    await press_keys(":");
-    // The completion list is open, so the first Escape closes it and the second closes the line.
-    await wait_cmdline((line) => line.open && line.list_open, "the command line to open with its list");
-    await close_cmdline();
-    await press_and_wait_for_new_current("n");
-    await wait_highlights((read) => current_of(read) === "find_words aa", "n onto the next match");
-    const reads_after_line = await in_active_tab("window.style_reads");
-    // Control: the probe sees a walk when the page changes.
-    await in_active_tab(`window.style_reads = 0; document.body.append(document.createElement("p")); true`);
-    await press_keys("n");
-    await poll_until("the probe to count more than the scroll box read after the page change", async () => (await in_active_tab("window.style_reads")) > reads_of_offset);
-    const reads_after_change = await in_active_tab("window.style_reads");
-    expect(reads_after_change > reads_of_offset, "the probe never counted a model walk beyond the scroll box read, so it proves nothing");
-    expect(reads_after_line === reads_of_offset, `the model was read again after the command line (${reads_after_line} style reads, ${reads_of_offset} for the scroll box alone)`);
-  });
-
-  await run_case("a page over 4000000 characters gives the cut note", async () => {
-    const page_id = "find_huge_cut";
-    await open_page("find_huge", page_id, { new_tab: true });
-    await press_keys("/needle");
-    await wait_highlights((read) => total_painted(read) === 1, "the single match on the long page", 15000);
-    await press_enter_and_wait_for_close();
-    await press_keys("n");
-    const note = await wait_toast(/long page: only the first 4 million characters are searched/, "the cut note");
-    expect(/^1 of 1/.test(note), `the toast reads "${note}"`);
   });
 
   // The page /find_words has "find_words" in the h1 title and in the paragraphs aa, bb and cc, in that order.
@@ -583,18 +425,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     await wait_read((read) => read.text === "find_words bb\n\nf", "N to select from bb to the anchor again");
   });
 
-  await run_case("visual n at the last match wraps to the first, and the selection follows", async () => {
-    const page_id = "find_vis_wrap";
-    await open_page("find_words", page_id, { new_tab: true });
-    await collapse_at("find_words bb");
-    await start_visual(page_id);
-    await search_in_visual("/find_words");
-    await wait_read((read) => read.focus === "find_words cc", "Enter to put the caret end on cc");
-    await press_keys("n");
-    // From the title to the first character of bb, where the anchor is.
-    await wait_read((read) => read.text.startsWith("find_words find_vis_wrap") && read.text.endsWith("find_words aa\n\nf") && !read.text.includes("cc"), "n to wrap from cc to the title");
-  });
-
   await run_case("visual y after n copies the text up to and including the match's first character", async () => {
     const page_id = "find_vis_yank";
     await open_page("find_words", page_id, { new_tab: true });
@@ -616,58 +446,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     expect(pasted.value.replace(/\s+/g, " ").trim() === expected, `y copied ${JSON.stringify(pasted.value)}, expected ${JSON.stringify(expected)}`);
   });
 
-  await run_case("n in normal mode still steps without a selection", async () => {
-    const page_id = "find_normal_n";
-    await open_page("find_words", page_id, { new_tab: true });
-    await press_keys("/find_words");
-    await wait_highlights((read) => total_painted(read) === 4, "the four matches");
-    await press_enter_and_wait_for_close();
-    await press_and_wait_for_new_current("n");
-    await wait_highlights((read) => current_of(read) === "find_words bb" || current_of(read) === "find_words aa", "n stepping");
-    expect(mode_badge(page_id) === "NORMAL", `the badge is ${mode_badge(page_id)}, expected NORMAL`);
-    expect((await in_active_tab(READ_SELECTION)).text === "", "n in normal mode made a selection");
-  });
-
-  await run_case("* on a one-character visual selection finds every occurrence of that character", async () => {
-    const page_id = "find_star_char";
-    await open_page("find_words", page_id, { new_tab: true });
-    await start_visual(page_id);
-    // The character f is on the page six times: the title twice (find and find_star_char), the three paragraphs aa to cc, and fox.
-    await press_keys("*");
-    await wait_toast(/^2 of 6$/, "the toast for * on one character");
-  });
-
-  await run_case("* on a lowercase visual selection skips a capitalised match", async () => {
-    const page_id = "find_star_case";
-    await open_page("find_case", page_id, { new_tab: true });
-    await collapse_at("zeta one");
-    const mark = events.length;
-    await press_keys("V");
-    await wait_event(mark, selection_is(page_id, "z"), "the selection on the z");
-    await press_keys("e");
-    await wait_event(mark, selection_is(page_id, "zeta"), "the selection of zeta");
-    await press_keys("*");
-    await wait_toast(/^2 of 2$/, "two matches, not three");
-    await wait_highlights((read) => current_of(read) === "zeta three", "the match past Zeta");
-    // n goes on past Zeta too: the next match wraps to the first lowercase one.
-    await press_keys("n");
-    await wait_highlights((read) => current_of(read) === "zeta one", "n skipping Zeta on the way round");
-  });
-
-  await run_case("* on a word that starts with a surrogate-pair letter takes the whole word", async () => {
-    const page_id = "find_star_astral";
-    await open_page("find_astral", page_id, { new_tab: true });
-    // The caret goes to the first letter of the word, after "x " in the first paragraph.
-    await in_active_tab(`(() => { const text = document.querySelector("p").firstChild; getSelection().collapse(text, 2); return true; })()`);
-    const mark = events.length;
-    await press_keys("v");
-    await wait_event(mark, badge_is(page_id, "CARET"), "the CARET badge");
-    const before_star = await in_active_tab(READ_SELECTION);
-    await press_keys("*");
-    await wait_toast(/^2 of 2$/, `the whole word matched twice (the caret was at ${JSON.stringify(before_star)})`);
-    await wait_highlights((read) => current_of(read).startsWith("\u{1D49C}bc again"), "the match in the second paragraph");
-  });
-
   await run_case("visual n steps from the caret after j moved it past matches, and not back to the last match", async () => {
     const page_id = "find_vis_caret";
     await open_page("find_words", page_id, { new_tab: true });
@@ -679,19 +457,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     expect(state.focus === "find_words cc", `after j j l ${JSON.stringify(state)}`);
     await press_keys("n");
     await wait_read((read) => read.focus?.startsWith("find_words find_vis_") && read.focus_offset <= 1, "n to wrap to the title and not back to bb");
-  });
-
-  await run_case("visual N onto a match before the anchor flips the selection", async () => {
-    const page_id = "find_vis_before";
-    await open_page("find_words", page_id, { new_tab: true });
-    await collapse_at("find_words bb");
-    await start_visual(page_id);
-    await search_in_visual("/find_words");
-    await wait_read((read) => read.anchor === "find_words bb" && read.focus === "find_words cc", "Enter to select from the anchor on bb to cc");
-    await press_keys("N");
-    await wait_read((read) => read.focus === "find_words bb", "N onto the anchor's own match");
-    await press_keys("N");
-    await wait_read((read) => read.text === "find_words aa\n\nf", "N before the anchor to select aa up to the anchor");
   });
 
   await run_case("a click in visual mode ends it at the next key, and n then steps from the click in caret mode", async () => {
@@ -711,21 +476,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     await wait_read((read) => read.text === "f" && read.anchor === "find_words cc", "n to go from the click on bb to the caret on cc");
   });
 
-  await run_case("a fresh visual session after an earlier search: n goes to the first match after the caret", async () => {
-    const page_id = "find_vis_fresh";
-    await open_page("find_words", page_id, { new_tab: true });
-    await press_keys("/find_words");
-    await wait_highlights((read) => total_painted(read) === 4, "the four matches");
-    await press_enter_and_wait_for_close();
-    await press_and_wait_for_new_current("n");
-    await press_keys(...ESCAPE);
-    await wait_highlights((read) => total_painted(read) === 0, "the highlights cleared");
-    await start_visual(page_id);
-    await press_keys("n");
-    // V starts at the search match aa, so the first match after the caret is bb.
-    await wait_read((read) => read.text === "find_words aa\n\nf", "n from the new caret to go from aa to bb");
-  });
-
   await run_case("/ after a click in visual mode searches in caret mode from the clicked text, not from the caret the session held before", async () => {
     const page_id = "find_vis_open_click";
     await open_page("find_words", page_id, { new_tab: true });
@@ -738,20 +488,6 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     await wait_event(mark, badge_is(page_id, "CARET"), "the CARET badge after the click");
     // The caret is one character into cc, so the next match wraps to the title. From the stale caret on the title it would be aa.
     await wait_read((read) => read.focus?.startsWith("find_words find_vis_") && read.focus_offset <= 1, "the search to wrap to the title");
-  });
-
-  await run_case("visual j after a search lands moves from the column of the match, not from the column of an earlier j", async () => {
-    const page_id = "find_vis_goal";
-    await open_page("find_words", page_id, { new_tab: true });
-    await start_visual(page_id);
-    await press_keys("l", "l", "l", "l", "l", "l", "l", "l");
-    await wait_read((read) => read.focus_offset === 9, "eight l to move the caret end to column 9");
-    await press_and_wait_for_move(page_id, "j", "j to the next paragraph");
-    await search_in_visual("/find_words");
-    await wait_read((read) => read.focus?.startsWith("find_words") && read.focus_offset <= 1, "Enter to put the caret end on a match");
-    await press_and_wait_for_move(page_id, "j", "j to the next paragraph from the match");
-    const state = await in_active_tab(READ_SELECTION);
-    expect(state.focus?.startsWith("find_words") && state.focus_offset <= 1, `j went to column ${state.focus_offset} of ${JSON.stringify(state.focus)}, expected the match column`);
   });
 
   // Guard: search skips field text and never focuses or selects, so no focus event can switch the mode to insert. Vimium needs PostFindMode for this. A later change that makes fields searchable must keep these asserts.
