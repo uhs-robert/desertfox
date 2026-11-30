@@ -931,7 +931,7 @@ function view_row(top: number, href: string) {
 }
 
 test("the pages of the allowlist's later rows are labelled in the parent process and only there", () => {
-  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:debugging#/runtime/this-firefox", "about:memory", "about:crashes", "about:profiling"]) {
+  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:debugging#/runtime/this-firefox", "about:memory", "about:crashes", "about:profiling", "about:networking", "about:networking#dns", "about:webrtc", "about:logging", "about:serviceworkers", "about:about"]) {
     const run = start_on(url, () => {});
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), true, url);
     for (const options of [{ remote: true }, { principal: { isSystemPrincipal: false } }]) {
@@ -1046,6 +1046,57 @@ test("on about:memory, about:crashes and about:profiling every control waits for
       const ran = name === "field" ? (target as Node & { focused: number }).focused : target.clicks;
       assert.equal(ran, 1, `${url}: the ${name} ${waits ? "did not run on Enter" : "waited"}`);
     }
+  }
+});
+
+test("on about:webrtc, about:logging, about:serviceworkers and about:networking a button waits for Enter and a checkbox or field runs at once, and a section tab of about:networking and a fold of about:webrtc run at once", async () => {
+  for (const url of ["about:webrtc", "about:logging", "about:serviceworkers", "about:networking"]) {
+    const parts = { button: el("button", 20, 20, { text: "Save Page" }), checkbox: checkbox(120, 20), field: field(220, 20), ...(url === "about:networking" ? { tab: el("div", 320, 20, { className: "category" }) } : {}), ...(url === "about:webrtc" ? { fold: el("div", 320, 20, { className: "fold-trigger" }) } : {}) } as Record<string, Node>;
+    for (const [name, target] of Object.entries(parts)) {
+      const waits = name === "button";
+      const run = start_on(url, (root) => root.append(...Object.values(parts)));
+      const { pick } = await labelled_session(run, 5);
+      assert.equal((await pick(target))?.ok, true, `${url} ${name}`);
+      if (waits) {
+        assert.equal(target.clicks, 0, `${url}: a pick of the button ran with no Enter`);
+        run.chrome.clock.now += DWELL_MS;
+        assert.ok(run.chrome.press("Enter").prevented);
+      }
+      const ran = name === "field" ? (target as Node & { focused: number }).focused : target.clicks;
+      assert.equal(ran, 1, `${url}: the ${name} ${waits ? "did not run on Enter" : "waited"}`);
+    }
+  }
+});
+
+test("about:about labels its links to pages and no link to a page that crashes a process", async () => {
+  // The fake DOM keeps an attribute apart from the property, and the row reads the attribute as the page wrote it.
+  const written = (href: string, left: number, top: number) => {
+    const anchor = link(href, left, top);
+    anchor.setAttribute("href", href);
+    return anchor;
+  };
+  const preferences = written("about:preferences", 20, 20);
+  const crash_links = ["about:crashparent", "about:crashcontent", "about:crashgpu", "about:crashextensions", "about:CRASHGPU?x=1"].map((href, index) => written(href, 20, 100 + index * 40));
+  const crashes = written("about:crashes", 400, 20);
+  const run = start_on("about:about", (root) => root.append(preferences, crashes, ...crash_links), {}, PICKER_STATE);
+  run.hint_key();
+  await run.collect(5, "follow");
+  assert.ok(run.id_of(5, preferences), "about:preferences got no label");
+  assert.ok(run.id_of(5, crashes), "about:crashes got no label");
+  for (const crash of crash_links) assert.equal(run.id_of(5, crash), undefined, `${crash.href} got a label`);
+});
+
+test("about:serviceworkers and about:logging send no link text, since a link there is a worker's script address or an uploaded profile's address", async () => {
+  for (const url of ["about:serviceworkers", "about:logging"]) {
+    const unregister = el("button", 20, 20, { text: "Unregister" });
+    const worker = el("a", 200, 20, { href: "https://secret.test/sw.js", text: "https://secret.test/sw.js" });
+    const run = start_on(url, (root) => root.append(unregister, worker), {}, PICKER_STATE);
+    run.hint_key();
+    await run.collect(5, "follow");
+    const by_id = new Map(run.pushes("chrome_hints.texts").flatMap((push) => JSON.parse(push.texts as string) as [number, string][]));
+    assert.ok(run.id_of(5, worker), `${url}: the link got no label`);
+    assert.equal(by_id.has(run.id_of(5, worker)!), false, `${url}: the text of the link left the module`);
+    assert.equal(by_id.get(run.id_of(5, unregister)!), "Unregister");
   }
 });
 

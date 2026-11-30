@@ -1289,7 +1289,7 @@ test("a start page and an error page give their links, and a link with a control
 });
 
 // about:protections, about:certificate and about:logins, pages of the privilegedabout process that the route labels beside the start pages.
-const LISTED_PAGES = ["protections", "certificate", "logins"];
+const LISTED_PAGES = ["protections", "certificate", "logins", "studies", "translations"];
 const SECRET = "pw-SENTINEL-unit";
 
 // A control in an open shadow root, as the pages' own components hold it.
@@ -1333,7 +1333,7 @@ function logins_page({ revealed = false, display_type = "password" } = {}) {
 }
 const LOGINS: Options = { about: "about:logins" };
 
-test("about:protections, about:certificate and about:logins are labelled in the privilegedabout process only, and the two copies of the rule agree", () => {
+test("about:protections, about:certificate, about:logins, about:studies and about:translations are labelled in the privilegedabout process only, and the two copies of the rule agree", () => {
   for (const name of LISTED_PAGES) {
     const about = `about:${name}`;
     const cases: [Options, boolean][] = [
@@ -1384,6 +1384,15 @@ async function expect_wait(options: Options, page: () => { parts: Record<string,
 
 test("on about:logins the search box and the list rows act at once, and Copy, Reveal, Edit, Remove, Export, Import, a link and every other control wait for the user's own Enter", () =>
   expect_wait(LOGINS, logins_page, ["filter", "row"], ["copy_password", "reveal", "edit", "remove", "export_all", "import_file", "origin", "help", "username", "sort", "account"]));
+
+test("on about:studies only a plain link acts at once, and on about:translations a field and a select do too, while every button waits", async () => {
+  const page = () => {
+    const parts = { help: link("https://support.mozilla.org/1/", 20, 20), remove: el("button", 400, 20), copy: el("button", 500, 20), field: el("textarea", 20, 100), picker: el("select", 200, 100) };
+    return { parts, build: (root: Node) => root.append(...Object.values(parts)) };
+  };
+  await expect_wait({ about: "about:studies" }, page, ["help"], ["remove", "copy", "field", "picker"]);
+  await expect_wait({ about: "about:translations" }, page, ["help", "field", "picker"], ["remove", "copy"]);
+});
 
 test("on about:protections a web link acts at once and a button and the settings link wait, and on about:certificate only a tab acts at once", async () => {
   await expect_wait(
