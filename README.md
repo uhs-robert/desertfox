@@ -81,7 +81,7 @@ Firefox blocks extensions on its own pages, so a key like `J` does nothing on th
 - Press any Firefox button from the keyboard. `;c` labels the toolbars, tabs, menus, dialogs and the downloads panel.
 - Walk Firefox's own lists with `j` and `k`: the sidebar, vertical tabs, DevTools trees, menus, the Library and the print dialog.
 - Work in splits. Open, close and resize them, and move the focus between the page, the sidebar, the other pane and DevTools.
-- See where you are. The window gets a status bar and a colored edge on the focused region.
+- Get a Vim-like status bar in place of the mode badge, and a colored edge on the focused region, like an active pane.
 
 It runs on Linux and installs with `sudo`. See [docs/browser-module.md](docs/browser-module.md) to install it, turn it on, remove it and recover from a problem.
 
