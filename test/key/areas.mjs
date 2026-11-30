@@ -74,7 +74,7 @@ export const area_rules = [
   { globs: ["src/shared/completion/keys.ts"], areas: ["cmdline", "hints", "whichkey", "ui", "omnibox"] },
   { globs: ["src/shared/completion/{anything,sources,tokenize,word_lookup}.ts"], areas: ["cmdline", "omnibox"] },
   { globs: ["src/shared/setting_completion.ts"], areas: ["cmdline", "help", "omnibox"] },
-  { globs: ["src/shared/bound_keys.ts"], areas: ["help", "newtab", "cmdline", "tabs", "config"] },
+  { globs: ["src/shared/bound_keys.ts"], areas: ["help", "newtab", "cmdline", "tabs", "config", "keys", "bundles", "ui"] },
   { globs: ["src/shared/key_docs.ts"], areas: ["help", "newtab", "config"] },
   { globs: ["src/shared/{config_file_path,setting_list,settings_docs,settings_plan}.ts"], areas: ["help", "config"] },
   { globs: ["src/shared/group_name.ts"], areas: ["tabs", "cmdline"] },
@@ -129,7 +129,7 @@ export const area_rules = [
   { globs: ["src/commands/register.ts"], areas: ["find", "cmdline", "keys"] },
   { globs: ["src/content/tab_visual/**", "src/commands/{tab_visual,tab_act}.ts"], areas: ["tabs", "keys", "bundles", "ui"] },
   { globs: ["src/commands/session.ts", "src/background/sessions_transfer.ts"], areas: ["cmdline", "tabs"] },
-  { globs: ["src/commands/workspace.ts"], areas: ["cmdline", "tabs"] },
+  { globs: ["src/commands/workspace.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
   { globs: ["src/background/{workspaces,workspace_browser}.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
   {
     globs: ["src/cmdline/**", "src/commands/history.ts", "src/background/{cmdline_service,rank_index,rank_worker}.ts", "src/shared/completion/**"],
