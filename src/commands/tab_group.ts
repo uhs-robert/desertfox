@@ -167,7 +167,7 @@ define("tabgroup.remove", {
 
 define("tabgroup.close", {
   label: "Close tab group",
-  intent: "Close the tab group and every tab in it. Focus first moves to the nearest tab outside the group. When the group holds every shown tab, the window shows the workspace used last first, and the command refuses when there is none.",
+  intent: "Close the tab group and every shown tab in it. Focus first moves to the nearest tab outside the group. When the group holds every shown tab, the window shows the workspace used last first, and the command refuses when there is none.",
   bridge: false,
   runs_in: "background",
   run: (ctx) => handlers.close(ctx),

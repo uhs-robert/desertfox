@@ -40,6 +40,8 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     // Runs before every move call and may hold it, as a slow IPC call would.
     before_move: undefined as (() => Promise<void> | void) | undefined,
     recent: [] as number[],
+    // Turns that window_of_tab answers late, as a slow IPC call would.
+    window_of_tab_turns: 0,
     windows,
     // A move into another window: the tab goes to the end of that window's strip, shown and not active, with its value, then Firefox sends
     // onDetached and onAttached. A window left with no tab stays in the fake: no case moves a window's last tab.
@@ -181,7 +183,11 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       tab(id)!.group_id = -1;
       fake.attach(id, window_id);
     },
-    window_of_tab: async (id) => (await yield_now(), tab(id)?.window_id),
+    window_of_tab: async (id) => {
+      await yield_now();
+      for (let turn = 0; turn < fake.window_of_tab_turns; turn += 1) await yield_now();
+      return tab(id)?.window_id;
+    },
     focus_window: async (window_id) => void (await yield_now(), log.push(`focus ${window_id}`)),
     recent_window_ids: async () => (await yield_now(), fake.recent),
     new_id: () => `w${(ids += 1)}`,
@@ -1000,9 +1006,10 @@ test("a tab of another window's workspace reopened in a dormant window joins its
   }
 });
 
-test("two moves of the same tabs in a row keep every tab's workspace, whatever the gap", async () => {
+async function two_moves_keep_workspaces(window_of_tab_turns: number) {
   for (const gap of [0, 1, 2, 5, 10, 40]) {
     const { fake, workspaces, id_of } = await started([{}, { window_id: 2, active: true }, { window_id: 3, active: true }], { windows: [1, 2, 3].map((id) => ({ id, incognito: false })) });
+    fake.window_of_tab_turns = window_of_tab_turns;
     await workspaces.create(3, "third");
     await workspaces.create(1, "own");
     await workspaces.create(2, "mail");
@@ -1019,6 +1026,14 @@ test("two moves of the same tabs in a row keep every tab's workspace, whatever t
     assert.deepEqual(mail.map((tab) => [tab.window_id, tab.hidden]), Array.from({ length: 5 }, () => [3, true]), `gap ${gap}`);
     assert.deepEqual(moving_entries(fake), [], `gap ${gap}`);
   }
+}
+
+test("two moves of the same tabs in a row keep every tab's workspace, whatever the gap", () => two_moves_keep_workspaces(0));
+
+// The moving-entry drop runs in the window's turn. Outside it, a slow window check lets the second move's entry appear before the drop.
+test("two moves keep every tab's workspace when window_of_tab answers late", async () => {
+  // Which delay lets the second move's entry in before the drop depends on the turn count, so a spread of delays is tried.
+  for (const turns of [10, 15, 20, 30, 40]) await two_moves_keep_workspaces(turns);
 });
 
 test("a move's attaches share one reconcile, so the tab reads do not grow with the tabs moved", async () => {
@@ -1029,8 +1044,8 @@ test("a move's attaches share one reconcile, so the tab reads do not grow with t
     await settle_all(workspaces);
     await workspaces.switch_to(2, "docs");
     await settle_all(workspaces);
-    await workspaces.bring(1, "mail");
     const before = fake.reads;
+    await workspaces.bring(1, "mail");
     for (let turn = 0; turn < 2000; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
     assert.deepEqual(moving_entries(fake), []);
     return fake.reads - before;
