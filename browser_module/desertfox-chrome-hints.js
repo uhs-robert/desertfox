@@ -380,12 +380,15 @@
     // about:downloads: the rules of the downloads list in `grants`.
     // about:firefoxview: the dismiss button of a row closes an open tab, forgets a closed tab for good or dismisses a synced tab. Its sync button starts tab sync, its history and chat menus' delete items remove a page or a chat for good and a device item sends a tab to another device. about:unloads: Unload discards a tab and its page state.
     // about:support, about:profiles, about:processes and about:debugging: every control there can restart, delete or end something (Refresh Firefox, Clear startup cache, a profile's Launch, Set as default and Remove, a process's kill button, connecting a device), so every click there waits for Enter, whatever the element. A focus and a link action (a new tab, a copy) run at once.
-    // Left out: about:memory (it writes files and opens file pickers), about:crashes (it sends reports to Mozilla and deletes them) and about:profiling (it restarts the browser).
     const ADDON_GRANT_INPUTS = new Set(["private-browsing", "quarantined-domains-user-allowed"]);
     // Enabling an add-on again (toggle-disabled), undoing its removal and always activating a plugin each give back what it may do, with no prompt from Firefox.
     const ADDON_GRANT_ACTIONS = new Set(["remove", "toggle-disabled", "undo", "always-activate"]);
     // Menu items of a Firefox View row that delete a page from history or a chat, with no undo.
     const FXVIEW_DELETE_ITEMS = new Set(["firefoxview-history-context-delete", "firefoxview-chat-context-delete"]);
+    // A control that runs at once on the pages that write files, send reports or restart Firefox: a text field, a checkbox, a radio or a plain web link. Every other control there waits for Enter.
+    const is_free_control = (element) => core.is_field(element) || element.matches("input[type=checkbox], input[type=radio]") || (web_address(element) !== undefined && !element.hasAttribute("download"));
+    // about:memory writes files and opens file pickers, about:crashes sends reports to Mozilla and deletes them, and about:profiling restarts the browser from a menu item (`panel-item`, which only this page's row adds to the labelled controls).
+    const WAITS_UNLESS_FREE = { grants: (element) => !is_free_control(element) };
     const PAGE_HINT_PAGES = {
       preferences: {},
       settings: {},
@@ -403,6 +406,10 @@
       profiles: { grants: () => true },
       processes: { grants: () => true },
       debugging: { grants: () => true },
+      // A memory tree row (`.hasKids`) toggles at once. Only a button sends its text: every other target there can be named after an open page's address.
+      memory: { grants: (element) => WAITS_UNLESS_FREE.grants(element) && !element.matches(".hasKids"), silent: (element) => element.localName !== "button" },
+      crashes: WAITS_UNLESS_FREE,
+      profiling: { ...WAITS_UNLESS_FREE, also_controls: "panel-item" },
       addons: {
         grants: (element) => (element.localName === "input" && ADDON_GRANT_INPUTS.has(element.name)) || closest_of(element, (at) => at.hasAttribute?.("permission-key") || at.hasAttribute?.("permission-all-sites") || ADDON_GRANT_ACTIONS.has(at.getAttribute?.("action"))) !== null,
       },
@@ -539,9 +546,9 @@
       else if (filter === "images") elements = deep_all(doc, "img").filter((element) => (action === IMAGE_ACTION ? image_loaded(element) : image_address(element) !== undefined));
       else if (filter !== undefined && filter !== "links") elements = filtered_elements(doc, action, filter);
       else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
-      else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
+      else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}${row?.also_controls ? `, ${row.also_controls}` : ""}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
       else elements = deep_all(doc, LINKS).filter((element) => web_address(element) !== undefined);
-      return visible_targets(win, elements.filter((element) => !row?.never?.(element)));
+      return visible_targets(win, elements.filter((element) => !row?.never?.(element))).map((target) => (row?.silent?.(target.element) ? { ...target, silent: true } : target));
     }
 
     // A list can run far past the view, as about:config's does, so its label sits on the part that shows.
