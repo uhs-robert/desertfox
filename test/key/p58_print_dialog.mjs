@@ -1,6 +1,6 @@
 // DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
 // In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, gB and f still label the dialog, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line. gi, ]i and v move no focus into the tab page under the dialog.
-// With the preview focused, G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
+// With the preview focused, gB labels the settings and the preview, and picks move the focus between them. There G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
 // The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
 import { CTRL } from "./harness.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
@@ -97,6 +97,51 @@ export async function run_cases(context) {
       await poll_until(`${keys.join("")}: the labels to go`, async () => (await layers()) === 0, { timeout_ms: 3000 });
       expect(await dialog_open(), `Escape after ${keys.join("")} closed the dialog`);
     }
+  });
+
+  await run_case("with the preview focused gB labels the settings and the preview and not the window behind, Escape leaves the focus on the preview, and picks move the focus to the settings and back", async () => {
+    await open_print("pd_preview_hints", "preview");
+    on_teardown(async () => {
+      if ((await layers()) > 0) await press_keys("-k", "Escape");
+    });
+    const focus_at = () => in_print(`({ doc, preview }) => { const at = Services.focus.focusedElement; return at === preview ? "preview" : at?.ownerDocument === doc ? at.id : "elsewhere"; }`);
+    // Each label's text and where its corner sits: "settings" or "preview" by the box that holds it, else "behind", and the label of the printer drop-down and of the preview by the nearest corner.
+    const read_labels = () =>
+      in_print(`({ w, deep, frame, preview }) => {
+        const nodes = [...w.document.querySelectorAll(".desertfox-chrome-hints")].flatMap((host) => [...host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")]);
+        const labels = nodes.map((node) => { const { left, top } = node.getBoundingClientRect(); return { text: node.textContent, left, top }; });
+        const holds = (box, { left, top }) => left >= box.left - 2 && left <= box.right + 2 && top >= box.top - 2 && top <= box.bottom + 2;
+        const settings_box = frame.getBoundingClientRect();
+        const preview_box = preview.getBoundingClientRect();
+        const place = (label) => (holds(settings_box, label) ? "settings" : holds(preview_box, label) ? "preview" : "behind");
+        const nearest = (left, top) => labels.toSorted((a, b) => Math.hypot(a.left - left, a.top - top) - Math.hypot(b.left - left, b.top - top))[0]?.text;
+        const picker = deep("#printer-picker").getBoundingClientRect();
+        return { places: labels.map(place), picker: nearest(settings_box.left + frame.clientLeft + picker.left, settings_box.top + frame.clientTop + picker.top), preview: nearest(preview_box.left, preview_box.top) };
+      }`);
+    const start = async (what) => {
+      await press_keys("g", "B");
+      await poll_until(`${what}: the labels to show`, async () => (await read_labels()).places.length > 0, { timeout_ms: 4000 });
+      // Only keys typed once the labels have shown a while count for a pick in a dialog.
+      await sleep(450);
+      return read_labels();
+    };
+    const pick = async (what, label, focused) => {
+      await press_keys(...label.split(""));
+      await poll_until(`${what} to move the focus to ${focused}`, async () => (await focus_at()) === focused, { timeout_ms: 4000 });
+      await poll_until(`${what}: the labels to go`, async () => (await layers()) === 0, { timeout_ms: 3000 });
+    };
+
+    const shown = await start("gB in the preview");
+    expect(!shown.places.includes("behind"), `gB in the preview labelled the window behind: ${JSON.stringify(shown)}`);
+    expect(shown.places.includes("settings") && shown.places.includes("preview"), `gB in the preview left the settings or the preview bare: ${JSON.stringify(shown)}`);
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to end the labels", async () => (await layers()) === 0, { timeout_ms: 3000 });
+    expect((await focus_at()) === "preview", "Escape moved the focus off the preview");
+    expect(await dialog_open(), "Escape closed the dialog");
+
+    await pick("the pick of the printer drop-down", (await start("gB again")).picker, "printer-picker");
+    await pick("the pick of the preview", (await start("gB in the settings")).preview, "preview");
+    expect(await dialog_open(), "a pick closed the dialog");
   });
 
   await run_case("in a text field of the print settings the keys type, the first Escape leaves the field and the second closes the dialog", async () => {
