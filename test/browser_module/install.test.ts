@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { make_tmp_dir } from "../support/tmp_dir.ts";
@@ -76,6 +76,19 @@ test("install puts every module file in chrome.d as 0644, keeps other drop-ins a
   assert.equal(readFileSync(join(dir, "mozilla.cfg"), "utf8"), foreign_cfg);
   assert.equal(readFileSync(join(dir, "defaults", "pref", "autoconfig.js"), "utf8"), pref_text());
   assert.match(result.stdout, /desertfox\.browser_module\.enabled/);
+});
+
+test("install keeps every module file when the name list is larger than the pipe buffer", { skip: !namespaces_work }, (t) => {
+  // 270 names of 249 bytes (the longest that leaves room for the .part temp name) are about 67 KiB, over the 64 KiB pipe buffer. A pipe from printf then blocks until grep reads, so a grep -q that quits on its first match breaks the pipe every run.
+  const source = make_tmp_dir("desertfox-module-install-source-", t);
+  copyFileSync(script, join(source, "install.sh"));
+  const names = Array.from({ length: 270 }, (_, index) => `desertfox-${String(index).padStart(3, "0")}${"a".repeat(233)}.js`);
+  for (const name of names) writeFileSync(join(source, name), "// big\n");
+  const dir = without_loader(t);
+  const result = spawnSync("unshare", ["-r", "bash", join(source, "install.sh"), "--no-loader"], { env: { ...process.env, DESERTFOX_FIREFOX_DIR: dir }, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /^removed /m);
+  assert.deepEqual(readdirSync(join(dir, "chrome.d")).sort(), names);
 });
 
 test("install removes a module file the checkout no longer has, and uninstall removes only module files", { skip: !namespaces_work }, (t) => {
