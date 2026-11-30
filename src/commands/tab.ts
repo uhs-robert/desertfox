@@ -55,7 +55,7 @@ export type TabDeps = TabActionDeps & {
   discard: DiscardDeps;
   toast: (ctx: CommandContext, kind: ToastKind, message: string) => Promise<void>;
   // Shows the workspace used last before a close of every shown tab, so the window stays open. False when the window has no other workspace.
-  show_another_workspace: (window_id: number) => Promise<boolean>;
+  show_another_workspace: (window_id: number, closing: readonly number[]) => Promise<boolean>;
 };
 
 type UnloadSide = "none" | "all_before" | "all_after" | "site";
@@ -219,7 +219,7 @@ export function make_tab_handlers(deps: TabDeps) {
         // Pinned tabs belong to every workspace, so one that stays keeps the window but not the workspace.
         const own = visible.filter((tab) => !tab.pinned);
         const closes_own = own.length > 0 && own.every((tab) => tab_ids.includes(tab.id));
-        const ends_workspace = ctx.window_id !== undefined && tabs.some((tab) => !counts_as_visible(tab)) && (closes_own || closes_every_shown_tab(tabs, tab_ids)) && (await deps.show_another_workspace(ctx.window_id));
+        const ends_workspace = ctx.window_id !== undefined && tabs.some((tab) => !counts_as_visible(tab)) && (closes_own || closes_every_shown_tab(tabs, tab_ids)) && (await deps.show_another_workspace(ctx.window_id, tab_ids));
         await deps.remove(tab_ids);
         return ends_workspace ? { ok: true, cancelled: true } : undefined;
       };
@@ -389,7 +389,7 @@ export const browser_tab_deps: TabDeps = {
   last_used_tab_of: (incognito) => shared_last_used_tabs().previous_of(incognito),
   discard: browser_discard_deps,
   toast: (ctx, kind, message) => show_toast_on_tab(ctx, "tab.unload", message, kind),
-  show_another_workspace: (window_id) => browser_workspaces.show_another(window_id),
+  show_another_workspace: (window_id, closing) => browser_workspaces.show_another(window_id, closing),
 };
 
 const handlers = make_tab_handlers(browser_tab_deps);

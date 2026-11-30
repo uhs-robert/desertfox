@@ -333,6 +333,8 @@ export function create_workspaces(deps: WorkspaceDeps) {
   }
 
   async function bring_now(window_id: number, entry: WorkspaceEntry, from: number): Promise<Created | undefined> {
+    // A tab the user selected meanwhile may show the workspace. The reconcile makes the window follow it before the place is read.
+    await reconcile_now(from);
     // Checked again inside the turns: since it was found, the workspace can have moved, ended, or been shown by its window.
     const place = await locate(entry.id, from);
     if (place?.window_id !== from) throw new RuntimeRefusal(`Workspace "${entry.name}" moved meanwhile`);
@@ -400,13 +402,17 @@ export function create_workspaces(deps: WorkspaceDeps) {
     },
 
     // At the start: a move that a background restart cut short left entries whose attach events went to the old background. The
-    // reconcile before this left those tabs out of its stray check, so they stay in their workspace.
-    finish_moves: () =>
+    // reconcile after this leaves those tabs out of its stray check, so they stay in their workspace. Returns the tabs.
+    restore_moves: () =>
       registry_turn(async () => {
         const moving = await read_moving();
         for (const [tab_id, workspace] of Object.entries(moving)) await ignore_refusal(deps.write_tag(Number(tab_id), workspace));
-        if (Object.keys(moving).length > 0) await deps.session.set(WORKSPACE_MOVING_STORAGE_KEY, {});
-      }).catch(warn_and_go("workspace finish_moves")),
+        return Object.keys(moving).map(Number);
+      }).catch(warn_and_go("workspace restore_moves", [])),
+
+    // Drops only the entries `restore_moves` found: a command can start a move while the start still reconciles, and its attach
+    // events have yet to read their entries.
+    finish_moves: (tab_ids: readonly number[]) => (tab_ids.length === 0 ? Promise.resolve() : change_moving(without_tabs(tab_ids)).catch(warn_and_go("workspace finish_moves"))),
 
     window_removed: (window_id: number) => {
       window_turns.delete(window_id);
@@ -434,12 +440,16 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
     // Before a close takes every shown tab, which makes Firefox close the window: the window shows the workspace used last, as `close`
     // does, so only the shown workspace ends. False when the window has no other workspace, and the window then closes.
-    show_another: async (window_id: number): Promise<boolean> => {
+    // A switch that ran since the close read its tabs can have shown another workspace already. Its tabs then keep the window open.
+    show_another: async (window_id: number, closing: readonly number[]): Promise<boolean> => {
       const window = await deps.window_of(window_id);
       if (!window || window.incognito) return false;
       return in_window(window_id, async () => {
         const active = await deps.read_active(window_id);
-        const next = active === undefined ? undefined : plan_close(active, active, await tagged_tabs(window_id))?.show_first;
+        if (active === undefined) return false;
+        const staying = (await tagged_tabs(window_id)).filter((tab) => !closing.includes(tab.id));
+        if (staying.some((tab) => !tab.pinned && !tab.hidden)) return true;
+        const next = plan_close(active, active, staying)?.show_first;
         if (next === undefined) return false;
         await switch_now(window_id, next);
         return true;
@@ -575,7 +585,7 @@ export function wire_workspace_events(events: WorkspaceEvents, workspaces: Works
   // The browser module moves a closing window's hidden tabs into another window, where they arrive under new ids with no event this
   // code hears. The reconcile of every window after the close picks them up, and wakes a dormant window that received them.
   events.windows.onRemoved.addListener((window_id) => void workspaces.window_removed(window_id).then(workspaces.reconcile_after_close).catch(warn_and_go("workspace reconcile after a window close")));
-  return workspaces.reconcile_all().then(workspaces.finish_moves);
+  return workspaces.restore_moves().then((tab_ids) => workspaces.reconcile_all().then(() => workspaces.finish_moves(tab_ids)));
 }
 
 export const browser_workspace_deps: WorkspaceDeps = {

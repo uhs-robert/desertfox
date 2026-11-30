@@ -811,10 +811,10 @@ test("move_out before a close sends the hidden workspaces to the window focused 
 });
 
 test("move_out into a dormant window wakes it once, and the module's close move after it finds nothing left", async () => {
-  const { fake, workspaces, names, id_of } = await two_windows();
+  const { fake, workspaces, names, id_of, mail_tabs } = await two_windows();
   await workspaces.move_out(2);
   assert.equal(fake.window_values.get(1), id_of("2"), "the dormant window's own tabs became workspace 2");
-  assert.ok(fake.state.filter((tab) => tab.window_id === 1 && tab.value === id_of("mail")).every((tab) => tab.hidden));
+  for (const id of mail_tabs) assert.deepEqual([fake.state.find((tab) => tab.id === id)!.window_id, fake.state.find((tab) => tab.id === id)!.hidden], [1, true]);
   const before = fake.state.length;
   await fake.close_window(2, { move_hidden_to: 1 });
   for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -871,6 +871,47 @@ test("a move survives a background restart: the new background keeps the moved t
   // The workspace now has a tab in each window. A move from window 1 shows the half that is there.
   await new_background.bring(1, "mail");
   assert.equal(fake.window_values.get(1), mail);
+});
+
+test("a move that runs while the start still reconciles keeps its tabs' workspace, although the start then drops the entries it found", async () => {
+  const { fake, deps } = fake_firefox([{}, { window_id: 2, active: true }, { window_id: 3, active: true }], { windows: [1, 2, 3].map((id) => ({ id, incognito: false })) });
+  const old_background = create_workspaces(deps);
+  await old_background.create(1, "own");
+  await old_background.create(2, "mail");
+  const mail_tabs = [fake.open({ window_id: 2 }), fake.open({ window_id: 2 })];
+  await old_background.create(2, "docs");
+  for (const window_id of [1, 2, 3]) await old_background.reconcile(window_id);
+  const mail = read_registry(fake.local.get(WORKSPACES_STORAGE_KEY)).find((entry) => entry.name === "mail")!.id;
+  // An entry of a move the old background never finished, for a tab that is gone.
+  fake.session.set("desertfox_workspace_moving", { 999: mail });
+  const held_gate = () => {
+    let open = () => {};
+    const closed = new Promise<void>((resolve) => (open = resolve));
+    return { closed, open };
+  };
+  const [start_gate, move_gate] = [held_gate(), held_gate()];
+  const window_of = deps.window_of;
+  deps.window_of = async (window_id) => {
+    if (window_id === 3) await start_gate.closed;
+    return window_of(window_id);
+  };
+  fake.before_move = () => move_gate.closed;
+  const new_background = create_workspaces(deps);
+  const start = wire_workspace_events(fake.events, new_background);
+  await pass_turns(200);
+  fake.recent = [1];
+  const move = new_background.move_out(2);
+  await pass_turns(200);
+  assert.ok(moving_entries(fake).length > 1, "the move stored its entries while the start waits on window 3");
+  start_gate.open();
+  await start;
+  assert.ok(!moving_entries(fake).includes("999"), "the start dropped the entry it found");
+  move_gate.open();
+  await move;
+  await settle_all(new_background);
+  for (const id of mail_tabs) assert.deepEqual([fake.state.find((tab) => tab.id === id)!.window_id, fake.value_of(id)], [1, mail]);
+  assert.deepEqual(moving_entries(fake), []);
+  assert_invariant(fake, 1);
 });
 
 test("a move racing reconciles in both windows ends with both windows whole", async () => {
@@ -967,7 +1008,7 @@ test("show_another leaves the shown workspace for the one used last, so closing 
   await workspaces.switch_to(1, "mail");
   await settled();
   const closing = fake.state.filter((tab) => tab.value === id_of("mail")).map((tab) => tab.id);
-  assert.equal(await workspaces.show_another(1), true);
+  assert.equal(await workspaces.show_another(1, closing), true);
   for (const id of closing) fake.remove(id);
   await settled();
   assert.deepEqual(names(), ["1", "docs"]);
@@ -977,12 +1018,38 @@ test("show_another leaves the shown workspace for the one used last, so closing 
 
 test("show_another is false in a window with one workspace, in a dormant window and in a private one", async () => {
   const { fake, workspaces } = await started([{}, { window_id: 2, active: true }, { hidden: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: true }] });
-  assert.equal(await workspaces.show_another(1), false);
-  assert.equal(await workspaces.show_another(2), false);
+  assert.equal(await workspaces.show_another(1, [1]), false);
+  assert.equal(await workspaces.show_another(2, [2]), false);
   await workspaces.create(1, "mail");
   fake.remove(1);
   await workspaces.reconcile(1);
-  assert.equal(await workspaces.show_another(1), false, "only mail is left");
+  const mail_tabs = fake.state.filter((tab) => tab.window_id === 1 && !tab.hidden).map((tab) => tab.id);
+  assert.equal(await workspaces.show_another(1, mail_tabs), false, "only mail is left");
+});
+
+// A close reads its tabs before a running switch has shown another workspace. A second switch then shows the tabs about to close again.
+test("show_another overlapping a switch leaves a shown tab beside the ones that close, whatever the gap", async () => {
+  for (const switch_first of [true, false]) {
+    for (let gap = 0; gap <= 60; gap += 1) {
+      const { fake, workspaces, settled, id_of } = await started([{}]);
+      await workspaces.create(1, "docs");
+      await workspaces.create(1, "mail");
+      fake.open({ value: id_of("docs")! });
+      fake.open({ value: id_of("docs")!, hidden: true });
+      await settled();
+      const closing = fake.state.filter((tab) => tab.value === id_of("mail")).map((tab) => tab.id);
+      const calls = [() => workspaces.switch_to(1, "docs"), () => workspaces.show_another(1, closing)];
+      const [first, second] = switch_first ? calls : calls.reverse();
+      const running = first!();
+      await pass_turns(gap);
+      await Promise.all([running, second!()]);
+      assert.ok(fake.state.some((tab) => !tab.hidden && !closing.includes(tab.id)), `switch first ${switch_first}, gap ${gap}: the close would take the window`);
+      for (const id of closing) fake.remove(id);
+      await settled();
+      assert.equal(fake.window_values.get(1), id_of("docs"), `switch first ${switch_first}, gap ${gap}`);
+      assert_invariant(fake);
+    }
+  }
 });
 
 test("a tab of another window's workspace reopened in a dormant window joins its first workspace, on new, move and a close elsewhere alike", async () => {
@@ -1107,7 +1174,19 @@ test("move_out follows a tab selected meanwhile and moves the workspaces still h
   await settle_all(workspaces);
   assert.equal(fake.window_values.get(2), id_of("mail"));
   assert.ok(mail_tabs.every((id) => fake.state.find((tab) => tab.id === id)!.window_id === 2), "the shown workspace stays");
-  assert.ok(fake.state.filter((tab) => tab.value === id_of("docs")).every((tab) => tab.window_id === 1 && tab.hidden));
+  assert.deepEqual(fake.state.filter((tab) => tab.value === id_of("docs")).map((tab) => [tab.window_id, tab.hidden]), [[1, true]]);
+});
+
+test("a move of a workspace whose hidden tab was selected meanwhile focuses its window and moves nothing", async () => {
+  const { fake, workspaces, id_of, mail_tabs } = await two_windows();
+  // Firefox shows the selected tab before its onActivated arrives, so no reconcile has run when the move asks.
+  for (const tab of fake.state.filter((other) => other.window_id === 2)) tab.active = tab.id === mail_tabs[0];
+  fake.state.find((tab) => tab.id === mail_tabs[0])!.hidden = false;
+  assert.equal(await workspaces.bring(1, "mail"), undefined);
+  await settle_all(workspaces);
+  assert.deepEqual(fake.log.filter((line) => line.startsWith("focus") || line.startsWith("move")), ["focus 2"]);
+  assert.equal(fake.window_values.get(2), id_of("mail"));
+  assert_invariant(fake, 2);
 });
 
 test("move_out from a window with no hidden workspace does not wait for another window's turn", async () => {

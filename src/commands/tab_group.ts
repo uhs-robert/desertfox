@@ -20,7 +20,7 @@ export type TabGroupDeps = GroupDeps & {
   activate: (tab_id: number) => Promise<void>;
   remove: (tab_ids: number[]) => Promise<void>;
   // Shows the workspace used last before a close of every shown tab, so the window stays open. False when the window has no other workspace.
-  show_another_workspace: (window_id: number) => Promise<boolean>;
+  show_another_workspace: (window_id: number, closing: readonly number[]) => Promise<boolean>;
 };
 
 // The colors Firefox offers for a tab group, as `tabGroups.Color` lists them.
@@ -109,7 +109,7 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
       const member_ids = members.map((tab) => tab.id);
       // A group of every shown tab ends the shown workspace, and the window shows the one used last. Firefox would close the window.
       if (closes_every_shown_tab(tabs, member_ids)) {
-        if (!(await deps.show_another_workspace(info.window_id))) throw new RuntimeRefusal("the group holds every shown tab in the window, use Wc to close the window");
+        if (!(await deps.show_another_workspace(info.window_id, member_ids))) throw new RuntimeRefusal("the group holds every shown tab in the window, use Wc to close the window");
         await deps.remove(member_ids);
         return;
       }
@@ -142,7 +142,7 @@ export const browser_tab_group_deps: TabGroupDeps = {
   tabs_in_window: async (window_id) => (await browser.tabs.query({ windowId: window_id })).map((tab) => ({ id: tab.id!, index: tab.index, group_id: tab.groupId ?? -1, active: tab.active, hidden: tab.hidden ?? false })),
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
   remove: (tab_ids) => browser.tabs.remove(tab_ids),
-  show_another_workspace: (window_id) => browser_workspaces.show_another(window_id),
+  show_another_workspace: (window_id, closing) => browser_workspaces.show_another(window_id, closing),
   groups_in_window: async (window_id) => (await browser.tabGroups.query({ windowId: window_id })).map((group) => ({ id: group.id, title: group.title ?? "", collapsed: group.collapsed })),
 };
 

@@ -36,7 +36,7 @@ export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remov
   attach: (ctx: CommandContext, tab_ids: number[]) => Promise<void>;
   bookmark: (ctx: CommandContext, tabs: ActTab[]) => Promise<void>;
   // Shows the workspace used last before a close of every shown tab, so the window stays open. False when the window has no other workspace.
-  show_another_workspace: (window_id: number) => Promise<boolean>;
+  show_another_workspace: (window_id: number, closing: readonly number[]) => Promise<boolean>;
 };
 
 export type TabAction = "close" | "pin" | "mute" | "reload" | "copy" | "group" | "attach" | "bookmark" | "reopen";
@@ -50,7 +50,7 @@ export function make_tab_act_handler(deps: TabActDeps) {
     const active = tabs.find((tab) => tab.active);
     // A range of every shown tab ends the shown workspace, and the window shows the one used last. Firefox would close the window.
     if (closes_every_shown_tab(all, [...inside])) {
-      if (!(await deps.show_another_workspace(window_id))) throw new RuntimeRefusal("The range holds every shown tab in the window, use Wc to close the window");
+      if (!(await deps.show_another_workspace(window_id, [...inside]))) throw new RuntimeRefusal("The range holds every shown tab in the window, use Wc to close the window");
     } else if (active) {
       const collapsed = await deps.collapsed_group_ids(window_id);
       const outside = (tab: ActTab) => !inside.has(tab.id);
@@ -146,7 +146,7 @@ const browser_tab_act_deps: TabActDeps = {
   copy: copy_selected_tabs(browser_copy_tabs_deps, (id) => browser.tabs.get(id)),
   attach: attach_many_tabs,
   bookmark: (ctx, tabs) => add_many_bookmarks(ctx, tabs),
-  show_another_workspace: (window_id) => browser_workspaces.show_another(window_id),
+  show_another_workspace: (window_id, closing) => browser_workspaces.show_another(window_id, closing),
 };
 
 const handler = make_tab_act_handler(browser_tab_act_deps);
