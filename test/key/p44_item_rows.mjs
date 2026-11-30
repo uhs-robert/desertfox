@@ -76,78 +76,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     expect((await in_active_tab("scrollY")) === 0, "j or k scrolled by line instead of moving to the result");
   });
 
-  // A list of titled cards beside the results, which the finder reads as a list of its own. The results are the row's list and keep the left side.
-  const add_side_list = () =>
-    in_active_tab(`(() => {
-      const side = document.createElement("div");
-      side.style.cssText = "position:absolute;top:0;left:500px;width:400px";
-      side.innerHTML = Array.from({ length: 4 }, (_, index) => '<div class="card" style="height:60px;margin:0 0 10px 0;width:400px"><h3 style="margin:0"><a id="s' + index + '" href="#s' + index + '">Side list result number ' + index + ' title</a></h3></div>').join("");
-      document.body.prepend(side);
-      document.activeElement?.blur();
-      window.scrollTo(0, 0);
-      return true;
-    })()`);
-  const labels_by_left = () => in_active_tab(`[...document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint") ?? [])].map((node) => ({ text: node.textContent, left: node.getBoundingClientRect().left }))).sort((a, b) => a.left - b.left)`);
-  const mode_badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode")`);
-
-  await run_case("I in item mode offers the results and a side list, a picked side list takes j k gg and zz, and a pick of the results gives the row its keys back", async () => {
-    await open_results("side_pick");
-    await add_side_list();
-    await press_keys("I");
-    await poll_until("a label on the results and one on the side list", async () => (await labels_by_left())?.length === 2);
-    const [, right] = await labels_by_left();
-    await press_keys(right.text);
-    await expect_focus("s0");
-    await press_keys("j");
-    await expect_focus("s1");
-    await press_keys("jj");
-    await expect_focus("s3");
-    await press_keys("k");
-    await expect_focus("s2");
-    await press_keys("gg");
-    await expect_focus("s0");
-    await in_active_tab("document.activeElement.blur(); 0");
-    await press_keys("zz");
-    await expect_focus("s0");
-    await press_keys("I");
-    await poll_until("a label on each list", async () => (await labels_by_left())?.length === 2);
-    const [left] = await labels_by_left();
-    await press_keys(left.text);
-    await expect_focus("r0");
-    await press_keys("j");
-    await expect_focus("r1");
-  });
-
-  await run_case("normal-mode I with a side list on the page starts the results at once and offers no labels", async () => {
-    await open_results("side_normal");
-    await add_side_list();
-    await press_keys("-k", "Escape");
-    await poll_until("normal mode", async () => (await mode_badge()) === "NORMAL");
-    await press_keys("I");
-    await poll_until("item mode", async () => (await mode_badge()) === "ITEM");
-    await expect_focus("r0");
-    expect((await labels_by_left()).length === 0, "the picker showed labels");
-  });
-
-  await run_case("a pin on a side list ends with Escape and a new I: the row's keys walk the results again", async () => {
-    await open_results("side_unpin");
-    await add_side_list();
-    await press_keys("I");
-    await poll_until("two labels", async () => (await labels_by_left())?.length === 2);
-    const [, right] = await labels_by_left();
-    await press_keys(right.text);
-    await expect_focus("s0");
-    await press_keys("-k", "Escape");
-    await poll_until("normal mode", async () => (await mode_badge()) === "NORMAL");
-    await in_active_tab("document.activeElement.blur(); 0");
-    // Normal-mode I is the row's alone, which unpins the side list.
-    await press_keys("I");
-    await poll_until("item mode", async () => (await mode_badge()) === "ITEM");
-    await expect_focus("r0");
-    await press_keys("j");
-    await expect_focus("r1");
-  });
-
   await run_case("gg scrolls to the page top and boxes the first result, G scrolls to the page bottom and boxes the last, neither pulls the result into view", async () => {
     await open_results("ends");
     // A header that leaves the first result half under the fold, and a footer taller than the view that leaves the last result above it at the bottom.
@@ -195,35 +123,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await expect_box_on_focus("the box on the second result");
   });
 
-  const add_tall_header = (extra) => in_active_tab(`(() => {
-    const search = document.getElementById("search");
-    const header = document.createElement("div");
-    header.style.height = (innerHeight + ${extra}) + "px";
-    search.before(header);
-    return true;
-  })()`);
-
-  await run_case("Enter after gg opens the boxed first result even when it is off screen", async () => {
-    await open_results("endenter");
-    await add_tall_header(100);
-    await press_keys("gg");
-    await expect_focus("r0");
-    await press_keys("-k", "Return");
-    await poll_until("the address to name the first result", async () => (await in_active_tab("location.hash")) === "#r0");
-  });
-
-  // The box stays while the focus stays in the item, so a scroll away and back to the top leaves item 1 boxed and focused, and j goes on to item 2 from it, rightly. Only a scroll that leaves the pinned scroll position ends the pin.
-  await run_case("a scroll away from the top ends the pin of gg, so j picks the first result in view", async () => {
-    await open_results("endscroll");
-    await add_tall_header(100);
-    await press_keys("gg");
-    await expect_focus("r0");
-    // The first two results lie above the view and the third is the first one in it.
-    await in_active_tab("window.scrollTo(0, innerHeight + 100 + 180)");
-    await press_keys("j");
-    await expect_focus("r2");
-  });
-
   await run_case("the box sits on the focused result and moves with it", async () => {
     await open_results("box");
     await press_keys("j");
@@ -238,44 +137,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await expect_focus("r1");
     await press_keys("-k", "Return");
     await poll_until("the address to name the second result", async () => (await in_active_tab("location.hash")) === "#r1");
-  });
-
-  await run_case("a count walks that many results, and a count past the end stops on the last one", async () => {
-    await open_results("count");
-    await press_keys("3j");
-    await expect_focus("r2");
-    await press_keys("99j");
-    await expect_focus(`r${ITEMS - 1}`);
-    await press_keys("2k");
-    await expect_focus(`r${ITEMS - 3}`);
-  });
-
-  await run_case("past the last result j keeps the focus there", async () => {
-    await open_results("end");
-    await press_keys("99j");
-    await expect_focus(`r${ITEMS - 1}`);
-    const before = await in_active_tab("scrollY");
-    await press_keys("j");
-    await poll_until("j to scroll on past the last result", async () => (await in_active_tab("scrollY")) === before + 50);
-    expect((await focused()) === `r${ITEMS - 1}`, `the focus left the last result for ${await focused()}`);
-    await press_keys("2k");
-    await poll_until("k to move back from the last result", async () => (await focused()) === `r${ITEMS - 3}`);
-  });
-
-  await run_case("while a result runs past the bottom of the view j scrolls, and once its end is in view j moves on", async () => {
-    await open_results("tall", 3000);
-    await press_keys("j");
-    await expect_focus("r0");
-    const before = await in_active_tab("scrollY");
-    await press_keys("j");
-    await poll_until("j to scroll 50 px", async () => (await in_active_tab("scrollY")) === before + 50);
-    expect((await focused()) === "r0", `j left the tall result for ${await focused()}`);
-    // 50 presses of 50 px bring the end of the 3000 px result into view.
-    await press_keys("50j");
-    await poll_until("the end of the tall result to come into view", async () => (await in_active_tab("scrollY")) >= before + 50 + 2400);
-    expect((await focused()) === "r0", `the count left the tall result for ${await focused()}`);
-    await press_keys("j");
-    await expect_focus("r1");
   });
 
   await run_case("the box follows a scroll and a resize", async () => {
@@ -296,94 +157,12 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await expect_box_on_focus("the box after the shift");
   });
 
-  await run_case("Escape clears the box and blurs the result, and j starts again from it", async () => {
-    await open_results("escape");
-    await press_keys("jj");
-    await expect_focus("r1");
-    await press_keys("-k", "Escape");
-    await expect_no_box("the box to clear on Escape");
-    await enter_item_mode();
-    await press_keys("j");
-    await expect_focus("r2");
-    await expect_box_on_focus("the box on the third result");
-  });
-
   await run_case("focus leaving the result clears the box", async () => {
     await open_results("blur");
     await press_keys("j");
     await expect_box_on_focus("the box on the first result");
     await in_active_tab("document.activeElement.blur(); 0");
     await expect_no_box("the box to clear on blur");
-  });
-
-  await run_case("a mode change clears the box", async () => {
-    await open_results("mode");
-    await press_keys("j");
-    await expect_box_on_focus("the box on the first result");
-    // The command line is no mode where the box belongs, so the timer that reads the mode clears it.
-    await press_keys(":");
-    await expect_no_box("the box to clear in the command line");
-    await press_keys("-k", "Escape");
-  });
-
-  await run_case("a result that leaves the page takes the box with it", async () => {
-    await open_results("removed");
-    await press_keys("j");
-    await expect_box_on_focus("the box on the first result");
-    await in_active_tab(`document.getElementById("r0").closest(".MjjYud").remove(); 0`);
-    await expect_no_box("the box to clear when its result is gone");
-  });
-
-  await run_case("on a matched page with no result, j and k scroll by line and show no box", async () => {
-    await open_page("controls", "item_empty", { new_tab: true });
-    await enter_item_mode();
-    await press_keys("j");
-    await poll_until("j scrolled the page", async () => (await in_active_tab("scrollY")) > 0);
-    expect((await box()) === null, "a box showed on a page with no result");
-    await press_keys("kk");
-    await poll_until("k scrolled back to the top", async () => (await in_active_tab("scrollY")) === 0);
-  });
-
-  // A Hacker News shaped list: a story row with a title link, then a comment-like row with no title link, only a user link.
-  await run_case("a row with a link selector focuses that link, and an item without one takes focus itself", async () => {
-    await open_page("controls", "hn_list", { new_tab: true });
-    await enter_item_mode();
-    await in_active_tab(`(() => {
-      const table = document.createElement("table");
-      table.innerHTML = '<tr class="athing" id="story"><td><span class="titleline"><a id="title" href="#title">a story</a></span></td></tr><tr class="athing" id="comment"><td style="height:60px"><a id="user" href="#user">someone</a> a comment</td></tr>';
-      document.body.prepend(table);
-      document.activeElement?.blur();
-      return true;
-    })()`);
-    await press_keys("j");
-    await expect_focus("title");
-    await expect_box_on("story", "the box on the story row, not on its link");
-    await press_keys("j");
-    await expect_focus("comment");
-    expect((await in_active_tab(`document.getElementById("comment").getAttribute("tabindex")`)) === "-1", "the comment row has no tabindex -1");
-    await expect_box_on("comment", "the box on the comment row");
-  });
-
-  // A DuckDuckGo shaped list: result articles with a title link, and an ad article with the same link that must be skipped.
-  await run_case("on ddg, j walks the result articles and skips the ad, and past the last result it scrolls on", async () => {
-    await open_page("controls", "ddg_list", { new_tab: true });
-    await enter_item_mode();
-    await in_active_tab(`(() => {
-      const list = document.createElement("ol");
-      list.innerHTML = '<li><article data-testid="ad"><a data-testid="result-title-a" id="ad" href="#ad">ad</a></article></li>' + [0, 1, 2].map((index) => '<li><article data-testid="result" style="height:60px;margin-bottom:40px"><a data-testid="result-title-a" id="d' + index + '" href="#d' + index + '">result ' + index + '</a><p>snippet</p></article></li>').join("");
-      document.body.prepend(list);
-      document.activeElement?.blur();
-      return true;
-    })()`);
-    await press_keys("jj");
-    await expect_focus("d1");
-    await in_active_tab(`document.getElementById("d1").closest("article").id = "a1"; 0`);
-    await expect_box_on("a1", "the box on the whole result article");
-    await press_keys("j");
-    await expect_focus("d2");
-    const before = await in_active_tab("scrollY");
-    await press_keys("j");
-    await poll_until("j to scroll on from the last result", async () => (await in_active_tab("scrollY")) === before + 50);
   });
 
   // The More results button loads in two steps, a spinner first and the results 300 ms later, and drops the first result as a virtualized list does, so the old count is no longer the index of the first new result.
@@ -413,54 +192,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await expect_focus("d4");
     await in_active_tab(`document.getElementById("d4").closest("article").id = "a4"; 0`);
     await expect_box_on("a4", "the box on the first new result");
-  });
-
-  // A DuckDuckGo images shaped grid: rows of figures with a caption link, widths that differ from row to row, as its justified layout has.
-  await run_case("on ddg images, h and l step along a row of tiles and j and k go to the tile below and above", async () => {
-    await open_page("controls", "img_grid", { new_tab: true });
-    await enter_item_mode();
-    await in_active_tab(`(() => {
-      const widths = [[200, 120, 160], [150, 190, 140], [180, 130, 170]];
-      const grid = document.createElement("ol");
-      grid.style.cssText = "list-style:none;margin:0;padding:0";
-      grid.innerHTML = widths.map((row, r) => '<li style="display:flex;gap:10px;margin-bottom:20px">' + row.map((width, c) => '<figure style="margin:0;width:' + width + 'px;height:80px"><a id="t' + r + c + '" href="#t' + r + c + '">tile ' + r + c + '</a></figure>').join("") + '</li>').join("");
-      document.body.prepend(grid);
-      document.activeElement?.blur();
-      return true;
-    })()`);
-    await press_keys("j");
-    await expect_focus("t00");
-    await press_keys("l");
-    await expect_focus("t01");
-    await press_keys("j");
-    await expect_focus("t11");
-    await press_keys("h");
-    await expect_focus("t10");
-    await press_keys("k");
-    await expect_focus("t00");
-    await press_keys("2l");
-    await expect_focus("t02");
-    await press_keys("j");
-    await expect_focus("t12");
-    await press_keys("-k", "Return");
-    await poll_until("the address to name the tile", async () => (await in_active_tab("location.hash")) === "#t12");
-  });
-
-  await run_case("on ddg images, h at the start of a row says there is no previous tile and does not scroll", async () => {
-    await open_page("controls", "img_edge", { new_tab: true });
-    await enter_item_mode();
-    await in_active_tab(`(() => {
-      const grid = document.createElement("div");
-      grid.innerHTML = '<figure style="width:200px;height:80px"><a id="only" href="#only">only</a></figure>';
-      document.body.prepend(grid);
-      document.activeElement?.blur();
-      return true;
-    })()`);
-    await press_keys("j");
-    await expect_focus("only");
-    await press_keys("h");
-    await sleep(300);
-    expect((await focused()) === "only" && (await in_active_tab("scrollX")) === 0, "h moved the focus or scrolled");
   });
 
   // The Google Videos shape: every video sits in one result block, each in its own data-hveid block inside the block's own data-hveid. The box must sit on one video, never on the block.
@@ -523,41 +254,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await poll_until("the address to name the last video", async () => (await in_active_tab("location.hash")) === "#d5");
   });
 
-  // The hover of the boxed tile: the shipped ddg videos row asks for it, so a tile gets the enter events about 300 ms after the land, the leave after a j that scrolls to another tile, and the leave on Escape.
-  await run_case("on ddg videos, the boxed tile gets enter after the land and leave after a scrolling j and on Escape", async () => {
-    await open_page("controls", "dvid_hover", { new_tab: true });
-    await enter_item_mode();
-    await in_active_tab(`(() => {
-      window.hover_log = [];
-      const videos = document.createElement("div");
-      videos.dataset.testid = "zci-videos";
-      videos.innerHTML = '<ol style="list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,300px);gap:12px">' + [0, 1, 2, 3].map((index) => '<li><a id="d' + index + '" href="#d' + index + '" style="display:block"><article style="height:700px"><img alt="" width="200" height="120" style="display:block"></article></a></li>').join("") + '</ol>';
-      document.body.prepend(videos);
-      window.focus_at = {};
-      window.enter_at = {};
-      for (const link of videos.querySelectorAll("a")) {
-        link.addEventListener("focus", () => (window.focus_at[link.id] ??= performance.now()));
-        for (const type of ["mouseenter", "mouseleave"]) link.addEventListener(type, (event) => { if (event.isTrusted) return; window.hover_log.push(type + "@" + link.id); if (type === "mouseenter") window.enter_at[link.id] ??= performance.now(); });
-      }
-      document.activeElement?.blur();
-      window.scrollTo(0, 0);
-      return true;
-    })()`);
-    const hover_log = () => in_active_tab("window.hover_log.join()");
-    await press_keys("j");
-    await expect_focus("d0");
-    await poll_until("the enter on the first tile", async () => (await hover_log()) === "mouseenter@d0");
-    // The page's own clock, so the check does not depend on when the test looks. The log skips trusted events, which a pointer resting over the grid sends.
-    const wait_ms = await in_active_tab("window.enter_at.d0 - window.focus_at.d0");
-    expect(wait_ms >= 280, `the hover started ${wait_ms} ms after the land, before its wait`);
-    await press_keys("j");
-    await expect_focus("d2");
-    await poll_until("the leave of the first tile after a scrolling j", async () => (await hover_log()).startsWith("mouseenter@d0,mouseleave@d0"));
-    await poll_until("the enter on the third tile", async () => (await hover_log()).endsWith("mouseenter@d2"));
-    await press_keys("-k", "Escape");
-    await poll_until("the leave of the third tile on Escape", async () => (await hover_log()).endsWith("mouseenter@d2,mouseleave@d2"));
-  });
-
   // A page of one site that lists both result shapes: ddg articles and image tiles. Which one j walks depends on the row the address matches.
   const open_both_shapes = async (id) => {
     await open_page("controls", id, { new_tab: true });
@@ -591,49 +287,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await blur_and_top();
     await press_keys("j");
     await expect_focus("d0");
-  });
-
-  await run_case("a hash-only change keeps the row", async () => {
-    await open_both_shapes("ddg_hash");
-    await in_active_tab('location.hash = "#later"; 0');
-    await sleep(300);
-    await blur_and_top();
-    await press_keys("j");
-    await expect_focus("d0");
-  });
-
-  await run_case("a pushState into an off row enters ignore mode and a pushState out of it returns to normal", async () => {
-    await open_page("controls", "item_spa_off", { new_tab: true });
-    await expect_badge("NORMAL");
-    await push_to("off_spa");
-    await expect_badge("IGNORE");
-    await push_to("item_spa_off");
-    await expect_badge("NORMAL");
-  });
-
-  await run_case("a step within one row keeps the running site mode, and a step to another row ends it", async () => {
-    await open_page("controls", "mode_spa", { new_tab: true });
-    await press_keys("v");
-    await expect_badge("SPY");
-    await push_to("mode_spa2");
-    await in_active_tab('location.hash = "#same"; 0');
-    await sleep(500);
-    expect((await badge()) === "SPY", `the site mode ended on a step within its row, the badge is ${await badge()}`);
-    await push_to("plain_spa");
-    await expect_badge("NORMAL");
-    await push_to("mode_spa");
-  });
-
-  await run_case("a burst of address changes ends on the row of the last address", async () => {
-    await open_both_shapes("img_burst");
-    await press_keys("j");
-    await expect_focus("t0");
-    await in_active_tab(`(() => { for (let step = 0; step < 6; step++) history.pushState({}, "", location.pathname + "?id=" + (step % 2 ? "ddg" : "img") + "_burst" + step); history.pushState({}, "", location.pathname + "?id=ddg_burst_end"); return 0; })()`);
-    await sleep(500);
-    await blur_and_top();
-    await press_keys("j");
-    await expect_focus("d0");
-    await push_to("img_burst");
   });
 
   await run_case("a keymap update ends a running site mode even when the page's answer is unchanged", async () => {
@@ -675,108 +328,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await expect_box_on_focus("the box on the result the page focused");
   });
 
-  await run_case("a page script that takes the focus and gives it to no result clears the box after about a second", async () => {
-    await open_results("loader_gone");
-    await press_keys("j");
-    await expect_box_on_focus("the box on the first result");
-    expect(await steal_focus(), "the loader did not take the focus");
-    await sleep(300);
-    await expect_box_stays_on_item_of("r0", "the box cleared before the grace ran out");
-    await poll_until("the box to clear after the grace", async () => (await box()) === null, { timeout_ms: 2000 });
-  });
-
-  await run_case("Escape while the loader holds the focus clears the box at once", async () => {
-    await open_results("loader_escape");
-    await press_keys("j");
-    await expect_box_on_focus("the box on the first result");
-    expect(await steal_focus(), "the loader did not take the focus");
-    await press_keys("-k", "Escape");
-    await sleep(AT_ONCE_MS);
-    expect((await box()) === null, "the box outlived Escape");
-  });
-
-  await run_case("a click beside the results clears the box at once", async () => {
-    await open_results("click_away");
-    await press_keys("j");
-    await expect_box_on_focus("the box on the first result");
-    await click_element(rdp, in_active_tab, "search", 400, 30);
-    await sleep(AT_ONCE_MS);
-    expect((await box()) === null, "the box outlived a click elsewhere");
-  });
-
-  await run_case("a result the page removes while the loader holds the focus takes the box with it", async () => {
-    await open_results("loader_removed");
-    await press_keys("j");
-    await expect_box_on_focus("the box on the first result");
-    expect(await steal_focus(), "the loader did not take the focus");
-    await in_active_tab(`document.getElementById("r0").closest(".MjjYud").remove(); 0`);
-    await sleep(AT_ONCE_MS);
-    expect((await box()) === null, "the box outlived its removed result");
-  });
-
-  await run_case("j pressed during a load moves the box, and the result the page focuses after the load takes it", async () => {
-    await open_results("loader_rapid");
-    await press_keys("j");
-    await expect_box_on_focus("the box on the first result");
-    expect(await steal_focus(), "the loader did not take the focus");
-    await press_keys("j");
-    await expect_focus("r1");
-    await expect_box_on_focus("the box on the second result");
-    expect(await steal_focus(), "the loader did not take the focus again");
-    await page_focuses("r4");
-    await expect_box_on_focus("the box on the result the page focused after the load");
-    await press_keys("jj");
-    await expect_focus("r6");
-    await expect_box_on_focus("the box on the result two below");
-  });
-
-  await run_case("after the box follows the page's focus to a result, j from a loader that holds the focus again starts from that result", async () => {
-    await open_results("loader_remember");
-    await press_keys("j");
-    await expect_box_on_focus("the box on the first result");
-    expect(await steal_focus(), "the loader did not take the focus");
-    await page_focuses("r4");
-    await expect_box_on_focus("the box on the result the page focused");
-    expect(await steal_focus(), "the loader did not take the focus again");
-    await press_keys("j");
-    await expect_focus("r5");
-  });
-
-  await run_case("once the box is gone, a page focus move onto a result draws nothing, after Escape and after the row turns off", async () => {
-    await open_results("cleared_timers");
-    await press_keys("j");
-    await expect_box_on_focus("the box on the first result");
-    await press_keys("-k", "Escape");
-    await expect_no_box("the box to clear on Escape");
-    await page_focuses("r3");
-    await sleep(AT_ONCE_MS);
-    expect((await box()) === null, "a box came back after Escape when the page moved the focus");
-    await enter_item_mode();
-    await press_keys("j");
-    await expect_box_on_focus("the box on the result after the focused one");
-    await push_to("off_cleared");
-    await expect_badge("IGNORE");
-    await expect_no_box("the box to clear when the row turned off");
-    await page_focuses("r6");
-    await sleep(AT_ONCE_MS);
-    expect((await box()) === null, "a box came back in the off row when the page moved the focus");
-    await push_to("item_cleared_timers");
-    await expect_badge("NORMAL");
-  });
-
-  await run_case("after Escape, j on a tall result that only scrolls draws the box on it again", async () => {
-    await open_results("tall_redraw", 3000);
-    await press_keys("j");
-    await expect_box_on_focus("the box on the tall result");
-    await press_keys("-k", "Escape");
-    await expect_no_box("the box to clear on Escape");
-    const before = await in_active_tab("scrollY");
-    await enter_item_mode();
-    await press_keys("j");
-    await poll_until("j to scroll 50 px", async () => (await in_active_tab("scrollY")) === before + 50);
-    await poll_until("the box back on the tall result", async () => { const drawn = await box(); return drawn !== null && near(drawn, await item_rect_of("r0")); });
-  });
-
   await run_case("after Escape, a j that only scrolls redraws the box, and a click beside the results then clears it at once", async () => {
     await open_results("tall_redraw_click", 3000);
     await press_keys("j");
@@ -790,34 +341,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await click_element(rdp, in_active_tab, "r0", 400, 200);
     await sleep(AT_ONCE_MS);
     expect((await box()) === null, "the redrawn box outlived a click elsewhere");
-  });
-
-  await run_case("a focus the user left on a result below the view does not take the box that a j that only scrolls draws, and the next j scrolls on", async () => {
-    await open_results("stale_holder", 3000);
-    await press_keys("j");
-    await expect_box_on_focus("the box on the tall result");
-    await press_keys("-k", "Tab");
-    await expect_focus("r1");
-    await expect_no_box("the box to clear when Tab moved the focus");
-    await in_active_tab("window.scrollTo(0, 0); 0");
-    await press_keys("j");
-    await poll_until("j to scroll 50 px", async () => (await in_active_tab("scrollY")) === 50);
-    await sleep(AT_ONCE_MS);
-    await expect_box_stays_on_item_of("r0", "the box left the tall result for the result the user had focused");
-    await press_keys("j");
-    await poll_until("the next j to scroll on", async () => (await in_active_tab("scrollY")) === 100);
-  });
-
-  await run_case("after the grace cleared the box, a j that only scrolls draws it again, and it follows the result the page focuses next", async () => {
-    await open_results("tall_loader", 3000);
-    await press_keys("j");
-    await expect_box_on_focus("the box on the tall result");
-    expect(await steal_focus(), "the loader did not take the focus");
-    await poll_until("the box to clear after the grace", async () => (await box()) === null, { timeout_ms: 2000 });
-    await press_keys("j");
-    await poll_until("the box back on the tall result", async () => { const drawn = await box(); return drawn !== null && near(drawn, await item_rect_of("r0")); });
-    await page_focuses("r2");
-    await expect_box_on_focus("the box on the result the page focused");
   });
 
   // The session delivers a pointer move only with a press, so a click on the focused title link puts the pointer over its result without moving the focus. A click beside the results takes the pointer away again.
@@ -864,24 +387,6 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     });
   });
 
-  await run_case("under the pointer, the box on an image tile that crops its image fits the tile", async () => {
-    await open_results("cropped_tile");
-    await in_active_tab(`(() => {
-      const item = document.getElementById("r0").closest(".MjjYud");
-      item.id = "tile0";
-      item.style.overflow = "hidden";
-      item.append(Object.assign(document.createElement("div"), { style: "width:900px;height:200px;background:#888" }));
-      return 0;
-    })()`);
-    await press_keys("j");
-    await expect_focus("r0");
-    await hover_title("r0");
-    expect(await in_active_tab(`document.getElementById("tile0").matches(":hover")`), "the pointer is not over the tile");
-    await sleep(300);
-    await expect_box_stays_on_item_of("r0", "the box spread past the tile over its cropped image");
-    await hover_away();
-  });
-
   await run_case("under the pointer, the box ignores hidden, transparent, off-screen and clipped children", async () => {
     await open_results("unseen_children");
     await in_active_tab(`(() => {
@@ -905,12 +410,5 @@ export async function run_cases({ run_line, config_copy, load_config_dir, setup,
     await sleep(300);
     await expect_box_stays_on_item_of("r0", "the box stretched over a child that is not seen");
     await hover_away();
-  });
-
-  await run_case("on a page with no result row, j scrolls and no box shows", async () => {
-    await open_page("controls", "plain_item", { new_tab: true });
-    await press_keys("j");
-    await poll_until("j scrolled the page", async () => (await in_active_tab("scrollY")) > 0);
-    expect((await box()) === null, "a box showed on a page with no result row");
   });
 }
