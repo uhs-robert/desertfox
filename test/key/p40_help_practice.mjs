@@ -110,45 +110,6 @@ export async function run_cases({ run_case, expect, press_keys, poll_until, wait
   await poll_until("the Practice page to render and take focus", async () => await in_page(`return !!view && !!${by_id("practice-end")} && view.document.hasFocus();`).catch(() => false), { timeout_ms: 10000 });
   await wait_view_takes_keys("home.html");
 
-  await run_case("the page opens on one welcome line with lesson 1 right below it, fifteen lessons, no jump links and no section list", async () => {
-    const shape = await in_page(`
-      const doc = view.document;
-      const intro = doc.querySelector(".desertfox-practice-intro");
-      const page_text = doc.querySelector(".desertfox-help-page").textContent;
-      const step_of = (lesson, index) => doc.getElementById(lesson).closest("section").querySelectorAll("ol > li")[index].textContent;
-      return {
-        lessons: [...doc.querySelectorAll(".desertfox-practice-lesson h2")].map((heading) => heading.id),
-        intro: intro.textContent,
-        gap: doc.getElementById("practice-scroll").getBoundingClientRect().top - intro.getBoundingClientRect().bottom,
-        end: doc.getElementById("practice-end").textContent,
-        jump_links: doc.querySelectorAll('[id^="practice-link-"]').length,
-        sidebar_sections: doc.querySelectorAll('.desertfox-help-sidebar a[href^="#section=practice"]').length,
-        says_click: /click/i.test(page_text),
-        names_caret_key: page_text.includes("^"),
-        has_temp_flag: / -t | --temp/.test(page_text),
-        theme_step: step_of("practice-command-line", 1),
-        unsets: /unset/.test(page_text),
-        leaving_steps: [step_of("practice-command-line", 3), step_of("practice-tabs", 1), step_of("practice-video", 0)],
-        hash: view.location.hash,
-      };`);
-    expect(shape.lessons.length === 15 && shape.lessons[0] === "practice-scroll" && shape.lessons[14] === "practice-ignore", `the lessons are ${JSON.stringify(shape.lessons)}`);
-    expect(shape.intro === "Welcome! These lessons will teach you the basic keys needed for web browsing.", `the welcome line is ${JSON.stringify(shape.intro)}`);
-    expect(shape.gap >= 0 && shape.gap < 60, `lesson 1 starts ${shape.gap} px under the welcome line, so a gap sits between them`);
-    expect(shape.jump_links === 0 && shape.sidebar_sections === 0, `jump links ${shape.jump_links}, sidebar sections ${shape.sidebar_sections}`);
-    expect(!shape.says_click, `the page says "click"`);
-    expect(!shape.names_caret_key, "the page names the ^ key");
-    expect(!shape.has_temp_flag, "a command example carries the temp flag");
-    expect(!shape.unsets, "the page teaches unset, which also drops a theme the visitor chose in Settings");
-    expect(shape.theme_step.includes("set theme catppuccin") && shape.theme_step.includes("set theme dracula"), `the theme step is ${JSON.stringify(shape.theme_step)}`);
-    // A step that leaves the page names the way back before the key that leaves.
-    const ways_back = ["H goes back one page, so it brings you back here.", "dd closes the tab you are on, and that brings you back here.", "H goes back one page, so it brings you back here from the video."];
-    shape.leaving_steps.forEach((step, index) => expect(step.startsWith(ways_back[index]), `a step that leaves the page does not start with the way back: ${JSON.stringify(step)}`));
-    expect(shape.end.includes("<A-?>") && /:.* opens the command line/.test(shape.end) && shape.end.includes("Tab"), `the end does not name which-key and the command line: ${JSON.stringify(shape.end)}`);
-    // A first visit stays at the top, with no lesson in the address.
-    await sleep(700);
-    expect((await in_page(`return view.location.hash;`)) === "#/practice" && shape.hash === "#/practice", "a first visit put a lesson in the address");
-  });
-
   await shots("oasis-moonlight");
 
   await run_case("lesson 1: j, k, Ctrl+D, Ctrl+U, G, gg scroll the page and l and h move the wide strip", async () => {

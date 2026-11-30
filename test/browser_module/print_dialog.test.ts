@@ -29,7 +29,7 @@ const TREE: ScopeTree = {
   hint_keys: ["f"],
   line_keys: [":", "o"],
 };
-const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: TREE, chrome_hint_keys: [["g", "B"]], ...patch });
+const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: TREE, chrome_hint_keys: [[";", "c"]], ...patch });
 
 type Listener = (event: FakeEvent) => void;
 type Node = { localName: string; id: string; [name: string]: unknown };
@@ -253,17 +253,17 @@ test("in the tab's insert mode keys pass to the dialog until Escape, and pass-ne
   assert.equal(pane.scrollTop, 20 * LINE_PIXELS);
 });
 
-test("gB and f in the settings call the lent print starts, with a walk and with none, and never reach the extension", () => {
+test(";c and f in the settings call the lent print starts, with a walk and with none, and never reach the extension", () => {
   const walked = setup();
   const started = lend_starts(walked.core);
-  assert.ok(walked.type("g", "B").every((event) => event.prevented));
+  assert.ok(walked.type(";", "c").every((event) => event.prevented));
   assert.ok(walked.press("f").prevented);
-  assert.deepEqual(started, [{ kind: "print", keys: "g B" }, { kind: "page", keys: "f" }]);
+  assert.deepEqual(started, [{ kind: "print", keys: "; c" }, { kind: "page", keys: "f" }]);
   assert.deepEqual(walked.runs(), []);
   const no_tree = setup({ written: state({ tree: undefined }) });
   const fallback = lend_starts(no_tree.core);
-  assert.ok(no_tree.type("g", "B").every((event) => event.prevented));
-  assert.deepEqual(fallback, [{ kind: "print", keys: "g B" }]);
+  assert.ok(no_tree.type(";", "c").every((event) => event.prevented));
+  assert.deepEqual(fallback, [{ kind: "print", keys: "; c" }]);
   assert.equal(no_tree.press("j").prevented, false, "a key off the binding was taken with no walk");
 });
 

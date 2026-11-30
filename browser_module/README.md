@@ -13,6 +13,7 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 - `desertfox-firefox-pages.js`: Firefox's own pages. It answers `firefox_page.open` from its own frozen page table, in the asking tab's window. Open it for the dedupe, the rate limit or the entry points.
 - `desertfox-selection.js`: the page selection of a locked page, in the parent for an about: page and through its own small frame script for a page in a content process. It answers `selection.read` with the cleaned, capped text. Open it for what it reads and when it refuses.
 - `desertfox-find.js`: find through Firefox's Finder. It answers `find.search` and `find.again` and keeps each window's last search for n and N. Open it for the refusals.
+- `desertfox-zoom.js`: zoom on the PDF viewer. It answers `zoom.apply` with Firefox's own zoom messages to pdf.js on the selected tab. Open it for the refusals.
 - `desertfox-page-links.js`: the links of a page for `yL` and `yl`. It answers `page_links.read` with capped `[address, text]` pairs, reads parent-process about: pages itself and asks the content hints route for the rest (the PDF viewer and Reader View too). Open it for the caps and the refusals.
 - `desertfox-visual.js`: generated from `sources/visual.js`, never edited. Caret and visual mode on a parent-process about: page. Runs `mode.caret` and `mode.visual` and owns the caret-browsing pref.
 - `sources/visual.js`: the source of `desertfox-visual.js`. It bundles `src/shared/text_motion.ts` and `src/shared/text_object.ts`, and `sources/visual_text.js` reads the page into the text those motions run on.
@@ -33,7 +34,8 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 - `sources/media.js`: the source of `desertfox-media.js`. Its frame script `sources/media_frame.js` imports the extension's media code and goes into the file as text. `sources/frame_timers.js` gives every bundled frame script its timers.
 - `desertfox-grab.js`: generated from `sources/grab.js`, never edited. The drag of `;gg` and the hold of `;Gg`, lent to chrome hints (`core.grab()`), the grab mode's keys, and the frame script that lends the drag and the hold to the content hints frame script. Open it for what the drop reports.
 - `sources/grab.js`: the source of `desertfox-grab.js`. `sources/grab_drag.js` holds the one drag both ends run, and `sources/grab_frame.js` is the frame script, with the web grab's drag code inside.
-- `install.sh`: `sudo browser_module/install.sh [--uninstall]` copies or removes every `desertfox-*.js` file here.
+- `loader/`: the loader that install.sh adds when no AutoConfig loader exists. `mozilla.cfg` runs `chrome.d`, `autoconfig.js` names it. Behavior: the design's "The loader".
+- `install.sh`: `sudo browser_module/install.sh [--uninstall] [--no-loader] [--run-existing]` copies or removes every `desertfox-*.js` file here, and adds or removes the loader.
 
 Rules:
 

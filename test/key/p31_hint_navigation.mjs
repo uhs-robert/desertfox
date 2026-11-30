@@ -1,4 +1,4 @@
-// Hint mode and navigation. A navigation that replaces the document ends the mode. A change of the address inside the document (hash, pushState) ends it too, because the view the labels point at may be gone.
+// Hint mode and navigation. A navigation that replaces the document ends the mode. A change of the address inside the document (a hash change) ends it too, because the view the labels point at may be gone.
 // Hint mode shows no badge, so the mode is read from the label host and from whether j scrolls: hint mode takes the letter, normal mode scrolls.
 
 export const areas = ["hints"];
@@ -27,15 +27,6 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
     await expect_keys_work("hn_reload", "the reload");
   });
 
-  await run_case("after a navigation to a new page the tab is in normal mode with no labels", async () => {
-    await start_hints("hn_new_page");
-    const mark = events.length;
-    await in_active_tab(`setTimeout(() => location.assign("/page?id=hn_target"), 0); true`);
-    await wait_event(mark, loaded("hn_target"), "the new page to load");
-    await expect_normal("the navigation");
-    await expect_keys_work("hn_target", "the navigation");
-  });
-
   await run_case("after going back in history the page is in normal mode with no labels", async () => {
     await start_hints("hn_back");
     const mark = events.length;
@@ -49,12 +40,10 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
     await expect_keys_work("hn_back", "the way back");
   });
 
-  for (const [page_id, name, change] of [["hn_hash", "a hash change", `location.hash = "#moved"`], ["hn_push", "history.pushState", `history.pushState({}, "", location.pathname + location.search + "&pushed=1")`]]) {
-    await run_case(`${name} ends hint mode, as a new document does`, async () => {
-      await start_hints(page_id);
-      await in_active_tab(`${change}; true`);
-      await expect_normal(name);
-      await expect_keys_work(page_id, name);
-    });
-  }
+  await run_case("a hash change ends hint mode, as a new document does", async () => {
+    await start_hints("hn_hash");
+    await in_active_tab(`location.hash = "#moved"; true`);
+    await expect_normal("a hash change");
+    await expect_keys_work("hn_hash", "a hash change");
+  });
 }

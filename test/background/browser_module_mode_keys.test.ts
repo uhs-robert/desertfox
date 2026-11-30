@@ -20,7 +20,7 @@ const real_check = (id: string, args: Record<string, unknown> | undefined) => {
   return checked?.ok ? checked.args : undefined;
 };
 const compiled = (config = empty_config()): CompiledKeymap => compile_config({ config, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
-const MODE_KEYS = ["i", "<S-Escape>", "<S-Insert>", "<AC-Escape>", "<AC-`>", "<C-v>"];
+const MODE_KEYS = ["i", "<S-Escape>", "<C-v>"];
 
 // The state the background writes with the default keymap, and a hello the test sets.
 function setup(keymap: CompiledKeymap = compiled()) {
@@ -64,7 +64,6 @@ test("an older module keeps its tree: the mode keys wait for the mode_keys flag 
   assert.deepEqual(leaf_keys(state().tree!), [], "a hello of an older module");
   await say_hello({ mode_keys: true });
   assert.deepEqual(leaf_keys(state().tree!), MODE_KEYS, "a module that defines them");
-  assert.deepEqual(state().tree!.children[","] && (state().tree!.children[","] as ScopeTree).children["i"], { native: "mode.set", args: { mode: "ignore" } });
   await say_hello({ bar: true });
   assert.deepEqual(leaf_keys(state().tree!), [], "a module that went back to an older file");
 });

@@ -14,7 +14,7 @@ const TOGGLE = ["-M", "ctrl", "-M", "alt", "d", "-m", "alt", "-m", "ctrl"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, on_teardown, config_copy, config_dir, load_config_dir, sleep } = context;
+  const { run_case, setup, expect, poll_until, press_keys, on_teardown, config_copy, config_dir, load_config_dir, sleep, in_background, clear_notices } = context;
   const steps = module_steps(context);
   const { chrome, session_value, set_session_value, module_status, set_pref, open_tab, focus_page, switches_one, switches_none, close_selected_tab, home, in_selected_page, page_scroll } = steps;
   const state_now = () => session_value(STATE_KEY);
@@ -91,6 +91,36 @@ export async function run_cases(context) {
     await switches_one("L bound to tab.next", ["L"]);
     expect((await selected_index()) === 2, `L went to tab ${await selected_index()}, not on to about:license`);
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); })()`);
+  });
+
+  await run_case("a config reload keeps the module on: the state stays whole, and ;V on about:support right after it shows labels and no notice", async () => {
+    await home("bm_reload");
+    on_teardown(clear_notices);
+    on_teardown(() => in_background(`browser.storage.onChanged.removeListener(window.desertfox_key_test_watch_state)`));
+    await in_background(`(() => {
+      window.desertfox_key_test_gaps = [];
+      window.desertfox_key_test_watch_state = (changes, area) => {
+        const change = area === "session" && changes.${STATE_KEY};
+        if (change && !change.newValue?.caret_keys) window.desertfox_key_test_gaps.push(change.newValue ? "no caret keys" : "no state");
+      };
+      browser.storage.onChanged.addListener(window.desertfox_key_test_watch_state);
+    })()`);
+    await poll_until("the state to hold caret keys before the reload", async () => !!(await state_now())?.caret_keys);
+    await load_config_dir(config_dir);
+    await load_config_dir(config_dir);
+    const gaps = JSON.parse(await in_background(`JSON.stringify(window.desertfox_key_test_gaps)`));
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys(";", "V");
+    let notices = [];
+    const labels = () => chrome(`(async () => [...${W}.document.querySelectorAll(".desertfox-page-hints")].flatMap((host) => [...host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")]).length)()`);
+    await poll_until("labels or a notice after ;V", async () => {
+      notices = JSON.parse(await in_background(`browser.notifications.getAll().then((all) => JSON.stringify(Object.values(all).map((notice) => notice.message)))`));
+      return notices.length > 0 || (await labels()) > 0;
+    });
+    expect(gaps.length === 0 && notices.length === 0, `state gaps ${JSON.stringify(gaps)}, notices ${JSON.stringify(notices)}`);
+    await press_keys("-k", "Escape");
+    await close_selected_tab();
   });
 
   await run_case("a tab that leaves a DesertFox page for about:support gets the module, so the old page's live mark is gone", async () => {

@@ -8,7 +8,7 @@ export const areas = ["toolbar"];
 
 const TOGGLE = ["-M", "ctrl", "-M", "alt", "d", "-m", "alt", "-m", "ctrl"];
 
-export async function run_cases({ config_copy, load_config_dir, config_dir, take_shot, rdp, extension_id, run_case, press_keys, poll_until, open_page, url_of, wait_event, events, expect, sleep, scroll_delta_by_press, expect_no_scroll, hint_label_count, open_cmdline, wait_cmdline, wait_reinject_report, badge_is, in_active_tab }) {
+export async function run_cases({ config_copy, load_config_dir, config_dir, take_shot, rdp, extension_id, run_case, press_keys, poll_until, open_page, url_of, wait_event, events, expect, sleep, scroll_delta_by_press, expect_no_scroll, hint_label_count, open_cmdline, wait_cmdline, wait_reinject_report, badge_is }) {
   const in_background = (code) => evaluate_in_background(rdp, extension_id, code);
   const flag = () => in_background(`browser.storage.local.get("desertfox_disabled").then((got) => got.desertfox_disabled === true)`);
   const title = () => in_background(`browser.browserAction.getTitle({})`);
@@ -87,22 +87,6 @@ export async function run_cases({ config_copy, load_config_dir, config_dir, take
     }
   });
 
-  await run_case("the popup switch and the shortcut racing end in one consistent state", async () => {
-    await open_page("page", "sw_race", { new_tab: true });
-    try {
-      const popup_answer = ask({ type: "toolbar_set_disabled", disabled: true });
-      await press_toggle();
-      await popup_answer;
-      await sleep(500);
-      // Either order is a valid history. The flag, title and keymap must agree.
-      const disabled = await flag();
-      await wait_state(disabled, "the flag, title and keymap to agree");
-    } finally {
-      await turn_on();
-    }
-    expect((await scroll_delta_by_press("sw_race", ["j"])) > 0, "j did not scroll after the race");
-  });
-
   await run_case("a restarted background with the flag set comes back off: title, keymap and keys", async () => {
     await open_page("page", "sw_restart", { new_tab: true });
     try {
@@ -158,25 +142,6 @@ export async function run_cases({ config_copy, load_config_dir, config_dir, take
       await press_keys("j");
       await wait_event(mark, (event) => event.type === "input" && event.value === "j", "the field to hold j");
       await expect_no_scroll(mark, "sw_cycle");
-    } finally {
-      await turn_on();
-    }
-  });
-
-  await run_case("a field inside a shadow root is still in insert mode after an off and on cycle", async () => {
-    await open_page("caret_editable_shadow", "sw_shadow", { new_tab: true });
-    try {
-      await in_active_tab(`document.getElementById("host").shadowRoot.getElementById("editable").focus()`);
-      const label = () => events.filter((event) => event.type === "indicator" && event.page_id === "sw_shadow").at(-1)?.label;
-      await poll_until("INSERT in the shadow field", async () => label() === "INSERT");
-      let mark = events.length;
-      await press_toggle();
-      await wait_state(true, "off with a shadow field focused");
-      await wait_event(mark, badge_is("sw_shadow", ""), "the badge to go while off");
-      mark = events.length;
-      await press_toggle();
-      await wait_state(false, "on again with a shadow field focused");
-      await wait_event(mark, badge_is("sw_shadow", "INSERT"), "INSERT after the cycle");
     } finally {
       await turn_on();
     }

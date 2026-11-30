@@ -12,7 +12,7 @@ const MODE_ATTRIBUTE = "desertfox-module-mode";
 const ALT_ESCAPE = ["-M", "alt", "-k", "Escape", "-m", "alt"];
 const CTRL_BRACKET = ["-M", "ctrl", "[", "-m", "ctrl"];
 const CTRL_V = ["-M", "ctrl", "v", "-m", "ctrl"];
-const SHIFT_INSERT = ["-M", "shift", "-k", "Insert", "-m", "shift"];
+const SHIFT_ESCAPE = ["-M", "shift", "-k", "Escape", "-m", "shift"];
 
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, config_copy, config_dir, load_config_dir } = context;
@@ -112,23 +112,18 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("<S-Insert> and ,i give every key to the page and show IGNORE, and <C-v> passes one key and shows PASS", async () => {
+  await run_case("<S-Escape> gives every key to the page and shows IGNORE, and <C-v> passes one key and shows PASS", async () => {
     await home("bmm_ignore");
     await open_tab("about:addons");
     await page_ready("about:addons");
     await watch_page_keys();
-    await press_keys(...SHIFT_INSERT);
+    await press_keys(...SHIFT_ESCAPE);
     await poll_until("ignore mode", async () => (await module_mode()) === "ignore");
     await poll_until("IGNORE in the bar", async () => (await bar_mode()) === "IGNORE", { timeout_ms: 5000 });
     await press_keys("j");
     await poll_until("j to reach the page in ignore mode", async () => (await seen_keys()).includes("j:true"));
-    await press_keys("-M", "shift", "-k", "Escape", "-m", "shift");
+    await press_keys(...SHIFT_ESCAPE);
     await poll_until("ignore mode to end", async () => (await module_mode()) === null);
-
-    await press_keys(",i");
-    await poll_until("ignore mode from ,i", async () => (await module_mode()) === "ignore");
-    await press_keys("-M", "shift", "-k", "Escape", "-m", "shift");
-    await poll_until("ignore mode to end again", async () => (await module_mode()) === null);
 
     await press_keys(...CTRL_V);
     await poll_until("pass-next", async () => (await module_mode()) === "pass");
