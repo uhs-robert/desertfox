@@ -48,6 +48,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `register_param.ts`: the `register` param that the yank commands and `open.clipboard` share.
 - `reload_clear.ts`: the clear scopes of `reload --clear` (`site` and `all`).
 - `scroll.ts`: the `scroll.*` commands: lines, pixels, pages, to and align.
+- `screenshot.ts`: `page.screenshot`, over `src/background/capture_actions.ts`.
 - `session.ts`: `session.save`, `session.open`, `session.delete` and `session.rename`, over a `SessionDeps` object.
 - `workspace.ts`: `workspace.new`, `workspace.switch` and `workspace.rename`, over `browser_workspaces` in `src/background/workspace_browser.ts`.
 - `settings.ts`: `set`, `toggle` and `unset` (ids `settings.set`, `settings.toggle`, `settings.unset`), over the planners in `src/shared/settings_plan.ts`.

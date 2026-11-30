@@ -1,4 +1,4 @@
-// The `page` bundle: registers `scroll.align`, `copy.url`, `page.focus_input`, `mark.add`, `mark.jump` and `page.jump`, which are rare enough to stay out of content.js. It also answers the background's `get_selection`.
+// The `page` bundle: registers `scroll.align`, `copy.url`, `page.focus_input`, `mark.add`, `mark.jump` and `page.jump`, which are rare enough to stay out of content.js. It also answers the background's `get_selection`, `get_jump_offset` and `get_page_rect`.
 
 import type { PageHostApi } from "../bundle_host.ts";
 import type { AlignPosition } from "../align_target.ts";
@@ -55,6 +55,17 @@ if (!page.desertfox_page_ready && host) {
     if (message.type === "get_jump_offset") {
       watch.quiet_(true);
       return Promise.resolve({ ...scroll_offset(host), url: location.href });
+    }
+    if (message.type === "get_page_rect") {
+      const root = document.scrollingElement ?? document.documentElement;
+      const { scrollWidth: width, scrollHeight: height } = root;
+      // The page scrolls into negative x or y when its lines or their letters run from the right or the bottom. Firefox takes both from the body.
+      const { direction, writingMode } = getComputedStyle(document.body ?? root);
+      const is_rtl = direction === "rtl";
+      const is_vertical = !writingMode.startsWith("h");
+      const from_right = is_vertical ? writingMode.endsWith("rl") : is_rtl;
+      const from_bottom = is_vertical && is_rtl !== (writingMode === "sideways-lr");
+      return Promise.resolve({ x: from_right ? root.clientWidth - width : 0, y: from_bottom ? root.clientHeight - height : 0, width, height });
     }
     return message.type === "get_selection" ? Promise.resolve(selected_text()) : undefined;
   });

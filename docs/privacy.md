@@ -8,6 +8,8 @@ This file is the privacy policy of the DesertFox add-on. The same text is the pr
 
 DesertFox keeps its settings, keymap, quickmarks, macros, registers, command history and closed-tab list in Firefox storage on your device. It reads your tabs, history, bookmarks, cookies, downloads and clipboard only to run a command you typed or a key you pressed. The add-on sends none of that to a server. The one exception is the optional desktop link described below, which hands tab titles and addresses to programs on your own computer.
 
+The screenshot keys copy an image of the page to the clipboard or save it in your downloads folder, and the image never leaves your device.
+
 ## Requests the add-on makes by itself
 
 DesertFox makes two kinds of request on its own, both from the built-in new tab page. Each is a card you can switch off, and neither sends anything from a private window.

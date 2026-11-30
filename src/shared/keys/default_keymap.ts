@@ -321,6 +321,8 @@ const BASE_SECTIONS: KeymapConfig = {
     P: { id: "open.clipboard", args: { where: "tab" } },
     pr: { id: "page.print" },
     ps: { id: "page.save_pdf" },
+    pc: { id: "page.screenshot" },
+    pC: { id: "page.screenshot", args: { scope: "page" }, label: "Screenshot full page" },
     ba: { id: "bookmark.add", prompt: { param: "url", prefill: { from: "current_url" } }, label: "Add bookmark, edit URL" },
     bA: { id: "bookmark.add", prompt: { param: "folder" }, label: "Add bookmark, pick folder" },
     be: { id: "bookmark.edit_url", prompt: { param: "url", prefill: { from: "current_url" } }, label: "Edit bookmark address" },
