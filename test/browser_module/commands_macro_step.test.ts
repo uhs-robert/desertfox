@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import vm from "node:vm";
 import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
@@ -23,8 +24,8 @@ const DEFAULT_TREE = scope_tree_of(
 );
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
-function started(records_keys: boolean, { private_window = false, records_private_keys = false } = {}) {
-  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [PAGE_KEYS_FILE]: source_of(PAGE_KEYS_FILE) } });
+function started(records_keys: boolean, { private_window = false, records_private_keys = false, commands_source = source_of(COMMANDS_FILE), page_keys_source = source_of(PAGE_KEYS_FILE) } = {}) {
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: commands_source, [PAGE_KEYS_FILE]: page_keys_source } });
   firefox.start_extension({ private_access: private_window });
   const window = firefox.make_window({ private_window });
   window.load();
@@ -47,6 +48,59 @@ test("while the tree says records_keys, a native leaf that ran is reported with 
   assert.deepEqual(steps.map(({ keys, count }: { keys: string; count: number }) => [keys, count]), [["J", 3], ["j", 0]]);
   assert.ok(steps.every(({ tab_id }: { tab_id: number }) => Number.isInteger(tab_id)));
   assert.deepEqual(sent("run"), [{ keys: "x x", count: 0 }], "the forward leaf goes as a run, which the router records");
+});
+
+test("]] in a walk from outside the page, as the sidebar and DevTools start it, acts over a web page as if the tree did not bind it: no notice and no step", () => {
+  const { ["]"]: next_group, ["["]: previous_group, ...other_keys } = DEFAULT_TREE.children;
+  const without = (group: unknown, token: string) => ({ children: Object.fromEntries(Object.entries((group as { children: object }).children).filter(([key]) => key !== token)) });
+  const unbound = { ...DEFAULT_TREE, children: { ...other_keys, "]": without(next_group, "]"), "[": without(previous_group, "["), Q: { children: { x: { native: "page.follow", args: { direction: "next", steps: 1 } } } } } };
+  const no_group = { ...unbound, children: Object.fromEntries(Object.entries(unbound.children).filter(([key]) => key !== "Q")) };
+  const walked = (tree: object, principal: string, live: boolean, keys: string[], group?: string) => {
+    const { firefox, window, tab, sent } = started(true);
+    firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: { ...tree, records_keys: true } });
+    Object.assign(tab.browser, { browsingContext: { currentWindowGlobal: { documentPrincipal: { spec: principal } } } });
+    if (live) firefox.report(tab.browser, { inner: 10, listeners: 1, field: false });
+    const core = firefox.Services.desertfox_browser_module as { key_walk(win: unknown, options: object): { feed(event: FakeEvent): unknown } | undefined };
+    const walk = core.key_walk(vm.runInContext("globalThis", window.win.context!), { ...(group !== undefined && { group }) });
+    const steps = keys.map((key) => plain(walk?.feed(key_event(key)) ?? null));
+    return { steps, notices: sent("notice.show").map(({ notice }: { notice: string }) => notice), recorded: sent("macro.step").map(({ keys: path }: { keys: string }) => path), moves: firefox.sent_to_frames.filter(({ name }) => name.endsWith(":page-key")).length };
+  };
+  const web = "https://example.org/";
+  for (const keys of [["]", "]"], ["3", "[", "["], ["]", "x"]]) {
+    const over_web = walked(DEFAULT_TREE, web, true, keys);
+    assert.deepEqual(over_web, walked(no_group, web, true, keys), keys.join(""));
+    assert.deepEqual([over_web.notices, over_web.recorded, over_web.moves], [[], [], 0], keys.join(""));
+  }
+  assert.deepEqual(walked(unbound, web, true, ["Q", "x"]), walked(no_group, web, true, ["Q", "x"]), "a prefix that leads only to it goes with it");
+  assert.deepEqual(walked(DEFAULT_TREE, web, true, ["]", "l"]).recorded, ["] l"], "its other keys stay");
+  const locked = walked(DEFAULT_TREE, "about:support", false, ["]", "]"]);
+  assert.deepEqual([locked.notices, locked.recorded], [["page_no_next"], ["] ]"]], "a locked page says it");
+  const pdf = walked(DEFAULT_TREE, "resource://pdf.js/web/viewer.html", true, ["]", "]"]);
+  assert.deepEqual([pdf.notices, pdf.moves], [[], 1], "the PDF viewer moves, with its page code on too");
+});
+
+test("a module from before page.follow drops its leaf and keeps the rest of the tree, so ]] shows no notice, moves nothing and is not recorded", () => {
+  const without = (source: string, cut: string) => {
+    assert.ok(source.includes(cut), cut);
+    return source.replace(cut, "");
+  };
+  const commands_source = without(source_of(COMMANDS_FILE), '"page.follow": { direction: "field_direction", steps: "int" },');
+  const page_keys_source = source_of(PAGE_KEYS_FILE).replace(/\n {4}core\.define_command\("page\.follow", \{.*?\n {4}\}\);/s, "");
+  assert.ok(!page_keys_source.includes('define_command("page.follow"'));
+  for (const spec of ["https://example.org/", "about:support", "resource://pdf.js/web/viewer.html"]) {
+    const { firefox, tab, type, press, sent, window } = started(true, { commands_source, page_keys_source });
+    Object.assign(tab.browser, { browsingContext: { currentWindowGlobal: { documentPrincipal: { spec } } } });
+    const moves = () => firefox.sent_to_frames.filter(({ name, data }) => name.endsWith(":page-key") && (data as { id: string }).id === "page.follow");
+    type("]", "]");
+    press("Escape");
+    const core = firefox.Services.desertfox_browser_module as { key_walk(win: unknown, options: object): { feed(event: FakeEvent): unknown } };
+    const walk = core.key_walk(vm.runInContext("globalThis", window.win.context!), {});
+    for (const key of ["]", "]"]) walk.feed(key_event(key));
+    assert.deepEqual([sent("notice.show"), sent("macro.step"), moves()], [[], [], []], spec);
+    press("Escape");
+    type("J");
+    assert.equal(window.tab_moves.length, 1, `${spec}: the rest of the tree runs`);
+  }
 });
 
 test("a forward key's repeat goes as a run with the repeat flag, and its first press does not", () => {
