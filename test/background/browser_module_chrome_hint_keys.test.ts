@@ -11,7 +11,7 @@ const keymap = (normal: Record<string, TreeNode>): CompiledKeymap =>
   ({ format_version: COMPILED_KEYMAP_VERSION, modes: { normal: branch(normal) }, mode_indicator: "always", which_key_delay_ms: 0, toast_ms: 1, toast_error_ms: 1 }) as unknown as CompiledKeymap;
 
 test("the hint.browser bindings of normal mode go to the state as key token lists, in key order", () => {
-  assert.deepEqual(chrome_hint_keys_of_keymap(keymap({ g: branch({ B: leaf("hint.browser"), g: leaf("scroll.to") }), "<C-b>": leaf("hint.browser"), f: leaf("hint.follow") })), [["<C-b>"], ["g", "B"]]);
+  assert.deepEqual(chrome_hint_keys_of_keymap(keymap({ g: branch({ g: leaf("scroll.to") }), ";": branch({ c: leaf("hint.browser") }), "<C-b>": leaf("hint.browser"), f: leaf("hint.follow") })), [[";", "c"], ["<C-b>"]]);
 });
 
 test("a guarded or multi-step hint.browser leaf, one past four keys and a keymap with none give no binding", () => {
@@ -33,7 +33,7 @@ test("the state carries the bindings while the switch is on, and none while it i
       session: { get: async (key) => ({ [key as string]: bucket[key as string] }), set: async (items) => void Object.assign(bucket, items), remove: async () => undefined },
       is_on: async () => true,
       read_disabled: async () => disabled,
-      read_keymap: async () => keymap({ g: branch({ B: leaf("hint.browser") }) }),
+      read_keymap: async () => keymap({ ";": branch({ c: leaf("hint.browser") }) }),
       read_tab_records: async () => ({}),
       check_args: (_id, args) => args ?? {},
       handlers: {},
@@ -42,6 +42,6 @@ test("the state carries the bindings while the switch is on, and none while it i
     });
     await module.sync();
     const written = bucket[BROWSER_MODULE_STATE_STORAGE_KEY] as { chrome_hint_keys?: unknown };
-    assert.deepEqual(written.chrome_hint_keys, disabled ? undefined : [["g", "B"]]);
+    assert.deepEqual(written.chrome_hint_keys, disabled ? undefined : [[";", "c"]]);
   }
 });

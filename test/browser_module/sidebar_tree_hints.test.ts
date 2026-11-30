@@ -68,9 +68,9 @@ function bookmarks_window(firefox: Firefox, { rows = ROWS, url = BOOKMARKS_URL }
 
 const SIDEBAR_STATE = { ...STATE, sidebar_keys: [{ keys: ["<Enter>"], id: "sidebar.open" }] };
 const with_tree = (options: Parameters<typeof bookmarks_window>[1] = {}) => started((firefox) => bookmarks_window(firefox, options), { files: [SIDEBAR_FILE], state: SIDEBAR_STATE });
-const type_gb = (run: ReturnType<typeof with_tree>) => {
+const type_binding = (run: ReturnType<typeof with_tree>) => {
   const target = (run.chrome.win as unknown as { document: { commandDispatcher: { focusedElement: unknown } } }).document.commandDispatcher.focusedElement;
-  return ["g", "B"].map((key) => run.chrome.press(key, { target, originalTarget: target }));
+  return [";", "c"].map((key) => run.chrome.press(key, { target, originalTarget: target }));
 };
 const tree_of = (run: ReturnType<typeof with_tree>) => run.chrome as unknown as ReturnType<typeof bookmarks_window>;
 // The user's keys spelling the label of rows[index] (labels are a, b, c in order), once the labels have been seen a while.
@@ -83,16 +83,16 @@ const pick_row = async (run: ReturnType<typeof with_tree>, rows: number[][], ind
   return run.pick(5, rows[index]![0]!);
 };
 const label_all = async (run: ReturnType<typeof with_tree>, session = 5) => {
-  type_gb(run);
+  type_binding(run);
   assert.equal((await run.collect_here(session))?.ok, true);
   const rows = run.target_rows();
   await run.draw(session, rows.map(([id], index) => [id!, String.fromCharCode(97 + index)]));
   return rows;
 };
 
-test("gB in the bookmarks tree labels the rows that show, in window pixels, and no separator, clipped-away row or row past the last", async () => {
+test(";c in the bookmarks tree labels the rows that show, in window pixels, and no separator, clipped-away row or row past the last", async () => {
   const run = with_tree();
-  const [g, b] = type_gb(run);
+  const [g, b] = type_binding(run);
   assert.ok(g!.prevented && b!.prevented);
   assert.equal((await run.collect_here(5))?.ok, true);
   const rows = run.target_rows();
@@ -103,7 +103,7 @@ test("gB in the bookmarks tree labels the rows that show, in window pixels, and 
 
 test("the tree's rows send no text, even with hint mode keys on", async () => {
   const run = started((firefox) => bookmarks_window(firefox), { files: [SIDEBAR_FILE], state: { ...SIDEBAR_STATE, hint_mode_keys: [] } });
-  type_gb(run);
+  type_binding(run);
   await run.collect_here(5);
   assert.equal(run.target_rows().length, 4);
   assert.deepEqual(run.pushes("chrome_hints.texts"), []);
@@ -193,7 +193,7 @@ test("a tree that scrolled by a whole row moves the labels up and leaves the row
   assert.deepEqual(run.typed, []);
 });
 
-test("a gB pick of a row that scrolled one row and stays in view types nothing", async () => {
+test("a ;c pick of a row that scrolled one row and stays in view types nothing", async () => {
   const run = with_tree();
   const rows = await label_all(run);
   const sidebar = tree_of(run);
@@ -213,10 +213,10 @@ test("a row scrolled out of the visible range is refused at the pick even when i
   assert.equal((await run.pick(5, rows[0]![0]!))?.ok, false);
 });
 
-test("gB in a tree scrolled down starts at the first visible row", async () => {
+test(";c in a tree scrolled down starts at the first visible row", async () => {
   const run = with_tree();
   tree_of(run).state.first_visible = 2;
-  type_gb(run);
+  type_binding(run);
   assert.equal((await run.collect_here(5))?.ok, true);
   const top = (row: number) => PANEL_TOP + BODY_TOP + (row - 2) * ROW_PITCH;
   // Row 2 is the separator, rows 3 and 4 show whole, row 5 is cut by the body.
@@ -257,12 +257,12 @@ test("a key-held start that began before the typed Enter keeps its hold, and the
 
 test("an empty tree, a tree with no body and a search box focus give nothing to label", async () => {
   const empty = with_tree({ rows: [] });
-  type_gb(empty);
+  type_binding(empty);
   assert.equal((await empty.collect_here(5))?.ok, false);
   const typed_in_search = with_tree();
   const sidebar = tree_of(typed_in_search);
   sidebar.focus(sidebar.search);
-  assert.ok(!type_gb(typed_in_search).some((event) => event.prevented));
+  assert.ok(!type_binding(typed_in_search).some((event) => event.prevented));
   assert.deepEqual(typed_in_search.tokens(), []);
 });
 

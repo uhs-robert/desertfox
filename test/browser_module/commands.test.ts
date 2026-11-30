@@ -1370,7 +1370,7 @@ test("after a one-shot line key the walk holds the typed text for the line, and 
 });
 
 test("a walk's caller runs its native leaves, claims a forward leaf it names and starts the hint keys and its own hint paths", () => {
-  const tree: ScopeTree = { children: { j: { native: "scroll.lines", args: { count: 10 }, count_rule: "repeat" }, g: { children: { g: { native: "scroll.to", args: { percent: 0, axis: "y" } }, B: "forward" } }, t: "forward" }, hint_keys: ["f"] };
+  const tree: ScopeTree = { children: { j: { native: "scroll.lines", args: { count: 10 }, count_rule: "repeat" }, g: { children: { g: { native: "scroll.to", args: { percent: 0, axis: "y" } } } }, ";": { children: { c: "forward" } }, t: "forward" }, hint_keys: ["f"] };
   const { core, window: fake, runs } = started({ written: state({ tree }) });
   const win = vm.runInContext("globalThis", fake.win.context!);
   const natives: unknown[] = [];
@@ -1378,7 +1378,7 @@ test("a walk's caller runs its native leaves, claims a forward leaf it names and
   const hints: unknown[] = [];
   const options = {
     run_native: (id: string, args: unknown) => (natives.push([id, plain(args)]), true),
-    forward: (keys: string) => (forwards.push(keys), keys === "g B"),
+    forward: (keys: string) => (forwards.push(keys), keys === "; c"),
     hint_start: (keys: string, count: number) => void hints.push([keys, count]),
     hint_paths: ["z y"],
   };
@@ -1392,9 +1392,9 @@ test("a walk's caller runs its native leaves, claims a forward leaf it names and
   assert.deepEqual(run("g", "g"), ["pending", "ran"]);
   assert.deepEqual(natives, [["scroll.lines", { count: 10 }], ["scroll.lines", { count: 10 }], ["scroll.lines", { count: 10 }], ["scroll.to", { percent: 0, axis: "y" }]]);
   assert.equal(fake.tab_moves.length, 0);
-  assert.deepEqual(run("g", "B"), ["pending", "ran"]);
+  assert.deepEqual(run(";", "c"), ["pending", "ran"]);
   assert.deepEqual(run("t"), ["ran"]);
-  assert.deepEqual(forwards, ["g B", "t"]);
+  assert.deepEqual(forwards, ["; c", "t"]);
   assert.deepEqual(runs(), [{ keys: "t", count: 0 }], "the claimed leaf never went to the extension");
   assert.deepEqual(run("f"), ["ran"]);
   assert.deepEqual(run("z", "y"), ["pending", "ran"]);
