@@ -56,8 +56,8 @@ bound: 591 (normal 296, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `gv` | `tab.visual --start ; tab.visual_enter` | Select a range of tabs |  |
 | `gh` | `page.home` | Home page | yes |
 | `gH` | `page.home --tab` | Home page | yes |
-| `]]` | `page.follow --next` | Next page |  |
-| `[[` | `page.follow --prev` | Previous page |  |
+| `]]` | `page.follow --next` | Next page | yes |
+| `[[` | `page.follow --prev` | Previous page | yes |
 | `]i` | `page.focus_field --next` | Next form control | yes |
 | `[i` | `page.focus_field --prev` | Previous form control | yes |
 | `]h` | `page.heading --next` | Next heading | yes |

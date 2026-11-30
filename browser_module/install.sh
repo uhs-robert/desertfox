@@ -233,7 +233,7 @@ done
 # A feature file that a newer checkout renamed or dropped goes too.
 while IFS= read -r name; do
   [ -n "$name" ] || continue
-  printf '%s\n' "${wanted[@]}" | grep -qxF -- "$name" || {
+  in_list "$name" "${wanted[@]}" || {
     rm -f -- "${drop_in_dir:?}/${name:?}"
     echo "removed $drop_in_dir/$name"
   }
