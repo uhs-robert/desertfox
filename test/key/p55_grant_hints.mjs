@@ -2,7 +2,7 @@
 // A pick of a control that denies, closes or only shows something clicks at once. A pick of a control that grants or opens a file marks it, and only Enter typed by the user then clicks it.
 import { module_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["hints", "toolbar"];
+export const areas = ["hints", "toolbar", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const SESSION_KEY = "desertfox_chrome_hints";

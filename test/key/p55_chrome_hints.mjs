@@ -3,7 +3,7 @@
 // And text mode: / types text against the buttons' names, Tab and Shift-Tab move the active match and Enter picks it.
 import { module_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["hints", "toolbar"];
+export const areas = ["hints", "toolbar", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const FROM_EXTENSION_KEY = "desertfox_browser_module_from_extension";
