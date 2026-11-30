@@ -542,7 +542,7 @@ Results:
 - These open from the command line: `about:preferences` (and any pane hash such as `#privacy`), `about:addons`, `about:downloads`, `about:config`, `about:profiles`, `about:support`, `about:debugging` (it becomes `#/setup`), `about:debugging#/runtime/this-firefox`, `about:logins`, `about:processes`, `about:memory`, `about:policies`, `about:crashes` and `about:protections`.
 - The add-on shortcuts view and the add-on update check have no URL. `about:addons` picks its first view from `history.state` or the `extensions.ui.lastCategory` pref and never reads the hash: `about:addons#shortcuts` opened the discover view. Both are one gear-menu click from `about:addons`.
 - No route without the host: `tabs.create`, `tabs.update` and `windows.create` refuse the URLs, and an extension page cannot navigate to them.
-- Focus: on X11 the window with the new tab was the active window. On Wayland it was not measured, because headless labwc has no input. Hyprland grants a focus request only with `misc:focus_on_activate`.
+- Focus: on X11 the window with the new tab was the active window. On Wayland it was not measured, because headless labwc has no input. Hyprland grants a focus request only with `misc:focus_on_activate`. DesertFox makes no focus request for a workspace another window shows, so a workspace key never depends on this.
 - A private window: not measured. Firefox opens command-line URLs in a normal window.
 
 ## Cost of the `media_quality` rule on a page with no video (quality-rule-load)

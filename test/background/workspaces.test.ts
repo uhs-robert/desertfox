@@ -1,23 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { default_name, leaving_groups, plan_close, plan_move, plan_reconcile, plan_send, slots_of, read_registry, with_ids } from "../../src/background/workspaces.ts";
-import type { WorkspaceTab } from "../../src/background/workspaces.ts";
+import { default_name, leaving_groups, plan_close, plan_move, plan_reconcile, plan_send, read_registry, reorder_numbers, with_ids, with_numbers } from "../../src/background/workspaces.ts";
+import type { WorkspaceEntry, WorkspaceTab } from "../../src/background/workspaces.ts";
 import { browser_workspace_deps, create_workspaces, NO_WORKSPACES, wire_workspace_events } from "../../src/background/workspace_browser.ts";
 import type { WorkspaceDeps } from "../../src/background/workspace_browser.ts";
 import { WORKSPACES_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 
-type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; split_id?: number | undefined; highlighted?: boolean; value?: string | undefined; reads_before_restore?: number };
+type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; audible?: boolean; split_id?: number | undefined; highlighted?: boolean; value?: string | undefined; reads_before_restore?: number };
 type Listener = (...args: never[]) => void;
 
 // A small Firefox with the measured behavior of 161 (docs/firefox-behavior.md, "Workspaces"): `tabs.hide` skips the active and pinned
 // tabs without an error, activating a hidden tab shows it and sends `onUpdated hidden:false` before `onActivated`, and a restored tab's
 // value reads undefined until session restore fills it (`reads_before_restore`). Every call yields first, as an IPC call does.
-function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito: false }] as { id: number; incognito: boolean; value?: string }[] } = {}) {
+function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito: false }] as { id: number; incognito: boolean; value?: string }[], registry = undefined as WorkspaceEntry[] | undefined } = {}) {
   const yield_now = () => new Promise<void>((resolve) => setImmediate(resolve));
   let clock = 100;
   const state: FakeTab[] = tabs.map((tab, at) => ({ id: at + 1, window_id: 1, active: at === 0, pinned: false, hidden: false, discarded: false, last_accessed: at, group_id: -1, ...tab }));
+  const previous_values = new Map<number, string>();
   const window_values = new Map<number, string>(windows.flatMap((window) => (window.value ? [[window.id, window.value] as [number, string]] : [])));
   const local = new Map<string, unknown>();
+  if (registry) local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: registry });
   const session = new Map<string, unknown>();
   const listeners = new Map<string, Listener[]>();
   const on = (name: string) => ({ addListener: (listener: Listener) => listeners.set(name, [...(listeners.get(name) ?? []), listener]) });
@@ -32,9 +34,16 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     state,
     log,
     window_values,
+    previous_values,
     local,
     session,
     reads: 0,
+    // How many times the registry was written through the deps, and what each write held. A reconcile heals a wrong number, so a race test
+    // reads every write and not the end state.
+    registry_writes: 0,
+    registry_log: [] as WorkspaceEntry[][],
+    // Runs after the nth registry read of a test that sets it, in the gap before the code acts on what it read.
+    after_registry_read: undefined as (() => void) | undefined,
     before_hide: undefined as (() => void) | undefined,
     before_remove: undefined as (() => void) | undefined,
     // Runs before every move call and may hold it, as a slow IPC call would.
@@ -140,6 +149,9 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     remove_tag: async (id) => void (await yield_now(), (tab(id)!.value = undefined)),
     read_active: async (window_id) => (await yield_now(), window_values.get(window_id)),
     write_active: async (window_id, workspace) => void (await yield_now(), log.push(`window ${workspace}`), window_values.set(window_id, workspace)),
+    read_previous: async (window_id) => (await yield_now(), previous_values.get(window_id)),
+    write_previous: async (window_id, workspace) => void (await yield_now(), log.push(`previous ${workspace}`), previous_values.set(window_id, workspace)),
+    tab_facts: async (window_id) => (await yield_now(), new Map(state.filter((other) => other.window_id === window_id).map((other) => [other.id, { audible: other.audible === true }]))),
     hide: async (tab_ids) => {
       await yield_now();
       fake.before_hide?.();
@@ -195,7 +207,6 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       for (let turn = 0; turn < fake.window_of_tab_turns; turn += 1) await yield_now();
       return tab(id)?.window_id;
     },
-    focus_window: async (window_id) => void (await yield_now(), log.push(`focus ${window_id}`)),
     recent_window_ids: async () => (await yield_now(), fake.recent),
     places_of: async (window_id) => {
       await yield_now();
@@ -224,8 +235,23 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       tab(id)!.highlighted = false;
     },
     new_id: () => `w${(ids += 1)}`,
-    local: { get: async (key) => structuredClone(local.get(key)), set: async (key, value) => void local.set(key, structuredClone(value)) },
-    session: { get: async (key) => structuredClone(session.get(key)), set: async (key, value) => void session.set(key, structuredClone(value)) },
+    local: {
+      get: async (key) => {
+        await yield_now();
+        const value = structuredClone(local.get(key));
+        if (key === WORKSPACES_STORAGE_KEY) fake.after_registry_read?.();
+        return value;
+      },
+      set: async (key, value) => {
+        await yield_now();
+        if (key === WORKSPACES_STORAGE_KEY) {
+          fake.registry_writes += 1;
+          fake.registry_log.push(read_registry(structuredClone(value)));
+        }
+        local.set(key, structuredClone(value));
+      },
+    },
+    session: { get: async (key) => (await yield_now(), structuredClone(session.get(key))), set: async (key, value) => void (await yield_now(), session.set(key, structuredClone(value))) },
   };
   return { fake, deps };
 }
@@ -274,7 +300,7 @@ test("a workspace with no tab left hands the window to the workspace used last",
 
 test("names default to the next free number, and the registry refuses a format it cannot keep", () => {
   assert.equal(default_name([{ id: "x", name: "1" }, { id: "y", name: "3" }]), "2");
-  assert.deepEqual(with_ids([{ id: "x", name: "1" }], ["x", "z"]), [{ id: "x", name: "1" }, { id: "z", name: "2" }]);
+  assert.deepEqual(with_ids([{ id: "x", name: "1", num: 1 }], ["x", "z"], new Set(["x"])), [{ id: "x", name: "1", num: 1 }, { id: "z", name: "2", num: 2 }]);
   assert.deepEqual(read_registry(undefined), []);
   assert.throws(() => read_registry({ v: 2, workspaces: [] }), /format this version cannot read/);
   assert.deepEqual(read_registry({ v: 1, workspaces: [{ id: "x", name: "1" }, { id: 3 }] }), [{ id: "x", name: "1" }]);
@@ -533,26 +559,23 @@ test("an activation during an event reconcile's hide gets a reconcile of its own
   assert_invariant(fake);
 });
 
-test("slots count the workspaces in creation order, and a close moves the later ones down", async () => {
+const numbers = async (workspaces: ReturnType<typeof create_workspaces>, window_id: number) => (await workspaces.rows(window_id)).map((row) => [row.num, row.name]);
+
+test("numbers stay with their workspaces, and a close leaves a gap", async () => {
   const { workspaces, settled } = await started([{}]);
   await workspaces.create(1, "b");
   await workspaces.create(1, "a");
   await settled();
-  assert.deepEqual(await workspaces.slots(1), [{ slot: 1, name: "1" }, { slot: 2, name: "b" }, { slot: 3, name: "a" }]);
+  assert.deepEqual(await numbers(workspaces, 1), [[1, "1"], [2, "b"], [3, "a"]]);
   await workspaces.close(1, "1");
   await settled();
-  assert.deepEqual(await workspaces.slots(1), [{ slot: 1, name: "b" }, { slot: 2, name: "a" }]);
+  assert.deepEqual(await numbers(workspaces, 1), [[2, "b"], [3, "a"]]);
 });
 
-test("a window with no workspaces has no slots", async () => {
+test("a window with no workspaces lists none, and a private asker gets nothing", async () => {
   const { workspaces } = await started([{}]);
-  assert.deepEqual(await workspaces.slots(1), []);
-  assert.deepEqual(await workspaces.slots(undefined), []);
-});
-
-test("slots_of skips workspaces another window holds", () => {
-  const entries = [{ id: "a", name: "one" }, { id: "b", name: "two" }, { id: "c", name: "three" }];
-  assert.deepEqual(slots_of(entries, new Set(["a", "c"])), [{ slot: 1, name: "one" }, { slot: 2, name: "three" }]);
+  assert.deepEqual(await workspaces.rows(1), []);
+  assert.deepEqual(await workspaces.rows(undefined), []);
 });
 
 test("close ends the shown workspace: the window shows the one used last first, and its tabs close", async () => {
@@ -634,7 +657,7 @@ test("a window close whose hidden workspace the module moved leaves it alive and
   const moved = fake.state.filter((tab) => tab.window_id === 2 && tab.value === one);
   assert.equal(moved.length, 1);
   assert.equal(moved[0]!.hidden, true, "a moved tab that arrived shown is hidden again");
-  assert.deepEqual(names(), ["1", "two", "2", "b"]);
+  assert.deepEqual(names(), ["1", "two", "3", "b"]);
   assert.ok(((fake.session.get("desertfox_workspace_seen") ?? {}) as Record<string, string[]>)["2"]!.includes(one), "window 2 holds workspace 1 in the seen set");
   assert.equal(fake.window_values.get(2), id_of("b"));
   assert_invariant(fake, 2);
@@ -790,25 +813,25 @@ test("move brings a workspace another window hides: the group moves whole, the t
   const mail = id_of("mail")!;
   const created = await workspaces.bring(1, "mail");
   await settle_all(workspaces);
-  assert.equal(created?.first, "2", "the dormant window's own tabs took a workspace of their own first");
-  assert.deepEqual(await workspaces.slots(1), [{ slot: 1, name: "mail" }, { slot: 2, name: "2" }], "the toast names slot 2 for the old tabs");
+  assert.equal(created?.first, "4", "the dormant window's own tabs took a workspace of their own first, named by its number");
+  assert.deepEqual((await workspaces.rows(1)).filter((row) => row.here).map((row) => [row.num, row.name]), [[2, "mail"], [4, "4"]], "numbers follow the workspaces, so the old tabs hold the next free one");
   assert.ok(fake.log.includes("move group 9 to 1") && fake.log.includes(`move tab ${mail_tabs[2]} to 1`));
   for (const id of mail_tabs) assert.deepEqual([fake.state.find((tab) => tab.id === id)!.window_id, fake.value_of(id)], [1, mail]);
   assert.equal(fake.window_values.get(1), mail);
-  assert.equal(fake.value_of(1), id_of("2"));
+  assert.equal(fake.value_of(1), id_of("4"));
   assert.equal(fake.state.find((tab) => tab.id === 1)!.hidden, true);
   assert.equal(fake.window_values.get(2), id_of("docs"));
-  assert.deepEqual(names().sort(), ["1", "2", "docs", "mail"]);
+  assert.deepEqual(names().sort(), ["1", "4", "docs", "mail"]);
   assert.deepEqual(moving_entries(fake), [], "every attach took its entry");
   assert_invariant(fake, 1);
   assert_invariant(fake, 2);
 });
 
-test("move and switch of a workspace another window shows focus that window and move nothing, and the picker moves a hidden one", async () => {
+test("move and switch of a workspace another window shows are refused and make no focus call, and the picker moves a hidden one", async () => {
   const { fake, workspaces, id_of, mail_tabs } = await two_windows();
-  assert.equal(await workspaces.bring(1, "docs"), undefined);
-  await workspaces.open(1, "DOCS");
-  assert.deepEqual(fake.log.filter((line) => line.startsWith("focus") || line.startsWith("move")), ["focus 2", "focus 2"]);
+  await assert.rejects(workspaces.bring(1, "docs"), /Workspace docs is shown in another window/);
+  await assert.rejects(workspaces.open(1, "DOCS"), /Workspace docs is shown in another window/);
+  assert.deepEqual(fake.log.filter((line) => line.startsWith("focus") || line.startsWith("move")), []);
   await workspaces.open(1, "mail");
   await settle_all(workspaces);
   assert.equal(fake.state.find((tab) => tab.id === mail_tabs[0])!.window_id, 1);
@@ -816,13 +839,12 @@ test("move and switch of a workspace another window shows focus that window and 
   await assert.rejects(workspaces.bring(1, "nope"), /No workspace named "nope"/);
 });
 
-test("the listing puts this window's slots first, then the workspaces of other windows, saying which one is shown there", async () => {
+test("the listing is every workspace by number, saying which one is shown in another window", async () => {
   const { workspaces } = await two_windows();
   const rows = async () => (await workspaces.listing(1)).map((row) => `${row.name}: ${row.description}`);
-  assert.deepEqual(await rows(), ["1: in another window", "mail: in another window", "docs: shown in another window"]);
+  assert.deepEqual(await rows(), ["1: number 1, in another window", "mail: number 2, in another window", "docs: number 3, shown in another window"]);
   await workspaces.bring(1, "mail");
-  // Slots follow creation order, so the older mail takes slot 1.
-  assert.deepEqual(await rows(), ["mail: slot 1", "2: slot 2", "1: in another window", "docs: shown in another window"]);
+  assert.deepEqual(await rows(), ["1: number 1, in another window", "mail: number 2", "docs: number 3, shown in another window", "4: number 4"]);
 });
 
 test("move_out before a close sends the hidden workspaces to the window focused last, which hides them again in the same turn and keeps its own", async () => {
@@ -846,14 +868,14 @@ test("move_out before a close sends the hidden workspaces to the window focused 
 test("move_out into a dormant window wakes it once, and the module's close move after it finds nothing left", async () => {
   const { fake, workspaces, names, id_of, mail_tabs } = await two_windows();
   await workspaces.move_out(2);
-  assert.equal(fake.window_values.get(1), id_of("2"), "the dormant window's own tabs became workspace 2");
+  assert.equal(fake.window_values.get(1), id_of("4"), "the dormant window's own tabs became workspace 4");
   for (const id of mail_tabs) assert.deepEqual([fake.state.find((tab) => tab.id === id)!.window_id, fake.state.find((tab) => tab.id === id)!.hidden], [1, true]);
   const before = fake.state.length;
   await fake.close_window(2, { move_hidden_to: 1 });
   for (let turn = 0; turn < 400; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(fake.state.length, before - 1, "the module moved nothing more: only the docs tab closed");
-  assert.deepEqual(names().sort(), ["1", "2", "docs", "mail"]);
-  assert.equal(fake.window_values.get(1), id_of("2"), "no second wake");
+  assert.deepEqual(names().sort(), ["1", "4", "docs", "mail"]);
+  assert.equal(fake.window_values.get(1), id_of("4"), "no second wake");
   assert_invariant(fake, 1);
 });
 
@@ -1099,7 +1121,7 @@ test("a tab of another window's workspace reopened in a dormant window joins its
     await start(workspaces);
     await settle_all(workspaces);
     assert.equal(fake.value_of(reopened), fake.value_of(1), `${what}: the reopened tab joined the old tabs`);
-    assert.ok(!(await workspaces.slots(1)).some((slot) => slot.name === "docs"), what);
+    assert.ok(!(await workspaces.rows(1)).some((row) => row.here && row.name === "docs"), what);
     await assert.rejects(workspaces.switch_to(1, "docs"), /not in this window/, what);
     assert_invariant(fake, 1);
     assert_invariant(fake, 2);
@@ -1193,7 +1215,7 @@ test("a dormant window that holds a reopened tab is no workspace's home: a move 
   assert.equal(fake.reads - before, 1, "only window 2 was read");
   await workspaces.bring(1, "mail");
   await settle_all(workspaces);
-  assert.equal(fake.value_of(reopened), id_of("2"), "the reopened tab joined the old tabs");
+  assert.equal(fake.value_of(reopened), id_of("4"), "the reopened tab joined the old tabs");
   assert.ok(mail_tabs.every((id) => fake.state.find((tab) => tab.id === id)!.window_id === 1 && fake.value_of(id) === id_of("mail")));
   assert_invariant(fake, 1);
 });
@@ -1210,14 +1232,14 @@ test("move_out follows a tab selected meanwhile and moves the workspaces still h
   assert.deepEqual(fake.state.filter((tab) => tab.value === id_of("docs")).map((tab) => [tab.window_id, tab.hidden]), [[1, true]]);
 });
 
-test("a move of a workspace whose hidden tab was selected meanwhile focuses its window and moves nothing", async () => {
+test("a move of a workspace whose hidden tab was selected meanwhile is refused as shown elsewhere, with no focus call and no move", async () => {
   const { fake, workspaces, id_of, mail_tabs } = await two_windows();
   // Firefox shows the selected tab before its onActivated arrives, so no reconcile has run when the move asks.
   for (const tab of fake.state.filter((other) => other.window_id === 2)) tab.active = tab.id === mail_tabs[0];
   fake.state.find((tab) => tab.id === mail_tabs[0])!.hidden = false;
-  assert.equal(await workspaces.bring(1, "mail"), undefined);
+  await assert.rejects(workspaces.bring(1, "mail"), /Workspace mail is shown in another window/);
   await settle_all(workspaces);
-  assert.deepEqual(fake.log.filter((line) => line.startsWith("focus") || line.startsWith("move")), ["focus 2"]);
+  assert.deepEqual(fake.log.filter((line) => line.startsWith("focus") || line.startsWith("move")), []);
   assert.equal(fake.window_values.get(2), id_of("mail"));
   assert_invariant(fake, 2);
 });
@@ -1225,7 +1247,7 @@ test("a move of a workspace whose hidden tab was selected meanwhile focuses its 
 test("move_out from a window with no hidden workspace does not wait for another window's turn", async () => {
   const { fake, deps, workspaces } = await two_windows();
   await workspaces.create(1, "own");
-  await workspaces.close(1, "2");
+  await workspaces.close(1, "4");
   await settle_all(workspaces);
   const tabs_of = deps.tabs_of;
   deps.tabs_of = (window_id) => (window_id === 2 ? new Promise(() => {}) : tabs_of(window_id));
@@ -1246,10 +1268,10 @@ test("a closed tab of another window's workspace reopened here joins the workspa
   assert.equal(fake.window_values.get(1), id_of("own"));
   assert.equal(fake.window_values.get(2), docs);
   // A reopened tab of a workspace this window holds still switches the window to it.
-  const reopened_here = fake.open({ window_id: 1, value: id_of("2") });
+  const reopened_here = fake.open({ window_id: 1, value: id_of("4") });
   fake.activate(reopened_here);
   await settle_all(workspaces);
-  assert.equal(fake.window_values.get(1), id_of("2"));
+  assert.equal(fake.window_values.get(1), id_of("4"));
   assert_invariant(fake, 1);
   assert_invariant(fake, 2);
 });
@@ -1378,15 +1400,15 @@ test("a send skips pinned tabs with a count and refuses pinned tabs alone, its o
   await workspaces.create(2, "far");
   await workspaces.create(1, "mail");
   await settled();
-  assert.deepEqual(await workspaces.send(1, [3, fake.state.find((tab) => tab.window_id === 1 && tab.active)!.id], "2"), { name: "2", started: false, sent: 1, pinned: 1, already_there: 0, first: undefined, stayed: false });
+  assert.deepEqual(await workspaces.send(1, [3, fake.state.find((tab) => tab.window_id === 1 && tab.active)!.id], "3"), { name: "3", started: false, sent: 1, pinned: 1, already_there: 0, first: undefined, stayed: false });
   await settled();
   const before = structuredClone(fake.state);
   const names_before = names();
   await assert.rejects(workspaces.send(1, [3], "fresh"), /Pinned tabs show in every workspace/);
-  await assert.rejects(workspaces.send(1, [1, 2], "2"), /The tabs are already in workspace "2"/);
-  await assert.rejects(workspaces.send(1, [1], "2"), /The tab is already in workspace "2"/);
+  await assert.rejects(workspaces.send(1, [1, 2], "3"), /The tabs are already in workspace "3"/);
+  await assert.rejects(workspaces.send(1, [1], "3"), /The tab is already in workspace "3"/);
   await assert.rejects(workspaces.send(1, [1], "FAR"), /"far" is in another window, and a send stays in this one\. The wm key, where bound, moves/);
-  await assert.rejects(workspaces.send(3, [1], "2"), /not available in private windows/);
+  await assert.rejects(workspaces.send(3, [1], "3"), /not available in private windows/);
   await assert.rejects(workspaces.send(1, [4, 999], "fresh"), /not in this window any more/);
   await settled();
   assert.deepEqual([fake.state, names()], [before, names_before], "a refusal changes nothing");
@@ -1540,7 +1562,7 @@ test("a dormant start that takes the last tabs of an old workspace ends it and k
   await settled();
   assert.deepEqual(fake.state.map((tab) => tab.id), [1, 2, 3], "no tab is lost");
   assert.deepEqual([fake.value_of(2), fake.value_of(3), fake.visible()], [id_of("1"), id_of("1"), [2, 3]]);
-  assert.deepEqual((await workspaces.slots(1)).map((slot) => slot.name), ["1", "mail"], "docs ended");
+  assert.deepEqual((await workspaces.rows(1)).filter((row) => row.here).map((row) => row.name), ["1", "mail"], "docs ended");
   assert_invariant(fake);
   await workspaces.create(1, "docs");
   assert.notEqual(id_of("docs"), "old", "its name is free");
@@ -1551,11 +1573,11 @@ test("a dormant window starts workspaces for a new name only, and the tabs that 
   await workspaces.create(2, "far");
   await assert.rejects(workspaces.send(1, [1], "far"), /in another window/);
   assert.equal(fake.window_values.get(1), undefined, "the refused send left the window dormant");
-  assert.deepEqual(await workspaces.send(1, [1], "mail"), { name: "mail", started: true, sent: 1, pinned: 0, already_there: 0, first: "2", stayed: true });
+  assert.deepEqual(await workspaces.send(1, [1], "mail"), { name: "mail", started: true, sent: 1, pinned: 0, already_there: 0, first: "3", stayed: true });
   await settled();
-  assert.deepEqual(names(), ["1", "far", "2", "mail"]);
-  assert.deepEqual([1, 2, 3, 4].map((id) => fake.value_of(id)), [id_of("mail"), id_of("2"), undefined, id_of("2")]);
-  assert.equal(fake.window_values.get(1), id_of("2"));
+  assert.deepEqual(names(), ["1", "far", "3", "mail"]);
+  assert.deepEqual([1, 2, 3, 4].map((id) => fake.value_of(id)), [id_of("mail"), id_of("3"), undefined, id_of("3")]);
+  assert.equal(fake.window_values.get(1), id_of("3"));
   assert.deepEqual(fake.visible(), [2, 3, 4]);
   assert_invariant(fake);
 });
@@ -1709,7 +1731,7 @@ test("a send whose only tab closes mid-send refuses and leaves the window consis
   };
   await assert.rejects(workspaces.send(1, [1], "fresh"), /closed or left the window before/);
   await settled();
-  assert.deepEqual((await workspaces.slots(1)).map((slot) => slot.name), ["1", "mail"]);
+  assert.deepEqual((await workspaces.rows(1)).filter((row) => row.here).map((row) => row.name), ["1", "mail"]);
   assert_invariant(fake);
 });
 
@@ -1761,10 +1783,711 @@ test("a tab the user activates mid-send takes the window to its workspace", asyn
   assert_invariant(fake);
 });
 
-test("the send targets leave out the shown workspace and keep each slot number", async () => {
+test("the send targets leave out the shown workspace and keep each number", async () => {
   const { workspaces } = await two_workspaces();
-  assert.deepEqual(await workspaces.send_targets(1), [{ slot: 2, name: "mail" }]);
+  assert.deepEqual(await workspaces.send_targets(1), [{ num: 2, name: "mail" }]);
   await workspaces.switch_to(1, "mail");
-  assert.deepEqual(await workspaces.send_targets(1), [{ slot: 1, name: "1" }]);
+  assert.deepEqual(await workspaces.send_targets(1), [{ num: 1, name: "1" }]);
   assert.deepEqual(await (await started([{}])).workspaces.send_targets(1), []);
+});
+
+// Numbers: the registry's `num`, the rows, the number keys, the reorder and the previous workspace.
+
+const registry_of = (fake: ReturnType<typeof fake_firefox>["fake"]) => read_registry(fake.local.get(WORKSPACES_STORAGE_KEY));
+const numbers_of = (fake: ReturnType<typeof fake_firefox>["fake"]) => registry_of(fake).map((entry) => [entry.name, entry.num]);
+const assert_unique_numbers = (fake: ReturnType<typeof fake_firefox>["fake"]) => {
+  for (const written of fake.registry_log) {
+    const nums = written.flatMap((entry) => (entry.num === undefined ? [] : [entry.num]));
+    assert.equal(new Set(nums).size, nums.length, `a write holds a number twice: ${JSON.stringify(written)}`);
+  }
+};
+// For steps that renumber nothing: a workspace keeps its name and number from its first write on.
+const assert_kept = (fake: ReturnType<typeof fake_firefox>["fake"]) => {
+  assert_unique_numbers(fake);
+  const first_written = new Map<string, WorkspaceEntry>();
+  for (const entry of fake.registry_log.flat()) {
+    if (!first_written.has(entry.id)) first_written.set(entry.id, entry);
+    assert.deepEqual(entry, first_written.get(entry.id), "a later write changed the name or the number");
+  }
+  assert.deepEqual(
+    registry_of(fake).map((entry) => entry.id).toSorted(),
+    [...first_written.keys()].toSorted(),
+    "a later write lost a workspace",
+  );
+};
+const two_windows_option = { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] };
+
+test("a registry with no numbers gets them in creation order in one write, and a dead entry first shifts none", async () => {
+  const registry = [{ id: "old", name: "old" }, { id: "mail", name: "mail" }, { id: "news", name: "news" }];
+  const { fake } = await started([{ value: "mail" }, { value: "news", hidden: true }], { windows: [{ id: 1, incognito: false, value: "mail" }], registry });
+  assert.deepEqual(numbers_of(fake), [["old", undefined], ["mail", 1], ["news", 2]]);
+  assert.equal(fake.registry_writes, 1);
+});
+
+test("a registry that is all numbered reads no other window and writes nothing on a reconcile", async () => {
+  const { fake, deps, workspaces } = await two_windows();
+  const writes = fake.registry_writes;
+  const read_windows: number[] = [];
+  const tabs_of = deps.tabs_of;
+  deps.tabs_of = (window_id) => (read_windows.push(window_id), tabs_of(window_id));
+  await workspaces.reconcile(2);
+  assert.deepEqual([...new Set(read_windows)], [2]);
+  assert.equal(fake.registry_writes, writes);
+});
+
+test("a number stays with its workspace through a rename and a move to another window", async () => {
+  const { fake, workspaces } = await two_windows();
+  assert.deepEqual(numbers_of(fake), [["1", 1], ["mail", 2], ["docs", 3]]);
+  await workspaces.rename(2, "papers");
+  await workspaces.bring(1, "mail");
+  await settle_all(workspaces);
+  assert.deepEqual(numbers_of(fake).filter(([name]) => name !== "4"), [["1", 1], ["mail", 2], ["papers", 3]]);
+  assert.deepEqual((await workspaces.rows(1)).filter((row) => row.here).map((row) => [row.num, row.name]), [[2, "mail"], [4, "4"]]);
+});
+
+test("a new workspace takes the lowest number no workspace with an open tab holds, and the dead entry loses its number", async () => {
+  const registry = [{ id: "x", name: "x", num: 1 }, { id: "y", name: "y", num: 2 }, { id: "z", name: "z", num: 3 }];
+  const { fake, workspaces } = await started([{}], { registry });
+  await workspaces.create(1, "");
+  assert.deepEqual(numbers_of(fake), [["x", undefined], ["y", undefined], ["z", 3], ["1", 1], ["2", 2]]);
+});
+
+test("when all nine numbers are held by open workspaces the next one is 10", async () => {
+  const letters = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+  const registry = letters.map((id, at) => ({ id, name: id, num: at + 1 }));
+  const { fake, workspaces } = await started(letters.map((id, at) => ({ value: id, hidden: at > 0 })), { windows: [{ id: 1, incognito: false, value: "a" }], registry });
+  await workspaces.create(1, "");
+  assert.deepEqual(registry_of(fake).at(-1), { id: "w1", name: "10", num: 10 });
+});
+
+test("a dead entry keeps its number when its tabs return and nobody took it, else it gets the lowest free number", async () => {
+  const kept = await started([{ value: "mail" }], { windows: [{ id: 1, incognito: false, value: "mail" }], registry: [{ id: "old", name: "old", num: 1 }, { id: "mail", name: "mail", num: 2 }] });
+  kept.fake.open({ value: "old" });
+  await kept.settled();
+  assert.deepEqual(numbers_of(kept.fake), [["old", 1], ["mail", 2]]);
+  const taken = await started([{ value: "mail" }], { windows: [{ id: 1, incognito: false, value: "mail" }], registry: [{ id: "old", name: "old", num: 1 }, { id: "mail", name: "mail", num: 2 }] });
+  await taken.workspaces.create(1, "fresh");
+  assert.deepEqual(numbers_of(taken.fake), [["old", undefined], ["mail", 2], ["fresh", 1]]);
+  taken.fake.open({ value: "old" });
+  await taken.settled();
+  assert.deepEqual(numbers_of(taken.fake), [["old", 3], ["mail", 2], ["fresh", 1]]);
+});
+
+test("with_numbers repairs a doubled number for the live holder, else the earlier one, and numbers an entry from a build without numbers", () => {
+  const entry = (id: string, num?: number) => ({ id, name: id, ...(num && { num }) });
+  assert.deepEqual(with_numbers([entry("a", 1), entry("b", 1), entry("c", 1)], new Set(["b", "c"])), [entry("a"), entry("b", 1), entry("c", 2)]);
+  assert.deepEqual(with_numbers([entry("a", 1), entry("b", 1)], new Set()), [entry("a", 1), entry("b")]);
+  assert.deepEqual(with_numbers([entry("a", 2), entry("b")], new Set(["a", "b"])), [entry("a", 2), entry("b", 1)]);
+  const settled = [entry("a", 2), entry("b", 1)];
+  assert.deepEqual(
+    with_numbers(settled, new Set(["a", "b"])).map((each, at) => each === settled[at]),
+    [true, true],
+    "entries that do not change keep their identity",
+  );
+  assert.deepEqual(read_registry({ v: 1, workspaces: [{ id: "a", name: "a", num: 0 }, { id: "b", name: "b", num: 1.5 }, { id: "c", name: "c", num: 2 }] }), [entry("a"), entry("b"), entry("c", 2)]);
+});
+
+test("two windows that create at once get distinct numbers, whatever the gap, and each workspace keeps the one it was given", async () => {
+  await at_every_point(40, async (gap) => {
+    const { fake, workspaces } = await started([{}, { window_id: 2, active: true }], two_windows_option);
+    await Promise.all([workspaces.create(1, "a"), after_turns(gap, () => workspaces.create(2, "b"))]);
+    assert_kept(fake);
+    const nums = registry_of(fake).map((entry) => entry.num);
+    assert.deepEqual(nums.toSorted(), [1, 2, 3, 4], `gap ${gap}`);
+    assert.deepEqual(registry_of(fake).map((entry) => entry.name).toSorted(), ["1", "3", "a", "b"], `gap ${gap}`);
+  });
+});
+
+test("a create in one window races a reconcile in another that numbers an old entry, whatever the gap", async () => {
+  await at_every_point(40, async (gap) => {
+    const { fake, workspaces } = await started([{ value: "old" }, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false, value: "old" }, { id: 2, incognito: false }], registry: [{ id: "old", name: "old", num: 1 }] });
+    fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: [{ id: "old", name: "old" }] });
+    fake.registry_log.length = 0;
+    await Promise.all([workspaces.create(2, "fresh"), after_turns(gap, () => workspaces.reconcile(1))]);
+    assert_kept(fake);
+    assert.deepEqual(numbers_of(fake), [["old", 1], ["2", 2], ["fresh", 3]], `gap ${gap}: the old live entry is numbered first, in creation order`);
+  });
+});
+
+test("a reconcile repairs a number two live workspaces hold, in one write", async () => {
+  const { fake, workspaces } = await two_windows();
+  fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: registry_of(fake).map((entry) => (entry.name === "docs" ? { ...entry, num: 1 } : entry)) });
+  fake.registry_log.length = 0;
+  await workspaces.reconcile(2);
+  assert.deepEqual(numbers_of(fake), [["1", 1], ["mail", 2], ["docs", 3]]);
+  assert.equal(fake.registry_log.length, 1);
+});
+
+test("the rows and the number keys read missing and doubled numbers as the next reconcile will write them", async () => {
+  for (const stored_num of [undefined, 2]) {
+    const { fake, workspaces, id_of } = await two_windows();
+    fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: registry_of(fake).map(({ num: _num, ...entry }) => (stored_num === undefined ? entry : { ...entry, num: stored_num })) });
+    fake.registry_log.length = 0;
+    const rows = (await workspaces.rows(2)).map((row) => [row.name, row.num]);
+    await workspaces.go_to_number(2, rows.find(([name]) => name === "mail")![1] as number);
+    assert.equal(fake.window_values.get(2), id_of("mail"), "the key showed the workspace of the row");
+    assert.deepEqual(rows.toSorted(), numbers_of(fake).toSorted());
+  }
+});
+
+test("a workspace that ends takes its number with it, and an undone close brings a new name and the lowest free number", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}]);
+  await workspaces.create(1, "mail");
+  await settled();
+  const mail = id_of("mail")!;
+  const mail_tab = fake.state.find((tab) => tab.value === mail)!.id;
+  await workspaces.switch_to(1, "1");
+  await settled();
+  fake.remove(mail_tab);
+  await settled();
+  assert.deepEqual(numbers_of(fake), [["1", 1]]);
+  fake.activate(fake.open({ value: mail }));
+  await settled();
+  assert.deepEqual(registry_of(fake).find((entry) => entry.id === mail), { id: mail, name: "2", num: 2 });
+});
+
+test("rows start every window's read before any read ends", async () => {
+  const { deps, workspaces } = await two_windows();
+  await workspaces.create(1, "own");
+  let running = 0;
+  let most_at_once = 0;
+  const tab_facts = deps.tab_facts;
+  deps.tab_facts = async (window_id) => {
+    running += 1;
+    most_at_once = Math.max(most_at_once, running);
+    await pass_turns(20);
+    running -= 1;
+    return tab_facts(window_id);
+  };
+  assert.equal((await workspaces.rows(1)).length, 5);
+  assert.equal(most_at_once, 2);
+});
+
+test("rows give the count without pinned tabs and a sound mark, and say which row another window shows", async () => {
+  const { fake, workspaces } = await two_windows();
+  fake.state.find((tab) => tab.window_id === 2 && tab.value !== undefined && tab.hidden)!.audible = true;
+  const rows = await workspaces.rows(1);
+  assert.deepEqual(rows.map((row) => [row.num, row.name, row.count, row.sound, row.here, row.muted]), [[1, "1", 1, true, false, false], [2, "mail", 4, false, false, false], [3, "docs", 1, false, false, true]]);
+  assert.equal((await workspaces.rows(2)).find((row) => row.name === "docs")?.muted, false, "the window that shows it does not see it muted");
+});
+
+test("a number key for a workspace another window shows is refused with no focus call and nothing moves", async () => {
+  const { fake, workspaces } = await two_windows();
+  await assert.rejects(workspaces.go_to_number(1, 3), /Workspace docs is shown in another window/);
+  await assert.rejects(workspaces.go_to_number(1, 9), /No workspace with number 9/);
+  assert.deepEqual(fake.log.filter((line) => line.startsWith("focus") || line.startsWith("move")), []);
+});
+
+test("a number key for a workspace another window hides moves it here and starts a dormant window's first workspace", async () => {
+  const { fake, workspaces, id_of } = await two_windows();
+  const created = await workspaces.go_to_number(1, 2);
+  await settle_all(workspaces);
+  assert.equal(created?.first, "4");
+  assert.equal(fake.window_values.get(1), id_of("mail"));
+});
+
+test("a workspace with tabs in two windows (a move cut short) switches here by its number and is not muted", async () => {
+  const { fake, workspaces, id_of } = await two_windows();
+  await workspaces.create(1, "own");
+  await settle_all(workspaces);
+  const docs = id_of("docs")!;
+  fake.open({ window_id: 1, value: docs, hidden: true });
+  const row = (await workspaces.rows(1)).find((each) => each.name === "docs")!;
+  assert.deepEqual([row.here, row.muted], [true, false]);
+  await workspaces.go_to_number(1, row.num);
+  assert.equal(fake.window_values.get(1), docs);
+});
+
+test("a number key waits behind a turn while the other window swaps numbers, and shows the workspace that held the number when the key ran", async () => {
+  const { fake, workspaces, id_of } = await two_windows();
+  let open_gate = () => {};
+  const gate = new Promise<void>((resolve) => (open_gate = resolve));
+  let held = false;
+  fake.before_tag = async () => {
+    if (held) return;
+    held = true;
+    await gate;
+  };
+  const slow = workspaces.create(1, "slow");
+  await pass_turns(60);
+  const key = workspaces.go_to_number(1, 2);
+  await pass_turns(60);
+  const swap = await workspaces.reorder(2, { kind: "set", number: 2 });
+  assert.match(swap, /docs is now number 2, mail is number 3/);
+  open_gate();
+  await Promise.all([slow, key]);
+  await settle_all(workspaces);
+  assert.equal(fake.window_values.get(1), id_of("mail"), "the key showed mail, which held number 2 when it ran");
+  assert.equal(registry_of(fake).find((entry) => entry.name === "mail")!.num, 3);
+});
+
+for (const read of [1, 2, 3]) {
+  test(`a swap of two default-named workspaces after registry read ${read} of a number key, which exchanges their names too, does not change the key's target`, async () => {
+    const { fake, workspaces, id_of } = await started([{}, { window_id: 2, active: true }], two_windows_option);
+    await workspaces.create(2, "");
+    await settle_all(workspaces);
+    assert.deepEqual(numbers_of(fake), [["1", 1], ["2", 2]]);
+    await workspaces.switch_to(2, "1");
+    await settle_all(workspaces);
+    const held_two = id_of("2")!;
+    let reads = 0;
+    fake.after_registry_read = () => {
+      reads += 1;
+      if (reads !== read) return;
+      const [one, two] = registry_of(fake);
+      fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: [{ ...one, name: "2", num: 2 }, { ...two, name: "1", num: 1 }] });
+    };
+    await workspaces.go_to_number(1, 2);
+    fake.after_registry_read = undefined;
+    assert.equal(fake.window_values.get(1), held_two, "the workspace that held number 2 when the key ran moved here");
+  });
+}
+
+test("a number key that waits behind a turn while the other window swaps 1 and 2 shows the one that held 2, though the names swapped too", async () => {
+  const { fake, workspaces, id_of } = await started([{}, { window_id: 2, active: true }], two_windows_option);
+  await workspaces.create(2, "");
+  await workspaces.create(1, "own");
+  await workspaces.switch_to(2, "1");
+  await settle_all(workspaces);
+  const held_two = id_of("2")!;
+  let open_gate = () => {};
+  const gate = new Promise<void>((resolve) => (open_gate = resolve));
+  fake.before_tag = () => gate;
+  const slow = workspaces.create(1, "slow");
+  await pass_turns(80);
+  const key = workspaces.go_to_number(1, 2);
+  await pass_turns(80);
+  assert.match(await workspaces.reorder(2, { kind: "set", number: 2 }), /2 is now number 2, 1 is number 1/);
+  assert.equal(id_of("1"), held_two, "the swap exchanged the names");
+  fake.before_tag = undefined;
+  open_gate();
+  await Promise.all([slow, key]);
+  await settle_all(workspaces);
+  assert.equal(fake.window_values.get(1), held_two);
+});
+
+test("a number key whose workspace moves to another window while it waits for its turn refuses", async () => {
+  const { fake, workspaces, id_of } = await two_windows();
+  await workspaces.create(1, "own");
+  await settle_all(workspaces);
+  const first_tab = fake.state.find((tab) => tab.value === id_of("4"))!.id;
+  let open_gate = () => {};
+  const gate = new Promise<void>((resolve) => (open_gate = resolve));
+  let held = false;
+  fake.before_tag = async () => {
+    if (held) return;
+    held = true;
+    await gate;
+  };
+  const slow = workspaces.create(1, "slow");
+  await pass_turns(60);
+  const moved = workspaces.bring(2, "4");
+  await pass_turns(60);
+  const key = workspaces.go_to_number(1, 4);
+  const refused = assert.rejects(key, /Workspace "4" is not in this window/);
+  await pass_turns(60);
+  open_gate();
+  await Promise.all([slow, moved, refused]);
+  await settle_all(workspaces);
+  assert.equal(fake.state.find((tab) => tab.id === first_tab)!.window_id, 2);
+  assert.equal(fake.window_values.get(2), id_of("4"));
+});
+
+// reorder_numbers, as the pure function.
+const live_entry = (num: number, name: string, id = name) => ({ id, name, num });
+const reordered = (entries: WorkspaceEntry[], live: string[], current: string, plan: Parameters<typeof reorder_numbers>[3]) => reorder_numbers(entries, { live: new Set(live), named: new Set(live) }, current, plan);
+const summary = (result: ReturnType<typeof reorder_numbers>) => result.entries?.map((entry) => [entry.name, entry.num]);
+
+test("reorder_numbers swaps with the nearest live workspace and leaves gaps and dead entries alone", () => {
+  const entries = [live_entry(1, "a"), live_entry(4, "b"), live_entry(7, "c"), live_entry(5, "dead")];
+  const live = ["a", "b", "c"];
+  const swap = reordered(entries, live, "a", { kind: "shift", direction: "later", steps: 1 });
+  assert.deepEqual(summary(swap), [["a", 4], ["b", 1], ["c", 7], ["dead", 5]]);
+  assert.equal(swap.text, "Workspace a is now number 4, b is number 1");
+});
+
+test("reorder_numbers stops at the end with a refusal, and a count past the end moves as far as it can", () => {
+  const entries = [live_entry(1, "a"), live_entry(2, "b"), live_entry(3, "c")];
+  const end = reordered(entries, ["a", "b", "c"], "c", { kind: "shift", direction: "later", steps: 1 });
+  assert.deepEqual([end.refused, end.entries, end.text], [true, undefined, "c is already the last"]);
+  assert.equal(reordered(entries, ["a", "b", "c"], "a", { kind: "shift", direction: "earlier", steps: 1 }).text, "a is already the first");
+  assert.deepEqual(summary(reordered(entries, ["a", "b", "c"], "a", { kind: "shift", direction: "later", steps: 9 })), [["a", 3], ["b", 1], ["c", 2]]);
+});
+
+test("reorder_numbers carries a count: the mover takes the Nth number and each workspace passed takes the one before it", () => {
+  const entries = [live_entry(1, "a"), live_entry(2, "b"), live_entry(3, "c"), live_entry(4, "d")];
+  assert.deepEqual(summary(reordered(entries, ["a", "b", "c", "d"], "a", { kind: "shift", direction: "later", steps: 3 })), [["a", 4], ["b", 1], ["c", 2], ["d", 3]]);
+  assert.deepEqual(summary(reordered(entries, ["a", "b", "c", "d"], "d", { kind: "shift", direction: "earlier", steps: 2 })), [["a", 1], ["b", 3], ["c", 4], ["d", 2]]);
+});
+
+test("reorder_numbers skips a workspace with no open tab as a partner, and a number only a dead entry held counts as free", () => {
+  const entries = [live_entry(1, "a"), live_entry(2, "dead"), live_entry(3, "c")];
+  assert.deepEqual(summary(reordered(entries, ["a", "c"], "a", { kind: "shift", direction: "later", steps: 1 })), [["a", 3], ["dead", 2], ["c", 1]]);
+  const taken = reordered(entries, ["a", "c"], "a", { kind: "set", number: 2 });
+  assert.deepEqual(summary(taken), [["a", 2], ["dead", undefined], ["c", 3]]);
+  assert.equal(taken.text, "Workspace a is now number 2");
+});
+
+test("reorder_numbers sets a free number, swaps with a live holder and gives a notice for the same number", () => {
+  const entries = [live_entry(1, "a"), live_entry(2, "b")];
+  assert.deepEqual(summary(reordered(entries, ["a", "b"], "a", { kind: "set", number: 9 })), [["a", 9], ["b", 2]]);
+  assert.deepEqual(summary(reordered(entries, ["a", "b"], "a", { kind: "set", number: 2 })), [["a", 2], ["b", 1]]);
+  const same = reordered(entries, ["a", "b"], "a", { kind: "set", number: 1 });
+  assert.deepEqual([same.refused, same.entries, same.text], [false, undefined, "a is already number 1"]);
+});
+
+test("reorder_numbers renames a workspace named by its number, and keeps a name another entry ends up with", () => {
+  const names = (entries: WorkspaceEntry[], current: string, steps: number) => summary(reordered(entries, entries.map((entry) => entry.id), current, { kind: "shift", direction: "later", steps }))?.map(([name]) => name);
+  assert.deepEqual(names([live_entry(1, "1"), live_entry(2, "2")], "1", 1), ["2", "1"], "two unnamed workspaces exchange names");
+  assert.deepEqual(names([live_entry(1, "1"), live_entry(2, "mail")], "1", 1), ["2", "mail"]);
+  assert.deepEqual(names([live_entry(1, "mail"), live_entry(2, "2")], "mail" , 1), ["mail", "1"]);
+  const first = names([live_entry(1, "1"), live_entry(2, "3"), live_entry(3, "news")], "1", 2);
+  assert.deepEqual(first, ["1", "3", "news"], "the user's name 3 stays, so the first keeps 1");
+  const second = names([live_entry(1, "1"), live_entry(2, "mail"), live_entry(3, "3"), live_entry(9, "2")], "1", 2);
+  assert.deepEqual(second, ["1", "mail", "3", "2"]);
+  for (const result of [first, second]) assert.equal(new Set(result?.map((name) => name?.toLowerCase())).size, result?.length);
+});
+
+test("a reorder is one registry write, and the numbers stay unique", async () => {
+  const { fake, workspaces } = await two_windows();
+  const before = fake.registry_writes;
+  await workspaces.reorder(2, { kind: "shift", direction: "earlier", steps: 2 });
+  assert.equal(fake.registry_writes - before, 1);
+  const nums = registry_of(fake).map((entry) => entry.num);
+  assert.equal(new Set(nums).size, nums.length);
+  assert.deepEqual(numbers_of(fake), [["2", 2], ["mail", 3], ["docs", 1]], "the unnamed workspace takes its new number as its name");
+});
+
+test("a reorder moves no tab and makes no focus call, with a partner another window shows or hides", async () => {
+  const { fake, workspaces } = await two_windows();
+  await workspaces.create(1, "own");
+  await settle_all(workspaces);
+  const log = fake.log.length;
+  const state = structuredClone(fake.state);
+  const own = registry_of(fake).find((entry) => entry.name === "own")!.num!;
+  await workspaces.reorder(1, { kind: "set", number: 3 });
+  assert.deepEqual(fake.log.slice(log).filter((line) => line.startsWith("focus") || line.startsWith("move") || line.startsWith("tag")), []);
+  assert.deepEqual(fake.state, state);
+  assert.equal(registry_of(fake).find((entry) => entry.name === "own")!.num, 3, "number 3 was held by docs, which another window shows");
+  assert.equal(registry_of(fake).find((entry) => entry.name === "docs")!.num, own);
+  await workspaces.reorder(1, { kind: "set", number: 2 });
+  assert.equal(registry_of(fake).find((entry) => entry.name === "mail")!.num, 3, "mail is hidden in another window and takes the swap");
+});
+
+test("a partner that only a dormant window holds is never listed", async () => {
+  const registry = [{ id: "a", name: "a", num: 1 }, { id: "b", name: "b", num: 2 }, { id: "ghost", name: "ghost", num: 3 }];
+  const { fake, workspaces } = await started([{ value: "a" }, { value: "b", hidden: true }, { window_id: 2, value: "ghost", hidden: true }], { windows: [{ id: 1, incognito: false, value: "a" }, { id: 2, incognito: false }], registry });
+  assert.equal((await workspaces.rows(1)).some((row) => row.name === "ghost"), false);
+  await workspaces.reorder(1, { kind: "shift", direction: "later", steps: 1 });
+  assert.deepEqual(numbers_of(fake), [["a", 2], ["b", 1], ["ghost", 3]]);
+  await assert.rejects(workspaces.reorder(1, { kind: "shift", direction: "later", steps: 1 }), /a is already the last/);
+});
+
+test("a window that shows a workspace with no unpinned tab finds it for w>, ws and the panel", async () => {
+  const registry = [{ id: "a", name: "a", num: 1 }, { id: "b", name: "b", num: 2 }];
+  const { fake, workspaces } = await started([{ pinned: true }, { window_id: 2, value: "a" }], { windows: [{ id: 1, incognito: false, value: "b" }, { id: 2, incognito: false, value: "a" }], registry });
+  assert.deepEqual((await workspaces.rows(1)).map((row) => [row.name, row.count, row.here]), [["a", 1, false], ["b", 0, true]]);
+  await assert.rejects(workspaces.reorder(1, { kind: "shift", direction: "later", steps: 1 }), /b is already the last/);
+  await workspaces.reorder(1, { kind: "shift", direction: "earlier", steps: 1 });
+  assert.deepEqual(numbers_of(fake), [["a", 2], ["b", 1]]);
+  await workspaces.reorder(1, { kind: "set", number: 7 });
+  assert.equal(registry_of(fake).find((entry) => entry.name === "b")!.num, 7);
+});
+
+// Window 1 shows "mail" (number 1) with only a pinned tab in view, and window 2 shows "a".
+const pinned_only = () =>
+  started([{ pinned: true }, { window_id: 2, value: "a", active: true }], {
+    windows: [{ id: 1, incognito: false, value: "mail" }, { id: 2, incognito: false, value: "a" }],
+    registry: [{ id: "mail", name: "mail", num: 1 }, { id: "a", name: "a", num: 2 }],
+  });
+
+test("a shown workspace with only pinned tabs is open in its window: its number key and ww stay on it and start no second one", async () => {
+  const { fake, workspaces } = await pinned_only();
+  assert.equal(await workspaces.go_to_number(1, 1), undefined);
+  assert.equal(await workspaces.open(1, "Mail"), undefined);
+  await settle_all(workspaces);
+  assert.deepEqual([fake.window_values.get(1), numbers_of(fake)], ["mail", [["mail", 1], ["a", 2]]]);
+  assert.equal(fake.state.length, 2, "no tab opened");
+});
+
+test("a shown workspace with only pinned tabs is shown elsewhere to other windows, which cannot take its name, its number or its tabs", async () => {
+  const { fake, workspaces } = await pinned_only();
+  await assert.rejects(workspaces.go_to_number(2, 1), /Workspace mail is shown in another window/);
+  await assert.rejects(workspaces.open(2, "mail"), /Workspace mail is shown in another window/);
+  await assert.rejects(workspaces.create(2, "mail"), /A workspace named "mail" exists/);
+  await assert.rejects(workspaces.rename(2, "mail"), /A workspace named "mail" exists/);
+  await assert.rejects(workspaces.send(2, [2], "mail"), /is in another window/);
+  // The closed last tab of mail, reopened in window 2, joins the workspace shown there: followed, both windows would show mail.
+  const reopened = fake.open({ window_id: 2, value: "mail" });
+  fake.activate(reopened);
+  await settle_all(workspaces);
+  assert.deepEqual([fake.window_values.get(2), fake.value_of(reopened)], ["a", "a"]);
+  assert.deepEqual([fake.window_values.get(1), numbers_of(fake)], ["mail", [["mail", 1], ["a", 2]]]);
+});
+
+for (const hidden_name of ["1", "mail"]) {
+  test(`a wake counts the workspace whose hidden tab woke the window, so ${hidden_name} keeps its number and the first workspace takes the next`, async () => {
+    const { fake, workspaces } = await started([{ value: "shown" }, { value: "hid", hidden: true }, { window_id: 2, active: true }], {
+      windows: [{ id: 1, incognito: false, value: "shown" }, { id: 2, incognito: false }],
+      registry: [{ id: "hid", name: hidden_name, num: 1 }, { id: "shown", name: "2", num: 2 }],
+    });
+    await fake.close_window(1, { move_hidden_to: 2 });
+    await pass_turns(60);
+    await settle_all(workspaces);
+    assert.deepEqual(numbers_of(fake), [[hidden_name, 1], ["2", 2]]);
+    assert.equal(fake.window_values.get(2), "w1", "the number 2 is the first workspace's, and the closed window's entry dropped");
+  });
+
+  test(`a create in a dormant window that received a hidden tab of ${hidden_name} leaves that workspace its number`, async () => {
+    const { fake, workspaces, settled } = await started([{}, { value: "hid", hidden: true }], { registry: [{ id: "hid", name: hidden_name, num: 1 }] });
+    const { first, name } = await workspaces.create(1, "");
+    await settled();
+    assert.deepEqual([first, name], ["2", "3"]);
+    assert.deepEqual(numbers_of(fake), [[hidden_name, 1], ["2", 2], ["3", 3]]);
+  });
+}
+
+test("an id with no entry is numbered after the entries that lack a number, by a reconcile, a rename and a reorder", async () => {
+  const windows = [{ id: 1, incognito: false, value: "lost" }];
+  const reconciled = await started([{ value: "lost" }, { value: "mail", hidden: true }], { windows, registry: [{ id: "mail", name: "mail" }] });
+  assert.deepEqual(registry_of(reconciled.fake), [{ id: "mail", name: "mail", num: 1 }, { id: "lost", name: "2", num: 2 }]);
+  for (const step of ["rename", "reorder"] as const) {
+    const { fake, workspaces } = await started([{ value: "lost" }, { value: "mail", hidden: true }], { windows, registry: [] });
+    fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: [{ id: "mail", name: "mail" }] });
+    fake.registry_log.length = 0;
+    await (step === "rename" ? workspaces.rename(1, "docs") : workspaces.reorder(1, { kind: "set", number: 5 }));
+    assert.deepEqual(
+      fake.registry_log[0]!.map((entry) => [entry.id, entry.num]),
+      [["mail", 1], ["lost", step === "rename" ? 2 : 5]],
+      step,
+    );
+  }
+});
+
+test("a default name follows its number past a workspace with no open tab, whose entry drops, but not past a tab in a dormant window", async () => {
+  const entries = [live_entry(1, "1"), { id: "dead", name: "2" }, live_entry(2, "news")];
+  assert.deepEqual(summary(reordered(entries, ["1", "news"], "1", { kind: "shift", direction: "later", steps: 1 })), [["2", 2], ["news", 1]]);
+  const registry = [{ id: "a", name: "1", num: 1 }, { id: "closed", name: "2", num: 2 }];
+  const windows = [{ id: 1, incognito: false, value: "a" }, { id: 2, incognito: false }];
+  const dead = await started([{ value: "a" }, { window_id: 2 }], { windows, registry });
+  await dead.workspaces.reorder(1, { kind: "set", number: 2 });
+  assert.deepEqual(numbers_of(dead.fake), [["2", 2]]);
+  await dead.workspaces.create(1, "");
+  assert.deepEqual(numbers_of(dead.fake), [["2", 2], ["1", 1]], "the next workspace has the number its name says");
+  const dormant = await started([{ value: "a" }, { window_id: 2, value: "closed", active: true }], { windows, registry });
+  await dormant.workspaces.reorder(1, { kind: "set", number: 2 });
+  assert.deepEqual(numbers_of(dormant.fake), [["1", 2], ["2", undefined]], "the tab in the dormant window keeps the name of its workspace");
+});
+
+// The second step starts at every point of the first, so no interleaving is missed. Every registry write is checked, because the reconcile
+// after a step gives a lost or numberless workspace a number again.
+const at_every_point = async (points: number, race: (gap: number) => Promise<void>) => {
+  for (let gap = 0; gap < points; gap += 1) await race(gap);
+};
+const after_turns = async <T>(gap: number, step: () => Promise<T>): Promise<T> => (await pass_turns(gap), step());
+
+test("a reorder races a create in the other window and a rename, and no write is lost or doubles a number", async () => {
+  await at_every_point(40, async (gap) => {
+    const { fake, workspaces } = await two_windows();
+    const [docs] = registry_of(fake).filter((entry) => entry.name === "docs");
+    await Promise.all([workspaces.create(1, "late"), after_turns(gap, () => workspaces.reorder(2, { kind: "set", number: 42 }))]);
+    assert_unique_numbers(fake);
+    assert.equal(registry_of(fake).find((entry) => entry.id === docs!.id)?.num, 42, `gap ${gap}: the reorder was lost`);
+    assert.ok(registry_of(fake).some((entry) => entry.name === "late"), `gap ${gap}: the create was lost`);
+    await Promise.all([workspaces.rename(1, "later"), after_turns(gap, () => workspaces.reorder(2, { kind: "set", number: 43 }))]);
+    assert_unique_numbers(fake);
+    assert.deepEqual([registry_of(fake).find((entry) => entry.id === docs!.id)?.num, registry_of(fake).some((entry) => entry.name === "later")], [43, true], `gap ${gap}: a rename or a reorder was lost`);
+  });
+});
+
+test("a reorder races a reconcile in the other window that numbers an old entry, and neither write is lost", async () => {
+  await at_every_point(40, async (gap) => {
+    const { fake, workspaces, id_of } = await two_windows();
+    await workspaces.create(1, "own");
+    await settle_all(workspaces);
+    const docs = id_of("docs")!;
+    fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: registry_of(fake).map(({ num, ...entry }) => (entry.name === "own" ? entry : { ...entry, num: num! })) });
+    fake.registry_log.length = 0;
+    await Promise.all([workspaces.reconcile(1), after_turns(gap, () => workspaces.reorder(2, { kind: "set", number: 42 }))]);
+    assert_unique_numbers(fake);
+    assert.equal(registry_of(fake).find((entry) => entry.id === docs)?.num, 42, `gap ${gap}: the reorder was lost`);
+    assert.equal(registry_of(fake).every((entry) => entry.num !== undefined), true, `gap ${gap}: an entry has no number`);
+  });
+});
+
+test("a reorder in a window with no workspaces or a private window refuses and starts no workspace", async () => {
+  const { fake, workspaces } = await started([{}, { window_id: 3 }], { windows: [{ id: 1, incognito: false }, { id: 3, incognito: true }] });
+  await assert.rejects(workspaces.reorder(1, { kind: "set", number: 2 }), new RegExp(NO_WORKSPACES.replace(/[.:]/g, ".")));
+  await assert.rejects(workspaces.reorder(3, { kind: "set", number: 2 }), /not available in private windows/);
+  await assert.rejects(workspaces.last(1), new RegExp(NO_WORKSPACES.replace(/[.:]/g, ".")));
+  await assert.rejects(workspaces.last(3), /not available in private windows/);
+  assert.equal(fake.window_values.get(1), undefined);
+  assert.equal(fake.registry_writes, 0);
+});
+
+// The previous workspace.
+
+const with_three = async () => {
+  const harness = await started([{}]);
+  await harness.workspaces.create(1, "b");
+  await harness.workspaces.create(1, "c");
+  await harness.settled();
+  return harness;
+};
+const shown_name = (harness: Awaited<ReturnType<typeof started>>) => harness.names()[harness.fake.window_values.get(1) === harness.id_of("1") ? 0 : harness.names().findIndex((name) => harness.id_of(name) === harness.fake.window_values.get(1))];
+
+test("wl goes back to the previous workspace and a second wl returns, per window", async () => {
+  const harness = await with_three();
+  const { workspaces } = harness;
+  assert.equal(shown_name(harness), "c");
+  await workspaces.last(1);
+  assert.equal(shown_name(harness), "b");
+  await workspaces.last(1);
+  assert.equal(shown_name(harness), "c");
+  await workspaces.switch_to(1, "1");
+  await workspaces.last(1);
+  assert.equal(shown_name(harness), "c");
+});
+
+test("each window keeps its own previous workspace", async () => {
+  const { fake, workspaces, id_of } = await two_windows();
+  await workspaces.create(1, "own");
+  await workspaces.create(1, "more");
+  await settle_all(workspaces);
+  const previous_in_2 = fake.previous_values.get(2);
+  await workspaces.last(1);
+  assert.equal(fake.window_values.get(1), id_of("own"));
+  assert.equal(fake.previous_values.get(2), previous_in_2, "a switch in window 1 leaves window 2's previous alone");
+  await workspaces.last(2);
+  assert.equal(fake.window_values.get(2), previous_in_2);
+  assert.equal(fake.window_values.get(1), id_of("own"));
+});
+
+test("every switch path writes the previous workspace: ww, the number key, wn, wx, a reconcile that follows a tab", async () => {
+  const harness = await with_three();
+  const { fake, workspaces, id_of, settled } = harness;
+  await workspaces.open(1, "b");
+  assert.equal(fake.previous_values.get(1), id_of("c"), "ww");
+  await workspaces.go_to_number(1, 1);
+  assert.equal(fake.previous_values.get(1), id_of("b"), "a number key");
+  await workspaces.create(1, "d");
+  assert.equal(fake.previous_values.get(1), id_of("1"), "wn");
+  const d = id_of("d");
+  await workspaces.close(1, "");
+  assert.equal(fake.previous_values.get(1), d, "wx leaves the closed workspace, which ended");
+  await settled();
+  const shown_before = fake.window_values.get(1);
+  const other = ["1", "b", "c"].map(id_of).find((id) => id !== shown_before)!;
+  fake.activate(fake.state.find((tab) => tab.value === other)!.id);
+  await settled();
+  assert.equal(fake.window_values.get(1), other);
+  assert.equal(fake.previous_values.get(1), shown_before, "the reconcile that follows a tab wrote the workspace it left");
+});
+
+test("wl falls back to the workspace used last when the previous one ended, and refuses with one workspace", async () => {
+  const { fake, workspaces, id_of, settled } = await with_three();
+  await workspaces.close(1, "");
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("b"));
+  await workspaces.last(1);
+  assert.equal(fake.window_values.get(1), id_of("1"), "the previous workspace c ended, so the one used last is shown");
+  await workspaces.close(1, "");
+  await settled();
+  await assert.rejects(workspaces.last(1), /This window has no other workspace/);
+});
+
+test("wl falls back when the previous workspace moved to another window", async () => {
+  const { fake, workspaces, id_of } = await two_windows();
+  await workspaces.create(1, "own");
+  await workspaces.create(1, "more");
+  await settle_all(workspaces);
+  assert.equal(fake.previous_values.get(1), id_of("own"));
+  await workspaces.bring(2, "own");
+  await settle_all(workspaces);
+  await workspaces.last(1);
+  assert.equal(fake.window_values.get(1), id_of("4"), "own left, so the other workspace of this window is shown");
+});
+
+test("wl after a bring goes back to the workspace the bring left", async () => {
+  const { fake, workspaces, id_of } = await two_windows();
+  await workspaces.create(1, "own");
+  await workspaces.bring(1, "mail");
+  assert.deepEqual([fake.window_values.get(1), fake.previous_values.get(1)], [id_of("mail"), id_of("own")]);
+  await workspaces.last(1);
+  assert.equal(fake.window_values.get(1), id_of("own"));
+  await workspaces.last(1);
+  assert.equal(fake.window_values.get(1), id_of("mail"));
+});
+
+test("wl after a send that starts a dormant window: back to the first workspace when the window followed, and to the target when it stayed", async () => {
+  const followed = await started([{}, {}]);
+  await followed.workspaces.send(1, [1], "mail", { follow: true });
+  assert.deepEqual([followed.fake.window_values.get(1), followed.fake.previous_values.get(1)], [followed.id_of("mail"), followed.id_of("1")]);
+  await followed.workspaces.last(1);
+  assert.equal(followed.fake.window_values.get(1), followed.id_of("1"));
+  const stayed = await started([{}, {}]);
+  await stayed.workspaces.send(1, [2], "mail");
+  assert.deepEqual([stayed.fake.window_values.get(1), stayed.fake.previous_values.get(1)], [stayed.id_of("1"), undefined]);
+  await stayed.workspaces.last(1);
+  assert.equal(stayed.fake.window_values.get(1), stayed.id_of("mail"), "with no previous workspace the one used last is shown");
+  const whole = await started([{}]);
+  await whole.workspaces.send(1, [1], "mail");
+  assert.equal(whole.fake.previous_values.get(1), undefined);
+  await assert.rejects(whole.workspaces.last(1), /no other workspace/);
+});
+
+test("wl right after a send into a hidden workspace goes to the previous workspace, not the one that got the tab", async () => {
+  const harness = await with_three();
+  const { fake, workspaces, id_of } = harness;
+  await workspaces.switch_to(1, "b");
+  await workspaces.switch_to(1, "c");
+  fake.open();
+  const extra = fake.state.at(-1)!.id;
+  await workspaces.send(1, [extra], "1");
+  await workspaces.last(1);
+  assert.equal(fake.window_values.get(1), id_of("b"));
+});
+
+test("the previous workspace is written before the active one, and none for a window's first workspace", async () => {
+  const { fake, workspaces, id_of } = await started([{}]);
+  await workspaces.create(1, "b");
+  const lines = fake.log.filter((line) => line.startsWith("previous") || line.startsWith("window"));
+  assert.deepEqual(lines, [`window ${id_of("1")}`, `previous ${id_of("1")}`, `window ${id_of("b")}`]);
+});
+
+// The background dies at one browser call of a switch from c to 1, and a new one starts on what the dead one had stored.
+async function crash_in_switch(call: "write_active" | "activate") {
+  const { fake, deps, workspaces, id_of } = await with_three();
+  assert.equal(fake.previous_values.get(1), id_of("b"));
+  const works = deps[call];
+  let died = () => {};
+  const dead = new Promise<void>((resolve) => (died = resolve));
+  deps[call] = () => (died(), new Promise<never>(() => {}));
+  void workspaces.switch_to(1, "1");
+  await dead;
+  (deps[call] as unknown) = works;
+  const restarted = create_workspaces(deps);
+  return { fake, id_of, restarted };
+}
+
+test("a crash after the previous workspace is written and before the shown one leaves both equal, which counts as none", async () => {
+  const { fake, id_of, restarted } = await crash_in_switch("write_active");
+  assert.deepEqual([fake.previous_values.get(1), fake.window_values.get(1)], [id_of("c"), id_of("c")]);
+  await restarted.reconcile(1);
+  await restarted.last(1);
+  assert.equal(fake.window_values.get(1), id_of("b"), "the workspace used last");
+  assert_invariant(fake);
+});
+
+test("a crash between the shown workspace and the tab activation: the reconcile undoes the switch, and its target, never shown, is a harmless previous", async () => {
+  const { fake, id_of, restarted } = await crash_in_switch("activate");
+  assert.deepEqual([fake.previous_values.get(1), fake.window_values.get(1)], [id_of("c"), id_of("1")]);
+  await restarted.reconcile(1);
+  assert.deepEqual([fake.previous_values.get(1), fake.window_values.get(1)], [id_of("1"), id_of("c")]);
+  assert_invariant(fake);
+  await restarted.last(1);
+  assert.equal(fake.window_values.get(1), id_of("1"));
+  await restarted.last(1);
+  assert.deepEqual([fake.previous_values.get(1), fake.window_values.get(1)], [id_of("1"), id_of("c")], "the next switches write the right one");
+  assert_invariant(fake);
 });

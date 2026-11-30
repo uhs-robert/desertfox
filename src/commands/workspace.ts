@@ -1,4 +1,3 @@
-import { RuntimeRefusal } from "../shared/command.ts";
 import { key_paths } from "../shared/bound_keys.ts";
 import type { CommandContext, CommandMeta } from "../shared/command.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
@@ -17,13 +16,13 @@ export const first_workspace_notice = (first: string, slot_key: string | undefin
 export const slot_key = (compiled: CompiledKeymap | undefined, commands: CommandMeta[], slot: number): string | undefined => key_paths(compiled, commands, { mode: "normal", id: "workspace.slot", args: { slot } })[0]?.join("");
 
 async function key_of_workspace(window_id: number, name: string): Promise<string | undefined> {
-  const slot = (await browser_workspaces.slots(window_id)).find((candidate) => candidate.name === name)?.slot;
-  return slot === undefined ? undefined : slot_key(await stored_keymap(browser.storage.local), registry.list(), slot);
+  const num = (await browser_workspaces.rows(window_id)).find((row) => row.here && row.name === name)?.num;
+  return num === undefined ? undefined : slot_key(await stored_keymap(browser.storage.local), registry.list(), num);
 }
 
 // A window's first workspace hides its tabs at once, so a user who never asked for workspaces needs to hear where they went.
 // The asking tab is hidden by then, so the toast goes to the tab the window shows now, and falls back to the bar or a notification.
-// Slots follow creation order, so after a move of an older workspace into a dormant window the old tabs sit in slot 2, not 1.
+// Numbers are global and follow the workspaces, so the old tabs can hold any number.
 async function tell_where_tabs_went(window_id: number | undefined, first: string | undefined): Promise<void> {
   if (first === undefined || window_id === undefined) return;
   const [shown] = await browser.tabs.query({ windowId: window_id, active: true });
@@ -64,7 +63,7 @@ define("workspace.new", {
 
 define("workspace.switch", {
   label: "Switch workspace",
-  intent: "Show the named workspace. The tabs of the others hide, and focus goes to the tab you used last there. A workspace that another window hides moves here first, and a workspace that another window shows stays there and that window gets the focus.",
+  intent: "Show the named workspace. The tabs of the others hide, and focus goes to the tab you used last there. A workspace that another window hides moves here first. A workspace that another window shows is refused: it stays there and no window gets the focus.",
   params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" }, description: "Switch to the workspace of this name." }],
   bridge: false,
   runs_in: "background",
@@ -73,7 +72,7 @@ define("workspace.switch", {
 
 define("workspace.move", {
   label: "Move workspace here",
-  intent: "Bring a workspace another window hides here and show it. Its tabs keep their history, and a tab group moves whole when all its tabs belong to the workspace. A workspace that another window shows is not moved: that window gets the focus. Private windows have no workspaces.",
+  intent: "Bring a workspace another window hides here and show it. Its tabs keep their history, and a tab group moves whole when all its tabs belong to the workspace. A workspace that another window shows is refused and not moved. Private windows have no workspaces.",
   params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" }, description: "Move the workspace of this name." }],
   bridge: false,
   runs_in: "background",
@@ -81,16 +80,45 @@ define("workspace.move", {
 });
 
 define("workspace.slot", {
-  label: "Switch to workspace by slot",
-  intent: "Show the workspace in this slot of the window. Slots count the workspaces of the window in creation order, so closing one moves the later ones down.",
-  params: [{ name: "slot", type: "int", min: 1, description: "Switch to this slot, counted from 1." }],
+  label: "Switch to workspace by number",
+  intent:
+    "Show the workspace that holds this number. Numbers are the same in every window and stay with the workspace while it has an open tab, so closing one leaves a gap. A workspace that another window hides moves here first. One that another window shows is refused and no window gets the focus. The `slot` argument is the number.",
+  params: [{ name: "slot", type: "int", min: 1, description: "Switch to the workspace with this number." }],
   bridge: false,
   runs_in: "background",
-  run: async (ctx, args) => {
-    const found = (await browser_workspaces.slots(ctx.window_id)).find((candidate) => candidate.slot === args.slot);
-    if (!found) throw new RuntimeRefusal(`No workspace in slot ${args.slot}`);
-    await browser_workspaces.switch_to(ctx.window_id, found.name);
-  },
+  run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.go_to_number(ctx.window_id, args.slot))?.first),
+});
+
+define("workspace.last", {
+  label: "Switch to the previous workspace",
+  intent: "Show the workspace this window showed before. A second run goes back again. When the previous one has ended or left this window, it shows the workspace of this window used last. It refuses when the window has no other workspace.",
+  params: [],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx) => void (await browser_workspaces.last(ctx.window_id)),
+});
+
+define("workspace.shift", {
+  label: "Move workspace",
+  intent:
+    "Swap numbers with the nearest workspace with an open tab. The workspace this window shows takes its neighbor's number, and the neighbor takes its number. A count moves further and carries the ones it passes, as a count of `tab.move` does for tabs. A workspace named by its number takes the new number as its name. It changes numbers only: no tab moves and no window gets the focus.",
+  params: [
+    { name: "direction", type: "enum", values: ["earlier", "later"], value_labels: { earlier: "to an earlier number", later: "to a later number" }, description: { earlier: "Take the number of the workspace before this one.", later: "Take the number of the workspace after this one." } },
+    { name: "steps", type: "int", default: 1, min: 1, description: "Move this many workspaces." },
+  ],
+  bridge: false,
+  runs_in: "background",
+  count: { param: "steps" },
+  run: async (ctx, args) => void (await show_toast_on_tab(ctx, "workspace", await browser_workspaces.reorder(ctx.window_id, { kind: "shift", direction: args.direction, steps: args.steps }), "success")),
+});
+
+define("workspace.number", {
+  label: "Give the workspace a number",
+  intent: "Give the workspace this window shows this number. A workspace that holds it takes this workspace's number instead. A free number leaves a gap. A workspace named by its number takes the new number as its name. It changes numbers only.",
+  params: [{ name: "number", type: "int", min: 1, max: 99, description: "Take this number." }],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx, args) => void (await show_toast_on_tab(ctx, "workspace", await browser_workspaces.reorder(ctx.window_id, { kind: "set", number: args.number }), "success")),
 });
 
 define("workspace.rename", {
@@ -108,7 +136,7 @@ define("workspace.rename", {
 
 define("workspace.open", {
   label: "Open workspace",
-  intent: "Show a workspace by exact name, or start one. A partial name starts a new one. A workspace of another window moves or gets the focus, as with workspace.switch.",
+  intent: "Show a workspace by exact name, or start one. A partial name starts a new one. A workspace of another window moves here, or is refused when that window shows it, as with workspace.switch.",
   params: [{ ...NEW_NAME, values: { from: "workspaces" }, description: "Switch to, or start, the workspace of this name." }],
   bridge: false,
   runs_in: "background",

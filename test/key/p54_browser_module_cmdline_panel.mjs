@@ -179,7 +179,7 @@ export async function run_cases(context) {
         const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
         if (hidden.length > 0) await browser.tabs.show(hidden);
         for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
-        for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+        for (const window of await browser.windows.getAll()) for (const value of ["workspace_active", "workspace_previous"]) await browser.sessions.removeWindowValue(window.id, value);
         await browser.storage.local.remove("desertfox_workspaces");
         await browser.storage.session.remove("desertfox_workspace_seen");
       })()`),
@@ -193,6 +193,12 @@ export async function run_cases(context) {
     await focus_page();
     await press_keys("w1");
     await poll_until("w1 to show workspace 1 from about:preferences", async () => (await shown_workspace()) === "1", { timeout_ms: 8000 });
+    await press_keys("wl");
+    await poll_until("wl to go back to workspace b from about:preferences", async () => (await shown_workspace()) === "b", { timeout_ms: 8000 });
+    await press_keys("ws");
+    await panel.wait_open("ws");
+    await poll_until("the line to start with workspace.number", async () => (await panel.line_text())?.startsWith("workspace.number ") === true);
+    await escape_until_closed();
     await close_others();
   });
 
