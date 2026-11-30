@@ -104,7 +104,7 @@ Each piece exports `export const areas = ["hints", ...]`, the feature areas it e
 - When nothing in the diff can affect a piece, it says so and runs nothing.
 - Renames count both paths, so a moved file selects the areas of its old path too.
 - `node test/key/areas.mjs <base> [head]` prints the same choice without running anything.
-- A PR needs it on its final head, beside `just test`. A piece that fails in that run and passes alone twice on the same head does not hold the PR: name its failure in the PR body. A failure that main also shows does not hold the PR. The full suite blocks no merge. It runs on the maintainer's word and once before a release (a version bump), and a red full run goes to the maintainer. `just test-all` is not needed per PR.
+- It is an optional tool. A PR does not need it: the author picks the pieces of the changed areas and names them in the PR body. It selects about 140 of 164 pieces on average. A piece that fails in a run and passes alone twice on the same head does not hold the PR: name its failure in the PR body. A failure that main also shows does not hold the PR. The full suite blocks no merge. It runs on the maintainer's word and once before a release (a version bump), and a red full run goes to the maintainer. `just test-all` is not needed per PR.
 
 ## Shards
 
