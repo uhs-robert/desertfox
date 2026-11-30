@@ -292,6 +292,10 @@ const BASE_SECTIONS: KeymapConfig = {
     wr: { id: "workspace.rename", prompt: { param: "name" } },
     wx: { id: "workspace.close" },
     wm: { id: "workspace.move", prompt: { param: "name" } },
+    "w<": { id: "workspace.shift", args: { direction: "earlier" }, label: "Move workspace earlier" },
+    "w>": { id: "workspace.shift", args: { direction: "later" }, label: "Move workspace later" },
+    ws: { id: "workspace.number", prompt: { param: "number" }, label: "Give the workspace a number" },
+    wl: { id: "workspace.last", label: "Switch to the previous workspace" },
     U: { id: "window.undo_close" },
 
     yy: { id: "copy.url", args: { format: "plain" } },

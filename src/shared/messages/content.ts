@@ -89,6 +89,8 @@ export type WhichKeyRow = {
   command: string;
   description: string;
   more: boolean;
+  // A key that cannot act in this window, so the panel draws it dim. The label says why in words too.
+  muted?: true;
   // The guarded leaf of a key with `when_focus` or `when_present`. The background has no page, so the which-key bundle runs `leaf_for_page` on it to hide the row or relabel it.
   chain?: TreeLeaf;
 };

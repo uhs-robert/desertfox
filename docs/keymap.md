@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 589 (normal 295, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4)
+bound: 593 (normal 299, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4)
 
 ### normal
 
@@ -189,6 +189,10 @@ bound: 589 (normal 295, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `wr` | `workspace.rename` (prompts) | Rename workspace | yes |
 | `wx` | `workspace.close` | Close workspace | yes |
 | `wm` | `workspace.move` (prompts) | Move workspace here | yes |
+| `w<` | `workspace.shift --earlier` | Move workspace earlier | yes |
+| `w>` | `workspace.shift --later` | Move workspace later | yes |
+| `ws` | `workspace.number` (prompts) | Give the workspace a number | yes |
+| `wl` | `workspace.last` | Switch to the previous workspace | yes |
 | `U` | `window.undo_close` | Reopen closed window | yes |
 | `yy` | `copy` | Copy URL | yes |
 | `yc` | `copy --canonical` | Copy URL | yes |

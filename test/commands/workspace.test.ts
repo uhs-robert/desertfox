@@ -5,7 +5,9 @@ import { compile_config } from "../../src/background/compile.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { first_workspace_notice, send_notice, slot_key } from "../../src/commands/workspace.ts";
+import { apply_count } from "../../src/background/count.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
 
 test("workspace.close is not repeatable, so a replay never closes the next workspace", () => {
   assert.equal(registry.get("workspace.close")?.repeatable, false);
@@ -17,9 +19,8 @@ test("workspace.close names no confirmation it does not have", () => {
 
 const keymap_with = (user: Record<string, unknown>) => compile_config({ config: { ...empty_config(), keymap: { normal: user } as never }, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
 
-test("the first workspace of a window names the key bound to its slot, and the typed command when none is", () => {
+test("the first workspace of a window names the key bound to its number, and the typed command when none is", () => {
   assert.equal(slot_key(keymap_with({}), registry.list(), 1), "w1");
-  // After a move into a dormant window the old tabs' workspace is newer than the moved one, so it holds slot 2.
   assert.equal(slot_key(keymap_with({}), registry.list(), 2), "w2");
   assert.equal(slot_key(keymap_with({ w1: "", "<A-1>": { id: "workspace.slot", args: { slot: 1 } } }), registry.list(), 1), "<A-1>");
   assert.equal(slot_key(keymap_with({ w1: "" }), registry.list(), 1), undefined);
@@ -54,4 +55,24 @@ test("a send that skips pinned tabs says how many", () => {
 test("a send that skips tabs already there says how many, also beside pinned ones", () => {
   assert.equal(send_notice({ ...plain_send, already_there: 2 }, "w1"), "Sent 1 tab to workspace mail, skipped 2 already there");
   assert.equal(send_notice({ ...plain_send, pinned: 1, already_there: 2 }, "w1"), "Sent 1 tab to workspace mail, skipped 1 pinned and 2 already there");
+});
+
+test("a count on w> is the steps of one run, where a count on >> repeats a one-place move", () => {
+  const shift = apply_count(registry.get("workspace.shift")!, { id: "workspace.shift", args: { direction: "later" }, count: 3 });
+  assert.deepEqual(shift, { args: { direction: "later", steps: 3 }, times: 1 });
+  assert.equal(apply_count(registry.get("tab.move")!, { id: "tab.move", args: { offset: 1 }, count: 3 }).times, 3);
+});
+
+test("the validator keeps the number to 1 through 99 and the steps to 1 or more", () => {
+  const number = registry.get("workspace.number")!;
+  assert.deepEqual([0, 1, 99, 100].map((value) => check_args(number, { number: value }).ok), [false, true, true, false]);
+  const shift = registry.get("workspace.shift")!;
+  assert.equal(check_args(shift, { direction: "later", steps: 0 }).ok, false);
+  assert.equal(check_args(shift, { direction: "later", steps: 4 }).ok, true);
+  assert.equal(check_args(shift, { direction: "sideways" }).ok, false);
+});
+
+test("the reorder and previous-workspace commands repeat, and the number key keeps its slot argument", () => {
+  for (const id of ["workspace.shift", "workspace.number", "workspace.last"]) assert.notEqual(registry.get(id)?.repeatable, false, id);
+  assert.deepEqual(check_args(registry.get("workspace.slot")!, { slot: 3 }).ok, true);
 });

@@ -180,6 +180,106 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     }
   });
 
+  await run_case("tab list: A-c reopens a whole group's tabs in the container and the new tabs keep the group, their place and their workspace tag", async () => {
+    const made = await background(`(async () => {
+      const fox = await browser.contextualIdentities.create({ name: "P9gWork", color: "orange", icon: "briefcase" });
+      return { container: fox.cookieStoreId };
+    })()`);
+    made.ids = await create_tabs(["p9g_one", "p9g_two"]);
+    const group_id = await background(`browser.tabs.group({ tabIds: ${JSON.stringify(made.ids)} })`);
+    const tag_of = (id) => `(async () => (await browser.sessions.getTabValue(${id}, "workspace")) ?? null)()`;
+    const old_tags = await Promise.all(made.ids.map((id) => background(tag_of(id))));
+    const old_index = await background(`browser.tabs.get(${made.ids[0]}).then((tab) => tab.index)`);
+    const new_tabs = () => background(`browser.tabs.query({ cookieStoreId: ${JSON.stringify(made.container)} }).then((tabs) => tabs.filter((tab) => /p9g_/.test(tab.url)).sort((a, b) => a.index - b.index).map((tab) => ({ id: tab.id, url: tab.url, index: tab.index, group_id: tab.groupId })))`);
+    try {
+      await open_line();
+      await type_in_line("tab p9g_", { until: shows_row("p9g_") });
+      await press_keys("-k", "Down");
+      await wait_cmdline((line) => line.selected !== null && shows_row("p9g_")(line), "a p9g_ row to be highlighted");
+      await press_keys(...CTRL(" "));
+      await wait_cmdline((line) => line.marked === 1, "the first tab to be marked");
+      await press_keys(...CTRL(" "));
+      await wait_cmdline((line) => line.marked === 2, "the second tab to be marked");
+      await press_keys(...ALT("c"));
+      await wait_cmdline(shows_row("P9gWork"), "the container prompt to list P9gWork");
+      await type_in_line("p9gwork", { until: shows_row("P9gWork") });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.value === "P9gWork", "Tab to complete the container name");
+      await press_keys("-k", "Return");
+      await poll_until("both grouped tabs to reopen in the container", async () => (await new_tabs()).length === 2, { timeout_ms: 8000 });
+      await poll_until("the old tabs to close", async () => (await background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => ${JSON.stringify(made.ids)}.includes(tab.id)).length)`)) === 0);
+      const now = await new_tabs();
+      expect(now.every((tab) => tab.group_id === group_id), `the reopened tabs left the group ${group_id}: ${JSON.stringify(now)}`);
+      expect(now[0].index === old_index && now[1].index === old_index + 1, `the reopened tabs moved from index ${old_index}: ${JSON.stringify(now)}`);
+      expect(/p9g_one/.test(now[0].url) && /p9g_two/.test(now[1].url), `the reopened tabs swapped places: ${JSON.stringify(now)}`);
+      const new_tags = await Promise.all(now.map((tab) => background(tag_of(tab.id))));
+      expect(JSON.stringify(new_tags) === JSON.stringify(old_tags), `the workspace tags changed from ${JSON.stringify(old_tags)} to ${JSON.stringify(new_tags)}`);
+    } finally {
+      await background(`(async () => {
+        const tabs = await browser.tabs.query({ cookieStoreId: ${JSON.stringify(made.container)} });
+        await browser.tabs.remove([...tabs.map((tab) => tab.id), ...${JSON.stringify(made.ids ?? [])}]).catch(() => {});
+        await browser.contextualIdentities.remove(${JSON.stringify(made.container)});
+      })()`);
+      await close_cmdline().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+    }
+  });
+
+  await run_case("tab list: A-c on the first and third tab of a four-tab group keeps all four in the group and in their order", async () => {
+    const made = await background(`(async () => {
+      const fox = await browser.contextualIdentities.create({ name: "P9hWork", color: "orange", icon: "briefcase" });
+      return { container: fox.cookieStoreId };
+    })()`);
+    made.ids = await create_tabs(["p9h_a", "p9h_b", "p9h_c", "p9h_d"]);
+    const group_id = await background(`browser.tabs.group({ tabIds: ${JSON.stringify(made.ids)} })`);
+    const first_index = await background(`browser.tabs.get(${made.ids[0]}).then((tab) => tab.index)`);
+    const strip = () => background(`browser.tabs.query({ currentWindow: true }).then((tabs) => tabs.filter((tab) => /p9h_/.test(tab.url)).sort((a, b) => a.index - b.index).map((tab) => ({ name: /p9h_(.)/.exec(tab.url)[1], index: tab.index, group_id: tab.groupId, in_container: tab.cookieStoreId === ${JSON.stringify(made.container)} })))`);
+    // Marks survive a change of the filter, so each tab is found by its own name and marked alone. A mark previews the row in the line, so the line is emptied before the next text.
+    const clear_line = async () => {
+      await press_keys(...CTRL("a"));
+      await press_keys("-k", "BackSpace");
+      await wait_cmdline((line) => line.value === "", "the line to be empty");
+    };
+    // The filter is fuzzy and can list another page too, so Down walks to the row of the named tab.
+    const mark_by_name = async (letter) => {
+      const named = (line, at) => line.row_texts[at]?.includes(`p9h_${letter}`);
+      await type_in_line(`tab p9h_${letter}`, { until: (line) => line.row_texts.some((_, at) => named(line, at)) });
+      for (let step = 0; step < 4; step++) {
+        const line = await wait_cmdline(() => true, "the list");
+        if (line.selected !== null && named(line, Number(line.selected))) break;
+        await press_keys("-k", "Down");
+        await wait_cmdline((after) => after.selected !== line.selected, "Down to move the highlight");
+      }
+      await press_keys(...CTRL(" "));
+      await wait_cmdline((line) => line.marked === 1 && line.marked_texts[0].includes(`p9h_${letter}`), `p9h_${letter} to be marked`);
+      await clear_line();
+    };
+    try {
+      await open_line();
+      await mark_by_name("a");
+      await mark_by_name("c");
+      await type_in_line("tab p9h_", { until: (line) => ["a", "b", "c", "d"].every((letter) => line.row_texts.some((row) => row.includes(`p9h_${letter}`))) });
+      await wait_cmdline((line) => line.marked === 2 && line.marked_texts.some((row) => row.includes("p9h_a")) && line.marked_texts.some((row) => row.includes("p9h_c")), "exactly p9h_a and p9h_c to be marked");
+      await press_keys(...ALT("c"));
+      await wait_cmdline(shows_row("P9hWork"), "the container prompt to list P9hWork");
+      await type_in_line("p9hwork", { until: shows_row("P9hWork") });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.value === "P9hWork", "Tab to complete the container name");
+      await press_keys("-k", "Return");
+      await poll_until("two of the four tabs to reopen in the container", async () => (await strip()).filter((tab) => tab.in_container).length === 2, { timeout_ms: 8000 });
+      const now = await strip();
+      expect(now.length === 4, `a tab was lost: ${JSON.stringify(now)}`);
+      expect(now.map((tab) => tab.name).join("") === "abcd", `the tabs changed order: ${JSON.stringify(now)}`);
+      expect(now.every((tab, at) => tab.group_id === group_id && tab.index === first_index + at), `the group broke apart: ${JSON.stringify(now)}`);
+    } finally {
+      await background(`(async () => {
+        const tabs = await browser.tabs.query({ cookieStoreId: ${JSON.stringify(made.container)} });
+        await browser.tabs.remove([...tabs.map((tab) => tab.id), ...${JSON.stringify(made.ids ?? [])}]).catch(() => {});
+        await browser.contextualIdentities.remove(${JSON.stringify(made.container)});
+      })()`);
+      await close_cmdline().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+    }
+  });
+
   // Called straight on the browser, with the index tab.attach uses for a pinned tab: the end of the pinned tabs. Firefox ignores a move of a
   // pinned tab to index -1 and answers with no tab, so the pin must be kept by choosing an index inside the pinned area.
   await run_case("Firefox moves a pinned tab to the end of the pinned tabs of another window and keeps it pinned", async () => {

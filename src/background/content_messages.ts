@@ -186,7 +186,7 @@ export const content_handlers = (deps: ContentDeps) => {
             marks: () => browser_mark_store.items(sender.url ?? "", tab?.incognito === true),
             quickmarks: () => browser_quickmark_store.table(config.quickmarks, tab?.incognito === true),
             macros: () => browser_register_store.macro_items(tab?.incognito === true),
-            workspaces: () => browser_workspaces.slots(tab?.incognito === true ? undefined : tab?.windowId),
+            workspaces: () => browser_workspaces.rows(tab?.incognito === true ? undefined : tab?.windowId),
           }),
         );
       },
