@@ -1,8 +1,8 @@
-// DesertFox browser module, the page keys: page.focus_field (]i [i), page.focus_link (]l [l), page.heading (]h [h } { ]H [H), scroll.align (zt zz zb), page.focus_input (gi ;fe), page.blur (,b) and frame.exit (gF ;fF), the heading list and jump of `sh`, the register text of `<C-r>`, and the marks and jump list (m ' ]' [' <C-o> <C-i>).
+// DesertFox browser module, the page keys: page.focus_field (]i [i), page.focus_link (]l [l), page.heading (]h [h } { ]H [H), page.follow (]] [[, the PDF viewer only), scroll.align (zt zz zb), page.focus_input (gi ;fe), page.blur (,b) and frame.exit (gF ;fF), the heading list and jump of `sh`, the register text of `<C-r>`, and the marks and jump list (m ' ]' [' <C-o> <C-i>).
 // See docs/design/browser_module.md, "Page keys on locked pages".
 // One frame script serves every page kind the module takes keys on: a parent-process about: page, a page in a content process, a restricted host. A page with DesertFox's own page code (pages on) is not served here, because the module takes no key there.
 // The commands send the frame script a typed message. The frame script holds the page logic, which mirrors the page code's (src/content/hints/focus_fields.ts, src/content/lib/headings.ts, src/content/page/align.ts, src/content/page/focus_input.ts) in plain JS, because a frame script is one stringified function.
-// A notice for an end of list or a page with nothing to focus stays silent for now (the plan's F4): the module has no notice kind yet, and a fixed notice id kind comes later.
+// A notice for an end of list or a page with nothing to focus stays silent except for `]]` and `[[` on a page that is not the PDF viewer: `notice.show` has no id for the others yet.
 // In a window it asks the core to load it into the core sandbox, where it defines the commands and answers its kinds once per process.
 
 (function desertfox_browser_module_page_keys(scope) {
@@ -43,6 +43,8 @@
     const MARK_JUMP_KEYS = [...MARK_LETTERS, "'", "`"];
     const MAX_OFFSET = 10_000_000;
     const MAX_POSITION_STEPS = 1000;
+    const NOTICE_MIN_GAP_MS = 250;
+    const PDF_VIEWER_PRINCIPAL = "resource://pdf.js/";
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
     const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
     // The arg shapes of MODULE_COMMAND_ARGS in src/shared/browser_module_protocol.ts. The extension fills every arg, so a row always holds them all.
@@ -55,6 +57,26 @@
     key_command("page.focus_link", { direction: enum_of(FIELD_DIRECTIONS), steps: int });
     key_command("page.heading", { direction: enum_of(HEADING_DIRECTIONS), steps: int });
     key_command("scroll.align", { position: enum_of(ALIGN_POSITIONS) });
+    // The frame script tests the document again. Chrome sees the kind first so that a macro replay hears the refusal, and other pages get no message.
+    const is_pdf_viewer = (browser) => browser.browsingContext?.currentWindowGlobal?.documentPrincipal?.spec.startsWith(PDF_VIEWER_PRINCIPAL) === true;
+    const follow = send_key("page.follow");
+    // As the extension shows at most one notice per tab in the gap, keys pressed in a row send no more. A replay shows the refusal itself.
+    const last_notice_at = new WeakMap();
+    function no_page_link({ window: win, tab, args, repeat, instant }) {
+      const refused = Promise.resolve({ ok: false, error: "Page moves need the PDF viewer here" });
+      const now = Date.now();
+      if (repeat === true || instant === true || !core.may_act(win) || now - (last_notice_at.get(tab) ?? Number.NEGATIVE_INFINITY) < NOTICE_MIN_GAP_MS) return refused;
+      const tab_id = tab_id_of(tab);
+      if (!Number.isInteger(tab_id)) return refused;
+      last_notice_at.set(tab, now);
+      const sent = core.send("notice.show", { tab_id, notice: args.direction === "next" ? "page_no_next" : "page_no_previous" });
+      if (!sent.ok) core.log_once(`the page move notice was not sent: ${sent.problem}`);
+      return refused;
+    }
+    core.define_command("page.follow", {
+      args: { direction: enum_of(FIELD_DIRECTIONS), steps: int },
+      run: (context) => (is_pdf_viewer(context.browser) ? follow(context) : no_page_link(context)),
+    });
     key_command("page.focus_input", {});
     key_command("page.blur", {});
     key_command("frame.exit", {});
@@ -192,7 +214,7 @@
     core.define_command("page.jump", { args: { direction: enum_of(JUMP_DIRECTIONS), steps: int }, run: (context) => position_key(context, context.args.direction === "older" ? "jump.older" : "jump.newer", { steps: whole_steps(context.args.steps) }) });
     // The commands the module runs itself that move the view in a way the web path records as a jump (`jumps` in the registry): the place they leave goes in the jump list, so `<C-o>` comes back. A held key records once.
     core.watch_commands((id, args, context) => {
-      if (context.repeat !== true && ((id === "scroll.to" && args.axis === "y") || id === "page.heading")) void position_key(context, "jump.push", {});
+      if (context.repeat !== true && ((id === "scroll.to" && args.axis === "y") || id === "page.heading" || (id === "page.follow" && is_pdf_viewer(context.browser)))) void position_key(context, "jump.push", {});
     });
   }
 
@@ -206,6 +228,8 @@
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     // A count rides in `steps`, and the page has no use for more than this.
     const MAX_STEPS = 1000;
+    const PDF_VIEWER_PRINCIPAL = "resource://pdf.js/";
+    const PDF_PAGE_BUTTONS = { next: "next", prev: "previous" };
     const MAX_FRAME_DEPTH = 4;
     const MAX_PASTE_CHARS = 2000;
     const MAX_OFFSET = 10_000_000;
@@ -505,12 +529,21 @@
       return { ok: true };
     }
 
+    // `pdf_page_button` and `move_pdf_pages` of src/content/next_page/pdf_pages.ts. The script runs with the system principal, so it tests the principal too and clicks nothing on another page.
+    function move_pdf_pages(direction, steps) {
+      const doc = content.document;
+      if (doc.contentType !== "application/pdf" || doc.nodePrincipal?.spec?.startsWith(PDF_VIEWER_PRINCIPAL) !== true) return;
+      const button = doc.querySelector(`#toolbarContainer button#${PDF_PAGE_BUTTONS[direction]}`);
+      for (let step = 0; button && step < steps && !button.disabled; step++) button.click();
+    }
+
     const whole = (value) => (Number.isInteger(value) ? Math.min(Math.max(value, 1), MAX_STEPS) : 1);
     function run_key(id, args) {
       if (!is_record(args)) return;
       if (id === "page.focus_field" && FIELD_DIRECTIONS.includes(args.direction)) move_focus(FORM_CONTROLS, args.direction, whole(args.steps));
       else if (id === "page.focus_link" && FIELD_DIRECTIONS.includes(args.direction)) move_focus(LINKS, args.direction, whole(args.steps));
       else if (id === "page.heading" && HEADING_DIRECTIONS.includes(args.direction)) step_heading(args.direction, whole(args.steps));
+      else if (id === "page.follow" && FIELD_DIRECTIONS.includes(args.direction)) move_pdf_pages(args.direction, whole(args.steps));
       else if (id === "scroll.align" && Object.hasOwn(SCROLL_BLOCK, args.position)) align(args.position);
       else if (id === "page.focus_input") focus_input();
       else if (id === "page.blur") blur();

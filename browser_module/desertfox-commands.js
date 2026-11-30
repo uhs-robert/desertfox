@@ -57,7 +57,7 @@
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
   var MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
   var MODE_REPLAY_NOT_HERE = "No mode of the module replays the step";
-  var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused"];
+  var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "page_no_next", "page_no_previous"];
   var is_notice_id = (value) => MODULE_NOTICE_IDS.includes(value);
   var MAX_NOTICE_COUNT = 1e6;
   var MAX_NOTICE_COUNTS = 6;
@@ -84,7 +84,6 @@
     }
     return void 0;
   }
-  var ROOT_LIST_COMMAND_ID = "help.whichkey";
   var MODULE_COMMAND_ARGS = {
     "tab.next": {},
     "tab.prev": {},
@@ -101,6 +100,8 @@
     "page.focus_link": { direction: "field_direction", steps: "int" },
     "page.heading": { direction: "heading_direction", steps: "int" },
     "scroll.align": { position: "align_position" },
+    // The PDF viewer only, in place (`native_leaf`). An older module skips the leaf, as for the page keys.
+    "page.follow": { direction: "field_direction", steps: "int" },
     "page.focus_input": {},
     "page.blur": {},
     // Returns the keys from a frame to the page: the module blurs the frame element that holds the focus. A module that does not say `hint_frames` skips the leaf.
@@ -111,7 +112,8 @@
     "mark.step": { direction: "field_direction", steps: "int" },
     "page.jump": { direction: "jump_direction", steps: "int" },
     // Shows the which-key root list (`WhichKeyTable.root`). The core itself defines it, because the panel is drawn by the which-key file in each window.
-    [ROOT_LIST_COMMAND_ID]: {},
+    // ROOT_LIST_COMMAND_ID. A computed key here keeps the whole table in every bundle that reads this file, the locked page shim too.
+    "help.whichkey": {},
     // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
     "mode.caret": {},
     "mode.visual": { line: "optional_int" },
@@ -127,7 +129,6 @@
   var MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
   var MODULE_MODES = ["ignore", "insert"];
   var MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"];
-  var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
   var MAX_REPLAY_TABS = 32;
   function replay_of(value) {
     if (!is_record(value) || !Array.isArray(value.tabs) || value.tabs.length > MAX_REPLAY_TABS || !value.tabs.every((tab) => Number.isSafeInteger(tab) && tab >= 0)) return void 0;

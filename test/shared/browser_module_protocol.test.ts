@@ -9,6 +9,8 @@ import {
   MODULE_MEDIA_ACTIONS,
   BROWSER_MODULE_PROTOCOL_VERSION as V,
   MAX_NOTICE_COUNT,
+  MODULE_COMMAND_ARGS,
+  ROOT_LIST_COMMAND_ID,
   MODULE_NOTICES,
   MEDIA_REFUSAL_NOTICES,
   notice_refusal,
@@ -574,13 +576,20 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
   assert.equal(ask({ tab_id: 3.5 }), false);
 });
 
+test("the root list's row, written as a literal, is the root list command", () => {
+  assert.ok(Object.hasOwn(MODULE_COMMAND_ARGS, ROOT_LIST_COMMAND_ID));
+  assert.equal(ROOT_LIST_COMMAND_ID, "help.whichkey");
+});
+
 test("a notice is a small push of a listed id and a capped count, so no page text fits", () => {
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count", ns: "notice_counts" }, reply: false, max_bytes: 256 });
   const show = (args: unknown) => validate_message({ v: V, id: "n1", kind: "notice.show", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS);
-  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused"]);
+  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "page_no_next", "page_no_previous"]);
   assert.deepEqual([MODULE_NOTICES.grab_dropped.text(), MODULE_NOTICES.grab_ignored.text()], ["Grab dropped", "This page ignores a synthetic drag"]);
   // The grab mode's notices are the web grab's words (src/content/grab/main.ts).
   assert.deepEqual([MODULE_NOTICES.grab_keys.text(), MODULE_NOTICES.grab_step.text(12), MODULE_NOTICES.grab_step.text(undefined), MODULE_NOTICES.grab_step_range.text()], ["Grab: h j k l move, [ ] step, Enter drops, Escape cancels", "Grab step 12 px", undefined, "A range input keeps its own step"]);
+  // The words of a web page with no such link (src/content/next_page/main.ts).
+  assert.deepEqual([MODULE_NOTICES.page_no_next.text(), MODULE_NOTICES.page_no_previous.text()], ["No next page link", "No previous page link"]);
   for (const notice of MODULE_NOTICE_IDS) assert.ok(show({ tab_id: 3, notice, n: 1 }).ok, notice);
   assert.ok(show({ tab_id: 3, notice: "copied_chars" }).ok, "the count is optional");
   for (const n of [0, 1, MAX_NOTICE_COUNT]) assert.ok(show({ tab_id: 3, notice: "copied_chars", n }).ok, String(n));

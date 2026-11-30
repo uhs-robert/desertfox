@@ -95,7 +95,7 @@ export const MODE_REPLAY_NOT_HERE = "No mode of the module replays the step";
 // The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
 // A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
 // The ids alone, so a bundle that checks a message's shape (the locked page shim) carries no notice text. MODULE_NOTICES gives each its text.
-export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused"] as const;
+export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "page_no_next", "page_no_previous"] as const;
 export type ModuleNoticeId = (typeof MODULE_NOTICE_IDS)[number];
 const is_notice_id = (value: unknown): value is ModuleNoticeId => (MODULE_NOTICE_IDS as readonly unknown[]).includes(value);
 // The info line of the media mode. `n` is the position in whole seconds, and `more` is [length in whole seconds or 0 for a live stream, speed in hundredths, volume in percent, flags (1 muted, 2 loop, 4 paused), players]. Only the first player's numbers cross, and the line says the count of players as the web page's line does.
@@ -149,6 +149,9 @@ export const MODULE_NOTICES = {
   item_no_link: { kind: "warning", text: () => "No link to open" },
   // A range whose toggles wait for the user's Enter, or whose anchor has no toggle.
   item_range_refused: { kind: "warning", text: () => "This range action does not run here" },
+  // `]]` and `[[` on a page with no page code that is not the PDF viewer, in the words of a web page with no such link (src/content/next_page/main.ts).
+  page_no_next: { kind: "warning", text: () => "No next page link" },
+  page_no_previous: { kind: "warning", text: () => "No previous page link" },
   // The drop of `;gg`: the page took the drop, or no drag handler cancelled the dragover, so it refused the drag.
   grab_dropped: { kind: "success", text: () => "Grab dropped" },
   grab_ignored: { kind: "warning", text: () => "This page ignores a synthetic drag" },
@@ -283,6 +286,8 @@ export const MODULE_COMMAND_ARGS = {
   "page.focus_link": { direction: "field_direction", steps: "int" },
   "page.heading": { direction: "heading_direction", steps: "int" },
   "scroll.align": { position: "align_position" },
+  // The PDF viewer only, in place (`native_leaf`). An older module skips the leaf, as for the page keys.
+  "page.follow": { direction: "field_direction", steps: "int" },
   "page.focus_input": {},
   "page.blur": {},
   // Returns the keys from a frame to the page: the module blurs the frame element that holds the focus. A module that does not say `hint_frames` skips the leaf.
@@ -293,7 +298,8 @@ export const MODULE_COMMAND_ARGS = {
   "mark.step": { direction: "field_direction", steps: "int" },
   "page.jump": { direction: "jump_direction", steps: "int" },
   // Shows the which-key root list (`WhichKeyTable.root`). The core itself defines it, because the panel is drawn by the which-key file in each window.
-  [ROOT_LIST_COMMAND_ID]: {},
+  // ROOT_LIST_COMMAND_ID. A computed key here keeps the whole table in every bundle that reads this file, the locked page shim too.
+  "help.whichkey": {},
   // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
   "mode.caret": {},
   "mode.visual": { line: "optional_int" },
@@ -416,7 +422,6 @@ export const CHROME_HINT_TEXT_CHARS = 64;
 export const MAX_CHROME_HINT_TEXT_PARTS = 6;
 
 export type ModuleCommandId = keyof typeof MODULE_COMMAND_ARGS;
-export const MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS) as ModuleCommandId[];
 
 export type ModuleArgs = Record<string, number | string | number[] | DevtoolsKeyRow[] | DevtoolsVisualRow[]>;
 export type KeyRow = { key: string; id: ModuleCommandId; args: ModuleArgs };
