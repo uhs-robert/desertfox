@@ -196,6 +196,7 @@
     const MESSAGE_ENVELOPE_BYTES = 512;
     const MAX_RESIZE_STEPS = 20;
     const PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
+    const PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"];
     const DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
@@ -225,6 +226,7 @@
       "pane.resize": { args: { steps: "step" }, reply: true, max_bytes: 256 },
       "pane.focus_region": { args: { region: "region" }, reply: true, max_bytes: 256 },
       "pane.focus_direction": { args: { direction: "direction" }, reply: true, max_bytes: 256 },
+      "pane.focus_toward": { args: { direction: "focus_direction" }, reply: true, max_bytes: 256 },
       "pane.equalize": { args: {}, reply: true, max_bytes: 256 },
       "pane.move": { args: { direction: "move_direction" }, reply: true, max_bytes: 256 },
       "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: 4096 },
@@ -1156,6 +1158,7 @@
       if (kind === "text") return typeof value === "string";
       if (kind === "region") return PANE_REGIONS.includes(value);
       if (kind === "direction") return value === "left" || value === "right" || value === "down";
+      if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.includes(value);
       if (kind === "move_direction") return value === "left" || value === "right" || value === "down";
       if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.includes(value);
       if (kind === "page_hint_filter") return value === undefined || PAGE_HINT_FILTERS.includes(value);
