@@ -1,4 +1,4 @@
-// The keys the sidebar table does not bind fall through to the locked-page tree with the focus in Firefox's sidebar: J, gt and tn change the tab, <C-d> scrolls the page, : and tt open their lines in the page, and the focus stays in the panel.
+// The keys the sidebar table does not bind fall through to the locked-page tree with the focus in Firefox's sidebar: J, gt and t$ change the tab, <C-d> scrolls the page, : and tt open their lines in the page, and the focus stays in the panel.
 // A count before j repeats the move, and before a key that falls through it goes into the walk.
 // A key that binds nothing there (Y binds nothing in the test keymap) and a mode key (i) stay Firefox's, and in the search box every key types text.
 // Set DESERTFOX_SHOT_DIR to also save a screenshot of the t panel over the history list.
@@ -109,16 +109,16 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
-  await run_case("t shows its which-key panel and holds for its next key, and tn goes to the next tab", async () => {
+  await run_case("t shows its which-key panel and holds for its next key, and t$ goes to the last tab", async () => {
     const row = await in_list();
     await press_keys("t");
     await explain(poll_until("the t panel", async () => (await panel_now())?.rows > 0, { timeout_ms: 3000 }));
     expect((await held()) === "sidebar_once", "t holds no keys");
     if (shot_dir) await take_shot(join(shot_dir, "sidebar-fall-through-t.png"));
-    await press_keys("n");
-    await tab_becomes(1, "tn in the list to select the second tab");
-    await explain(poll_until("the panel to close after tn", async () => (await panel_now()) === null));
-    await stays_on(row, "tn");
+    await press_keys("$");
+    await tab_becomes(1, "t$ in the list to select the second tab");
+    await explain(poll_until("the panel to close after t$", async () => (await panel_now()) === null));
+    await stays_on(row, "t$");
     await hide_panel();
   });
 

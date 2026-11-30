@@ -9,8 +9,10 @@ export type TabActionDeps = {
   set_pinned: (tab_ids: number[], pinned: boolean) => Promise<void>;
   // The tabs keep their given order and end side by side, the first at `index`.
   move: (tab_ids: number[], index: number) => Promise<void>;
-  // `active` is true when left out.
-  open_tab: (open: { window_id: number; url: string; index: number; pinned: boolean; cookie_store_id: string; active?: boolean }) => Promise<void>;
+  // `active` is true when left out. Answers the id of the new tab.
+  open_tab: (open: { window_id: number; url: string; index: number; pinned: boolean; cookie_store_id: string; active?: boolean }) => Promise<number>;
+  // Puts one tab into an existing group.
+  join_group: (tab_id: number, group_id: number) => Promise<void>;
   remove: (tab_ids: number[]) => Promise<void>;
 };
 
@@ -28,7 +30,15 @@ export type GroupDeps = {
   update_group: (group_id: number, props: GroupProps) => Promise<void>;
 };
 
-export type ReopenTab = { id: number; index: number; pinned: boolean; url: string | undefined; cookie_store_id?: string | undefined };
+// `group_id` is -1 or left out for a tab in no group.
+export type ReopenTab = { id: number; index: number; pinned: boolean; url: string | undefined; cookie_store_id?: string | undefined; group_id?: number };
+
+// `group_lost` holds the old ids of the tabs that reopened but could not rejoin their group.
+export type ReopenResult = { reopened: number[]; group_lost: number[] };
+
+export function group_lost_notice(count: number): string {
+  return `${count} reopened ${count === 1 ? "tab" : "tabs"} did not keep the tab group`;
+}
 
 export async function set_muted(deps: Pick<TabActionDeps, "set_muted">, tab_ids: number[], muted: boolean): Promise<void> {
   if (tab_ids.length > 0) await deps.set_muted(tab_ids, muted);
@@ -50,38 +60,47 @@ export async function move_tabs(deps: Pick<TabActionDeps, "move">, tab_ids: numb
 
 // Each tab is its own unit, in tab bar order: the new tab opens at the old tab's place, then the old one closes, so
 // places stay put and a failed open leaves no duplicate. The failure stops the run and reaches the caller, as for one
-// tab. A tab with no address cannot reopen and stays. Returns the ids that reopened.
+// tab. A tab with no address cannot reopen and stays. The new tab rejoins the old tab's group before the old
+// tab closes: a group's first tab sits on the group's edge, where the new tab lands outside it, and a group of one ends with its
+// tab. A refused rejoin does not stop the reopen: the tab is listed in `group_lost`.
 export async function reopen_in_container(
-  deps: Pick<TabActionDeps, "open_tab" | "remove">,
+  deps: Pick<TabActionDeps, "open_tab" | "join_group" | "remove">,
   window_id: number,
   tabs: ReopenTab[],
   cookie_store_id: string,
-): Promise<number[]> {
+): Promise<ReopenResult> {
   const reopened: number[] = [];
+  const group_lost: number[] = [];
   for (const tab of tabs.toSorted((a, b) => a.index - b.index)) {
     if (tab.url === undefined) continue;
-    await deps.open_tab({ window_id, url: tab.url, index: tab.index, pinned: tab.pinned, cookie_store_id });
+    const new_id = await deps.open_tab({ window_id, url: tab.url, index: tab.index, pinned: tab.pinned, cookie_store_id });
+    if (tab.group_id !== undefined && tab.group_id !== -1) {
+      const joined = await ignore_refusal(deps.join_group(new_id, tab.group_id).then(() => true));
+      if (!joined) group_lost.push(tab.id);
+    }
     await deps.remove([tab.id]);
     reopened.push(tab.id);
   }
-  return reopened;
+  return { reopened, group_lost };
 }
 
 // The tab list's many-tab reopen, each tab in its own window. Unlike `reopen_in_container`, a tab that fails to reopen is skipped and the
 // rest go on, and a tab already in the container stays. No new tab becomes active, except the one of a tab in `active_ids`, which keeps the active tab active: the line lives in the active tab, and hiding that tab
-// ends the line. Returns the ids that reopened.
+// ends the line. Returns the ids that reopened and the ones that lost their group.
 export async function reopen_tabs_in_container(
-  deps: Pick<TabActionDeps, "open_tab" | "remove">,
+  deps: Pick<TabActionDeps, "open_tab" | "join_group" | "remove">,
   tabs: (ReopenTab & { window_id: number })[],
   cookie_store_id: string,
   active_ids: ReadonlySet<number> = new Set(),
-): Promise<number[]> {
-  const reopened: number[] = [];
+): Promise<ReopenResult> {
+  const total: ReopenResult = { reopened: [], group_lost: [] };
   for (const tab of tabs.filter((candidate) => candidate.cookie_store_id !== cookie_store_id).toSorted((a, b) => a.index - b.index)) {
     const open_tab: TabActionDeps["open_tab"] = (open) => deps.open_tab({ ...open, active: active_ids.has(tab.id) });
-    reopened.push(...(await refused_as(reopen_in_container({ open_tab, remove: deps.remove }, tab.window_id, [tab], cookie_store_id), [] as number[])));
+    const one = await refused_as(reopen_in_container({ open_tab, join_group: deps.join_group, remove: deps.remove }, tab.window_id, [tab], cookie_store_id), { reopened: [], group_lost: [] });
+    total.reopened.push(...one.reopened);
+    total.group_lost.push(...one.group_lost);
   }
-  return reopened;
+  return total;
 }
 
 // Firefox allows no pinned tab in a group and keeps a group inside one window, so both cases fail here with a clear message instead of
@@ -124,8 +143,8 @@ export const browser_tab_action_deps: TabActionDeps = {
   set_muted: async (tab_ids, muted) => void (await Promise.all(tab_ids.map((id) => browser.tabs.update(id, { muted })))),
   set_pinned: async (tab_ids, pinned) => void (await Promise.all(tab_ids.map((id) => browser.tabs.update(id, { pinned })))),
   move: async (tab_ids, index) => void (await browser.tabs.move(tab_ids, { index })),
-  open_tab: async ({ window_id, url, index, pinned, cookie_store_id, active = true }) => {
-    await browser.tabs.create({ windowId: window_id, url, index, pinned, cookieStoreId: cookie_store_id, active });
-  },
+  open_tab: async ({ window_id, url, index, pinned, cookie_store_id, active = true }) =>
+    (await browser.tabs.create({ windowId: window_id, url, index, pinned, cookieStoreId: cookie_store_id, active })).id!,
+  join_group: async (tab_id, group_id) => void (await browser.tabs.group({ tabIds: [tab_id], groupId: group_id })),
   remove: (tab_ids) => browser.tabs.remove(tab_ids),
 };

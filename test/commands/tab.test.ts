@@ -47,7 +47,8 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}) {
     duplicate: async (id) => void log.push(`dup ${id}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
     detach_to_new_window: async (id) => void log.push(`detach ${id}`),
-    open_tab: async (open) => void log.push(`open ${open.url} ${open.index} ${open.cookie_store_id} ${open.pinned}`),
+    open_tab: async (open) => (log.push(`open ${open.url} ${open.index} ${open.cookie_store_id} ${open.pinned}`), 900),
+    join_group: async (id, group) => void log.push(`join ${id} ${group}`),
     restore_last_closed_tab: async () => {
       log.push("restore");
       return true;
@@ -357,6 +358,12 @@ test("reopen_in_container opens at the same index, then closes the old tab", asy
   const { handlers, log } = make_fake(make_tabs(3), { Family: "container-1" });
   await handlers.reopen_in_container(ctx_at(101), { container: "Family" });
   assert.deepEqual(log, ["open https://site1.test/ 1 container-1 false", "remove 101"]);
+});
+
+test("reopen_in_container rejoins the group of its tab before the old tab closes", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{}, { group_id: 5 }]), { Family: "container-1" });
+  await handlers.reopen_in_container(ctx_at(101), { container: "Family" });
+  assert.deepEqual(log, ["open https://site1.test/ 1 container-1 false", "join 900 5", "remove 101"]);
 });
 
 test("reopen_in_container default means no container", async () => {
