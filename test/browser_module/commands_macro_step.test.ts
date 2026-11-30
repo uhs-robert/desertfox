@@ -24,8 +24,8 @@ const DEFAULT_TREE = scope_tree_of(
 );
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
-function started(records_keys: boolean, { private_window = false, records_private_keys = false } = {}) {
-  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [PAGE_KEYS_FILE]: source_of(PAGE_KEYS_FILE) } });
+function started(records_keys: boolean, { private_window = false, records_private_keys = false, commands_source = source_of(COMMANDS_FILE), page_keys_source = source_of(PAGE_KEYS_FILE) } = {}) {
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: commands_source, [PAGE_KEYS_FILE]: page_keys_source } });
   firefox.start_extension({ private_access: private_window });
   const window = firefox.make_window({ private_window });
   window.load();
@@ -77,6 +77,30 @@ test("]] in a walk from outside the page, as the sidebar and DevTools start it, 
   assert.deepEqual([locked.notices, locked.recorded], [["page_no_next"], ["] ]"]], "a locked page says it");
   const pdf = walked(DEFAULT_TREE, "resource://pdf.js/web/viewer.html", true, ["]", "]"]);
   assert.deepEqual([pdf.notices, pdf.moves], [[], 1], "the PDF viewer moves, with its page code on too");
+});
+
+test("a module from before page.follow drops its leaf and keeps the rest of the tree, so ]] shows no notice, moves nothing and is not recorded", () => {
+  const without = (source: string, cut: string) => {
+    assert.ok(source.includes(cut), cut);
+    return source.replace(cut, "");
+  };
+  const commands_source = without(source_of(COMMANDS_FILE), '"page.follow": { direction: "field_direction", steps: "int" },');
+  const page_keys_source = source_of(PAGE_KEYS_FILE).replace(/\n {4}core\.define_command\("page\.follow", \{.*?\n {4}\}\);/s, "");
+  assert.ok(!page_keys_source.includes('define_command("page.follow"'));
+  for (const spec of ["https://example.org/", "about:support", "resource://pdf.js/web/viewer.html"]) {
+    const { firefox, tab, type, press, sent, window } = started(true, { commands_source, page_keys_source });
+    Object.assign(tab.browser, { browsingContext: { currentWindowGlobal: { documentPrincipal: { spec } } } });
+    const moves = () => firefox.sent_to_frames.filter(({ name, data }) => name.endsWith(":page-key") && (data as { id: string }).id === "page.follow");
+    type("]", "]");
+    press("Escape");
+    const core = firefox.Services.desertfox_browser_module as { key_walk(win: unknown, options: object): { feed(event: FakeEvent): unknown } };
+    const walk = core.key_walk(vm.runInContext("globalThis", window.win.context!), {});
+    for (const key of ["]", "]"]) walk.feed(key_event(key));
+    assert.deepEqual([sent("notice.show"), sent("macro.step"), moves()], [[], [], []], spec);
+    press("Escape");
+    type("J");
+    assert.equal(window.tab_moves.length, 1, `${spec}: the rest of the tree runs`);
+  }
 });
 
 test("a forward key's repeat goes as a run with the repeat flag, and its first press does not", () => {
