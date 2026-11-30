@@ -16,6 +16,10 @@ export const STATE = { v: 1, enabled: true, keys: [], tabs: {}, chrome_hint_keys
 export type Firefox = ReturnType<typeof create_firefox>;
 
 // A document of chrome: its elements hang under `root`, and the hit test finds the last element whose box holds the point.
+// Shadow roots inside shadow roots too.
+const shadow_descendants = (root: Node): Node[] =>
+  root.descendants().flatMap((node) => (node.openOrClosedShadowRoot ? [...node.openOrClosedShadowRoot.descendants(), ...shadow_descendants(node.openOrClosedShadowRoot)] : []));
+
 export function chrome_document(root: Node, view: unknown, url = "chrome://test/content/window.xhtml") {
   const holder = Object.assign(new Node("#root"), { nodeType: 9 });
   holder.append(root);
@@ -34,7 +38,7 @@ export function chrome_document(root: Node, view: unknown, url = "chrome://test/
     getElementById: (id: string) => holder.descendants().find((node) => node.id === id) ?? null,
     querySelectorAll: (selector: string) => holder.querySelectorAll(selector),
     elementFromPoint: (x: number, y: number) =>
-      [...holder.descendants(), ...holder.descendants().flatMap((node) => node.openOrClosedShadowRoot?.descendants() ?? [])]
+      [...holder.descendants(), ...shadow_descendants(holder)]
         .filter((node) => node.box.width > 0 && !node.attrs.has("covered") && x >= node.box.left && x <= node.box.left + node.box.width && y >= node.box.top && y <= node.box.top + node.box.height)
         .at(-1) ?? null,
   };

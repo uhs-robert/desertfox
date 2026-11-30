@@ -126,10 +126,10 @@ export async function run_cases(context) {
     await poll_until("the hello to say the module runs page hints", async () => (await session_value("desertfox_browser_module_hello"))?.page_hints === true, { timeout_ms: 5000 });
   });
 
-  await run_case("the allowlist's pages run in the parent process, and the pages that keep the notice in a content process are not labelled", async () => {
+  await run_case("the allowlist's pages run in the parent process", async () => {
     await home("ph_process");
     const where = {};
-    for (const url of ["about:preferences", "about:settings", "about:addons", "about:downloads", "about:config", "about:protections", "about:logins", "about:newtab"]) {
+    for (const url of ["about:preferences", "about:settings", "about:addons", "about:downloads", "about:config", "about:newtab"]) {
       await open_tab(url);
       await sleep(300);
       where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, type: b.remoteType ?? null, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
@@ -137,7 +137,6 @@ export async function run_cases(context) {
     }
     console.log(`page processes: ${JSON.stringify(where)}`);
     for (const url of ["about:preferences", "about:settings", "about:addons", "about:downloads", "about:config"]) expect(where[url].remote === false && where[url].labelled === true, `${url} is not a labelled parent-process page: ${JSON.stringify(where[url])}`);
-    for (const url of ["about:protections", "about:logins"]) expect(where[url].labelled === false, `${url} got page hints: ${JSON.stringify(where[url])}`);
     // The start pages run in a content process and the frame script labels them, so the parent route is not the one that does.
     expect(where["about:newtab"].remote === true && where["about:newtab"].labelled === true, `about:newtab is not a labelled content-process page: ${JSON.stringify(where["about:newtab"])}`);
   });

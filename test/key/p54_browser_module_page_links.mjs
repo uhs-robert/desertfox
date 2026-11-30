@@ -183,7 +183,40 @@ export async function run_cases(context) {
     }
   });
 
-  for (const [page, open] of [["about:protections, a page in a content process", () => open_tab("about:protections")]]) {
+  await run_case("yL still reads Reader View and the PDF viewer in a tab after another tab of its process opened, was read and closed", async () => {
+    const pid = () => chrome(`(async () => Services.wm.getMostRecentWindow("navigator:browser").gBrowser.selectedBrowser.browsingContext.currentWindowGlobal.osPid)()`);
+    on_teardown(() => chrome(`(async () => { for (const name of ["dom.ipc.processCount", "dom.ipc.processCount.webIsolated"]) Services.prefs.clearUserPref(name); })()`));
+    // Two tabs of a page then share its one process.
+    await chrome(`(async () => { for (const name of ["dom.ipc.processCount", "dom.ipc.processCount.webIsolated"]) Services.prefs.setIntPref(name, 1); })()`);
+    const reader = [`about:reader?url=${encodeURIComponent(`${origin}/article`)}`, ".moz-reader-content a", "/target?k=1"];
+    const pdf = [pdf_url, ".annotationLayer a[href]", "from-the-pdf"];
+    for (const [url, drawn, link] of [reader, pdf]) {
+      const pids = [];
+      try {
+        for (const tab of ["first", "second"]) {
+          await open_tab(url);
+          await poll_until(`the ${tab} tab to draw ${link}`, () => steps.in_selected_page(`(win) => !!win.document.querySelector(${JSON.stringify(drawn)})`), { timeout_ms: 10000 });
+          await focus_page();
+          pids.push(await pid());
+          expect((await copied_by("yL", `yL in the ${tab} tab`)).includes(link), `yL found no ${link} in the ${tab} tab`);
+        }
+        expect(pids[0] === pids[1], `the two tabs of ${url} run in processes ${pids} (${await chrome(`(async () => Services.wm.getMostRecentWindow("navigator:browser").gBrowser.selectedBrowser.remoteType)()`)})`);
+        await close_selected_tab();
+        await chrome(`(async () => { const { gBrowser } = Services.wm.getMostRecentWindow("navigator:browser"); gBrowser.selectedTab = gBrowser.tabs[gBrowser.tabs.length - 1]; })()`);
+        await focus_page();
+        expect((await copied_by("yL", "yL back in the first tab")).includes(link), `yL found no ${link} back in the first tab`);
+      } finally {
+        await close_selected_tab();
+      }
+    }
+  });
+
+  for (const [page, open] of ["about:protections", "about:certificate", "about:logins"].map((url) => [`${url}, a page in a content process`, async () => {
+    await open_tab(url);
+    // about:logins focuses its search box, in a shadow root that focus_page does not reach.
+    await sleep(500);
+    if (url === "about:logins") await press_keys("-k", "Escape");
+  }])) {
     await run_case(`on ${page} yL and yl give the notice and copy nothing`, async () => {
       try {
         await open();
