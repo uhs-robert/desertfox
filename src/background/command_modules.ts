@@ -39,6 +39,7 @@ import "../commands/find.ts";
 import "../commands/grab.ts";
 import "../commands/sidebar.ts";
 import "../commands/popup.ts";
+import "../commands/devtools.ts";
 import "../commands/engine.ts";
 import "../commands/command.ts";
 import "../commands/native.ts";

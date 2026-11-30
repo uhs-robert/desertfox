@@ -5,17 +5,20 @@ import { BROWSER_MODULE_PROTOCOL_VERSION, KEYMAP_MODE_FEATURES, KEYMAP_MODE_NAME
 import { rows_matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
 import { BAD_POPUP_TABLES } from "../support/keymap_mode_rows.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 
 const row = (keys: string[], op: string) => ({ keys, op });
 
-test("the mode names, ops and features name the same modes, and every popup.move direction is an op", () => {
+test("the mode names, ops and features name the same modes, and every param value of a mode's commands is an op", () => {
   assert.deepEqual([...KEYMAP_MODE_NAMES].sort(), Object.keys(KEYMAP_MODE_OPS).sort());
   assert.deepEqual(Object.keys(KEYMAP_MODE_FEATURES).sort(), Object.keys(KEYMAP_MODE_OPS).sort());
-  const direction = registry.get("popup.move")?.params?.find((param) => param.name === "direction");
-  const values = direction?.values;
-  assert.ok(Array.isArray(values) && values.length > 0);
-  for (const value of values) assert.ok((KEYMAP_MODE_OPS.popup as readonly unknown[]).includes(value), String(value));
+  const value_ops = [["popup", "popup.move", "direction", ""], ["devtools", "devtools.move", "direction", ""], ["devtools", "devtools.search", "step", "search_"], ["devtools", "devtools.tool", "direction", "tool_"]] as const;
+  for (const [mode, id, name, op_prefix] of value_ops) {
+    const values = registry.get(id)?.params?.find((param) => param.name === name)?.values;
+    assert.ok(Array.isArray(values) && values.length > 0, id);
+    for (const value of values) assert.ok((KEYMAP_MODE_OPS[mode] as readonly unknown[]).includes(`${op_prefix}${String(value)}`), `${id} ${String(value)}`);
+  }
 });
 
 test("the rows keep chords and sequences up to the matcher's depth, and skip a row with an op the mode does not list", () => {
@@ -23,9 +26,15 @@ test("the rows keep chords and sequences up to the matcher's depth, and skip a r
   assert.deepEqual(keymap_modes_of({ popup: [row(["j"], "down"), row(["<C-n>"], "down"), row(["g", "g"], "first"), row(long, "close"), row(["x"], "fly"), row(["y"], "open")] }), { popup: [row(["j"], "down"), row(["<C-n>"], "down"), row(["g", "g"], "first"), row(long, "close")] });
 });
 
+test("a devtools row keeps an op of the devtools list, and an op of the popup list alone is skipped", () => {
+  assert.deepEqual(keymap_modes_of({ devtools: [row(["g", "g"], "first"), row(["/"], "search_focus"), row(["<Enter>"], "activate")] }), { devtools: [row(["g", "g"], "first"), row(["/"], "search_focus")] });
+  assert.equal(Object.keys(DEFAULT_KEYMAP.devtools ?? {}).length, 18);
+});
+
 test("a bad popup table is dropped whole: a row that begins another, a bad token, too many keys or rows, a bad shape", () => {
   for (const bad of BAD_POPUP_TABLES) assert.equal(keymap_modes_of({ popup: bad }), undefined, JSON.stringify(bad));
-  assert.equal(keymap_modes_of({ devtools: [row(["j"], "down")] }), undefined, "an unknown mode name");
+  for (const bad of BAD_POPUP_TABLES) assert.deepEqual(keymap_modes_of({ popup: [row(["j"], "down")], devtools: bad }), { popup: [row(["j"], "down")] }, `devtools ${JSON.stringify(bad)}`);
+  assert.equal(keymap_modes_of({ later_mode: [row(["j"], "down")] }), undefined, "an unknown mode name");
   assert.equal(keymap_modes_of("junk"), undefined);
 });
 

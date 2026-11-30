@@ -24,6 +24,7 @@ import type { Registry } from "../shared/registry/index.ts";
 import { make_entry_resolver, site_bind_resolver } from "../shared/config_build/resolve_binding.ts";
 import { compile_keymap, keeps_empty_root } from "../shared/keys/compiler.ts";
 import { COUNT_MODES } from "../shared/keys/matcher.ts";
+import { is_chord } from "../shared/keys/token.ts";
 import { default_rows_left_on } from "./default_site_rows.ts";
 import type { DefaultSiteRow } from "./default_site_rows.ts";
 import { without_hover } from "./item_hover.ts";
@@ -263,6 +264,10 @@ function keep_node(node: TreeNode, path: string[], mode: string, input: CompileI
   if (node.kind === "branch") {
     check_branch(node, path, mode, input, warnings);
     return Object.keys(node.children).length > 0;
+  }
+  if (mode === "devtools" && path.some(is_chord)) {
+    warnings.push(`devtools: skipped "${path.join("")}": DevTools keeps every key with Ctrl, Alt or Meta`);
+    return false;
   }
   for (const step of node.steps) {
     const command = input.get_command(step.invocation.id);

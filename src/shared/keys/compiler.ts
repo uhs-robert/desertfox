@@ -481,7 +481,7 @@ function compiled_mode_parents(keymap: KeymapConfig, resolve: ResolveCommand, wa
 
 // A browser module keymap mode keeps an empty root: a user who unbinds every key of it sends an empty table, which runs no key, where a missing table gives the surface its fixed keys.
 // A copy of KEYMAP_MODE_NAMES in the protocol, which content.js must not import. test/background/browser_module_keymap_modes.test.ts keeps the two the same.
-export const MODULE_KEYMAP_MODES: readonly string[] = ["popup"];
+export const MODULE_KEYMAP_MODES: readonly string[] = ["popup", "devtools"];
 export const keeps_empty_root = (mode: string): boolean => MODULE_KEYMAP_MODES.includes(mode);
 
 export function compile_keymap(keymap: KeymapConfig, settings: Partial<Settings>, resolve: ResolveCommand, label_sources: LabelSources = { engine_labels: {} }, default_layer: KeymapConfig = {}, row_sources: readonly SiteRuleSource[] = []): CompileResult {

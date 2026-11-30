@@ -691,7 +691,29 @@ const POPUP_KEYS: ModeBindings = {
   "?": { id: "help.whichkey", label: "Show the keys" },
 };
 
+// The keys for Firefox's DevTools, one per row of the module's own DevTools keys, plus gg and G. This mode never runs in a page. The extension writes these rows into the module's state, and no module reads them yet.
+const DEVTOOLS_KEYS: ModeBindings = {
+  j: { id: "devtools.move", args: { direction: "down" }, label: "Next row" },
+  k: { id: "devtools.move", args: { direction: "up" }, label: "Previous row" },
+  h: { id: "devtools.move", args: { direction: "collapse" }, label: "Collapse the row" },
+  l: { id: "devtools.move", args: { direction: "expand" }, label: "Expand the row" },
+  gg: { id: "devtools.move", args: { direction: "first" }, label: "First row" },
+  G: { id: "devtools.move", args: { direction: "last" }, label: "Last row" },
+  f: { id: "devtools.hints", label: "Hints" },
+  ";": { id: "devtools.hints", label: "Hints" },
+  v: { id: "devtools.visual", label: "Start visual mode" },
+  "/": { id: "devtools.search", args: { step: "focus" }, label: "Search the Inspector" },
+  n: { id: "devtools.search", args: { step: "next" }, label: "Next match" },
+  N: { id: "devtools.search", args: { step: "prev" }, label: "Previous match" },
+  gt: { id: "devtools.tool", args: { direction: "next" }, label: "Next tool" },
+  gT: { id: "devtools.tool", args: { direction: "prev" }, label: "Previous tool" },
+  J: { id: "tab.next", label: "Next tab" },
+  K: { id: "tab.prev", label: "Previous tab" },
+  ":": { id: "cmdline.open", label: "Command line" },
+  "?": { id: "help.whichkey", label: "Show the keys" },
+};
+
 // Each child mode takes the keys of its parent that it does not bind itself (`src/shared/keys/mode_parents.ts`).
 const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal" }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true } };
 
-export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, mode_parents: MODE_PARENTS };
+export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, mode_parents: MODE_PARENTS };
