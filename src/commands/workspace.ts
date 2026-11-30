@@ -11,17 +11,19 @@ import { browser_workspaces } from "../background/workspace_browser.ts";
 // A workspace name follows the session name rule, so a name picked from a list later runs again as typed.
 const NEW_NAME = { name: "name", type: "string", rest: true, main: true, pattern: NEW_NAME_PATTERN } as const;
 
-// The key is the one bound to slot 1, which switches back to the old tabs. Without a key the typed command says the same.
-export const first_workspace_notice = (first: string, slot_one_key: string | undefined) => `Your other tabs are in workspace ${first}. ${slot_one_key ?? `:workspace.switch ${first}`} shows them`;
+// The key is the one bound to the slot the old tabs' workspace holds. Without a key the typed command says the same.
+export const first_workspace_notice = (first: string, slot_key: string | undefined) => `Your other tabs are in workspace ${first}. ${slot_key ?? `:workspace.switch ${first}`} shows them`;
 
-export const slot_one_key = (compiled: CompiledKeymap | undefined, commands: CommandMeta[]): string | undefined => key_paths(compiled, commands, { mode: "normal", id: "workspace.slot", args: { slot: 1 } })[0]?.join("");
+export const slot_key = (compiled: CompiledKeymap | undefined, commands: CommandMeta[], slot: number): string | undefined => key_paths(compiled, commands, { mode: "normal", id: "workspace.slot", args: { slot } })[0]?.join("");
 
 // A window's first workspace hides its tabs at once, so a user who never asked for workspaces needs to hear where they went.
 // The asking tab is hidden by then, so the toast goes to the tab the window shows now, and falls back to the bar or a notification.
+// Slots follow creation order, so after a move of an older workspace into a dormant window the old tabs sit in slot 2, not 1.
 async function tell_where_tabs_went(window_id: number | undefined, first: string | undefined): Promise<void> {
   if (first === undefined || window_id === undefined) return;
   const [shown] = await browser.tabs.query({ windowId: window_id, active: true });
-  const key = slot_one_key(await stored_keymap(browser.storage.local), registry.list());
+  const slot = (await browser_workspaces.slots(window_id)).find((candidate) => candidate.name === first)?.slot;
+  const key = slot === undefined ? undefined : slot_key(await stored_keymap(browser.storage.local), registry.list(), slot);
   await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", first_workspace_notice(first, key), "info");
 }
 
@@ -46,7 +48,7 @@ define("workspace.switch", {
 
 define("workspace.move", {
   label: "Move workspace here",
-  intent: "Bring a workspace another window hides here and show it. Its tabs keep their history and tab groups. A workspace that another window shows is not moved: that window gets the focus. Private windows have no workspaces.",
+  intent: "Bring a workspace another window hides here and show it. Its tabs keep their history, and a tab group moves whole when all its tabs belong to the workspace. A workspace that another window shows is not moved: that window gets the focus. Private windows have no workspaces.",
   params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" }, description: "Move the workspace of this name." }],
   bridge: false,
   runs_in: "background",

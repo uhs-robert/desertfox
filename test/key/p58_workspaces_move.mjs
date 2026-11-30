@@ -1,12 +1,12 @@
 // Key test cases of moving workspaces between windows: wm brings a hidden workspace of another window with its history, values and
-// tab group, the picker focuses the window that shows a workspace, and Wc and dd on the last shown tab move the hidden workspaces out
-// first, where they arrive hidden. run.mjs calls run_cases with its helpers.
+// tab group, the picker focuses the window that shows a workspace, Wc moves the hidden workspaces out first, where they arrive hidden, and
+// a close of every shown tab (dd, gv with d and D, tgD) shows the window's other workspace and keeps the window. run.mjs calls run_cases with its helpers.
 
 import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["tabs", "cmdline"];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, events, wait_event, url_of, open_page, settle_focus, press_keys, wait_cmdline, type_in_line, run_line, on_teardown, in_background }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, events, wait_event, url_of, open_page, settle_focus, press_keys, wait_cmdline, type_in_line, run_line, on_teardown, in_background, in_active_tab }) {
   // Not `in_background`, which turns a script error into undefined.
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
   const chrome = (code) => evaluate_in_chrome(rdp, code);
@@ -62,6 +62,11 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
         })()`),
       { timeout_ms: 2000, expected_timeout: true },
     ).catch(() => undefined);
+
+  const expect_badge = (label) => poll_until(`the ${label} badge`, async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`)) === label);
+
+  // The toast sits in a closed shadow root.
+  const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.textContent ?? ""`);
 
   // A DesertFox test page in a new window, ready for keys.
   async function open_window(id) {
@@ -122,6 +127,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       const moved = tabs.filter((tab) => !tab.url.includes("_shown"));
       return moved.length === 3 && moved.every((tab) => tab.window_id === main_id && !tab.hidden) && (await shown_in(main_id)) === side.workspace;
     });
+    await poll_until("the toast to name the slot that holds the old tabs", async () => /w2 shows them/.test(await toast_text()));
     await answer_hidden_tabs_notice();
     const moved = (await tabs_with("p58b_mv_")).filter((tab) => !tab.url.includes("_shown"));
     expect(moved.every((tab) => tab.workspace === side.workspace), `a moved tab lost its workspace: ${JSON.stringify(moved)}`);
@@ -157,30 +163,58 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     expect(after.window_id === shown_tab.window_id && !after.hidden, `the shown workspace moved: ${JSON.stringify(after)}`);
   });
 
-  // Each close case leaves a window whose first workspace hides, then closes it by a DesertFox key. The main window shows a workspace of
-  // its own by then, so the moved tabs must arrive hidden there and stay so.
-  const close_case = (name, tag, keys) =>
-    run_case(name, async () => {
-      const closing = await window_with_hidden_workspace(tag);
-      const main_shown = await shown_in(main_id);
-      await settle_focus({ keys_page_id: `${tag}_shown` });
-      await press_keys(...keys);
-      await poll_until("the window to close", async () => !(await window_open(closing.window_id)), { timeout_ms: 8000 }).catch(async (error) => {
-        throw new Error(`${error.message}: ${JSON.stringify({ tabs: await tabs_with(tag), windows: await background(`browser.windows.getAll({ populate: true }).then((all) => all.map((win) => ({ id: win.id, tabs: win.tabs.map((tab) => [tab.url.slice(-24), tab.hidden, tab.active]) })))`) })}`);
-      });
-      const after = await tabs_with(tag);
-      const moved = after.filter((tab) => !tab.url.includes("_shown"));
-      expect(moved.length === 3, `the main window does not hold the three tabs: ${JSON.stringify(after)}`);
-      expect(
-        moved.every((tab) => tab.window_id === main_id && tab.hidden && tab.workspace === closing.workspace),
-        `a moved tab is shown, elsewhere or lost its value: ${JSON.stringify(moved)}`,
-      );
-      expect(moved.filter((tab) => tab.group === `${tag}_group`).length === 2, `the group did not move whole: ${JSON.stringify(moved)}`);
-      expect((await shown_in(main_id)) === main_shown, "the main window's shown workspace changed");
-      expect((await workspace_id(closing.name)) === closing.workspace, `the workspace ${closing.name} lost its name`);
-      await settle_focus({ tab_id: (await background(`browser.tabs.query({ active: true, windowId: ${main_id} }).then(([tab]) => tab.id)`)) });
+  // The main window shows a workspace of its own by now, so the moved tabs must arrive hidden there and stay so.
+  await run_case("Wc on a window with a hidden workspace moves it hidden into the window used last", async () => {
+    const tag = "p58b_wc";
+    const closing = await window_with_hidden_workspace(tag);
+    const main_shown = await shown_in(main_id);
+    await settle_focus({ keys_page_id: `${tag}_shown` });
+    await press_keys("Wc");
+    await poll_until("the window to close", async () => !(await window_open(closing.window_id)), { timeout_ms: 8000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify({ tabs: await tabs_with(tag), windows: await background(`browser.windows.getAll({ populate: true }).then((all) => all.map((win) => ({ id: win.id, tabs: win.tabs.map((tab) => [tab.url.slice(-24), tab.hidden, tab.active]) })))`) })}`);
     });
+    const after = await tabs_with(tag);
+    const moved = after.filter((tab) => !tab.url.includes("_shown"));
+    expect(moved.length === 3, `the main window does not hold the three tabs: ${JSON.stringify(after)}`);
+    expect(
+      moved.every((tab) => tab.window_id === main_id && tab.hidden && tab.workspace === closing.workspace),
+      `a moved tab is shown, elsewhere or lost its value: ${JSON.stringify(moved)}`,
+    );
+    expect(moved.filter((tab) => tab.group === `${tag}_group`).length === 2, `the group did not move whole: ${JSON.stringify(moved)}`);
+    expect((await shown_in(main_id)) === main_shown, "the main window's shown workspace changed");
+    expect((await workspace_id(closing.name)) === closing.workspace, `the workspace ${closing.name} lost its name`);
+    await settle_focus({ tab_id: (await background(`browser.tabs.query({ active: true, windowId: ${main_id} }).then(([tab]) => tab.id)`)) });
+  });
 
-  await close_case("Wc on a window with a hidden workspace moves it hidden into the window used last", "p58b_wc", ["Wc"]);
-  await close_case("dd on the window's last shown tab moves its hidden workspace out before Firefox closes the window", "p58b_d", ["dd"]);
+  // Every shown tab closes: the window stays open and shows its hidden workspace, whose own tabs all come back.
+  const last_tab_case = (name, tag, press) =>
+    run_case(name, async () => {
+      const { window_id, workspace, name: hidden_name } = await window_with_hidden_workspace(tag);
+      await settle_focus({ keys_page_id: `${tag}_shown` });
+      await press(tag);
+      await poll_until("the window to show its other workspace", async () => (await shown_in(window_id)) === workspace && (await tabs_with(`${tag}_shown`)).length === 0, { timeout_ms: 8000 });
+      const left = await tabs_with(tag);
+      expect(left.length === 3 && left.every((tab) => tab.window_id === window_id && !tab.hidden && tab.workspace === workspace), `the other workspace is not whole and shown: ${JSON.stringify(left)}`);
+      await poll_until("the closed workspace's name to drop", async () => (await workspace_id(`${tag}_shown`)) === null);
+      expect((await workspace_id(hidden_name)) === workspace, "the shown workspace lost its name");
+      await background(`browser.windows.remove(${window_id})`);
+    });
+  // A range needs two tabs, so a second one opens beside the first.
+  const range_close = (key) => async (tag) => {
+    await open_page("page", `${tag}_shown2`, { new_tab: true });
+    await press_keys("gv");
+    await expect_badge("TAB VISUAL");
+    await press_keys("k");
+    await poll_until("both shown tabs in the range", async () => (await background(`browser.tabs.query({ lastFocusedWindow: true, highlighted: true }).then((tabs) => tabs.length)`)) === 2);
+    await press_keys(key);
+  };
+  await last_tab_case("dd on the last shown tab shows the other workspace and keeps the window", "p58b_dd", () => press_keys("dd"));
+  await last_tab_case("gv then d on every shown tab shows the other workspace and keeps the window", "p58b_gvd", range_close("d"));
+  await last_tab_case("gv then D on every shown tab shows the other workspace and keeps the window", "p58b_gvs", range_close("D"));
+  await last_tab_case("tgD on a group of every shown tab shows the other workspace and keeps the window", "p58b_tgd", async (tag) => {
+    const [shown] = await tabs_with(`${tag}_shown`);
+    await background(`browser.tabs.group({ tabIds: [${shown.id}], createProperties: { windowId: ${shown.window_id} } })`);
+    await settle_focus();
+    await press_keys("tgD");
+  });
 }

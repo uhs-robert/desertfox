@@ -23,7 +23,7 @@ const VALID_SETTING_TEXT: Record<string, string> = { which_key_delay_ms: "500", 
 const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // The stub's toggleReaderMode rejects, as Firefox does for a tab that is no article.
   // The stub window has one tab, so a close range holds every tab.
-  "tab.act": [/holds every tab in the window/],
+  "tab.act": [/holds every shown tab in the window/],
   "page.reader": [/cannot show this page in Reader View/],
   "help.key": [/has no normal-mode binding/],
   // The stub has no browser module, and only the module opens the shortcuts view or replaces a tab.

@@ -59,7 +59,7 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}) {
     last_used_tab_of: async () => undefined,
     discard: {} as TabDeps["discard"],
     toast: async () => {},
-    move_hidden_workspaces_out: async (id) => void log.push(`move out ${id}`),
+    show_another_workspace: async (id) => (log.push(`show another in ${id}`), true),
   };
   return { handlers: make_tab_handlers(deps), log, deps };
 }
@@ -156,20 +156,26 @@ test("tab.close all_before and all_after leave hidden tabs open", async () => {
   assert.deepEqual(log, ["remove 100", "remove 104"]);
 });
 
-test("tab.close on the last shown tab moves the hidden workspaces out first, because Firefox then closes the window", async () => {
+test("tab.close on the last shown tab shows another workspace first, so the window stays open", async () => {
   const { handlers, log } = make_fake(make_tabs(3, [{ hidden: true, active: false }, {}, { hidden: true, active: false }]));
   await handlers.close(ctx_at(101), { side: "none" });
-  assert.deepEqual(log, ["move out 1", "remove 101"]);
+  assert.deepEqual(log, ["show another in 1", "remove 101"]);
 });
 
-test("tab.close with --side site that takes every shown tab moves the hidden workspaces out, and a close that leaves one shown tab does not", async () => {
+test("tab.close with side=site that takes every shown tab shows another workspace first, and a close that leaves a shown tab does not", async () => {
   const same = "https://same.test/";
   const { handlers, log } = make_fake(make_tabs(3, [{ url: same, active: false }, { url: same }, { hidden: true, active: false }]));
   await handlers.close(ctx_at(101), { side: "site" });
-  assert.deepEqual(log, ["move out 1", "remove 100,101"]);
+  assert.deepEqual(log, ["show another in 1", "remove 100,101"]);
   const kept = make_fake(make_tabs(3, [{ active: false }, {}, { hidden: true, active: false }]));
   await kept.handlers.close(ctx_at(101), { side: "none" });
   assert.deepEqual(kept.log, ["activate 100", "remove 101"]);
+});
+
+test("tab.close of the only tab, with no hidden tab, shows nothing and closes", async () => {
+  const { handlers, log } = make_fake(make_tabs(1));
+  await handlers.close(ctx_at(100), { side: "none" });
+  assert.deepEqual(log, ["remove 100"]);
 });
 
 const move_args = (over: Partial<{ tab: string; offset: number }> = {}) => ({ tab: "", offset: 0, ...over });

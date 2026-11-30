@@ -123,7 +123,7 @@ define("window.new", {
 
 define("window.close", {
   label: "Close window",
-  intent: "Close the current window with all its tabs. The workspaces it hides move to the window you used last first.",
+  intent: "Close the current window with all its tabs. The workspaces it hides first move to the normal window you used last, when there is one.",
   bridge: false,
   runs_in: "background",
   run: (ctx) => handlers.close(ctx),

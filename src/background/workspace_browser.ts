@@ -149,7 +149,11 @@ export function create_workspaces(deps: WorkspaceDeps) {
   async function take_strays(window_id: number, window_active: string, tabs: readonly WorkspaceTab[]): Promise<boolean> {
     const strangers = tabs.filter((tab) => !tab.hidden && !tab.pinned && tab.workspace !== undefined && tab.workspace !== window_active);
     if (strangers.length === 0) return false;
-    const held = new Set((((await deps.session.get(WORKSPACE_SEEN_STORAGE_KEY)) ?? {}) as SeenIds)[window_id] ?? []);
+    const seen_here = (((await deps.session.get(WORKSPACE_SEEN_STORAGE_KEY)) ?? {}) as SeenIds)[window_id];
+    // No record yet: this background has not reconciled the window, or Firefox cleared `storage.session` (an update or a restart).
+    // A shown tab of another workspace then is as likely a move cut short as a reopened tab, and keeping its tag loses nothing.
+    if (seen_here === undefined) return false;
+    const held = new Set(seen_here);
     const moving = await read_moving();
     const new_here = strangers.filter((tab) => !held.has(tab.workspace!) && !(tab.id in moving));
     if (new_here.length === 0) return false;
@@ -301,13 +305,23 @@ export function create_workspaces(deps: WorkspaceDeps) {
   }
 
   // The window to check first is the caller's, so a workspace with tabs in two windows (a move cut short) stays where it is shown.
+  // A dormant window is no workspace's home: a tagged tab there is a closed tab reopened, which its stray check never ran on.
   async function locate(workspace_id: string, first_window: number): Promise<Place | undefined> {
     const window_ids = await deps.normal_window_ids();
     for (const window_id of [first_window, ...window_ids.filter((id) => id !== first_window)]) {
-      if (!window_ids.includes(window_id) || !workspaces_in(await tagged_tabs(window_id)).has(workspace_id)) continue;
-      return { window_id, shown: (await deps.read_active(window_id)) === workspace_id };
+      if (!window_ids.includes(window_id)) continue;
+      const shown = await deps.read_active(window_id);
+      if (shown === undefined || !workspaces_in(await tagged_tabs(window_id)).has(workspace_id)) continue;
+      return { window_id, shown: shown === workspace_id };
     }
     return undefined;
+  }
+
+  // The workspaces of the window other than the one it shows, by its tabs. Empty for a dormant window.
+  async function hidden_workspaces(window_id: number): Promise<Set<string>> {
+    const active = await deps.read_active(window_id);
+    if (active === undefined) return new Set();
+    return new Set([...workspaces_in(await tagged_tabs(window_id))].filter((id) => id !== active));
   }
 
   async function bring_now(window_id: number, entry: WorkspaceEntry, from: number): Promise<Created | undefined> {
@@ -353,17 +367,26 @@ export function create_workspaces(deps: WorkspaceDeps) {
     },
 
     // A tab the user dragged in joins the window's shown workspace, or none in a window with no workspaces. Its old id means nothing here.
-    // A tab a workspace move sent keeps its workspace.
-    attached: (tab_id: number, window_id: number) =>
-      in_window(window_id, async () => {
+    // A tab a workspace move sent keeps its workspace. The move's own turn reconciled the window already, so the attaches of a move share
+    // one waiting reconcile. Its entry goes only after that reconcile, which would otherwise take the tab for a stray.
+    attached: async (tab_id: number, window_id: number) => {
+      const carried = await in_window(window_id, async () => {
         const window = await deps.window_of(window_id);
-        if (!window || window.incognito) return;
+        if (!window || window.incognito) return undefined;
         const carried = (await read_moving())[tab_id];
-        if (carried !== undefined) await change_moving(without_tabs([tab_id]));
-        const workspace = carried ?? (await deps.read_active(window_id));
-        await ignore_refusal(workspace === undefined ? deps.remove_tag(tab_id) : deps.write_tag(tab_id, workspace));
+        if (carried !== undefined) {
+          await ignore_refusal(deps.write_tag(tab_id, carried));
+          return carried;
+        }
+        const active = await deps.read_active(window_id);
+        await ignore_refusal(active === undefined ? deps.remove_tag(tab_id) : deps.write_tag(tab_id, active));
         await reconcile_now(window_id);
-      }).catch(warn_and_go("workspace attach")),
+        return undefined;
+      }).catch(warn_and_go("workspace attach", undefined));
+      if (carried === undefined) return;
+      await reconcile(window_id);
+      await change_moving(without_tabs([tab_id])).catch(warn_and_go("workspace attach"));
+    },
 
     // At the start: a move that a background restart cut short left entries whose attach events went to the old background. The
     // reconcile before this left those tabs out of its stray check, so they stay in their workspace.
@@ -398,16 +421,32 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
     bring: async (ctx_window_id: number | undefined, name: string): Promise<Created | undefined> => bring(await ready_window(ctx_window_id), name),
 
+    // Before a close takes every shown tab, which makes Firefox close the window: the window shows the workspace used last, as `close`
+    // does, so only the shown workspace ends. False when the window has no other workspace, and the window then closes.
+    show_another: async (window_id: number): Promise<boolean> => {
+      const window = await deps.window_of(window_id);
+      if (!window || window.incognito) return false;
+      return in_window(window_id, async () => {
+        const active = await deps.read_active(window_id);
+        const next = active === undefined ? undefined : plan_close(active, active, await tagged_tabs(window_id))?.show_first;
+        if (next === undefined) return false;
+        await switch_now(window_id, next);
+        return true;
+      });
+    },
+
     // Before DesertFox closes a window: its hidden workspaces go to the window focused last, which hides them again in the same turn.
     // The browser module's own move on close then finds nothing left to move. A dormant target starts workspaces first, as a wake does.
     move_out: async (window_id: number): Promise<void> => {
       const window = await deps.window_of(window_id);
-      const target = window && !window.incognito ? await other_window(window_id) : undefined;
+      // Checked before the turns too, so a window with no hidden workspace never waits behind the target's queue.
+      if (!window || window.incognito || (await hidden_workspaces(window_id)).size === 0) return;
+      const target = await other_window(window_id);
       if (target === undefined) return;
       await in_windows([window_id, target], async () => {
-        const active = await deps.read_active(window_id);
-        if (active === undefined) return;
-        const leaving = new Set([...workspaces_in(await tagged_tabs(window_id))].filter((id) => id !== active));
+        // A tab the user selected meanwhile may show another workspace. The reconcile makes the window follow it before the move picks.
+        await reconcile_now(window_id);
+        const leaving = await hidden_workspaces(window_id);
         if (leaving.size === 0) return;
         if ((await deps.read_active(target)) === undefined) await start_first_workspace(target, { tag_discarded: false });
         await move_workspaces(leaving, window_id, target);
@@ -422,8 +461,10 @@ export function create_workspaces(deps: WorkspaceDeps) {
       const entries = await read_entries();
       for (const other of await deps.normal_window_ids()) {
         if (other === window_id) continue;
-        const held = workspaces_in(await tagged_tabs(other));
+        // A dormant window is no workspace's home (see `locate`), and skipping it spares reading its tabs.
         const shown = await deps.read_active(other);
+        if (shown === undefined) continue;
+        const held = workspaces_in(await tagged_tabs(other));
         for (const entry of entries) if (held.has(entry.id) && !rows.some((row) => row.name === entry.name)) rows.push({ name: entry.name, description: entry.id === shown ? "shown in another window" : "in another window" });
       }
       return rows;
