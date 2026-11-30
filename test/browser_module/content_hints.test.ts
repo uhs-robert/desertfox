@@ -30,7 +30,7 @@ const about_principal = (spec: string): Principal => ({ isContentPrincipal: fals
 const web_principal = (host: string, scheme = "https", patch: Partial<Principal> = {}): Principal => ({ isContentPrincipal: true, isSystemPrincipal: false, addonId: "", asciiHost: host, spec: `${scheme}://${host}/`, schemeIs: (name: string) => name === scheme, ...patch });
 
 type Sent = { name: string; data: Record<string, unknown> };
-type Options = { host?: string; scheme?: string; remote_type?: string; principal?: Principal; content_dpr?: number; chrome_dpr?: number; child_remote_type?: string; pref?: string | undefined; about?: string; private_window?: boolean; private_access?: boolean; shared_global?: Record<string, unknown> };
+type Options = { host?: string; scheme?: string; remote_type?: string; principal?: Principal; content_dpr?: number; chrome_dpr?: number; child_remote_type?: string; pref?: string | undefined; about?: string; private_window?: boolean; private_access?: boolean; shared_global?: Record<string, unknown>; parent_tab?: boolean };
 
 // The pointer events the page's window builds.
 class PointerLike {
@@ -103,7 +103,7 @@ type Chrome = ReturnType<typeof restricted_window>;
 
 // The frame script in the tab, run from the data: URL the core loads. Its messages and the parent's each arrive a turn later, in order.
 // The tabs of one process share one global: `shared_global` is that of another tab's child.
-function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privilegedmozilla", shared_global = undefined as Record<string, unknown> | undefined } = {}) {
+function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privilegedmozilla", shared_global = undefined as Record<string, unknown> | undefined, parent_tab = false } = {}) {
   const url = firefox.frame_scripts.find((each) => decodeURIComponent(each).includes(PREFIX));
   assert.ok(url, "the content hints feature loads its frame script");
   const message_listeners = new Map<string, ((message: { data: unknown }) => void)[]>();
@@ -116,7 +116,8 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
   const context = shared_global ?? vm.createContext({ TextEncoder, TextDecoder });
   // What a frame script finds in its own tab's scope, over the shared global.
   const tab_scope = {
-    docShell: { messageManager: {} },
+    // A parent-process tab has no message manager yet while its frame scripts load.
+    docShell: { messageManager: parent_tab ? null : ({} as object | null) },
     content: chrome.content,
     Services: { prefs: firefox.Services.prefs, appinfo: { remoteType: remote_type } },
     Components: { interfaces: { nsIImageLoadingContent: { CURRENT_REQUEST: 0 } } },
@@ -153,9 +154,9 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
   // `global` is the frame scripts' shared global. `lend` is what the grab feature's frame script does there: it files its routes under this tab's own message manager.
   const lend = (routes: object) => {
     const shared = context as { desertfox_grab_routes?: WeakMap<object, object> };
-    (shared.desertfox_grab_routes ??= new WeakMap()).set(tab_scope.docShell.messageManager, routes);
+    (shared.desertfox_grab_routes ??= new WeakMap()).set(tab_scope.docShell.messageManager as object, routes);
   };
-  return { sent, tamper, fire, listening, ask, pump, timers, lend, load_again: load, global: context as Record<string, unknown>, kill: () => void (alive = false), received: () => chrome.to_child };
+  return { docShell: tab_scope.docShell, sent, tamper, fire, listening, ask, pump, timers, lend, load_again: load, global: context as Record<string, unknown>, kill: () => void (alive = false), received: () => chrome.to_child };
 }
 
 function start_on(options: Options = {}, build = listing().build, { state_hints = true, files = [] as string[], more_state = {} as Record<string, unknown> } = {}) {
@@ -181,7 +182,7 @@ function start_on(options: Options = {}, build = listing().build, { state_hints 
       },
     },
   });
-  const child = frame_child(run.firefox, chrome, { remote_type: options.child_remote_type ?? options.remote_type ?? (options.about ? "privilegedabout" : "privilegedmozilla"), ...(options.shared_global && { shared_global: options.shared_global }) });
+  const child = frame_child(run.firefox, chrome, { remote_type: options.child_remote_type ?? options.remote_type ?? (options.about ? "privilegedabout" : "privilegedmozilla"), ...(options.shared_global && { shared_global: options.shared_global }), parent_tab: options.parent_tab === true });
   const core = run.firefox.Services.desertfox_browser_module as {
     page_hints(): { handles(browser: unknown): boolean; start(args: unknown): boolean };
     content_pages(): { labels(browser: unknown): string | undefined; refuses(browser: unknown): boolean };
@@ -1599,6 +1600,19 @@ test("a frame script that loaded twice in a tab answers once and clicks a pick o
     assert.equal(run.child.sent.filter((message) => message.name === `${PREFIX}picked`).length, 1);
     assert.equal(run.child.listening(), 0);
   }
+});
+
+test("a frame script that loads in a parent-process tab before the tab has a message manager files its page rules and answers nothing, and a reload after the manager appears answers once", async () => {
+  const { parts, build } = logins_page();
+  const run = start_on({ ...LOGINS, parent_tab: true }, build);
+  assert.equal(typeof (run.child.global.desertfox_content_page_rules as { page_of?: unknown } | undefined)?.page_of, "function");
+  assert.equal(run.child.listening(), 0);
+  run.child.docShell.messageManager = {};
+  run.child.load_again();
+  const { pick } = await labelled(run, 5);
+  assert.equal(run.child.sent.filter((message) => message.name === `${PREFIX}targets`).length, 1);
+  assert.equal((await pick(parts.row))?.ok, true);
+  assert.equal(parts.row.clicks, 1);
 });
 
 // The PDF viewer and Reader View, whose page code is off: no hint row labels them, and the frame script reads their links after it checks the document's own principal.

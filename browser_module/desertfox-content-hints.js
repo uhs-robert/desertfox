@@ -369,10 +369,11 @@
     };
 
     // A tab that loaded this script twice clicks a pick once: the copy its tab loaded last answers. The global is shared by every tab of the process, so the copies are kept by the tab's own message manager.
+    // A parent-process tab has no message manager while its frame scripts load, so a copy loaded then files no key and answers nothing. Chrome asks only a remote browser, so no answer is lost, and the page rules below are still filed.
     const this_tab = docShell.messageManager;
     const this_copy = {};
     const last_copies = (globalThis.desertfox_content_hints_copies ??= new WeakMap());
-    last_copies.set(this_tab, this_copy);
+    if (this_tab) last_copies.set(this_tab, this_copy);
     const listen = (name, heard) => addMessageListener(MESSAGE_PREFIX + name, (message) => last_copies.get(this_tab) === this_copy && heard(message));
 
     // The chrome rule again, on this process's own view of the document. The two copies must agree: test/browser_module/content_hints.test.ts runs both on one table.
