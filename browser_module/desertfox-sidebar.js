@@ -167,12 +167,28 @@
         return holds;
       });
 
+    const is_tab = (item) => item?.localName === "tab";
+
+    // Firefox still lists the label of a group the workspace sheet hides (desertfox-workspaces.js). The sheet is the one rule: the walk asks the style whether the group shows, and never repeats the sheet's selector. With no sheet the label shows and stays in the walk.
+    const label_is_shown = (win, item) => {
+      const group = item?.group;
+      if (is_tab(item) || !group || typeof win.getComputedStyle !== "function") return true;
+      try {
+        return win.getComputedStyle(group).display !== "none";
+      } catch (_) {
+        return true;
+      }
+    };
+
     function strip_items(win) {
       const strip = win.gBrowser.tabContainer;
-      const items = strip.ariaFocusableItems;
-      if (!Array.isArray(items) || !("ariaFocusedItem" in strip) || items.length === 0) return undefined;
-      const current = strip.ariaFocusedItem ?? win.gBrowser.selectedTab;
-      return { strip, items, index: Math.max(0, items.indexOf(current)), current };
+      const listed = strip.ariaFocusableItems;
+      if (!Array.isArray(listed) || !("ariaFocusedItem" in strip)) return undefined;
+      const items = listed.filter((item) => label_is_shown(win, item));
+      if (items.length === 0) return undefined;
+      // A focus left on a label that is now hidden (a workspace switch, Firefox's own arrows) counts as the selected tab.
+      const focused = items.includes(strip.ariaFocusedItem) ? strip.ariaFocusedItem : win.gBrowser.selectedTab;
+      return { strip, items, index: Math.max(0, items.indexOf(focused)), current: focused };
     }
 
     const strip_focus = (pick) => (win) => {
@@ -181,8 +197,6 @@
       where.strip.ariaFocusedItem = where.items[Math.min(where.items.length - 1, Math.max(0, pick(where)))];
       return true;
     };
-
-    const is_tab = (item) => item?.localName === "tab";
 
     function strip_open(win) {
       const where = strip_items(win);
@@ -438,11 +452,19 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       return true;
     };
 
-    // `/`: the extension opens the line. An extension before the strip find refuses the kind, and the all tabs panel opens then.
+    // The two replies of an extension that does not know the kind: the message list check refuses a kind off its list, and the background answers a listed kind with no handler. Pinned against both sources in test/browser_module/sidebar.test.ts.
+    const KIND_NOT_LISTED = "the kind is not on the allow list";
+    const KIND_NO_HANDLER = "no handler for this kind";
+
+    // `/`: the extension opens the line. Only an extension that does not know the kind gets the all tabs panel, since a panel would show beside a command line the extension may have opened. Any other failed reply opens nothing here and the console log holds its error. A send that reached nothing opens the panel too.
     function strip_filter(win) {
       if (find_missing) return all_tabs_panel(win);
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
-      const sent = core.send("strip_find.ask", { tab_id }, (reply) => reply.ok || all_tabs_panel(win));
+      const sent = core.send("strip_find.ask", { tab_id }, (reply) => {
+        if (reply.ok) return;
+        if (reply.error === KIND_NOT_LISTED || reply.error === KIND_NO_HANDLER) all_tabs_panel(win);
+        else core.log_once(`the strip find was refused: ${reply.error}`);
+      });
       return sent.ok || all_tabs_panel(win);
     }
 
