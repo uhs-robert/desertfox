@@ -349,9 +349,6 @@ const BASE_SECTIONS: KeymapConfig = {
     zb: { id: "scroll.align", args: { position: "bottom" } },
 
     "<S-Escape>": { id: "mode.set", args: { mode: "ignore" } },
-    "<S-Insert>": { id: "mode.set", args: { mode: "ignore" } },
-    "<AC-Escape>": { id: "mode.set", args: { mode: "ignore" } },
-    "<AC-`>": { id: "mode.set", args: { mode: "ignore" } },
     "<Escape>": { id: "mode.escape" },
     "<C-[>": { id: "mode.escape" },
     "<C-v>": { id: "mode.pass_next" },
@@ -362,7 +359,6 @@ const BASE_SECTIONS: KeymapConfig = {
     ",h": { id: "help.open" },
     ",s": { id: "help.open", args: { name: "settings" }, label: "Settings page" },
     ",t": { id: "settings.toggle", prompt: { param: "name" } },
-    ",i": { id: "mode.set", args: { mode: "ignore" } },
     ",,": { id: "open.anything", prompt: { param: "query" }, label: "Find anything" },
     ",b": { id: "page.blur" },
     ",e": { id: "pane.focus", args: { region: "sidebar" }, label: "Focus the sidebar" },
