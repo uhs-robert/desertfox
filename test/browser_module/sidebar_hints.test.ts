@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Node } from "./chrome_dom.ts";
 import { box, chrome_document, chrome_window, plain, settle, started, STATE } from "./chrome_windows.ts";
 import type { Firefox } from "./chrome_windows.ts";
+import { COMMANDS_FILE } from "./fake_firefox.ts";
 
 const HISTORY_URL = "chrome://browser/content/sidebar/sidebar-history.html";
 const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
@@ -292,6 +293,122 @@ test("the horizontal strip keeps its keys", () => {
   });
   assert.ok(!type_binding(run).some((event) => event.prevented));
 });
+
+// ---- The start key of a plain collect, with a doorhanger open: a key typed in a panel of the sidebar or in the strip went on to no page, so it starts no session that labels Allow.
+
+const CUSTOMIZE_URL = "chrome://browser/content/sidebar/sidebar-customize.html";
+const C_GROUP_TREE = { children: { c: { children: { w: "forward" } }, ";": { children: { c: "forward" } } }, line_keys: [] };
+
+function with_doorhanger(make: Make, { sidebar_first, c_group = false }: { sidebar_first: boolean; c_group?: boolean }) {
+  const run = started((firefox) => {
+    const window = make(firefox);
+    const panel = new Node("panel", { id: "notification-popup", state: "open", box: box(700, 80, 360, 220) });
+    const prompt = new Node("popupnotification", { id: "geolocation-notification", box: box(700, 80, 360, 220) });
+    prompt.setAttribute("popupid", "geolocation");
+    prompt.append(new Node("moz-button", { className: "popup-notification-primary-button", box: box(900, 250) }));
+    Object.assign(prompt, { notification: { timeShown: 0, mainAction: {}, secondaryActions: [] } });
+    panel.append(prompt);
+    window.root.append(panel);
+    // A walk reads the selected tab's page.
+    const page = new Node("browser", { isRemoteBrowser: true, box: box(300, 80, 900, 700) } as never);
+    Object.assign(page, { currentURI: { spec: "https://page.test/" } });
+    window.root.append(page);
+    Object.assign(window.win.gBrowser as object, { selectedBrowser: page, getTabForBrowser: () => undefined });
+    window.own();
+    return window;
+  }, { files: [SIDEBAR_FILE, COMMANDS_FILE], state: { ...SIDEBAR_STATE, normal_once_keys: ["<A-o>"], ...(c_group && { tree: C_GROUP_TREE }) } });
+  if (sidebar_first) {
+    const listeners = run.chrome.window_root.listeners.get("keydown")!;
+    const handlers = [...listeners].reverse();
+    listeners.clear();
+    handlers.forEach((handler) => listeners.add(handler));
+  }
+  const plain_collect = async () => {
+    const id = run.send("chrome_hints.collect", { session: 5, window_id: run.chrome.id, colors: "" });
+    await settle();
+    return run.reply(id);
+  };
+  return { ...run, plain_collect };
+}
+const customize = (firefox: Firefox) => sidebar_window(firefox, { url: CUSTOMIZE_URL });
+const selected_page = (run: ReturnType<typeof with_doorhanger>) => (run.chrome.win.gBrowser as unknown as { selectedBrowser: Node }).selectedBrowser;
+const focused_element = (run: ReturnType<typeof with_doorhanger>) => (run.chrome.win as unknown as { document: { commandDispatcher: { focusedElement: unknown } } }).document.commandDispatcher.focusedElement;
+// A sidebar that holds a page of another process, as the AI chat and an add-on's sidebar do.
+const remote_page_in_sidebar = (remote_type: string | null | undefined) => (firefox: Firefox) => {
+  const window = sidebar_window(firefox, { url: "chrome://browser/content/genai/chat.html" });
+  const page = new Node("browser", { isRemoteBrowser: true, remoteType: remote_type, box: box(0, 0, 290, 600) } as never);
+  window.panel.document.documentElement.append(page);
+  window.panel.own();
+  window.focus(page);
+  return window;
+};
+const NO_START_KEY = "Type the hint key to label the prompt";
+
+for (const sidebar_first of [false, true]) {
+  const order = sidebar_first ? "sidebar first" : "chrome hints first";
+  for (const c_group of [false, true])
+    test(`${order}, ${c_group ? "a" : "no"} c group: ;c on the Customize page is no start key for a plain collect`, async () => {
+      const run = with_doorhanger(customize, { sidebar_first, c_group });
+      if (c_group) {
+        typed_at_focus(run, ["c"]);
+        assert.equal(run.held(), "sidebar_once", "c alone started no walk, so the test proves nothing");
+        typed_at_focus(run, ["Escape"]);
+      }
+      type_binding(run);
+      assert.equal(run.held(), undefined, ";c started the walk");
+      assert.equal((await run.plain_collect())?.error, NO_START_KEY);
+    });
+
+  for (const [name, make] of [["history list", history], ["strip", strip_window]] as [string, Make][])
+    test(`${order}: ;c in the ${name} still starts by its token, and its keys are no start key once that start ended`, async () => {
+      const answered = with_doorhanger(make, { sidebar_first });
+      type_binding(answered);
+      assert.equal((await answered.collect_here(5))?.ok, true);
+      const run = with_doorhanger(make, { sidebar_first });
+      type_binding(run);
+      assert.equal(run.tokens().length, 1);
+      typed_at_focus(run, ["Escape"]);
+      assert.equal(run.held(), undefined);
+      assert.equal((await run.plain_collect())?.error, NO_START_KEY);
+    });
+
+  test(`${order}: ;c in the page is a start key`, async () => {
+    const run = with_doorhanger(history, { sidebar_first });
+    run.chrome.focus(selected_page(run));
+    type_binding(run);
+    assert.equal((await run.plain_collect())?.ok, true);
+  });
+
+  test(`${order}: a ; typed on the Customize page and a c typed in the page are no start key`, async () => {
+    const run = with_doorhanger(customize, { sidebar_first });
+    typed_at_focus(run, [";"]);
+    run.chrome.focus(selected_page(run));
+    typed_at_focus(run, ["c"]);
+    assert.equal((await run.plain_collect())?.error, NO_START_KEY);
+  });
+
+  // A crashed or unloaded browser has no process type.
+  const WEB_TYPES = ["web", "webIsolated=https://chat.test", "webIsolated=http://localhost:8080^userContextId=1", "webCOOP+COEP=https://chat.test"];
+  const OTHER_TYPES = ["extension", "privilegedabout", "file", "", null, undefined];
+  for (const [remote_type, counts] of [...WEB_TYPES.map((type) => [type, true] as const), ...OTHER_TYPES.map((type) => [type, false] as const)])
+    test(`${order}: ;c in a remote page in the sidebar of process type ${JSON.stringify(remote_type)} is ${counts ? "a" : "no"} start key`, async () => {
+      const run = with_doorhanger(remote_page_in_sidebar(remote_type), { sidebar_first });
+      type_binding(run);
+      const reply = await run.plain_collect();
+      assert.deepEqual([reply?.ok, reply?.error], counts ? [true, undefined] : [false, NO_START_KEY]);
+    });
+
+  // The sidebar takes each key of the walk, so chrome hints see them only when their listener runs first.
+  test(`${order}: ;c in the walk after <A-o> on the Customize page is ${sidebar_first ? "no" : "a"} start key`, async () => {
+    const run = with_doorhanger(customize, { sidebar_first, c_group: true });
+    const target = focused_element(run);
+    run.chrome.press("o", { altKey: true, target, originalTarget: target } as never);
+    assert.equal(run.held(), "sidebar_once");
+    type_binding(run);
+    const reply = await run.plain_collect();
+    assert.deepEqual([reply?.ok, reply?.error], sidebar_first ? [false, NO_START_KEY] : [true, undefined]);
+  });
+}
 
 // ---- Page hint keys: the page tree's hint keys typed in the sidebar start the page session, and the extension names its action.
 

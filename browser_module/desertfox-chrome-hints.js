@@ -1275,10 +1275,18 @@
     // This is no token as a chrome-focus start makes: the start comes back from the content script, which never sees what the module made.
     const start_keys = new WeakMap();
 
-    // `record.typed`: the window's last keys that went on to the page, as many as the longest binding. A key typed in a field empties it, since there it types text.
+    // A panel of the sidebar, a page there outside a web content process (an add-on's, a crashed one) or the vertical strip has the focus, so no content script hears the key. With a holder it is the one-shot walk's (`<A-o>`), whose hint binding the extension starts with a plain collect.
+    function key_in_sidebar(win) {
+      const focused = core.keys_held_by(win) === undefined ? core.focused_element(win) : undefined;
+      // A web page in the sidebar, such as the AI chat, can run content scripts, so its keys count as a tab's page keys do.
+      if (focused?.isRemoteBrowser === true && String(focused.remoteType ?? "").startsWith("web")) return false;
+      return focused != null && (focused.ownerDocument === win.SidebarController?.browser?.contentDocument || in_vertical_strip(win, focused));
+    }
+
+    // `record.typed`: the window's last keys that went on to the page, as many as the longest binding. A key typed in a field empties it, since there it types text. So does one typed in the sidebar (`key_in_sidebar`).
     function note_start_key(win, record, bindings, event) {
       if (event.repeat) return;
-      if (bindings.length === 0 || field_focused(win)) {
+      if (bindings.length === 0 || field_focused(win) || key_in_sidebar(win)) {
         record.typed = [];
         return;
       }
