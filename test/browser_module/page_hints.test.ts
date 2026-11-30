@@ -153,7 +153,7 @@ test("no start comes from a key a script made, from a page the module does not l
   const { build } = preferences();
   const synthetic = start_on("about:preferences", build);
   assert.equal(synthetic.hint_key("f", 0, key_event("f", { isTrusted: false })), false);
-  for (const [url, options] of [["about:logins", {}], ["about:memory", {}], ["about:crashes", {}], ["about:profiling", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
+  for (const [url, options] of [["about:logins", {}], ["about:preferences", { remote: true }], ["about:preferences", { principal: { isSystemPrincipal: false } }]] as const) {
     const run = start_on(url, preferences().build, options);
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), false, `${url} ${JSON.stringify(options)}`);
     assert.equal(run.hint_key(), false, `${url} ${JSON.stringify(options)}`);
@@ -931,7 +931,7 @@ function view_row(top: number, href: string) {
 }
 
 test("the pages of the allowlist's later rows are labelled in the parent process and only there", () => {
-  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:debugging#/runtime/this-firefox"]) {
+  for (const url of ["about:firefoxview", "about:firefoxview#history", "about:opentabs", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:debugging#/runtime/this-firefox", "about:memory", "about:crashes", "about:profiling"]) {
     const run = start_on(url, () => {});
     assert.equal(run.core.page_hints()!.handles(run.chrome.browser), true, url);
     for (const options of [{ remote: true }, { principal: { isSystemPrincipal: false } }]) {
@@ -1001,6 +1001,62 @@ test("on about:unloads the Unload button waits for Enter and the rest of the all
     assert.equal((await session.pick(target))?.ok, true);
     assert.equal(target.clicks, 1, `${url}: a pick waited`);
   }
+});
+
+const checkbox = (left: number, top: number) => {
+  const box_node = el("input", left, top, { type: "checkbox" });
+  box_node.setAttribute("type", "checkbox");
+  return box_node;
+};
+// The fake DOM's selectors know no [role=...], so the row answers the two selectors the feature asks.
+const tree_row = (left: number, top: number) => {
+  const row = el("span", left, top, { className: "hasKids", text: "https://secret.test/ (tab)" });
+  return Object.assign(row, { matches: (selector: string) => selector === ".hasKids" || selector.split(",").some((part) => part.trim() === "[role=button]") });
+};
+
+test("on about:memory, about:crashes and about:profiling a button waits for Enter and a tree row, checkbox, field or web link clicks at once", async () => {
+  const make = (url: string) => {
+    const waits: Record<string, Node> = { button: el("button", 20, 20, { text: "Measure" }) };
+    const at_once: Record<string, Node> = {
+      checkbox: checkbox(120, 20),
+      field: field(220, 20),
+      link: link("https://crash-stats.mozilla.org/report/index/x", 320, 20),
+    };
+    if (url === "about:memory") at_once.tree_row = tree_row(420, 20);
+    return { waits, at_once };
+  };
+  for (const url of ["about:memory", "about:crashes", "about:profiling"]) {
+    const kinds = make(url);
+    const all = { ...kinds.waits, ...kinds.at_once };
+    for (const name of Object.keys(all)) {
+      const parts = make(url);
+      const target = { ...parts.waits, ...parts.at_once }[name]!;
+      const run = start_on(url, (root) => root.append(...Object.values({ ...parts.waits, ...parts.at_once })));
+      const { pick } = await labelled_session(run, 5);
+      assert.equal((await pick(target))?.ok, true, `${url} ${name}`);
+      if (name in kinds.waits) {
+        assert.equal(target.clicks, 0, `${url}: a pick of the ${name} ran with no Enter`);
+        assert.ok(run.marked(), `${url}: no mark on the ${name}`);
+        run.chrome.clock.now += DWELL_MS;
+        assert.ok(run.chrome.press("Enter").prevented);
+      }
+      // A field takes the focus, as a click on it would.
+      const ran = name === "field" ? (target as Node & { focused: number }).focused : target.clicks;
+      assert.equal(ran, 1, `${url}: the ${name} ${name in kinds.waits ? "did not run on Enter" : "waited"}`);
+    }
+  }
+});
+
+test("about:memory sends the text of a button and none of a tree row", async () => {
+  const measure = el("button", 20, 20, { text: "Measure" });
+  const row = tree_row(200, 20);
+  const run = start_on("about:memory", (root) => root.append(measure, row), {}, PICKER_STATE);
+  run.hint_key();
+  await run.collect(5);
+  const by_id = new Map(run.pushes("chrome_hints.texts").flatMap((push) => JSON.parse(push.texts as string) as [number, string][]));
+  assert.equal(by_id.get(run.id_of(5, measure)!), "Measure");
+  assert.ok(run.id_of(5, row), "the tree row got no label");
+  assert.equal(by_id.has(run.id_of(5, row)!), false, "a tree row's text left the module");
 });
 
 test("on about:support, about:profiles, about:processes and about:debugging every pick waits for Enter, whatever the element, and another key cancels it", async () => {
@@ -1864,7 +1920,7 @@ test("a line start refuses a tab that is gone or not selected, a window not in f
   assert.equal((await another_start()).reply?.error, "The tab that asked is no longer selected");
   assert.equal(another.held(), undefined);
 
-  for (const url of ["about:logins", "about:memory"]) {
+  for (const url of ["about:logins", "about:protections"]) {
     const unlabeled = start_on(url, preferences().build);
     assert.equal((await line_start(unlabeled)()).reply?.error, "Hints do not run on this page", url);
     assert.equal(unlabeled.held(), undefined, url);
@@ -2233,7 +2289,7 @@ test("item mode's press clicks a plain control at once and marks one that grants
 
 test("item mode's press does nothing on a page outside the allowlist, on a gone element or where the module may not act", () => {
   const button_node = el("button", 20, 20);
-  const run = start_on("about:memory", (root) => root.append(button_node));
+  const run = start_on("about:logins", (root) => root.append(button_node));
   const press = (run.core.page_hints() as unknown as { press(win: unknown, element: unknown): boolean }).press;
   assert.equal(press(run.chrome.win, button_node), false);
   assert.equal(button_node.clicks, 0);

@@ -142,18 +142,17 @@ export async function run_cases(context) {
     expect(where["about:newtab"].remote === true && where["about:newtab"].labelled === true, `about:newtab is not a labelled content-process page: ${JSON.stringify(where["about:newtab"])}`);
   });
 
-  await run_case("the later pages of the allowlist run in the parent process, and about:memory, about:crashes and about:profiling stay unlabelled", async () => {
+  await run_case("the later pages of the allowlist run in the parent process, including about:memory, about:crashes and about:profiling, which have the system principal", async () => {
     await home("ph_process_more");
     const where = {};
     for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling"]) {
       await open_tab(url);
       await sleep(300);
-      where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
+      where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, system: b.contentPrincipal.isSystemPrincipal, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
       await close_selected_tab();
     }
     console.log(`more page processes: ${JSON.stringify(where)}`);
-    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging"]) expect(where[url].remote === false && where[url].labelled === true, `${url} is not a labelled parent-process page: ${JSON.stringify(where[url])}`);
-    for (const url of ["about:memory", "about:crashes", "about:profiling"]) expect(where[url].labelled === false, `${url} got page hints: ${JSON.stringify(where[url])}`);
+    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling"]) expect(where[url].remote === false && where[url].system === true && where[url].labelled === true, `${url} is not a labelled parent-process page with the system principal: ${JSON.stringify(where[url])}`);
   });
 
   await tab_case("on about:preferences f labels the page in the window's layer, the bar says HINT, a label picks a section and then a checkbox in it", async () => {
