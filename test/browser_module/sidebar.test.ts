@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BROWSER_MODULE_PROTOCOL_VERSION, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import { create_browser_module } from "../../src/background/browser_module.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, EXTENSION_TO_MODULE_KINDS, MODULE_TO_EXTENSION_KINDS, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_message_list, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
@@ -2662,18 +2663,64 @@ test("a request for a tab that is gone, a horizontal strip or an unknown window 
   assert.deepEqual([reply.ok, reply.error], [false, "The vertical tab strip is not on"]);
 });
 
-test("/ in the strip asks the extension for the find line over the selected tab and opens the all tabs panel only when the ask is refused", async () => {
-  const { press, sent, all_tabs_panel, tab_id, firefox } = find_setup();
+// The two texts of an extension that does not know `strip_find.ask`, read from the real sources: the message list check, and the background's reply for a listed kind with no handler.
+async function unknown_kind_texts(): Promise<[string, string]> {
+  const ask = { v: 1, id: "n1", kind: "strip_find.ask", args: { tab_id: 1 } };
+  const without_ask = Object.fromEntries(Object.entries(MODULE_TO_EXTENSION_KINDS).filter(([kind]) => kind !== "strip_find.ask"));
+  const checked = validate_message_list([ask], without_ask, Date.now());
+  assert.ok(checked.ok);
+  const data = new Map<string, unknown>([[BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, [ask]]]);
+  const session = {
+    get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
+    set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value))),
+    remove: async () => undefined,
+  };
+  const background = create_browser_module({ session: session as never, is_on: async () => true, read_disabled: async () => false, read_keymap: async () => undefined, read_tab_records: async () => ({}), check_args: (() => ({ ok: true })) as never, kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS }, handlers: {}, now: () => 0, later: () => undefined });
+  background.read_messages();
+  await background.tab_changed("0", undefined);
+  await background.tab_changed("0", undefined);
+  const replies = (data.get(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as { error?: string }[];
+  return [checked.value.refused[0]!.error, replies[0]!.error!];
+}
+
+// The module's reply to the ask, written as the extension would.
+async function answer_ask(setup_result: ReturnType<typeof find_setup>, error: string) {
+  const { sent, firefox } = setup_result;
+  const ask = sent("strip_find.ask").at(-1)!;
+  const list = (plain(firefox.read_holder(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as unknown[]).slice(-10);
+  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, sent_at: Date.now(), reply_to: ask.id, ok: false, error }]);
+  await settle();
+  await settle();
+}
+
+test("/ in the strip asks the extension for the find line over the selected tab and opens no panel while the ask is pending", async () => {
+  const { press, sent, all_tabs_panel, tab_id } = find_setup();
   assert.ok(press("/").prevented);
   await settle();
   assert.deepEqual(sent("strip_find.ask").map((message) => message.args), [{ tab_id }]);
   assert.deepEqual(all_tabs_panel, []);
-  const ask = sent("strip_find.ask")[0]!;
-  const list = (plain(firefox.read_holder(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as unknown[]).slice(-10);
-  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, sent_at: Date.now(), reply_to: ask.id, ok: false, error: "no handler for this kind" }]);
-  await settle();
-  await settle();
-  assert.deepEqual(all_tabs_panel, [1], "an extension without the strip find left / with no effect");
+});
+
+test("an extension that does not know the strip find, by either real text, gets the all tabs panel", async () => {
+  for (const error of await unknown_kind_texts()) {
+    const env = find_setup();
+    env.press("/");
+    await settle();
+    await answer_ask(env, error);
+    assert.deepEqual(env.all_tabs_panel, [1], error);
+  }
+});
+
+test("any other refusal of the ask opens no panel and logs its text once per text", async () => {
+  const env = find_setup();
+  for (const error of ["the module shut down", "the request is too old", "The tab that asked is gone", "The tab that asked is gone", "Find is off in private tabs"]) {
+    env.press("/");
+    await settle();
+    await answer_ask(env, error);
+  }
+  assert.deepEqual(env.all_tabs_panel, []);
+  const logged = env.firefox.errors.filter((line) => line.includes("the strip find was refused"));
+  assert.deepEqual(logged.map((line) => line.split(": ").at(-1)), ["the module shut down", "the request is too old", "The tab that asked is gone", "Find is off in private tabs"]);
 });
 
 test("/ in a panel still focuses the search box and asks the extension for nothing", async () => {
