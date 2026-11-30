@@ -157,10 +157,15 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
       for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (PrivateBrowsingUtils.isWindowPrivate(w)) w.close();
       if (${focus_main}) [...Services.wm.getEnumerator("navigator:browser")].find((w) => !PrivateBrowsingUtils.isWindowPrivate(w))?.focus();
     })()`);
-  // Turns vertical tabs off and leaves a page focused. Leaving the vertical strip drops the focus it held into the chrome, where no page has it, so the page takes the focus last, once the strip is horizontal. A teardown or case that does other cleanup runs it before this.
+  // Turns vertical tabs off, hides the launcher and leaves a page focused. Leaving the vertical strip drops the focus it held into the chrome, where no page has it, so the page takes the focus last, once the strip is horizontal. A teardown or case that does other cleanup runs it before this.
   const turn_vertical_tabs_off = async () => {
     await chrome(`(async () => Services.prefs.clearUserPref("sidebar.verticalTabs"))()`);
     await poll_until("the strip to turn horizontal", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === false)()`));
+    // Firefox leaves the launcher on screen when the strip turns horizontal. `ee` then focuses its buttons and opens no panel, so a later piece that expects a hidden sidebar fails.
+    // `launcherVisible` has no setter, so this sets the private field behind it.
+    const launcher_field_found = await chrome(`(async () => { const state = ${W}.SidebarController._state; if (!state || !("userLauncherVisible" in state)) return false; state.userLauncherVisible = false; return true; })()`);
+    expect(launcher_field_found === true, "Firefox internal broken: SidebarController._state.userLauncherVisible is gone, so the launcher cannot be hidden");
+    await poll_until("the launcher to hide", () => chrome(`(async () => ${W}.SidebarController.launcherVisible === false)()`));
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; w.focus(); w.gBrowser.selectedBrowser.focus(); })()`);
   };
   return { turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
