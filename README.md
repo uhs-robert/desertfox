@@ -75,9 +75,15 @@ The host also installs a `desertfox` shell command. See [The desertfox shell com
 
 ### Browser module (optional)
 
-The browser module is a set of small scripts for Linux. You install them yourself, with `sudo`, into the folder where Firefox loads its startup scripts. DesertFox never installs or loads them. You do not need the module. It gives DesertFox the keys on pages where Firefox blocks extensions: tab and scroll keys, hints (also on Firefox's own buttons with `;c`), item mode, caret mode, sidebar and DevTools keys, and a status bar.
+Firefox blocks extensions on its own pages, so a key like `J` does nothing on the settings page, a PDF or addons.mozilla.org. The browser module lifts that limit and takes your keys into Firefox itself:
 
-See [docs/browser-module.md](docs/browser-module.md) to install it, turn it on, remove it and recover from a problem.
+- Move through locked pages. Tab, scroll, search and most other keys work on `about:` pages, in the PDF viewer, in Reader View and on addons.mozilla.org. Tab and scroll keys also work on a tab that has not started loading.
+- Press any Firefox button from the keyboard. `;c` labels the toolbars, tabs, menus, dialogs and the downloads panel.
+- Walk Firefox's own lists with `j` and `k`: the sidebar, vertical tabs, DevTools trees, menus, the Library and the print dialog.
+- Work in splits. Open, close and resize them, and move the focus between the page, the sidebar, the other pane and DevTools.
+- See where you are. The window gets a status bar and a colored edge on the focused region.
+
+It runs on Linux and installs with `sudo`. See [docs/browser-module.md](docs/browser-module.md) to install it, turn it on, remove it and recover from a problem.
 
 ### From source
 
