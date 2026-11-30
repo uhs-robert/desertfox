@@ -1,4 +1,4 @@
-// The which-key panel the browser module draws for the sidebar's own prefixes: g in the history list (gg and gB) and g and y in a tab range of the vertical strip.
+// The which-key panel the browser module draws for the sidebar's own prefixes: g in the history list (gg) and g and y in a tab range of the vertical strip.
 // The sidebar tells the core its held keys (`set_pending_keys`), and the panel lists that table's rows, not the normal Go group. Escape, a second key, a tab switch and closing the sidebar hide it.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -59,8 +59,8 @@ export async function run_cases(context) {
     return panel_now();
   };
   const gone = (what) => explain(poll_until(`the panel to go: ${what}`, async () => (await panel_now()) === null, { timeout_ms: 2000 }));
-  // The sidebar's g lists gg and gB only, not the Go group.
-  const sidebar_g = (panel) => panel.title === "+Go" && panel.rows.length === 2 && panel.rows.some((row) => row.startsWith("g") && row.endsWith("First row")) && panel.rows.some((row) => row.startsWith("B"));
+  // The sidebar's g lists gg only, not the Go group.
+  const sidebar_g = (panel) => panel.title === "+Go" && panel.rows.length === 1 && panel.rows.some((row) => row.startsWith("g") && row.endsWith("First row"));
 
   await setup("turn the module on, open two pages and wait for the state's sidebar panels", async () => {
     await steps.turn_on_module();
