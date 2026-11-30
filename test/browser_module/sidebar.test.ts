@@ -1181,7 +1181,7 @@ test("a held chord's auto-repeat neither ends the hold nor starts a new one", ()
 
 // ---- The hint start: the sidebar matches the `hint.browser` binding and calls the start chrome hints lend.
 
-const HINT_KEYS = [["g", "B"]];
+const HINT_KEYS = [[";", "c"]];
 const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
 
 // Lends what chrome hints lend, with a start that records its calls and answers `answer`. The matcher stands in for chrome hints' own, with its shape: the keys held, `done` and `keys` for a whole binding.
@@ -1200,24 +1200,34 @@ function with_lent_start(run: ReturnType<typeof setup>, answer = true, page_keys
   return calls;
 }
 
-test("gB in a panel list starts the lent hints with the whole binding, though the sidebar took the g for gg", () => {
+test(";c in a panel list starts the lent hints with the whole binding, and gg still works after it", () => {
   const run = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const calls = with_lent_start(run);
   run.focus(panel_row(run.panel_doc));
-  assert.ok(run.press("g").prevented, "the g of gg was not taken");
+  assert.ok(run.press(";").prevented, "the first ; was not held");
   assert.equal(calls.length, 0);
-  const second = run.press("B");
+  const second = run.press("c");
   assert.ok(second.prevented);
   assert.equal(calls.length, 1);
-  assert.deepEqual([calls[0]!.keys, calls[0]!.window], ["g B", run.win]);
+  assert.deepEqual([calls[0]!.keys, calls[0]!.window], ["; c", run.win]);
   assert.equal((calls[0]!.event as { isTrusted: boolean }).isTrusted, true);
   run.run_timers();
   assert.deepEqual(run.typed, [], "the binding moved the list");
   run.press("g");
   assert.ok(run.press("g").prevented);
   run.run_timers();
-  assert.deepEqual(run.typed, ["Home"], "gg stopped working after a gB");
+  assert.deepEqual(run.typed, ["Home"], "gg stopped working after a ;c");
   assert.equal(calls.length, 1);
+});
+
+test("on the Customize page the second key of ;c falls through to the walk and starts no hints", () => {
+  const tree = { children: { f: "forward", c: { children: { w: "forward" } } }, line_keys: [] };
+  const run = once_setup({ panel_url: CUSTOMIZE_URL, written: state({ tree, normal_once_keys: ["<A-o>"], chrome_hint_keys: HINT_KEYS }) });
+  const calls = with_lent_start(run, true, [["f"]]);
+  run.focus(make_node(run.panel_doc, "input", { type: "checkbox" }));
+  assert.equal(run.press(";").prevented, false);
+  assert.equal(run.press("c").prevented, true);
+  assert.equal(calls.length, 0);
 });
 
 test("on the Customize page a hint key starts no hints and is not walked, while another unbound key still is", () => {
@@ -1228,33 +1238,33 @@ test("on the Customize page a hint key starts no hints and is not walked, while 
   run.focus(make_node(run.panel_doc, "input", { type: "checkbox" }));
   assert.equal(run.press("f").prevented, false, "f was walked on Customize");
   assert.equal(run.press("g").prevented, true);
-  assert.equal(run.press("B").prevented, false, "gB was taken on Customize");
+  assert.equal(run.press(";").prevented, false, ";c was taken on Customize");
   assert.deepEqual([calls.length, page_calls.length], [0, 0]);
   assert.ok(run.press("t").prevented, "an unbound key that is no hint key stopped falling through");
 });
 
-test("gB in the vertical strip starts the lent hints", () => {
+test(";c in the vertical strip starts the lent hints", () => {
   const run = setup({ vertical: true, written: state({ chrome_hint_keys: HINT_KEYS }) });
   const calls = with_lent_start(run);
   run.focus(run.strip_tabs[0]!);
-  assert.ok(run.press("g").prevented);
-  assert.ok(run.press("B").prevented);
+  assert.ok(run.press(";").prevented);
+  assert.ok(run.press("c").prevented);
   assert.equal(calls.length, 1);
 });
 
-test("a g typed before the one-shot chord does not join a B typed after the sequence, and gB works again after it", async () => {
+test("a ; typed before the one-shot chord does not join a c typed after the sequence, and ;c works again after it", async () => {
   const run = once_setup({ written: state({ tree: ONCE_TREE, normal_once_keys: ["<A-o>"], chrome_hint_keys: HINT_KEYS }) });
   const calls = with_lent_start(run);
   run.focus(panel_row(run.panel_doc));
-  run.press("g");
+  run.press(";");
   assert.ok(run.press("o", { altKey: true }).prevented);
   assert.equal(run.held(), "sidebar_once");
   assert.ok(run.press("Escape").prevented);
   assert.equal(run.held(), undefined);
-  run.press("B");
-  assert.deepEqual(calls, [], "the g from before the sequence started hints");
-  run.press("g");
-  run.press("B");
+  run.press("c");
+  assert.deepEqual(calls, [], "the ; from before the sequence started hints");
+  run.press(";");
+  run.press("c");
   assert.equal(calls.length, 1);
 });
 
@@ -1262,41 +1272,41 @@ test("a binding that is not whole, one typed in the search box, a refused start 
   const half = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const half_calls = with_lent_start(half);
   half.focus(panel_row(half.panel_doc));
-  half.press("g");
+  half.press(";");
   half.press("j");
-  half.press("B");
-  assert.deepEqual(half_calls, [], "g j B counted as gB");
+  half.press("c");
+  assert.deepEqual(half_calls, [], "; j c counted as ;c");
   half.run_timers();
   assert.deepEqual(half.typed, ["ArrowDown"]);
 
   const field = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const field_calls = with_lent_start(field);
   field.focus(make_node(field.panel_doc, "input", { type: "search" }));
-  field.press("g");
-  assert.equal(field.press("B").prevented, false);
+  field.press(";");
+  assert.equal(field.press("c").prevented, false);
   assert.deepEqual(field_calls, []);
 
   const refused = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const refused_calls = with_lent_start(refused, false);
   refused.focus(panel_row(refused.panel_doc));
-  refused.press("g");
-  assert.equal(refused.press("B").prevented, false, "a refused start still took the key");
+  refused.press(";");
+  assert.equal(refused.press("c").prevented, false, "a refused start still took the key");
   assert.equal(refused_calls.length, 1);
 
   const none = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   none.focus(panel_row(none.panel_doc));
-  none.press("g");
-  assert.equal(none.press("B").prevented, false);
+  none.press(";");
+  assert.equal(none.press("c").prevented, false);
 
   const unbound = setup();
   const unbound_calls = with_lent_start(unbound);
   unbound.focus(panel_row(unbound.panel_doc));
-  unbound.press("g");
-  unbound.press("B");
+  unbound.press(";");
+  unbound.press("c");
   assert.deepEqual(unbound_calls, []);
 });
 
-test("a page hint key goes to the lent page start with a count of 0, a two-key one is held and shown as pending, and gB still goes to the gB start", () => {
+test("a page hint key goes to the lent page start with a count of 0, a two-key one is held and shown as pending, and ;c still goes to the ;c start", () => {
   const run = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const page_calls: Record<string, unknown>[] = [];
   const calls = with_lent_start(run, true, [["F"], [";", "y"]], page_calls);
@@ -1308,8 +1318,8 @@ test("a page hint key goes to the lent page start with a count of 0, a two-key o
   assert.ok(run.press("y").prevented);
   assert.deepEqual(page_calls.map(({ keys }) => keys), ["F", "; y"]);
   assert.equal(pending_of(run), null);
-  run.press("g");
-  run.press("B");
+  run.press(";");
+  run.press("c");
   assert.deepEqual([calls.length, page_calls.length], [1, 2]);
 });
 

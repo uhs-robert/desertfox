@@ -1,5 +1,5 @@
 // DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
-// In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, gB and f still label the dialog, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line. gi, ]i and v move no focus into the tab page under the dialog.
+// In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, ;c and f still label the dialog, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line. gi, ]i and v move no focus into the tab page under the dialog.
 // With the preview focused, G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
 // The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
 import { CTRL } from "./harness.mjs";
@@ -85,12 +85,12 @@ export async function run_cases(context) {
     expect(await dialog_open(), "a scroll key closed the dialog");
   });
 
-  await run_case("in the print settings gB and f label the dialog, and Escape ends the labels with the dialog still open", async () => {
+  await run_case("in the print settings ;c and f label the dialog, and Escape ends the labels with the dialog still open", async () => {
     await open_print("pd_hints");
     on_teardown(async () => {
       if ((await layers()) > 0) await press_keys("-k", "Escape");
     });
-    for (const keys of [["g", "B"], ["f"]]) {
+    for (const keys of [[";", "c"], ["f"]]) {
       await press_keys(...keys);
       await poll_until(`${keys.join("")}: the labels to show`, async () => (await layers()) > 0, { timeout_ms: 4000 });
       await press_keys("-k", "Escape");
