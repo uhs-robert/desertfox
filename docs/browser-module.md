@@ -28,6 +28,8 @@ Then turn on both switches and restart Firefox:
 
 The module does nothing until both are on. `browser_module_pages` is on by default and works once `browser_module` is on.
 
+While the pref `desertfox.browser_module.enabled` is on, the module also accepts Firefox's hidden-tabs notice (Keep Tabs Hidden) for DesertFox only, so the workspace keys open no notice. That choice stays in Firefox when you turn the pref off.
+
 ## Uninstall
 
 ```
