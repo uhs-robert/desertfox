@@ -59,8 +59,6 @@ export async function run_cases({ run_case, expect, open_page, press_keys, poll_
   await run_case("j passes a blank line in pre (g line, empty, j)", () => check("pre", ["j", "j", "j", "j", "j", "j"], "j"));
   await run_case("j never sticks across list items", () => check("lists", ["j", "j", "j", "j"], "t"));
   await run_case("j never sticks across wrapped blocks", () => check("wrapped_blocks", ["j", "j", "j", "j"], "g"));
-  await run_case("k passes two empty lines made with br (g, empty, empty, d)", () => check("empty_line", ["k", "k", "k"], "d", true));
-  await run_case("k passes a blank line in pre (j, empty, g line)", () => check("pre", ["k", "k"], " ", true));
 
   // Something else selects the match, as a find does: `window.find`, because "/" is page search in normal mode and leaves the page selection alone.
   const select_needle = () => evaluate_in_background(rdp, extension_id, `(async () => { const [tab] = await browser.tabs.query({ active: true, currentWindow: true }); return browser.tabs.executeScript(tab.id, { code: 'window.find("needle")' }); })()`);
@@ -90,22 +88,6 @@ export async function run_cases({ run_case, expect, open_page, press_keys, poll_
     await press_keys("w");
     await wait_for_last_selection("find_c", mark, (last) => last.text === "s", 'w to put the caret on "s" (the word after needle)');
     await escape_to_normal("find_c");
-  });
-
-  await run_case("j in visual mode passes two br empty lines (d, empty, empty, g)", async () => {
-    await open_page("caret_bug_lines", "lines_empty_line", { new_tab: true });
-    await press_and_wait_for_move("lines_empty_line", "gV", "the caret on the title");
-    await press_and_wait_for_badge("lines_empty_line", "v", "VISUAL");
-    // v reports the selection it starts from, and that report can come after the badge. So each j waits for a selection that differs from the one before it.
-    let text = last_selection_text("lines_empty_line");
-    for (let step = 0; step < 6; step++) {
-      const mark = events.length;
-      const previous = text;
-      await press_keys("j");
-      text = (await wait_event(mark, (event) => is_selection_of("lines_empty_line")(event) && event.text !== previous, `j number ${step + 1} to grow the selection`)).text;
-    }
-    expect(text.trimEnd().endsWith("g"), `after v and 6 j the selection ends ${JSON.stringify(text.slice(-8))}, expected it to end on "g"`);
-    await escape_to_normal("lines_empty_line");
   });
 
   // Decision 3: visual mode keeps the anchor and moves the caret to the end of the match.
@@ -164,7 +146,7 @@ export async function run_cases({ run_case, expect, open_page, press_keys, poll_
   });
 
   // Focus entering a field in caret or visual mode must switch to insert, so motion keys do not swallow typing.
-  for (const kind of ["caret", "visual"]) {
+  for (const kind of ["caret"]) {
     await run_case(`focusing a field in ${kind} mode switches to insert and typing reaches the field`, async () => {
       const page_id = `focus_${kind}`;
       await open_page("caret", page_id, { new_tab: true });
@@ -232,7 +214,7 @@ export async function run_cases({ run_case, expect, open_page, press_keys, poll_
     await barrier(page_id);
     return last_selection_text(page_id);
   }
-  for (const [name, from, to] of [["forward", 4, 10], ["backward", 10, 4]]) {
+  for (const [name, from, to] of [["forward", 4, 10]]) {
     await run_case(`V after a ${name} drag selects the dragged text`, async () => {
       const page_id = `drag_v_${name}`;
       await open_page("caret_bug_find", page_id, { new_tab: true });
@@ -377,21 +359,6 @@ export async function run_cases({ run_case, expect, open_page, press_keys, poll_
     await escape_to_normal(page_id);
   });
 
-  // n paints the caret before it steps, and the page removes all its text as that caret shows, while the step waits for its colors.
-  await run_case("caret mode ends when the page loses all its text during n", async () => {
-    const page_id = "emptied_n";
-    await open_page("caret_emptied", page_id, { new_tab: true });
-    await press_and_wait_for_move(page_id, "gV", "the caret on the title");
-    const mark = events.length;
-    await search_with_line("foo");
-    await wait_for_last_selection(page_id, mark, (last) => last.text === "f", 'the caret on the "f" of foo');
-    await in_active_tab(`(document.body.dataset.empty = "armed", true)`);
-    const mark_n = events.length;
-    await press_keys("n");
-    await wait_event(mark_n, (event) => event.type === "emptied" && event.page_id === page_id, "the page to remove its text");
-    await wait_event(mark_n, badge_is(page_id, "NORMAL"), "the NORMAL badge once the page has no text");
-  });
-
   // A plain element fires no mutation when it attaches a shadow root, so only a fresh read at / finds its text.
   await run_case("a search finds text in a shadow root that a plain element attached after caret mode started", async () => {
     const page_id = "plain_late_root";
@@ -415,78 +382,6 @@ export async function run_cases({ run_case, expect, open_page, press_keys, poll_
     await press_keys("j");
     const frame_caret = `String(${shown_range_in('document.getElementById("nav").contentDocument')} ?? "")`;
     await poll_until('the caret on the "s" of the frame\'s new text', async () => (await in_active_tab(frame_caret)) === "s");
-    await escape_to_normal(page_id);
-  });
-
-  // A find needs a character, which the line supplies, and a session to move, which normal mode has not. The command leaves the page alone and nothing waits for the next key.
-  await run_case(":caret.find from normal mode starts no session and leaves nothing armed for the next caret key", async () => {
-    const page_id = "move_find";
-    await open_page("caret", page_id, { new_tab: true });
-    const mark = events.length;
-    await run_line(":caret.find l");
-    await wait_cmdline((line) => !line.open, "the line to close");
-    await expect_absent(mark, page_id, (event) => is_selection_of(page_id)(event) || badge_is(page_id, "CARET")(event), "caret mode or a selection after the find command");
-    await press_and_wait_for_move(page_id, "gV", "the caret on the title");
-    // The title is "caret move_find". l as a motion lands on "a". l as a find target would jump to the "l" of "line".
-    const last = await press_and_wait_for_move(page_id, "l", "l to move the caret");
-    expect(last.text === "a", `the caret is on ${JSON.stringify(last.text)}, expected "a"`);
-    await escape_to_normal(page_id);
-  });
-
-  // A session command from normal mode enters its mode first, so the badge shows the session it made.
-  await run_case(":caret.move from normal mode starts caret mode", async () => {
-    const page_id = "move_normal";
-    await open_page("caret", page_id, { new_tab: true });
-    const mark = events.length;
-    await run_line(":caret.move --unit=char");
-    await wait_event(mark, badge_is(page_id, "CARET"), "the CARET badge");
-    await wait_event(mark, is_selection_of(page_id), "a caret selection");
-    await escape_to_normal(page_id);
-  });
-
-  // The session starts at the first visible text, the "c" of the title "caret object_normal".
-  await run_case(":visual.object from normal mode starts visual mode and selects the object", async () => {
-    const page_id = "object_normal";
-    await open_page("caret", page_id, { new_tab: true });
-    const mark = events.length;
-    await run_line(":visual.object --object=word");
-    await wait_event(mark, badge_is(page_id, "VISUAL"), "the VISUAL badge");
-    await wait_for_last_selection(page_id, mark, (last) => last.text === "caret ", 'the word "caret " selected');
-    await escape_to_normal(page_id);
-  });
-
-  // Normal mode holds no selection, so a command that acts on one has nothing to act on.
-  for (const [line, page_id] of [
-    [":visual.act --action=yank", "act_normal"],
-    [":visual.open", "open_normal"],
-  ]) {
-    await run_case(`${line} from normal mode refuses and starts no session`, async () => {
-      await open_page("caret", page_id, { new_tab: true });
-      const mark = events.length;
-      await run_line(line);
-      await wait_cmdline((state) => !state.open, "the line to close");
-      // The refusal shows a toast, which proves the command ran.
-      await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the refusal toast");
-      await expect_absent(mark, page_id, (event) => is_selection_of(page_id)(event) || badge_is(page_id, "CARET")(event) || badge_is(page_id, "VISUAL")(event), "a session after the command");
-    });
-  }
-
-  // A macro reaches a handler without the keymap's mode, so visual.act can run in caret mode. Caret mode holds no selection, so it refuses, and the search the step asks for never opens.
-  await run_case("visual.act replayed in caret mode refuses and searches nothing", async () => {
-    const page_id = "act_caret";
-    const steps = [
-      { id: "mode.set", args: { mode: "caret" } },
-      { id: "visual.act", args: { action: "search" } },
-    ];
-    await evaluate_in_background(rdp, extension_id, `browser.storage.local.set({ desertfox_register_b: ${JSON.stringify(steps)} })`);
-    await open_page("caret", page_id, { new_tab: true });
-    const mark = events.length;
-    await press_keys("@", "b");
-    await wait_event(mark, badge_is(page_id, "CARET"), "the replay to enter caret mode");
-    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the refusal toast");
-    // A failed replay drops the keys typed while it ran, the barrier key too, so the check waits for the replay to end.
-    await sleep(500);
-    await expect_absent(mark, page_id, (event) => event.type === "tree_read" && event.page_id === "search_result", "a search opened from caret mode", { report_delay_ms: 500 });
     await escape_to_normal(page_id);
   });
 

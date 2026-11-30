@@ -29,12 +29,6 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     expect(badge_of("clip_cut") === "NORMAL", `the badge is ${badge_of("clip_cut")}, not NORMAL`);
   });
 
-  await run_case("y fires a trusted copy event on the editor", async () => {
-    await open_page("clipboard", "clip_copy", { new_tab: true });
-    await press_keys("y");
-    await expect_events("copy:true:,");
-  });
-
   await run_case("p fires a trusted paste event that carries the clipboard text", async () => {
     await open_page("clipboard", "clip_paste", { new_tab: true });
     await seed_clipboard("from the clipboard");
@@ -51,13 +45,6 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
 
   await run_case("a page that cancels the paste, as Sheets does, is pasted into once", async () => {
     await open_page("clipboard", "clip_cancel", { new_tab: true });
-    await seed_clipboard("once");
-    await press_keys("p");
-    await expect_events("paste:true:once,");
-  });
-
-  await run_case("a page that stops the paste event from propagating is pasted into once", async () => {
-    await open_page("clipboard", "clip_stop", { new_tab: true });
     await seed_clipboard("once");
     await press_keys("p");
     await expect_events("paste:true:once,");

@@ -6,7 +6,7 @@
 
 # Array bindings: one key, several steps run in order.
 [normal]
-# A prompt in the binding: the command line opens with `open ` typed in (p2_prompts).
+# A prompt in the binding: the command line opens with `open ` typed in.
 "ge" = ":open"
 # The second step scrolls the tab that tab.next made active.
 ",n" = ["tab.next", "scroll.to --percent=0"]

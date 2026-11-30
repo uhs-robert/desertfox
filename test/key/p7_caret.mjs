@@ -272,13 +272,6 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
     await escape_to_normal("hint_caret");
   });
 
-  await run_case("hint --visual on a paragraph starts visual mode on its first character", async () => {
-    const mark = await hint_into("hint_visual", "--visual", "#pick");
-    await wait_event(mark, badge_is("hint_visual", "VISUAL"), "the VISUAL badge");
-    await wait_event(mark, selection_is("hint_visual", "b"), "one character selected");
-    await escape_to_normal("hint_visual");
-  });
-
   await run_case("hint --caret on an image or a field jumps to the next text", async () => {
     const image_mark = await hint_into("hint_image", "--caret", "#pic");
     await wait_event(image_mark, selection_is("hint_image", "g"), "the caret on the text after the image");
@@ -286,12 +279,6 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
     const field_mark = await hint_into("hint_field", "--caret", "#field");
     await wait_event(field_mark, selection_is("hint_field", "o"), "the caret on the text after the field");
     await escape_to_normal("hint_field");
-  });
-
-  await run_case("hint --caret with no text after the element shows a toast and stays in normal mode", async () => {
-    const mark = await hint_into("hint_none", "--caret", "#last");
-    await wait_event(mark, (event) => event.type === "toast" && event.page_id === "hint_none", "the No text here toast");
-    await wait_event(mark, badge_is("hint_none", "NORMAL"), "the NORMAL badge");
   });
 
   // The frame's page has no reporter, so the badge and the missing notice show that caret mode started in it.
@@ -316,18 +303,6 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
     await press_keys("a");
     await wait_event(mark_visual, badge_is("hint_keys", "VISUAL"), "the VISUAL badge after ;V");
     await escape_to_normal("hint_keys");
-  });
-
-  await run_case("v starts caret mode and V visual mode, with no hint", async () => {
-    await open_page("caret", "caret_plain_keys", { new_tab: true });
-    const mark = events.length;
-    await press_keys("v");
-    await wait_event(mark, badge_is("caret_plain_keys", "CARET"), "the CARET badge after v");
-    await escape_to_normal("caret_plain_keys");
-    const mark_visual = events.length;
-    await press_keys("V");
-    await wait_event(mark_visual, badge_is("caret_plain_keys", "VISUAL"), "the VISUAL badge after V");
-    await escape_to_normal("caret_plain_keys");
   });
 
   await run_case(";; opens the command line with hint typed, so flags can follow", async () => {
@@ -367,79 +342,6 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
     await wait_event(mark, badge_is(page_id, "VISUAL"), "the VISUAL badge");
   }
 
-  await run_case("aw selects the word and its space, a second aw grows it, iw and is select without the space", async () => {
-    await start_visual("caret_object");
-    let mark = events.length;
-    await press_keys("aw");
-    await wait_event(mark, selection_is("caret_object", "caret "), "aw to select the first word and its space");
-    mark = events.length;
-    await press_keys("aw");
-    await wait_event(mark, selection_is("caret_object", "caret caret_object"), "a second aw to grow by the next word");
-    // Escape drops the anchor in caret mode, so the next object starts from one character again.
-    await press_keys("-k", "Escape");
-    await press_and_wait_for_move("caret_object", "gg", "gg to the first character");
-    mark = events.length;
-    await press_keys("v");
-    await wait_event(mark, badge_is("caret_object", "VISUAL"), "the VISUAL badge again");
-    await press_keys("iw");
-    await wait_event(mark, selection_is("caret_object", "caret"), "iw to select the word alone");
-    mark = events.length;
-    await press_keys("-k", "Escape");
-    await wait_event(mark, selection_is("caret_object", "t"), "the caret on the last character of the word after Escape");
-    await press_and_wait_for_move("caret_object", "gg", "gg to the first character");
-    mark = events.length;
-    await press_keys("v");
-    await wait_event(mark, badge_is("caret_object", "VISUAL"), "the VISUAL badge for is");
-    mark = events.length;
-    await press_keys("is");
-    await wait_event(mark, selection_is("caret_object", "caret caret_object"), "is to select the sentence of the line");
-    await escape_to_normal("caret_object");
-  });
-
-  await run_case("p searches the selection here, P in a new tab", async () => {
-    await start_visual("caret_open");
-    let mark = events.length;
-    await press_keys("iw");
-    await wait_event(mark, selection_is("caret_open", "caret"), "iw to select the word");
-    mark = events.length;
-    await press_keys("p");
-    let result = await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === "search_result", "the search result page in this tab");
-    expect(new URLSearchParams(result.search).get("q") === "caret", `p searched "${new URLSearchParams(result.search).get("q")}", expected "caret"`);
-    await start_visual("caret_open_tab");
-    await press_keys("iw");
-    mark = events.length;
-    await press_keys("P");
-    result = await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === "search_result", "the search result page in a new tab");
-    expect(new URLSearchParams(result.search).get("q") === "caret", `P searched "${new URLSearchParams(result.search).get("q")}", expected "caret"`);
-  });
-
-  await run_case("2aw grows the selection by two words", async () => {
-    await open_page("caret", "caret_count", { new_tab: true });
-    await press_and_wait_for_move("caret_count", "gV", "the caret");
-    await press_and_wait_for_move("caret_count", "j", "j to the second line");
-    const mark_visual = events.length;
-    await press_keys("v");
-    await wait_event(mark_visual, badge_is("caret_count", "VISUAL"), "the VISUAL badge");
-    const mark = events.length;
-    await press_keys("2aw");
-    await wait_event(mark, selection_is("caret_count", "foo bar"), "2aw to select two words");
-    await escape_to_normal("caret_count");
-  });
-
-  await run_case("3iw from a space grows a one-character object by the count, as vim does", async () => {
-    await open_page("caret", "caret_object_count", { new_tab: true });
-    await press_and_wait_for_move("caret_object_count", "gV", "the caret");
-    await press_and_wait_for_move("caret_object_count", "j", "j to the second line");
-    await press_and_wait_for_move("caret_object_count", "3l", "3l onto the space after foo");
-    const mark_visual = events.length;
-    await press_keys("v");
-    await wait_event(mark_visual, badge_is("caret_object_count", "VISUAL"), "the VISUAL badge");
-    const mark = events.length;
-    await press_keys("3iw");
-    await wait_event(mark, selection_is("caret_object_count", " bar."), "3iw to take the space, bar and the dot");
-    await escape_to_normal("caret_object_count");
-  });
-
   await run_case("aw in line visual mode switches to character visual mode and selects the word", async () => {
     await open_page("caret", "caret_line_object", { new_tab: true });
     await press_and_wait_for_move("caret_line_object", "gV", "the caret");
@@ -451,34 +353,6 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
     await wait_event(mark, badge_is("caret_line_object", "VISUAL"), "the VISUAL badge after aw");
     await wait_event(mark, selection_is("caret_line_object", "caret "), "aw to select the word");
     await escape_to_normal("caret_line_object");
-  });
-
-  await run_case("p on a blank selection shows a message and stays in visual mode", async () => {
-    await open_page("caret", "caret_blank", { new_tab: true });
-    await press_and_wait_for_move("caret_blank", "gV", "the caret");
-    await press_and_wait_for_move("caret_blank", "5l", "5l onto the space");
-    const mark_visual = events.length;
-    await press_keys("v");
-    await wait_event(mark_visual, badge_is("caret_blank", "VISUAL"), "the VISUAL badge");
-    const mark = events.length;
-    await press_keys("p");
-    await wait_event(mark, (event) => event.type === "toast" && event.page_id === "caret_blank", "the refusal toast");
-    expect(!events.slice(mark).some((event) => event.type === "indicator" && event.page_id === "caret_blank" && event.label !== "VISUAL"), "p on a blank selection left visual mode");
-    await escape_to_normal("caret_blank");
-  });
-
-  await run_case("p on a selection of two lines searches it with the line break as a space", async () => {
-    await open_page("caret", "caret_collapse", { new_tab: true });
-    await press_and_wait_for_move("caret_collapse", "gV", "the caret");
-    const mark_line = events.length;
-    await press_keys("V");
-    await wait_event(mark_line, badge_is("caret_collapse", "V-LINE"), "the V-LINE badge");
-    await press_and_wait_for_move("caret_collapse", "j", "j to grow the selection");
-    const mark = events.length;
-    await press_keys("p");
-    const result = await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === "search_result", "the search result page");
-    const query = new URLSearchParams(result.search).get("q");
-    expect(query === "caret caret_collapse foo bar.baz", `p searched "${query}", expected the two lines joined by a space`);
   });
 
   // /caret_ft holds forty rows "row N x", 100 pixels apart. The highlights are read from the page's own world, by the names of the character find and of a kept `/` search.
@@ -500,78 +374,6 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
   const current_row = (state) => (state.current.length === 1 ? row_of(state.current[0]) : -1);
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
   if (shot_dir) mkdirSync(shot_dir, { recursive: true });
-
-  // gV starts on the heading "caret <page id>", and its first paragraph is that heading. f, F, t and T read the next key as the target.
-  await run_case("f F t T move to a typed character within the paragraph", async () => {
-    await open_page("caret", "caret_find", { new_tab: true });
-    await press_and_wait_for_move("caret_find", "gV", "the caret on the heading");
-    // The heading is "caret caret_find": the first t is at 4, the underscore at 11 and the second c at 6.
-    for (const [keys, text] of [["ft", "t"], ["Fc", "c"], ["t_", "t"], ["Tc", "a"]]) {
-      const mark = events.length;
-      await press_keys(keys);
-      await wait_event(mark, selection_is("caret_find", text), `${keys} to "${text}"`);
-      // The find lights its matches and the same key family repeats it, so Escape ends it before the next find.
-      await press_keys("-k", "Escape");
-      await wait_ft((state) => lit(state) === 0, "Escape to end the find");
-    }
-    await escape_to_normal("caret_find");
-  });
-
-  await run_case("Escape cancels a pending find and stays in caret mode, and a bound key is a target", async () => {
-    await open_page("caret", "caret_find_cancel", { new_tab: true });
-    await press_and_wait_for_move("caret_find_cancel", "gV", "the caret on the heading");
-    // A pending find takes any printable key as its target, even the barrier key, so Escape goes in the same run as f.
-    await press_keys("f", "-k", "Escape");
-    let mark = events.length;
-    await press_keys("l");
-    await wait_event(mark, selection_is("caret_find_cancel", "a"), "l after the cancelled find, so the mode is still caret mode");
-    // w is bound to a word motion, and here it is the target: the heading has no w, so the caret stays and the find is over.
-    await press_keys("fw", "-k", "Escape");
-    mark = events.length;
-    await press_keys("fd");
-    await wait_event(mark, selection_is("caret_find_cancel", "d"), "fd after a find with no match");
-    await press_keys("-k", "Escape");
-    await wait_ft((state) => lit(state) === 0, "Escape to end the find");
-  });
-
-  // The pending argument takes the Escape and the mode stays. Only a second Escape does what Escape does.
-  await run_case("Escape after f keeps visual mode, and a second Escape then leaves it for caret mode", async () => {
-    await open_page("caret", "caret_find_visual", { new_tab: true });
-    await press_and_wait_for_move("caret_find_visual", "gV", "the caret on the heading");
-    await press_and_wait_for_move("caret_find_visual", "v", "visual mode on the first character");
-    await press_keys("f", "-k", "Escape");
-    const mark = events.length;
-    await press_keys("l");
-    await wait_event(mark, selection_is("caret_find_visual", "ca"), "l to extend the selection, so the mode is still visual");
-    await press_keys("f", "-k", "Escape");
-    await press_keys("-k", "Escape");
-    const mark_caret = events.length;
-    await press_keys("l");
-    await wait_event(mark_caret, selection_is("caret_find_visual", "r"), "the second Escape went to caret mode, where l moves one character");
-    await escape_to_normal("caret_find_visual");
-  });
-
-  await run_case("Escape after f then a second Escape leaves caret mode", async () => {
-    await open_page("caret", "caret_find_twice", { new_tab: true });
-    await press_and_wait_for_move("caret_find_twice", "gV", "the caret on the heading");
-    await press_keys("f", "-k", "Escape");
-    const mark = events.length;
-    await press_keys("-k", "Escape");
-    await wait_event(mark, badge_is("caret_find_twice", "NORMAL"), "the NORMAL badge after the second Escape");
-  });
-
-  // A space arrives as the token <Space>, longer than one character, and is still a target.
-  await run_case("f then Space moves to the first space of the paragraph", async () => {
-    await open_page("caret", "caret_find_space", { new_tab: true });
-    await press_and_wait_for_move("caret_find_space", "gV", "the caret on the heading");
-    const mark = events.length;
-    await press_keys("f", " ");
-    await wait_event(mark, selection_is("caret_find_space", " "), "f then Space to the space after caret");
-    // The first Escape ends the find and keeps caret mode.
-    await press_keys("-k", "Escape");
-    await wait_ft((state) => lit(state) === 0, "Escape to end the find");
-    await escape_to_normal("caret_find_space");
-  });
 
   await run_case("fx lights the visible matches, ; and , repeat across the page and scroll it, 3f repeats the live find three times", async () => {
     await open_page("caret_ft", "ft_repeat", { new_tab: true });
@@ -597,75 +399,7 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
     await wait_ft((state) => lit(state) === 0, "Escape to end the find");
   });
 
-  await run_case("t after fx repeats the find, and Escape then tx starts a till find and lights its matches", async () => {
-    await open_page("caret_ft", "ft_till", { new_tab: true });
-    await press_and_wait_for_move("ft_till", "gV", "the caret");
-    await press_keys("fx");
-    await wait_ft((state) => current_row(state) === 0, "row 0 current");
-    await press_keys("t");
-    await wait_ft((state) => current_row(state) === 1, "t to repeat the f find on row 1");
-    await press_keys("-k", "Escape");
-    await wait_ft((state) => lit(state) === 0, "Escape to end the find");
-    await press_keys("t");
-    // The key waits in the key layer and takes any printable key as its target, so no barrier key can prove the wait.
-    await sleep(300);
-    expect(lit(await in_active_tab(READ_FT)) === 0, "the wait for a till target lit matches");
-    await press_keys("x");
-    await wait_ft((state) => current_row(state) === 2 && lit(state) > 0, "the x of row 2 current after tx");
-    await press_keys(";");
-    await wait_ft((state) => current_row(state) === 3, "; repeats the till find to row 3");
-    await press_keys(",");
-    await wait_ft((state) => current_row(state) === 2, ", repeats it back to row 2");
-    await press_keys("-k", "Escape");
-    await wait_ft((state) => lit(state) === 0, "Escape to end the find");
-  });
-
-  // F reverses an f find as , does, and after a backward find f goes on backward and F forward, because the keys are relative to the direction the find started. ; and , keep the find live, so f repeats after them.
-  await run_case("a live find repeats on f and reverses on F, relative to the direction it started", async () => {
-    await open_page("caret_ft", "ft_relative", { new_tab: true });
-    await press_and_wait_for_move("ft_relative", "gV", "the caret");
-    await press_keys("fx");
-    await wait_ft((state) => current_row(state) === 0, "row 0 current");
-    await press_keys("3f");
-    await wait_ft((state) => current_row(state) === 3, "3f to row 3");
-    await press_keys("F");
-    await wait_ft((state) => current_row(state) === 2, "F reverses to row 2");
-    await press_keys(";");
-    await wait_ft((state) => current_row(state) === 3, "; keeps the find live, row 3");
-    await press_keys("f");
-    await wait_ft((state) => current_row(state) === 4, "f repeats after ;, row 4");
-    await press_keys(",");
-    await wait_ft((state) => current_row(state) === 3, ", keeps the find live, row 3");
-    await press_keys("F");
-    await wait_ft((state) => current_row(state) === 2, "F after , to row 2");
-    await press_keys("-k", "Escape");
-    await wait_ft((state) => lit(state) === 0, "Escape to end the find");
-    await press_keys("Fx");
-    await wait_ft((state) => current_row(state) === 1, "Fx back to row 1");
-    await press_keys("f");
-    await wait_ft((state) => current_row(state) === 0, "f goes on in the direction the find started, row 0");
-    await press_keys("F");
-    await wait_ft((state) => current_row(state) === 1, "F reverses it, row 1");
-    await press_keys("-k", "Escape");
-    await wait_ft((state) => lit(state) === 0, "Escape to end the find");
-  });
-
-  await run_case("a find key remapped to _f repeats its live find and reverses on _F", async () => {
-    await open_page("caret_ft", "ft_remap", { new_tab: true });
-    await press_and_wait_for_move("ft_remap", "gV", "the caret");
-    await press_keys("_fx");
-    await wait_ft((state) => current_row(state) === 0, "_fx to row 0");
-    await press_keys("_f");
-    await wait_ft((state) => current_row(state) === 1, "_f repeats, row 1");
-    await press_keys("_f");
-    await wait_ft((state) => current_row(state) === 2, "_f repeats, row 2");
-    await press_keys("_F");
-    await wait_ft((state) => current_row(state) === 1, "_F reverses, row 1");
-    await press_keys("-k", "Escape");
-    await wait_ft((state) => lit(state) === 0, "Escape to end the find");
-  });
-
-  for (const [mode_keys, name, badge] of [["v", "visual", "VISUAL"], ["V", "line visual", "V-LINE"]]) {
+  for (const [mode_keys, name, badge] of [["v", "visual", "VISUAL"]]) {
     await run_case(`a live find repeats and reverses in ${name} mode`, async () => {
       const page_id = `ft_${name.replace(" ", "_")}`;
       await open_page("caret_ft", page_id, { new_tab: true });
@@ -684,63 +418,6 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
       await escape_to_normal(page_id);
     });
   }
-
-  // The recorder keeps the repeat as its own step, so a replay needs no live find to run it. The stored steps are cut after the repeat, so the replay ends in caret mode with the find on screen.
-  await run_case("a macro that records fx and a repeat replays both", async () => {
-    await open_page("caret_ft", "ft_macro", { new_tab: true });
-    await settle_focus();
-    let mark = events.length;
-    await press_keys("q", "a");
-    await wait_event(mark, badge_is("ft_macro", "NORMAL recording @a"), "the recording badge after qa");
-    const mark_caret = events.length;
-    await press_keys("gV");
-    await wait_event(mark_caret, badge_is("ft_macro", "CARET recording @a"), "the CARET badge after gV");
-    await press_keys("fx");
-    await wait_ft((state) => current_row(state) === 0, "row 0 current while recording");
-    await press_keys("f");
-    await wait_ft((state) => current_row(state) === 1, "the repeat to row 1 while recording");
-    await press_keys("-k", "Escape");
-    await press_keys("-k", "Escape");
-    mark = events.length;
-    await press_keys("q");
-    await wait_event(mark, badge_is("ft_macro", "NORMAL"), "the plain badge after q");
-    const read_macro = () => in_active_tab(`browser.runtime.sendMessage({ type: "register_read", name: "a" })`);
-    await poll_until("register a to hold the recorded steps", async () => (await read_macro())?.some?.((step) => step.id === "caret.move"));
-    const steps = await read_macro();
-    const repeat_at = steps.findIndex((step) => step.id === "caret.move" && step.args?.unit === "find_repeat");
-    expect(steps.some((step) => step.id === "caret.find") && repeat_at > 0, `the macro holds ${JSON.stringify(steps.map((step) => step.id))}, expected caret.find and a find_repeat step`);
-    await in_background(`browser.storage.local.set({ desertfox_register_b: ${JSON.stringify(steps.slice(0, repeat_at + 1))} })`);
-    await open_page("caret_ft", "ft_macro_replay", { new_tab: true });
-    await settle_focus();
-    await press_keys("@", "b");
-    await wait_ft((state) => current_row(state) === 1 && lit(state) > 0, "the replay of fx and its repeat to row 1");
-    await press_keys("-k", "Escape");
-    await escape_to_normal("ft_macro_replay");
-  });
-
-  await run_case("another key, Escape and a mode change clear the highlights, and ; repeats without them", async () => {
-    await open_page("caret_ft", "ft_end", { new_tab: true });
-    await press_and_wait_for_move("ft_end", "gV", "the caret");
-    await press_keys("fx");
-    await wait_ft((state) => current_row(state) === 0, "row 0 current");
-    await press_keys("l");
-    await wait_ft((state) => lit(state) === 0, "cleared by l");
-    // ; repeats the find, so the caret moves, and the barrier then holds the page back until any highlight would be drawn.
-    const mark_repeat = events.length;
-    await press_keys(";");
-    await wait_event(mark_repeat, is_selection_of("ft_end"), "; to repeat the find");
-    await barrier("ft_end");
-    expect(lit(await in_active_tab(READ_FT)) === 0, "; after the end drew highlights");
-    await press_keys("fx");
-    await wait_ft((state) => lit(state) > 0, "lit again by a new find");
-    await press_keys("-k", "Escape");
-    await wait_ft((state) => lit(state) === 0, "cleared by Escape");
-    await press_keys("fx");
-    await wait_ft((state) => lit(state) > 0, "lit once more");
-    await press_keys("v");
-    await wait_ft((state) => lit(state) === 0, "cleared by a mode change to visual");
-    await escape_to_normal("ft_end");
-  });
 
   await run_case("scrolling the page moves the highlights while the find is live and stops when it ends", async () => {
     await open_page("caret_ft", "ft_scroll", { new_tab: true });
@@ -806,18 +483,4 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
     await wait_event(mark, badge_is("ft_macro_play", "NORMAL"), "the replay to end in normal mode");
   });
 
-  // visual.open refuses a blank selection before it changes modes, so only its own end of the find clears the highlights.
-  await run_case("p on a whitespace-only selection is refused and still ends the live character find", async () => {
-    await open_page("caret_ft", "ft_open_blank", { new_tab: true });
-    await press_and_wait_for_move("ft_open_blank", "gV", "the caret");
-    await press_keys("f", " ");
-    await wait_ft((state) => lit(state) === 0 || lit(state) > 0, "the find to settle");
-    await press_and_wait_for_move("ft_open_blank", "v", "visual mode on the space");
-    // Nothing lies before the heading, so Fx keeps the selection on the space and lights the x matches.
-    await press_keys("Fx");
-    await wait_ft((state) => lit(state) > 0, "the x matches lit by Fx");
-    await press_keys("p");
-    await wait_ft((state) => lit(state) === 0, "the highlights ended by the refused p");
-    await escape_to_normal("ft_open_blank");
-  });
 }

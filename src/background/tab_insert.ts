@@ -45,7 +45,7 @@ export function create_tab_insert(deps: TabInsertDeps) {
       }),
     leave,
     // While the tab is held, the top frame reports normal only when the whole tab goes to normal (Escape, mode.set, the toolbar), so the report returns the frames itself. Its leave_tab_insert message may arrive before or after the report: the first of the two returns the frames and the second finds no hold.
-    // Any other mode (ignore from the toolbar or ,i) only ends the hold, so the frames keep the mode they were sent.
+    // Any other mode (ignore from the toolbar or a key) only ends the hold, so the frames keep the mode they were sent.
     top_frame_left_insert: (tab_id: number, mode: Mode): Promise<void> => (mode === "normal" ? leave(tab_id) : in_turn(tab_id, () => clear_insert_hold(deps.storage, tab_id))),
     // A frame that loads while the tab is held starts in insert mode. The reply for a frame under an all-off rule never asks to join, so it stays in ignore mode.
     join: (tab_id: number, _frame_id: number): Promise<boolean> => in_turn(tab_id, () => read_insert_hold(deps.storage, tab_id)),

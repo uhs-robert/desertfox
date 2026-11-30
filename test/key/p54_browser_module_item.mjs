@@ -153,6 +153,7 @@ export async function run_cases(context) {
     const search = () =>
       in_selected_page(`(win) => {
         const box = win.document.getElementById("about-config-search");
+        if (!box) throw new Error("about:config has no search box (its risk warning page may be showing)");
         box.focus();
         box.value = "desertfox.itemtest";
         box.dispatchEvent(new win.Event("input", { bubbles: true }));

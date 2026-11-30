@@ -8,7 +8,7 @@ import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 
-function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] = []) {
+function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] = [], has_other_workspace = false) {
   const log: string[] = [];
   const deps: TabGroupDeps = {
     tab_infos: async () => [tab],
@@ -23,6 +23,7 @@ function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] 
     tabs_in_window: async () => window_tabs,
     activate: async (id) => void log.push(`activate ${id}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
+    show_another_workspace: async (id) => (log.push(`show another in ${id}`), has_other_workspace),
   };
   return { handlers: make_tab_group_handlers(deps), log };
 }
@@ -110,8 +111,8 @@ test("the color param holds the Firefox colors, and the validator rejects anothe
 
 // Strip: a(1) a(2) loose(3) b(4) b(5) loose(6) c(7)
 const strip: GroupedTab[] = [
-  { id: 1, index: 0, group_id: 10, active: false }, { id: 2, index: 1, group_id: 10, active: false }, { id: 3, index: 2, group_id: -1, active: false },
-  { id: 4, index: 3, group_id: 20, active: false }, { id: 5, index: 4, group_id: 20, active: false }, { id: 6, index: 5, group_id: -1, active: false }, { id: 7, index: 6, group_id: 30, active: false },
+  { id: 1, index: 0, group_id: 10, active: false, hidden: false }, { id: 2, index: 1, group_id: 10, active: false, hidden: false }, { id: 3, index: 2, group_id: -1, active: false, hidden: false },
+  { id: 4, index: 3, group_id: 20, active: false, hidden: false }, { id: 5, index: 4, group_id: 20, active: false, hidden: false }, { id: 6, index: 5, group_id: -1, active: false, hidden: false }, { id: 7, index: 6, group_id: 30, active: false, hidden: false },
 ];
 const stops = group_stops(strip);
 const picked = (current: number, steps: number) => pick_group_stop(stops, strip[current - 1]!, steps)?.id;
@@ -142,7 +143,7 @@ test("next with a count skips groups, and a window with no group refuses", async
   const { handlers, log } = make(tab({ group_id: 10 }), groups, strip);
   await handlers.next(ctx, { count: 2 });
   assert.deepEqual(log, ["activate 7"]);
-  const none = make(tab(), [], [{ id: 1, index: 0, group_id: -1, active: false }]);
+  const none = make(tab(), [], [{ id: 1, index: 0, group_id: -1, active: false, hidden: false }]);
   await assert.rejects(none.handlers.next(ctx, { count: 1 }), refused(/no tab groups/));
   await assert.rejects(none.handlers.prev(ctx, { count: 1 }), refused(/no tab groups/));
 });
@@ -163,7 +164,7 @@ test("next and prev from an ungrouped tab take the group after and the group bef
 });
 
 test("a pinned tab sits before the groups, so next takes the first group and prev the last", async () => {
-  const pinned_strip: GroupedTab[] = [{ id: 9, index: 0, group_id: -1, active: false }, ...strip.map((t) => ({ ...t, index: t.index + 1 }))];
+  const pinned_strip: GroupedTab[] = [{ id: 9, index: 0, group_id: -1, active: false, hidden: false }, ...strip.map((t) => ({ ...t, index: t.index + 1 }))];
   const next = make(tab({ id: 9, pinned: true }), open_groups, pinned_strip);
   await next.handlers.next(ctx, { count: 1 });
   const prev = make(tab({ id: 9, pinned: true }), open_groups, pinned_strip);
@@ -180,7 +181,7 @@ test("a count above the group count wraps around", async () => {
 });
 
 test("with one collapsed group that holds the tab, next expands it and focuses its first tab", async () => {
-  const only = [{ id: 1, index: 0, group_id: 10, active: false }, { id: 2, index: 1, group_id: 10, active: false }];
+  const only = [{ id: 1, index: 0, group_id: 10, active: false, hidden: false }, { id: 2, index: 1, group_id: 10, active: false, hidden: false }];
   const { handlers, log } = make(tab({ id: 2, group_id: 10 }), [{ id: 10, title: "", collapsed: true }], only);
   await handlers.next(ctx, { count: 1 });
   assert.deepEqual(log, ['update 10 {"collapsed":false}', "activate 1"]);
@@ -188,16 +189,26 @@ test("with one collapsed group that holds the tab, next expands it and focuses i
 
 test("close refuses a tab in no group and a group that holds every tab of the window", async () => {
   await assert.rejects(make(tab(), []).handlers.close(ctx), refused(/no group/));
-  const whole = [{ id: 1, index: 0, group_id: 10, active: true }, { id: 2, index: 1, group_id: 10, active: false }];
+  const whole = [{ id: 1, index: 0, group_id: 10, active: true, hidden: false }, { id: 2, index: 1, group_id: 10, active: false, hidden: false }];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], whole);
-  await assert.rejects(handlers.close(ctx), refused(/every tab in the window/));
-  assert.deepEqual(log, []);
+  await assert.rejects(handlers.close(ctx), refused(/every shown tab in the window/));
+  assert.deepEqual(log, ["show another in 5"]);
+});
+
+test("close of a group of every shown tab shows another workspace first, and never takes a hidden tab", async () => {
+  const window_tabs = [
+    { id: 8, index: 0, group_id: -1, active: false, hidden: true }, { id: 1, index: 1, group_id: 10, active: true, hidden: false },
+    { id: 2, index: 2, group_id: 10, active: false, hidden: false }, { id: 3, index: 3, group_id: 10, active: false, hidden: true },
+  ];
+  const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs, true);
+  await handlers.close(ctx);
+  assert.deepEqual(log, ["show another in 5", "remove 1,2"]);
 });
 
 test("close moves focus to the nearest tab outside the group, then closes every tab of the group", async () => {
   const window_tabs = [
-    { id: 8, index: 0, group_id: -1, active: false }, { id: 1, index: 1, group_id: 10, active: true }, { id: 2, index: 2, group_id: 10, active: false },
-    { id: 3, index: 3, group_id: 20, active: false }, { id: 9, index: 4, group_id: -1, active: false },
+    { id: 8, index: 0, group_id: -1, active: false, hidden: false }, { id: 1, index: 1, group_id: 10, active: true, hidden: false }, { id: 2, index: 2, group_id: 10, active: false, hidden: false },
+    { id: 3, index: 3, group_id: 20, active: false, hidden: false }, { id: 9, index: 4, group_id: -1, active: false, hidden: false },
   ];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
   await handlers.close(ctx);
@@ -205,7 +216,7 @@ test("close moves focus to the nearest tab outside the group, then closes every 
 });
 
 test("close leaves focus alone when no tab of the group is active", async () => {
-  const window_tabs = [{ id: 8, index: 0, group_id: -1, active: true }, { id: 1, index: 1, group_id: 10, active: false }];
+  const window_tabs = [{ id: 8, index: 0, group_id: -1, active: true, hidden: false }, { id: 1, index: 1, group_id: 10, active: false, hidden: false }];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
   await handlers.close(ctx);
   assert.deepEqual(log, ["remove 1"]);
@@ -213,7 +224,7 @@ test("close leaves focus alone when no tab of the group is active", async () => 
 
 test("close from a tab that is not active still moves focus when another member is active, to the nearest outside tab after the group", async () => {
   const window_tabs = [
-    { id: 1, index: 0, group_id: 10, active: false }, { id: 2, index: 1, group_id: 10, active: true }, { id: 9, index: 2, group_id: -1, active: false },
+    { id: 1, index: 0, group_id: 10, active: false, hidden: false }, { id: 2, index: 1, group_id: 10, active: true, hidden: false }, { id: 9, index: 2, group_id: -1, active: false, hidden: false },
   ];
   const { handlers, log } = make(tab({ id: 1, group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
   await handlers.close({ tab_id: 1, window_id: 5 } as CommandContext);
@@ -222,7 +233,7 @@ test("close from a tab that is not active still moves focus when another member 
 
 test("close prefers an outside tab that is not in a collapsed group, and falls back to one that is", async () => {
   const window_tabs = [
-    { id: 1, index: 0, group_id: 10, active: true }, { id: 3, index: 1, group_id: 20, active: false }, { id: 9, index: 2, group_id: -1, active: false },
+    { id: 1, index: 0, group_id: 10, active: true, hidden: false }, { id: 3, index: 1, group_id: 20, active: false, hidden: false }, { id: 9, index: 2, group_id: -1, active: false, hidden: false },
   ];
   const groups = [{ id: 10, title: "", collapsed: false }, { id: 20, title: "", collapsed: true }];
   const prefer = make(tab({ group_id: 10 }), groups, window_tabs);
@@ -234,7 +245,7 @@ test("close prefers an outside tab that is not in a collapsed group, and falls b
 });
 
 test("close refuses when the tab left its group between the queries", async () => {
-  const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], [{ id: 1, index: 0, group_id: -1, active: true }, { id: 2, index: 1, group_id: -1, active: false }]);
+  const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], [{ id: 1, index: 0, group_id: -1, active: true, hidden: false }, { id: 2, index: 1, group_id: -1, active: false, hidden: false }]);
   await assert.rejects(handlers.close(ctx), refused(/left its group/));
   assert.deepEqual(log, []);
 });

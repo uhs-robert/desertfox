@@ -1,7 +1,7 @@
 // The private Firefox copy every key-test run uses, made once per run in the run folder. launch_firefox.sh starts it through KEY_TEST_FIREFOX.
-// It is /usr/lib/firefox with the test loader (chrome_loader.cfg) in place of any AutoConfig file, and a chrome.d that holds the worktree's browser module and a drop-in that throws at load.
+// It is /usr/lib/firefox with the shipped loader (browser_module/loader) in place of any AutoConfig file, and a chrome.d that holds the worktree's browser module and a drop-in that throws at load.
 // So a run never loads a browser module installed on the machine, and the whole suite runs with this worktree's module present and its pref off.
-import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +12,14 @@ export const SYSTEM_FIREFOX_DIR = "/usr/lib/firefox";
 export const MODULE_FILE_PATTERN = /^desertfox-[a-z0-9-]+\.js$/;
 const THROWS_FILE = "00-key-test-throws.js";
 
-const AUTOCONFIG = 'pref("general.config.filename", "mozilla.cfg");\npref("general.config.obscure_value", 0);\npref("general.config.sandbox_enabled", false);\n';
+const loader_dir = join(module_dir, "loader");
+// The one line of the shipped loader that the copy changes: the copy belongs to the test user, so the browser-writable check would skip every file.
+const BROWSER_WRITABLE_LINE = /^.*\/\/ loader-test: browser-writable check$/m;
+
+export function loader_for_test_copy(shipped_loader) {
+  if (!BROWSER_WRITABLE_LINE.test(shipped_loader)) throw new Error("browser_module/loader/mozilla.cfg lost its marked browser-writable line");
+  return shipped_loader.replace(BROWSER_WRITABLE_LINE, "  const browser_can_write = () => false;");
+}
 
 export const module_files = (dir = module_dir) => readdirSync(dir).filter((name) => MODULE_FILE_PATTERN.test(name)).sort();
 
@@ -22,10 +29,10 @@ export function make_firefox_copy(run_dir, { source_dir = SYSTEM_FIREFOX_DIR, mo
   cpSync(source_dir, copy_dir, { recursive: true });
   rmSync(join(copy_dir, "mozilla.cfg"), { force: true });
   rmSync(join(copy_dir, "chrome.d"), { recursive: true, force: true });
-  copyFileSync(join(key_test_dir, "chrome_loader.cfg"), join(copy_dir, "mozilla.cfg"));
+  writeFileSync(join(copy_dir, "mozilla.cfg"), loader_for_test_copy(readFileSync(join(loader_dir, "mozilla.cfg"), "utf8")));
   const pref_dir = join(copy_dir, "defaults", "pref");
   mkdirSync(pref_dir, { recursive: true });
-  writeFileSync(join(pref_dir, "autoconfig.js"), AUTOCONFIG);
+  copyFileSync(join(loader_dir, "autoconfig.js"), join(pref_dir, "autoconfig.js"));
   const drop_in_dir = join(copy_dir, "chrome.d");
   mkdirSync(drop_in_dir, { mode: 0o755 });
   chmodSync(drop_in_dir, 0o755);

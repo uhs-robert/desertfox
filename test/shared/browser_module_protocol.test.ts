@@ -36,6 +36,8 @@ import {
   MAX_DEVTOOLS_KEY_ROWS,
   check_module_args,
   EXTENSION_TO_MODULE_KINDS,
+  MAX_ZOOM_TIMES,
+  ZOOM_STEPS,
   MAX_HELLO_BYTES,
   HELLO_FEATURES,
   HELLO_FEATURE_BITS,
@@ -219,8 +221,8 @@ test("the hint.browser bindings are optional, and a bad list is left out without
   };
   const without = validate_module_state(base);
   assert.ok(without.ok && without.value.chrome_hint_keys === undefined);
-  assert.deepEqual(keys_of([["g", "B"], ["<C-b>"]]), [["g", "B"], ["<C-b>"]]);
-  for (const bad of ["gB", [[]], [["g", "B", "x", "y", "z"]], [["g"], ["g", "B"]], [["a"], ["b"], ["c"], ["d"], ["e"]], [["g b"]]]) assert.equal(keys_of(bad), undefined, JSON.stringify(bad));
+  assert.deepEqual(keys_of([[";", "c"], ["<C-b>"]]), [[";", "c"], ["<C-b>"]]);
+  for (const bad of [";c", [[]], [["g", "B", "x", "y", "z"]], [["g"], ["g", "B"]], [["a"], ["b"], ["c"], ["d"], ["e"]], [["g b"]]]) assert.equal(keys_of(bad), undefined, JSON.stringify(bad));
 });
 
 const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args: { axis: "axis" as const }, reply: true } };
@@ -228,7 +230,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "macro.replay_step", "macro.mode_replay_step"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -1068,4 +1070,15 @@ test("the media refusals are the media notices of the warning kind", () => {
   assert.equal(refusal_text_of(notice_refusal("media_no_video")), "No video on this page");
   assert.equal(refusal_text_of("notice:nothing"), "notice:nothing", "an unknown id stays as it came");
   assert.equal(refusal_text_of("No mark a"), "No mark a");
+});
+
+test("zoom.apply takes a step of the list and a whole number of 1 to MAX_ZOOM_TIMES, and nothing else crosses", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "z1", kind: "zoom.apply", args: { tab_id: 4, step: "in", times: 1, ...args } }, EXTENSION_TO_MODULE_KINDS);
+  for (const step of ZOOM_STEPS) assert.ok(ask({ step, times: MAX_ZOOM_TIMES }).ok, step);
+  for (const step of ["PDFJS:ZoomIn", "In", "", 1, null, undefined, ["in"]]) assert.equal(ask({ step }).ok, false, JSON.stringify(step));
+  for (const times of [0, -1, 1.5, MAX_ZOOM_TIMES + 1, Infinity, "1", null, undefined]) assert.equal(ask({ times }).ok, false, String(times));
+  for (const tab_id of [1.5, "4", null, undefined]) assert.equal(ask({ tab_id }).ok, false, String(tab_id));
+  const checked = ask({ level: 3, message: "PDFJS:Save" });
+  assert.ok(checked.ok);
+  assert.deepEqual((checked.value as { args: unknown }).args, { tab_id: 4, step: "in", times: 1 });
 });

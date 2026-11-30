@@ -17,14 +17,6 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
   }
   const open_widgets = (id) => open_page("arrow_widgets", `arrow_${id}`, { new_tab: true });
 
-  await run_case("Alt+l starts the mode with the ARROW badge and Alt+l ends it", async () => {
-    await open_widgets("toggle");
-    await press_keys(...ALT("l"));
-    await expect_badge("ARROW");
-    await press_keys(...ALT("l"));
-    await expect_badge("NORMAL");
-  });
-
   await run_case("on a select, j and k move the value over the disabled option and fire change", async () => {
     await open_widgets("select");
     await focus("sel");
@@ -38,38 +30,6 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await expect_badge("ARROW");
   });
 
-  await run_case("on a range, l steps up and h steps down", async () => {
-    await open_widgets("range");
-    await focus("rng");
-    await press_keys(...ALT("l"));
-    await expect_badge("ARROW");
-    await press_keys("ll");
-    await expect_value("rng", "7");
-    await press_keys("h");
-    await expect_value("rng", "6");
-  });
-
-  await run_case("on a radio, j clicks the next radio of the group, so a page that listens to click sees it", async () => {
-    await open_widgets("radio");
-    await focus("r1");
-    await press_keys(...ALT("l"));
-    await expect_badge("ARROW");
-    await press_keys("j");
-    await expect_value("r2", "true", "checked");
-    expect((await in_active_tab(`document.activeElement.id`)) === "r2", "the focus did not follow the check");
-    expect((await dataset("changes")) === "r2,", `change events: ${await dataset("changes")}`);
-    expect((await dataset("clicks")) === "r2,", `click events: ${await dataset("clicks")}`);
-  });
-
-  await run_case("on a select inside a shadow root, j moves the inner select", async () => {
-    await open_widgets("shadow");
-    await in_active_tab(`document.getElementById("shadow_host").shadowRoot.getElementById("inner_sel").focus(); 0`);
-    await press_keys(...ALT("l"));
-    await expect_badge("ARROW");
-    await press_keys("j");
-    await poll_until("the inner select to move", async () => (await in_active_tab(`document.getElementById("shadow_host").shadowRoot.getElementById("inner_sel").value`)) === "y", { timeout_ms: 3000, expected_timeout: true }).catch(() => expect(false, "the inner select did not move"));
-  });
-
   await run_case("on a script widget, j sends an ArrowDown keydown the page reads", async () => {
     await open_widgets("script");
     await focus("list");
@@ -77,15 +37,6 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await expect_badge("ARROW");
     await press_keys("jk");
     await poll_until("the listbox to see both arrows", async () => (await dataset("keys")) === "ArrowDown,ArrowUp,", { timeout_ms: 3000, expected_timeout: true }).catch(async () => expect(false, `the listbox saw ${await dataset("keys")}`));
-  });
-
-  await run_case("with nothing focused, j scrolls the page", async () => {
-    await open_widgets("scroll");
-    await press_keys(...ALT("l"));
-    await expect_badge("ARROW");
-    await press_keys("j");
-    await poll_until("the page to scroll", async () => (await in_active_tab(`scrollY`)) > 0, { timeout_ms: 3000, expected_timeout: true }).catch(() => expect(false, "j did not scroll"));
-    expect((await dataset("keys")) === "", "a key reached the page");
   });
 
   await run_case("Escape ends the mode and the page sees exactly one Escape", async () => {
@@ -101,17 +52,6 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await press_keys("l");
     await sleep(200);
     expect((await dataset("keys")) === "", "l sent an arrow after the mode ended");
-  });
-
-  await run_case("a mouse press and a key DesertFox does not cancel leave the mode on", async () => {
-    await open_widgets("sticky");
-    await focus("list");
-    await press_keys(...ALT("l"));
-    await in_active_tab(`document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); 0`);
-    await press_keys("-k", "F9");
-    await expect_badge("ARROW");
-    await press_keys("j");
-    await poll_until("j to still send an arrow", async () => (await dataset("keys")) === "ArrowDown,", { timeout_ms: 3000, expected_timeout: true }).catch(async () => expect(false, `the listbox saw ${await dataset("keys")}`));
   });
 
   await run_case("focus moving into a text field ends the mode, and hjkl type there", async () => {

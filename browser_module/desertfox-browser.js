@@ -208,6 +208,8 @@
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
     const MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
     const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "page_no_next", "page_no_previous"];
+    const ZOOM_STEPS = ["in", "out", "reset"];
+    const MAX_ZOOM_TIMES = 10;
     const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
     const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
     const MAX_NOTICE_COUNT = 1000000;
@@ -251,6 +253,7 @@
       "page_headings.read": { args: { tab_id: "int" }, reply: true, max_bytes: 49152 },
       "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: 256 },
       "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: 256 },
+      "zoom.apply": { args: { tab_id: "int", step: "zoom_step", times: "zoom_times" }, reply: true, max_bytes: 256 },
       "macro.replay_step": { args: { tab_id: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
       "macro.mode_replay_step": { args: { tab_id: "int", rows: "text", count: "int" }, reply: true, max_bytes: 1024 },
     };
@@ -1162,6 +1165,8 @@
       if (kind === "macro_mode") return MACRO_MODES.includes(value);
       if (kind === "media_action") return MODULE_MEDIA_ACTIONS.includes(value);
       if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.includes(value);
+      if (kind === "zoom_step") return ZOOM_STEPS.includes(value);
+      if (kind === "zoom_times") return Number.isInteger(value) && value >= 1 && value <= MAX_ZOOM_TIMES;
       if (kind === "module_notice") return MODULE_NOTICE_IDS.includes(value);
       if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT);
       if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && Array.from(value).every((each) => Number.isInteger(each) && each >= 0 && each <= MAX_NOTICE_COUNT));

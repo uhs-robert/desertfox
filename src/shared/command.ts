@@ -132,7 +132,7 @@ export type ArgsOf<Ps extends readonly ParamDef[]> = string extends Ps[number]["
   ? CheckedArgs
   : { [P in Ps[number] as MaybeAbsent<P> extends true ? never : P["name"]]: ParamValueType<P> } & { [P in Ps[number] as MaybeAbsent<P> extends true ? P["name"] : never]?: ParamValueType<P> };
 
-// A content command may answer with an Outcome, or a promise of one that stays pending while it waits on the user. A background command returns nothing.
+// A content command may answer with an Outcome, or a promise of one that stays pending while it waits on the user. A background command returns nothing, or a cancelled Outcome to end its count.
 export type CommandRun = (ctx: CommandContext, args: CheckedArgs) => Promise<void | Outcome> | void | Outcome;
 
 type CommandCommon = {

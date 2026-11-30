@@ -47,7 +47,7 @@ export function graft_binds(root: TreeBranch | undefined, binds: Readonly<Record
   return all.filter((bind) => hiding_bind(all, bind) === undefined).reduce((tree, { tokens, leaf }) => put(tree, tokens, leaf), grafted);
 }
 
-// The normal tree under the page's columns. `off` wins over all of it. Binds go onto the tree first, then the key rule prunes, so `pass` frees a bound key and `only` keeps it. A page whose key rule leaves no normal binding is all off and keeps the whole tree, so `,i` can leave ignore mode.
+// The normal tree under the page's columns. `off` wins over all of it. Binds go onto the tree first, then the key rule prunes, so `pass` frees a bound key and `only` keeps it. A page whose key rule leaves no normal binding is all off and keeps the whole tree, so `<S-Escape>` can enter ignore mode.
 export function normal_tree_for(normal: TreeBranch | undefined, columns: PageSiteColumns): { tree: TreeBranch | undefined; all_off: boolean } | { tree: TreeBranch; all_off: false; frees: PageFrees } {
   if (columns.off === true) return { tree: normal, all_off: true };
   const bound = columns.bind === undefined ? normal : graft_binds(normal, columns.bind);

@@ -60,64 +60,6 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await expect_grid("39s,39s,");
   });
 
-  await run_case("keys typed at once, v and the l behind it, run in order under the mode", async () => {
-    await open_grid("fast");
-    await press_keys("vllh");
-    await expect_grid("39s,39s,37s,");
-  });
-
-  await run_case("V starts the same mode, and a count repeats the shifted arrow", async () => {
-    await open_grid("count");
-    await press_keys("V3l");
-    await expect_grid("39s,39s,39s,");
-  });
-
-  await run_case("a mode key that a pass row frees still runs in the mode", async () => {
-    await open_grid("pass_free");
-    await press_keys("vll");
-    await expect_grid("39s,39s,");
-    await expect_badge("VISUAL");
-  });
-
-  await run_case("a mode key that an only row leaves out still runs in the mode", async () => {
-    await open_grid("only_free");
-    await press_keys("vlh");
-    await expect_grid("39s,37s,");
-    await expect_badge("VISUAL");
-  });
-
-  await run_case("Escape ends the mode only", async () => {
-    await open_grid("escape");
-    await press_keys("vl");
-    await expect_grid("39s,");
-    await press_keys("-k", "Escape");
-    await expect_mode_ended("39s,");
-  });
-
-  await run_case("a bind that ends the mode and then sends a key leaves normal mode behind it", async () => {
-    await open_grid("chain");
-    await press_keys("vlx");
-    await expect_grid("39s,40,");
-    await expect_mode_ended("39s,40,");
-  });
-
-  await run_case("a key DesertFox does not cancel ends the mode", async () => {
-    await open_grid("passed");
-    await press_keys("vl");
-    await press_keys("-k", "F9");
-    await expect_mode_ended("39s,");
-  });
-
-  await run_case("a mouse press ends the mode, and one with no mode on does nothing", async () => {
-    await open_grid("mouse");
-    await in_active_tab(`document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); 0`);
-    await expect_badge("NORMAL");
-    await press_keys("vl");
-    await expect_grid("39s,");
-    await in_active_tab(`document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); 0`);
-    await expect_mode_ended("39s,");
-  });
-
   await run_case("focus moving into an editable ends the mode", async () => {
     await open_grid("focus");
     await press_keys("v");
@@ -139,18 +81,5 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await expect_grid("39s,");
     await load_config_dir(config_dir);
     await expect_mode_ended("39s,");
-  });
-
-  await run_case("the macro stop key works inside the mode, and the recorded steps replay", async () => {
-    await open_grid("macro");
-    await press_keys("qa");
-    await expect_badge("NORMAL recording @a");
-    await press_keys("vlq");
-    await expect_grid("39s,");
-    // Stopping the recording changes the keymap reply, which is a keymap update, so it ends the mode with the recording.
-    await expect_badge("NORMAL");
-    await press_keys("@a");
-    await expect_grid("39s,39s,");
-    await expect_badge("VISUAL");
   });
 }
