@@ -438,6 +438,29 @@ test("the shipped sheets rows bind x and p to cut and paste on the grid editor, 
   assert.equal(plain.modes.normal?.children["p"]?.kind, "branch");
 });
 
+test("the shipped sheets rows give v and V a VISUAL mode: shift arrows, clipboard keys that leave the mode first, and y outside it copies the cell", async () => {
+  const compiled = with_defaults({});
+  for (const url of [SHEETS, SHEETS_DOMAIN]) {
+    const reply = (await ask(compiled, url))!;
+    const normal = reply.keymap.modes.normal!.children;
+    for (const key of ["v", "V"]) assert.deepEqual((normal[key] as TreeLeaf).steps.map((step) => [step.invocation.id, step.invocation.args?.name]), [["mode.site", "visual"]], `${key} on ${url}`);
+    const visual = reply.site_modes!["visual"]!;
+    assert.equal(visual.label, "VISUAL");
+    const steps_of = (key: string) => (visual.tree[key] as TreeLeaf).steps.map((step) => [step.invocation.id, step.invocation.args?.key ?? step.invocation.args?.action ?? step.invocation.args?.name, step.invocation.args?.ctrl, step.invocation.args?.shift]);
+    for (const [key, arrow] of [["h", "ArrowLeft"], ["j", "ArrowDown"], ["k", "ArrowUp"], ["l", "ArrowRight"]] as const) {
+      assert.deepEqual(steps_of(key), [["page.send_key", arrow, false, true]], key);
+      assert.deepEqual(steps_of(`<C-${key}>`), [["page.send_key", arrow, true, true]], `<C-${key}>`);
+    }
+    for (const [key, action] of [["x", "cut"], ["y", "copy"], ["p", "paste"]] as const) {
+      assert.deepEqual(steps_of(key), [["mode.site", "off", undefined, undefined], ["page.clipboard", action, undefined, undefined]], `${key} leaves the mode before the clipboard action`);
+    }
+    // Escape has no bind of its own: the generic mode exit takes it, and no collapse key follows.
+    assert.equal(visual.tree["<Escape>"], undefined);
+    const copy = normal["y"] as TreeLeaf;
+    assert.deepEqual(copy.steps.map((step) => [step.invocation.id, step.invocation.args?.action]), [["page.clipboard", "copy"]]);
+  }
+});
+
 test("the shipped sheets rows turn escape_to_page and the parked cell editor rule on, a user row beats it, and no other page gets it", async () => {
   const compiled = with_defaults({});
   for (const url of [SHEETS, SHEETS_DOMAIN]) assert.deepEqual((await ask(compiled, url))!.site_values, { escape_to_page: true, editable_remove: ["#waffle-rich-text-editor"], editable_remove_unsized: true }, url);
