@@ -389,6 +389,8 @@
     const is_free_control = (element) => core.is_field(element) || element.matches("input[type=checkbox], input[type=radio]") || (web_address(element) !== undefined && !element.hasAttribute("download"));
     // about:memory writes files and opens file pickers, about:crashes sends reports to Mozilla and deletes them, and about:profiling restarts the browser from a menu item (`panel-item`, which only this page's row adds to the labelled controls).
     const WAITS_UNLESS_FREE = { grants: (element) => !is_free_control(element) };
+    // about:about lists the pages Firefox shows there, which leaves out the pages that crash a process. A link to one would crash it on Enter with no prompt, so it never gets a label if a later Firefox lists it.
+    const CRASH_PAGE_LINK = /^about:crash(?:parent|content|gpu|extensions)(?:[?#]|$)/i;
     const PAGE_HINT_PAGES = {
       preferences: {},
       settings: {},
@@ -417,6 +419,14 @@
         grants: (element) => element.localName === "button" && closest_of(element, (at) => at.id === "prefs") !== null,
         never: (element) => element.id === "warningButton",
       },
+      // about:networking: Refresh, Resolve (a DNS lookup) and the two cache clears are buttons and wait. Its section tabs are plain divs.
+      networking: { grants: (element) => element.localName === "button", also_controls: ".category" },
+      // about:webrtc, about:logging and about:serviceworkers: a button there writes files, sends a profile to the profiler's server or unregisters a worker, so it waits. A fold of a webrtc section is a div that only shows or hides its table.
+      // A link on about:serviceworkers is a worker's script address and one on about:logging is the uploaded profile's address, so neither sends its text.
+      webrtc: { grants: (element) => WAITS_UNLESS_FREE.grants(element) && !element.matches(".fold-trigger"), also_controls: ".fold-trigger" },
+      logging: { ...WAITS_UNLESS_FREE, silent: (element) => element.localName === "a" },
+      serviceworkers: { ...WAITS_UNLESS_FREE, silent: (element) => element.localName === "a" },
+      about: { never: (element) => CRASH_PAGE_LINK.test(element.getAttribute("href") ?? "") },
     };
     const ABOUT_NAME = /^about:([a-z]+)(?:[?#]|$)/i;
 
