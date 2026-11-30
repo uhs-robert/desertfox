@@ -64,6 +64,8 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.deepEqual(plain(vm.runInNewContext(/const FIREFOX_PAGE_WHERE = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.FIREFOX_PAGE_WHERE);
   assert.deepEqual(plain(vm.runInNewContext(/const VISUAL_REPORT_MODES = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.VISUAL_REPORT_MODES);
   assert.deepEqual(plain(vm.runInNewContext(/const MODULE_NOTICE_IDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.MODULE_NOTICE_IDS);
+  assert.deepEqual(plain(vm.runInNewContext(/const ZOOM_STEPS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.ZOOM_STEPS);
+  assert.equal(Number(/const MAX_ZOOM_TIMES = (\d+);/.exec(source)![1]), protocol.MAX_ZOOM_TIMES);
   assert.equal(Number(/const MAX_NOTICE_COUNT = (\d+);/.exec(source)![1]), protocol.MAX_NOTICE_COUNT);
   assert.deepEqual(plain(vm.runInNewContext(/const TAB_RANGE_KEY_KINDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.TAB_RANGE_KEY_KINDS);
   assert.deepEqual(table_in(source, "EXTENSION_TO_MODULE_KINDS"), protocol.EXTENSION_TO_MODULE_KINDS);

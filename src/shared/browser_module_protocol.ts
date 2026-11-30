@@ -46,7 +46,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -308,6 +308,13 @@ export const CAPTURE_NATIVES: Readonly<Record<string, { param: string; sample: s
 };
 // The directions of the jump list: `<C-o>` is older and `<C-i>` newer.
 export const JUMP_DIRECTIONS = ["older", "newer"] as const;
+
+// `zoom.apply`: one step of the PDF viewer's own zoom, and how many of them one request runs.
+export const ZOOM_STEPS = ["in", "out", "reset"] as const;
+export const MAX_ZOOM_TIMES = 10;
+// Its two errors the extension tells apart from a module that does not know the kind. A page that is not the PDF viewer has no zoom for the module.
+export const ZOOM_NOT_PDF = "This page is not the PDF viewer";
+export const ZOOM_NOT_SELECTED = "The tab that asked is no longer selected";
 
 // The media keys the module runs itself on a locked page (`media.act`), on the top frame of the selected tab. The values are the step words of the default keys. A number value and `quality` need DesertFox's page code.
 // `enter` starts the media mode and the actions after it are its keys: they go only to a module whose hello says `hint_media_mode` (MEDIA_MODE_ACTIONS).
@@ -633,6 +640,8 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "optional_text") return value === undefined || typeof value === "string" ? undefined : "must be text";
   if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? undefined : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
   if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.some((each) => each === value) ? undefined : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
+  if (kind === "zoom_step") return ZOOM_STEPS.some((step) => step === value) ? undefined : `must be one of ${ZOOM_STEPS.join(", ")}`;
+  if (kind === "zoom_times") return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_ZOOM_TIMES ? undefined : `must be a whole number from 1 to ${MAX_ZOOM_TIMES}`;
   if (kind === "module_notice") return is_notice_id(value) ? undefined : "must be a notice from the list";
   if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_NOTICE_COUNT) ? undefined : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
   if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && is_every_count(value)) ? undefined : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;
@@ -1280,6 +1289,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "page_heading.go": { args: { tab_id: "int", index: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // A media key in Reader View, whose page code cannot reach the video: the module runs `media.act` on the tab's top frame and refuses any page but Reader View. `gesture` is 1 for a key the user typed on the page, and only then may a play or a picture-in-picture count as user input. The reply value is a `media_` notice (`media_notice_of`).
   "media.apply": { args: { tab_id: "int", action: "media_action", value: "media_value", times: "optional_int", gesture: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // Zooms the PDF viewer of the selected tab, which `tabs.setZoom` does not reach. An older module refuses the kind.
+  "zoom.apply": { args: { tab_id: "int", step: "zoom_step", times: "zoom_times" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // One step of a macro replay on the selected tab `tab_id` with no page code, for a module whose hello says `macro_replay`. `keys` are the tokens of a key path the extension found for the step in its own keymap for the page, a captured key last, and `count` the step's count or 0. The module matches them against its own tree for the tab and runs only a native leaf, with no `macro.step` report. The reply refuses a tab that is gone or not selected and keys that reach no native leaf there.
   "macro.replay_step": { args: { tab_id: "int", keys: "text", count: "int" }, reply: true, max_bytes: RUN_BYTES },
   // One step of a macro replay on the selected tab `tab_id` that no normal key runs there, for a module whose hello says `macro_mode_keys`. `rows` holds one `mode:keys` line per mode whose key row runs the step (`mode_replay_rows_text`), because a mode the module entered may not have reached the extension yet. The module runs the row of the mode it holds the tab in, with the count, and refuses when it holds the tab in none of them. It sends no `macro.mode_step`.
