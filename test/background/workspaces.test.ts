@@ -1612,6 +1612,85 @@ test("a switch queued behind a send wins, and a burst of both keeps one turn at 
   assert_invariant(fake);
 });
 
+// A move holds the turns of both windows, so a send that arrives during it waits. The hook holds the move while a timer tick passes,
+// which a send that took no turn would use to write its tag.
+const timer_tick = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+
+test("a send that arrives during a move into its window waits for the move, and the moved tabs keep their workspace", async () => {
+  const { fake, workspaces, id_of, mail_tabs } = await two_windows();
+  await workspaces.create(1, "own");
+  const sent_tab = fake.open({ window_id: 1 });
+  await settle_all(workspaces);
+  let sending: ReturnType<typeof workspaces.send> | undefined;
+  let during_move: string | undefined;
+  fake.before_move = async () => {
+    fake.before_move = undefined;
+    sending = workspaces.send(1, [sent_tab], "keep");
+    await timer_tick();
+    during_move = fake.value_of(sent_tab);
+  };
+  await workspaces.bring(1, "mail");
+  const result = await sending!;
+  await settle_all(workspaces);
+  assert.equal(during_move, id_of("own"), "the send wrote its tag before the move ended");
+  assert.equal(result.sent, 1);
+  assert.equal(fake.value_of(sent_tab), id_of("keep"));
+  assert.ok(mail_tabs.every((id) => fake.state.find((tab) => tab.id === id)!.window_id === 1 && fake.value_of(id) === id_of("mail")));
+  assert.equal(fake.window_values.get(1), id_of("mail"));
+  assert.deepEqual(moving_entries(fake), [], "every attach took its entry");
+  assert_invariant(fake, 1);
+  assert_invariant(fake, 2);
+});
+
+test("a send that arrives during a move out of its window waits, drops the tab that moved and sends the rest", async () => {
+  const { fake, workspaces, id_of, mail_tabs } = await two_windows();
+  const docs_tab = fake.open({ window_id: 2 });
+  await settle_all(workspaces);
+  let sending: ReturnType<typeof workspaces.send> | undefined;
+  let during_move: string | undefined;
+  fake.before_move = async () => {
+    fake.before_move = undefined;
+    sending = workspaces.send(2, [docs_tab, mail_tabs[2]!], "extra");
+    await timer_tick();
+    during_move = fake.value_of(docs_tab);
+  };
+  await workspaces.bring(1, "mail");
+  const result = await sending!;
+  await settle_all(workspaces);
+  assert.equal(during_move, id_of("docs"), "the send wrote its tag before the move ended");
+  assert.equal(result.sent, 1);
+  assert.equal(fake.value_of(docs_tab), id_of("extra"));
+  assert.deepEqual([fake.state.find((tab) => tab.id === mail_tabs[2])!.window_id, fake.value_of(mail_tabs[2]!)], [1, id_of("mail")]);
+  assert.deepEqual(moving_entries(fake), []);
+  assert_invariant(fake, 1);
+  assert_invariant(fake, 2);
+});
+
+// The target window shows its own workspace, so an attach that lost its in-flight entry would tag the moved tabs with that one.
+test("a send queued ahead of the attaches of a move_out leaves their in-flight entries, and the moved tabs keep their workspace", async () => {
+  const { fake, workspaces, id_of, mail_tabs } = await two_windows();
+  await workspaces.create(1, "own");
+  const sent_tab = fake.open({ window_id: 1 });
+  await settle_all(workspaces);
+  fake.recent = [1, 2];
+  let sending: ReturnType<typeof workspaces.send> | undefined;
+  let during_move: string | undefined;
+  fake.before_move = async () => {
+    fake.before_move = undefined;
+    sending = workspaces.send(1, [sent_tab], "keep");
+    await timer_tick();
+    during_move = fake.value_of(sent_tab);
+  };
+  await workspaces.move_out(2);
+  await sending;
+  await settle_all(workspaces);
+  assert.equal(during_move, id_of("own"), "the send wrote its tag before the move ended");
+  assert.equal(fake.value_of(sent_tab), id_of("keep"));
+  assert.ok(mail_tabs.every((id) => fake.state.find((tab) => tab.id === id)!.window_id === 1 && fake.value_of(id) === id_of("mail")), "an attach lost its entry");
+  assert.deepEqual(moving_entries(fake), []);
+  assert_invariant(fake, 1);
+});
+
 test("a tab that closes mid-send drops out and the rest arrive", async () => {
   const { fake, workspaces, settled, id_of } = await two_workspaces();
   fake.before_tag = (id) => {
