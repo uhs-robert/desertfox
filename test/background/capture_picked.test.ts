@@ -20,8 +20,8 @@ const PICK: PickedCapture = { type: "image_action", action: "screenshot", rect: 
 const FROM_TOP: PickSender = { tab_id: 7, frame_id: 0, document_id: "doc-1" };
 
 // `during_capture` runs inside the real capture, where a page can leave, hide or fail. `document` is the top document of the tab now.
-function fake({ during_capture = async () => {}, tab = TAB as CaptureTab | null, notice_fails = false } = {}) {
-  const state = { document: "doc-1" };
+function fake({ during_capture = async () => {}, during_find = async () => {}, tab = TAB as CaptureTab | null, notice_fails = false } = {}) {
+  const state = { documents: { 0: "doc-1", 3: "frame-doc" } as Record<number, string | undefined> };
   const log = { steps: [] as string[], rects: [] as unknown[], copied: 0, saved: 0, notices: [] as CaptureNotice[] };
   const deps: CaptureDeps = {
     page_rect: async () => undefined,
@@ -40,8 +40,9 @@ function fake({ during_capture = async () => {}, tab = TAB as CaptureTab | null,
     now: () => new Date(2026, 10, 30),
   };
   const ports = {
-    find_tab: async (): Promise<CaptureTab | undefined> => tab ?? undefined,
-    top_document: async () => state.document,
+    find_tab: async (): Promise<CaptureTab | undefined> => (await during_find(), tab ?? undefined),
+    top_document: async () => state.documents[0],
+    document_of: async (_tab_id: number, frame_id: number) => state.documents[frame_id],
     show_notice: async (_id: number, notice: CaptureNotice) => {
       if (notice_fails) throw new Error("the tab is gone");
       log.notices.push(notice);
@@ -78,7 +79,7 @@ test("a box from a page script that is no page area, or a missing tab, is refuse
 test("a document that replaces the picked one during the capture gets no image, the layers come back and the user is told", async () => {
   // A reload, a post to the same address, a login at the same address and a Back all give a new document at an address that may be the same.
   for (const [what, next] of [["a reload at the same address", "doc-2"], ["a trip A, B, A", "doc-3"]] as const) {
-    const { run, log, state } = fake({ during_capture: async () => void (state.document = next) });
+    const { run, log, state } = fake({ during_capture: async () => void (state.documents[0] = next) });
     assert.deepEqual(await run(PICK), { ok: false, message: "The page changed before the capture" }, what);
     assert.deepEqual([log.copied, log.saved, log.notices], [0, 0, []], what);
     assert.deepEqual(log.steps, ["capture", "hide", "capture", "show"], what);
@@ -87,7 +88,7 @@ test("a document that replaces the picked one during the capture gets no image, 
 
 test("a document that replaced the picked one before the request is refused with no capture at all", async () => {
   const { run, log, state } = fake();
-  state.document = "doc-2";
+  state.documents[0] = "doc-2";
   assert.deepEqual(await run(PICK), { ok: false, message: "The page changed before the capture" });
   assert.deepEqual([log.steps, log.copied], [[], 0]);
 });
@@ -98,12 +99,14 @@ test("a hash change or a pushState in the same document keeps the pick", async (
   assert.equal(log.copied, 1);
 });
 
-test("a pick in a frame takes the top document as its baseline", async () => {
-  const { run, state, log } = fake({ during_capture: async () => void (state.document = "doc-2") });
-  assert.equal((await run(PICK, { tab_id: 7, frame_id: 3, document_id: "frame-doc" })).ok, false);
-  assert.equal(log.copied, 0);
-  const calm = fake();
-  assert.deepEqual(await calm.run(PICK, { tab_id: 7, frame_id: 3, document_id: "frame-doc" }), { ok: true });
+test("a pick in a frame is guarded by the frame's own document, so a top page that replaces it while the tab is looked up is not taken as the baseline", async () => {
+  const from_frame: PickSender = { tab_id: 7, frame_id: 3, document_id: "frame-doc" };
+  const { run, state, log } = fake({ during_find: async () => void (state.documents = { 0: "doc-2" }) });
+  assert.deepEqual(await run(PICK, from_frame), { ok: false, message: "The page changed before the capture" });
+  assert.deepEqual([log.steps, log.copied], [[], 0]);
+  const reloaded = fake({ during_capture: async () => void (reloaded.state.documents[3] = "frame-doc-2") });
+  assert.equal((await reloaded.run(PICK, from_frame)).ok, false);
+  assert.deepEqual(await fake().run(PICK, from_frame), { ok: true });
 });
 
 test("the guard compares the document before and after the real capture", async () => {

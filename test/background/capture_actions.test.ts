@@ -23,12 +23,13 @@ const drawn = (width: number, height: number): ArrayBuffer => {
 };
 
 // A browser that draws at `scale`. A protected page answers a rect with one px, and the visible part with a small blurred image, as Firefox does.
-function fake({ scale = 1, is_protected = false, page_rect = undefined as unknown, capture_answer = undefined as string | undefined, capture_throws = false, url = "https://example.com/a", set_fails = false, save_fails = false, zoom = 1, view = undefined as { width: number; height: number } | undefined } = {}) {
+function fake({ scale = 1, is_protected = false, page_rect = undefined as unknown, capture_answer = undefined as string | undefined, capture_throws = false, throw_on_capture = undefined as number | undefined, url = "https://example.com/a", set_fails = false, save_fails = false, zoom = 1, view = undefined as { width: number; height: number } | undefined } = {}) {
   const log = { rects: [] as (PageRect | undefined)[], copied: [] as ArrayBuffer[], saved: [] as [string, boolean][], page_asks: 0, steps: [] as string[] };
   const deps: CaptureDeps = {
     page_rect: async () => ((log.page_asks += 1), page_rect),
     capture: async (_tab_id, rect) => {
       log.steps.push("capture");
+      if (log.steps.filter((step) => step === "capture").length === throw_on_capture) throw new Error("tab closed");
       if (capture_throws && log.rects.length > 0) throw new Error("tab closed");
       log.rects.push(rect);
       if (capture_answer !== undefined && log.rects.length > 1) return capture_answer;
@@ -191,13 +192,13 @@ test("two captures of one tab at once take turns for the layers, so the second n
 });
 
 test("a capture that fails does not stop the one queued behind it", async () => {
-  const failing = fake({ capture_throws: true });
-  const [first, second] = await Promise.allSettled([failing.run("visible"), failing.run("visible")]);
+  // Both scale probes come first, then the first run's real capture (the third call) fails.
+  const { run, log } = fake({ throw_on_capture: 3 });
+  const [first, second] = await Promise.allSettled([run("visible"), run("visible")]);
   assert.equal(first.status, "rejected");
-  assert.equal(second.status, "rejected");
-  // The second run reached the browser: its probe is the third capture.
-  assert.equal(failing.log.steps.filter((step) => step === "capture").length, 3);
-  assert.deepEqual(failing.log.steps.filter((step) => step === "show"), ["show"]);
+  assert.equal(second.status, "fulfilled");
+  assert.equal(log.copied.length, 1);
+  assert.deepEqual(only_layers(log.steps), ["hide", "show", "hide", "show"]);
 });
 
 test("a save that never ends holds up no other capture, in its tab or another", async () => {

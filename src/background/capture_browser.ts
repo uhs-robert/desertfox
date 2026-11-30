@@ -104,12 +104,12 @@ export function on_same_document(deps: CaptureDeps, document_id: string | undefi
 export type PickedCapture = Extract<ImageAction, { rect: unknown }>;
 export const is_picked_capture = (request: ImageAction): request is PickedCapture => request.action === "screenshot" || request.action === "screenshot_file";
 
-// What the message says of the pick. The sender's own document is the baseline of a pick in the top frame, with no wait after the pick. A pick in a frame asks for the top document, which costs one call.
+// What the message says of the pick. The sender's own document is the baseline, taken from the message with no wait after the pick. The guard asks which document its frame holds now, and a navigation of the top page ends every frame under it.
 export type PickSender = { tab_id: number | undefined; frame_id: number | undefined; document_id: string | undefined };
 
 export type PickedPorts = {
   find_tab: (tab_id: number) => Promise<CaptureTab | undefined>;
-  top_document: (tab_id: number) => Promise<string | undefined>;
+  document_of: (tab_id: number, frame_id: number) => Promise<string | undefined>;
   show_notice: (tab_id: number, notice: CaptureNotice) => Promise<void>;
 };
 
@@ -117,9 +117,9 @@ export type PickedPorts = {
 export async function capture_picked(deps: CaptureDeps, request: PickedCapture, sender: PickSender, ports: PickedPorts): Promise<Outcome> {
   try {
     const tab = sender.tab_id === undefined ? undefined : await ports.find_tab(sender.tab_id);
-    if (!tab) throw new RuntimeRefusal("The tab is gone");
-    const document_id = sender.frame_id === 0 ? sender.document_id : await ports.top_document(tab.id);
-    const notice = await run_capture(on_same_document(deps, document_id, ports.top_document), tab, { rect: request.rect }, request.action === "screenshot" ? "clipboard" : "file");
+    const { frame_id } = sender;
+    if (!tab || frame_id === undefined) throw new RuntimeRefusal("The tab is gone");
+    const notice = await run_capture(on_same_document(deps, sender.document_id, (tab_id) => ports.document_of(tab_id, frame_id)), tab, { rect: request.rect }, request.action === "screenshot" ? "clipboard" : "file");
     // The image is on the clipboard or on disk by now, so a notice that fails changes nothing about the pick.
     await best_effort(ports.show_notice(tab.id, notice));
     return { ok: true };
@@ -131,6 +131,6 @@ export async function capture_picked(deps: CaptureDeps, request: PickedCapture, 
 export const capture_picked_in_browser = (request: PickedCapture, sender: PickSender): Promise<Outcome> =>
   capture_picked(capture_deps, request, sender, {
     find_tab: capture_tab_of,
-    top_document: (tab_id) => step_routes.document_of(tab_id, 0),
+    document_of: step_routes.document_of,
     show_notice: (id, notice) => show_toast_on_tab({ tab_id: id }, "page.screenshot", notice.message, notice.kind),
   });
