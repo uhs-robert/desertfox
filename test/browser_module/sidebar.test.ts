@@ -2554,7 +2554,8 @@ function find_setup(options: Parameters<typeof setup>[0] = {}) {
   const tab_labels: [string, string][] = [["Inbox", "https://mail.example.org/"], ["Docs", "https://wiki.example.org/inbox"], ["News", "https://news.example.net/"]];
   env.strip_tabs.forEach((node, index) => Object.assign(node, { label: tab_labels[index]![0], linkedBrowser: { currentURI: { spec: tab_labels[index]![1] } } }));
   const sheets: string[] = [];
-  Object.assign(env.win.windowUtils as Record<string, unknown>, { USER_SHEET: 2, loadSheetUsingURIString: (uri: string) => sheets.push(`load ${uri.slice(0, 20)}`), removeSheetUsingURIString: () => sheets.push("remove") });
+  const sheet_texts: string[] = [];
+  Object.assign(env.win.windowUtils as Record<string, unknown>, { USER_SHEET: 2, loadSheetUsingURIString: (uri: string) => (sheet_texts.push(decodeURIComponent(uri.replace(/^data:text\/css,/, ""))), sheets.push(`load ${uri.slice(0, 20)}`)), removeSheetUsingURIString: () => sheets.push("remove") });
   const from_module = () => plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as (Sent & { reply_to?: string; ok?: boolean; value?: string; error?: string })[];
   const sent = (kind: string) => from_module().filter((message) => message.kind === kind);
   const tab_id = (env.win as unknown as { ChromeUtils: { importESModule(url: string): { ExtensionParent: { apiManager: { global: { tabTracker: { getId(tab: unknown): number } } } } } } }).ChromeUtils.importESModule("x").ExtensionParent.apiManager.global.tabTracker.getId(env.tab);
@@ -2573,7 +2574,7 @@ function find_setup(options: Parameters<typeof setup>[0] = {}) {
   const marks = () => env.strip_tabs.map((node) => node.attributes["desertfox-strip-find"] ?? "");
   const reports = () => sent("strip_find.report").map((message) => [message.args["result"], message.args["current"], message.args["total"]]);
   env.focus(env.strip_tabs[0]!);
-  return { ...env, sheets, sent, search, marks, reports, tab_id };
+  return { ...env, sheets, sheet_texts, sent, search, marks, reports, tab_id };
 }
 
 test("a typed text highlights the tabs whose title or address holds it, and an empty text clears them", async () => {
@@ -2587,6 +2588,15 @@ test("a typed text highlights the tabs whose title or address holds it, and an e
   assert.deepEqual(marks(), ["", "", ""]);
   assert.equal(sheets.at(-1), "remove");
   assert.equal((await search("zzz", 0)).value?.result, 1, "no match is the Finder's not found code");
+});
+
+test("the highlight draws in box-shadow, which a theme rule on a container tab's background does not reach", async () => {
+  const { search, sheet_texts } = find_setup();
+  await search("inbox", 0);
+  const [fill_rule, current_rule] = sheet_texts[0]!.split("\n");
+  assert.match(fill_rule!, /\.tab-background \{ box-shadow: inset 0 0 0 100vmax color-mix\(in srgb, Highlight 45%, transparent\) !important; \}/);
+  assert.doesNotMatch(sheet_texts[0]!, /background-color|outline/, "a theme paints those on container and pinned tabs");
+  assert.match(current_rule!, /="current"\] \.tab-background \{ box-shadow: inset 0 0 0 2px Highlight, inset 0 0 0 100vmax color-mix/);
 });
 
 test("a capital letter in the text makes it match case, as the page find does", async () => {
