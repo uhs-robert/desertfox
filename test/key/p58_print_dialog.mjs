@@ -1,6 +1,7 @@
 // DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
 // In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, ;c and f still label the dialog, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line. gi, ]i and v move no focus into the tab page under the dialog.
 // With the preview focused, ;c and f label the settings and the preview, and picks move the focus between them. There G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
+// ]], [[ and a count move the preview by sheets, from the settings and the preview.
 // The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
 import { CTRL } from "./harness.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
@@ -218,5 +219,44 @@ export async function run_cases(context) {
     await poll_until("Ctrl+F to show the second sheet", async () => (await pages()).current === 2, { timeout_ms: 5000 });
     expect(await dialog_open(), "a preview key closed the dialog");
     expect((await page_scroll()) === tab_scroll, "a preview key scrolled the tab under the dialog");
+  });
+
+  await run_case("]], [[ and a count move the sheets from the settings, the preview and after a number field, with the focus, the settings and the tab left as they were", async () => {
+    const sheets = () => in_print(`({ preview }) => ({ current: Number(preview.getAttribute("current-page")), count: Number(preview.getAttribute("sheet-count")) })`);
+    const move_to = (keys, wanted) => press_keys(...keys).then(() => poll_until(`${keys.join("")} to show sheet ${wanted}`, async () => (await sheets()).current === wanted, { timeout_ms: 5000 }));
+    // The scale choice of `open_print` reaches the preview only after Firefox's input delay of 500 ms, and that render goes back to sheet 1.
+    async function open_rendered(id, focus) {
+      await open_print(id, focus);
+      await sleep(1200);
+      await poll_until("the preview to finish its render", () => in_print(`({ preview }) => !preview.parentElement.hasAttribute("rendering")`), { timeout_ms: 5000 });
+    }
+    for (const focus of ["#printer-picker", "preview"]) {
+      await open_rendered("pd_sheets", focus);
+      const tab_scroll = await page_scroll();
+      const [value, top, { count }] = [await printer(), (await pane()).top, await sheets()];
+      expect(count >= 4, `the test page has only ${count} sheets`);
+      await move_to(["]", "]"], 2);
+      await move_to(["2", "]", "]"], 4);
+      await move_to(["[", "["], 3);
+      await move_to(["9", "9", "]", "]"], count);
+      await move_to(["9", "9", "[", "["], 1);
+      const kept = focus === "preview" ? `({ w, preview }) => w.document.commandDispatcher.focusedElement === preview` : `({ doc }) => doc.activeElement?.id === "printer-picker"`;
+      expect(await in_print(kept), `${focus}: a sheet key moved the focus`);
+      expect((await printer()) === value && (await pane()).top === top, `${focus}: a sheet key changed the settings`);
+      expect((await page_scroll()) === tab_scroll, `${focus}: a sheet key scrolled the tab under the dialog`);
+      expect(await dialog_open(), `${focus}: a sheet key closed the dialog`);
+      await close_dialogs();
+      await poll_until("the dialog to close", async () => !(await dialog_open()), { timeout_ms: 5000 });
+    }
+    await open_rendered("pd_sheets_field", "#percent-scale");
+    await poll_until("the number field to take the focus", () => in_print(`({ doc }) => doc.activeElement?.id === "percent-scale"`), { timeout_ms: 3000 });
+    const scale = await in_print(`({ deep }) => deep("#percent-scale").value`);
+    await press_keys("]", "]");
+    await sleep(800);
+    expect((await sheets()).current === 1, "]] in a number field moved the sheets");
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to leave the field", () => in_print(`({ doc }) => doc.activeElement?.id !== "percent-scale"`), { timeout_ms: 3000 });
+    await move_to(["]", "]"], 2);
+    expect((await in_print(`({ deep }) => deep("#percent-scale").value`)) === scale, "]] after a number field changed its value");
   });
 }

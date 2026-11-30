@@ -1,6 +1,6 @@
 // DesertFox browser module, the print dialog feature: DesertFox's normal keys in Firefox's tab-modal print dialog, in its settings (`print.html`) and its preview. See docs/design/browser_module.md, "The print dialog".
 // No content script runs in either: the settings are a chrome page, and the preview is a static clone of the page in a browser of its own. So this file runs each key sequence on the commands feature's walk (`core.key_walk`), the selected tab's tree with counts, holds and the which-key panels.
-// The scroll commands scroll the dialog, never the tab under it: the settings pane here in the parent, and the preview through the scroll frame script of desertfox-tabs-scroll.js. Every other leaf runs as on a page.
+// The scroll commands scroll the dialog, never the tab under it: the settings pane here in the parent, and the preview through the scroll frame script of desertfox-tabs-scroll.js. `]]` and `[[` (`page.follow`) move Firefox's own paginator of the preview. Every other leaf runs as on a page.
 // It never types a key. An arrow key would change a focused drop-down or radio, and Enter would print. Enter always goes on to Firefox, so Print stays behind the user's own Enter.
 // The `hint.browser` bindings and the page hint keys are leaves of the same walk, so the `g` of `gg` and of `gB` never splits between two listeners. A whole one calls the start chrome hints lend (`start_print`, `start_print_page`).
 // A text field keeps its keys. Escape, or a key the insert table binds to `mode.escape`, leaves the field first, and the next Escape closes the dialog as Firefox does.
@@ -40,7 +40,9 @@
     const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
     const SCROLL_COMMANDS = new Set(["scroll.lines", "scroll.pixels", "scroll.pages", "scroll.to"]);
     // The natives that may run in the dialog. Any other native acts on the tab page under it (the page keys move its focus, the visual modes start in it), so it is spent: a new native fails closed.
-    const DIALOG_NATIVES = new Set([...SCROLL_COMMANDS, "tab.next", "tab.prev", "page.stop", "mode.insert", "mode.pass_next", "mode.set", "help.whichkey", "scroll.align", "mark.add", "mark.jump", "mark.step", "page.jump"]);
+    const DIALOG_NATIVES = new Set([...SCROLL_COMMANDS, "tab.next", "tab.prev", "page.stop", "mode.insert", "mode.pass_next", "mode.set", "help.whichkey", "scroll.align", "mark.add", "mark.jump", "mark.step", "page.jump", "page.follow"]);
+    // MAX_STEPS of desertfox-page-keys.js, the cap of the same count in the PDF viewer.
+    const MAX_SHEET_STEPS = 1000;
     // LINE_PIXELS in src/content/scroll_target.ts, as the scroll frame script uses it.
     const LINE_PIXELS = 5;
 
@@ -139,6 +141,32 @@
       return true;
     }
 
+    // ---- `]]` and `[[`: Firefox's own sheet buttons, from the settings and the preview.
+
+    // The paginator of a preview that shows its sheets. While Firefox renders, `navigate` throws before the first sheets, and later moves a count that the new sheets reset to 1.
+    function ready_paginator(win, place) {
+      const beside_settings = [...(settings_frame(win, place.doc)?.parentElement?.children ?? [])];
+      const preview = beside_settings.find((child) => child.localName === "print-preview");
+      const stack = [...(preview?.children ?? [])].find((child) => child.classList.contains("previewStack"));
+      if (!stack || stack.hasAttribute("rendering")) return undefined;
+      const paginator = [...stack.children].find((child) => child.localName === "printpreview-pagination");
+      return paginator?.previewBrowser?.isConnected === true ? paginator : undefined;
+    }
+
+    // `currentSheet` follows each call at once. At an end nothing is called, because Firefox would scroll back to the top of the same sheet.
+    function move_sheets(win, place, { direction, steps }) {
+      if ((direction !== "next" && direction !== "prev") || !Number.isInteger(steps)) return;
+      const sign = direction === "next" ? 1 : -1;
+      try {
+        const paginator = ready_paginator(win, place);
+        if (!paginator) return;
+        const more_sheets = () => (sign > 0 ? paginator.currentSheet < paginator.sheetCount : paginator.currentSheet > 1);
+        for (let step = 0; step < Math.min(steps, MAX_SHEET_STEPS) && more_sheets(); step++) paginator.navigate(sign, 0, 0);
+      } catch (error) {
+        core.log_once(`the print preview did not move: ${error}`);
+      }
+    }
+
     // ---- One key sequence on the walk. It holds the window's keys from its first key on, so no other feature takes half of it.
 
     const sequences = new WeakMap();
@@ -194,6 +222,11 @@
       sequence.walk = core.key_walk(win, {
         run_native: (id, args, context) => {
           if (!DIALOG_NATIVES.has(id)) return true;
+          // Not the command itself, which moves the PDF viewer under the dialog or says that the page has no next page.
+          if (id === "page.follow") {
+            move_sheets(win, sequence.place, args);
+            return true;
+          }
           if (!SCROLL_COMMANDS.has(id)) return core.run_command(id, args, context);
           if (sequence.place.kind === "preview") return core.run_command(id, args, { ...context, browser: sequence.place.preview });
           return scroll_settings(sequence.place, id, args, context.repeat);
@@ -205,6 +238,7 @@
         hint_start: (keys, count, event) => start_hints(sequence, keys, count, event),
         hint_paths: core.chrome_hint_keys(win).map((binding) => binding.join(" ")),
         modes: true,
+        covers_page: true,
       });
       if (!sequence.walk) {
         undo_all(sequence);
