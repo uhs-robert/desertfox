@@ -112,7 +112,7 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("<S-Escape> gives every key to the page and show IGNORE, and <C-v> passes one key and shows PASS", async () => {
+  await run_case("<S-Escape> gives every key to the page and shows IGNORE, and <C-v> passes one key and shows PASS", async () => {
     await home("bmm_ignore");
     await open_tab("about:addons");
     await page_ready("about:addons");

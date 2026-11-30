@@ -1043,7 +1043,7 @@ test("<C-v> twice passes the second <C-v> to the page, and a key in a field afte
   assert.equal(mode_of(first.browser), null);
 });
 
-test("<S-Escape> gives every key to the page until <S-Escape>, and the dropped ignore keys reach the page as plain keys", () => {
+test("<S-Escape> gives every key to the page until <S-Escape>, and the dropped ignore keys are plain keys: `<S-Insert>` and `<AC-Escape>` reach the page, and `,i` is the `i` of insert mode", () => {
   const { press, window, first } = started();
   assert.equal(press("Escape", { shiftKey: true }).prevented, true);
   assert.equal(mode_of(first.browser), "ignore");
@@ -1056,6 +1056,10 @@ test("<S-Escape> gives every key to the page until <S-Escape>, and the dropped i
   assert.equal(press("Insert", { shiftKey: true }).prevented, false);
   assert.equal(press("Escape", { ctrlKey: true, altKey: true }).prevented, false);
   assert.equal(mode_of(first.browser), null);
+  // `,` still opens a group but `,i` is not in it, so the matcher retries `i` as a first key.
+  press(",");
+  press("i");
+  assert.equal(mode_of(first.browser), "insert");
 });
 
 test("the hard-coded <S-Escape> still toggles ignore mode with a state that has no tree, and shows the attribute", () => {
