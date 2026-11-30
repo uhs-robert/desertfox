@@ -26,7 +26,7 @@ Then turn on both switches and restart Firefox:
 1. In `about:config`, set `desertfox.browser_module.enabled` to true. Create it as a Boolean if it does not exist. Unset means off. This is the kill switch.
 2. In DesertFox, turn on the setting `browser_module` on the settings page or with `:set browser_module true`. It is off by default. It is a consent setting, so a config import cannot turn it on.
 
-The module does nothing until both are on. `browser_module_pages` is on by default and works once `browser_module` is on.
+The module does nothing until both are on. `browser_module_pages` is on by default and works once `browser_module` is on. It is a consent setting too, so a config import cannot turn it on.
 
 While the pref `desertfox.browser_module.enabled` is on, the module also accepts Firefox's hidden-tabs notice (Keep Tabs Hidden) for DesertFox only, so the workspace keys open no notice. That choice stays in Firefox when you turn the pref off.
 
@@ -44,10 +44,12 @@ On a locked page (an `about:` page, the PDF viewer, Reader View, `view-source:`,
 
 - Tab and scroll keys. They work at once on locked pages and on a tab that has not started loading.
 - Page keys on locked pages: insert mode, pass-next, ignore, registers and paste, marks and the jump list, page search, macros, the which-key panel, the command line in a panel, headings with `sh`, and copying the page address, links and text (`yL`, `yl`, `;yt`, `;yh`, `;yc`). Site rules can name an `about:` page, for example `about:config`.
-- Hints on locked pages, and `gB`, which labels the controls of Firefox itself: toolbars, tabs, menus, permission prompts, the downloads panel, dialogs, the Library, Page Info, address bar results and sidebar rows. A hint that grants something only marks the control, and you type Enter yourself.
-- Page code in the PDF viewer, Reader View (also `gr`), `view-source:`, the JSON viewer and `blob:` pages, with `browser_module_pages`. Hints, caret and visual mode and item mode work there. In the PDF viewer, DesertFox keys override the viewer's own keys, such as `j` and `k`.
+- Hints on locked pages, and `;c`, which labels the controls of Firefox itself: toolbars, tabs, menus, permission prompts, the downloads panel, dialogs, the Library, Page Info, address bar results and sidebar rows. A hint that grants something only marks the control, and you type Enter yourself.
+- Page code in the PDF viewer, Reader View (also `gr`), `view-source:`, the JSON viewer and `blob:` pages, with `browser_module_pages`. Hints, caret and visual mode and item mode work there. In the PDF viewer, DesertFox keys override the viewer's own keys, such as `j` and `k`. `<S-Escape>` turns on ignore mode for the tab, and the viewer gets its own keys back.
+- Zoom in the PDF viewer: `zi`, `zo`, `zm`, `zr` and `z=`. The viewer zooms in its own steps, and `z=` returns to its automatic fit. `zI`, `zO` and a given level are refused there. Run `install.sh` again after an update, or the zoom keys show a notice.
 - Caret and visual mode, and item mode, on locked `about:` pages and restricted hosts.
-- Sidebar keys: walk rows, counts, hints and which-key for prefixes. In the vertical tab strip, find, mark, move, container keys and ranges.
+- Sidebar keys: walk rows, counts, hints and which-key for prefixes. In the vertical tab strip, find, mark, move, container keys and ranges. On the Customize page of the sidebar, `j`, `k`, `gg` and `G` move between its controls.
+- Workspaces: the module hides the strip label of a tab group whose tabs are all hidden. It also moves the hidden workspaces of a window into another window when you close the window by other means, such as Firefox's own close button.
 - DevTools: `j`, `k`, `h` and `l` in trees, hints, visual mode with `y` to copy, the command line and focus on a bottom-docked DevTools.
 - Menus, panels, select lists, the Library, Page Info, Picture-in-Picture and the print dialog walk with `j`, `k`, `h`, `l`, `G`, `gg` and Enter.
 - Panes (splits): split, unsplit, close both, resize, equal widths and move the focus between the sidebar, page, other pane and DevTools.

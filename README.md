@@ -75,7 +75,7 @@ The host also installs a `desertfox` shell command. See [The desertfox shell com
 
 ### Browser module (optional)
 
-The browser module is a set of small scripts for Linux. You install them yourself, with `sudo`, into the folder where Firefox loads its startup scripts. DesertFox never installs or loads them. You do not need the module. It gives DesertFox the keys on pages where Firefox blocks extensions: tab and scroll keys, hints (also on Firefox's own buttons with `gB`), item mode, caret mode, sidebar and DevTools keys, and a status bar.
+The browser module is a set of small scripts for Linux. You install them yourself, with `sudo`, into the folder where Firefox loads its startup scripts. DesertFox never installs or loads them. You do not need the module. It gives DesertFox the keys on pages where Firefox blocks extensions: tab and scroll keys, hints (also on Firefox's own buttons with `;c`), item mode, caret mode, sidebar and DevTools keys, and a status bar.
 
 It needs DesertFox 1.0.3, or a beta after 1.0.2.88, and a loader already in place: AutoConfig (`autoconfig.js` and `mozilla.cfg`) that runs the `*.js` files of `chrome.d` in the Firefox install folder once per window. This repository ships no loader. Oasis Dots ships one such loader.
 
