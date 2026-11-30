@@ -39,6 +39,8 @@ const COMMANDS: CommandMeta[] = [
 ];
 COMMANDS.push({ id: "heading.go", name: "heading", label: "Go to heading", intent: "Go to a heading.", params: [{ name: "heading", type: "string", rest: true, main: true, values: { from: "headings" } }] });
 COMMANDS.push({ id: "workspace.open", name: "workspace.open", label: "Open workspace", intent: "Open a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" } }] });
+COMMANDS.push({ id: "workspace.close", name: "workspace.close", label: "Close workspace", intent: "Close a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" } }] });
+COMMANDS.push({ id: "tab.act", name: "tab.act", label: "Act on tabs", intent: "Send tabs.", params: [{ name: "workspace", type: "string", rest: true, main: true, values: { from: "send_workspaces" } }] });
 COMMANDS.push({ id: "session.open", name: "session.open", label: "Open tab session", intent: "Open a session.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "sessions" } }] });
 COMMANDS.push({ id: "mark.list", name: "marks", label: "List marks", intent: "List marks.", params: [{ name: "mark", type: "string", rest: true, main: true, values: { from: "marks" } }] });
 COMMANDS.push({ id: "media.act", name: "media", label: "Control media", intent: "Control media.", params: [{ name: "action", type: "string", values: ["speed", "quality"], strict: true }, { name: "value", type: "string", main: true }] });
@@ -1147,4 +1149,133 @@ test("a folder pick quotes its path, in the main word and in a flag value", asyn
   session.edit("bookmark.move toolbar work");
   tab_key(session);
   assert.equal(session.get_text(), 'bookmark.move "Bookmarks Toolbar / Work" ');
+});
+
+const WORKSPACE_ROWS: SessionItem[] = [
+  { name: "alpha", description: "3 tabs", tag: "#1" },
+  { name: "beta", description: "shown in another window, 2 tabs", tag: "#2", muted: true },
+  { name: "gamma", description: "1 tab", tag: "#3" },
+  { name: "delta", description: "shown in another window, 5 tabs", tag: "#4", muted: true },
+];
+const down = (session: ReturnType<typeof make>["session"]) => session.run("cmdline.history", { direction: "next" });
+const up = (session: ReturnType<typeof make>["session"]) => session.run("cmdline.history", { direction: "prev" });
+const shift_tab_key = (session: ReturnType<typeof make>["session"]) => session.run("cmdline.prev_completion", undefined);
+const picked = (session: ReturnType<typeof make>["session"]) => session.get_rows()[session.get_selected()]?.name;
+
+for (const [command, kind] of [["workspace.open", "workspaces"], ["workspace.close", "here_workspaces"], ["tab.act", "send_workspaces"]] as const) {
+  test(`${kind} rows keep their tag, args and mute, and Tab, Shift-Tab, Down and Up step over a muted row`, async () => {
+    const { session, asks, settle } = make();
+    session.edit(`${command} `);
+    assert.deepEqual(asks.map((ask) => ask.kind), [kind]);
+    asks[0]!.answer(WORKSPACE_ROWS);
+    await settle();
+    assert.deepEqual(session.get_rows().map((row) => [row.tag, row.muted === true]), [["#1", false], ["#2", true], ["#3", false], ["#4", true]]);
+    const walk = [tab_key, tab_key, tab_key, shift_tab_key].map((press) => (press(session), picked(session)));
+    assert.deepEqual(walk, ["alpha", "gamma", "alpha", "gamma"]);
+    up(session);
+    assert.equal(picked(session), "alpha");
+    down(session);
+    down(session);
+    assert.equal(picked(session), "gamma", "Down stops at the last row it can pick");
+    up(session);
+    up(session);
+    assert.equal(picked(session), "alpha", "Up stops at the first row it can pick");
+  });
+}
+
+test("a click on a muted row says why and previews nothing, and Enter on its exact name still submits", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  asks[0]!.answer(WORKSPACE_ROWS);
+  await settle();
+  session.pick(1);
+  assert.equal(session.get_text(), "workspace.open ");
+  assert.match(session.get_message() ?? "", /another window/);
+  session.edit("workspace.open beta");
+  assert.equal(session.run("cmdline.submit", undefined).kind, "submit");
+});
+
+test("one muted match previews nothing", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  asks[0]!.answer(WORKSPACE_ROWS);
+  await settle();
+  session.edit("workspace.open beta");
+  assert.deepEqual(names(session), ["beta"]);
+  tab_key(session);
+  assert.equal(session.get_text(), "workspace.open beta");
+  assert.equal(session.get_selected(), -1);
+});
+
+test("after the notice on a muted match Enter does nothing until the text changes", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  asks[0]!.answer(WORKSPACE_ROWS);
+  await settle();
+  session.edit("workspace.open bet");
+  tab_key(session);
+  assert.match(session.get_message() ?? "", /another window/);
+  assert.equal(session.run("cmdline.submit", undefined).kind, "render");
+  session.edit("workspace.open bett");
+  assert.equal(session.run("cmdline.submit", undefined).kind, "submit");
+});
+
+test("Enter on text that matches no workspace submits it, which starts a workspace of that name", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  asks[0]!.answer(WORKSPACE_ROWS);
+  await settle();
+  session.edit("workspace.open zzz");
+  assert.deepEqual(names(session), []);
+  const effect = session.run("cmdline.submit", undefined) as { kind: string; invocation: { args: Record<string, string> } };
+  assert.deepEqual([effect.kind, effect.invocation.args.name], ["submit", "zzz"]);
+});
+
+test("a typed number finds the workspace with that number", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  asks[0]!.answer(WORKSPACE_ROWS);
+  await settle();
+  session.edit("workspace.open 3");
+  assert.deepEqual(names(session), ["gamma"]);
+});
+
+test("when every row is muted, Tab and the arrows select nothing and end", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  asks[0]!.answer(WORKSPACE_ROWS.map((row) => ({ ...row, muted: true as const })));
+  await settle();
+  for (const press of [tab_key, shift_tab_key, down, up]) press(session);
+  assert.equal(session.get_selected(), -1);
+  assert.equal(session.get_text(), "workspace.open ");
+});
+
+test("a typed word matches a workspace's name and not the titles in its row", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  asks[0]!.answer([{ name: "alpha", description: '3 tabs, last "zebra crossing"', tag: "#1" }]);
+  await settle();
+  session.edit("workspace.open zebra");
+  assert.deepEqual(names(session), []);
+  session.edit("workspace.open alp");
+  assert.deepEqual(session.get_rows().map((row) => row.description), ['3 tabs, last "zebra crossing"']);
+});
+
+test("the Enter lock after a muted match ends with any change of the text: an edit away and back, or a history recall", async () => {
+  const { session, asks, settle } = make(STORES, ["workspace.open bet"]);
+  session.edit("workspace.open ");
+  asks[0]!.answer(WORKSPACE_ROWS);
+  await settle();
+  session.edit("workspace.open bet");
+  tab_key(session);
+  assert.equal(session.run("cmdline.submit", undefined).kind, "render");
+  session.edit("workspace.open bett");
+  session.edit("workspace.open bet");
+  assert.equal(session.run("cmdline.submit", undefined).kind, "submit");
+  tab_key(session);
+  assert.equal(session.run("cmdline.submit", undefined).kind, "render");
+  session.edit("workspace.open zzz");
+  session.run("cmdline.history", { direction: "prev" });
+  assert.equal(session.get_text(), "workspace.open bet");
+  assert.equal(session.run("cmdline.submit", undefined).kind, "submit");
 });

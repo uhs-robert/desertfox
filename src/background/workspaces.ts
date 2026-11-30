@@ -65,15 +65,19 @@ export function append_numbered(entries: readonly WorkspaceEntry[], live: Readon
 export const number_as_name = (num: number, held: readonly WorkspaceEntry[]): string => (find_by_name(held, String(num)) ? default_name(held) : String(num));
 
 // An id found on a tab with no entry (the registry was lost, or a reopened window brought back a pruned workspace) gets a number and an unnamed workspace's name.
-// The name must differ from every entry's name here, dead ones too, because this function drops none.
-export function with_ids(entries: readonly WorkspaceEntry[], ids: Iterable<string>, live: ReadonlySet<string>): WorkspaceEntry[] {
+// The name must differ from the names of the `named` workspaces, those with a tab in any window. An entry outside `named` that holds the name drops, as at a new workspace.
+export function with_ids(entries: readonly WorkspaceEntry[], ids: Iterable<string>, { live, named }: { live: ReadonlySet<string>; named: ReadonlySet<string> }): WorkspaceEntry[] {
   let result = [...entries];
   const live_now = new Set(live);
+  const named_now = new Set(named);
   for (const id of ids) {
     if (result.some((entry) => entry.id === id)) continue;
     live_now.add(id);
-    const before = result;
-    result = append_numbered(before, live_now, id, (num) => number_as_name(num, before));
+    named_now.add(id);
+    const held = result.filter((entry) => named_now.has(entry.id));
+    const added = append_numbered(result, live_now, id, (num) => number_as_name(num, held));
+    const name = added.at(-1)!.name;
+    result = added.filter((entry, at) => at === added.length - 1 || named_now.has(entry.id) || !same_name(entry.name, name));
   }
   return result;
 }
@@ -256,8 +260,12 @@ export function leaving_groups(sent: ReadonlySet<number>, asked: ReadonlySet<num
 export type WorkspaceSlot = { num: number; name: string };
 
 // A workspace as a number key, the `w` panel and the pickers read it. `here`: this window holds a tab of it or shows it. `muted`: another
-// window shows it and this one holds none of its tabs, so nothing here can switch to it.
-export type WorkspaceRow = WorkspaceSlot & { id: string; count: number; sound: boolean; here: boolean; muted: boolean };
+// window shows it and this one holds none of its tabs, so nothing here can switch to it. `detail` is read for the pickers only: the `w` panel
+// draws in the page and never gets a title.
+export type WorkspaceRow = WorkspaceSlot & { id: string; count: number; sound: boolean; here: boolean; muted: boolean; detail?: WorkspaceDetail };
+
+// `groups` are the titles of the tab groups the workspace's tabs sit in, in strip order. `last_title` and `last_used` are those of its most recently used tab.
+export type WorkspaceDetail = { groups: string[]; last_title: string | undefined; last_used: number | undefined };
 
 export type ReorderPlan = { kind: "shift"; direction: "earlier" | "later"; steps: number } | { kind: "set"; number: number };
 

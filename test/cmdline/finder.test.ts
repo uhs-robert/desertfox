@@ -152,6 +152,15 @@ test("Enter submits the highlighted row's reference, and a preview moves it", as
   assert.deepEqual(decode_ref((effect as { invocation: { args: Record<string, string> } }).invocation.args[FINDER_PARAM] as string), { kind: "tab", id: 2 });
 });
 
+test("Up on the highlighted first row previews it, as on any list", async () => {
+  const { session, type } = make();
+  await type("notes");
+  const typed = session.get_text();
+  session.run("cmdline.history", { direction: "prev" });
+  assert.notEqual(session.get_text(), typed);
+  assert.equal(session.get_selected(), 0);
+});
+
 test("Shift+Enter sets where on a command that has it, and Enter keeps the typed one", async () => {
   const { session, type } = make();
   await type("notes");

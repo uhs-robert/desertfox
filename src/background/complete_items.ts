@@ -169,9 +169,11 @@ export type CompleteItemsDeps = typeof browser_complete_items_deps & {
   quality_levels: (tab_id: number) => Promise<RegisterItem[]>;
   // Only the quickmarks this window may delete.
   saved_quickmarks: (is_private: boolean) => Promise<RegisterItem[]>;
-  // The workspaces of the line's window in slot order, then those other windows hold, as name rows.
+  // Every workspace by number, as name rows. A row another window shows is muted.
   workspaces: (window_id: number) => Promise<SessionItem[]>;
-  // The same rows without the workspace the window shows: where tabs can be sent.
+  // Only the workspaces this window holds.
+  here_workspaces: (window_id: number) => Promise<SessionItem[]>;
+  // Where tabs can be sent: the window's rows without the shown workspace, and the muted rows another window shows.
   send_workspaces: (window_id: number) => Promise<SessionItem[]>;
   // The quickmarks this window opens, key to full address.
   quickmark_table: (is_private: boolean) => Promise<Record<string, string>>;
@@ -210,7 +212,7 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     return { source, incognito, quickmarks, bookmarks, closed, tabs: own.map((tab) => ({ id: tab.id as number, url: tab.url ?? "" })), tab_used: tab_use_times(tabs, incognito), history_max };
   };
 
-  const fetch_items = async (kind: "bookmarks" | "engines" | "windows" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "headings" | "workspaces" | "send_workspaces", asker: Asker): Promise<CompleteItemsAnswer["items"]> => {
+  const fetch_items = async (kind: "bookmarks" | "engines" | "windows" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "headings" | "workspaces" | "here_workspaces" | "send_workspaces", asker: Asker): Promise<CompleteItemsAnswer["items"]> => {
     // The set is read once per line. The line is modal over one tab, so the page cannot change under it.
     if (kind === "engines") return engine_items(await deps.search_engines(), await deps.page_of(asker.tab_id));
     // A private line lists no sessions, as the commands refuse there.
@@ -222,6 +224,7 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     if (kind === "headings") return asker.frame_id === PANEL_FRAME_ID ? ((await deps.locked_headings(asker.tab_id)) ?? []) : [];
     if (kind === "quickmarks") return deps.quickmarks(asker.incognito);
     if (kind === "workspaces") return asker.incognito ? [] : deps.workspaces(asker.window_id);
+    if (kind === "here_workspaces") return asker.incognito ? [] : deps.here_workspaces(asker.window_id);
     if (kind === "send_workspaces") return asker.incognito ? [] : deps.send_workspaces(asker.window_id);
     if (kind === "saved_quickmarks") return deps.saved_quickmarks(asker.incognito);
     if (kind === "folders") return folder_items(await deps.folders());
@@ -271,7 +274,7 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     // Undefined for a sender that is not a tab, for a tab that opened no line and for a tab that closed or navigated
     // while the lookup ran. A failed browser call gives an empty list.
     answer: async (kind: unknown, asker: Asker | undefined): Promise<CompleteItemsAnswer | undefined> => {
-      if ((kind !== "bookmarks" && kind !== "engines" && kind !== "windows" && kind !== "sessions" && kind !== "registers" && kind !== "folders" && kind !== "marks" && kind !== "quickmarks" && kind !== "saved_quickmarks" && kind !== "quality_levels" && kind !== "headings" && kind !== "workspaces" && kind !== "send_workspaces") || !asker || !(await deps.is_opener(asker.tab_id, asker.frame_id))) return undefined;
+      if ((kind !== "bookmarks" && kind !== "engines" && kind !== "windows" && kind !== "sessions" && kind !== "registers" && kind !== "folders" && kind !== "marks" && kind !== "quickmarks" && kind !== "saved_quickmarks" && kind !== "quality_levels" && kind !== "headings" && kind !== "workspaces" && kind !== "here_workspaces" && kind !== "send_workspaces") || !asker || !(await deps.is_opener(asker.tab_id, asker.frame_id))) return undefined;
       const items = await fetch_items(kind, asker).catch(warn_and_go("complete_items.fetch", kind === "bookmarks" ? { rows: [], folders: [] } : []));
       return (await deps.is_opener(asker.tab_id, asker.frame_id)) ? { items } : undefined;
     },

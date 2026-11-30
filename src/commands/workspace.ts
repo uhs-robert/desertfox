@@ -146,7 +146,7 @@ define("workspace.open", {
 define("workspace.close", {
   label: "Close workspace",
   intent: "Close every tab of a workspace. With no name it closes the shown one. The window shows the workspace you used last first. Pinned tabs stay. The only workspace of a window cannot close.",
-  params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "workspaces" }, description: "Close the workspace of this name." }],
+  params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" }, description: "Close the workspace of this name." }],
   bridge: false,
   runs_in: "background",
   // A replay after the close would close the next workspace the window shows.

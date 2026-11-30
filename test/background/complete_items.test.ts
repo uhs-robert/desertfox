@@ -85,6 +85,7 @@ function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNod
     quality_levels: async (tab_id) => (tab_id === NORMAL_LINE.tab_id ? [{ name: "max", description: "The highest level" }] : []),
     quickmarks: async (is_private) => (is_private ? [{ name: "p", description: "private.test" }] : [{ name: "g", description: "github.com" }]),
     workspaces: async (window_id) => (window_id === 10 ? [{ name: "work", description: "number 1" }] : []),
+    here_workspaces: async (window_id) => (window_id === 10 ? [{ name: "here", description: "1 tab" }] : []),
     send_workspaces: async (window_id) => (window_id === 10 ? [{ name: "mail", description: "number 2" }] : []),
     saved_quickmarks: async (is_private) => (is_private ? [{ name: "p", description: "private.test" }] : [{ name: "s", description: "saved.test" }]),
     all_bookmarks: async () => {
@@ -192,6 +193,7 @@ test("a tab that navigates or closes while the lookup runs gets nothing", async 
     quickmarks: async () => [],
     saved_quickmarks: async () => [],
     workspaces: async () => [],
+    here_workspaces: async () => [],
     send_workspaces: async () => [],
     folders: async () => [],
     bookmark_view: async () => {
@@ -937,6 +939,8 @@ test("the workspaces list is the line's window's, and a private line gets none",
   const { service } = make();
   assert.deepEqual(await service.answer("workspaces", NORMAL_LINE), { items: [{ name: "work", description: "number 1" }] });
   assert.deepEqual(await service.answer("workspaces", PRIVATE_LINE), { items: [] });
+  assert.deepEqual(await service.answer("here_workspaces", NORMAL_LINE), { items: [{ name: "here", description: "1 tab" }] });
+  assert.deepEqual(await service.answer("here_workspaces", PRIVATE_LINE), { items: [] });
   assert.deepEqual(await service.answer("send_workspaces", NORMAL_LINE), { items: [{ name: "mail", description: "number 2" }] });
   assert.deepEqual(await service.answer("send_workspaces", PRIVATE_LINE), { items: [] });
 });
