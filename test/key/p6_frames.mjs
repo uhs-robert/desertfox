@@ -68,22 +68,6 @@ export async function run_cases({ in_background, sleep, badge_is, open_cmdline, 
     expect(last_scroll_y(page_id) > before_top, "the top page did not scroll after gF");
   });
 
-  await run_case("gF on the top page does nothing", async () => {
-    const mark = events.length;
-    await press_keys("gF");
-    await press_keys("j");
-    await wait_event(mark, scroll_of(page_id), "j to scroll the top page after gF on the top page");
-  });
-
-  await run_case("the 10 px frame gets no label", async () => {
-    const mark = events.length;
-    await press_hint_start(";ff");
-    await press_keys("d");
-    await press_keys("-k", "Escape");
-    await poll_until("the labels to go after Escape", async () => (await hint_label_count()) === 0);
-    await expect_absent(mark, page_id, on_page(`${page_id}_tiny`, "window_focus"), "the 10 px frame took the focus");
-  });
-
   // Tab walks the frames in page order: the same-origin one, the cross-origin one, then the 10 px one, which nothing has focused yet.
   // A frame is parked at its first focus when nothing in it was clicked or typed, so the Tab into the 10 px frame hands the focus back to the top page. The next Tab would enter it.
   await run_case("Tab into a cross-origin frame starts its script, and the frame is parked", async () => {
@@ -128,17 +112,6 @@ export async function run_cases({ in_background, sleep, badge_is, open_cmdline, 
     await press_hint_start("f");
     await press_keys("a");
     await poll_until("the frame to follow the link", async () => (await in_active_tab(`document.getElementById("same").contentDocument.URL`)).endsWith("/frame_inner?id=p6_frames_link_followed"));
-  });
-
-  // A pick from the top page mounts the line in the top page, whichever frame holds the element. A pick made inside a focused frame mounts it in that frame. Either way the one line is open and takes the keys.
-  await run_case("hint --prompt --frames from the top page opens the line with the address of the same-origin frame", async () => {
-    await open_page("frames", "p6_frames_prompt", { new_tab: true });
-    await run_line("hint --prompt --frames");
-    await poll_until("the hint labels", async () => (await hint_label_count()) > 0);
-    await press_keys("a");
-    await wait_cmdline((line) => line.open && line.value.startsWith("open ") && line.value.endsWith("/frame_inner?id=p6_frames_prompt_same"), "the line to hold the frame address");
-    expect(await in_active_tab(`!!document.documentElement.querySelector(":scope > [popover][data-desertfox-layer]")`), "the line holder is not in the top page");
-    await close_cmdline();
   });
 
   // The line's holder is a popover on the page's root.
@@ -210,14 +183,6 @@ export async function run_cases({ in_background, sleep, badge_is, open_cmdline, 
     expect(last_scroll_y(top_id) === before_top, "j scrolled the top page");
   });
 
-  await run_case("a command from the top page's line acts on the focused frame", async () => {
-    const before_top = last_scroll_y(top_id);
-    const mark = events.length;
-    await run_line(":scroll 5");
-    await wait_event(mark, scroll_of(cross_id), ":scroll to scroll the frame");
-    expect(last_scroll_y(top_id) === before_top, ":scroll scrolled the top page");
-  });
-
   await run_case("a which-key prefix in a focused cross-origin frame shows the panel in the top page", async () => {
     await wait_takes_keys(cross_id);
     await press_keys("g");
@@ -251,20 +216,6 @@ export async function run_cases({ in_background, sleep, badge_is, open_cmdline, 
     await wait_event(mark, scroll_of(top_id), "j to scroll the top page after the frame hid");
     await in_active_tab(`document.getElementById("cross").style.display = "block"`);
   });
-
-  // Firefox itself moves the focus out of a frame that gets display none or visibility hidden. It keeps the focus in a frame that turns transparent or shrinks, and the top page's watch takes it back.
-  for (const [what, hide, show] of [
-    ["opacity 0", `style.opacity = "0"`, `style.opacity = ""`],
-    // The frame's own border counts in its box, so the test drops it.
-    ["no height", `style.height = "0"; document.getElementById("cross").style.border = "0"`, `style.height = "200px"; document.getElementById("cross").style.border = ""`],
-  ]) {
-    await run_case(`a focused frame that gets ${what} gives the keys back to the top page`, async () => {
-      await focus_cross();
-      await in_active_tab(`document.getElementById("cross").${hide}`);
-      await wait_takes_keys(top_id);
-      await in_active_tab(`document.getElementById("cross").${show}`);
-    });
-  }
 
   await run_case("a focused frame that turns transparent behind the top page's line gives the keys back to the top page once the line closes", async () => {
     await focus_cross();

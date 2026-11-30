@@ -1,6 +1,6 @@
 # test/key
 
-Key tests. Each run builds the extension, starts Firefox in its own nested, invisible session, sends real key presses and checks what the page and the background report. `session.mjs` starts the nested session, `keyboard.py` is its keyboard, `harness.mjs` holds the rest of a shard (`create_session`: Firefox, the page server, the helpers and `run_piece` with the piece lifecycle), `run.mjs` is the coordinator that splits the run across shards and prints the summary, `worker.mjs` runs one shard, `shards.mjs` orders the pieces by `piece_seconds.json` and tracks which shard holds which piece, `p<number>_*.mjs` are the pieces, `areas.mjs` maps src files to areas, `timings.mjs` measures where the time goes, `server.mjs` and `rdp.mjs` read the results (`rdp.mjs` is the debugger client: it queues requests per actor, treats untyped packets as replies and typed ones as events, follows the add-on's background page from the watcher's events, and also reads frames inside web pages; `rdp.test.ts` tests it against a fake debugger server), `launch_firefox.sh` starts Firefox, `stall_capture.mjs` records a Firefox stall (see Stall capture), `demo.mjs` and `demo_scenes.mjs` record the README demo (see Demo), and `user.js` and `config/` set up the test profile.
+Key tests. Each run builds the extension, starts Firefox in its own nested, invisible session, sends real key presses and checks what the page and the background report. `session.mjs` starts the nested session, `keyboard.py` is its keyboard, `harness.mjs` holds the rest of a shard (`create_session`: Firefox, the page server, the helpers and `run_piece` with the piece lifecycle), `run.mjs` is the coordinator that splits the run across shards and prints the summary, `worker.mjs` runs one shard, `shards.mjs` orders the pieces by `piece_seconds.json` and tracks which shard holds which piece, `p<number>_*.mjs` are the pieces, `areas.mjs` maps changed files to areas, `timings.mjs` measures where the time goes, `server.mjs` and `rdp.mjs` read the results (`rdp.mjs` is the debugger client: it queues requests per actor, treats untyped packets as replies and typed ones as events, follows the add-on's background page from the watcher's events, and also reads frames inside web pages; `rdp.test.ts` tests it against a fake debugger server), `launch_firefox.sh` starts Firefox, `stall_capture.mjs` records a Firefox stall (see Stall capture), `demo.mjs` and `demo_scenes.mjs` record the README demo (see Demo), and `user.js` and `config/` set up the test profile.
 
 ## Run
 
@@ -30,7 +30,7 @@ A full run takes about 34 s on 8 shards. It needs labwc, Hyprland, dbus-daemon a
 
 Each run starts a private copy of `/usr/lib/firefox`, not the system Firefox, so a browser module installed on the machine never loads in a test.
 
-- `firefox_copy.mjs` makes the copy once per run in the run folder, before the shards start. It swaps in `chrome_loader.cfg`, a stand-in for the drop-in loader. Its `chrome.d` holds this worktree's `browser_module/desertfox-*.js` files after `chrome_throws.js`, a drop-in that throws at load.
+- `firefox_copy.mjs` makes the copy once per run in the run folder, before the shards start. It swaps in the shipped loader (`browser_module/loader`) with its one browser-writable check line replaced, and fails when that line is missing. Its `chrome.d` holds this worktree's `browser_module/desertfox-*.js` files after `chrome_throws.js`, a drop-in that throws at load.
 - `run.mjs` passes the copy's binary to the workers as `KEY_TEST_FIREFOX`, and `launch_firefox.sh` starts it. A `KEY_TEST_FIREFOX` from the caller wins, and without one the launcher starts the system `firefox`.
 - The module's pref stays unset, so every piece but the `p54_browser_module_*` ones and `p55_panes` runs with the module present and idle. Those pieces turn it on for their own cases. `browser_module_steps.mjs` holds their shared steps. See [docs/design/browser_module.md](../../docs/design/browser_module.md), "Tests".
 
@@ -54,7 +54,7 @@ Look for `stall capture written to` in the `run-<n>.log` files under `.logs/key-
 
 ## Session and keyboard
 
-`session.mjs` starts one session per shard: a private session bus, headless labwc as the host and Hyprland nested in it. The session has no bar and no notification server, so `user.js` sets `alerts.useSystemBackend` to false and Firefox shows notices in a window of its own. Close a notice when the case is done, because its window holds the focus.
+`session.mjs` starts one session per shard: a private session bus, headless labwc as the host and Hyprland nested in it. The session has no bar and no notification server, so `user.js` sets `alerts.useSystemBackend` to false and Firefox shows notices in a window of its own. Close a notice when the case is done, because its window holds the focus. The harness clears leftover notices before each case, setup, reset and cleanup, and logs them.
 
 - Each session lives in `/tmp/dfk-<uid>-<name>`: its bus, its Wayland sockets and an `owner` file with the pid of the worker that started it. Every process of the session carries that dir in its environment. `stop()` and the sweep find the processes by it, so a daemon the bus started goes too. labwc is the exception: `/usr/bin/labwc` carries `cap_sys_nice`, which makes it non-dumpable and its environment unreadable (EACCES). So each child's pid and start time go to a `pids` file in the dir, and `stop()` and the sweep end each recorded process group, a pid with a different start time excluded. A labwc left under a dead run's `desertfox-key-run-*` folder is found by its command line and stopped by the sweep, which reports the unreadable environment; a labwc of a live run or outside those folders is never touched. A run folder that a process still carries in its environment counts as live, so the workers of a killed coordinator finish stopping their session first.
 - The start takes about 1 s. The stop ends Firefox and the keyboard first, then the rest, with SIGKILL after 2 s each.
@@ -85,23 +85,26 @@ Each piece exports `export const areas = ["hints", ...]`, the feature areas it e
 | `toolbar` | `popup/`, `background/toolbar.ts`, the on/off switch and the toolbar shortcut |
 | `media` | `content/media`, the media command and its frame fan-out |
 | `omnibox` | `background/omnibox.ts`, the `df` address bar keyword |
+| `module` | the extension side of the browser module. Every module piece is selected by it or by an area those rules share, and a unit test checks that |
 
-- The table in `areas.mjs` is `area_rules`. The first matching rule wins, so order matters.
-- A rule with no areas (README files, icons) selects nothing.
-- The shared rule lists the key path and the command contract (for example `background/main.ts`, `shared/messages/*.ts`, `content/editable.ts`, and `manifest.json`). A change to one of these files selects every area, so every piece runs.
+- The table in `areas.mjs` is `area_rules`. The first matching rule wins, so order matters. `areas.test.ts` fails when the first rule lacks an area of a later rule for the same file, and when a src file selects less than a file that imports it. An importer that every piece runs is skipped, and where all importers are skipped, the files that import those count. Give the imported file the importer's areas, or list it in the test's exceptions with the reason.
+- A rule with no areas (README files) selects nothing.
+- The shared rule lists the key path and the command contract (for example `background/main.ts`, `shared/messages/*.ts`, `content/editable.ts`, and `manifest.json`), the key table, the settings, bundle loading, scrolling and the module protocol. A change to one of these files selects every area, so every piece runs.
 - A src file that matches no rule fails `test/key/areas.test.ts`. Add its glob to `area_rules`. The same test fails when a piece has no `areas` or names an unknown area.
 - A new piece needs its `areas` line. A new feature needs a name in `area_names`, a rule and the pieces that list it.
 - Add `keys` to a piece that exercises how bindings compile, merge or match, not to every piece that presses keys.
 
 `just key-test-changed [base] [head]` compares against `base` (default `origin/main`). It prints the changed area names and the chosen pieces first, then runs them through `KEY_TEST_PIECES`.
 
-- With no `head`, the diff is the merge base with `HEAD` against the working tree, plus new files under `src`, `test/key`, `tools` and `host`. With `head`, it is `base...head`.
-- A shared file in the diff selects all pieces.
-- A changed piece file selects that piece. A change to the test machinery (`harness.mjs`, `run.mjs`, `server.mjs`, `rdp.mjs`, `session.mjs`, `keyboard.py`, `us.xkb`, `timings.mjs`, `areas.mjs`, `launch_firefox.sh`, `user.js`, `config/`, the Firefox copy files and `browser_module/*.js`) or to `tools/build.mjs` or a tools file it imports (`write_commands_json.mjs`, `render_docs.ts`) selects every piece. So does a change to the config host (`host/desertfox-host`, `host/install.sh`), which the harness installs and every piece loads its config through. Other paths are ignored.
-- With no src, piece or harness change it says so and runs nothing.
+- The diff is the merge base with `HEAD` against the working tree, plus every new file that git does not ignore. The run builds and tests the checkout, so a `head` that is not checked out is refused.
+- A shared file in the diff selects all pieces. A changed piece file selects that piece.
+- `harness_globs` selects every piece: `test/key/` (apart from pieces, unit tests, README and the demo, flake and lifecycle scripts), `browser_module/`, the config host, and the build inputs, packages and `justfile`.
+- `no_effect_globs` selects nothing: docs, unit tests and their helpers, generators, release and measuring tools. Add a path there only when no run reads it, and give the reason.
+- A path that no table names selects every piece. `areas.test.ts` fails on a tracked file like that, and on a no-effect file that a piece, the harness or the build imports.
+- When nothing in the diff can affect a piece, it says so and runs nothing.
 - Renames count both paths, so a moved file selects the areas of its old path too.
 - `node test/key/areas.mjs <base> [head]` prints the same choice without running anything.
-- The full suite still runs once before a PR is ready.
+- It is an optional tool. A PR does not need it: the author picks the pieces of the changed areas and names them in the PR body. It selects about 140 of 164 pieces on average. A piece that fails in a run and passes alone twice on the same head does not hold the PR: name its failure in the PR body. A failure that main also shows does not hold the PR. The full suite blocks no merge. It runs on the maintainer's word and once before a release (a version bump), and a red full run goes to the maintainer. `just test-all` is not needed per PR.
 
 ## Shards
 

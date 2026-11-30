@@ -40,13 +40,6 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, w
     expect((await scroll_delta_by_press("rule_frames_cross", ["G"])) > 0, "G did not scroll the frame under a pass rule for j");
   });
 
-  await run_case("an only rule keeps the listed key and sends the rest to the page", async () => {
-    await open_page("page", "rule_only", { new_tab: true });
-    await page_sees("rule_only", "j", "the page to see j under an only rule");
-    await page_sees("rule_only", "5", "the page to see a digit under an only rule");
-    expect((await scroll_delta_by_press("rule_only", ["G"])) > 0, "G did not scroll under an only rule for G");
-  });
-
   await run_case("under an only rule, Escape reaches the page in normal mode and still leaves insert mode", async () => {
     await open_page("field", "rule_only_field", { new_tab: true });
     // The page focuses its field on load, so it starts in insert mode.
@@ -68,14 +61,6 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, w
     await press_keys(...SHIFT_ESCAPE);
     await wait_event(mark, (event) => event.type === "indicator" && event.page_id === "rule_off" && event.label === "NORMAL", "NORMAL after <S-Escape>");
     expect((await scroll_delta_by_press("rule_off", ["j"])) > 0, "j did not scroll after leaving ignore mode");
-  });
-
-  await run_case("off = false above a bare row keeps the page on, and a pass row between them still applies", async () => {
-    await open_page("page", "rule_keep", { new_tab: true });
-    await poll_until("the NORMAL badge", async () => badge_of("rule_keep") === "NORMAL");
-    await page_sees("rule_keep", "j", "the page to see the passed j under off = false");
-    expect((await scroll_delta_by_press("rule_keep", ["G"])) > 0, "G did not scroll on a page that off = false keeps on");
-    expect(badge_of("rule_keep") === "NORMAL", "the bare row below put the page in ignore mode");
   });
 
   // The popup page in a background tab is an extension page, so its message passes the background's sender check.

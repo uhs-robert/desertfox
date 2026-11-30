@@ -511,7 +511,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     if (mode_root || Object.keys(mode_panels).length > 0) keymap_modes[name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
   }
   const mode_branches: Record<Exclude<WhichKeyModeSource, "devtools">, TreeBranch> = {
-    // The sidebar lists its own rows, then the normal keys it also runs (gB and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there.
+    // The sidebar lists its own rows, then the normal keys it also runs (;c and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there.
     sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["sidebar"] })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal })), ...(mode_rows?.page_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
     range: branch_of_rows((mode_rows?.tab_range_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["tab_visual"] })), [modes_tree?.["tab_visual"], normal]),
   };

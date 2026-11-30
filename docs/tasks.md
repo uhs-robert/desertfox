@@ -1,6 +1,6 @@
 # Task checklists
 
-The files to touch for the most common changes, in order. Each list comes from a real commit. Read the README of each folder you touch and the matching file under `docs/design/` (the map is [`design.md`](design.md)). Checks for every task: `just test`, `just build` (it checks the size guards, which `just test` does not), then `just key-test-changed`.
+The files to touch for the most common changes, in order. Each list comes from a real commit. Read the README of each folder you touch and the matching file under `docs/design/` (the map is [`design.md`](design.md)). Checks for every task: `just test`, `just build` (it checks the size guards, which `just test` does not), then the key test pieces of the areas the change touches (`KEY_TEST_PIECES`; `just key-test-changed` is an optional picker).
 
 ## Add a command
 

@@ -10,10 +10,10 @@ import { box, browser_with_dialog, button, chrome_window, library, page_info, se
 
 test("the binding typed in the Library holds the keys from its first key, asks the extension once with a token, and the controls there get labels", async () => {
   const run = started(library);
-  const first = run.chrome.press("g");
+  const first = run.chrome.press(";");
   assert.ok(first.prevented, "the binding's first key went on to the tree");
   assert.equal(run.held(), "chrome_hints.prefix");
-  assert.ok(run.chrome.press("B").prevented);
+  assert.ok(run.chrome.press("c").prevented);
   assert.equal(run.held(), "chrome_hints");
   assert.equal(run.tokens().length, 1);
   assert.ok(protocol.validate_message_list(run.from_module(), protocol.MODULE_TO_EXTENSION_KINDS, Date.now()).ok);
@@ -90,13 +90,13 @@ test("a binding typed in a field, in a page, with no binding listed or past the 
 
 test("a key off the binding drops the held first key and is tried alone, and Escape drops it without reaching the window", () => {
   const run = started(library);
-  run.chrome.press("g");
+  run.chrome.press(";");
   assert.ok(!run.chrome.press("x").prevented, "a key off the binding was taken");
   assert.equal(run.held(), undefined);
-  run.chrome.press("g");
+  run.chrome.press(";");
   assert.ok(run.chrome.press("Escape").prevented);
   assert.equal(run.held(), undefined);
-  run.chrome.press("g");
+  run.chrome.press(";");
   run.chrome.win.fire("deactivate");
   assert.equal(run.held(), undefined, "half a binding kept the keys after the window left the front");
   assert.deepEqual(run.tokens(), []);
@@ -204,7 +204,7 @@ test("in a window opened after startup, a key off a binding's held first j walks
 test("the lent start_place refuses an untrusted event, keys off the bindings, a field or page focus and a holder of the keys", () => {
   type Lent = { start_place(args: { window: unknown; event: unknown; keys: string }): boolean };
   const lent = (run: ReturnType<typeof started>) => (run.firefox.Services.desertfox_browser_module as { page_hints(): Lent }).page_hints();
-  const ask = (run: ReturnType<typeof started>, patch: { isTrusted?: boolean } = {}, keys = "g B") => lent(run).start_place({ window: run.chrome.win, event: key_event("B", patch), keys });
+  const ask = (run: ReturnType<typeof started>, patch: { isTrusted?: boolean } = {}, keys = "; c") => lent(run).start_place({ window: run.chrome.win, event: key_event("c", patch), keys });
 
   const accepted = started(library);
   assert.equal(ask(accepted), true, "a trusted listed binding in the Library did not start");
@@ -274,7 +274,7 @@ test("a binding typed in the prompt's field starts nothing, so it types there", 
   assert.deepEqual(run.tokens(), []);
 });
 
-// The print dialog's settings: a select focused as Firefox opens it, the system principal unless `system` is false, and `state` beside the gB binding.
+// The print dialog's settings: a select focused as Firefox opens it, the system principal unless `system` is false, and `state` beside the ;c binding.
 function print_dialog({ system = true, state = {} as Record<string, unknown> } = {}) {
   const picker = new Node("select", { id: "printer-picker", box: box(20, 100, 200) });
   const run = started((firefox) => browser_with_dialog(firefox, { url: PRINT_URL, extra: [picker] }), { state: { ...STATE, ...state } });
@@ -283,7 +283,7 @@ function print_dialog({ system = true, state = {} as Record<string, unknown> } =
   run.chrome.focus(picker);
   type Starts = { start_print(args: object): boolean; start_print_page(args: object): boolean };
   const lent = () => (run.firefox.Services.desertfox_browser_module as { page_hints(): Starts }).page_hints();
-  const trusted = key_event("B");
+  const trusted = key_event("c");
   return { ...run, picker, field: chrome.field, lent, trusted };
 }
 const PRINT_URL = "chrome://global/content/print.html";
@@ -313,7 +313,7 @@ function print_preview_dialog({ broken = undefined as Broken | undefined, unload
   for (const node of focusable) Object.assign(node, { focus: () => print.chrome.focus(node) });
   print.chrome.focus(preview);
   const focused = () => (print.chrome.win as unknown as { document: { commandDispatcher: { focusedElement: Node | undefined } } }).document.commandDispatcher.focusedElement;
-  const start = (patch: Partial<FakeEvent> = {}, keys = "g B") => print.lent().start_print({ window: print.chrome.win, event: { ...print.trusted, ...patch }, keys });
+  const start = (patch: Partial<FakeEvent> = {}, keys = "; c") => print.lent().start_print({ window: print.chrome.win, event: { ...print.trusted, ...patch }, keys });
   // The boxes of the targets in the window. The toolbar button of the window behind the dialog is the one 10 px from the top.
   const PICKER = [320, 300, 200, 24];
   const CANCEL = [600, 350, 60, 24];
@@ -392,12 +392,12 @@ test("from the print preview the start refuses an untrusted event, keys no bindi
   const off = print_preview_dialog();
   off.firefox.set_pref(false);
   const refusing: [string, ReturnType<typeof print_preview_dialog>, Partial<FakeEvent>, string][] = [
-    ["untrusted", print_preview_dialog(), { isTrusted: false }, "g B"],
+    ["untrusted", print_preview_dialog(), { isTrusted: false }, "; c"],
     ["unlisted", print_preview_dialog(), {}, "g x"],
-    ["a field in the clone", ime, {}, "g B"],
-    ["another holder", held, {}, "g B"],
-    ["off", off, {}, "g B"],
-    ...(["remote", "stack", "print-preview", "settings", "system", "detached"] as const).map((broken): [string, ReturnType<typeof print_preview_dialog>, Partial<FakeEvent>, string] => [broken, print_preview_dialog({ broken }), {}, "g B"]),
+    ["a field in the clone", ime, {}, "; c"],
+    ["another holder", held, {}, "; c"],
+    ["off", off, {}, "; c"],
+    ...(["remote", "stack", "print-preview", "settings", "system", "detached"] as const).map((broken): [string, ReturnType<typeof print_preview_dialog>, Partial<FakeEvent>, string] => [broken, print_preview_dialog({ broken }), {}, "; c"]),
   ];
   for (const [what, env, patch, keys] of refusing) {
     assert.equal(env.start(patch, keys), false, what);
@@ -522,10 +522,10 @@ test("a start from the preview labels nothing once another place or another prin
 test("a preview of one window starts nothing for another window", () => {
   const env = print_preview_dialog();
   const other = page_info(env.firefox);
-  assert.equal(env.lent().start_print({ window: other.win, event: env.trusted, keys: "g B" }), false);
+  assert.equal(env.lent().start_print({ window: other.win, event: env.trusted, keys: "; c" }), false);
   const browser_window = chrome_window(env.firefox, "navigator:browser", (root) => root.append(button("reload-button", 10)));
   browser_window.focus(env.preview);
-  assert.equal(env.lent().start_print({ window: browser_window.win, event: env.trusted, keys: "g B" }), false);
+  assert.equal(env.lent().start_print({ window: browser_window.win, event: env.trusted, keys: "; c" }), false);
   assert.deepEqual(env.tokens(), []);
 });
 
@@ -549,26 +549,26 @@ test("with labels up from the preview the binding's keys are the session's, and 
   assert.equal(env.chrome.layers().length, 1);
 });
 
-test("in the print dialog the gB binding is the print dialog feature's: the free key leaves it, and the lent start labels with a select focused but not from a text field", () => {
+test("in the print dialog the ;c binding is the print dialog feature's: the free key leaves it, and the lent start labels with a select focused but not from a text field", () => {
   const print = print_dialog();
   assert.ok(!print.type_binding().some((event) => event.prevented), "chrome hints took a key of the print dialog's walk");
   assert.equal(print.held(), undefined);
-  assert.equal(print.lent().start_print({ window: print.chrome.win, event: print.trusted, keys: "g B" }), true);
+  assert.equal(print.lent().start_print({ window: print.chrome.win, event: print.trusted, keys: "; c" }), true);
   assert.equal(print.tokens().length, 1);
   assert.equal(print.held(), "chrome_hints");
   const text = print_dialog();
   text.chrome.focus(text.field);
-  assert.equal(text.lent().start_print({ window: text.chrome.win, event: text.trusted, keys: "g B" }), false, "a start ran from a text field of the print dialog");
-  assert.equal(text.lent().start_print({ window: text.chrome.win, event: { ...text.trusted, isTrusted: false }, keys: "g B" }), false);
+  assert.equal(text.lent().start_print({ window: text.chrome.win, event: text.trusted, keys: "; c" }), false, "a start ran from a text field of the print dialog");
+  assert.equal(text.lent().start_print({ window: text.chrome.win, event: { ...text.trusted, isTrusted: false }, keys: "; c" }), false);
   assert.equal(print_dialog().lent().start_print({ window: print.chrome.win, event: print.trusted, keys: "g x" }), false, "a start ran for keys no binding lists");
 });
 
-test("a print dialog with no system principal is no print dialog: chrome hints take gB there as in any dialog, and the print starts refuse", () => {
+test("a print dialog with no system principal is no print dialog: chrome hints take ;c there as in any dialog, and the print starts refuse", () => {
   const print = print_dialog({ system: false });
   assert.ok(print.type_binding().some((event) => event.prevented));
   assert.equal(print.tokens().length, 1);
   const other = print_dialog({ system: false });
-  assert.equal(other.lent().start_print({ window: other.chrome.win, event: other.trusted, keys: "g B" }), false);
+  assert.equal(other.lent().start_print({ window: other.chrome.win, event: other.trusted, keys: "; c" }), false);
 });
 
 test("a page hint key in the print dialog asks for the action, and only a plain follow labels the dialog's controls there", async () => {
@@ -647,8 +647,8 @@ test("a session in the Library ends when a newly opened window takes the front, 
   (run.firefox.Services.focus as { activeWindow: unknown }).activeWindow = other.win;
   assert.deepEqual(run.pushes("chrome_hints.end"), [{ session: 5 }]);
   assert.equal(run.held(), undefined);
-  other.press("g");
-  other.press("B");
+  other.press(";");
+  other.press("c");
   assert.equal(run.tokens().length, 2, "the new window does not take the binding");
   assert.equal(run.held(other.win), "chrome_hints");
   assert.equal((await run.collect_here(6))?.ok, true);

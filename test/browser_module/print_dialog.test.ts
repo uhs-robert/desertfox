@@ -29,7 +29,7 @@ const TREE: ScopeTree = {
   hint_keys: ["f"],
   line_keys: [":", "o"],
 };
-const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: TREE, chrome_hint_keys: [["g", "B"]], ...patch });
+const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: TREE, chrome_hint_keys: [[";", "c"]], ...patch });
 
 type Listener = (event: FakeEvent) => void;
 type Node = { localName: string; id: string; [name: string]: unknown };
@@ -253,69 +253,69 @@ test("in the tab's insert mode keys pass to the dialog until Escape, and pass-ne
   assert.equal(pane.scrollTop, 20 * LINE_PIXELS);
 });
 
-test("gB and f in the settings call the lent print starts, with a walk and with none, and never reach the extension", () => {
+test(";c and f in the settings call the lent print starts, with a walk and with none, and never reach the extension", () => {
   const walked = setup();
   const started = lend_starts(walked.core);
-  assert.ok(walked.type("g", "B").every((event) => event.prevented));
+  assert.ok(walked.type(";", "c").every((event) => event.prevented));
   assert.ok(walked.press("f").prevented);
-  assert.deepEqual(started, [{ kind: "print", keys: "g B" }, { kind: "page", keys: "f" }]);
+  assert.deepEqual(started, [{ kind: "print", keys: "; c" }, { kind: "page", keys: "f" }]);
   assert.deepEqual(walked.runs(), []);
   const no_tree = setup({ written: state({ tree: undefined }) });
   const fallback = lend_starts(no_tree.core);
-  assert.ok(no_tree.type("g", "B").every((event) => event.prevented));
-  assert.deepEqual(fallback, [{ kind: "print", keys: "g B" }]);
+  assert.ok(no_tree.type(";", "c").every((event) => event.prevented));
+  assert.deepEqual(fallback, [{ kind: "print", keys: "; c" }]);
   assert.equal(no_tree.press("j").prevented, false, "a key off the binding was taken with no walk");
 });
 
-test("gB and f in the preview call the lent print starts, gB with a walk and with none, and neither reaches the extension", () => {
+test(";c and f in the preview call the lent print starts, ;c with a walk and with none, and neither reaches the extension", () => {
   const walked = setup();
   const started = lend_starts(walked.core);
   walked.focus(walked.preview);
-  assert.ok(walked.type("g", "B").every((event) => event.prevented));
+  assert.ok(walked.type(";", "c").every((event) => event.prevented));
   assert.ok(walked.press("f").prevented);
-  assert.deepEqual(started, [{ kind: "print", keys: "g B" }, { kind: "page", keys: "f" }]);
+  assert.deepEqual(started, [{ kind: "print", keys: "; c" }, { kind: "page", keys: "f" }]);
   assert.deepEqual(walked.runs(), [], "a hint key in the preview went to the extension, which labels the window behind the dialog");
   assert.equal(walked.holder(), undefined, "a whole binding kept the dialog's hold");
   const no_tree = setup({ written: state({ tree: undefined }) });
   const fallback = lend_starts(no_tree.core);
   no_tree.focus(no_tree.preview);
-  assert.ok(no_tree.type("g", "B").every((event) => event.prevented));
-  assert.deepEqual(fallback, [{ kind: "print", keys: "g B" }]);
+  assert.ok(no_tree.type(";", "c").every((event) => event.prevented));
+  assert.deepEqual(fallback, [{ kind: "print", keys: "; c" }]);
 });
 
-test("a binding remapped away from gB starts in the preview too, and gB is then no start", () => {
-  const tree: ScopeTree = { children: { ";": { children: { c: "forward" } }, g: { children: { t: "forward" } } } };
-  const env = setup({ written: state({ tree, chrome_hint_keys: [[";", "c"]] }) });
+test("a binding remapped away from ;c starts in the preview too, and ;c is then no start", () => {
+  const tree: ScopeTree = { children: { ";": { children: { c: "forward" } }, g: { children: { B: "forward" } } } };
+  const env = setup({ written: state({ tree, chrome_hint_keys: [["g", "B"]] }) });
   const started = lend_starts(env.core);
   env.focus(env.preview);
-  env.type("g", "B");
-  assert.deepEqual(started, []);
   env.type(";", "c");
-  assert.deepEqual(started, [{ kind: "print", keys: "; c" }]);
-  assert.deepEqual(env.runs(), []);
+  assert.deepEqual(started, []);
+  env.type("g", "B");
+  assert.deepEqual(started, [{ kind: "print", keys: "g B" }]);
+  assert.deepEqual(env.runs(), ["; c"], "the unlisted ;c did not go on to the extension");
 });
 
-test("in the preview gB that starts nothing is spent: a refused start, no lent start, or a register typed before it", () => {
+test("in the preview ;c that starts nothing is spent: a refused start, no lent start, or a register typed before it", () => {
   const refused = setup();
   refused.core.share_page_hints({ start_print: () => false });
   const none = setup();
   for (const [what, env] of [["refused", refused], ["none lent", none]] as const) {
     env.focus(env.preview);
-    assert.ok(env.type("g", "B").every((event) => event.prevented), what);
-    assert.deepEqual(env.runs(), [], `${what}: gB went to the extension`);
+    assert.ok(env.type(";", "c").every((event) => event.prevented), what);
+    assert.deepEqual(env.runs(), [], `${what}: ;c went to the extension`);
     assert.equal(env.holder(), undefined, what);
   }
   for (const place of ["preview", "picker"] as const) {
     const env = setup({ written: state({ tree: { ...TREE, register_keys: true } }) });
     const started = lend_starts(env.core);
     env.focus(env[place]);
-    assert.ok(env.type('"', "a", "g", "B").every((event) => event.prevented), place);
-    assert.deepEqual(env.runs(), [], `${place}: gB with a register went to the extension`);
+    assert.ok(env.type('"', "a", ";", "c").every((event) => event.prevented), place);
+    assert.deepEqual(env.runs(), [], `${place}: ;c with a register went to the extension`);
     assert.deepEqual(started, [], place);
   }
 });
 
-test("with a hint session, a window that may not act, a menu or a broken structure, gB in the preview starts nothing", () => {
+test("with a hint session, a window that may not act, a menu or a broken structure, ;c in the preview starts nothing", () => {
   const held = setup();
   held.core.hold_keys(held.win, "chrome_hints");
   const off = setup({ written: state({ enabled: false }) });
@@ -324,7 +324,7 @@ test("with a hint session, a window that may not act, a menu or a broken structu
   for (const [what, env] of [["a session", held], ["off", off], ["a menu", menu], ["not remote", setup({ remote: false })], ["no settings beside", setup({ beside: false })], ["no system principal", setup({ system: false })]] as const) {
     const started = lend_starts(env.core);
     env.focus(env.preview);
-    env.type("g", "B");
+    env.type(";", "c");
     assert.deepEqual(started, [], what);
   }
 });

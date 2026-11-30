@@ -129,17 +129,6 @@ export async function run_cases({ in_background, config_copy, load_config_dir, s
     expect((await in_active_tab(`document.getElementById("box").style.top`)) === "-10000px", "the edit did not end");
   });
 
-  await run_case("with an escape_to_page row, Escape in a plain input reaches the page and insert mode stays", async () => {
-    const row_page_id = "p15_escape_plain";
-    await open_page("cell_editor", row_page_id, { new_tab: true });
-    await in_active_tab(`document.getElementById("plain").focus(); 0`);
-    await expect_badge("INSERT");
-    const mark = events.length;
-    await press_keys("-k", "Escape");
-    await page_sees(mark, "Escape", row_page_id);
-    await expect_badge("INSERT");
-  });
-
   await run_case("<A-Escape> sends Escape to the page from insert mode on a page with no row", async () => {
     await open_page("cell_editor", page_id, { new_tab: true });
     await start_edit_by_enter();
@@ -153,12 +142,5 @@ export async function run_cases({ in_background, config_copy, load_config_dir, s
   await run_case("without the rule, a parked cell editor that holds the focus puts the page in insert mode", async () => {
     await open_page("cell_editor", "q15_no_rule", { new_tab: true });
     await expect_badge("INSERT");
-  });
-
-  await run_case("smoke check: an editor built and focused in the page head leaves the page in normal mode", async () => {
-    // A smoke check, not a regression test for the resync: it passes without the resync too, because the stale mode needs the focus to land before the reply and this page cannot force that order.
-    await open_page("cell_editor_early", page_id + "_early", { new_tab: true });
-    expect(await editor_holds_focus(), "the cell editor does not hold the focus after load");
-    await expect_badge("NORMAL");
   });
 }

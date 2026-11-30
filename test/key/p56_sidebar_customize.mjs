@@ -1,6 +1,8 @@
-// The browser module's sidebar keys on the Customize page, with real keys: opening it from the sidebar puts the focus on its first control, j, k, gg and G move between the controls, Enter toggles a checkbox, Space stays Firefox's and Escape goes back to the page.
+// The browser module's sidebar keys on the Customize page, with real keys: opening it from the sidebar puts the focus on its first control, j, k, gg and G move between the controls, Enter toggles a checkbox, Space stays Firefox's and Escape goes back to the page. The later keys of the hint keys ;c and ;yl start no walk there.
 // A toggle changes a sidebar pref, so the piece records every user value under `sidebar.` first and puts them back in the teardown.
-import { module_steps } from "./browser_module_steps.mjs";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["keys"];
 
@@ -8,7 +10,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const STATE_KEY = "desertfox_browser_module_state";
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, config_copy, load_config_dir, config_dir } = context;
   const steps = module_steps(context);
   const { chrome, session_value, module_status } = steps;
 
@@ -119,5 +121,50 @@ export async function run_cases(context) {
     await explain(poll_until("Escape to give the focus back to the page", async () => (await where()).page));
     await sleep(100);
     await hide_panel();
+  });
+
+  const held_by = () => chrome(`(async () => Services.desertfox_browser_module.keys_held_by(${W}) ?? null)()`);
+  const layer_count = () => chrome(`(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length)()`);
+  // `group` is the hint key's second key, which alone starts a walk there: without that the hint key could not leak.
+  async function expect_inert_hint_key(hint_key, group) {
+    await open_customize();
+    try {
+      await press_keys(group);
+      await explain(poll_until(`${group} alone to start the walk`, async () => (await held_by()) === "sidebar_once"));
+      await press_keys("-k", "Escape");
+      await explain(poll_until("Escape to end the walk", async () => (await held_by()) === null));
+      let typed = "";
+      for (const key of hint_key) {
+        typed += key;
+        await press_keys(key);
+        await sleep(NO_EFFECT_MS);
+        const holder = await held_by();
+        expect(holder === null, `${typed} on Customize left the keys held by ${holder}`);
+      }
+      const now = await where();
+      expect(now.in_panel && now.index === 0, `${typed} moved the focus: ${JSON.stringify(now)}`);
+      expect((await layer_count()) === 0, `${typed} drew labels on Customize`);
+    } finally {
+      await hide_panel();
+    }
+  }
+
+  await run_case("no key of ;yl starts the y group on Customize", async () => {
+    await poll_until("the state to list ;yl as a page hint key", async () => (await session_value(STATE_KEY))?.tree?.hint_keys?.includes("; y l") === true, { timeout_ms: 5000 });
+    await expect_inert_hint_key([";", "y", "l"], "y");
+  });
+
+  await run_case("no key of ;c starts a c group on Customize", async () => {
+    const dir = config_copy();
+    const has_c_group = async () => (await session_value(STATE_KEY))?.tree?.children?.c?.children?.q !== undefined;
+    writeFileSync(join(dir, "keymap.d", "90-c-group.toml"), '[normal]\ncq = "tab.next"\n');
+    await load_config_dir(dir);
+    try {
+      await poll_until("the state to carry the c group", has_c_group, { timeout_ms: 5000 });
+      await expect_inert_hint_key([";", "c"], "c");
+    } finally {
+      await load_config_dir(config_dir);
+      await poll_until("the state to drop the c group", async () => !(await has_c_group()), { timeout_ms: 5000 });
+    }
   });
 }

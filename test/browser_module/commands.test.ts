@@ -1043,25 +1043,23 @@ test("<C-v> twice passes the second <C-v> to the page, and a key in a field afte
   assert.equal(mode_of(first.browser), null);
 });
 
-test("the ignore keys, in every spelling the default keymap has, give every key to the page until <S-Escape>", () => {
-  const spellings: [string, Partial<FakeEvent>[]][] = [
-    ["<S-Insert>", [{ shiftKey: true }]],
-    ["<AC-Escape>", [{ ctrlKey: true, altKey: true }]],
-    ["<AC-`>", [{ ctrlKey: true, altKey: true }]],
-    [",i", [{}, {}]],
-  ];
-  const keys: Record<string, string[]> = { "<S-Insert>": ["Insert"], "<AC-Escape>": ["Escape"], "<AC-`>": ["`"], ",i": [",", "i"] };
-  for (const [name, patches] of spellings) {
-    const { press, window, first } = started();
-    keys[name]!.forEach((key, index) => press(key, patches[index]));
-    assert.equal(mode_of(first.browser), "ignore", name);
-    assert.equal(press("J").prevented, false, name);
-    assert.deepEqual(window.tab_moves, [], name);
-    assert.equal(press("Escape", { shiftKey: true }).prevented, true, name);
-    assert.equal(mode_of(first.browser), null, name);
-    press("J");
-    assert.deepEqual(window.tab_moves, [1], name);
-  }
+test("<S-Escape> gives every key to the page until <S-Escape>, and the dropped ignore keys are plain keys: `<S-Insert>` and `<AC-Escape>` reach the page, and `,i` is the `i` of insert mode", () => {
+  const { press, window, first } = started();
+  assert.equal(press("Escape", { shiftKey: true }).prevented, true);
+  assert.equal(mode_of(first.browser), "ignore");
+  assert.equal(press("J").prevented, false);
+  assert.deepEqual(window.tab_moves, []);
+  assert.equal(press("Escape", { shiftKey: true }).prevented, true);
+  assert.equal(mode_of(first.browser), null);
+  press("J");
+  assert.deepEqual(window.tab_moves, [1]);
+  assert.equal(press("Insert", { shiftKey: true }).prevented, false);
+  assert.equal(press("Escape", { ctrlKey: true, altKey: true }).prevented, false);
+  assert.equal(mode_of(first.browser), null);
+  // `,` still opens a group but `,i` is not in it, so the matcher retries `i` as a first key.
+  press(",");
+  press("i");
+  assert.equal(mode_of(first.browser), "insert");
 });
 
 test("the hard-coded <S-Escape> still toggles ignore mode with a state that has no tree, and shows the attribute", () => {
@@ -1075,7 +1073,7 @@ test("the hard-coded <S-Escape> still toggles ignore mode with a state that has 
 });
 
 test("a tree with the mode keys pruned (an extension that has not seen the hello) keeps i and <C-v> with the page", () => {
-  const children = Object.fromEntries(Object.entries(DEFAULT_TREE.children).filter(([token]) => !["i", "<C-v>", "<S-Insert>"].includes(token)));
+  const children = Object.fromEntries(Object.entries(DEFAULT_TREE.children).filter(([token]) => !["i", "<C-v>"].includes(token)));
   const { press, first } = started({ written: state({ tree: { ...DEFAULT_TREE, children } }) });
   assert.equal(press("i").prevented, false);
   assert.equal(press("v", { ctrlKey: true }).prevented, false);
@@ -1089,7 +1087,7 @@ test("insert, ignore and pass-next exclude each other, and insert ends a pass-ne
   press("i");
   assert.equal(mode_of(first.browser), "insert");
   press("Escape");
-  type(",", "i");
+  press("Escape", { shiftKey: true });
   assert.equal(mode_of(first.browser), "ignore");
   press("Escape", { shiftKey: true });
   assert.equal(mode_of(first.browser), null);
@@ -1370,7 +1368,7 @@ test("after a one-shot line key the walk holds the typed text for the line, and 
 });
 
 test("a walk's caller runs its native leaves, claims a forward leaf it names and starts the hint keys and its own hint paths", () => {
-  const tree: ScopeTree = { children: { j: { native: "scroll.lines", args: { count: 10 }, count_rule: "repeat" }, g: { children: { g: { native: "scroll.to", args: { percent: 0, axis: "y" } }, B: "forward" } }, t: "forward" }, hint_keys: ["f"] };
+  const tree: ScopeTree = { children: { j: { native: "scroll.lines", args: { count: 10 }, count_rule: "repeat" }, g: { children: { g: { native: "scroll.to", args: { percent: 0, axis: "y" } } } }, ";": { children: { c: "forward" } }, t: "forward" }, hint_keys: ["f"] };
   const { core, window: fake, runs } = started({ written: state({ tree }) });
   const win = vm.runInContext("globalThis", fake.win.context!);
   const natives: unknown[] = [];
@@ -1378,7 +1376,7 @@ test("a walk's caller runs its native leaves, claims a forward leaf it names and
   const hints: unknown[] = [];
   const options = {
     run_native: (id: string, args: unknown) => (natives.push([id, plain(args)]), true),
-    forward: (keys: string) => (forwards.push(keys), keys === "g B"),
+    forward: (keys: string) => (forwards.push(keys), keys === "; c"),
     hint_start: (keys: string, count: number) => void hints.push([keys, count]),
     hint_paths: ["z y"],
   };
@@ -1392,9 +1390,9 @@ test("a walk's caller runs its native leaves, claims a forward leaf it names and
   assert.deepEqual(run("g", "g"), ["pending", "ran"]);
   assert.deepEqual(natives, [["scroll.lines", { count: 10 }], ["scroll.lines", { count: 10 }], ["scroll.lines", { count: 10 }], ["scroll.to", { percent: 0, axis: "y" }]]);
   assert.equal(fake.tab_moves.length, 0);
-  assert.deepEqual(run("g", "B"), ["pending", "ran"]);
+  assert.deepEqual(run(";", "c"), ["pending", "ran"]);
   assert.deepEqual(run("t"), ["ran"]);
-  assert.deepEqual(forwards, ["g B", "t"]);
+  assert.deepEqual(forwards, ["; c", "t"]);
   assert.deepEqual(runs(), [{ keys: "t", count: 0 }], "the claimed leaf never went to the extension");
   assert.deepEqual(run("f"), ["ran"]);
   assert.deepEqual(run("z", "y"), ["pending", "ran"]);

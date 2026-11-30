@@ -78,9 +78,9 @@ test("media mode holds the media keys and, of normal mode, f, : and the hint gro
   const normal = compiled().modes.normal!;
   const shared = Object.keys(media.children).filter((key) => normal.children[key] && JSON.stringify(normal.children[key]) === JSON.stringify(media.children[key]));
   assert.deepEqual(shared.sort(), [":", "<A-?>", "<C-[>", "<Escape>", "A", "f"].sort());
-  // `;fF` and `;fe` serve normal mode, so media mode unbinds them and the rest of the `;` group matches.
+  // `;fF`, `;fe` and `;c` serve normal mode, so media mode unbinds them and the rest of the `;` group matches.
   const group = (mode: typeof media) => (mode.children[";"] as { children: Record<string, unknown> }).children;
-  const without_normal_only = (children: Record<string, unknown>) => Object.keys(children).filter((key) => key !== "f");
+  const without_normal_only = (children: Record<string, unknown>) => Object.keys(children).filter((key) => key !== "f" && key !== "c");
   assert.deepEqual(without_normal_only(group(media)), without_normal_only(group(normal)));
   const focus_keys = (mode: typeof media) => Object.keys((group(mode).f as { children: Record<string, unknown> }).children);
   assert.deepEqual(focus_keys(normal).filter((key) => !focus_keys(media).includes(key)).sort(), ["F", "e"]);
