@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 592 (normal 297, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 5)
+bound: 588 (normal 293, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 5)
 
 ### normal
 
@@ -241,9 +241,6 @@ bound: 592 (normal 297, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `zz` | `scroll.align` | Align focus | yes |
 | `zb` | `scroll.align --bottom` | Align focus | yes |
 | `<S-Escape>` | `mode ignore` | Set mode | yes |
-| `<S-Insert>` | `mode ignore` | Set mode | yes |
-| `<AC-Escape>` | `mode ignore` | Set mode | yes |
-| ``<AC-`>`` | `mode ignore` | Set mode | yes |
 | `<Escape>` | `mode.escape` | Escape |  |
 | `<C-[>` | `mode.escape` | Escape |  |
 | `<C-v>` | `mode.pass_next` | Pass next key | yes |
@@ -252,7 +249,6 @@ bound: 592 (normal 297, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `,h` | `help` | Help | yes |
 | `,s` | `help settings` | Settings page | yes |
 | `,t` | `toggle` (prompts) | Toggle a setting | yes |
-| `,i` | `mode ignore` | Set mode | yes |
 | `,,` | `anything` (prompts) | Find anything | yes |
 | `,b` | `page.blur` | Blur | yes |
 | `,e` | `pane.focus sidebar` | Focus the sidebar | yes |

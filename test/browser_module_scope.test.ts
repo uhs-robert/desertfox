@@ -63,9 +63,10 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.equal(node_at(DEFAULT_TREE, ["@", ""]), "forward");
   // The record key takes a register name, as `@` does. While a macro records it stops it instead (see macro_stop_key.test.ts).
   assert.equal(node_at(DEFAULT_TREE, ["q", ""]), "forward");
-  // The mode keys run in the module: insert, ignore in every spelling, and pass-next. A mode that needs the page code stays out.
+  // The mode keys run in the module: insert, ignore, and pass-next. A dropped ignore spelling is no leaf, so <S-Insert> stays plain paste. A mode that needs the page code stays out.
   assert.deepEqual(node_at(DEFAULT_TREE, ["i"]), { native: "mode.insert", args: {} });
-  for (const keys of [["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "mode.set", args: { mode: "ignore" } }, keys.join(""));
+  assert.deepEqual(node_at(DEFAULT_TREE, ["<S-Escape>"]), { native: "mode.set", args: { mode: "ignore" } });
+  for (const keys of [["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-v>"]), { native: "mode.pass_next", args: {} });
   assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: {} });
   // Hints and the page's own Escape need DesertFox's page code.
@@ -599,7 +600,7 @@ test("the mode commands are in the tree only for a hello that says mode_keys, an
   const without = scope_tree_of(compiled(), allowed, real_check, native_allowed_by(undefined));
   const older = scope_tree_of(compiled(), allowed, real_check, native_allowed_by({}));
   const newer = scope_tree_of(compiled(), allowed, real_check, native_allowed_by({ mode_keys: true }));
-  for (const keys of [["i"], ["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], ["<C-v>"], [",", "i"]]) {
+  for (const keys of [["i"], ["<S-Escape>"], ["<C-v>"]]) {
     assert.equal(node_at(without, keys), undefined, `${keys.join("")} without a hello`);
     assert.equal(node_at(older, keys), undefined, `${keys.join("")} with an older hello`);
     assert.notEqual(node_at(newer, keys), undefined, `${keys.join("")} with mode_keys`);
