@@ -203,6 +203,16 @@ test("a throwing handler refuses with its message", async () => {
   assert.deepEqual(log, ["refuse 7 boom"]);
 });
 
+test("a background run that answers cancelled ends its count, and the steps after it still run", async () => {
+  const ran: string[] = [];
+  const { deps } = make_fake({
+    "tab.close": { label: "Close", intent: "x", runs_in: "background", count: "repeat", run: () => (ran.push("close"), ran.length === 2 ? { ok: true, cancelled: true } : undefined) },
+    "tab.next": { label: "Next", intent: "x", runs_in: "background", run: () => void ran.push("next") },
+  });
+  assert.deepEqual(await create_router(deps).run({ invocations: [{ id: "tab.close", count: 5 }, { id: "tab.next" }], mode: "normal" }), { ok: true });
+  assert.deepEqual(ran, ["close", "close", "next"]);
+});
+
 test("the active tab is read again for each repeat and each invocation", async () => {
   let active = 1;
   const seen: number[] = [];
