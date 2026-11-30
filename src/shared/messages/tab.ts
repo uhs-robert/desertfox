@@ -73,6 +73,11 @@ export type GetJumpOffset = {
   type: "get_jump_offset";
 };
 
+// Asks the `page` bundle for the rect of the whole page in CSS px of the document. It answers a `PageRect`, and content.js does not answer.
+export type GetPageRect = {
+  type: "get_page_rect";
+};
+
 // Moves keyboard focus from the browser chrome into the page and leaves no field focused.
 // `park` is the hand-back of a frame the user has not entered. A frame answers whether it is still free (no click or key in it). The top frame answers true and blurs only an iframe element, never a field.
 export type FocusPage = {

@@ -101,7 +101,7 @@ export const area_rules = [
   { globs: ["src/content/strip_setting.ts"], areas: ["hints", "bundles"] },
   // The user-left watch serves the next_page load wait and the end follow of page.item.
   { globs: ["src/content/user_left.ts", "src/content/pointer_events.ts"], areas: ["hints", "engines", "bundles", "keys"] },
-  { globs: ["src/content/hints/**", "src/content/grab/**", "src/shared/grab_steps.ts", "src/commands/grab.ts", "src/background/image_actions.ts", "src/background/inspect_relay.ts", "src/background/hint_frames.ts", "src/devtools/**", "src/shared/inspect.ts"], areas: ["hints"] },
+  { globs: ["src/content/hints/**", "src/content/grab/**", "src/shared/grab_steps.ts", "src/commands/grab.ts", "src/background/{image_actions,capture_actions,capture_browser}.ts", "src/commands/screenshot.ts", "src/background/inspect_relay.ts", "src/background/hint_frames.ts", "src/devtools/**", "src/shared/inspect.ts"], areas: ["hints"] },
   // Ahead of page/**: first match wins, and scroll.align belongs to the scroll area.
   { globs: ["src/content/page/align.ts"], areas: ["scroll", "engines", "bundles", "keys"] },
   // The page bundle answers the selection ask that the engine keys read.

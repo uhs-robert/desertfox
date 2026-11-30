@@ -20,8 +20,8 @@ const MAX_BYTES = {
   "cmdline.js": 7 * 1024,
   // The mode badge and the toast.
   "ui.js": 8 * 1024,
-  // Rare page commands: scroll alignment, page copy, marks and the jump list, and the return after a one-shot normal command.
-  "page.js": 6.5 * 1024,
+  // Rare page commands: scroll alignment, page copy, marks and the jump list, the page size for a screenshot, and the return after a one-shot normal command.
+  "page.js": 7 * 1024,
   // The typed-text recorder for `.`.
   "text.js": 4 * 1024,
   // The external editor hand-off and the clipboard fallback for code editors.

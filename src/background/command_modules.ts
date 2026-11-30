@@ -19,6 +19,7 @@ import "../commands/media.ts";
 import "../commands/bookmark.ts";
 import "../commands/history.ts";
 import "../commands/page.ts";
+import "../commands/screenshot.ts";
 import "../commands/text.ts";
 import "../commands/mark.ts";
 import "../commands/jump.ts";

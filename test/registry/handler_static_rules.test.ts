@@ -95,6 +95,8 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "bookmark.open_folder": [/no folder matches/],
   "bookmark.rename": [/no bookmark matches/, /No bookmark for this page/],
   "bookmark.edit_url": [/no bookmark matches/, /No bookmark for this page/],
+  // The stub captures no image.
+  "page.screenshot": [/Could not capture the page/],
   "page.home": [/set home_page in settings.toml/],
   "open.url": [/No container named/],
   "open.search": [/No search engine named/],
