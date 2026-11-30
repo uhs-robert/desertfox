@@ -198,7 +198,7 @@
       sequence.timer = sequence.win.setTimeout(() => sequences.get(sequence.win) === sequence && end(sequence.win), IDLE_MS);
     }
 
-    // The `line_keys` of the tree the walk runs (a site rule's or an about: page's tree first), read as data: the keys after which the command line opens (`:`, `o`, `T` and the rest).
+    // The `line_keys` of the tree the walk starts from (a site rule's or an about: page's tree first), read as data. `walk_tree` leaves out commands that `covers_page` keeps, and both have the same `line_keys`: the keys after which the command line opens (`:`, `o`, `T` and the rest).
     const opens_line = (win, keys) => {
       const line_keys = core.walk_tree(win)?.line_keys;
       return Array.isArray(line_keys) && line_keys.includes(keys);
