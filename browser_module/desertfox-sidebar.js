@@ -815,6 +815,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       return node;
     }
     const is_branch = (node) => typeof node?.children === "object" && node.children !== null;
+    const asks_key_list = (node) => node?.native === "help.whichkey";
     const is_mode_leaf = (node) => typeof node?.native === "string" && node.native.startsWith("mode.");
 
     // `held` is the sidebar's held first key of a row (the `g` of `gg`), which the walk reads first, so `gt` and `gT` still run. A held key that begins no path with this one drops, and the key runs alone, as on a page (`gJ` runs `J`).
@@ -829,6 +830,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       const tokens = pair === undefined ? [token] : [held, token];
       const node = pair ?? tree_node_at(win, tokens);
       if (node === undefined || is_mode_leaf(node)) return;
+      if (asks_key_list(node) && show_key_list(win, "sidebar", event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const group = count.length === 0 && (tokens.length > 1 || is_branch(node)) ? tokens[0] : undefined;
       if (!start_once(win, group, true).ok) return;
       const once = onces.get(win);
@@ -871,9 +877,13 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       if (!core.may_act(win) || core.keys_held_by(win) !== ONCE_OWNER || popup_owns_keys(win)) return end_once(win);
       const token = core.token_of(event);
       if (!token) return;
-      if (once.fell && is_mode_leaf(tree_node_at(win, [...once.fell.typed, token]))) return end_once(win);
+      const fell_to = once.fell && tree_node_at(win, [...once.fell.typed, token]);
+      if (is_mode_leaf(fell_to)) return end_once(win);
       event.preventDefault();
       event.stopPropagation();
+      // The list is up before the walk ends, so the end's report of no pending keys leaves it.
+      // A path of one key asked before the walk began.
+      if (once.fell?.typed.length > 0 && asks_key_list(fell_to) && show_key_list(win, "sidebar", event)) return end_once(win);
       owe_alt_up(win, event);
       // The auto-repeat of the chord that armed the hold ends nothing.
       if (once.chords.includes(token) && event.repeat) return;
@@ -990,8 +1000,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
       if (keys) send_range_key(win, undefined, RANGE_KEY, keys);
     }
 
-    // True when the range took the key. A key off the table ends the range and goes on as a sidebar key.
-    function range_key(win, range, place, token) {
+    // True when the range took the key. A key off the table ends the range and goes on as a sidebar key, unless it asks for the key list, which needs no end.
+    function range_key(win, range, place, token, event) {
       if (place.kind !== "strip") {
         end_range(win, true);
         return false;
@@ -1006,6 +1016,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         return true;
       }
       if (!row?.kind) {
+        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_key_list(win, "range", event)) return true;
         end_range(win, true);
         return false;
       }
@@ -1048,6 +1059,14 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
 
     // The windows where a key of this feature drew the root list.
     const lists_up = new WeakSet();
+
+    // Draws the list of one of the sidebar's own modes (WHICH_KEY_ROOT_MODES in the protocol). False with nothing drawn, so an extension that sends no list keeps the normal one, which the walk shows.
+    function show_key_list(win, mode, event) {
+      if (field_keys_missing || core.show_root_list(win, `keymap:${mode}`) !== true) return false;
+      lists_up.add(win);
+      owe_alt_up(win, event);
+      return true;
+    }
 
     function field_key(win, place, token) {
       if (field_keys_missing) return false;
@@ -1124,7 +1143,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight 
         return;
       }
       const range = ranges.get(win);
-      if (range && range_key(win, range, place, token)) {
+      if (range && range_key(win, range, place, token, event)) {
         event.preventDefault();
         event.stopPropagation();
         return;

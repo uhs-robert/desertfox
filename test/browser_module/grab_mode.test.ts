@@ -424,3 +424,19 @@ test("the frame script holds only an element of its own page", () => {
   assert.equal(child.routes.hold(stranger), false);
   assert.equal(child.listening(), 0);
 });
+
+test("a which_key row shows the grab list and the mode goes on, and the key goes to the page when nothing draws or no row names it", () => {
+  for (const draws of [true, false]) {
+    const w = world();
+    const asked: unknown[] = [];
+    (w.core as unknown as { watch_root_list(fn: (win: unknown, shown: boolean, which?: string) => boolean): void }).watch_root_list((_win, shown, which) => (shown && asked.push(which), draws));
+    w.write({ grab_keys: [...REMAPPED, { key: "?", op: "which_key" }] });
+    w.hold_remote();
+    assert.equal(w.type("?").prevented, draws);
+    assert.deepEqual(asked, ["keymap:grab"]);
+    assert.ok(w.in_mode());
+  }
+  const older = world();
+  older.hold_remote();
+  assert.equal(older.type("?").prevented, false);
+});
