@@ -8,6 +8,7 @@ import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_fire
 import type { FakeEvent } from "./fake_firefox.ts";
 
 const PRINT_FILE = "desertfox-print-dialog.js";
+const PAGE_KEYS_FILE = "desertfox-page-keys.js";
 const PRINT_URL = "chrome://global/content/print.html";
 const LINE_PIXELS = 5;
 
@@ -17,7 +18,8 @@ const TREE: ScopeTree = {
     k: { native: "scroll.lines", args: { count: -10 }, count_rule: "repeat" },
     G: { native: "scroll.to", args: { percent: 100, axis: "y" } },
     g: { children: { g: { native: "scroll.to", args: { percent: 0, axis: "y" } }, B: "forward", t: "forward", i: { native: "page.focus_input", args: {} } } },
-    "]": { children: { i: { native: "page.focus_field", args: { direction: "next", steps: 1 } } } },
+    "]": { children: { i: { native: "page.focus_field", args: { direction: "next", steps: 1 } }, "]": { native: "page.follow", args: { direction: "next", steps: 1 }, count_rule: { param: "steps" } } } },
+    "[": { children: { "[": { native: "page.follow", args: { direction: "prev", steps: 1 }, count_rule: { param: "steps" } } } },
     ",": { children: { b: { native: "page.blur", args: {} } } },
     v: { native: "mode.caret", args: {} },
     i: { native: "mode.insert", args: {} },
@@ -72,12 +74,12 @@ function make_node(doc: ReturnType<typeof make_document>, localName: string, mor
 }
 
 // A browser window with one tab and a print dialog over it. `system`, `dialog_frame` and `remote` break one part of the dialog's structure each, and `beside` drops the settings frame next to the preview.
-function setup({ written = state() as unknown, system = true, dialog_frame = true, remote = true, beside = true } = {}) {
-  const firefox = create_firefox({ extra_files: { [PRINT_FILE]: source_of(PRINT_FILE), [COMMANDS_FILE]: source_of(COMMANDS_FILE) } });
+function setup({ written = state() as unknown, system = true, dialog_frame = true, remote = true, beside = true, private_window = false, with_page_keys = false } = {}) {
+  const firefox = create_firefox({ extra_files: { [PRINT_FILE]: source_of(PRINT_FILE), [COMMANDS_FILE]: source_of(COMMANDS_FILE), ...(with_page_keys && { [PAGE_KEYS_FILE]: source_of(PAGE_KEYS_FILE) }) } });
   firefox.Services.ww = { registerNotification: () => undefined, unregisterNotification: () => undefined };
-  firefox.start_extension();
+  firefox.start_extension({ private_access: private_window });
   if (written !== null) firefox.write_state(written);
-  const fake = firefox.make_window();
+  const fake = firefox.make_window({ private_window });
   const { browser: tab_browser } = fake.add_tab();
   const root = make_target();
   const main_view = { getComputedStyle: () => ({}) };
@@ -400,4 +402,130 @@ test("a register typed before a line key does not open the command line either, 
   }
   assert.ok(type('"', "a", "g", "t").every((event) => event.prevented));
   assert.deepEqual(runs(), ['" a g t']);
+});
+
+// The print dialog of `setup` with Firefox's paginator beside the preview, over a tab of `principal`, with the page keys loaded. `navigate` is Firefox 161's (printPreviewPagination.js): it moves its own sheet first and then messages the preview browser.
+function with_paginator({ principal = "https://example.org/", live = true, sheets = 7, sheet = 1, private_window = false } = {}) {
+  const env = setup({ private_window, with_page_keys: true });
+  Object.assign(env.tab_browser, { browsingContext: { currentWindowGlobal: { documentPrincipal: { spec: principal } } } });
+  if (live) env.firefox.report(env.tab_browser, { inner: env.tab_browser.innerWindowID, listeners: 1, field: false });
+  const asked: unknown[][] = [];
+  const stack = env.preview.parentElement as Node;
+  const paginator = make_node(env.main as never, "printpreview-pagination", { parentElement: stack, previewBrowser: env.preview, sheetCount: sheets, currentSheet: sheet });
+  env.preview.isConnected = true;
+  paginator.navigate = (...args: [number, number, unknown]) => {
+    asked.push(args);
+    paginator.currentSheet = Math.min(Math.max(1, (paginator.currentSheet as number) + args[0]), paginator.sheetCount as number);
+    if (paginator.previewBrowser === undefined) throw new TypeError("this.previewBrowser is undefined");
+  };
+  (stack.children as Node[]).push(paginator);
+  const set_rendering = (rendering: boolean) => void (stack.hasAttribute = (name: string) => name === "rendering" && rendering);
+  set_rendering(false);
+  const notices = () => ((env.firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { kind?: string }[]).filter((message) => message.kind === "notice.show");
+  const page_moves = () => env.firefox.sent_to_frames.filter(({ name }) => name.endsWith(":page-key") || name.endsWith(":position"));
+  const focused = () => (env.main.commandDispatcher as { focusedElement: unknown }).focusedElement;
+  return { ...env, paginator, stack, asked, set_rendering, notices, page_moves, focused };
+}
+
+test("]] and [[ move one sheet and a count moves that many, from the settings and the preview, over a web page, a locked page and the PDF viewer, and nothing else changes", () => {
+  for (const [principal, live] of [["https://example.org/", true], ["about:support", false], ["resource://pdf.js/web/viewer.html", true], ["resource://pdf.js/web/viewer.html", false]] as const) {
+    for (const place of ["picker", "preview"] as const) {
+      const what = `${place} over ${principal}, live ${live}`;
+      const env = with_paginator({ principal, live });
+      env.focus(env[place]);
+      assert.ok(env.type("]", "]").every((event) => event.prevented), what);
+      assert.equal(env.paginator.currentSheet, 2, what);
+      env.type("3", "]", "]");
+      assert.equal(env.paginator.currentSheet, 5, what);
+      env.type("2", "[", "[");
+      assert.equal(env.paginator.currentSheet, 3, what);
+      env.type("[", "[");
+      assert.equal(env.paginator.currentSheet, 2, what);
+      assert.deepEqual(env.asked, [...Array(4).fill([1, 0, 0]), ...Array(3).fill([-1, 0, 0])], what);
+      assert.equal(env.focused(), env[place], `${what}: the focus moved`);
+      assert.deepEqual([env.picker.value, env.pane.scrollTop, env.sent], ["pdf", 0, []], what);
+      assert.deepEqual([env.notices(), env.runs(), env.page_moves()], [[], [], []], what);
+      assert.equal(env.holder(), undefined, `${what}: the window's keys stay held`);
+    }
+  }
+});
+
+test("]] and [[ stop at the last and the first sheet, do nothing on one sheet, and a count calls the paginator 1,000 times at most", () => {
+  const ends = with_paginator();
+  ends.type("[", "[");
+  assert.deepEqual(ends.asked, [], "[[ on the first sheet called the paginator");
+  ends.type("2", "0", "]", "]");
+  assert.equal(ends.paginator.currentSheet, 7);
+  assert.equal(ends.asked.length, 6);
+  ends.type("]", "]");
+  assert.equal(ends.asked.length, 6, "]] on the last sheet called the paginator");
+  const one = with_paginator({ sheets: 1 });
+  one.type("]", "]", "[", "[");
+  assert.deepEqual(one.asked, []);
+  const many = with_paginator({ sheets: 5000 });
+  many.type("9", "9", "9", "9", "]", "]");
+  assert.equal(many.paginator.currentSheet, 1001);
+  for (const env of [ends, one, many]) assert.deepEqual(env.notices(), []);
+});
+
+test("]] is spent and calls nothing while the preview is not there, not loaded, rendering, removed or of another shape, and an error in the paginator ends the sequence", () => {
+  const breaks: [string, (env: ReturnType<typeof with_paginator>) => void][] = [
+    ["no print-preview", (env) => void ((env.frame.parentElement as Node).children = [env.frame])],
+    ["no paginator", (env) => void (env.stack.children = [env.preview])],
+    ["no preview browser yet", (env) => void (env.paginator.previewBrowser = undefined)],
+    ["a first render", (env) => (env.set_rendering(true), void (env.paginator.previewBrowser = undefined))],
+    ["a render after a settings change", (env) => env.set_rendering(true)],
+    ["a removed preview browser", (env) => void (env.preview.isConnected = false)],
+    ["no sheet numbers", (env) => void Object.assign(env.paginator, { currentSheet: undefined, sheetCount: undefined })],
+  ];
+  for (const [what, break_it] of breaks) {
+    const env = with_paginator();
+    break_it(env);
+    assert.ok(env.type("]", "]").every((event) => event.prevented), what);
+    assert.deepEqual([env.asked, env.notices(), env.runs(), env.page_moves(), env.firefox.errors], [[], [], [], [], []], what);
+    assert.equal(env.holder(), undefined, `${what}: the window's keys stay held`);
+  }
+  const renders = with_paginator();
+  renders.set_rendering(true);
+  renders.type("]", "]");
+  renders.set_rendering(false);
+  renders.type("]", "]");
+  assert.equal(renders.paginator.currentSheet, 2, "a key after the render did not move");
+  const throws = with_paginator();
+  throws.paginator.navigate = () => {
+    throw new Error("actor is gone");
+  };
+  assert.ok(throws.type("]", "]").every((event) => event.prevented));
+  assert.equal(throws.holder(), undefined, "an error in the paginator kept the window's keys");
+});
+
+test("]] in a text field of the print settings types, and a dialog that closes or a tab that is switched to between its keys moves nothing", () => {
+  const env = with_paginator();
+  env.focus(env.field);
+  assert.ok(env.type("]", "]").every((event) => !event.prevented));
+  for (const [what, end] of [["dialog closing", () => env.settings_events.fire("pagehide", key_event("pagehide"))], ["tab switch", () => env.fake.fire_tab_select()]] as const) {
+    env.focus(env.picker);
+    env.press("]");
+    end();
+    assert.equal(env.holder(), undefined, what);
+    env.focus(null);
+    env.press("]");
+    assert.deepEqual(env.asked, [], what);
+  }
+});
+
+test("]] moves the dialog of its own window only, and in a private window too, where nothing is recorded", () => {
+  const first = with_paginator();
+  const second = with_paginator();
+  first.type("]", "]");
+  assert.deepEqual([first.asked.length, second.asked.length], [1, 0]);
+  // A settings document whose frame sits in another window is no print dialog of this window.
+  first.focus(null);
+  (first.main.commandDispatcher as { focusedElement: unknown }).focusedElement = second.picker;
+  assert.ok(first.type("]", "]").every((event) => !event.prevented));
+  assert.deepEqual([first.asked.length, second.asked.length], [1, 0]);
+  const hidden = with_paginator({ private_window: true });
+  hidden.type("]", "]");
+  assert.equal(hidden.paginator.currentSheet, 2);
+  assert.deepEqual(((hidden.firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { kind?: string }[]).filter((message) => ["macro.step", "notice.show", "run"].includes(message.kind ?? "")), []);
 });
