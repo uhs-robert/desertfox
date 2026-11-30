@@ -1336,7 +1336,7 @@ async function two_workspaces() {
 
 test("a send hides the tabs in the target and stays, and --follow shows them", async () => {
   const stay = await two_workspaces();
-  assert.deepEqual(await stay.workspaces.send(1, [2], "MAIL"), { name: "mail", sent: 1, pinned: 0, first: undefined, stayed: true });
+  assert.deepEqual(await stay.workspaces.send(1, [2], "MAIL"), { name: "mail", started: false, sent: 1, pinned: 0, already_there: 0, first: undefined, stayed: true });
   await stay.settled();
   assert.deepEqual([stay.fake.visible(), stay.shown_tab(), stay.fake.value_of(2)], [[1, 3], 3, stay.id_of("mail")]);
   assert_invariant(stay.fake);
@@ -1350,6 +1350,12 @@ test("a send hides the tabs in the target and stays, and --follow shows them", a
   assert_invariant(follow.fake);
 });
 
+test("a send counts the tabs that are already in the target", async () => {
+  const { workspaces, mail_tab } = await two_workspaces();
+  const { sent, pinned, already_there } = await workspaces.send(1, [2, mail_tab], "mail");
+  assert.deepEqual([sent, pinned, already_there], [1, 0, 1]);
+});
+
 test("a send of every tab follows and ends the workspace they left", async () => {
   const { workspaces, fake, settled, names, shown_tab } = await two_workspaces();
   assert.equal((await workspaces.send(1, [1, 2, 3], "mail")).stayed, false);
@@ -1360,7 +1366,7 @@ test("a send of every tab follows and ends the workspace they left", async () =>
 
 test("a send to a new name starts that workspace with the tabs alone", async () => {
   const { workspaces, fake, settled, names, id_of } = await two_workspaces();
-  await workspaces.send(1, [1], "read later");
+  assert.equal((await workspaces.send(1, [1], "read later")).started, true);
   await settled();
   assert.deepEqual(names(), ["1", "mail", "read later"]);
   assert.deepEqual(fake.state.filter((tab) => tab.value === id_of("read later")).map((tab) => tab.id), [1]);
@@ -1372,7 +1378,7 @@ test("a send skips pinned tabs with a count and refuses pinned tabs alone, its o
   await workspaces.create(2, "far");
   await workspaces.create(1, "mail");
   await settled();
-  assert.deepEqual(await workspaces.send(1, [3, fake.state.find((tab) => tab.window_id === 1 && tab.active)!.id], "2"), { name: "2", sent: 1, pinned: 1, first: undefined, stayed: false });
+  assert.deepEqual(await workspaces.send(1, [3, fake.state.find((tab) => tab.window_id === 1 && tab.active)!.id], "2"), { name: "2", started: false, sent: 1, pinned: 1, already_there: 0, first: undefined, stayed: false });
   await settled();
   const before = structuredClone(fake.state);
   const names_before = names();
@@ -1527,12 +1533,25 @@ test("a dormant window's visible tab with an old id stays in view, in the first 
   assert_invariant(fake);
 });
 
+test("a dormant start that takes the last tabs of an old workspace ends it and keeps its tabs in the first one", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, { value: "old" }, { value: "old" }]);
+  fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: [{ id: "old", name: "docs" }] });
+  await workspaces.send(1, [1], "mail");
+  await settled();
+  assert.deepEqual(fake.state.map((tab) => tab.id), [1, 2, 3], "no tab is lost");
+  assert.deepEqual([fake.value_of(2), fake.value_of(3), fake.visible()], [id_of("1"), id_of("1"), [2, 3]]);
+  assert.deepEqual((await workspaces.slots(1)).map((slot) => slot.name), ["1", "mail"], "docs ended");
+  assert_invariant(fake);
+  await workspaces.create(1, "docs");
+  assert.notEqual(id_of("docs"), "old", "its name is free");
+});
+
 test("a dormant window starts workspaces for a new name only, and the tabs that stay take the first one", async () => {
   const { fake, workspaces, settled, names, id_of } = await started([{}, {}, { pinned: true }, { discarded: true }, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
   await workspaces.create(2, "far");
   await assert.rejects(workspaces.send(1, [1], "far"), /in another window/);
   assert.equal(fake.window_values.get(1), undefined, "the refused send left the window dormant");
-  assert.deepEqual(await workspaces.send(1, [1], "mail"), { name: "mail", sent: 1, pinned: 0, first: "2", stayed: true });
+  assert.deepEqual(await workspaces.send(1, [1], "mail"), { name: "mail", started: true, sent: 1, pinned: 0, already_there: 0, first: "2", stayed: true });
   await settled();
   assert.deepEqual(names(), ["1", "far", "2", "mail"]);
   assert.deepEqual([1, 2, 3, 4].map((id) => fake.value_of(id)), [id_of("mail"), id_of("2"), undefined, id_of("2")]);
@@ -1550,7 +1569,7 @@ test("a dormant window that holds a tagged tab refuses that workspace's name", a
 
 test("a dormant window that sends every tab starts only the new workspace", async () => {
   const { fake, workspaces, settled, names } = await started([{}, {}, { pinned: true }]);
-  assert.deepEqual(await workspaces.send(1, [1, 2], "mail"), { name: "mail", sent: 2, pinned: 0, first: undefined, stayed: false });
+  assert.deepEqual(await workspaces.send(1, [1, 2], "mail"), { name: "mail", started: true, sent: 2, pinned: 0, already_there: 0, first: undefined, stayed: false });
   await settled();
   assert.deepEqual([names(), fake.visible()], [["mail"], [1, 2, 3]]);
   assert_invariant(fake);

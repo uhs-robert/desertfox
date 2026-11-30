@@ -34,13 +34,13 @@ const tab_count = (count: number) => `${count} ${count === 1 ? "tab" : "tabs"}`;
 
 type SendResult = Awaited<ReturnType<typeof browser_workspaces.send>>;
 
-// Undefined for a plain send. A skipped tab, or a start that put the tabs that stayed in a workspace, is nothing the user asked for.
+// Undefined for a plain send. A skipped tab is nothing the user asked for, and a mistyped name starts a workspace.
 // The key back goes with it only when the window followed, because then those tabs are out of view.
-export function send_notice({ name, sent, pinned, first, stayed }: SendResult, first_key: string | undefined): string | undefined {
-  if (pinned === 0 && first === undefined) return undefined;
-  const skipped = pinned === 0 ? "" : `, skipped ${pinned} pinned`;
+export function send_notice({ name, started, sent, pinned, already_there, first, stayed }: SendResult, first_key: string | undefined): string | undefined {
+  const skipped = [pinned > 0 ? `${pinned} pinned` : "", already_there > 0 ? `${already_there} already there` : ""].filter(Boolean).join(" and ");
+  if (!started && skipped === "") return undefined;
   const others = first === undefined ? "" : stayed ? `. Your other tabs are in workspace ${first}` : `. ${first_workspace_notice(first, first_key)}`;
-  return `Sent ${tab_count(sent)} to workspace ${name}${skipped}${others}`;
+  return `Sent ${tab_count(sent)} to ${started ? "new workspace" : "workspace"} ${name}${skipped && `, skipped ${skipped}`}${others}`;
 }
 
 // The steps of `tab.act --workspace`. The toast goes to the tab the window shows now, because the asking tab can be hidden by then.
