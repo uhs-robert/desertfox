@@ -19,7 +19,7 @@ From a checkout of the repository, run:
 sudo browser_module/install.sh
 ```
 
-Run it again, and restart Firefox, after every pull that changes `browser_module/`. The script copies each `desertfox-*.js` file into `chrome.d` as root with mode 0644, and it removes installed `desertfox-*.js` files that the checkout no longer has.
+Run it again, and restart Firefox, after every pull that changes `browser_module/`. The script copies each `desertfox-*.js` file into `chrome.d` and removes installed ones that the checkout no longer has.
 
 Then turn on both switches and restart Firefox:
 
@@ -49,7 +49,7 @@ On a locked page (an `about:` page, the PDF viewer, Reader View, `view-source:`,
 - Zoom in the PDF viewer: `zi`, `zo`, `zm`, `zr` and `z=`. The viewer zooms in its own steps, and `z=` returns to its automatic fit. `zI`, `zO` and a given level are refused there. Run `install.sh` again after an update, or the zoom keys show a notice.
 - Caret and visual mode, and item mode, on locked `about:` pages and restricted hosts.
 - Sidebar keys: walk rows, counts, hints and which-key for prefixes. In the vertical tab strip, find, mark, move, container keys and ranges. On the Customize page of the sidebar, `j`, `k`, `gg` and `G` move between its controls.
-- Workspaces: the module hides the strip label of a tab group whose tabs are all hidden. It also moves the hidden workspaces of a window into another window when you close the window by other means, such as Firefox's own close button.
+- Workspaces: the module moves the hidden workspaces of a window into another window when you close the window by other means, such as Firefox's own close button.
 - DevTools: `j`, `k`, `h` and `l` in trees, hints, visual mode with `y` to copy, the command line and focus on a bottom-docked DevTools.
 - Menus, panels, select lists, the Library, Page Info, Picture-in-Picture and the print dialog walk with `j`, `k`, `h`, `l`, `G`, `gg` and Enter.
 - Panes (splits): split, unsplit, close both, resize, equal widths and move the focus between the sidebar, page, other pane and DevTools.
@@ -77,7 +77,7 @@ Other settings, such as the font, item mode and `focus_on_load`, work without th
 Work from the lightest step to the heaviest. Stop at the first one that fixes the problem.
 
 1. Turn the features off in DesertFox. Turn off `browser_module`, `browser_module_pages` and `browser_bar`. This works while the extension works.
-2. Turn off the kill switch. If Firefox starts, set `desertfox.browser_module.enabled` to false in `about:config` and restart. If Firefox does not start, add this line to `user.js` in your profile folder, which Firefox reads when it loads the profile:
+2. Turn off the kill switch. If Firefox starts, set `desertfox.browser_module.enabled` to false in `about:config` and restart. If Firefox does not start, add this line to `user.js` in your profile folder:
 
    ```
    user_pref("desertfox.browser_module.enabled", false);
@@ -91,7 +91,7 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
    sudo rm -f /usr/lib/firefox/chrome.d/desertfox-*.js
    ```
 
-   Use your Firefox install folder if it is not `/usr/lib/firefox`. This leaves other files in `chrome.d` alone. A failed install can leave hidden `.desertfox-*.js.part` files, which the loader skips.
+   Use your Firefox install folder if it is not `/usr/lib/firefox`. This leaves other files in `chrome.d` alone.
 4. Remove the loader. Do this only if the loader itself is the problem. Delete `defaults/pref/autoconfig.js` in the Firefox install folder first, then `mozilla.cfg`. Never delete `mozilla.cfg` alone: Firefox refuses to start when `autoconfig.js` names a `mozilla.cfg` that is missing.
 
 ## Known gaps
@@ -100,5 +100,5 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
 - Hints run only on a fixed list of `about:` pages, such as `about:preferences`, `about:addons`, `about:config` and `about:downloads`. Every other `about:` page shows "Hints do not run on this page". Examples are `about:memory`, `about:crashes`, `about:profiling`, `about:protections`, `about:logins` and `about:certificate`.
 - The loader does not check who owns the module files. Install them with `install.sh`, which sets root as the owner.
 - If the status bar fails to draw, every bar stays off until you restart Firefox.
-- Panes are tested on Firefox 161. Firefox 153 to 160 are not tested.
+- Panes are verified only on Firefox 161.
 - An older module with a newer DesertFox shows a toast that asks you to run the install script again.
