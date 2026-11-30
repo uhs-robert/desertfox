@@ -19,7 +19,7 @@ const TAB: CaptureTab = { id: 7, url: "https://example.com/a", incognito: false,
 const PICK: PickedCapture = { type: "image_action", action: "screenshot", rect: { x: 10, y: 20, width: 200, height: 100 } };
 const FROM_TOP: PickSender = { tab_id: 7, frame_id: 0, document_id: "doc-1" };
 
-// `during_capture` runs inside the real capture, where a page can leave, hide or fail. `document` is the top document of the tab now.
+// `during_capture` runs inside the real capture, where a page can leave, hide or fail. `during_find` runs while the tab is looked up. `state.documents` holds the document each frame holds now.
 function fake({ during_capture = async () => {}, during_find = async () => {}, tab = TAB as CaptureTab | null, notice_fails = false } = {}) {
   const state = { documents: { 0: "doc-1", 3: "frame-doc" } as Record<number, string | undefined> };
   const log = { steps: [] as string[], rects: [] as unknown[], copied: 0, saved: 0, notices: [] as CaptureNotice[] };
@@ -41,7 +41,6 @@ function fake({ during_capture = async () => {}, during_find = async () => {}, t
   };
   const ports = {
     find_tab: async (): Promise<CaptureTab | undefined> => (await during_find(), tab ?? undefined),
-    top_document: async () => state.documents[0],
     document_of: async (_tab_id: number, frame_id: number) => state.documents[frame_id],
     show_notice: async (_id: number, notice: CaptureNotice) => {
       if (notice_fails) throw new Error("the tab is gone");
