@@ -34,7 +34,8 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 - `sources/media.js`: the source of `desertfox-media.js`. Its frame script `sources/media_frame.js` imports the extension's media code and goes into the file as text. `sources/frame_timers.js` gives every bundled frame script its timers.
 - `desertfox-grab.js`: generated from `sources/grab.js`, never edited. The drag of `;gg` and the hold of `;Gg`, lent to chrome hints (`core.grab()`), the grab mode's keys, and the frame script that lends the drag and the hold to the content hints frame script. Open it for what the drop reports.
 - `sources/grab.js`: the source of `desertfox-grab.js`. `sources/grab_drag.js` holds the one drag both ends run, and `sources/grab_frame.js` is the frame script, with the web grab's drag code inside.
-- `install.sh`: `sudo browser_module/install.sh [--uninstall]` copies or removes every `desertfox-*.js` file here.
+- `loader/`: the loader that install.sh adds when no AutoConfig loader exists. `mozilla.cfg` runs `chrome.d`, `autoconfig.js` names it. Behavior: the design's "The loader".
+- `install.sh`: `sudo browser_module/install.sh [--uninstall] [--no-loader] [--run-existing]` copies or removes every `desertfox-*.js` file here, and adds or removes the loader.
 
 Rules:
 
