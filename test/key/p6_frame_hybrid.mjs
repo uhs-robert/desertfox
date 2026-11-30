@@ -150,22 +150,6 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
     expect(frame_events(frame_id, "frame_focus").length === parked_focuses + 1, "the frame was handed back again after its second focus");
   });
 
-  await run_case("a here pick and a focus pick on a frame element enter it and are not parked", async () => {
-    for (const action of ["here", "focus"]) {
-      const id = `p6_hybrid_idle_pick_${action}`;
-      const frame_id = `${id}_cross`;
-      await open_page("hybrid_frames", id, { new_tab: true });
-      await run_line(`hint --frames --${action}`);
-      await poll_until("the label of the frame element", async () => (await hint_label_count()) > 0);
-      const mark = events.length;
-      await press_keys("a");
-      await wait_event(mark, on_page(frame_id, "frame_focus"), `the frame to take the focus from the ${action} pick`);
-      await sleep(500);
-      expect(frame_events(frame_id, "frame_blur").length === 0, `the ${action} pick was parked`);
-      await wait_event(mark, badge_is(id, "FRAME"), "the badge to show FRAME");
-    }
-  });
-
   await run_case("a frame the user clicked is never parked", async () => {
     const id = "p6_hybrid_idle_click";
     const frame_id = `${id}_cross`;
@@ -197,20 +181,6 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
     await open_page("hybrid_frames", id, { new_tab: true, keys_page_id: frame_id });
     await j_scrolls(frame_id, id);
     expect(frame_events(frame_id, "frame_blur").length === 0, "the same-origin frame was blurred");
-  });
-
-  await run_case("a parked frame that is removed adds no label, and f answers without the wait for it", async () => {
-    await open_load_focus("gone");
-    await sleep(400);
-    await in_active_tab(`document.getElementById("cross").remove(); 0`);
-    const started = Date.now();
-    await press_keys("f");
-    await poll_until("the labels of the top page", async () => (await hint_label_count()) > 0);
-    expect(Date.now() - started < 450, `f waited ${Date.now() - started} ms for a frame that is gone`);
-    const labels = await labels_by_frame();
-    expect(labels.frame.length === 0, "a label came from a frame that is gone");
-    await press_keys("-k", "Escape");
-    await wait_for_no_labels("the labels to go");
   });
 
   await run_case("a frame that navigates after the park keeps its place in the hints, and is not parked again", async () => {

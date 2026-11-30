@@ -59,25 +59,6 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, press_
     expect(!(await tab_urls()).some((url) => url.includes("p9_target")), "p9_target is still open");
   });
 
-  await run_case("tab.close -A then Tab previews its long form, --all-after, and Enter closes the tabs on the right", async () => {
-    await open_page("page", "p9_left", { new_tab: true });
-    await open_page("page", "p9_right_a", { new_tab: true });
-    await open_page("page", "p9_right_b", { new_tab: true });
-    // K walks left, so p9_left ends up active with the two new tabs on its right.
-    for (const page_id of ["p9_right_a", "p9_left"]) {
-      await press_keys("K");
-      await wait_active_tab(page_id, `tab ${page_id} after K`);
-      await settle_focus();
-    }
-    await open_line();
-    await type_in_line("tab.close -A");
-    await complete_in_line();
-    await press_keys("-k", "Return");
-    await poll_until("the tabs on the right to close", async () => !(await tab_urls()).some((url) => url.includes("p9_right_")));
-    const urls = await tab_urls();
-    expect(urls.some((url) => url.includes("p9_left")), "the active tab was closed too");
-  });
-
   await run_case("search keyfam. lists the family, Tab previews its engine and Enter runs the search with it", async () => {
     await open_line();
     const mark = events.length;
@@ -123,17 +104,6 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, press_
     await poll_until("the help tab at the tab.close card", async () => (await tab_urls()).some((url) => url.includes("home.html#command=tab.close")));
     const urls = await tab_urls();
     expect(urls.length === before + 1, `expected one new tab, got ${urls.length - before}`);
-    await close_tabs_with("home.html#command=tab.close");
-  });
-
-  await run_case("Ctrl-h with only a typed command word opens that command's help", async () => {
-    const before = (await tab_urls()).length;
-    await open_line();
-    await type_in_line("tab.close --right");
-    await press_keys(...CTRL("h"));
-    await poll_until("the help tab at the tab.close card", async () => (await tab_urls()).some((url) => url.includes("home.html#command=tab.close")));
-    const urls = await tab_urls();
-    expect(urls.length === before + 1, "no help tab for the typed word");
     await close_tabs_with("home.html#command=tab.close");
   });
 

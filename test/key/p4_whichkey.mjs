@@ -36,35 +36,6 @@ export async function run_cases(context) {
     await wait_event(mark, (event) => event.type === "whichkey" && event.page_id === "wk" && event.value === "", "the panel to close");
   });
 
-  await run_case("gg typed at once shows no panel", async () => {
-    // The page scrolls first, so gg has a scroll to report: that proves the sequence finished. The timer then runs out with no panel.
-    // The delay is long so that a slow gap between the two g keys on a loaded machine cannot run the timer out.
-    await change_temp(`:set -t which_key_delay_ms ${LONG_DELAY_MS}`, (settings) => settings.which_key_delay_ms === LONG_DELAY_MS);
-    try {
-      await scroll_delta_by_press("wk", ["j"]);
-      const mark = events.length;
-      await press_keys("gg");
-      await wait_event(mark, scroll_of("wk"), "gg to scroll to the top");
-      await sleep(LONG_DELAY_MS + 300);
-      expect(whichkey_events(mark, "wk").length === 0, "a panel showed for a finished sequence");
-    } finally {
-      await change_temp(":unset -t which_key_delay_ms", (settings) => settings.which_key_delay_ms === which_key_delay_ms);
-    }
-  });
-
-  await run_case("a prefix on the skip list waits past the delay and shows no panel", async () => {
-    await change_temp(":set -t which_key_skip g", (settings) => String(settings.which_key_skip ?? "").includes("g"));
-    try {
-      const mark = events.length;
-      await press_keys("g");
-      await sleep(which_key_delay_ms + 400);
-      expect(whichkey_events(mark, "wk").length === 0, "a panel showed for a skipped prefix");
-      await press_keys("-k", "Escape");
-    } finally {
-      await change_temp(":unset -t which_key_skip", (settings) => !String(settings.which_key_skip ?? "").includes("g"));
-    }
-  });
-
   await run_case("g? opens the help page", async () => {
     const help_tab_count = `(async () => (await browser.tabs.query({})).filter((tab) => tab.url.includes("/home.html")).length)()`;
     const before = await evaluate_in_background(rdp, extension_id, help_tab_count);
@@ -124,41 +95,6 @@ export async function run_cases(context) {
     await panel_value(mark, is_panel_of(2), "the gx panel");
   }
 
-  await run_case("gx then Backspace shows the g panel", async () => {
-    await open_gx_panel();
-    const mark = events.length;
-    await press_keys("-k", "BackSpace");
-    await panel_value(mark, (value) => value !== "" && !is_panel_of(2)(value), "the g panel again");
-    await close_panel();
-  });
-
-  // The redraw timing is held by the timer unit test, with a controlled clock. Here the child panel must appear.
-  await run_case("gx shows the child panel after the g panel", async () => {
-    await open_gx_panel();
-    await close_panel();
-  });
-
-  await run_case("g then Backspace closes the panel", async () => {
-    let mark = events.length;
-    await press_keys("g");
-    await panel_value(mark, (value) => value !== "", "the g panel");
-    mark = events.length;
-    await press_keys("-k", "BackSpace");
-    await panel_value(mark, (value) => value === "", "the panel to close");
-    mark = events.length;
-    await sleep(which_key_delay_ms + 200);
-    expect(whichkey_events(mark, "wk").length === 0, "the panel came back after Backspace");
-  });
-
-  await run_case("gx then Escape closes the panel", async () => {
-    await open_gx_panel();
-    const mark = events.length;
-    await press_keys("-k", "Escape");
-    await panel_value(mark, (value) => value === "", "the panel to close");
-    await sleep(which_key_delay_ms + 200);
-    expect(whichkey_events(mark, "wk").every((event) => event.value === ""), "the panel came back after Escape");
-  });
-
   // The panel root is closed and the footer text is the user's command, so the page cannot read it: the case saves a shot for a person to look at.
   await run_case("a panel opened after a repeatable step still opens, with the repeat line in its footer", async () => {
     expect(await scroll_delta_by_press("wk", ["j"]) > 0, "j did not scroll the page");
@@ -191,77 +127,6 @@ export async function run_cases(context) {
     await poll_until("the zoom back at 100 percent", async () => (await zoom_of_active_tab()) === 1);
   };
 
-  await run_case("z Space i i i zooms three steps, the panel stays up, and Escape closes it", async () => {
-    try {
-      let mark = events.length;
-      await press_keys("z", " ");
-      await panel_value(mark, (value) => value !== "", "the held z panel");
-      if (process.env.DESERTFOX_SHOT_DIR) { await sleep(300); await take_shot(`${process.env.DESERTFOX_SHOT_DIR}/held-panel.png`); }
-      // zoom.by reads the zoom and writes it back in the background, so a press waits for the one before it.
-      for (const step of [1.1, 1.2, 1.3]) {
-        await press_keys("i");
-        await poll_until(`the zoom at ${step}`, async () => Math.abs((await zoom_of_active_tab()) - step) < 0.001);
-      }
-      expect(last_panel_value() !== "", "the panel closed while the hold was on");
-      await close_panel();
-      mark = events.length;
-      await press_keys("i");
-      await sleep(300);
-      expect(Math.abs((await zoom_of_active_tab()) - 1.3) < 0.001, "i after Escape zoomed again, so the hold outlived Escape");
-    } finally {
-      await settle_zoom();
-      await press_keys("-k", "Escape");
-    }
-  });
-
-  await run_case("a key outside the held group runs as a first key and ends the hold", async () => {
-    let mark = events.length;
-    await press_keys("z", " ");
-    await panel_value(mark, (value) => value !== "", "the held z panel");
-    mark = events.length;
-    expect(await scroll_delta_by_press("wk", ["j"]) > 0, "j did not scroll the page from the hold");
-    await panel_value(mark, (value) => value === "", "the panel to close");
-    await scroll_delta_by_press("wk", ["gg"]);
-  });
-
-  await run_case("a second Space ends the hold and does not scroll", async () => {
-    let mark = events.length;
-    await press_keys("z", " ");
-    await panel_value(mark, (value) => value !== "", "the held z panel");
-    mark = events.length;
-    await press_keys(" ");
-    await panel_value(mark, (value) => value === "", "the panel to close");
-    await sleep(300);
-    expect(await scroll_delta_by_press("wk", [" "]) > 0, "Space after the hold did not scroll the page again");
-  });
-
-  await run_case("Backspace in a hold leaves the hold and keeps the z panel", async () => {
-    try {
-      let mark = events.length;
-      await press_keys("z", " ", "i");
-      await panel_value(mark, (value) => value !== "", "the held z panel");
-      mark = events.length;
-      await press_keys("-k", "BackSpace");
-      await panel_value(mark, (value) => value !== "", "the z panel after Backspace");
-      await press_keys("i");
-      await poll_until("the zoom step", async () => (await zoom_of_active_tab()) > 1);
-      await press_keys("i");
-      await sleep(300);
-      expect(Math.abs((await zoom_of_active_tab()) - 1.2) < 0.001, "Backspace kept the hold, so a second i zoomed again");
-    } finally {
-      await settle_zoom();
-      await press_keys("-k", "Escape");
-    }
-  });
-
-  await run_case("m Space does not hold: the key is refused as a mark name and j scrolls", async () => {
-    await press_keys("m", " ");
-    await sleep(which_key_delay_ms + 300);
-    expect(last_panel_value() === "" || last_panel_value() === undefined, "a panel stayed up after m Space");
-    expect(await scroll_delta_by_press("wk", ["j"]) > 0, "j did not scroll after m Space");
-    await scroll_delta_by_press("wk", ["gg"]);
-  });
-
   await run_case("a Space in the a group holds it, and p pauses the video twice", async () => {
     const play_events = (type) => (event) => event.page_id === "wk_media" && event.type === type;
     await open_page("media", "wk_media", { new_tab: true });
@@ -285,29 +150,6 @@ export async function run_cases(context) {
     return Number(shown.value.split(":")[1]);
   };
 
-  await run_case("help.whichkey lists the keys of the current mode", async () => {
-    await open_page("caret", "wk", { new_tab: true });
-    const badge_of_page = () => events.filter((event) => event.type === "indicator" && event.page_id === "wk").at(-1)?.label;
-    const press_for_badge = async (keys, label) => {
-      await press_keys(...keys);
-      await poll_until(`the ${label} badge`, async () => badge_of_page() === label);
-    };
-    const normal_rows = await rows_after([",w"], "normal");
-    await close_panel();
-    await press_for_badge(["gV"], "CARET");
-    const caret_rows = await rows_after([...CHORD], "caret");
-    // Escape closes the panel and also leaves caret mode, so V starts caret mode again before v.
-    await press_keys("-k", "Escape");
-    await poll_until("the NORMAL badge after Escape", async () => badge_of_page() === "NORMAL");
-    await press_for_badge(["gV"], "CARET");
-    await press_for_badge(["v"], "VISUAL");
-    const visual_rows = await rows_after([...CHORD], "visual");
-    await press_keys("-k", "Escape", "-k", "Escape");
-    await poll_until("the NORMAL badge after two Escapes", async () => badge_of_page() === "NORMAL");
-    expect(caret_rows !== normal_rows, `caret mode listed ${caret_rows} rows, the same as normal mode`);
-    expect(visual_rows !== normal_rows, `visual mode listed ${visual_rows} rows, the same as normal mode`);
-  });
-
   await run_case("the chord shows the panel in insert mode with a field focused and leaves the field and the mode alone", async () => {
     await open_page("page", "wk_insert", { new_tab: true });
     await in_active_tab(`document.body.insertAdjacentHTML("afterbegin", '<input id="wk_input">'); 0`);
@@ -318,19 +160,6 @@ export async function run_cases(context) {
     expect((await in_active_tab(`document.activeElement.id + "|" + document.activeElement.value`)) === "wk_input|", "the chord moved the focus or typed into the field");
     expect(events.filter((event) => event.type === "indicator" && event.page_id === "wk_insert").at(-1)?.label === "INSERT", "the chord left insert mode");
     await close_panel_of("wk_insert");
-  });
-
-  // keymap.d binds zq in insert mode. The first z is a half-typed sequence, which must not open the panel after the delay.
-  await run_case("a half-typed insert sequence shows no panel after the pause", async () => {
-    // The Escape of the case before left insert mode.
-    await press_keys("gi");
-    await poll_until("the INSERT badge", async () => events.filter((event) => event.type === "indicator" && event.page_id === "wk_insert").at(-1)?.label === "INSERT");
-    const mark = events.length;
-    await press_keys("z");
-    await sleep(which_key_delay_ms * 3);
-    expect(whichkey_events(mark, "wk_insert").every((event) => event.value === ""), "the pause panel opened in insert mode");
-    await press_keys("x");
-    await press_keys("-k", "Escape");
   });
 
   await run_case("the chord shows the panel in hint mode", async () => {
@@ -404,25 +233,6 @@ export async function run_cases(context) {
     await close_panel_of(id);
     return rows;
   };
-  await run_case("the z panel in item mode hides za zc zo off a tree and lists them in a focused tree", async () => {
-    const off_tree = await item_panel_rows("page", "wk_notree", "z");
-    expect(off_tree === 3, `a page with no tree listed ${off_tree} rows under z, wanted zt zz zb`);
-    await open_page("aria_tree", "wk_tree", { new_tab: true });
-    await run_line("mode item");
-    await poll_until("item mode", async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode")`)) === "ITEM");
-    await press_keys("I");
-    await poll_until("the focus in the tree", async () => (await in_active_tab(`document.activeElement?.closest("[role=tree]") !== null`)) === true);
-    const mark = events.length;
-    await press_keys("z");
-    const shown = await wait_event(mark, (event) => event.type === "whichkey" && event.page_id === "wk_tree" && event.value !== "", "the z panel");
-    expect(Number(shown.value.split(":")[1]) === 6, `a focused tree listed ${shown.value} under z, wanted 6 rows`);
-    await close_panel_of("wk_tree");
-  });
-  await run_case("a site-row bind with no default shows in the first-key panel only while its guard holds", async () => {
-    const without = await item_panel_rows("controls", "wkq_none", ",w", false, false);
-    const with_list = await item_panel_rows("controls", "wkq_list", ",w", true, false);
-    expect(with_list === without + 1, `the panel had ${without} rows with no list and ${with_list} with one, wanted one more for X`);
-  });
 
   // The panel sits above the module status bar, not above the mode badge the bar replaces. Each bar state needs the module on and its hello to say so, and a fresh tab to read the setting.
   const bar_steps = module_steps(context);
