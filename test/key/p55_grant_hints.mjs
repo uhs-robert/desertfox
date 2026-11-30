@@ -61,7 +61,7 @@ export async function run_cases(context) {
 
   await setup("turn the module on", async () => {
     await steps.turn_on_module();
-    await poll_until("the state to list the gB binding", async () => JSON.stringify((await session_value("desertfox_browser_module_state"))?.chrome_hint_keys) === JSON.stringify([["g", "B"]]), { timeout_ms: 5000 });
+    await poll_until("the state to list the ;c binding", async () => JSON.stringify((await session_value("desertfox_browser_module_state"))?.chrome_hint_keys) === JSON.stringify([[";", "c"]]), { timeout_ms: 5000 });
   });
 
   // ---- The geolocation prompt.
@@ -80,7 +80,7 @@ export async function run_cases(context) {
       return true;
     }`);
     await poll_until("the geolocation prompt to show", () => chrome(`(async () => ${W}.PopupNotifications.panel.state === "open" && !!${GEO_PROMPT} && !${GEO_PROMPT}.hidden)()`), { timeout_ms: 5000 });
-    // The prompt leaves the focus in the page, whose content script hears gB.
+    // The prompt leaves the focus in the page, whose content script hears ;c.
     await focus_page();
   }
   const prompt_case = (name, body) =>
@@ -93,9 +93,9 @@ export async function run_cases(context) {
       }
     });
 
-  await prompt_case("on a geolocation prompt gB labels Allow and Block, and a pick of Block denies at once", async () => {
+  await prompt_case("on a geolocation prompt ;c labels Allow and Block, and a pick of Block denies at once", async () => {
     await ask_for_location("gh_geo_block");
-    await press_keys("g", "B");
+    await press_keys(";", "c");
     const labels = await wait_labels(PROMPT_TARGETS, ["allow", "block"], "the prompt");
     await take_shot("/tmp/desertfox-grant-hints-prompt.png");
     await sleep(LABELS_SEEN_MS);
@@ -107,7 +107,7 @@ export async function run_cases(context) {
 
   await prompt_case("a pick of Allow marks it and grants nothing, and Enter then allows", async () => {
     await ask_for_location("gh_geo_allow");
-    await press_keys("g", "B");
+    await press_keys(";", "c");
     const labels = await wait_labels(PROMPT_TARGETS, ["allow"], "the prompt");
     await sleep(LABELS_SEEN_MS);
     await press_keys(...label_for(labels, "allow").split(""));
@@ -124,7 +124,7 @@ export async function run_cases(context) {
 
   await prompt_case("Escape on a marked Allow cancels it: the prompt stays and the page has no answer", async () => {
     await ask_for_location("gh_geo_cancel");
-    await press_keys("g", "B");
+    await press_keys(";", "c");
     const labels = await wait_labels(PROMPT_TARGETS, ["allow"], "the prompt");
     await sleep(LABELS_SEEN_MS);
     await press_keys(...label_for(labels, "allow").split(""));
@@ -148,7 +148,7 @@ export async function run_cases(context) {
     })()`);
   const module_reply = async (id) => (await session_value("desertfox_browser_module_from_module"))?.find((message) => message.reply_to === id) ?? null;
 
-  await prompt_case("a collect with no key from the user labels no prompt, and gB typed in the page then does", async () => {
+  await prompt_case("a collect with no key from the user labels no prompt, and ;c typed in the page then does", async () => {
     await ask_for_location("gh_geo_bare");
     // Past the window in which the module counts the last key typed.
     await sleep(1200);
@@ -158,8 +158,8 @@ export async function run_cases(context) {
     expect(reply.ok === false, `a collect with no key labelled the prompt: ${JSON.stringify(reply)}`);
     expect((await chrome(layer_count)) === 0, "a collect with no key left a layer");
     expect((await chrome(held_by)) === null, "a collect with no key kept the window's keys");
-    await press_keys("g", "B");
-    await wait_labels(PROMPT_TARGETS, ["allow", "block"], "the prompt after gB");
+    await press_keys(";", "c");
+    await wait_labels(PROMPT_TARGETS, ["allow", "block"], "the prompt after ;c");
     await press_keys("-k", "Escape");
     await expect_ended("Escape");
     expect((await geo_answer()) === "geo:waiting", `the page got an answer: ${await geo_answer()}`);
@@ -196,10 +196,10 @@ export async function run_cases(context) {
     })()`);
     await poll_until("the login prompt to open", () => chrome(`(async () => !!${LOGIN_FRAME}?.contentDocument.getElementById("commonDialog").getButton("accept").checkVisibility())()`), { timeout_ms: 5000 });
     await sleep(300);
-    // The prompt puts the focus in its user name field, where gB would type, so the focus moves to OK.
+    // The prompt puts the focus in its user name field, where ;c would type, so the focus moves to OK.
     await chrome(`(async () => { ${LOGIN_FRAME}.contentDocument.getElementById("commonDialog").getButton("accept").focus(); })()`);
     await sleep(200);
-    await press_keys("g", "B");
+    await press_keys(";", "c");
     let ok = null;
     await poll_until("a label on OK", async () => (ok = await chrome(login_ok_label)) !== null, { timeout_ms: 5000 });
     await take_shot("/tmp/desertfox-grant-hints-login.png");
@@ -261,7 +261,7 @@ export async function run_cases(context) {
       }
     });
 
-  await downloads_case("in the downloads panel gB labels the rows, and a row pick opens its download only after Enter, through Firefox's own click", async () => {
+  await downloads_case("in the downloads panel ;c labels the rows, and a row pick opens its download only after Enter, through Firefox's own click", async () => {
     await home("gh_downloads_open");
     // The open is recorded here, not run: the nested session must not start another application.
     await chrome(`(async () => {
@@ -273,7 +273,7 @@ export async function run_cases(context) {
     })()`);
     await chrome(add_download("finished", { blocked: false }));
     await open_downloads_panel();
-    await press_keys("g", "B");
+    await press_keys(";", "c");
     const labels = await wait_labels(ROW_TARGETS("finished"), ["row", "history"], "the downloads panel");
     await take_shot("/tmp/desertfox-grant-hints-downloads.png");
     const opened = () => chrome(`(async () => Services.desertfox_key_test_opened.length)()`);
@@ -291,14 +291,14 @@ export async function run_cases(context) {
     await home("gh_downloads_blocked");
     await chrome(add_download("held", { blocked: true }));
     await open_downloads_panel();
-    await press_keys("g", "B");
+    await press_keys(";", "c");
     let labels = await wait_labels(ROW_TARGETS("held"), ["row"], "the downloads panel");
     await press_keys(...label_for(labels, "row").split(""));
     await poll_until("the blocked-download view to show", () => chrome(`(async () => ${W}.document.getElementById("downloadsPanel-blockedSubview").hasAttribute("visible"))()`), { timeout_ms: 5000 });
     await expect_ended("the row pick");
     await sleep(400);
-    // The view keeps the focus in the panel, so gB typed there starts.
-    await press_keys("g", "B");
+    // The view keeps the focus in the panel, so ;c typed there starts.
+    await press_keys(";", "c");
     labels = await wait_labels(ROW_TARGETS("held"), ["unblock", "remove"], "the blocked-download view");
     await take_shot("/tmp/desertfox-grant-hints-blocked.png");
     await press_keys(...label_for(labels, "unblock").split(""));

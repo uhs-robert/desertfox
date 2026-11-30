@@ -1,4 +1,4 @@
-// Hints over the address bar's results (browser_module/desertfox-chrome-hints.js, started by desertfox-popup-walk.js): once Tab moved into the results, gB labels them inside Firefox's own view and a label opens its row, with no letter typed into the field.
+// Hints over the address bar's results (browser_module/desertfox-chrome-hints.js, started by desertfox-popup-walk.js): once Tab moved into the results, ;c labels them inside Firefox's own view and a label opens its row, with no letter typed into the field.
 // Also a g with no B after it goes back into the field, f labels the same rows, Escape ends the labels and leaves the view, and a quick action that restarts Firefox only waits for Enter.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -88,9 +88,9 @@ export async function run_cases(context) {
     await chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); for (const [index, url] of ${JSON.stringify(urls)}.entries()) await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.unfiledGuid, url, title: "${RESULT_WORD} " + index }); })()`);
   });
 
-  await results_case("ab_pick", "after Tab gB labels each row inside the view with the field untouched, and a row's label opens its page", async () => {
+  await results_case("ab_pick", "after Tab ;c labels each row inside the view with the field untouched, and a row's label opens its page", async () => {
     await into_results();
-    const labels = await start(["g", "B"], "gB");
+    const labels = await start([";", "c"], ";c");
     const targets = labels.map((label) => label.target);
     for (const n of [1, 2, 3]) expect(targets.includes(address_of(n)), `no label on the bookmark ${n}: ${targets.join(", ")}`);
     expect(labels.every((label) => label.off <= 2), `a label sits away from its row: ${JSON.stringify(labels)}`);
@@ -114,7 +114,7 @@ export async function run_cases(context) {
 
     await chrome(`(async () => { const w = ${W}; w.gURLBar.value = ""; w.gURLBar.view.close(); })()`);
     await into_results();
-    labels = await start(["g", "B"], "gB before the result is replaced");
+    labels = await start([";", "c"], ";c before the result is replaced");
     await chrome(`(async () => { const row = [...${W}.gURLBar.view.panel.querySelectorAll(".urlbarView-row")].find((each) => each.result?.payload?.url === ${JSON.stringify(address_of(2))}); row.result = { ...row.result, payload: { ...row.result.payload } }; })()`);
     await press_keys(...labels.find((label) => label.target === address_of(2)).text.split(""));
     await poll_until("the labels to go", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
@@ -125,7 +125,7 @@ export async function run_cases(context) {
     await chrome(`(async () => { Services.prefs.setBoolPref("browser.urlbar.filter.javascript", false); const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.unfiledGuid, url: ${JSON.stringify(script)}, title: "${RESULT_WORD} script" }); const w = ${W}; w.gURLBar.value = ""; w.gURLBar.view.close(); })()`);
     try {
       await into_results(RESULT_WORD, 5);
-      labels = await start(["g", "B"], "gB with a javascript: row");
+      labels = await start([";", "c"], ";c with a javascript: row");
       const label = labels.find((each) => each.target === script);
       expect(label !== undefined, `the javascript: row got no label: ${JSON.stringify(labels)}`);
       await press_keys(...label.text.split(""));
@@ -138,16 +138,16 @@ export async function run_cases(context) {
     }
   });
 
-  await results_case("ab_give_back", "a g with no B after it goes back into the field at the caret, ahead of the next key", async () => {
+  await results_case("ab_give_back", "a ; with no c after it goes back into the field at the caret, ahead of the next key", async () => {
     const before = await into_results();
-    await press_keys("g");
+    await press_keys(";");
     await sleep(200);
-    expect((await results()).value === before.value, "the held g showed in the field before the next key");
+    expect((await results()).value === before.value, "the held ; showed in the field before the next key");
     await press_keys("x");
-    await poll_until("the g to come back ahead of x", async () => (await results()).value === `${before.value}gx`, { timeout_ms: 3000 }).catch(async (error) => {
+    await poll_until("the ; to come back ahead of x", async () => (await results()).value === `${before.value};x`, { timeout_ms: 3000 }).catch(async (error) => {
       throw new Error(`${error.message}: ${JSON.stringify(await results())}`);
     });
-    expect((await results()).caret === before.caret + 2, "the caret is not after gx");
+    expect((await results()).caret === before.caret + 2, "the caret is not after ;x");
   });
 
   await results_case("ab_follow", "after Tab f labels the rows, Escape ends the labels and leaves the view open, and the next Escape is Firefox's", async () => {
@@ -163,7 +163,7 @@ export async function run_cases(context) {
 
   await results_case("ab_restart", "the restart quick action only waits for Enter, and Escape drops the mark with Firefox still running", async () => {
     await into_results("restart", 2, "Down");
-    const labels = await start(["g", "B"], "gB on the quick actions");
+    const labels = await start([";", "c"], ";c on the quick actions");
     const restart = labels.find((label) => label.target === "action:restart");
     expect(restart !== undefined, `the restart action got no label: ${JSON.stringify(labels)}`);
     await press_keys(...restart.text.split(""));

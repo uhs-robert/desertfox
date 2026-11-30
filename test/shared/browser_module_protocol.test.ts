@@ -217,8 +217,8 @@ test("the hint.browser bindings are optional, and a bad list is left out without
   };
   const without = validate_module_state(base);
   assert.ok(without.ok && without.value.chrome_hint_keys === undefined);
-  assert.deepEqual(keys_of([["g", "B"], ["<C-b>"]]), [["g", "B"], ["<C-b>"]]);
-  for (const bad of ["gB", [[]], [["g", "B", "x", "y", "z"]], [["g"], ["g", "B"]], [["a"], ["b"], ["c"], ["d"], ["e"]], [["g b"]]]) assert.equal(keys_of(bad), undefined, JSON.stringify(bad));
+  assert.deepEqual(keys_of([[";", "c"], ["<C-b>"]]), [[";", "c"], ["<C-b>"]]);
+  for (const bad of [";c", [[]], [["g", "B", "x", "y", "z"]], [["g"], ["g", "B"]], [["a"], ["b"], ["c"], ["d"], ["e"]], [["g b"]]]) assert.equal(keys_of(bad), undefined, JSON.stringify(bad));
 });
 
 const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args: { axis: "axis" as const }, reply: true } };

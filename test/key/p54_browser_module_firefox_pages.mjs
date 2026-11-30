@@ -90,7 +90,8 @@ export async function run_cases(context) {
   });
 
   await run_case(":firefox config shows Firefox's warning page and changes no pref", async () => {
-    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("browser.aboutConfig.showWarning"))()`));
+    const warning_before = await chrome(`(async () => Services.prefs.getBoolPref("browser.aboutConfig.showWarning"))()`);
+    on_teardown(() => chrome(`(async () => Services.prefs.setBoolPref("browser.aboutConfig.showWarning", ${warning_before}))()`));
     on_teardown(() => close_tabs_at("about:config"));
     await chrome(`(async () => Services.prefs.setBoolPref("browser.aboutConfig.showWarning", true))()`);
     await open_page("page", "fpm_config", { new_tab: true });
