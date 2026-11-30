@@ -250,13 +250,21 @@ export async function run_cases(context) {
     }
     await open_rendered("pd_sheets_field", "#percent-scale");
     await poll_until("the number field to take the focus", () => in_print(`({ doc }) => doc.activeElement?.id === "percent-scale"`), { timeout_ms: 3000 });
-    const scale = await in_print(`({ deep }) => deep("#percent-scale").value`);
+    const field = () => in_print(`({ deep }) => { const { value, validity } = deep("#percent-scale"); return { value, bad: validity.badInput }; }`).then((state) => JSON.stringify(state));
+    const before = await field();
+    // The field takes any character but a space, and a number field with text that is no number reads as empty.
+    const typed = JSON.stringify({ value: "", bad: true });
     await press_keys("]", "]");
     await sleep(800);
+    const in_field = await field();
+    expect(in_field === typed, `]] did not stay typed in the number field: ${before} before, ${in_field} after`);
     expect((await sheets()).current === 1, "]] in a number field moved the sheets");
     await press_keys("-k", "Escape");
     await poll_until("Escape to leave the field", () => in_print(`({ doc }) => doc.activeElement?.id !== "percent-scale"`), { timeout_ms: 3000 });
+    const left = await field();
+    expect(left === typed, `Escape changed the number field: ${in_field} before, ${left} after`);
     await move_to(["]", "]"], 2);
-    expect((await in_print(`({ deep }) => deep("#percent-scale").value`)) === scale, "]] after a number field changed its value");
+    const moved = await field();
+    expect(moved === left, `]] after a number field changed its value: ${left} before, ${moved} after`);
   });
 }
