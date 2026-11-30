@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { make_pdf, module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["scroll"];
+export const areas = ["scroll", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const CONFIG_SNAPSHOT_KEY = "desertfox_browser_module_snapshot_config";
