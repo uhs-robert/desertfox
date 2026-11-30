@@ -63,9 +63,10 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.equal(node_at(DEFAULT_TREE, ["@", ""]), "forward");
   // The record key takes a register name, as `@` does. While a macro records it stops it instead (see macro_stop_key.test.ts).
   assert.equal(node_at(DEFAULT_TREE, ["q", ""]), "forward");
-  // The mode keys run in the module: insert, ignore in every spelling, and pass-next. A mode that needs the page code stays out.
+  // The mode keys run in the module: insert, ignore, and pass-next. A dropped ignore spelling is no leaf, so <S-Insert> stays plain paste. A mode that needs the page code stays out.
   assert.deepEqual(node_at(DEFAULT_TREE, ["i"]), { native: "mode.insert", args: {} });
-  for (const keys of [["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "mode.set", args: { mode: "ignore" } }, keys.join(""));
+  assert.deepEqual(node_at(DEFAULT_TREE, ["<S-Escape>"]), { native: "mode.set", args: { mode: "ignore" } });
+  for (const keys of [["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-v>"]), { native: "mode.pass_next", args: {} });
   assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: {} });
   // Hints and the page's own Escape need DesertFox's page code.
@@ -191,8 +192,8 @@ test("the find keys run on a locked page as their background variants, and only 
 
 test("the tree names the hint keys of the user's keymap, which the module claims where hints cannot run now", () => {
   for (const keys of ["f", "F", "; l", "W h"]) assert.ok(DEFAULT_TREE.hint_keys?.includes(keys), keys);
-  // `gB` hints Firefox itself in the module, and `;;` only opens the line with text.
-  for (const keys of ["g B", "; ;", "x x"]) assert.equal(DEFAULT_TREE.hint_keys?.includes(keys), false, keys);
+  // `;c` hints Firefox itself in the module, and `;;` only opens the line with text.
+  for (const keys of ["; c", "; ;", "x x"]) assert.equal(DEFAULT_TREE.hint_keys?.includes(keys), false, keys);
   const rebound = scope_tree_of(compiled({ normal: { f: null, e: { id: "hint.run", args: { action: "here" } } } } as KeymapConfig), allowed, real_check);
   assert.ok(rebound.hint_keys?.includes("e"), "a remapped hint key");
   assert.equal(rebound.hint_keys?.includes("f"), false, "an unbound default");
@@ -599,7 +600,7 @@ test("the mode commands are in the tree only for a hello that says mode_keys, an
   const without = scope_tree_of(compiled(), allowed, real_check, native_allowed_by(undefined));
   const older = scope_tree_of(compiled(), allowed, real_check, native_allowed_by({}));
   const newer = scope_tree_of(compiled(), allowed, real_check, native_allowed_by({ mode_keys: true }));
-  for (const keys of [["i"], ["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], ["<C-v>"], [",", "i"]]) {
+  for (const keys of [["i"], ["<S-Escape>"], ["<C-v>"]]) {
     assert.equal(node_at(without, keys), undefined, `${keys.join("")} without a hello`);
     assert.equal(node_at(older, keys), undefined, `${keys.join("")} with an older hello`);
     assert.notEqual(node_at(newer, keys), undefined, `${keys.join("")} with mode_keys`);

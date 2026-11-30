@@ -77,12 +77,27 @@ test("insert <C-o> opens the external editor and insert <C-i> is unbound", () =>
   assert.equal(DEFAULT_KEYMAP.insert?.["<C-i>"], undefined);
 });
 
+test("a user binding of mode ignore still enters ignore mode on a dropped default key, and unbinding a dropped key warns about nothing", () => {
+  const user_keys = ["<S-Insert>", "<AC-Escape>", ",i"];
+  const bound = compile_config({ config: { ...empty_config(), keymap: { normal: Object.fromEntries(user_keys.map((key) => [key, { id: "mode.set", args: { mode: "ignore" } }])) } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
+  assert.deepEqual(bound.warnings, []);
+  const tree = bound.compiled.modes.normal as TreeBranch;
+  const leaf_ids = (keys: string[]) => {
+    const node = keys.reduce<TreeNode | undefined>((at, key) => (at && "children" in at ? at.children[key] : undefined), tree);
+    return node && "steps" in node ? node.steps.map((step) => `${step.invocation.id} ${JSON.stringify(step.invocation.args)}`) : undefined;
+  };
+  for (const keys of [["<S-Insert>"], ["<AC-Escape>"], [",", "i"]]) assert.deepEqual(leaf_ids(keys), ['mode.set {"mode":"ignore"}'], keys.join(""));
+  const unbound = compile_config({ config: { ...empty_config(), keymap: { normal: Object.fromEntries(user_keys.map((key) => [key, null])) } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
+  assert.deepEqual(unbound.warnings, []);
+});
+
 test("the , group holds the DesertFox commands", () => {
   const { warnings, compiled } = compile(DEFAULT_KEYMAP);
   assert.deepEqual(warnings, []);
   assert.deepEqual(DEFAULT_KEYMAP.normal?.[",r"], { id: "config.reload" });
   assert.deepEqual(DEFAULT_KEYMAP.normal?.[",h"], { id: "help.open" });
-  assert.deepEqual(DEFAULT_KEYMAP.normal?.[",i"], { id: "mode.set", args: { mode: "ignore" } });
+  for (const key of [",i", "<S-Insert>", "<AC-Escape>", "<AC-`>"]) assert.equal(DEFAULT_KEYMAP.normal?.[key], undefined, key);
+  assert.deepEqual(DEFAULT_KEYMAP.normal?.["<S-Escape>"], { id: "mode.set", args: { mode: "ignore" } });
   assert.deepEqual(DEFAULT_KEYMAP.normal?.[",b"], { id: "page.blur" });
   assert.deepEqual(DEFAULT_KEYMAP.normal?.[",s"], { id: "help.open", args: { name: "settings" }, label: "Settings page" });
   assert.deepEqual(DEFAULT_KEYMAP.normal?.[",t"], { id: "settings.toggle", prompt: { param: "name" } });

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { evaluate_in_background } from "./rdp.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["whichkey", "help"];
+export const areas = ["whichkey", "help", "module"];
 
 export async function run_cases(context) {
   const { config_copy, load_config_dir, setup, rdp, extension_id, take_shot, run_case, send_keys, press_keys, poll_until, open_page, wait_event, events, expect, sleep, settle_focus, close_tabs_with, in_active_tab, which_key_delay_ms, scroll_delta_by_press, scroll_of, run_line, wait_cmdline, hint_label_count  } = context;

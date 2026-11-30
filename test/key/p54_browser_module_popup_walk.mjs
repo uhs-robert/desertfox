@@ -577,9 +577,9 @@ export async function run_cases(context) {
     await poll_until("Escape to close the Library", async () => (await library_state()) === null);
   });
 
-  // Chrome hints and the walk run together here: the walk holds the g of gg and gB, and starts chrome hints through the lent start for gB.
+  // Chrome hints and the walk run together here: the walk holds the g of gg and the ; of ;c, and starts chrome hints through the lent start for ;c.
   const library_layers = () => chrome(`(async () => ${LIBRARY}?.document.querySelectorAll(".desertfox-chrome-hints").length ?? 0)()`);
-  await walk_case("in the Library G goes to the last row, gg to the first, and gB still starts chrome hints", async () => {
+  await walk_case("in the Library G goes to the last row, gg to the first, and ;c still starts chrome hints", async () => {
     await home("pw_library_ends");
     await open_library();
     await press_keys("G");
@@ -589,14 +589,14 @@ export async function run_cases(context) {
     await poll_until("gg to go back to the first row", async () => (await library_state()).row === 0);
     await press_keys("G");
     await poll_until("G to reach the last row again", async () => (await library_state()).row === last);
-    expect((await library_layers()) === 0, "a g key started chrome hints before gB");
-    await press_keys("g", "B");
-    await poll_until("gB to start chrome hints in the Library", async () => (await library_layers()) > 0, { timeout_ms: 5000 });
+    expect((await library_layers()) === 0, "a g key started chrome hints before ;c");
+    await press_keys(";", "c");
+    await poll_until(";c to start chrome hints in the Library", async () => (await library_layers()) > 0, { timeout_ms: 5000 });
     await press_keys("-k", "Escape");
     await poll_until("Escape to end the labels", async () => (await library_layers()) === 0);
-    await press_keys("g", "j");
+    await press_keys(";", "j");
     await sleep(300);
-    expect((await library_layers()) === 0, "g then j started chrome hints");
+    expect((await library_layers()) === 0, "; then j started chrome hints");
     await press_keys("-k", "Escape");
     await poll_until("Escape to close the Library", async () => (await library_state()) === null);
   });
@@ -717,8 +717,8 @@ export async function run_cases(context) {
         await poll_until("G to reach the last tool", async () => (await state()).at === count - 1);
         await press_keys("g", "g");
         await poll_until("gg to reach the first tool", async () => (await state()).at === 0);
-        await press_keys("g", "B");
-        await poll_until("gB to label the tool buttons", async () => (await panel_labels()) === count, { timeout_ms: 5000 });
+        await press_keys(";", "c");
+        await poll_until(";c to label the tool buttons", async () => (await panel_labels()) === count, { timeout_ms: 5000 });
         await press_keys("-k", "Escape");
         await poll_until("Escape to end the labels", async () => (await panel_labels()) === 0);
         await press_keys("-k", "Escape");
@@ -728,8 +728,8 @@ export async function run_cases(context) {
         await steps.turn_vertical_tabs_off();
       }
     });
-  await more_tools_case("in the sidebar's More tools panel, opened by keyboard, j and k move between the tools, G and gg go to the last and the first, gB labels them and Escape closes it", 0);
-  await more_tools_case("in the sidebar's More tools panel, opened by mouse, G and gg go to the last and the first and gB labels the tools", 1);
+  await more_tools_case("in the sidebar's More tools panel, opened by keyboard, j and k move between the tools, G and gg go to the last and the first, ;c labels them and Escape closes it", 0);
+  await more_tools_case("in the sidebar's More tools panel, opened by mouse, G and gg go to the last and the first and ;c labels the tools", 1);
 
   await walk_case("a permission prompt with the focus in the page leaves j to the page", async () => {
     await home("pw_doorhanger");

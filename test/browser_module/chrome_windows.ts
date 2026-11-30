@@ -11,7 +11,7 @@ const WALK_FILE = "desertfox-popup-walk.js";
 export const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 export const settle = () => new Promise((resolve) => setImmediate(resolve));
 export const box = (left: number, top: number, width = 60, height = 24): Box => ({ left, top, width, height });
-export const STATE = { v: 1, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [["g", "B"]] };
+export const STATE = { v: 1, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [[";", "c"]] };
 
 export type Firefox = ReturnType<typeof create_firefox>;
 
@@ -223,7 +223,7 @@ export function started(make: (firefox: Firefox) => ReturnType<typeof chrome_win
     return reply(request);
   };
   const held = (win: unknown = chrome.win) => (firefox.Services.desertfox_browser_module as { keys_held_by(win: unknown): unknown }).keys_held_by(win);
-  const type_binding = () => [chrome.press("g"), chrome.press("B")];
+  const type_binding = () => [chrome.press(";"), chrome.press("c")];
   // Another window the watcher hears of, as Firefox opens one.
   const open_window = (other: ReturnType<typeof chrome_window>) => {
     for (const watcher of [...watchers]) watcher.observe(other.win, "domwindowopened");
