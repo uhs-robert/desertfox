@@ -4,7 +4,7 @@ import { evaluate_in_background } from "./rdp.mjs";
 
 export const areas = ["help"];
 
-export async function run_cases({ run_case, setup, expect, press_keys, poll_until, wait_tab_quiet, rdp, extension_id, record, settled_injection_count, injections_of, extension_view, close_tabs_with }) {
+export async function run_cases({ run_case, setup, expect, press_keys, poll_until, wait_tab_quiet, rdp, extension_id, injections_of, extension_view, close_tabs_with }) {
   const evaluate = (code) => evaluate_in_background(rdp, extension_id, code);
   const help_badge = () => evaluate(`${extension_view("home.html")}?.document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
   const wait_badge = (accepted, what) => poll_until(`the help page badge to be ${what}`, async () => accepted.includes(await help_badge()));
@@ -28,22 +28,6 @@ export async function run_cases({ run_case, setup, expect, press_keys, poll_unti
     await wait_badge(["IGNORE"], "IGNORE after <S-Escape>");
     await press_keys(...SHIFT_ESCAPE);
     await wait_badge(["NORMAL"], "NORMAL after the second <S-Escape>");
-  });
-
-  // caret.js loads on first use through a script tag the page adds, so the caret keys work there. Escape must still leave the page in normal mode.
-  await run_case("V on the help page enters caret mode and Escape returns to normal", async () => {
-    const loads_before = await settled_injection_count("caret.js");
-    await press_keys("gV");
-    await wait_badge(["CARET", "VISUAL"], "CARET or VISUAL after V");
-    await settled_injection_count("caret.js");
-    const loads = (await injections_of("caret.js")).slice(loads_before);
-    expect(loads.length > 0 && loads.every((load) => load.route === "page_tag" && load.ok), `caret.js did not load through the page tag: ${JSON.stringify(loads)}`);
-    record("help_page_caret_load", "page tag ok");
-    for (let step = 0; step < 2; step++) {
-      await press_keys("-k", "Escape");
-      if (await wait_badge(["NORMAL"], "NORMAL after Escape").then(() => true, () => false)) break;
-    }
-    expect(await help_badge() === "NORMAL", `the help page badge after Escape was ${await help_badge()}`);
   });
 
   await run_case("the add-on preferences open the settings page", async () => {

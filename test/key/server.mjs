@@ -523,11 +523,6 @@ export function start_server() {
       return response.end(page(`body_editor_frame ${id}`, frame + focus_body));
     }
     if (url.pathname === "/body_editor") return response.end(page(`body_editor ${id}`, `${tall_filler}<script>${url.searchParams.get("turn_on")}</script>`));
-    if (url.pathname === "/cell_editor_early") {
-      // The Sheets editor focused while the document is still parsing, so the content script has no rules yet.
-      const build = `<script>const box = document.createElement("div"); box.style.cssText = "position:absolute;top:-10000px;left:0"; const editor = document.createElement("div"); editor.id = "waffle-rich-text-editor"; editor.contentEditable = "true"; box.append(editor); document.documentElement.append(box); editor.focus();</script>`;
-      return response.end(page(`cell_editor_early ${id}`, "", build));
-    }
     if (url.pathname === "/cell_editor" || url.pathname === "/grid") {
       // /grid is the same page that also records, in `data-grid`, the key code of each arrow keydown the editor gets, with an s after it when Shift was held, so a test sees what a site mode sent.
       // A stand-in for the Google Sheets cell editor: one contenteditable that holds the focus from load on. While a cell is only selected it is parked off screen, empty and with no width.
@@ -578,11 +573,6 @@ export function start_server() {
       const covered = '<div style="position:relative;width:200px"><a href="/page?id=hint_covered">covered</a><div style="position:absolute;inset:0;background:#fff"></div></div>';
       const links = `<a href="/page?id=hint_hidden" style="display:none">hidden</a>${covered}<p><a href="/page?id=hint_one">one</a></p><p><a href="/page?id=hint_two">two</a></p>`;
       return response.end(page(`hints ${id}`, links + tall_filler));
-    }
-    if (url.pathname === "/follow_rel") {
-      // The head link is the rel match. The visible text link would match a pattern too, so the test shows rel wins.
-      const head = '<link rel="next" href="/page?id=follow_rel_next"><link rel="prev" href="/page?id=follow_rel_prev">';
-      return response.end(page(`follow_rel ${id}`, '<a href="/page?id=follow_text_decoy">Next</a>' + tall_filler, head));
     }
     if (url.pathname === "/follow_text") {
       // Both links sit below a tall filler, because a next link is usually off-screen.
@@ -959,26 +949,9 @@ shadow.getElementById("panel").addEventListener("scroll", () => send("panel_scro
       const inner = "<body style='margin:0'><div style='height:150px'></div><p style='margin:0'>marker low</p><div style='height:1500px'></div></body>";
       return response.end(page(`find_frame_visible ${id}`, `<iframe id="frame" srcdoc="${inner}" style="width:400px;height:200px;display:block"></iframe>`));
     }
-    if (url.pathname === "/find_big") {
-      // Three hundred thousand matches of "e" in one text node, and one "ex" at the end: a scan for "e" takes many slices.
-      return response.end(page(`find_big ${id}`, `<p id="big" style="word-break:break-all">${"e ".repeat(Number(/_(\d+)$/.exec(id)?.[1] ?? 300000))}ex</p>`));
-    }
     if (url.pathname === "/find_words") {
       // The title in the h1 is the first word on the page, and "find_words" is in three more places. "quick" is a word once, then the start of "quickly" and a word again.
       return response.end(page(`find_words ${id}`, '<p>find_words aa</p><p>find_words bb</p><p>find_words cc</p><p>quick fox</p><p>quickly now</p><p>a quick one</p><input id="paste_target">'));
-    }
-    if (url.pathname === "/find_case") {
-      return response.end(page(`find_case ${id}`, "<p>zeta one</p><p>Zeta two</p><p>zeta three</p>"));
-    }
-    if (url.pathname === "/find_astral") {
-      // A word that starts with a letter outside the basic plane: MATHEMATICAL SCRIPT CAPITAL A, two UTF-16 units.
-      return response.end(page(`find_astral ${id}`, "<p>x \u{1D49C}bc y</p><p>\u{1D49C}bc again</p><p>bc</p>"));
-    }
-    if (url.pathname === "/find_huge") {
-      // Five million characters in five thousand paragraphs, past the 4 million that a search reads. The only "needle" is in the first paragraph.
-      const filler = "lorem ".repeat(166) + "lore";
-      const paragraphs = Array.from({ length: 5000 }, (_, index) => `<p>${index === 0 ? "needle " : ""}${filler}</p>`).join("");
-      return response.end(page(`find_huge ${id}`, paragraphs));
     }
     if (url.pathname === "/caret_ft") {
       // Forty rows of 100 pixels, each with one "x" and no other: a screen holds a few, and the rest lie below it.

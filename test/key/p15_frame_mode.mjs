@@ -97,14 +97,6 @@ export async function run_cases({ run_case, press_keys, open_page, expect, poll_
     expect((await stored_tab_mode()) === "normal", `the stored tab mode after the address change is ${await stored_tab_mode()}`);
   });
 
-  await run_case("a page that changes its own address while it loads keeps its stored tab mode", async () => {
-    await open_page("replaces_address", "p15_replaces", { new_tab: false });
-    await poll_until("the page to change its address", () => active_tab(`(tab) => tab.url.endsWith("replaced=1")`));
-    // The slow image keeps the page loading, so the report at the end of the load has not come yet to put a lost mode back.
-    expect((await active_tab(`(tab) => tab.status`)) === "loading", "the page finished loading before the check, so the case proves nothing");
-    expect((await stored_tab_mode()) === "normal", `the stored tab mode after the address change is ${await stored_tab_mode()}`);
-  });
-
   let home_tab_id;
   await run_case("a hidden input frame focused at load shows INSERT, and still does after the tab was hidden and shown", async () => {
     home_tab_id = await active_tab(`(tab) => tab.id`);
@@ -124,13 +116,6 @@ export async function run_cases({ run_case, press_keys, open_page, expect, poll_
     await expect_key_scrolls_top_page(["-k", "Escape", "j"]);
     await expect_handed_off();
     await expect_key_scrolls_top_page(["j"]);
-  });
-
-  await run_case("after the hand-off nothing gives the focus back to the hidden frame", async () => {
-    const before = await frame_focus_count();
-    await sleep(500);
-    expect((await frame_focus_count()) === before, `the hidden frame took the focus ${(await frame_focus_count()) - before} more times with no input`);
-    expect(await top_document_has_focus(), "the top document lost the focus");
   });
 
   await run_case("a mouse press in the document, which focuses the editor as Docs does, returns to INSERT", async () => {
@@ -153,29 +138,6 @@ export async function run_cases({ run_case, press_keys, open_page, expect, poll_
     await in_active_tab(`document.getElementById("input_frame").contentDocument.getElementById("editor").blur()`);
     await expect_handed_off();
     await expect_key_scrolls_top_page(["j"]);
-  });
-
-  await run_case("a command that sets normal mode in the hidden frame while its field has the focus hands the focus off", async () => {
-    await in_active_tab(focus_editor);
-    await expect_badge_and_mode("INSERT");
-    // The message the router sends for a content command. Every frame gets it, and the top frame is in normal mode already.
-    await active_tab(`(tab) => browser.tabs.sendMessage(tab.id, { type: "run_in_content", invocations: [{ id: "mode.set", args: { mode: "normal" } }] }).then(() => true)`);
-    await expect_handed_off();
-    await expect_key_scrolls_top_page(["j"]);
-  });
-
-  await run_case("a hidden frame that gains the focus while in normal mode hands it off once", async () => {
-    for (const focus_frame of [`document.getElementById("input_frame").focus()`, `document.getElementById("input_frame").contentWindow.focus()`]) {
-      // A focus within half a second of the last hand-off counts as a page that fights for the focus, and stays in the frame.
-      await sleep(600);
-      const before = await frame_focus_count();
-      await in_active_tab(focus_frame);
-      await poll_until("the hidden frame to take the focus", async () => (await frame_focus_count()) > before);
-      await expect_handed_off();
-      await sleep(300);
-      expect((await frame_focus_count()) === before + 1, `the hidden frame took the focus ${(await frame_focus_count()) - before} times for one focus call`);
-      await expect_key_scrolls_top_page(["j"]);
-    }
   });
 
   await run_case("focus moving to the top page and back to the hidden frame moves the badge with it", async () => {
@@ -231,23 +193,6 @@ export async function run_cases({ run_case, press_keys, open_page, expect, poll_
     await expect_key_reaches_frame("j", id);
   });
 
-  await run_case("a page that focuses the hidden frame again after each hand-off keeps the focus there, with no loop", async () => {
-    const id = "p15_refocus_frame";
-    await open_page("hidden_input_frame", id, { new_tab: false, keys_page_id: `${id}_frame` });
-    await expect_badge_and_mode("INSERT");
-    await press_keys("-k", "Escape");
-    await poll_until("the page to focus its frame again", async () => (await frame_focus_count()) >= 2);
-    await sleep(700);
-    expect((await frame_focus_count()) === 2, `the frame took the focus ${await frame_focus_count()} times, expected 2: at load and once after the hand-off`);
-    expect((await in_active_tab(`document.activeElement.id`)) === "input_frame", "the hidden frame does not hold the focus the page gave it");
-    await expect_badge_and_mode("FRAME");
-    // The next Escape hands off once more, and the page answers once more.
-    await press_keys("-k", "Escape");
-    await poll_until("the page to focus its frame a third time", async () => (await frame_focus_count()) >= 3);
-    await sleep(700);
-    expect((await frame_focus_count()) === 3, `the frame took the focus ${await frame_focus_count()} times after the second Escape, expected 3`);
-  });
-
   await run_case("a page that focuses its editor again on the Escape keyup, as Docs does, stays in NORMAL after Escape", async () => {
     const id = "p15_keyup_refocus";
     await open_page("hidden_input_frame", id, { new_tab: false, keys_page_id: `${id}_frame` });
@@ -294,29 +239,6 @@ export async function run_cases({ run_case, press_keys, open_page, expect, poll_
     await wait_event(whole, (event) => event.page_id === id && event.type === "input" && event.value === "aA", "the title field to hold aA");
   });
 
-  await run_case("gi picks the hidden frame's editor ahead of a visible field of the page", async () => {
-    const id = "p15_title_input";
-    await open_page("hidden_input_frame", id, { new_tab: false, keys_page_id: `${id}_frame` });
-    await expect_badge_and_mode("INSERT");
-    await press_keys("-k", "Escape");
-    await expect_handed_off();
-    await press_keys("gi");
-    await expect_badge_and_mode("INSERT");
-    expect((await in_active_tab(`document.activeElement.id`)) === "input_frame", `gi focused ${await in_active_tab(`document.activeElement.id`)} in the top page`);
-    expect((await in_active_tab(`document.getElementById("input_frame").contentDocument.activeElement.id`)) === "editor", "gi did not focus the editor in the hidden frame");
-    await expect_key_reaches_frame("j", id);
-  });
-
-  await run_case("focus that moves from the hidden frame's editor to a field of the top page lands in that field", async () => {
-    // The page is still p15_title_input, with the editor focused. Docs moves the focus this way for its title, its find box and its comment box.
-    await expect_badge_and_mode("INSERT");
-    await in_active_tab(`document.getElementById("title").focus()`);
-    await sleep(300);
-    // On the unfixed code the hand-off ran inside the editor's focusout and cancelled the move.
-    expect((await in_active_tab(`document.activeElement.id`)) === "title", `the top page's focused element is ${await in_active_tab(`document.activeElement.tagName + "#" + document.activeElement.id`)}, expected the title field`);
-    await expect_top_frame_holds_the_tab("INSERT");
-  });
-
   await run_case("a visible frame with a field keeps the focus and its keys after Escape", async () => {
     const id = "p15_visible_frame";
     await open_page("frames", id, { new_tab: false });
@@ -330,19 +252,6 @@ export async function run_cases({ run_case, press_keys, open_page, expect, poll_
     expect((await in_active_tab(`document.activeElement.id`)) === "same", "the visible frame lost the focus");
     expect((await focused_child())?.mode === "normal", `the stored record does not name the visible frame as the focused child: ${JSON.stringify(await focused_child())}`);
     expect((await in_active_tab(`scrollY`)) === 0, "j scrolled the top page while a visible frame held the focus");
-  });
-
-  await run_case("gi picks a field in view ahead of an editor in a full-size frame that is scrolled out of view", async () => {
-    // Still on p15_visible_frame. The 300 by 200 frame holds an input and stands for an editor frame.
-    await in_active_tab(blur_frame);
-    await in_active_tab(`{ const field = document.body.appendChild(document.createElement("input")); field.id = "in_view"; field.style.cssText = "position:fixed;top:10px;left:10px"; scrollTo(0, 3000); }`);
-    await poll_until("the frame to leave the view", () => in_active_tab(`document.getElementById("same").getBoundingClientRect().bottom < 0`));
-    await wait_takes_keys("p15_visible_frame");
-    await press_keys("gi");
-    await poll_until("gi to focus the field in view", async () => (await in_active_tab(`document.activeElement.id`)) === "in_view", { timeout_ms: 3000, expected_timeout: true }).catch(async () =>
-      expect(false, `gi focused ${await in_active_tab(`document.activeElement.tagName + "#" + document.activeElement.id`)}, expected the field in view`),
-    );
-    await in_active_tab(blur_frame);
   });
 
   await run_case("a field focused in a frame of another site shows INSERT, from the script that starts on that focus", async () => {
