@@ -9,6 +9,7 @@ import type { FakeEvent } from "./fake_firefox.ts";
 import { Node } from "./chrome_dom.ts";
 import { box, button, chrome_document, chrome_window, plain, settle, started } from "./chrome_windows.ts";
 import type { Firefox } from "./chrome_windows.ts";
+import * as protocol from "../../src/shared/browser_module_protocol.ts";
 
 const FILE = "desertfox-content-hints.js";
 const LOCKED_FILE = "desertfox-locked-pages.js";
@@ -29,7 +30,7 @@ const about_principal = (spec: string): Principal => ({ isContentPrincipal: fals
 const web_principal = (host: string, scheme = "https", patch: Partial<Principal> = {}): Principal => ({ isContentPrincipal: true, isSystemPrincipal: false, addonId: "", asciiHost: host, spec: `${scheme}://${host}/`, schemeIs: (name: string) => name === scheme, ...patch });
 
 type Sent = { name: string; data: Record<string, unknown> };
-type Options = { host?: string; scheme?: string; remote_type?: string; principal?: Principal; content_dpr?: number; chrome_dpr?: number; child_remote_type?: string; pref?: string | undefined; about?: string; private_window?: boolean; private_access?: boolean };
+type Options = { host?: string; scheme?: string; remote_type?: string; principal?: Principal; content_dpr?: number; chrome_dpr?: number; child_remote_type?: string; pref?: string | undefined; about?: string; private_window?: boolean; private_access?: boolean; shared_global?: Record<string, unknown> };
 
 // The pointer events the page's window builds.
 class PointerLike {
@@ -101,7 +102,8 @@ function restricted_window(firefox: Firefox, options: Options, build: (root: Nod
 type Chrome = ReturnType<typeof restricted_window>;
 
 // The frame script in the tab, run from the data: URL the core loads. Its messages and the parent's each arrive a turn later, in order.
-function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privilegedmozilla" } = {}) {
+// The tabs of one process share one global: `shared_global` is that of another tab's child.
+function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privilegedmozilla", shared_global = undefined as Record<string, unknown> | undefined } = {}) {
   const url = firefox.frame_scripts.find((each) => decodeURIComponent(each).includes(PREFIX));
   assert.ok(url, "the content hints feature loads its frame script");
   const message_listeners = new Map<string, ((message: { data: unknown }) => void)[]>();
@@ -111,9 +113,10 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
   const sent: Sent[] = [];
   // A test sets this to swap what the frame script says before chrome hears it, as a compromised content process would.
   const tamper = { with: undefined as ((sent: Sent) => Sent | undefined) | undefined };
-  const context = vm.createContext({
-    TextEncoder,
-    TextDecoder,
+  const context = shared_global ?? vm.createContext({ TextEncoder, TextDecoder });
+  // What a frame script finds in its own tab's scope, over the shared global.
+  const tab_scope = {
+    docShell: { messageManager: {} },
     content: chrome.content,
     Services: { prefs: firefox.Services.prefs, appinfo: { remoteType: remote_type } },
     Components: { interfaces: { nsIImageLoadingContent: { CURRENT_REQUEST: 0 } } },
@@ -127,11 +130,13 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
       const delivered = tamper.with ? tamper.with(message) : message;
       if (delivered) setImmediate(() => firefox.emit_message(delivered.name, chrome.browser, delivered.data));
     },
-  });
-  vm.runInContext(decodeURIComponent(url.slice(url.indexOf(",") + 1)), context);
+  };
+  const run_in_tab = (script_url: string) => void (vm.runInContext(`(function (tab_scope) { with (tab_scope) { ${decodeURIComponent(script_url.slice(script_url.indexOf(",") + 1))} } })`, context) as (scope: unknown) => void)(tab_scope);
+  const load = () => run_in_tab(url);
+  load();
   // Item mode's frame script shares the tab's global, where it reads this script's page rule.
   const item_url = firefox.frame_scripts.find((each) => decodeURIComponent(each).includes(`"${ITEM_PREFIX}"`));
-  if (item_url) vm.runInContext(decodeURIComponent(item_url.slice(item_url.indexOf(",") + 1)), context);
+  if (item_url) run_in_tab(item_url);
   // The parent's messages so far, each delivered a turn later. A message to a tab whose process went away reaches nothing.
   let delivered = 0;
   let alive = true;
@@ -146,7 +151,7 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
   // The parent asks the frame script directly, as a parent that skipped its own checks would.
   const ask = (name: string, data: Record<string, unknown>) => (message_listeners.get(PREFIX + name) ?? []).forEach((listener) => listener({ data }));
   // `global` is the frame scripts' shared global, where the grab feature's frame script lends its routes.
-  return { sent, tamper, fire, listening, ask, pump, timers, global: context as Record<string, unknown>, kill: () => void (alive = false), received: () => chrome.to_child };
+  return { sent, tamper, fire, listening, ask, pump, timers, load_again: load, global: context as Record<string, unknown>, kill: () => void (alive = false), received: () => chrome.to_child };
 }
 
 function start_on(options: Options = {}, build = listing().build, { state_hints = true, files = [] as string[], more_state = {} as Record<string, unknown> } = {}) {
@@ -172,7 +177,7 @@ function start_on(options: Options = {}, build = listing().build, { state_hints 
       },
     },
   });
-  const child = frame_child(run.firefox, chrome, { remote_type: options.child_remote_type ?? options.remote_type ?? (options.about ? "privilegedabout" : "privilegedmozilla") });
+  const child = frame_child(run.firefox, chrome, { remote_type: options.child_remote_type ?? options.remote_type ?? (options.about ? "privilegedabout" : "privilegedmozilla"), ...(options.shared_global && { shared_global: options.shared_global }) });
   const core = run.firefox.Services.desertfox_browser_module as {
     page_hints(): { handles(browser: unknown): boolean; start(args: unknown): boolean };
     content_pages(): { labels(browser: unknown): string | undefined; refuses(browser: unknown): boolean };
@@ -925,8 +930,6 @@ test("each start page is labelled in the privilegedabout process only, by its ow
     { about: "about:newtab", remote_type: "web" },
     { about: "about:home", remote_type: "privilegedmozilla" },
     { about: "about:home", remote_type: "file" },
-    { about: "about:logins" },
-    { about: "about:protections" },
     { about: "about:privatebrowsingx" },
     { about: "about:blank" },
     { about: "about:home", principal: about_principal("about:home") && { ...about_principal("about:home"), addonId: "x@y" } },
@@ -1282,6 +1285,306 @@ test("a start page and an error page give their links, and a link with a control
   for (const options of [{ about: "about:newtab" }, { about: "about:privatebrowsing" }, error_options("about:neterror")] as Options[]) {
     const run = links_world(options, build);
     assert.deepEqual(await run.pairs("page"), [["https://a.example/", "A"]], JSON.stringify(options));
+  }
+});
+
+// about:protections, about:certificate and about:logins, pages of the privilegedabout process that the route labels beside the start pages.
+const LISTED_PAGES = ["protections", "certificate", "logins"];
+const SECRET = "pw-SENTINEL-unit";
+
+// A control in an open shadow root, as the pages' own components hold it.
+function in_shadow(host_name: string, inner: Node, attrs: Record<string, string> = {}) {
+  const host = el(host_name, 0, 0, {}, attrs);
+  host.box = box(0, 0, 0, 0);
+  const root = new Node("#shadow");
+  root.host = host;
+  root.append(inner);
+  host.openOrClosedShadowRoot = root;
+  return host;
+}
+// about:logins with one saved login selected. `revealed` swaps the masked field for the real one, as the page does.
+// `display_type` is the type of the masked field, which the page names by its class.
+function logins_page({ revealed = false, display_type = "password" } = {}) {
+  const parts = {
+    filter: el("input", 20, 20, { type: "text", className: "filter", value: SECRET }, { type: "text", placeholder: "Search Passwords" }),
+    row: el("li", 20, 60, {}, { role: "option" }),
+    origin: el("a", 400, 60, { href: "https://site.example/", text: "https://site.example" }, { href: "https://site.example/", name: "origin", target: "_blank" }),
+    username: el("input", 400, 100, { type: "text", value: "ada@site.example" }, { type: "text", name: "username" }),
+    reveal: el("input", 600, 140, { type: "checkbox" }, { type: "checkbox", "aria-label": "Show password" }),
+    copy_password: el("button", 700, 140, { text: "Copy" }),
+    edit: el("button", 400, 180, { text: "Edit" }),
+    remove: el("button", 500, 180, { text: "Remove" }),
+    export_all: el("button", 600, 20, { text: "Export passwords" }, { role: "menuitem" }),
+    import_file: el("button", 600, 60, { text: "Import from a file" }, { role: "menuitem" }),
+    help: link("https://support.mozilla.org/kb/passwords", 700, 60),
+    account: el("button", 800, 20, { text: "owner@mail.example", className: "ghost-button fxaccounts-avatar-button" }),
+    sort: el("select", 20, 200, {}),
+    note: el("p", 400, 240, { text: "plain words" }),
+  };
+  const password = revealed
+    ? el("input", 400, 140, { type: "text", value: SECRET }, { type: "text", name: "password" })
+    : el("input", 400, 140, { type: display_type, value: "        ", className: "password-display" }, { type: display_type });
+  const saved = in_shadow("login-list-item", in_shadow("list-item", parts.row, { title: "site.example", username: "ada@site.example" }), { "data-guid": "{1}" });
+  // Firefox selects the login of the outer element only, so a click on the row itself counts for nothing here.
+  Object.assign(parts.row, { click: () => assert.fail("the row was clicked, not the saved login around it") });
+  Object.assign(saved, { click: () => void parts.row.clicks++ });
+  const others = Object.values(parts).filter((part) => part !== parts.row);
+  return { parts, password, build: (root: Node) => root.append(saved, password, ...others) };
+}
+const LOGINS: Options = { about: "about:logins" };
+
+test("about:protections, about:certificate and about:logins are labelled in the privilegedabout process only, and the two copies of the rule agree", () => {
+  for (const name of LISTED_PAGES) {
+    const about = `about:${name}`;
+    const cases: [Options, boolean][] = [
+      [{ about }, true],
+      [{ about: `${about}?x=1` }, true],
+      [{ about: about.toUpperCase() }, true],
+      [{ about: `${about}#%7Bid%7D` }, true],
+      [{ about: `${about}x` }, false],
+      [{ about: `about:neterror?e=${about}` }, false],
+      ...["web", "webIsolated=https://a.example", "extension", "file", "privilegedmozilla"].map((remote_type) => [{ about, remote_type }, false] as [Options, boolean]),
+      [{ about, principal: { ...about_principal(about), addonId: "x@y" } }, false],
+    ];
+    for (const [options, expected] of cases) {
+      const run = start_on(options, logins_page().build);
+      assert.equal(run.core.content_pages().labels(run.chrome.browser) === name, expected, JSON.stringify(options));
+      assert.equal(run.core.page_hints().handles(run.chrome.browser), expected, JSON.stringify(options));
+      run.child.ask("collect", { req: 1, inner: 10, kind: name, action: "follow" });
+      assert.equal(run.child.sent.at(-1)!.data.error === "not_here", !expected, `the frame script on ${JSON.stringify(options)}`);
+    }
+    const parent_page = start_on({ about }, logins_page().build);
+    parent_page.chrome.browser.isRemoteBrowser = false;
+    assert.equal(parent_page.core.content_pages().labels(parent_page.chrome.browser), undefined, `${about} in the parent process`);
+  }
+});
+
+// The pick of each control of a page, with the user's label keys and then the user's Enter.
+async function expect_wait(options: Options, page: () => { parts: Record<string, Node>; build: (root: Node) => void }, at_once: string[], waits: string[]) {
+  for (const name of [...at_once, ...waits]) {
+    const { parts, build } = page();
+    const run = start_on(options, build);
+    const { pick } = await labelled(run, 5);
+    const target = parts[name]! as Node & { focused: number };
+    const acted = () => target.clicks + target.focused;
+    assert.equal((await pick(target))?.ok, true, name);
+    assert.equal(acted(), at_once.includes(name) ? 1 : 0, `${options.about} ${name} before Enter`);
+    if (at_once.includes(name)) continue;
+    assert.ok(run.marked(), `${name} has no mark`);
+    assert.equal(run.child_picks().length, 0, `${name} reached the page before Enter`);
+    run.chrome.press("Enter", { isTrusted: false });
+    await run.flush();
+    assert.equal(acted(), 0, `${name} took an Enter a script made`);
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("Enter");
+    await run.flush();
+    assert.equal(acted(), 1, `${name}: the user's Enter did not act`);
+  }
+}
+
+test("on about:logins the search box and the list rows act at once, and Copy, Reveal, Edit, Remove, Export, Import, a link and every other control wait for the user's own Enter", () =>
+  expect_wait(LOGINS, logins_page, ["filter", "row"], ["copy_password", "reveal", "edit", "remove", "export_all", "import_file", "origin", "help", "username", "sort", "account"]));
+
+test("on about:protections a web link acts at once and a button and the settings link wait, and on about:certificate only a tab acts at once", async () => {
+  await expect_wait(
+    { about: "about:protections" },
+    () => {
+      const parts = { help: link("https://support.mozilla.org/1/", 20, 20), close: el("button", 400, 20), manage: el("button", 500, 20), settings: el("p", 20, 100, {}, { role: "link" }) };
+      return { parts, build: (root: Node) => root.append(...Object.values(parts)) };
+    },
+    ["help"],
+    ["close", "manage", "settings"],
+  );
+  await expect_wait(
+    { about: "about:certificate?cert=x" },
+    () => {
+      const parts = { tab: el("button", 20, 20, {}, { role: "tab" }), download: el("a", 200, 20, { href: "data:,-----BEGIN" }, { href: "data:,-----BEGIN", download: "a.pem" }), open: el("a", 400, 20, { href: "about:certificate?cert=y" }, { href: "about:certificate?cert=y" }) };
+      return { parts, build: (root: Node) => root.append(...Object.values(parts)) };
+    },
+    ["tab"],
+    ["download", "open"],
+  );
+  const inner = el("a", 504, 24, { href: "data:,-----BEGIN" }, { href: "data:,-----BEGIN" });
+  const run = start_on({ about: "about:certificate" }, (root) => {
+    const outer = el("button", 500, 20, { className: "export" });
+    outer.append(inner);
+    root.append(outer);
+  });
+  await labelled(run, 6);
+  assert.deepEqual(run.rows(6).map(([id]) => id), [run.id_of(6, inner)], "the Export button got a label of its own");
+});
+
+const targets_of = (run: Run) => run.child.sent.filter(({ name }) => name === `${PREFIX}targets`).at(-1)!.data;
+const every_pair = protocol.PAGE_HINT_ACTIONS.flatMap((action) => [undefined, ...protocol.PAGE_HINT_FILTERS].map((filter) => ({ action, filter })));
+const ask_pair = (run: Run, kind: string, { action, filter }: (typeof every_pair)[number]) => {
+  run.child.ask("collect", { req: 1, inner: 10, kind, action, ...(filter !== undefined && { filter }) });
+  return targets_of(run).error;
+};
+
+test("on about:logins the frame script runs only follow and focus, whatever action of the protocol the parent asks", () => {
+  const page = (about: string) => {
+    const run = start_on({ about }, logins_page().build);
+    run.child.global.desertfox_grab_routes = { draggable: () => true };
+    Object.assign(run.chrome.content, { getComputedStyle: () => ({ overflowX: "auto", overflowY: "auto", scrollSnapType: "x" }) });
+    // The password field is the other reason a page is refused.
+    for (const node of run.chrome.page_root.children.filter((child) => about !== "about:logins" && child.localName === "input" && child.attrs.get("type") === "password")) node.remove();
+    return run;
+  };
+  const logins = page("about:logins");
+  const other = page("about:home");
+  const allowed = (run: Run, kind: string) => new Set(every_pair.filter((pair) => ask_pair(run, kind, pair) !== "not_here").map(({ action }) => action));
+  assert.deepEqual([...allowed(logins, "logins")].sort(), ["focus", "follow"]);
+  const elsewhere = allowed(other, "home");
+  for (const action of ["tab", "background", "yank", "window", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "inspect", "grab", "media_mode"]) assert.ok(elsewhere.has(action as never), `${action} runs on no page, so its refusal here shows nothing`);
+  for (const action of ["bogus", undefined]) {
+    logins.child.ask("collect", { req: 2, inner: 10, kind: "logins", action });
+    assert.equal(targets_of(logins).error, "not_here");
+  }
+});
+
+test("on about:logins an action it does not run opens no session through chrome: a copy, a new tab and a hover label nothing and hold no key", async () => {
+  for (const [action, filter] of [["yank", undefined], ["copy_text", "every"], ["copy_html", "every"], ["tab", undefined], ["hover", "buttons"], ["double_click", "buttons"], ["download", "links"]] as const) {
+    const run = start_on(LOGINS, logins_page().build);
+    run.hint_key();
+    assert.equal((await run.collect(5, action, undefined, filter === undefined ? {} : { filter }))?.error, "Hints do not run on this page", action);
+    assert.equal(run.page_layers().length, 0);
+    assert.equal(run.held(), undefined);
+    assert.deepEqual(run.copied, []);
+  }
+});
+
+test("no password field of about:logins gets a label under any filter, masked or revealed, and no password, email or other page text leaves the frame script", () => {
+  for (const shown of [{}, { revealed: true }, { display_type: "text" }]) {
+    const { password, build } = logins_page(shown);
+    const run = start_on(LOGINS, build);
+    Object.assign(run.chrome.content, { getComputedStyle: () => ({ overflowX: "auto", overflowY: "auto", scrollSnapType: "x" }) });
+    let labelled_rows = 0;
+    for (const pair of every_pair) {
+      if (ask_pair(run, "logins", pair) !== undefined) continue;
+      const { rows, texts } = targets_of(run) as { rows: number[][]; texts: (string | null)[] };
+      labelled_rows += rows.length;
+      assert.ok(!rows.some(([, left, top]) => left === password.box.left && top === password.box.top), `${pair.action} ${pair.filter} labelled the password field`);
+      for (const text of texts) assert.ok(text === null || ["site.example ada@site.example", "https://site.example", "Search Passwords", "Show password", "Copy", "Edit", "Remove", "Export passwords", "Import from a file"].includes(text), `${pair.action} ${pair.filter} sent ${JSON.stringify(text)}`);
+    }
+    assert.ok(labelled_rows > 0);
+    assert.equal(JSON.stringify(run.child.sent).includes(SECRET), false, "the password left the page");
+  }
+});
+
+test("on about:logins / finds a row by its site and username, and a pick of a Copy button by its text still waits for Enter", async () => {
+  const { parts, build } = logins_page();
+  const run = start_on(LOGINS, build, { more_state: PICKER_STATE });
+  await labelled(run, 5);
+  assert.equal(sent_texts(run).get(run.id_of(5, parts.row)!), "site.example ada@site.example");
+  for (const key of ["/", "a", "d", "a"]) run.chrome.press(key);
+  assert.equal((await run.pick(5, run.id_of(5, parts.row)!))?.ok, true);
+  assert.equal(parts.row.clicks, 1);
+
+  const again = logins_page();
+  const copy = start_on(LOGINS, again.build, { more_state: PICKER_STATE });
+  await labelled(copy, 6);
+  for (const key of ["/", "c", "o", "p"]) copy.chrome.press(key);
+  assert.equal((await copy.pick(6, copy.id_of(6, again.parts.copy_password)!))?.ok, true);
+  assert.ok(copy.marked());
+  assert.equal(again.parts.copy_password.clicks, 0, "a text pick copied with no Enter");
+  assert.equal(copy.child_picks().length, 0);
+  assert.equal(JSON.stringify(copy.from_module()).includes(SECRET), false);
+});
+
+test("a page of the route with a password field is still refused everywhere but on about:logins", () => {
+  for (const [about, error] of [["about:home", "login_form"], ["about:protections", "login_form"], ["about:logins", undefined]] as const) {
+    const run = start_on({ about }, logins_page().build);
+    assert.equal(ask_pair(run, about.slice("about:".length), { action: "follow", filter: undefined }), error, about);
+  }
+});
+
+test("about:logins, about:protections and about:certificate give no links, whatever scope is asked", async () => {
+  for (const name of LISTED_PAGES) {
+    const run = links_world({ about: `about:${name}` }, (root) => root.append(text_link("https://saved-site.example/", "Saved", 20, 20)), `about:${name}`);
+    for (const scope of ["page", "viewport"]) assert.equal((await run.ask(scope))?.error, NO_LINKS_HERE, `${name} ${scope}`);
+    run.child.ask("links", { req: 9, inner: 10, kind: name, scope: "page" });
+    assert.deepEqual(run.child.sent.at(-1)!.data, { req: 9, inner: 10, error: "not_here" });
+  }
+});
+
+test("a mark on Copy of about:logins clicks nothing after the page navigates, the selected login changes or the tab closes", async () => {
+  const leaves: Record<string, (run: Run) => void> = {
+    navigation: (run) => {
+      run.child.fire("pagehide");
+      run.chrome.browser.innerWindowID = 11;
+      (run.chrome.content.windowGlobalChild as { innerWindowId: number }).innerWindowId = 11;
+    },
+    // The page names the selected login in its address's fragment.
+    "another login": (run) => void ((run.chrome.content.location as { href: string }).href = "about:logins#%7Banother%7D"),
+    // A load into another process, whose frame script said nothing.
+    "a process change": (run) => {
+      run.child.kill();
+      run.chrome.browser.innerWindowID = 12;
+      run.chrome.browser.fire("DidChangeBrowserRemoteness");
+    },
+    "a closed tab": (run) => {
+      run.chrome.win.fire("TabSelect");
+      run.child.kill();
+      run.chrome.tabs.selectedBrowser = new Node("browser");
+    },
+  };
+  for (const [what, leave] of Object.entries(leaves)) {
+    const { parts, build } = logins_page();
+    const run = start_on(LOGINS, build);
+    const { pick } = await labelled(run, 5);
+    await pick(parts.copy_password);
+    assert.ok(run.marked());
+    leave(run);
+    await run.flush();
+    run.chrome.clock.now += DWELL_MS;
+    run.chrome.press("Enter");
+    await run.flush();
+    assert.equal(parts.copy_password.clicks, 0, what);
+    assert.equal(run.marked(), false, what);
+    assert.equal(run.held(), undefined, what);
+  }
+  const run = start_on(LOGINS, logins_page().build);
+  await labelled(run, 6);
+  run.child.kill();
+  run.chrome.browser.fire("DidChangeBrowserRemoteness");
+  await run.flush();
+  assert.equal(run.page_layers().length, 0, "a process change left the labels");
+  assert.equal(run.held(), undefined, "a process change left the keys held");
+});
+
+test("an older tab of a process still answers a collect, a pick and a links read after a newer tab loaded the script in the same process and closed", async () => {
+  const { parts, build } = logins_page();
+  const older = start_on(LOGINS, build);
+  const links_tab = links_world({}, (root) => root.append(text_link("https://a.example/", "A", 20, 20)));
+  const newer = [older, links_tab].map((run) => start_on({ ...LOGINS, shared_global: run.child.global }, logins_page().build));
+  for (const run of newer) await labelled(run, 4);
+  newer.forEach((run) => run.child.kill());
+  const { pick } = await labelled(older, 5);
+  assert.equal((await pick(parts.row))?.ok, true);
+  assert.equal(parts.row.clicks, 1);
+  assert.equal(older.child.listening(), 0);
+  assert.deepEqual(await links_tab.pairs("page"), [["https://a.example/", "A"]]);
+  // The clear reaches the older tab too.
+  older.child.ask("collect", { req: 90, inner: 10, kind: "logins", action: "follow" });
+  assert.ok(older.child.listening() > 0);
+  older.child.ask("clear", { inner: 10, session: 90 });
+  assert.equal(older.child.listening(), 0);
+});
+
+test("a frame script that loaded twice in a tab answers once and clicks a pick once", async () => {
+  for (const name of ["row", "copy_password"] as const) {
+    const { parts, build } = logins_page();
+    const run = start_on(LOGINS, build);
+    run.child.load_again();
+    const { pick } = await labelled(run, 5);
+    assert.equal(run.child.sent.filter((message) => message.name === `${PREFIX}targets`).length, 1);
+    assert.equal((await pick(parts[name]))?.ok, true);
+    run.chrome.clock.now += DWELL_MS;
+    if (name === "copy_password") run.chrome.press("Enter");
+    await run.flush();
+    assert.equal(parts[name].clicks, 1, name);
+    assert.equal(run.child.sent.filter((message) => message.name === `${PREFIX}picked`).length, 1);
+    assert.equal(run.child.listening(), 0);
   }
 });
 

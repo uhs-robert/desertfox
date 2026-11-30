@@ -1,5 +1,6 @@
 // Hints on a host of Firefox's restricted list (browser_module/desertfox-content-hints.js), where no content script runs: offline, with a test host that network.dns.localDomains points at a server of this piece, added to extensions.webextensions.restrictedDomains in the test Firefox only.
 // f labels the page in the window's layer, a spelled link goes, F and the copy take a link's address, an install link and a button wait for the user's Enter and the page never sees it, a scroll or a navigation ends the session, a closed tab and a process swap leave no hold, and a login page gets the notice.
+// Also the pages of the privilegedabout process. On about:logins, with a seeded login, no label, text, message or stored value holds the password, and Reveal and Copy wait for Enter.
 // With KEY_TEST_NETWORK=1 it also labels a real addons.mozilla.org page and marks Add to Firefox, then leaves with Escape. It never confirms an install.
 import { createServer } from "node:http";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
@@ -15,12 +16,20 @@ const TEST_PREFS = [RESTRICTED_PREF, "network.dns.localDomains", "dom.security.h
 const LABELS_SEEN_MS = 400;
 // The grant's dwell of the module, with a margin.
 const DWELL_MS = 700;
+// A throwaway self-signed certificate.
+const CERTIFICATE_PAGE = "about:certificate?cert=" + encodeURIComponent("MIIBZzCCAQ6gAwIBAgIUPWTrZfH+Ho3FWpN0jdLSTf++HbwwCgYIKoZIzj0EAwIwGTEXMBUGA1UEAwwOZGVzZXJ0Zm94LnRlc3QwIBcNMjYxMTMwMTgzODM4WhgPMjEyNjExMDYxODM4MzhaMBkxFzAVBgNVBAMMDmRlc2VydGZveC50ZXN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3INRxU9+K12N6wxXXGONgrSPD9v5qXd4wsFJPfijHyZhoYO49bwNuiarOybAGxEsytLs+e2LdGvgmpjI2BX9LaMyMDAwHQYDVR0OBBYEFP1BMfHEAMBEs0emcsYT67OjvdiVMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgPYBCLA2VsnKx0vXfIhlvmtlJuVHXFsrzXso/818QVN8CIBv7xRjd/qej3WbyNH/erXullGbo22OZThoOp1P05UVu");
+const TARGETS_MESSAGE = "desertfox-browser-module:content-hints-targets";
+const PICKED_MESSAGE = "desertfox-browser-module:content-hints-picked";
+const DEEP_FIND = `const deep_find = (root, selector) => { const hit = root.querySelector(selector); if (hit) return hit; for (const el of root.querySelectorAll("*")) { const shadow = el.openOrClosedShadowRoot; const inner = shadow && deep_find(shadow, selector); if (inner) return inner; } return null; };`;
+// TEXT_PICK_GRACE_MS of the module, which holds the keys typed past a text pick, with a margin.
+const TEXT_PICK_GRACE_MS = 600;
 const NOT_HERE_NOTICE = "Hints do not run on this page";
 const AMO_LISTING = "https://addons.mozilla.org/en-US/firefox/addon/ublock-origin/";
 
 const label_count = `(async () => [...${W}.document.querySelectorAll(".desertfox-page-hints")].reduce((sum, host) => sum + host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint").length, 0))()`;
 const page_layers = `(async () => ${W}.document.querySelectorAll(".desertfox-page-hints").length)()`;
 const confirm_shown = `(async () => [...${W}.document.querySelectorAll(".desertfox-page-hints")].some((host) => host.openOrClosedShadowRoot.querySelector(".desertfox-confirm")))()`;
+const query_box = `(async () => { for (const host of ${W}.document.querySelectorAll(".desertfox-page-hints")) { const box = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-text"); if (box) return box.textContent; } return null; })()`;
 const held_by = `(async () => Services.desertfox_browser_module.keys_held_by(${W}) ?? null)()`;
 const clipboard_text = `(async () => {
   const transferable = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
@@ -102,7 +111,7 @@ export async function run_cases(context) {
   }
   // The label over the page's element: its box in the page, scaled by the page's zoom and placed in the tab's area. Firefox's own numbers on both sides, so the module's math is not checked against itself.
   async function label_on(selector) {
-    const where = await in_selected_page(`(win) => { const rect = win.document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return rect ? { left: rect.left, top: rect.top, dpr: win.devicePixelRatio } : null; }`);
+    const where = await in_selected_page(`(win) => { ${DEEP_FIND} const rect = deep_find(win.document, ${JSON.stringify(selector)})?.getBoundingClientRect(); return rect ? { left: rect.left, top: rect.top, dpr: win.devicePixelRatio } : null; }`);
     if (!where) return null;
     return chrome(`(async () => {
       const w = ${W};
@@ -340,6 +349,277 @@ export async function run_cases(context) {
     await poll_until("the private window to show about:privatebrowsing", async () => (await selected_spec()) === "about:privatebrowsing", { timeout_ms: 10000 });
     await expect_start_page_labels("about:privatebrowsing", "privatebrowsing", "/tmp/desertfox-content-hints-about-privatebrowsing.png", { labels: 2, picks_search_box: true });
     await close_private_windows();
+  });
+
+  // about:protections, about:certificate and about:logins run in the privilegedabout process too.
+  const at_page = (selector) => `(win) => { ${DEEP_FIND} return deep_find(win.document, ${JSON.stringify(selector)}); }`;
+  const on_page = (selector, code) => in_selected_page(`(win) => { const el = (${at_page(selector)})(win); return (${code})(el); }`);
+  const shown_on_page = (selector) => on_page(selector, "(el) => el?.checkVisibility() ?? false");
+  async function open_listed(url, ready) {
+    await open_tab(url);
+    await poll_until(`${url.slice(0, 30)} to load`, () => shown_on_page(ready), { timeout_ms: 10000 });
+    // The page moves the focus and sets its address's fragment after its first draw.
+    await sleep(500);
+    // about:logins focuses its search box, in a shadow root that focus_page does not reach.
+    if (url === "about:logins") await press_keys("-k", "Escape");
+    await focus_page();
+  }
+
+  await run_case("about:protections, about:certificate and about:logins run in privilegedabout under a principal of their own, and the route labels them", async () => {
+    await home("ch_listed");
+    for (const [url, kind, ready] of [["about:protections", "protections", "#manage-passwords-button, #save-passwords-button"], [CERTIFICATE_PAGE, "certificate", "button[role=tab]"], ["about:certificate", "certificate", "button[role=tab]"], ["about:logins", "logins", "input.filter"]]) {
+      await open_listed(url, ready);
+      const where = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; const p = b.browsingContext.currentWindowGlobal.documentPrincipal; return { remote: b.isRemoteBrowser, type: b.remoteType, content: p.isContentPrincipal, system: p.isSystemPrincipal, about: p.schemeIs("about"), addon: p.addonId }; })()`);
+      expect(where.remote === true && where.type === "privilegedabout" && where.content === true && where.system === false && where.about === true && where.addon === "", `${kind} is elsewhere: ${JSON.stringify(where)}`);
+      expect((await chrome(route_kind)) === kind, `${url.slice(0, 30)} is not a ${kind} page of the route`);
+      await start_hints("f", `f on ${kind}`);
+      await take_shot(`/tmp/desertfox-content-hints-${url.length > 40 ? "one-" : ""}${kind}.png`);
+      await press_keys("-k", "Escape");
+      await expect_ended(`Escape on ${kind}`);
+      await close_selected_tab();
+    }
+  });
+
+  await tab_case("on about:certificate a Download link only marks, and on about:protections Manage passwords does", async () => {
+    await home("ch_listed_wait");
+    await open_listed(CERTIFICATE_PAGE, "a.download-link");
+    await on_page("a.download-link", `(el) => (el.scrollIntoView({ block: "center" }), el.addEventListener("click", (event) => { event.preventDefault(); el.ownerDocument.documentElement.dataset.clicks = "1"; }), true)`);
+    await sleep(300);
+    await start_hints("f", "f on the certificate");
+    await pick("a.download-link");
+    await poll_until("the Enter mark", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await sleep(NO_EFFECT_MS);
+    expect((await on_page("html", "(el) => el.dataset.clicks ?? null")) === null, "the Download link ran before Enter");
+    await press_keys("-k", "Escape");
+    await close_selected_tab();
+    await open_listed("about:protections", "#manage-passwords-button, #save-passwords-button");
+    const passwords = (await shown_on_page("#manage-passwords-button")) ? "#manage-passwords-button" : "#save-passwords-button";
+    await on_page(passwords, `(el) => (el.scrollIntoView({ block: "center" }), true)`);
+    await sleep(300);
+    const tabs = await chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+    await start_hints("f", "f on the protections page");
+    await pick(passwords);
+    await poll_until("the Enter mark on the passwords button", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await sleep(NO_EFFECT_MS);
+    expect((await chrome(`(async () => ${W}.gBrowser.tabs.length)()`)) === tabs, "the passwords button opened its tab before Enter");
+  });
+
+  const pid = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.currentWindowGlobal.osPid)()`);
+  const keep_tab = (name) => chrome(`(async () => { (Services.desertfox_key_test_tabs ??= {}).${name} = ${W}.gBrowser.selectedTab; })()`);
+  const select_tab = (name) => chrome(`(async () => { ${W}.gBrowser.selectedTab = Services.desertfox_key_test_tabs.${name}; })()`);
+  // A pick runs in the first tab with the second tab of its process open, and again after the second one closed.
+  for (const [what, open_first, open_second, control] of [
+    ["about: pages", () => open_listed("about:certificate", "button[role=tab]"), () => open_listed("about:protections", "#manage-passwords-button, #save-passwords-button"), "button[role=tab]"],
+    ["web pages of a restricted host", () => open_listing(), () => open_listing("/listing?second"), "#search"],
+  ]) {
+    await run_case(`with two ${what} in one process a pick still runs in the first tab, with the second one open and after it closed`, async () => {
+      await home("ch_two_tabs");
+      on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("dom.ipc.processCount.webIsolated"); delete Services.desertfox_key_test_tabs; })()`));
+      // Two tabs of a site then share its one process.
+      await chrome(`(async () => Services.prefs.setIntPref("dom.ipc.processCount.webIsolated", 1))()`);
+      const watch_control = `(el) => { el.ownerDocument.documentElement.dataset.acted = ""; for (const type of ["click", "focus"]) el.addEventListener(type, () => { el.ownerDocument.documentElement.dataset.acted = type; }); return true; }`;
+      try {
+        await open_first();
+        await on_page(control, watch_control);
+        await keep_tab("first");
+        const first_pid = await pid();
+        await open_second();
+        await keep_tab("second");
+        expect((await pid()) === first_pid, `the second of the ${what} runs in another process`);
+        await start_hints("f", "f in the second tab");
+        await press_keys("-k", "Escape");
+        await expect_ended("Escape in the second tab");
+        const pick_in_first = async (when) => {
+          await focus_page();
+          await start_hints("f", `f in the first tab ${when}`);
+          await pick(control);
+          await poll_until(`the pick in the first tab ${when}`, async () => (await on_page("html", "(el) => el.dataset.acted")) !== "", { timeout_ms: 3000 });
+          await expect_ended(`the pick ${when}`);
+          await on_page("html", `(el) => { el.dataset.acted = ""; return true; }`);
+          await press_keys("-k", "Escape");
+        };
+        await select_tab("first");
+        await pick_in_first("with the second one open");
+        await select_tab("second");
+        await close_selected_tab();
+        await select_tab("first");
+        await pick_in_first("after the second one closed");
+      } finally {
+        await close_selected_tab();
+      }
+    });
+  }
+
+  await tab_case("a tab that loaded the frame script twice clicks a pick once", async () => {
+    await home("ch_twice");
+    await open_listing();
+    const loaded = await chrome(`(async () => {
+      const source = await IOUtils.readUTF8(PathUtils.join(Services.dirsvc.get("GreD", Ci.nsIFile).path, "chrome.d", "desertfox-content-hints.js"));
+      const script = source.slice(source.indexOf("function content_hints_frame_script()"), source.lastIndexOf("})(this);")).trim();
+      ${W}.gBrowser.selectedBrowser.messageManager.loadFrameScript("data:application/javascript;charset=utf-8," + encodeURIComponent("(" + script + ")();"), false);
+      return script.length;
+    })()`);
+    expect(loaded > 1000, "the frame script's text was not found");
+    const before = count("rate");
+    await start_hints("f", "f with the script loaded twice");
+    await pick("#rate");
+    await poll_until("the Enter mark", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await sleep(DWELL_MS);
+    await press_keys("-k", "Return");
+    await poll_until("the click", async () => count("rate") > before, { timeout_ms: 3000 });
+    await sleep(NO_EFFECT_MS);
+    expect(count("rate") === before + 1, `one pick clicked ${count("rate") - before} times`);
+  });
+
+  // Two saved logins. The password must stay in the page: it is looked for in all of the extension's session storage, in each message of the frame script and in the console.
+  const SITE = "https://sentinel-site.example";
+  const USER = "sentinel-user";
+  const PASSWORD = `pw-SENTINEL-${Date.now()}`;
+  const UNUSED_CLIPBOARD = "desertfox key test clipboard";
+  await setup("save two logins and listen to what the frame script sends", async () => {
+    on_teardown(() => chrome(`(async () => { await Services.logins.removeAllUserFacingLoginsAsync(); Services.mm.removeMessageListener("${TARGETS_MESSAGE}", Services.desertfox_key_test_heard.targets); Services.mm.removeMessageListener("${PICKED_MESSAGE}", Services.desertfox_key_test_heard.picked); delete Services.desertfox_key_test_heard; })()`));
+    await chrome(`(async () => {
+      for (const [site, user] of [["${SITE}", "${USER}"], ["https://a-first.example", "first-user"]]) {
+        const info = Cc["@mozilla.org/login-manager/loginInfo;1"].createInstance(Ci.nsILoginInfo);
+        info.init(site, site, null, user, "${PASSWORD}", "", "");
+        await Services.logins.addLoginAsync(info);
+      }
+      const heard = { messages: [] };
+      heard.targets = heard.picked = (message) => { heard.messages.push(JSON.stringify(message.data)); };
+      Services.desertfox_key_test_heard = heard;
+      Services.mm.addMessageListener("${TARGETS_MESSAGE}", heard.targets);
+      Services.mm.addMessageListener("${PICKED_MESSAGE}", heard.picked);
+    })()`);
+  });
+  const password_found = () =>
+    chrome(`(async () => {
+      const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+      const { extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");
+      const places = [];
+      const held = extensionStorageSession.get(ExtensionParent.GlobalManager.getExtension("${EXTENSION_ID}"), null);
+      const entries = Object.entries(held);
+      for (const [key, holder] of entries) if (JSON.stringify(holder?.deserialize ? holder.deserialize(globalThis, true) : holder)?.includes("${PASSWORD}")) places.push("session storage " + key);
+      const heard = Services.desertfox_key_test_heard.messages;
+      if (heard.some((text) => text.includes("${PASSWORD}"))) places.push("a frame script message");
+      if (Services.console.getMessageArray().some((message) => String(message).includes("${PASSWORD}"))) places.push("the console");
+      return { places, keys: entries.length, messages: heard.length };
+    })()`);
+  async function expect_no_password(what) {
+    const found = await password_found();
+    expect(found.keys > 0 && found.messages > 0, `${what}: nothing was read: ${JSON.stringify(found)}`);
+    expect(found.places.length === 0, `${what}: the password is in ${found.places.join(", ")}`);
+  }
+  const set_clipboard = (text) => chrome(`(async () => Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(text)}))()`);
+  const revealed = () => on_page("input[name=password]", `(el) => (el?.isConnected && el.type === "text" ? el.value : null)`);
+  // The button sits in the shadow root of its own element, whose box is the button's.
+  const pick_copy_password = () => pick("copy-password-button");
+  const open_logins = () => open_listed("about:logins", "list-item[username]");
+
+  await tab_case("on about:logins the labels, the search text, the messages and the storage never hold the password, and Reveal and Copy wait for the user's Enter", async () => {
+    await home("ch_logins");
+    await open_logins();
+    await start_hints("f", "f on about:logins");
+    await take_shot("/tmp/desertfox-content-hints-logins.png");
+    expect((await label_on("input.password-display")) === null, "the password field got a label");
+    const texts = JSON.stringify(await session_value(SESSION_KEY));
+    expect(texts.includes("sentinel-site.example sentinel-user") && texts.includes("a-first.example first-user"), "the session does not hold the sites and usernames text mode searches");
+    await expect_no_password("the labels");
+
+    await pick(".reveal-password-checkbox");
+    await poll_until("the Enter mark on Reveal", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await sleep(NO_EFFECT_MS);
+    expect((await revealed()) === null, "Reveal ran before Enter");
+    await press_keys("j");
+    await poll_until("j to end the mark", async () => !(await chrome(confirm_shown)), { timeout_ms: 3000 });
+    await sleep(NO_EFFECT_MS);
+    expect((await revealed()) === null, "j revealed the password");
+    await focus_page();
+    await start_hints("f", "f again for Reveal");
+    await pick(".reveal-password-checkbox");
+    await poll_until("the Enter mark on Reveal again", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await sleep(DWELL_MS);
+    await press_keys("-k", "Return");
+    await poll_until("Enter to reveal the password", async () => (await revealed()) === PASSWORD, { timeout_ms: 3000 });
+
+    await focus_page();
+    await start_hints("f", "f with the password shown");
+    expect((await label_on("input[name=password]")) === null, "the revealed password got a label");
+    await press_keys("/");
+    await poll_until("the typed text box", async () => (await chrome(query_box)) === "text: ", { timeout_ms: 3000 });
+    await press_keys("s", "e");
+    await poll_until("the typed text", async () => (await chrome(query_box)) === "text: se", { timeout_ms: 3000 });
+    await expect_no_password("the revealed password");
+    // Only the second row holds it, and text that fits one target picks it.
+    await press_keys("n");
+    await expect_ended("a text pick of a row");
+    await poll_until("the row's login to show", async () => (await on_page("a.origin-input", "(el) => el?.textContent ?? null")) === SITE, { timeout_ms: 3000 });
+
+    await set_clipboard(UNUSED_CLIPBOARD);
+    await focus_page();
+    await sleep(TEXT_PICK_GRACE_MS);
+    await start_hints("f", "f for Copy");
+    await pick_copy_password();
+    await poll_until("the Enter mark on Copy", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await sleep(NO_EFFECT_MS);
+    expect((await chrome(clipboard_text)) === UNUSED_CLIPBOARD, "Copy ran before Enter");
+    await sleep(DWELL_MS);
+    await press_keys("-k", "Return");
+    await poll_until("Enter to copy the password", async () => (await chrome(clipboard_text)) === PASSWORD, { timeout_ms: 3000 });
+    await expect_no_password("the copied password");
+    await set_clipboard(UNUSED_CLIPBOARD);
+  });
+
+  await tab_case("on about:logins a text pick of a Copy button waits for Enter, the search box takes the focus at once, and a copy or a new tab of hints is refused", async () => {
+    await home("ch_logins_refused");
+    await open_logins();
+    await set_clipboard(UNUSED_CLIPBOARD);
+    await start_hints("f", "f for a text pick");
+    await press_keys("/", ..."copy");
+    await poll_until("the typed text", async () => (await chrome(query_box)) === "text: copy", { timeout_ms: 3000 });
+    await take_shot("/tmp/desertfox-content-hints-logins-text.png");
+    await press_keys("-k", "Return");
+    await poll_until("the Enter mark of a text pick", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await sleep(NO_EFFECT_MS);
+    expect((await chrome(clipboard_text)) === UNUSED_CLIPBOARD, "a text pick copied with one Enter");
+    await press_keys("-k", "Escape");
+    for (const keys of [["F"], [";", "y", "l"], [";", "y", "t"], [";", "y", "h"], [";", "h", "b"]]) {
+      await focus_page();
+      await poll_until("the last refusal to leave the bar", async () => !((await bar_message()) ?? "").includes(NOT_HERE_NOTICE), { timeout_ms: 8000 });
+      await press_keys(...keys);
+      await poll_until(`the refusal of ${keys.join("")}`, async () => ((await bar_message()) ?? "").includes(NOT_HERE_NOTICE), { timeout_ms: 5000 });
+      expect((await chrome(page_layers)) === 0, `${keys.join("")} labelled about:logins`);
+      expect((await chrome(clipboard_text)) === UNUSED_CLIPBOARD, `${keys.join("")} changed the clipboard`);
+    }
+    await focus_page();
+    await start_hints("f", "f for the search box");
+    await pick("input.filter");
+    await poll_until("the search box to take the focus", () => on_page("input.filter", "(el) => el.matches(':focus')"), { timeout_ms: 3000 });
+    await expect_no_password("the refused actions");
+  });
+
+  await run_case("a navigation and a closed tab while about:logins shows its labels or a mark leave no label, no hold and no copy", async () => {
+    await home("ch_logins_gone");
+    await set_clipboard(UNUSED_CLIPBOARD);
+    for (const marked of [false, true]) {
+      for (const leave of [`${other_site}/other`, "about:protections", "close"]) {
+        await open_logins();
+        await start_hints("f", `f before the ${leave}`);
+        if (marked) {
+          await pick_copy_password();
+          await poll_until("the Enter mark on Copy", () => chrome(confirm_shown), { timeout_ms: 3000 });
+        }
+        if (leave === "close") await close_selected_tab();
+        else await chrome(`(async () => { ${W}.gBrowser.selectedBrowser.fixupAndLoadURIString("${leave}", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+        await poll_until(`the ${leave} to end the mark`, async () => !(await chrome(confirm_shown)), { timeout_ms: 5000 });
+        await expect_ended(`the ${leave}`);
+        await sleep(DWELL_MS);
+        await press_keys("-k", "Return");
+        await sleep(NO_EFFECT_MS);
+        expect((await chrome(clipboard_text)) === UNUSED_CLIPBOARD, `Enter after the ${leave} copied the password`);
+        if (leave !== "close") await close_selected_tab();
+      }
+    }
+    await expect_no_password("the page that went");
   });
 
   const online = process.env.KEY_TEST_NETWORK === "1" && (await fetch(AMO_LISTING, { method: "HEAD", signal: AbortSignal.timeout(3000) }).then((response) => response.ok, () => false));

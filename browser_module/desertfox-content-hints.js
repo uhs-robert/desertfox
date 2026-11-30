@@ -1,4 +1,4 @@
-// DesertFox browser module, the content hints route: hints on pages in a content process that no content script reaches, the hosts of Firefox's restricted list (extensions.webextensions.restrictedDomains) and Firefox's start pages (about:privatebrowsing, about:home, about:newtab in the privilegedabout process) and its error pages (about:neterror, about:certerror, about:httpsonlyerror, about:blocked in a web process).
+// DesertFox browser module, the content hints route: hints on pages in a content process that no content script reaches, the hosts of Firefox's restricted list (extensions.webextensions.restrictedDomains) and Firefox's start pages (about:privatebrowsing, about:home, about:newtab), about:protections, about:certificate and about:logins, all in the privilegedabout process, and its error pages (about:neterror, about:certerror, about:httpsonlyerror, about:blocked in a web process).
 // Chrome hints (desertfox-chrome-hints.js) run the session there as on its own pages: the start token, the spelled label, the window layer, the Enter of a grant and the key hold. This file lends them the page rule and the transport through the core's `share_content_pages`.
 //
 // The trust rule: the frame script below collects the page's targets and keeps them in its own map. It sends chrome only an id, a box, a flag mask and a short text per target, and for a link action one link address.
@@ -6,7 +6,8 @@
 // Chrome draws the labels in its own layer, clipped to the tab's content area, and never clicks. Every click and focus runs in the frame script on an element it collected, after it checks the element again.
 // A target that waits for Enter runs only with `confirmed: true`, which chrome hints send only from the user's own Enter.
 //
-// The page list (CONTENT_PAGES, and its copy in the frame script) holds one row per kind of page. A row names how chrome knows the page and, in the frame script, what acts on a pick at once.
+// The page list (CONTENT_PAGES, and its copy in the frame script) holds one row per kind of page. A row names how chrome knows the page and, in the frame script, what acts on a pick at once and what the page allows at all.
+// about:logins lists saved passwords. Its row in the frame script takes two actions only, labels no password field and sends the text of few elements.
 
 (function desertfox_browser_module_content_hints(scope) {
   "use strict";
@@ -47,6 +48,8 @@
     const COLLECT_ERRORS = { not_here: "Hints do not run on this page", login_form: "Hints do not run on this page", changed: "The page changed", nothing: "Nothing to hint here" };
     const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field", image_not_loaded: "The image is not loaded", image_tainted: "The image is from another site, so it cannot be copied", image_too_large: "The image is too large to copy", image_failed: "Could not copy", play_refused: "The player refused to play", drag_refused: "The page refused the drag" };
     const PAGE_CHANGED = "The page changed";
+    // The browser element fires it once its page moved to another process.
+    const PROCESS_CHANGE_EVENT = "DidChangeBrowserRemoteness";
     const LINKS_NOT_HERE = "Links cannot be read on this page";
 
     const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
@@ -85,17 +88,17 @@
       return String(principal.asciiHost).toLowerCase();
     }
 
-    // Firefox's start pages run in the privilegedabout process. In a normal window DesertFox's own new tab page replaces about:newtab and runs in the extension's process, so its remote type keeps it off this row and the content script alone labels it.
-    const START_PAGES = ["privatebrowsing", "home", "newtab"];
-    const START_ADDRESS = /^about:(privatebrowsing|home|newtab)(?:[?#]|$)/i;
-    const START_PROCESS = "privilegedabout";
-    function start_page_of(browser) {
-      if (browser?.isRemoteBrowser !== true || browser.remoteType !== START_PROCESS) return undefined;
+    // Firefox's start pages, about:protections, about:certificate and about:logins run in the privilegedabout process. In a normal window DesertFox's own new tab page replaces about:newtab and runs in the extension's process, so its remote type keeps it off this row and the content script alone labels it.
+    const PRIVILEGED_PAGES = ["privatebrowsing", "home", "newtab", "protections", "certificate", "logins"];
+    const PRIVILEGED_ADDRESS = /^about:(privatebrowsing|home|newtab|protections|certificate|logins)(?:[?#]|$)/i;
+    const PRIVILEGED_PROCESS = "privilegedabout";
+    function privileged_page_of(browser) {
+      if (browser?.isRemoteBrowser !== true || browser.remoteType !== PRIVILEGED_PROCESS) return undefined;
       const global = browser.browsingContext?.currentWindowGlobal;
       if (!global?.documentPrincipal || global.documentPrincipal.addonId) return undefined;
-      return START_ADDRESS.exec(String(global.documentURI?.spec ?? ""))?.[1]?.toLowerCase();
+      return PRIVILEGED_ADDRESS.exec(String(global.documentURI?.spec ?? ""))?.[1]?.toLowerCase();
     }
-    const start_row = (name) => ({ kind: name, kind_of: (browser) => (start_page_of(browser) === name ? name : undefined) });
+    const privileged_row = (name) => ({ kind: name, kind_of: (browser) => (privileged_page_of(browser) === name ? name : undefined) });
 
     // Firefox's error pages run in the web process of the failed site (remote type `webIsolated=<origin>`), so the process alone names no error page: any web page has that type. The page is one only when its own principal is a content principal with the about: scheme and no add-on, and its document's address is one of these names. A web page's principal has the http or https scheme and so never passes. The tab's address stays the failed site's, so only the document's address says which page this is.
     const ERROR_ADDRESS = /^about:(?:neterror|certerror|httpsonlyerror|blocked)\?/i;
@@ -119,7 +122,7 @@
           return excluded_host(host) ? EXCLUDED : "restricted";
         },
       },
-      ...START_PAGES.map(start_row),
+      ...PRIVILEGED_PAGES.map(privileged_row),
       { kind: "error_page", kind_of: (browser) => (error_page_of(browser) ? "error_page" : undefined) },
     ];
     function page_kind(browser) {
@@ -259,6 +262,11 @@
     function remote_session(browser, inner, session) {
       const open = { browser, inner, gone: new Set() };
       open_sessions.set(session, open);
+      // A load that moves the tab to another process can take the frame script away before its word that the page went.
+      const on_process_change = () => {
+        for (const heard of [...open.gone]) heard();
+      };
+      browser.addEventListener(PROCESS_CHANGE_EVENT, on_process_change);
       let cleared = false;
       return {
         pick(id, confirmed) {
@@ -270,6 +278,7 @@
           if (cleared) return;
           cleared = true;
           open_sessions.delete(session);
+          browser.removeEventListener(PROCESS_CHANGE_EVENT, on_process_change);
           send_to(browser, "clear", { inner, session });
         },
         on_gone(heard) {
@@ -359,6 +368,13 @@
       }
     };
 
+    // A tab that loaded this script twice clicks a pick once: the copy its tab loaded last answers. The global is shared by every tab of the process, so the copies are kept by the tab's own message manager.
+    const this_tab = docShell.messageManager;
+    const this_copy = {};
+    const last_copies = (globalThis.desertfox_content_hints_copies ??= new WeakMap());
+    last_copies.set(this_tab, this_copy);
+    const listen = (name, heard) => addMessageListener(MESSAGE_PREFIX + name, (message) => last_copies.get(this_tab) === this_copy && heard(message));
+
     // The chrome rule again, on this process's own view of the document. The two copies must agree: test/browser_module/content_hints.test.ts runs both on one table.
     function listed_hosts() {
       let text = "";
@@ -399,9 +415,9 @@
       return !/\.xpi$/i.test(path) && !/\/downloads\//i.test(path);
     }
 
-    // The start pages again, on this process's own view: the process and the document's own address.
-    const START_ADDRESS = /^about:(privatebrowsing|home|newtab)(?:[?#]|$)/i;
-    const start_page = (name) => (doc) => Services.appinfo.remoteType === "privilegedabout" && !doc?.nodePrincipal?.addonId && START_ADDRESS.exec(String(doc?.documentURI ?? ""))?.[1]?.toLowerCase() === name;
+    // The pages of the privilegedabout process again, on this process's own view: the process and the document's own address.
+    const PRIVILEGED_ADDRESS = /^about:(privatebrowsing|home|newtab|protections|certificate|logins)(?:[?#]|$)/i;
+    const privileged_page = (name) => (doc) => Services.appinfo.remoteType === "privilegedabout" && !doc?.nodePrincipal?.addonId && PRIVILEGED_ADDRESS.exec(String(doc?.documentURI ?? ""))?.[1]?.toLowerCase() === name;
     // The error pages again, on this process's own view: a web process, an about: content principal and the document's own address. The buttons are `moz-button` elements, each a button in a shadow root, and `deep_all` reaches them.
     const ERROR_ADDRESS = /^about:(?:neterror|certerror|httpsonlyerror|blocked)\?/i;
     function error_page(doc) {
@@ -413,21 +429,45 @@
     const search_handoff = (element) => element.localName === "button" && String(element.getAttribute("class") ?? "").split(/\s+/).includes("search-handoff-button");
     const start_acts_at_once = (element) => plain_link(element) || text_field(element) || search_handoff(element);
 
+    // Firefox's Export button does nothing itself. The download link inside it does, and gets its own label.
+    const certificate_export_button = (element) => element.localName === "button" && element.classList.contains("export");
+
+    // about:logins: the saved logins list and one login's details.
+    const login_row = (element) => element.localName === "li" && element.getAttribute("role") === "option";
+    // The page finds the login by the element around the row's own host, so a click on the row itself selects nothing.
+    const login_click_target = (element) => (login_row(element) ? element.getRootNode().host?.getRootNode().host : undefined) ?? element;
+    const login_filter = (element) => element.localName === "input" && element.classList.contains("filter");
+    // The page shows a revealed password in a text field, and a focus of the masked field reveals it in edit mode, so neither gets a label, whatever type the page gives it.
+    const login_password = (element) => element.localName === "input" && (element.type === "password" || element.getAttribute("name") === "password" || element.classList.contains("password-display"));
+    // A row's site and username are attributes of its host: the visible text is slotted, so innerText is empty. A button's text is Firefox's own, except on the account button, which shows an email address.
+    function login_texts(element) {
+      if (login_row(element)) {
+        const { host } = element.getRootNode();
+        return [[host?.getAttribute("title"), host?.getAttribute("username")].filter(Boolean).join(" ")];
+      }
+      if ((element.localName === "a" && element.getAttribute("name") === "origin") || (element.localName === "button" && !element.classList.contains("fxaccounts-avatar-button"))) return shown_texts(element);
+      return element.localName === "input" ? name_texts(element) : [];
+    }
+
     // Per kind of page: what a pick runs at once. Everything else waits for the user's Enter, so a control a later redesign adds waits too.
+    // The other fields narrow a page. `actions` is all it runs, so an action added later is refused there. `never` is what gets no label. `click_target` is what a click of a target goes to. `texts` is all the text it sends. `no_links` keeps the links read out. `permits_password_inputs` labels it although it holds one.
     const CONTENT_PAGES = {
       restricted: { matches: restricted_page, acts_at_once: (element) => plain_link(element) || text_field(element) },
-      privatebrowsing: { matches: start_page("privatebrowsing"), acts_at_once: start_acts_at_once },
-      home: { matches: start_page("home"), acts_at_once: start_acts_at_once },
-      newtab: { matches: start_page("newtab"), acts_at_once: start_acts_at_once },
+      privatebrowsing: { matches: privileged_page("privatebrowsing"), acts_at_once: start_acts_at_once },
+      home: { matches: privileged_page("home"), acts_at_once: start_acts_at_once },
+      newtab: { matches: privileged_page("newtab"), acts_at_once: start_acts_at_once },
+      protections: { matches: privileged_page("protections"), acts_at_once: plain_link, no_links: true },
+      certificate: { matches: privileged_page("certificate"), acts_at_once: (element) => element.getAttribute("role") === "tab", never: certificate_export_button, no_links: true },
+      logins: { matches: privileged_page("logins"), acts_at_once: (element) => login_row(element) || login_filter(element), actions: ["follow", "focus"], never: login_password, click_target: login_click_target, texts: login_texts, no_links: true, permits_password_inputs: true },
       // Only a plain link acts at once. Try Again, Go Back, Advanced, Accept the Risk and Continue to HTTP Site all wait for Enter.
       error_page: { matches: error_page, acts_at_once: plain_link },
     };
 
     // The text text mode matches, as chrome hints read it in their own process: the shown text, else the name. A field's own text is what the user typed, so a field has only its name.
-    function text_of(element) {
-      const named = [element.getAttribute("aria-label"), element.getAttribute("title"), element.getAttribute("placeholder")];
-      const own = text_field(element) ? [] : [element.innerText ?? element.textContent, ["button", "submit", "reset"].includes(element.type) ? element.value : undefined];
-      for (const raw of [...own, ...named]) {
+    const name_texts = (element) => [element.getAttribute("aria-label"), element.getAttribute("title"), element.getAttribute("placeholder")];
+    const shown_texts = (element) => [...(text_field(element) ? [] : [element.innerText ?? element.textContent, ["button", "submit", "reset"].includes(element.type) ? element.value : undefined]), ...name_texts(element)];
+    function text_of(element, page) {
+      for (const raw of (page.texts ?? shown_texts)(element)) {
         if (typeof raw !== "string") continue;
         const text = [...raw.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim()].slice(0, MAX_TEXT_CHARS).join("").trim();
         if (text !== "") return text;
@@ -571,6 +611,7 @@
         if (element === grab_source?.element || (guessed && !element.checkVisibility())) continue;
         if (seen.has(element) || (!guessed && !(images ? (action === IMAGE_ACTION ? image_loaded(element) : image_href(element) !== undefined) && element.checkVisibility() : source ? source.counts(element) : usable(element)))) continue;
         seen.add(element);
+        if (page.never?.(element)) continue;
         // A play or a pause changes nothing the page keeps, so a media target acts at once on every page.
         const flags = images ? LINK_BIT : filter === "media" || GRAB_ACTIONS.includes(action) ? 0 : flags_of(element, page);
         if (needs_link(action, filter, images) && !(images || link_counts(element, flags, action))) continue;
@@ -656,7 +697,7 @@
         const { shown } = target;
         rows.push([id, shown.left, shown.top, shown.width, shown.height, target.flags]);
         // A grab sends no text of the page.
-        const text = GRAB_ACTIONS.includes(action) ? null : text_of(target.element);
+        const text = GRAB_ACTIONS.includes(action) ? null : text_of(target.element, page);
         text_chars += text?.length ?? 0;
         texts.push(text_chars <= MAX_TEXTS_CHARS ? text : null);
       }
@@ -665,7 +706,7 @@
       return { rows, texts };
     }
 
-    addMessageListener(MESSAGE_PREFIX + "collect", ({ data }) => {
+    listen("collect", ({ data }) => {
       const { req, inner, kind, action } = data ?? {};
       if (!Number.isSafeInteger(req)) return;
       const options = { filter: FILTERS.includes(data.filter) ? data.filter : undefined, rapid: data.rapid === true && (action === "background" || action === "yank") };
@@ -682,9 +723,10 @@
         if (!module_on() || inner_of(win) !== inner) return reply({ error: "changed" });
         const page = typeof kind === "string" && Object.hasOwn(CONTENT_PAGES, kind) ? CONTENT_PAGES[kind] : undefined;
         if (!page || !page.matches(doc)) return reply({ error: "not_here" });
+        if (page.actions && !page.actions.includes(action)) return reply({ error: "not_here" });
         if (doc.visibilityState !== "visible") return reply({ error: "changed" });
         // A login form of a host that policy added, or of a listed one: hints never run where a password is typed.
-        if (has_password_field(doc)) return reply({ error: "login_form" });
+        if (!page.permits_password_inputs && has_password_field(doc)) return reply({ error: "login_form" });
         if (options.filter === "drop") {
           if (!grab_source_holds(held_source, inner) || !grab_routes()) return reply({ error: "changed" });
           grab_source = held_source;
@@ -799,7 +841,7 @@
     }
 
     // One pick per session. A target that waits for Enter runs only with `confirmed: true`.
-    addMessageListener(MESSAGE_PREFIX + "pick", ({ data }) => {
+    listen("pick", ({ data }) => {
       const { req, inner, session: tag, id, confirmed } = data ?? {};
       if (!Number.isSafeInteger(req)) return;
       const reply = (fields) => sendAsyncMessage(MESSAGE_PREFIX + "picked", { req, inner, ...fields });
@@ -868,7 +910,7 @@
         }
         if ((target.flags & GRANTS_BIT) !== 0 && confirmed !== true) return reply({ ok: false, error: "needs_enter" });
         if ((target.flags & FIELD_BIT) !== 0) element.focus();
-        else element.click();
+        else (owner.page.click_target?.(element) ?? element).click();
         reply({ ok: true });
       } catch (_) {
         reply({ ok: false, error: "gone" });
@@ -928,7 +970,7 @@
       return pairs;
     }
 
-    addMessageListener(MESSAGE_PREFIX + "links", ({ data }) => {
+    listen("links", ({ data }) => {
       const { req, inner, kind, scope: link_scope } = data ?? {};
       if (!Number.isSafeInteger(req)) return;
       const reply = (fields) => sendAsyncMessage(MESSAGE_PREFIX + "linked", { req, inner, ...fields });
@@ -938,14 +980,14 @@
         if (!module_on() || inner_of(win) !== inner || (link_scope !== "page" && link_scope !== "viewport")) return reply({ error: "changed" });
         const pages = typeof kind === "string" ? [CONTENT_PAGES, LINK_PAGES].find((table) => Object.hasOwn(table, kind)) : undefined;
         const page = pages?.[kind];
-        if (!page || !page.matches(doc)) return reply({ error: "not_here" });
+        if (!page || page.no_links || !page.matches(doc)) return reply({ error: "not_here" });
         reply({ pairs: page_links(win, doc, link_scope, page.selector) });
       } catch (_) {
         reply({ error: "changed" });
       }
     });
 
-    addMessageListener(MESSAGE_PREFIX + "clear", ({ data }) => {
+    listen("clear", ({ data }) => {
       if (session && session.req === data?.session) end_session();
     });
 
