@@ -1008,33 +1008,35 @@ const checkbox = (left: number, top: number) => {
   box_node.setAttribute("type", "checkbox");
   return box_node;
 };
-// The fake DOM's selectors know no [role=...], so the row answers the two selectors the feature asks.
-const tree_row = (left: number, top: number) => {
-  const row = el("span", left, top, { className: "hasKids", text: "https://secret.test/ (tab)" });
-  return Object.assign(row, { matches: (selector: string) => selector === ".hasKids" || selector.split(",").some((part) => part.trim() === "[role=button]") });
+// The fake DOM's selectors know no [role=...], so a role=button span answers that one selector itself. `.hasKids` marks a memory tree row, which a span with the role alone does not have.
+const role_button_span = (left: number, top: number, class_name: string) => {
+  const span = el("span", left, top, { className: class_name, text: "https://secret.test/ (tab)" });
+  return Object.assign(span, { matches: (selector: string) => selector.split(",").some((part) => part.trim() === "[role=button]" || (part.trim().startsWith(".") && span.classList.contains(part.trim().slice(1)))) });
 };
 
-test("on about:memory, about:crashes and about:profiling a button waits for Enter and a tree row, checkbox, field or web link clicks at once", async () => {
-  const make = (url: string) => {
-    const waits: Record<string, Node> = { button: el("button", 20, 20, { text: "Measure" }) };
-    const at_once: Record<string, Node> = {
-      checkbox: checkbox(120, 20),
-      field: field(220, 20),
-      link: link("https://crash-stats.mozilla.org/report/index/x", 320, 20),
-    };
-    if (url === "about:memory") at_once.tree_row = tree_row(420, 20);
-    return { waits, at_once };
-  };
+test("on about:memory, about:crashes and about:profiling every control waits for Enter except a tree row, checkbox, field or plain web link", async () => {
+  const waiting = (url: string) => ({
+    button: el("button", 20, 20, { text: "Measure" }),
+    moz_button: el("moz-button", 120, 20),
+    other_role_button: role_button_span(220, 20, "plain"),
+    ...(url === "about:profiling" ? { panel_item: el("panel-item", 320, 20, { text: "Restart Firefox with startup profiling enabled" }) } : {}),
+  });
+  const at_once = (url: string) => ({
+    checkbox: checkbox(420, 20),
+    field: field(520, 20),
+    link: link("https://crash-stats.mozilla.org/report/index/x", 620, 20),
+    ...(url === "about:memory" ? { tree_row: role_button_span(720, 20, "hasKids") } : {}),
+  });
   for (const url of ["about:memory", "about:crashes", "about:profiling"]) {
-    const kinds = make(url);
-    const all = { ...kinds.waits, ...kinds.at_once };
-    for (const name of Object.keys(all)) {
-      const parts = make(url);
-      const target = { ...parts.waits, ...parts.at_once }[name]!;
-      const run = start_on(url, (root) => root.append(...Object.values({ ...parts.waits, ...parts.at_once })));
+    const names = [...Object.keys(waiting(url)), ...Object.keys(at_once(url))];
+    for (const name of names) {
+      const parts = { ...waiting(url), ...at_once(url) } as Record<string, Node>;
+      const target = parts[name]!;
+      const waits = name in waiting(url);
+      const run = start_on(url, (root) => root.append(...Object.values(parts)));
       const { pick } = await labelled_session(run, 5);
       assert.equal((await pick(target))?.ok, true, `${url} ${name}`);
-      if (name in kinds.waits) {
+      if (waits) {
         assert.equal(target.clicks, 0, `${url}: a pick of the ${name} ran with no Enter`);
         assert.ok(run.marked(), `${url}: no mark on the ${name}`);
         run.chrome.clock.now += DWELL_MS;
@@ -1042,21 +1044,30 @@ test("on about:memory, about:crashes and about:profiling a button waits for Ente
       }
       // A field takes the focus, as a click on it would.
       const ran = name === "field" ? (target as Node & { focused: number }).focused : target.clicks;
-      assert.equal(ran, 1, `${url}: the ${name} ${name in kinds.waits ? "did not run on Enter" : "waited"}`);
+      assert.equal(ran, 1, `${url}: the ${name} ${waits ? "did not run on Enter" : "waited"}`);
     }
   }
 });
 
-test("about:memory sends the text of a button and none of a tree row", async () => {
+test("about:memory sends the text of a button and of no other target, under every filter", async () => {
   const measure = el("button", 20, 20, { text: "Measure" });
-  const row = tree_row(200, 20);
-  const run = start_on("about:memory", (root) => root.append(measure, row), {}, PICKER_STATE);
-  run.hint_key();
-  await run.collect(5);
-  const by_id = new Map(run.pushes("chrome_hints.texts").flatMap((push) => JSON.parse(push.texts as string) as [number, string][]));
-  assert.equal(by_id.get(run.id_of(5, measure)!), "Measure");
-  assert.ok(run.id_of(5, row), "the tree row got no label");
-  assert.equal(by_id.has(run.id_of(5, row)!), false, "a tree row's text left the module");
+  const row = role_button_span(200, 20, "hasKids");
+  const entry = el("a", 400, 20, { href: "#start3", className: "treemapEntry", text: "webIsolated=secret.test" });
+  const name_span = el("span", 600, 20, { className: "mrName", text: "https://secret.test/ (tab)" });
+  const run = start_on("about:memory", (root) => root.append(measure, row, entry, name_span), {}, PICKER_STATE);
+  for (const [session, filter] of [[5, undefined], [6, "every"], [7, "prose"]] as const) {
+    run.hint_key();
+    await run.collect(session, "follow", undefined, filter ? { filter } : {});
+    const by_id = new Map(run.pushes("chrome_hints.texts").filter((push) => push.session === session || push.session === undefined).flatMap((push) => JSON.parse(push.texts as string) as [number, string][]));
+    for (const other of [row, entry, name_span]) {
+      const id = run.id_of(session, other);
+      if (id !== undefined) assert.equal(by_id.has(id), false, `${filter ?? "follow"}: the text of ${other.localName} ${other.className} left the module`);
+    }
+    if (filter === undefined) {
+      for (const other of [row, entry]) assert.ok(run.id_of(session, other), `${other.className} got no label`);
+      assert.equal(by_id.get(run.id_of(session, measure)!), "Measure");
+    }
+  }
 });
 
 test("on about:support, about:profiles, about:processes and about:debugging every pick waits for Enter, whatever the element, and another key cancels it", async () => {
