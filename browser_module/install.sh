@@ -44,7 +44,7 @@ done
 
 # A folder is safe when it is real, owned by root, and no group or other can write it. The loader skips any other folder.
 require_safe_folder() {
-  [ ! -L "$1" ] && [ -d "$1" ] || die "$1 is not a real folder (a link or missing; use --no-loader, or point DESERTFOX_FIREFOX_DIR at the real folder)"
+  [ ! -L "$1" ] && [ -d "$1" ] || die "$1 is not a real folder (a link or missing). --no-loader installs only the module files, for a Firefox whose AutoConfig loader you set up yourself. To set it up by hand, copy browser_module/loader/mozilla.cfg and autoconfig.js."
   [ "$(stat -c %u "$1")" -eq 0 ] || die "$1 is not owned by root"
   (( ($(stat -c %#a "$1") & 8#022) == 0 )) || die "$1 can be written by group or others"
 }
