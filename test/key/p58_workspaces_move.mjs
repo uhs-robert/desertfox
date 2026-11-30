@@ -1,0 +1,221 @@
+// Key test cases of moving workspaces between windows: wm brings a hidden workspace of another window with its history, values and
+// tab group, the picker focuses the window that shows a workspace, Wc moves the hidden workspaces out first, where they arrive hidden, and
+// a close of every shown tab (dd, gv with d and D, tgD) shows the window's other workspace and keeps the window. run.mjs calls run_cases with its helpers.
+
+import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
+
+export const areas = ["tabs", "cmdline"];
+
+export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, events, wait_event, url_of, open_page, settle_focus, press_keys, wait_cmdline, type_in_line, run_line, on_teardown, in_background, in_active_tab }) {
+  // Not `in_background`, which turns a script error into undefined.
+  const background = (code) => evaluate_in_background(rdp, extension_id, code);
+  const chrome = (code) => evaluate_in_chrome(rdp, code);
+
+  on_teardown(async () => {
+    await in_background(`(async () => {
+      const tabs = await browser.tabs.query({});
+      const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
+      if (hidden.length > 0) await browser.tabs.show(hidden);
+      for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
+      for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+      await browser.storage.local.remove("desertfox_workspaces");
+      await browser.storage.session.remove(["desertfox_workspace_seen", "desertfox_workspace_moving"]);
+    })()`);
+  });
+
+  // Every tab whose address holds `tag`: its window, hidden flag, value and group title.
+  const tabs_with = (tag) =>
+    background(`(async () => {
+      const found = (await browser.tabs.query({})).filter((tab) => tab.url.includes(${JSON.stringify(tag)}));
+      return Promise.all(found.map(async (tab) => ({
+        id: tab.id,
+        url: tab.url,
+        window_id: tab.windowId,
+        hidden: tab.hidden,
+        group: tab.groupId === -1 ? null : (await browser.tabGroups.get(tab.groupId)).title,
+        workspace: (await browser.sessions.getTabValue(tab.id, "workspace")) ?? null,
+      })));
+    })()`);
+  const workspace_id = (name) => background(`browser.storage.local.get("desertfox_workspaces").then((stored) => (stored.desertfox_workspaces?.workspaces ?? []).find((entry) => entry.name === ${JSON.stringify(name)})?.id ?? null)`);
+  const shown_in = (window_id) => background(`browser.sessions.getWindowValue(${window_id}, "workspace_active").then((value) => value ?? null)`);
+  const window_open = (window_id) => background(`browser.windows.getAll().then((windows) => windows.some((win) => win.id === ${window_id}))`);
+  // The history length of the loaded tab whose address holds `tag`, read from its browser.
+  const history_of = (tag) =>
+    chrome(`(async () => {
+      for (const w of Services.wm.getEnumerator("navigator:browser"))
+        for (const tab of w.gBrowser.tabs) if (tab.linkedBrowser.currentURI.spec.includes(${JSON.stringify(tag)})) return tab.linkedBrowser.browsingContext?.sessionHistory?.count ?? null;
+      return null;
+    })()`);
+  // Firefox shows its hidden tabs panel at a hide until the user answers it, and the panel holds the focus. A profile that answered it before shows none.
+  const answer_hidden_tabs_notice = () =>
+    poll_until(
+      "Firefox's hidden tabs panel",
+      () =>
+        chrome(`(async () => {
+          for (const w of Services.wm.getEnumerator("navigator:browser")) {
+            const panel = w.document.getElementById("extension-notification-panel");
+            if (panel?.state !== "open") continue;
+            panel.querySelector("popupnotification:not([hidden])").button.click();
+            return true;
+          }
+          return false;
+        })()`),
+      { timeout_ms: 2000, expected_timeout: true },
+    ).catch(() => undefined);
+
+  const expect_badge = (label) => poll_until(`the ${label} badge`, async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`)) === label);
+
+  // The toast sits in a closed shadow root.
+  const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.textContent ?? ""`);
+
+  // A DesertFox test page in a new window, ready for keys.
+  async function open_window(id) {
+    const mark = events.length;
+    const opened = await background(`browser.windows.create({ url: ${JSON.stringify(url_of("page", id))} }).then((win) => ({ tab_id: win.tabs[0].id, window_id: win.id }))`);
+    await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === id, `content script ready on ${id}`, 8000);
+    await settle_focus({ tab_id: opened.tab_id, keys_page_id: id });
+    return opened;
+  }
+
+  // A window whose first workspace holds a loose tab with two history entries and a group of two tabs, hidden behind a second
+  // workspace that shows one test page. Returns the window id and the name of the hidden workspace.
+  async function window_with_hidden_workspace(tag) {
+    const { window_id } = await open_window(`${tag}_loose`);
+    await open_page("page", `${tag}_loose2`, { new_tab: false });
+    await open_page("page", `${tag}_g1`, { new_tab: true });
+    await open_page("page", `${tag}_g2`, { new_tab: true });
+    await background(`(async () => {
+      const tabs = (await browser.tabs.query({ windowId: ${window_id} })).filter((tab) => /${tag}_g[12]/.test(tab.url)).map((tab) => tab.id);
+      const group_id = await browser.tabs.group({ tabIds: tabs, createProperties: { windowId: ${window_id} } });
+      await browser.tabGroups.update(group_id, { title: "${tag}_group" });
+    })()`);
+    await settle_focus();
+    await run_line(`:workspace.new ${tag}_shown`);
+    await poll_until("the first workspace's three tabs to hide", async () => {
+      const tabs = await tabs_with(tag);
+      return tabs.length === 3 && tabs.every((tab) => tab.hidden && tab.workspace !== null);
+    });
+    await answer_hidden_tabs_notice();
+    // The new workspace's blank tab keeps the focus in the address bar even after it loads a page, so a test page opens in a tab of its
+    // own and the blank tab closes. The test page is then the workspace's only shown tab, as the close by d needs.
+    const [blank] = await background(`browser.tabs.query({ windowId: ${window_id}, active: true }).then((tabs) => tabs.map((tab) => tab.id))`);
+    await open_page("page", `${tag}_shown`, { new_tab: true });
+    await background(`browser.tabs.remove(${blank})`);
+    await settle_focus();
+    const [hidden] = await tabs_with(tag);
+    const name = await background(`browser.storage.local.get("desertfox_workspaces").then((stored) => stored.desertfox_workspaces.workspaces.find((entry) => entry.id === ${JSON.stringify(hidden.workspace)}).name)`);
+    return { window_id, name, workspace: hidden.workspace };
+  }
+
+  let main_id;
+  let home_tab_id;
+  await setup("the home page takes keys", async () => {
+    await settle_focus();
+    ({ main_id, home_tab_id } = await background(`browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => ({ main_id: tab.windowId, home_tab_id: tab.id }))`));
+  });
+
+  let side;
+  await run_case("wm in a dormant window brings another window's hidden workspace with its history, values and group, and shows it", async () => {
+    side = await window_with_hidden_workspace("p58b_mv");
+    await settle_focus({ tab_id: home_tab_id });
+    await press_keys("wm");
+    await wait_cmdline((line) => line.open && line.value.startsWith("workspace.move"), "the move prompt to open");
+    await type_in_line(side.name, { until: (line) => line.row_texts.some((row) => row.includes("in another window")), what: "the other window's workspace in the list" });
+    await press_keys("-k", "Return");
+    await poll_until("the three tabs to arrive shown in the main window", async () => {
+      const tabs = await tabs_with("p58b_mv_");
+      const moved = tabs.filter((tab) => !tab.url.includes("_shown"));
+      return moved.length === 3 && moved.every((tab) => tab.window_id === main_id && !tab.hidden) && (await shown_in(main_id)) === side.workspace;
+    });
+    await poll_until("the toast to name the slot that holds the old tabs", async () => /w2 shows them/.test(await toast_text()));
+    await answer_hidden_tabs_notice();
+    const moved = (await tabs_with("p58b_mv_")).filter((tab) => !tab.url.includes("_shown"));
+    expect(moved.every((tab) => tab.workspace === side.workspace), `a moved tab lost its workspace: ${JSON.stringify(moved)}`);
+    expect(moved.filter((tab) => tab.group === "p58b_mv_group").length === 2, `the group did not move whole: ${JSON.stringify(moved)}`);
+    expect((await history_of("p58b_mv_loose2")) === 2, `the loose tab's history is ${await history_of("p58b_mv_loose2")}`);
+    const home = await background(`browser.tabs.get(${home_tab_id}).then(async (tab) => ({ hidden: tab.hidden, workspace: (await browser.sessions.getTabValue(tab.id, "workspace")) ?? null }))`);
+    expect(home.hidden && home.workspace !== null && home.workspace !== side.workspace, `the home tab did not go to a workspace of its own: ${JSON.stringify(home)}`);
+    const [kept] = await tabs_with("p58b_mv_shown");
+    expect(kept.window_id === side.window_id && !kept.hidden && (await shown_in(side.window_id)) === kept.workspace, `the other window lost its own workspace: ${JSON.stringify(kept)}`);
+    const moving = await background(`browser.storage.session.get("desertfox_workspace_moving").then((stored) => Object.keys(stored.desertfox_workspace_moving ?? {}).length)`);
+    expect(moving === 0, `${moving} moving entries stayed`);
+  });
+
+  await run_case("ww on a workspace another window shows focuses that window and moves nothing", async () => {
+    const [shown_tab] = await tabs_with("p58b_mv_shown");
+    await settle_focus();
+    await press_keys("ww");
+    await wait_cmdline((line) => line.open && line.value.startsWith("workspace.open"), "the picker to open");
+    await type_in_line("p58b_mv_shown", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("shown in another window"), what: "the row of the other window's workspace" });
+    // The compositor of the key test ignores a window's request for the focus, so the case reads the request DesertFox made.
+    const spied = await background(`(() => {
+      const windows = browser.windows;
+      globalThis.p58_window_update = windows.update;
+      globalThis.p58_focus_calls = [];
+      Object.defineProperty(windows, "update", { configurable: true, writable: true, value: (id, info) => (globalThis.p58_focus_calls.push({ id, focused: info?.focused === true }), globalThis.p58_window_update.call(windows, id, info)) });
+      return windows.update !== globalThis.p58_window_update;
+    })()`);
+    on_teardown(() => background(`globalThis.p58_window_update && Object.defineProperty(browser.windows, "update", { configurable: true, writable: true, value: globalThis.p58_window_update })`));
+    expect(spied, "the case could not watch windows.update");
+    await press_keys("-k", "Return");
+    await poll_until("a focus request for the other window", async () => (await background(`globalThis.p58_focus_calls`)).some((call) => call.id === side.window_id && call.focused));
+    const [after] = await tabs_with("p58b_mv_shown");
+    expect(after.window_id === shown_tab.window_id && !after.hidden, `the shown workspace moved: ${JSON.stringify(after)}`);
+  });
+
+  // The main window shows a workspace of its own by now, so the moved tabs must arrive hidden there and stay so.
+  await run_case("Wc on a window with a hidden workspace moves it hidden into the window used last", async () => {
+    const tag = "p58b_wc";
+    const closing = await window_with_hidden_workspace(tag);
+    const main_shown = await shown_in(main_id);
+    await settle_focus({ keys_page_id: `${tag}_shown` });
+    await press_keys("Wc");
+    await poll_until("the window to close", async () => !(await window_open(closing.window_id)), { timeout_ms: 8000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify({ tabs: await tabs_with(tag), windows: await background(`browser.windows.getAll({ populate: true }).then((all) => all.map((win) => ({ id: win.id, tabs: win.tabs.map((tab) => [tab.url.slice(-24), tab.hidden, tab.active]) })))`) })}`);
+    });
+    const after = await tabs_with(tag);
+    const moved = after.filter((tab) => !tab.url.includes("_shown"));
+    expect(moved.length === 3, `the main window does not hold the three tabs: ${JSON.stringify(after)}`);
+    expect(
+      moved.every((tab) => tab.window_id === main_id && tab.hidden && tab.workspace === closing.workspace),
+      `a moved tab is shown, elsewhere or lost its value: ${JSON.stringify(moved)}`,
+    );
+    expect(moved.filter((tab) => tab.group === `${tag}_group`).length === 2, `the group did not move whole: ${JSON.stringify(moved)}`);
+    expect((await shown_in(main_id)) === main_shown, "the main window's shown workspace changed");
+    expect((await workspace_id(closing.name)) === closing.workspace, `the workspace ${closing.name} lost its name`);
+    await settle_focus({ tab_id: (await background(`browser.tabs.query({ active: true, windowId: ${main_id} }).then(([tab]) => tab.id)`)) });
+  });
+
+  // Every shown tab closes: the window stays open and shows its hidden workspace, whose own tabs all come back.
+  const last_tab_case = (name, tag, press) =>
+    run_case(name, async () => {
+      const { window_id, workspace, name: hidden_name } = await window_with_hidden_workspace(tag);
+      await settle_focus({ keys_page_id: `${tag}_shown` });
+      await press(tag);
+      await poll_until("the window to show its other workspace", async () => (await shown_in(window_id)) === workspace && (await tabs_with(`${tag}_shown`)).length === 0, { timeout_ms: 8000 });
+      const left = await tabs_with(tag);
+      expect(left.length === 3 && left.every((tab) => tab.window_id === window_id && !tab.hidden && tab.workspace === workspace), `the other workspace is not whole and shown: ${JSON.stringify(left)}`);
+      await poll_until("the closed workspace's name to drop", async () => (await workspace_id(`${tag}_shown`)) === null);
+      expect((await workspace_id(hidden_name)) === workspace, "the shown workspace lost its name");
+      await background(`browser.windows.remove(${window_id})`);
+    });
+  // A range needs two tabs, so a second one opens beside the first.
+  const range_close = (key) => async (tag) => {
+    await open_page("page", `${tag}_shown2`, { new_tab: true });
+    await press_keys("gv");
+    await expect_badge("TAB VISUAL");
+    await press_keys("k");
+    await poll_until("both shown tabs in the range", async () => (await background(`browser.tabs.query({ lastFocusedWindow: true, highlighted: true }).then((tabs) => tabs.length)`)) === 2);
+    await press_keys(key);
+  };
+  await last_tab_case("dd on the last shown tab shows the other workspace and keeps the window", "p58b_dd", () => press_keys("dd"));
+  await last_tab_case("3dd ends with the workspace and closes no tab of the one shown next", "p58b_count", () => press_keys("3dd"));
+  await last_tab_case("gv then d on every shown tab shows the other workspace and keeps the window", "p58b_gvd", range_close("d"));
+  await last_tab_case("gv then D on every shown tab shows the other workspace and keeps the window", "p58b_gvs", range_close("D"));
+  await last_tab_case("tgD on a group of every shown tab shows the other workspace and keeps the window", "p58b_tgd", async (tag) => {
+    const [shown] = await tabs_with(`${tag}_shown`);
+    await background(`browser.tabs.group({ tabIds: [${shown.id}], createProperties: { windowId: ${shown.window_id} } })`);
+    await settle_focus();
+    await press_keys("tgD");
+  });
+}

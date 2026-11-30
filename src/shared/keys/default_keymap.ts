@@ -279,7 +279,7 @@ const BASE_SECTIONS: KeymapConfig = {
     WD: { id: "tab.detach" },
     Wh: { id: "hint.run", args: { action: "window" }, label: "Click element in new window" },
     Wu: { id: "window.undo_close" },
-    // The w group works on workspaces. `wm` joins in a later change.
+    // The w group works on workspaces.
     ww: { id: "workspace.open", prompt: { param: "name" } },
     w1: { id: "workspace.slot", args: { slot: 1 }, label: "Workspace 1" },
     w2: { id: "workspace.slot", args: { slot: 2 }, label: "Workspace 2" },
@@ -293,6 +293,7 @@ const BASE_SECTIONS: KeymapConfig = {
     wn: { id: "workspace.new" },
     wr: { id: "workspace.rename", prompt: { param: "name" } },
     wx: { id: "workspace.close" },
+    wm: { id: "workspace.move", prompt: { param: "name" } },
     U: { id: "window.undo_close" },
 
     yy: { id: "copy.url", args: { format: "plain" } },

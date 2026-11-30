@@ -45,7 +45,8 @@ export function with_ids(entries: readonly WorkspaceEntry[], ids: Iterable<strin
 }
 
 // `workspace` is the tab value as read now. Undefined while Firefox has not restored it yet, or for a tab no workspace holds.
-export type WorkspaceTab = { id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; workspace: string | undefined };
+// `group_id` is -1 for a tab in no tab group.
+export type WorkspaceTab = { id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; workspace: string | undefined };
 
 export const workspaces_in = (tabs: readonly WorkspaceTab[]): Set<string> => new Set(tabs.flatMap((tab) => (tab.workspace === undefined ? [] : [tab.workspace])));
 
@@ -119,6 +120,25 @@ export function plan_close(target: string, window_active: string, tabs: readonly
   const others = tabs.filter((tab) => !tab.pinned && tab.workspace !== undefined && tab.workspace !== target);
   if (others.length === 0) return undefined;
   return { close: tabs.filter((tab) => !tab.pinned && tab.workspace === target).map((tab) => tab.id), show_first: target === window_active ? last_used(others)?.workspace : undefined };
+}
+
+// One step of a move between windows, in strip order so the tabs keep their order. A group moves whole only when every tab of it
+// moves. The moving tabs of a group that also holds other tabs go loose, because the other tabs must stay.
+export type MoveStep = { group: number } | { tab: number };
+
+export function plan_move(workspace_ids: ReadonlySet<string>, tabs: readonly WorkspaceTab[]): MoveStep[] {
+  const moves = (tab: WorkspaceTab) => !tab.pinned && tab.workspace !== undefined && workspace_ids.has(tab.workspace);
+  const whole = new Set(tabs.filter((tab) => tab.group_id !== -1 && moves(tab)).map((tab) => tab.group_id).filter((group) => tabs.every((tab) => tab.group_id !== group || moves(tab))));
+  const steps: MoveStep[] = [];
+  const moved_groups = new Set<number>();
+  for (const tab of tabs.filter(moves)) {
+    if (!whole.has(tab.group_id)) steps.push({ tab: tab.id });
+    else if (!moved_groups.has(tab.group_id)) {
+      moved_groups.add(tab.group_id);
+      steps.push({ group: tab.group_id });
+    }
+  }
+  return steps;
 }
 
 export type WorkspaceSlot = { slot: number; name: string };

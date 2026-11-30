@@ -49,7 +49,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `reload_clear.ts`: the clear scopes of `reload --clear` (`site` and `all`).
 - `scroll.ts`: the `scroll.*` commands: lines, pixels, pages, to and align.
 - `session.ts`: `session.save`, `session.open`, `session.delete` and `session.rename`, over a `SessionDeps` object.
-- `workspace.ts`: `workspace.new`, `workspace.switch` and `workspace.rename`, over `browser_workspaces` in `src/background/workspace_browser.ts`.
+- `workspace.ts`: the `workspace.*` commands (new, switch, slot, rename, open, move, close), over `browser_workspaces` in `src/background/workspace_browser.ts`.
 - `settings.ts`: `set`, `toggle` and `unset` (ids `settings.set`, `settings.toggle`, `settings.unset`), over the planners in `src/shared/settings_plan.ts`.
 - `tab.ts`: the `tab.*` commands: next, prev, undo_close, move, duplicate, detach, goto, alternate, pin, mute and more.
 - `tab_visual.ts`, `tab_act.ts`: `tab.visual` moves the tab range of `gv`, `tab.act` acts on the selected tabs (`close`, `pin`, `mute`, `reload`, `copy`, `group`, `attach`, `bookmark`).

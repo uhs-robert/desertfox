@@ -125,6 +125,7 @@ test("window.new turns an empty url into a blank window", async () => {
   const handlers = make_window_handlers({
     create: async (open) => void opened.push(open),
     close: async () => {},
+    move_hidden_workspaces_out: async () => {},
     restore_last_closed_window: async () => false,
     windows: async () => [],
     recent_window_ids: async () => [],
@@ -327,11 +328,29 @@ const attach_windows = (): WindowLike[] => [
   { id: 7, type: "normal", incognito: false, tabs: [{ active: true, title: "Recent", lastAccessed: 800 }] },
 ];
 
+test("window.close moves the hidden workspaces out first, and closes also when that move fails", async () => {
+  const log: string[] = [];
+  const fake = (move: () => Promise<void>) =>
+    make_window_handlers({
+      create: async () => {},
+      close: async (id) => void log.push(`close ${id}`),
+      move_hidden_workspaces_out: async (id) => (log.push(`move out ${id}`), move()),
+      restore_last_closed_window: async () => false,
+      windows: async () => [],
+      recent_window_ids: async () => [],
+      move_tabs_to_window: async () => {},
+    });
+  await fake(async () => {}).close(ctx);
+  await fake(async () => Promise.reject(new Error("refused"))).close(ctx);
+  assert.deepEqual(log, ["move out 2", "close 2", "move out 2", "close 2"]);
+});
+
 function attach_fake(windows: WindowLike[] = attach_windows(), recent_ids: number[] = []) {
   const log: string[] = [];
   const handlers = make_window_handlers({
     create: async () => {},
     close: async () => {},
+    move_hidden_workspaces_out: async () => {},
     restore_last_closed_window: async () => false,
     windows: async () => windows,
     recent_window_ids: async () => recent_ids,
