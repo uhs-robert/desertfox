@@ -4,7 +4,7 @@ import type { Outcome } from "../shared/messages/content.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
 import type { ListedTab } from "../shared/completion/tab_rows.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
-import { browser_tab_action_deps, move_tabs, reopen_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
+import { browser_tab_action_deps, group_lost_notice, move_tabs, reopen_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
 import type { TabActionDeps } from "../background/tab_actions.ts";
 import { browser_discard_deps, describe_result, set_unloaded } from "../background/tab_discard.ts";
 import type { DiscardDeps, SetUnloadedResult } from "../background/tab_discard.ts";
@@ -33,6 +33,8 @@ export type TabInfo = {
   muted: boolean;
   url: string | undefined;
   cookie_store_id: string | undefined;
+  // -1 or left out for a tab in no tab group.
+  group_id?: number;
 };
 
 export type TabDeps = TabActionDeps & {
@@ -260,7 +262,8 @@ export function make_tab_handlers(deps: TabDeps) {
       const { current } = await position_of(ctx);
       if (current.url === undefined || ctx.window_id === undefined) throw new RuntimeRefusal("this tab has no address to reopen");
       const cookie_store_id = await resolve_container_store_id(args.container, deps.find_container_store_id);
-      await reopen_in_container(deps, ctx.window_id, [current], cookie_store_id);
+      const { group_lost } = await reopen_in_container(deps, ctx.window_id, [current], cookie_store_id);
+      if (group_lost.length > 0) throw new RuntimeRefusal(group_lost_notice(group_lost.length));
     },
   };
 }
@@ -359,6 +362,7 @@ function to_tab_info(tab: browser.tabs.Tab): TabInfo {
     muted: tab.mutedInfo?.muted ?? false,
     url: tab.url,
     cookie_store_id: tab.cookieStoreId,
+    group_id: tab.groupId ?? -1,
   };
 }
 
