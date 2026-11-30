@@ -94,6 +94,8 @@ export function native_leaf(leaf: TreeLeaf, check_args: CheckCommandArgs, allowe
   const captured = capture === undefined ? undefined : CAPTURE_NATIVES[invocation.id];
   if (capture !== undefined && captured?.param !== capture) return undefined;
   const filled = check_args(invocation.id, captured ? { ...invocation.args, [captured.param]: captured.sample } : invocation.args);
+  // The module moves the PDF viewer's page where it is. Its args carry no place, so a leaf that opens a tab stays the page code's.
+  if (invocation.id === "page.follow" && filled?.["where"] !== "here") return undefined;
   const args = filled && check_module_args(invocation.id, filled);
   if (!args?.ok) return undefined;
   const { [captured?.param ?? ""]: _sample, ...kept } = args.value;

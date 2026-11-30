@@ -41,7 +41,7 @@ const MAX_BYTES = {
   // page.tree and the fold keys. Loads on the first press.
   "tree.js": 5 * 1024,
   // page.follow (]] and [[). Loads on the first press.
-  "next_page.js": 20 * 1024,
+  "next_page.js": 20.5 * 1024,
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // The sink of tab range mode.

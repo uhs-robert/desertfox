@@ -94,6 +94,17 @@ test("the page keys run in the module's frame script, with the count in `steps` 
   for (const keys of [["g", "F"], [";", "f", "F"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "frame.exit", args: {} }, keys.join(" "));
 });
 
+test("]] and [[ run in the module in place only: a leaf that opens a tab stays the page code's", () => {
+  const follow = (direction: string) => ({ native: "page.follow", args: { direction, steps: 1 }, count_rule: { param: "steps" } });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["]", "]"]), follow("next"));
+  assert.deepEqual(node_at(DEFAULT_TREE, ["[", "["]), follow("prev"));
+  const bound = scope_tree_of(compiled({ normal: { Q: { id: "page.follow", args: { direction: "next", where: "tab" } }, W: { id: "page.follow", args: { direction: "next", where: "here", steps: 4 } } } }), allowed, real_check);
+  assert.equal(node_at(bound, ["Q"]), undefined);
+  assert.deepEqual(node_at(bound, ["W"]), { ...follow("next"), args: { direction: "next", steps: 4 } });
+  assert.equal(check_module_args("page.follow", { direction: "last", steps: 1 }).ok, false);
+  assert.equal(check_module_args("page.follow", { direction: "next", steps: 1.5 }).ok, false);
+});
+
 test("the media keys run in the module, and a number value stays the page's", () => {
   const at = (keys: string[]) => JSON.parse(JSON.stringify(node_at(DEFAULT_TREE, keys)));
   const media = (action: string, value?: string, times?: number) => ({ native: "media.act", args: { action, ...(value !== undefined && { value }), ...(times !== undefined && { times }) }, count_rule: { param: "times" } });
