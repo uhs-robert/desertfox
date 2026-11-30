@@ -2,7 +2,7 @@
 // Also: the module recognises gB from the binding the extension lists, the labels' letters never reach the popup walk, the prompt's field keeps its letters, and a dialog that closes mid-session takes the labels and the hold away.
 import { module_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["hints", "toolbar"];
+export const areas = ["hints", "toolbar", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const LIBRARY = `Services.wm.getMostRecentWindow("Places:Organizer")`;

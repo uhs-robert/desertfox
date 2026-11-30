@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { install_temporary_addon } from "./rdp.mjs";
 import { make_article, module_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["hints", "bundles"];
+export const areas = ["hints", "bundles", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 // LAYERS.hints in src/shared/layers.ts, which the test cannot import.
