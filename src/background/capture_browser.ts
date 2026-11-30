@@ -2,9 +2,11 @@
 
 import { RuntimeRefusal } from "../shared/command.ts";
 import { LAYER_ATTRIBUTE, LAYERS } from "../shared/layers.ts";
-import { ignore_refusal, refused_as } from "../shared/swallow.ts";
-import { send_to_tab } from "./browser_deps.ts";
-import type { CaptureDeps, CaptureTab, PixelSize } from "./capture_actions.ts";
+import { best_effort, ignore_refusal, refused_as } from "../shared/swallow.ts";
+import type { ImageAction, Outcome } from "../shared/messages/content.ts";
+import { send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
+import { run_capture } from "./capture_actions.ts";
+import type { CaptureDeps, CaptureNotice, CaptureTab, PixelSize } from "./capture_actions.ts";
 import { ask_page_bundle } from "./selection_ask.ts";
 
 declare const browser: MessagingBrowser;
@@ -82,3 +84,53 @@ export async function capture_tab_of(tab_id: number): Promise<CaptureTab | undef
   const [tab, zoom] = await Promise.all([ignore_refusal(browser.tabs.get(tab_id)), ignore_refusal(browser.tabs.getZoom(tab_id))]);
   return tab && { id: tab_id, url: tab.url, incognito: tab.incognito, zoom: zoom ?? 1, view: tab.width && tab.height ? { width: tab.width, height: tab.height } : undefined };
 }
+
+// The picked box belongs to the document that showed it. A reload, a link, a login at the same address or a Back puts another document in its place, and the image would show that one. A hash or `pushState` change keeps the document, so its pick stands.
+export function on_same_document(deps: CaptureDeps, document_id: string | undefined, document_now: (tab_id: number) => Promise<string | undefined>): CaptureDeps {
+  const check = async (tab_id: number): Promise<void> => {
+    if ((await document_now(tab_id)) !== document_id) throw new RuntimeRefusal("The page changed before the capture");
+  };
+  return {
+    ...deps,
+    capture: async (tab_id, rect) => {
+      await check(tab_id);
+      const image = await deps.capture(tab_id, rect);
+      await check(tab_id);
+      return image;
+    },
+  };
+}
+
+export type PickedCapture = Extract<ImageAction, { rect: unknown }>;
+export const is_picked_capture = (request: ImageAction): request is PickedCapture => request.action === "screenshot" || request.action === "screenshot_file";
+
+// What the message says of the pick. The sender's own document is the baseline, taken from the message with no wait after the pick. The guard asks which document its frame holds now, and a navigation of the top page ends every frame under it.
+export type PickSender = { tab_id: number | undefined; frame_id: number | undefined; document_id: string | undefined };
+
+export type PickedPorts = {
+  find_tab: (tab_id: number) => Promise<CaptureTab | undefined>;
+  document_of: (tab_id: number, frame_id: number) => Promise<string | undefined>;
+  show_notice: (tab_id: number, notice: CaptureNotice) => Promise<void>;
+};
+
+// The request comes from a page script, so `run_capture` checks the rect.
+export async function capture_picked(deps: CaptureDeps, request: PickedCapture, sender: PickSender, ports: PickedPorts): Promise<Outcome> {
+  try {
+    const tab = sender.tab_id === undefined ? undefined : await ports.find_tab(sender.tab_id);
+    const { frame_id } = sender;
+    if (!tab || frame_id === undefined) throw new RuntimeRefusal("The tab is gone");
+    const notice = await run_capture(on_same_document(deps, sender.document_id, (tab_id) => ports.document_of(tab_id, frame_id)), tab, { rect: request.rect }, request.action === "screenshot" ? "clipboard" : "file");
+    // The image is on the clipboard or on disk by now, so a notice that fails changes nothing about the pick.
+    await best_effort(ports.show_notice(tab.id, notice));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error instanceof RuntimeRefusal ? error.message : "The screenshot failed" };
+  }
+}
+
+export const capture_picked_in_browser = (request: PickedCapture, sender: PickSender): Promise<Outcome> =>
+  capture_picked(capture_deps, request, sender, {
+    find_tab: capture_tab_of,
+    document_of: step_routes.document_of,
+    show_notice: (id, notice) => show_toast_on_tab({ tab_id: id }, "page.screenshot", notice.message, notice.kind),
+  });

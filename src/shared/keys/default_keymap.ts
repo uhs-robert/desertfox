@@ -406,6 +406,7 @@ const BASE_SECTIONS: KeymapConfig = {
     ";a": { id: "hint.run", args: { filter: "every" }, label: "Click every element", variant_label: "Every element" },
     ";t": { id: "hint.run", args: { filter: "prose" }, label: "Click text", variant_label: "Text" },
     ";s": { id: "hint.run", args: { action: "grab_swipe", filter: "swipeable" }, label: "Swipe a carousel or slider with the keys" },
+    ";S": { id: "hint.run", args: { action: "screenshot", filter: "blocks" }, label: "Screenshot an element" },
     ";i": { id: "hint.run", args: { filter: "inputs" }, label: "Click input", variant_label: "Input" },
     ";l": { id: "hint.run", args: { filter: "links" }, label: "Click link", variant_label: "Link" },
     ";I": { id: "hint.run", args: { filter: "images" }, label: "Open image in new tab", variant_label: "Image" },

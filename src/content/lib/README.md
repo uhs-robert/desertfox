@@ -15,6 +15,7 @@ Code that more than one bundle, or `content.js` and a bundle, needs. The import 
 - `heading_match.ts`: which elements count as headings (`is_heading`, `rendered_text`). A leaf under `candidates.ts` and `headings.ts`.
 - `headings.ts`: the page's headings for the `heading` command and the `page.heading` jumps, and for `]]`.
 - `hover.ts`: the one hovered element, moved like a real pointer. It outlives the hint session.
+- `page_box.ts`: the box of an element on the top page, through its frames, for a screenshot pick.
 - `follow.ts`: repositions an overlay on the next animation frame after a scroll or resize. The `hints` labels and the `item` box read it.
 - `leave_watch.ts`: the jump list's watch of the page being left, armed once per document by the `page`, `hints` or `next_page` bundle.
 - `clipboard.ts`: the clipboard handler code of `site_actions` and the `editor` copy path.

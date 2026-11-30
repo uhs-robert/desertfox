@@ -682,6 +682,10 @@ test("a module with the hint_grab feature maps ;gg to the grab of a draggable el
   assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "draggable", rapid: true }, true, true, true, true, true, true, true, true, true), refused);
 });
 
+test("the screenshot picks of ;S have no route on a locked page and keep the usual notice", () => {
+  for (const action of ["screenshot", "screenshot_file"]) assert.equal(page_hint_choice_of({ action, filter: "blocks" }, true, true, true, true, true, true, true, true, true, true, true).ok, false, action);
+});
+
 test("a module with the hint_grab_move feature also maps the other ;g sources and the ;G keys, and never a link, the target pass or a rapid grab", () => {
   const keymap = compiled();
   const refused = { ok: false, problem: "This hint does not run on this page" };

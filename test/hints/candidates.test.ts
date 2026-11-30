@@ -50,6 +50,18 @@ test("an empty custom selector finds nothing", () => {
   assert.deepEqual(collect(root_of([{ name: "top", local: "a", href: true }]), query_for("custom", undefined)), []);
 });
 
+test("the blocks filter labels the boxes worth a picture and no link or button", () => {
+  const selector = query_for("blocks", undefined).selector;
+  for (const tag of ["table", "pre", "figure", "blockquote", "article", "img"]) assert.ok(selector.split(", ").includes(tag), tag);
+  assert.doesNotMatch(selector, /a\[href\]|button/);
+});
+
+test("the blocks filter skips an icon under 24 px, as the images filter does", () => {
+  const box = (side: number) => ({ getBoundingClientRect: () => ({ width: side, height: side }) }) as unknown as Element;
+  const test_of = query_for("blocks", undefined).test!;
+  assert.deepEqual([test_of(box(16)), test_of(box(24)), test_of(box(300))], [false, true, true]);
+});
+
 test("each filter has its own selector", () => {
   assert.equal(query_for("links", undefined).selector, "a[href]");
   assert.match(query_for("inputs", undefined).selector, /textarea/);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checked_rect, clamp_rect, MAX_CAPTURE_AREA_PX, MAX_CAPTURE_SIDE_PX, png_size, run_capture, screenshot_file_name } from "../../src/background/capture_actions.ts";
+import { checked_rect, clamp_rect, in_turn, MAX_CAPTURE_AREA_PX, MAX_CAPTURE_SIDE_PX, png_size, run_capture, screenshot_file_name } from "../../src/background/capture_actions.ts";
 import type { CaptureArea, CaptureDeps, CaptureTarget, PageRect } from "../../src/background/capture_actions.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 
@@ -23,12 +23,13 @@ const drawn = (width: number, height: number): ArrayBuffer => {
 };
 
 // A browser that draws at `scale`. A protected page answers a rect with one px, and the visible part with a small blurred image, as Firefox does.
-function fake({ scale = 1, is_protected = false, page_rect = undefined as unknown, capture_answer = undefined as string | undefined, capture_throws = false, url = "https://example.com/a", set_fails = false, save_fails = false, zoom = 1, view = undefined as { width: number; height: number } | undefined } = {}) {
+function fake({ scale = 1, is_protected = false, page_rect = undefined as unknown, capture_answer = undefined as string | undefined, capture_throws = false, throw_on_capture = undefined as number | undefined, url = "https://example.com/a", set_fails = false, save_fails = false, zoom = 1, view = undefined as { width: number; height: number } | undefined } = {}) {
   const log = { rects: [] as (PageRect | undefined)[], copied: [] as ArrayBuffer[], saved: [] as [string, boolean][], page_asks: 0, steps: [] as string[] };
   const deps: CaptureDeps = {
     page_rect: async () => ((log.page_asks += 1), page_rect),
     capture: async (_tab_id, rect) => {
       log.steps.push("capture");
+      if (log.steps.filter((step) => step === "capture").length === throw_on_capture) throw new Error("tab closed");
       if (capture_throws && log.rects.length > 0) throw new Error("tab closed");
       log.rects.push(rect);
       if (capture_answer !== undefined && log.rects.length > 1) return capture_answer;
@@ -49,7 +50,7 @@ function fake({ scale = 1, is_protected = false, page_rect = undefined as unknow
     now: () => AT,
   };
   const run = (area: CaptureArea, target: CaptureTarget = "clipboard", incognito = false) => run_capture(deps, { id: 7, url, incognito, zoom, view }, area, target);
-  return { run, log };
+  return { run, log, deps };
 }
 
 const refused = (run: Promise<unknown>, message: RegExp) => assert.rejects(run, (error) => error instanceof RuntimeRefusal && message.test(error.message));
@@ -179,4 +180,58 @@ test("DesertFox's own layers are hidden for the capture alone, and shown again w
   const failing = fake({ capture_throws: true });
   await refused(failing.run("visible"), /Could not capture/);
   assert.deepEqual(failing.log.steps, ["capture", "hide", "capture", "show"]);
+});
+
+const only_layers = (steps: string[]) => steps.filter((step) => step === "hide" || step === "show");
+
+test("two captures of one tab at once take turns for the layers, so the second never meets them shown again", async () => {
+  const { run, log } = fake();
+  const results = await Promise.all([run("visible"), run({ rect: { x: 0, y: 0, width: 10, height: 10 } }, "file")]);
+  assert.deepEqual(results.map((notice) => notice.message), ["Screenshot copied", "Screenshot saved"]);
+  assert.deepEqual(only_layers(log.steps), ["hide", "show", "hide", "show"]);
+});
+
+test("a capture that fails does not stop the one queued behind it", async () => {
+  // Both scale probes come first, then the first run's real capture (the third call) fails.
+  const { run, log } = fake({ throw_on_capture: 3 });
+  const [first, second] = await Promise.allSettled([run("visible"), run("visible")]);
+  assert.equal(first.status, "rejected");
+  assert.equal(second.status, "fulfilled");
+  assert.equal(log.copied.length, 1);
+  assert.deepEqual(only_layers(log.steps), ["hide", "show", "hide", "show"]);
+});
+
+test("a save that never ends holds up no other capture, in its tab or another", async () => {
+  const stuck = new Promise<void>(() => {});
+  const log: string[] = [];
+  const deps = (name: string, save: () => Promise<void>) => ({ ...fake().deps, save: async () => (log.push(`${name} save`), save()) });
+  void run_capture(deps("a", () => stuck), { id: 7, url: "https://example.com/a", incognito: false, zoom: 1, view: undefined }, "visible", "file");
+  const notice = await run_capture(deps("b", async () => {}), { id: 7, url: "https://example.com/b", incognito: false, zoom: 1, view: undefined }, "visible", "file");
+  const other_tab = await run_capture(deps("c", async () => {}), { id: 8, url: "https://example.com/c", incognito: false, zoom: 1, view: undefined }, "visible", "file");
+  assert.equal(notice.message, "Screenshot saved");
+  assert.equal(other_tab.message, "Screenshot saved");
+  assert.deepEqual(log, ["a save", "b save", "c save"]);
+});
+
+test("a turn that never settles holds up its own tab only until the wait ends, and not another tab", async () => {
+  const order: string[] = [];
+  void in_turn(1, () => new Promise<void>(() => {}), 20);
+  const same_tab = in_turn(1, async () => void order.push("same tab"), 20);
+  await in_turn(2, async () => void order.push("other tab"), 20);
+  assert.deepEqual(order, ["other tab"]);
+  await same_tab;
+  assert.deepEqual(order, ["other tab", "same tab"]);
+});
+
+test("a turn waits for the one before it in its tab", async () => {
+  const order: string[] = [];
+  const first = in_turn(3, () => new Promise<void>((resolve) => setTimeout(() => (order.push("first"), resolve()), 10)), 1000);
+  await Promise.all([first, in_turn(3, async () => void order.push("second"), 1000)]);
+  assert.deepEqual(order, ["first", "second"]);
+});
+
+test("the reason of a refusal that a page guard gives reaches the caller", async () => {
+  const { deps } = fake();
+  const refusing: CaptureDeps = { ...deps, capture: async () => { throw new RuntimeRefusal("The page changed before the capture"); } };
+  await refused(run_capture(refusing, { id: 7, url: "https://example.com/a", incognito: false, zoom: 1, view: undefined }, "visible", "clipboard"), /The page changed before the capture/);
 });
