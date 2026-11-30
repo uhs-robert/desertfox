@@ -691,7 +691,7 @@ const POPUP_KEYS: ModeBindings = {
   "?": { id: "help.whichkey", label: "Show the keys" },
 };
 
-// The keys for Firefox's DevTools, one per row of the module's own DevTools keys, plus gg and G. This mode never runs in a page. The extension writes these rows into the module's state, and no module reads them yet.
+// The keys for Firefox's DevTools, the module's own DevTools keys plus gg, G and ?. This mode never runs in a page. The extension writes these rows into the module's state, and no module reads them yet.
 const DEVTOOLS_KEYS: ModeBindings = {
   j: { id: "devtools.move", args: { direction: "down" }, label: "Next row" },
   k: { id: "devtools.move", args: { direction: "up" }, label: "Previous row" },

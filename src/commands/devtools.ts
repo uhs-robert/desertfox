@@ -53,7 +53,7 @@ define("devtools.search", {
   completion: "hidden",
   modes: ["devtools"],
   label: "Search the Inspector",
-  intent: "Search the HTML in the Inspector: focus the search box, or go to the next or previous match.",
+  intent: "Search the HTML in the Inspector. The steps focus the search box, or go to the next or previous match.",
   params: [
     {
       name: "step",
