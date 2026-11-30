@@ -101,4 +101,33 @@ export async function run_cases(context) {
     await press_keys("n");
     await focus_is(1, "n to move on with the kept text");
   });
+
+  // A theme can paint over the highlight: a rule on container tabs that is more specific than the module's. The stand-in rule below sets a background color and image, so the highlight has to draw in another property.
+  await run_case("a match on a container tab still shows its fill under a theme that paints container tabs, and the current match has a ring on top", async () => {
+    const theme_sheet = `data:text/css,${encodeURIComponent("#tabbrowser-tabs[orient=vertical] .tabbrowser-tab[usercontextid] > .tab-stack > .tab-background { background-color: transparent !important; background-image: linear-gradient(transparent, transparent) !important; }")}`;
+    const sheet_service = `Components.classes["@mozilla.org/content/style-sheet-service;1"].getService(Components.interfaces.nsIStyleSheetService)`;
+    await chrome(`(async () => { const s = ${sheet_service}; s.loadAndRegisterSheet(Services.io.newURI(${JSON.stringify(theme_sheet)}), s.USER_SHEET); })()`);
+    const container_tab = () => chrome(`(async () => { const w = ${W}; return w.gBrowser.tabs.findIndex((tab) => tab.userContextId === 1); })()`);
+    try {
+      await chrome(`(async () => { const w = ${W}; w.gBrowser.addTrustedTab("data:text/html,<title>p56container</title>", { userContextId: 1 }); })()`);
+      await poll_until("the container tab to join the strip", async () => (await container_tab()) === 3, { timeout_ms: 5000 });
+      await fresh();
+      await find_line("p56container");
+      await marks_are([false, false, false, true], "the typed text to highlight the container tab alone");
+      const paint = () =>
+        chrome(`(async () => { const w = ${W}; const style = w.getComputedStyle(w.gBrowser.tabs[3].querySelector(".tab-background")); return { box_shadow: style.boxShadow, background_color: style.backgroundColor, background_image: style.backgroundImage }; })()`);
+      const matched = await paint();
+      expect(matched.background_color === "rgba(0, 0, 0, 0)" && matched.background_image.includes("linear-gradient"), `the theme rule did not reach the container tab, so the test proves nothing: ${JSON.stringify(matched)}`);
+      expect(/inset/.test(matched.box_shadow) && matched.box_shadow !== "none", `the match shows no fill on the container tab: ${JSON.stringify(matched)}`);
+      await press_keys("-k", "Return");
+      await line_closed("Enter to close the line");
+      await focus_is(3, "Enter to focus the container tab");
+      const current = await paint();
+      expect(current.box_shadow.split("inset").length - 1 === 2 && current.box_shadow !== matched.box_shadow, `the current match has no ring beside the fill: ${JSON.stringify({ matched, current })}`);
+      await press_keys("-k", "Escape");
+      await marks_are([false, false, false, false], "Escape in the strip to clear the highlight");
+    } finally {
+      await chrome(`(async () => { const w = ${W}; const s = ${sheet_service}; s.unregisterSheet(Services.io.newURI(${JSON.stringify(theme_sheet)}), s.USER_SHEET); const tab = w.gBrowser.tabs.find((candidate) => candidate.userContextId === 1); if (tab) w.gBrowser.removeTab(tab); })()`);
+    }
+  });
 }
