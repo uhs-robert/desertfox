@@ -168,7 +168,7 @@ export function compile_config(input: CompileInput): CompileOutput {
     for (const [mode, binds] of Object.entries(rule.keymap ?? {})) check_site_binds(binds, `keymap "${mode}" `, mode, site, input, warnings);
     for (const [name, mode] of Object.entries(rule.modes ?? {})) check_site_binds(mode.bind, `mode "${name}" `, "normal", site, input, warnings);
   }
-  warn_unknown_modes(compiled.site_rules ?? [], compiled.modes.normal, warnings);
+  warn_unknown_modes(compiled.site_rules ?? [], { normal: compiled.modes.normal, browser: compiled.modes.browser }, warnings);
   fill_parent_runs(compiled, input);
   const selects_with_arrows = compiled.frame_site_globals?.item_select === "arrows" || (compiled.site_rules ?? []).some((rule) => rule.values?.["item_select"] === "arrows");
   const select_keys = selects_with_arrows ? item_select_keys(input.get_command, input.enum_sources) : undefined;
@@ -214,7 +214,7 @@ function check_site_binds(binds: Record<string, SiteBind> | undefined, column_sc
 const choices_of = (leaf: TreeLeaf): TreeLeaf[] => (leaf.otherwise ? [leaf, ...choices_of(leaf.otherwise)] : [leaf]);
 
 // A `mode.site` bind that names a mode no site row defines does nothing on any page. Rows merge by mode name across sites, so the check is over every row, and it only warns. The keymap's normal mode is checked too, because a key there can start a mode as well.
-function warn_unknown_modes(rules: readonly SiteRule[], normal: TreeBranch | undefined, warnings: string[]): void {
+function warn_unknown_modes(rules: readonly SiteRule[], trees: Record<string, TreeBranch | undefined>, warnings: string[]): void {
   const defined = new Set(rules.flatMap((rule) => Object.keys(rule.modes ?? {})));
   const check = (owner: string, tokens: readonly string[], leaf: TreeLeaf) => {
     for (const { invocation } of leaf.steps) {
@@ -222,11 +222,11 @@ function warn_unknown_modes(rules: readonly SiteRule[], normal: TreeBranch | und
       if (typeof name === "string" && name !== "off" && !defined.has(name)) warnings.push(`${owner}: bind "${tokens.join("")}" starts the site mode "${name}", which no site row defines`);
     }
   };
-  const walk = (node: TreeNode, tokens: readonly string[]) => {
-    if (node.kind === "leaf") check("normal", tokens, node);
-    else for (const [token, child] of Object.entries(node.children)) walk(child, [...tokens, token]);
+  const walk = (owner: string, node: TreeNode, tokens: readonly string[]) => {
+    if (node.kind === "leaf") check(owner, tokens, node);
+    else for (const [token, child] of Object.entries(node.children)) walk(owner, child, [...tokens, token]);
   };
-  if (normal) walk(normal, []);
+  for (const [owner, tree] of Object.entries(trees)) if (tree) walk(owner, tree, []);
   for (const rule of rules) {
     for (const { tokens, leaf } of [...Object.values(rule.bind ?? {}), ...Object.values(rule.keymap ?? {}).flatMap((binds) => Object.values(binds)), ...Object.values(rule.modes ?? {}).flatMap((mode) => Object.values(mode.bind))]) for (const choice of choices_of(leaf)) check("site_rules", tokens, choice);
   }

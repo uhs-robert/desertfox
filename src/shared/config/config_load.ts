@@ -4,7 +4,7 @@
 import { apply_edits, CONFIG_FORMAT_VERSION, effective_settings, NO_EDITS, with_fallback_engines } from "../config.ts";
 import type { MergedConfig, SettingEdits, SettingOverrides, Settings, SnippetEntry } from "../config.ts";
 import { valid_quickmark_entries } from "../quickmark_names.ts";
-import { is_setting_name, SETTING_SPECS } from "../settings_schema.ts";
+import { is_setting_name, SETTING_SPECS, without_retired_values } from "../settings_schema.ts";
 import type { ConfigFiles } from "../config_build/source_files.ts";
 import { FILES_CONFIG_STORAGE_KEY, FILES_SOURCE_STORAGE_KEY, LAYERED_CONFIG_STORAGE_KEY, SAVED_SETTINGS_STORAGE_KEY, TEMP_SETTINGS_STORAGE_KEY } from "./storage_keys.ts";
 
@@ -56,7 +56,7 @@ function is_usable_snippet(candidate: unknown): candidate is SnippetEntry {
 // `build-config` refuses a bad setting, but a hand-edited or older stored files config can still hold one. Dropping it lets the default apply.
 function checked_file_settings(stored: unknown, source: ConfigSource, warnings: string[]): Partial<Settings> {
   if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return {};
-  const kept = Object.entries(stored).filter(([name, value]) => {
+  const kept = Object.entries(without_retired_values(stored)).filter(([name, value]) => {
     if (!is_setting_name(name)) {
       warnings.push(`config (${source}): setting ${name} skipped, no setting has that name`);
       return false;
@@ -131,7 +131,7 @@ export async function load_files_source(): Promise<FilesSource> {
 // Keeps what the schema accepts. A stored value that no longer passes, from an older version, is dropped rather than trusted.
 export function checked_edit_layer(stored: unknown): SettingOverrides {
   if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return {};
-  const kept = Object.entries(stored).filter(([name, value]) => is_setting_name(name) && SETTING_SPECS[name].settable && SETTING_SPECS[name].check(value));
+  const kept = Object.entries(without_retired_values(stored)).filter(([name, value]) => is_setting_name(name) && SETTING_SPECS[name].settable && SETTING_SPECS[name].check(value));
   return Object.fromEntries(kept) as SettingOverrides;
 }
 

@@ -304,6 +304,16 @@ function spec_of(name: SettingName, row: SettingRow): SettingSpec {
   return { ...rule, is_list: row.kind === "text_list" || row.kind === "enum_list", settable: row.settable !== false, is_toggle: row.kind === "boolean" };
 }
 
+// Built-in row names that no longer exist. A list saved or written by an older version may still hold one, so every read of stored or file settings strips them, and the other names stay. A newly written list (`:set`) is not read through this, so it still fails the check.
+const RETIRED_SITE_ROW_NAMES: readonly unknown[] = ["arrow"];
+
+export function without_retired_values<T>(settings: T): T {
+  if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return settings;
+  const rows = (settings as Record<string, unknown>).default_site_rows_off;
+  if (!Array.isArray(rows) || !rows.some((name) => RETIRED_SITE_ROW_NAMES.includes(name))) return settings;
+  return { ...settings, default_site_rows_off: rows.filter((name) => !RETIRED_SITE_ROW_NAMES.includes(name)) };
+}
+
 export const SETTING_NAMES = Object.keys(SETTINGS_TABLE) as SettingName[];
 const BROWSER_KEPT_KINDS: ReadonlySet<string> = new Set(["site_table", "text_table"]);
 
