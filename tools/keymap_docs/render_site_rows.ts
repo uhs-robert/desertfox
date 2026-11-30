@@ -18,7 +18,6 @@ function describe_step(step: BoundInvocation, command: CommandDef | undefined): 
   if (step.intent) return step.intent.replace(/\.$/, "");
   if (step.id === "page.send_key") return `Press ${args.ctrl ? "Ctrl+" : ""}${args.shift ? "Shift+" : ""}${String(args.key)} in the page`;
   if (step.id === "page.clipboard") return `${capitalized(String(args.action))} in the page`;
-  if (step.id === "page.arrow") return `Press the ${String(args.direction)} arrow on the focused control`;
   if (step.id === "mode.site") return args.name === "off" ? "End the mode" : `Start the ${String(args.name)} mode`;
   const choices = (command?.params ?? []).flatMap((param) => (param.type === "enum" && param.value_labels && typeof args[param.name] === "string" ? [param.value_labels[args[param.name] as string]] : []));
   if (step.id === "page.item") return `Go ${choices.join(" ")}`;

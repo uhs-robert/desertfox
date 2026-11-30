@@ -6,7 +6,6 @@ import { test } from "node:test";
 // Test files from before the rule that break it. The list only shrinks: rename or move a file and delete its entry.
 const ALLOWED_MISFITS: string[] = [
   "amazon_row.test.ts",
-  "arrow_mode.test.ts",
   "build_config_cli.test.ts",
   "bundle_handlers.test.ts",
   "capture_branch.test.ts",

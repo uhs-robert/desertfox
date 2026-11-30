@@ -2,8 +2,6 @@
 
 import type { PageHostApi } from "../bundle_host.ts";
 import { queued_in_page, send_key_queued } from "../lib/send_key.ts";
-import { arrow_queued } from "./arrow.ts";
-import type { ArrowArgs } from "./arrow.ts";
 import { clipboard_action, paste_through_clipboard_api } from "../lib/clipboard.ts";
 
 type SiteActionsWindow = { desertfox_host?: PageHostApi; desertfox_site_actions_ready?: true };
@@ -14,8 +12,5 @@ const host = site_actions.desertfox_host;
 if (!site_actions.desertfox_site_actions_ready && host) {
   site_actions.desertfox_site_actions_ready = true;
   host.register_handler_("page.send_key", (args) => send_key_queued(document, args, (type, init) => new KeyboardEvent(type, init)));
-  host.register_handler_("page.arrow", (args) =>
-    arrow_queued({ focused: host.focused_, scroll_by: host.scroll_by_, make_event: (type, init) => new KeyboardEvent(type, init) }, args as unknown as ArrowArgs),
-  );
   host.register_handler_("page.clipboard", (args) => queued_in_page(() => clipboard_action(document, args, paste_through_clipboard_api)));
 }

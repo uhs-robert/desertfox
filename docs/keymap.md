@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 591 (normal 296, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 5)
+bound: 590 (normal 296, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4)
 
 ### normal
 
@@ -744,7 +744,6 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `<A-j>` | `tab.next` | Next tab |
 | `<A-k>` | `tab.prev` | Previous tab |
 | `<A-,>` | `browser.focus_page` | Focus page |
-| `<A-l>` | `mode.site --toggle arrow` | Arrow mode |
 | `<A-o>` | `mode.normal_once` | One normal command |
 
 <!-- END generated -->
