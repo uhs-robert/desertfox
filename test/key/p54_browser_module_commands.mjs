@@ -137,7 +137,7 @@ export async function run_cases(context) {
       on_teardown(() => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) for (const tab of w.gBrowser.tabs) w.FullZoom.reset(tab.linkedBrowser); })()`));
       await press_keys("zi");
       if (url === pdf_url) {
-        // The browser's zoom does not reach the PDF viewer's own scale, so the case checks only that the module sent zi on, and reads what became of it.
+        // The browser's zoom does not reach the PDF viewer's own scale, so the case checks only that the module sent zi on, and reads what became of it. p54_browser_module_zoom checks the scale.
         const sent = async () => ((await session_value("desertfox_browser_module_from_module")) ?? []).find((message) => message.kind === "run" && message.args.keys === "z i");
         await poll_until("the module to send zi", async () => !!(await sent()));
         const id = (await sent()).id;
