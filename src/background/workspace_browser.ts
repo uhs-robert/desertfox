@@ -3,12 +3,14 @@
 
 import { RuntimeRefusal } from "../shared/command.ts";
 import { WORKSPACE_MOVING_STORAGE_KEY, WORKSPACE_SEEN_STORAGE_KEY, WORKSPACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
-import { ignore_refusal, warn_and_go } from "../shared/swallow.ts";
+import { ignore_refusal, refused_as, warn_and_go } from "../shared/swallow.ts";
+import type { SessionItem } from "../shared/messages/content.ts";
+import { session_age } from "./session_store.ts";
 import type { SessionStorage } from "./session_store.ts";
 import { create_write_queue } from "./store_turns.ts";
 import { read_recent_window_ids } from "./window_focus.ts";
 import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, leaving_groups, number_as_name, plan_close, plan_move, plan_reconcile, plan_send, plan_switch, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_registry, registry_value, reorder_numbers, tabs_left_behind, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
-import type { ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceSlot, WorkspaceTab } from "./workspaces.ts";
+import type { ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceTab } from "./workspaces.ts";
 
 export type WorkspaceDeps = {
   // Undefined for a window that is gone.
@@ -24,7 +26,9 @@ export type WorkspaceDeps = {
   read_previous: (window_id: number) => Promise<string | undefined>;
   write_previous: (window_id: number, workspace: string) => Promise<void>;
   // What the tabs of a window say that the tab list does not. By tab id, for the tabs the window holds.
-  tab_facts: (window_id: number) => Promise<Map<number, { audible: boolean }>>;
+  tab_facts: (window_id: number) => Promise<Map<number, { audible: boolean; title: string }>>;
+  // Tab group id to title, for the groups of a window.
+  group_titles: (window_id: number) => Promise<Map<number, string>>;
   hide: (tab_ids: number[]) => Promise<void>;
   show: (tab_ids: number[]) => Promise<void>;
   activate: (tab_id: number) => Promise<void>;
@@ -58,6 +62,29 @@ type MovingTabs = Record<string, string>;
 type Place = { window_id: number; shown: boolean };
 
 export const NO_WORKSPACES = "This window has no workspaces. Start one with :workspace.new";
+
+const TITLE_COLUMNS = 40;
+const GROUPS_NAMED = 2;
+// Counts letters, not code units, so a cut never splits a surrogate pair.
+const cut = (text: string, columns: number) => {
+  const letters = [...text];
+  return letters.length > columns ? `${letters.slice(0, columns - 1).join("")}…` : text;
+};
+
+// A picker row: the number in the tag cell, and in the description where the workspace is when this window does not hold it (first, so a narrow line keeps it), then what it holds.
+export function picker_item(row: WorkspaceRow, now: number): SessionItem {
+  const { groups, last_title, last_used } = row.detail ?? { groups: [], last_title: undefined, last_used: undefined };
+  const named = groups.slice(0, GROUPS_NAMED).join(", ");
+  const parts = [
+    ...(row.muted ? ["shown in another window"] : row.here ? [] : ["in another window"]),
+    `${row.count} ${row.count === 1 ? "tab" : "tabs"}`,
+    ...(row.sound ? ["sound"] : []),
+    ...(groups.length > 0 ? [`groups ${named}${groups.length > GROUPS_NAMED ? ` +${groups.length - GROUPS_NAMED}` : ""}`] : []),
+    ...(last_title ? [`last "${cut(last_title, TITLE_COLUMNS)}"`] : []),
+    ...(last_used === undefined ? [] : [session_age(last_used, now)]),
+  ];
+  return { name: row.name, description: parts.join(", "), tag: `#${row.num}`, ...(row.muted && { muted: true as const }) };
+}
 
 export function create_workspaces(deps: WorkspaceDeps) {
   const window_turns = new Map<number, ReturnType<typeof create_write_queue>>();
@@ -137,7 +164,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
       const needs_numbers = [...present].some((id) => !entries.some((entry) => entry.id === id)) || entries.some((entry) => entry.num === undefined && present.has(entry.id)) || new Set(held).size !== held.length;
       const live = needs_numbers ? new Set([...(await numbered_live()), ...present]) : new Set<string>();
       const kept = entries.filter((entry) => !gone.includes(entry.id) || elsewhere.has(entry.id));
-      const numbered = needs_numbers ? with_ids(with_numbers(kept, live), present, live) : kept;
+      const numbered = needs_numbers ? with_ids(with_numbers(kept, live), present, { live, named: new Set([...(await live_ids()), ...present]) }) : kept;
       if (numbered.length !== entries.length || numbered.some((entry, at) => entry !== entries[at])) await write_entries(numbered);
     });
 
@@ -509,32 +536,39 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
   // Every live workspace of every window, by number, as the asker's window sees it. No turn and no cache: a list that is a moment old is
   // harmless, and the `w` panel must not wait behind a switch. The windows are read at once. A private asker (undefined) gets nothing.
-  async function rows_now(asker_window: number | undefined): Promise<WorkspaceRow[]> {
+  async function rows_now(asker_window: number | undefined, { detail = false } = {}): Promise<WorkspaceRow[]> {
     if (asker_window === undefined) return [];
     const reads = await Promise.all(
-      (await deps.normal_window_ids()).map(async (window_id) => {
-        const shown = await deps.read_active(window_id);
-        if (shown === undefined) return undefined;
-        const [tabs, facts] = await Promise.all([tagged_tabs(window_id), deps.tab_facts(window_id)]);
-        return { window_id, shown, tabs: tabs.filter((tab) => tab.workspace !== undefined && !tab.pinned), facts };
-      }),
+      (await deps.normal_window_ids()).map((window_id) =>
+        // A window that closes during the read refuses a call and has no rows then. Anything else is our own bug, so it logs.
+        (async () => {
+          const shown = await deps.read_active(window_id);
+          if (shown === undefined) return undefined;
+          const [tabs, facts, groups] = await Promise.all([tagged_tabs(window_id), refused_as(deps.tab_facts(window_id), new Map<number, { audible: boolean; title: string }>()), detail ? refused_as(deps.group_titles(window_id), new Map<number, string>()) : new Map<number, string>()]);
+          return { window_id, shown, tabs: tabs.filter((tab) => tab.workspace !== undefined && !tab.pinned), facts, groups };
+        })().catch(warn_and_go("workspace rows", undefined)),
+      ),
     );
     const windows = reads.flatMap((read) => (read ? [read] : []));
+    const group_titles = new Map(windows.flatMap(({ groups }) => [...groups]));
     const listed = new Set(windows.flatMap(({ shown, tabs }) => [shown, ...tabs.map((tab) => tab.workspace!)]));
     // Numbers that are missing or doubled are read as `settle_registry` will write them, so the panel and the keys agree before that write.
     const entries = with_numbers(await read_entries(), new Set([...creating, ...listed]));
     return entries
       .filter((entry) => listed.has(entry.id) && entry.num !== undefined)
       .map((entry) => {
-        const tabs = windows.flatMap(({ tabs: of_window, facts }) => of_window.filter((tab) => tab.workspace === entry.id).map((tab) => ({ tab, audible: facts.get(tab.id)?.audible === true })));
+        const tabs = windows.flatMap(({ tabs: of_window, facts }) => of_window.filter((tab) => tab.workspace === entry.id).map((tab) => ({ tab, audible: facts.get(tab.id)?.audible === true, title: facts.get(tab.id)?.title })));
         const here = windows.some(({ window_id, shown, tabs: of_window }) => window_id === asker_window && (shown === entry.id || of_window.some((tab) => tab.workspace === entry.id)));
         const shown_elsewhere = windows.some(({ window_id, shown }) => window_id !== asker_window && shown === entry.id);
-        return { id: entry.id, num: entry.num!, name: entry.name, count: tabs.length, sound: tabs.some(({ audible }) => audible), here, muted: !here && shown_elsewhere };
+        const row = { id: entry.id, num: entry.num!, name: entry.name, count: tabs.length, sound: tabs.some(({ audible }) => audible), here, muted: !here && shown_elsewhere };
+        if (!detail) return row;
+        const last = tabs.reduce<(typeof tabs)[number] | undefined>((best, each) => (best === undefined || each.tab.last_accessed > best.tab.last_accessed ? each : best), undefined);
+        const group_ids = [...new Set(tabs.map(({ tab }) => tab.group_id).filter((group_id) => group_id !== -1))];
+        const groups = group_ids.flatMap((group_id) => group_titles.get(group_id) || []);
+        return { ...row, detail: { groups, last_title: last?.title, last_used: last && last.tab.last_accessed > 0 ? last.tab.last_accessed : undefined } };
       })
       .toSorted((a, b) => a.num - b.num);
   }
-
-  const here_slots = async (window_id: number): Promise<WorkspaceSlot[]> => (await rows_now(window_id)).filter((row) => row.here).map(({ num, name }) => ({ num, name }));
 
   const commands = {
     reconcile,
@@ -639,8 +673,9 @@ export function create_workspaces(deps: WorkspaceDeps) {
         const active = await active_of(window_id);
         return registry_turn(async () => {
           const live = new Set([...(await numbered_live()), active]);
-          const entries = with_ids(with_numbers(await read_entries(), live), [active], live);
-          const result = reorder_numbers(entries, { live, named: await live_ids() }, active, plan);
+          const named = await live_ids();
+          const entries = with_ids(with_numbers(await read_entries(), live), [active], { live, named });
+          const result = reorder_numbers(entries, { live, named }, active, plan);
           if (result.refused) throw new RuntimeRefusal(result.text);
           if (result.entries) await write_entries(result.entries);
           return result.text;
@@ -687,9 +722,18 @@ export function create_workspaces(deps: WorkspaceDeps) {
       });
     },
 
-    // The completion rows: every workspace by number, saying which one another window holds. A row that is muted is one `bring` refuses.
-    listing: async (window_id: number | undefined): Promise<{ name: string; description: string }[]> =>
-      (await rows_now(window_id)).map((row) => ({ name: row.name, description: `number ${row.num}${row.muted ? ", shown in another window" : row.here ? "" : ", in another window"}` })),
+    // The picker rows: every workspace by number. A muted row is one `bring` refuses.
+    listing: async (window_id: number | undefined): Promise<SessionItem[]> => (await rows_now(window_id, { detail: true })).map((row) => picker_item(row, Date.now())),
+
+    // The rows of this window only, for a command that acts on the workspaces here (`workspace.close`).
+    here_listing: async (window_id: number | undefined): Promise<SessionItem[]> => (await rows_now(window_id, { detail: true })).filter((row) => row.here).map((row) => picker_item(row, Date.now())),
+
+    // Where a send can go: the rows of this window except the shown one, and the rows another window shows, muted. A workspace only another window hides
+    // is left out, because a send stays in its window.
+    send_listing: async (window_id: number | undefined): Promise<SessionItem[]> => {
+      const shown = window_id === undefined ? undefined : await deps.read_active(window_id);
+      return (await rows_now(window_id, { detail: true })).filter((row) => row.id !== shown && (row.here || row.muted)).map((row) => picker_item(row, Date.now()));
+    },
 
     // The workspaces of every window by number, with what the `w` panel and the number keys read.
     rows: rows_now,
@@ -730,7 +774,8 @@ export function create_workspaces(deps: WorkspaceDeps) {
         const active = await active_of(window_id);
         return registry_turn(async () => {
           const live = new Set([...(await numbered_live()), active]);
-          const entries = await free_name(with_ids(with_numbers(await read_entries(), live), [active], live), name, await live_ids(), active);
+          const named = await live_ids();
+          const entries = await free_name(with_ids(with_numbers(await read_entries(), live), [active], { live, named }), name, named, active);
           const old_name = entries.find((entry) => entry.id === active)?.name ?? "";
           await write_entries(entries.map((entry) => (entry.id === active ? { ...entry, name } : entry)));
           return old_name;
@@ -746,13 +791,6 @@ export function create_workspaces(deps: WorkspaceDeps) {
     send: async (ctx_window_id: number | undefined, tab_ids: readonly number[], name: string, { follow = false } = {}): Promise<Sent> => {
       const window_id = await ready_window(ctx_window_id);
       return in_window(window_id, () => send_now(window_id, tab_ids, name, follow));
-    },
-
-    // The workspaces a send can go to: those of the window without the shown one, each with its number. Read without a turn, as `rows`.
-    send_targets: async (window_id: number): Promise<WorkspaceSlot[]> => {
-      const shown = await deps.read_active(window_id);
-      const shown_name = (await read_entries()).find((entry) => entry.id === shown)?.name;
-      return (await here_slots(window_id)).filter((slot) => slot.name !== shown_name);
     },
 
     // The picker's rule: a name that equals a workspace of this window (ignoring case) switches to it, and any other text, a partial match too, starts a workspace of that name.
@@ -834,7 +872,9 @@ export const browser_workspace_deps: WorkspaceDeps = {
     return typeof value === "string" ? value : undefined;
   },
   write_previous: (window_id, workspace) => browser.sessions.setWindowValue(window_id, PREVIOUS_WORKSPACE_WINDOW_VALUE, workspace),
-  tab_facts: async (window_id) => new Map((await browser.tabs.query({ windowId: window_id })).map((tab) => [tab.id!, { audible: tab.audible ?? false }])),
+  // A private tab never gives its title, even if one reaches a normal window's query.
+  tab_facts: async (window_id) => new Map((await browser.tabs.query({ windowId: window_id })).filter((tab) => !tab.incognito).map((tab) => [tab.id!, { audible: tab.audible ?? false, title: tab.title ?? "" }])),
+  group_titles: async (window_id) => new Map((await browser.tabGroups.query({ windowId: window_id })).map((group) => [group.id, group.title ?? ""])),
   hide: async (tab_ids) => void (await browser.tabs.hide(tab_ids)),
   show: (tab_ids) => browser.tabs.show(tab_ids),
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),

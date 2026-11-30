@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { default_name, leaving_groups, plan_close, plan_move, plan_reconcile, plan_send, read_registry, reorder_numbers, with_ids, with_numbers } from "../../src/background/workspaces.ts";
 import type { WorkspaceEntry, WorkspaceTab } from "../../src/background/workspaces.ts";
-import { browser_workspace_deps, create_workspaces, NO_WORKSPACES, wire_workspace_events } from "../../src/background/workspace_browser.ts";
+import { browser_workspace_deps, create_workspaces, NO_WORKSPACES, picker_item, wire_workspace_events } from "../../src/background/workspace_browser.ts";
 import type { WorkspaceDeps } from "../../src/background/workspace_browser.ts";
 import { WORKSPACES_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 
-type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; audible?: boolean; split_id?: number | undefined; highlighted?: boolean; value?: string | undefined; reads_before_restore?: number };
+type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; audible?: boolean; title?: string; split_id?: number | undefined; highlighted?: boolean; value?: string | undefined; reads_before_restore?: number };
 type Listener = (...args: never[]) => void;
 
 // A small Firefox with the measured behavior of 161 (docs/firefox-behavior.md, "Workspaces"): `tabs.hide` skips the active and pinned
@@ -70,6 +70,9 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     before_activate: undefined as ((id: number) => void) | undefined,
     before_ungroup: undefined as (() => void) | undefined,
     collapsed_groups: new Set<number>(),
+    group_titles: new Map<number, string>(),
+    // Runs before a window's facts and group titles are read, so a test can close a window or tab mid-read.
+    before_facts: undefined as ((window_id: number) => void | Promise<void>) | undefined,
     refused_removes: new Set<number>(),
     events: {
       tabs: { onActivated: on("tabs.onActivated"), onCreated: on("tabs.onCreated"), onAttached: on("tabs.onAttached"), onDetached: on("tabs.onDetached"), onRemoved: on("tabs.onRemoved"), onUpdated: on("tabs.onUpdated") },
@@ -151,7 +154,17 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     write_active: async (window_id, workspace) => void (await yield_now(), log.push(`window ${workspace}`), window_values.set(window_id, workspace)),
     read_previous: async (window_id) => (await yield_now(), previous_values.get(window_id)),
     write_previous: async (window_id, workspace) => void (await yield_now(), log.push(`previous ${workspace}`), previous_values.set(window_id, workspace)),
-    tab_facts: async (window_id) => (await yield_now(), new Map(state.filter((other) => other.window_id === window_id).map((other) => [other.id, { audible: other.audible === true }]))),
+    tab_facts: async (window_id) => {
+      await yield_now();
+      await fake.before_facts?.(window_id);
+      if (!windows.some((window) => window.id === window_id)) throw new Error("Invalid window ID");
+      return new Map(state.filter((other) => other.window_id === window_id).map((other) => [other.id, { audible: other.audible === true, title: other.title ?? "" }]));
+    },
+    group_titles: async (window_id) => {
+      await yield_now();
+      if (!windows.some((window) => window.id === window_id)) throw new Error("Invalid window ID");
+      return new Map(state.filter((other) => other.window_id === window_id && fake.group_titles.has(other.group_id)).map((other) => [other.group_id, fake.group_titles.get(other.group_id)!]));
+    },
     hide: async (tab_ids) => {
       await yield_now();
       fake.before_hide?.();
@@ -300,10 +313,18 @@ test("a workspace with no tab left hands the window to the workspace used last",
 
 test("names default to the next free number, and the registry refuses a format it cannot keep", () => {
   assert.equal(default_name([{ id: "x", name: "1" }, { id: "y", name: "3" }]), "2");
-  assert.deepEqual(with_ids([{ id: "x", name: "1", num: 1 }], ["x", "z"], new Set(["x"])), [{ id: "x", name: "1", num: 1 }, { id: "z", name: "2", num: 2 }]);
+  assert.deepEqual(with_ids([{ id: "x", name: "1", num: 1 }], ["x", "z"], { live: new Set(["x"]), named: new Set(["x"]) }), [{ id: "x", name: "1", num: 1 }, { id: "z", name: "2", num: 2 }]);
   assert.deepEqual(read_registry(undefined), []);
   assert.throws(() => read_registry({ v: 2, workspaces: [] }), /format this version cannot read/);
   assert.deepEqual(read_registry({ v: 1, workspaces: [{ id: "x", name: "1" }, { id: 3 }] }), [{ id: "x", name: "1" }]);
+});
+
+test("an id found on a tab takes the number as its name and drops the dead entry that holds that name", () => {
+  const entries = [{ id: "a", name: "1", num: 1 }, { id: "dead", name: "2", num: 2 }];
+  const live = new Set(["a"]);
+  assert.deepEqual(with_ids(entries, ["back"], { live, named: live }), [{ id: "a", name: "1", num: 1 }, { id: "back", name: "2", num: 2 }]);
+  // A name a live workspace holds is not free: the new one takes the smallest free number as its name.
+  assert.deepEqual(with_ids([{ id: "a", name: "1", num: 1 }, { id: "b", name: "2", num: 3 }], ["back"], { live: new Set(["a", "b"]), named: new Set(["a", "b"]) }).at(-1), { id: "back", name: "3", num: 2 });
 });
 
 test("a window stays dormant until its first new: events tag nothing and switch refuses", async () => {
@@ -841,10 +862,10 @@ test("move and switch of a workspace another window shows are refused and make n
 
 test("the listing is every workspace by number, saying which one is shown in another window", async () => {
   const { workspaces } = await two_windows();
-  const rows = async () => (await workspaces.listing(1)).map((row) => `${row.name}: ${row.description}`);
-  assert.deepEqual(await rows(), ["1: number 1, in another window", "mail: number 2, in another window", "docs: number 3, shown in another window"]);
+  const rows = async () => (await workspaces.listing(1)).map((row) => `${row.tag} ${row.name}: ${/^(shown in|in) another window/.exec(row.description)?.[0] ?? ""}${row.muted ? " (muted)" : ""}`);
+  assert.deepEqual(await rows(), ["#1 1: in another window", "#2 mail: in another window", "#3 docs: shown in another window (muted)"]);
   await workspaces.bring(1, "mail");
-  assert.deepEqual(await rows(), ["1: number 1, in another window", "mail: number 2", "docs: number 3, shown in another window", "4: number 4"]);
+  assert.deepEqual(await rows(), ["#1 1: in another window", "#2 mail: ", "#3 docs: shown in another window (muted)", "#4 4: "]);
 });
 
 test("move_out before a close sends the hidden workspaces to the window focused last, which hides them again in the same turn and keeps its own", async () => {
@@ -1783,12 +1804,13 @@ test("a tab the user activates mid-send takes the window to its workspace", asyn
   assert_invariant(fake);
 });
 
-test("the send targets leave out the shown workspace and keep each number", async () => {
+test("the send list leaves out the shown workspace and keeps each number", async () => {
   const { workspaces } = await two_workspaces();
-  assert.deepEqual(await workspaces.send_targets(1), [{ num: 2, name: "mail" }]);
+  const rows = async (window_id = 1) => (await workspaces.send_listing(window_id)).map((row) => `${row.tag} ${row.name}`);
+  assert.deepEqual(await rows(), ["#2 mail"]);
   await workspaces.switch_to(1, "mail");
-  assert.deepEqual(await workspaces.send_targets(1), [{ num: 1, name: "1" }]);
-  assert.deepEqual(await (await started([{}])).workspaces.send_targets(1), []);
+  assert.deepEqual(await rows(), ["#1 1"]);
+  assert.deepEqual(await (await started([{}])).workspaces.send_listing(1), []);
 });
 
 // Numbers: the registry's `num`, the rows, the number keys, the reorder and the previous workspace.
@@ -2490,4 +2512,87 @@ test("a crash between the shown workspace and the tab activation: the reconcile 
   await restarted.last(1);
   assert.deepEqual([fake.previous_values.get(1), fake.window_values.get(1)], [id_of("1"), id_of("c")], "the next switches write the right one");
   assert_invariant(fake);
+});
+
+// Window 1 holds "1" (hidden) and "a" (shown). Window 2 holds "2" (hidden) and "b" (shown).
+async function picker_windows() {
+  const harness = await started([{}, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await harness.workspaces.create(1, "a");
+  await harness.workspaces.create(2, "b");
+  await settle_all(harness.workspaces);
+  return harness;
+}
+
+test("a picker row says what the workspace holds: count, sound, group names with a rest, the last used tab and its age", async () => {
+  const { fake, workspaces } = await picker_windows();
+  const a_tabs = fake.state.filter((tab) => tab.window_id === 1 && tab.value === fake.state.find((each) => each.window_id === 1 && each.active)!.value);
+  const group_ids = [11, 12, 13];
+  group_ids.forEach((group_id, at) => {
+    fake.group_titles.set(group_id, ["Work", "Mail", "News"][at]!);
+    fake.open({ window_id: 1, group_id, title: `tab ${at}`, last_accessed: Date.now() - (at + 5) * 60_000, audible: at === 1, value: a_tabs[0]!.value });
+  });
+  const row = (await workspaces.listing(2)).find((item) => item.name === "a")!;
+  assert.match(row.description, /^shown in another window, 4 tabs, sound, groups Work, Mail \+1, last "tab 0", 5m ago$/);
+  assert.equal(row.muted, true);
+});
+
+test("a long last title is cut without splitting a surrogate pair, and a row of one tab says tab", () => {
+  const item = (last_title: string) => picker_item({ id: "x", num: 1, name: "x", count: 1, sound: false, here: true, muted: false, detail: { groups: [], last_title, last_used: undefined } }, 0);
+  assert.equal(item("t".repeat(80)).description, `1 tab, last "${"t".repeat(39)}…"`);
+  assert.doesNotMatch(item(`${"t".repeat(38)}\u{1F600}${"t".repeat(5)}`).description, /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+});
+
+test("a private window's tab title never reaches a list, and a private asker gets nothing", async () => {
+  const { fake, workspaces } = await started([{}, {}], { windows: [{ id: 1, incognito: false }, { id: 3, incognito: true }] });
+  await workspaces.create(1, "a");
+  fake.open({ window_id: 3, title: "secret private page", value: fake.state.find((tab) => tab.value)!.value });
+  const everything = JSON.stringify([await workspaces.listing(1), await workspaces.here_listing(1), await workspaces.send_listing(1)]);
+  assert.doesNotMatch(everything, /secret/);
+  assert.deepEqual(await workspaces.listing(undefined), []);
+});
+
+test("the browser's tab facts leave out a private tab even when a normal window's query returns one", async () => {
+  const query = async () => [{ id: 1, incognito: true, title: "secret private page", audible: true }, { id: 2, incognito: false, title: "open page", audible: false }];
+  const real = (globalThis as { browser?: unknown }).browser;
+  (globalThis as { browser?: unknown }).browser = { tabs: { query } };
+  try {
+    const facts = await browser_workspace_deps.tab_facts(1);
+    assert.deepEqual([...facts], [[2, { audible: false, title: "open page" }]]);
+  } finally {
+    (globalThis as { browser?: unknown }).browser = real;
+  }
+});
+
+test("a window that closes during the row read leaves the list without it, and a refused facts read keeps the rows without titles", async () => {
+  const { deps, workspaces } = await picker_windows();
+  const gone = create_workspaces({
+    ...deps,
+    tabs_of: (window_id) => (window_id === 2 ? Promise.reject(new Error("Invalid window ID")) : deps.tabs_of(window_id)),
+  });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.deepEqual((await gone.listing(1)).map((row) => row.name), ["1", "a"]);
+  } finally {
+    console.warn = warn;
+  }
+  const refused = create_workspaces({ ...deps, tab_facts: () => Promise.reject(new Error("Invalid window ID")), group_titles: () => Promise.reject(new Error("Invalid window ID")) });
+  assert.deepEqual((await refused.listing(1)).map((row) => row.name), (await workspaces.listing(1)).map((row) => row.name));
+});
+
+test("a tab with no facts (it closed after the tab read) stays counted and shows no title", async () => {
+  const { fake, deps, workspaces } = await picker_windows();
+  for (const tab of fake.state) tab.title = "page";
+  const without_facts = create_workspaces({ ...deps, tab_facts: async () => new Map() });
+  const row = (await without_facts.listing(1)).find((item) => item.name === "b")!;
+  assert.equal(row.description, (await workspaces.listing(1)).find((item) => item.name === "b")!.description.replace(/, last "[^"]*"/, ""));
+  assert.match((await workspaces.listing(1)).find((item) => item.name === "b")!.description, /last "page"/);
+});
+
+test("the close list holds only this window's rows, and the send list mutes what another window shows and leaves out what it hides", async () => {
+  const { workspaces } = await picker_windows();
+  assert.deepEqual((await workspaces.here_listing(1)).map((row) => row.name), ["1", "a"]);
+  const sends = await workspaces.send_listing(1);
+  assert.deepEqual(sends.map((row) => [row.name, row.muted === true]), [["1", false], ["b", true]]);
+  assert.deepEqual((await workspaces.listing(1)).filter((row) => row.muted).map((row) => row.name), ["b"]);
 });
