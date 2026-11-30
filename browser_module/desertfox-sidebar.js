@@ -313,9 +313,10 @@
     const FIND_WRAPPED = 2;
     const FIND_LIMIT = 1000000;
     const FIND_ATTRIBUTE = "desertfox-strip-find";
+    // The fill and the ring are inset box-shadows. One measured theme paints container tabs with a more specific background rule and sets no box-shadow on them, so a background color here lost to it. Another theme could set box-shadow too.
     const FIND_SHEET = `data:text/css,${encodeURIComponent(
-      `tab[${FIND_ATTRIBUTE}] .tab-background { background-color: color-mix(in srgb, Highlight 45%, transparent) !important; }
-tab[${FIND_ATTRIBUTE}="current"] .tab-background { outline: 2px solid Highlight !important; outline-offset: -2px; }`,
+      `tab[${FIND_ATTRIBUTE}] .tab-background { box-shadow: inset 0 0 0 100vmax color-mix(in srgb, Highlight 45%, transparent) !important; }
+tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px Highlight, inset 0 0 0 100vmax color-mix(in srgb, Highlight 45%, transparent) !important; }`,
     )}`;
     // Per window: the last text, the tabs now carrying the attribute and whether the sheet is loaded. The text outlives the highlight, for n and N after Escape.
     const finds = new Map();
