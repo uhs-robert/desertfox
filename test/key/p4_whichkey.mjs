@@ -36,6 +36,13 @@ export async function run_cases(context) {
     await wait_event(mark, (event) => event.type === "whichkey" && event.page_id === "wk" && event.value === "", "the panel to close");
   });
 
+  await run_case("w then a pause lists the reorder and previous-workspace keys", async () => {
+    await press_keys("w");
+    const text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.textContent ?? ""`);
+    await poll_until("the w panel rows", async () => { const shown = await text(); return ["Move workspace earlier", "Move workspace later", "Give the workspace a number", "Switch to the previous workspace"].every((label) => shown.includes(label)); }, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+  });
+
   await run_case("g? opens the help page", async () => {
     const help_tab_count = `(async () => (await browser.tabs.query({})).filter((tab) => tab.url.includes("/home.html")).length)()`;
     const before = await evaluate_in_background(rdp, extension_id, help_tab_count);

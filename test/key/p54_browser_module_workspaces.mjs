@@ -1,5 +1,6 @@
 // The workspace sheet of the browser module: a tab group whose tabs are all hidden shows no label, on the horizontal and the vertical strip, and the label comes back with a shown tab.
-import { module_steps } from "./browser_module_steps.mjs";
+// On a locked page a workspace key that is refused says why.
+import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
 
 export const areas = ["tabs"];
@@ -12,6 +13,33 @@ export async function run_cases(context) {
   const { chrome, home } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
+
+  // Before the strip cases, which leave the focus in the strip.
+  await run_case("on about:preferences a refused number key, wl and ws each say why", async () => {
+    const panel = panel_steps(context, steps);
+    await home("ws_refusals");
+    await steps.open_tab("about:preferences");
+    // No page code runs there, so the refusal shows in the status bar.
+    const says = async (press, text) => {
+      await steps.focus_page();
+      await press();
+      await poll_until(`the refusal "${text}"`, async () => ((await steps.bar_message()) ?? "").startsWith(text), { timeout_ms: 8000 });
+    };
+    try {
+      // The number key stands between the two refusals of one text, so each message replaces another.
+      await says(() => press_keys("wl"), "This window has no workspaces");
+      await says(() => press_keys("w9"), "No workspace with number 9");
+      await says(async () => {
+        await press_keys("ws");
+        await panel.wait_open("ws");
+        await press_keys("9");
+        await panel.line_holds("workspace.number 9");
+        await press_keys("-k", "Return");
+      }, "This window has no workspaces");
+    } finally {
+      await steps.close_selected_tab();
+    }
+  });
 
   // Makes the group "WS" of two new tabs while the selected tab stays outside it.
   const make_group = () =>

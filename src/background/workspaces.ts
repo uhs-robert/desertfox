@@ -7,10 +7,14 @@ import { counts_as_visible } from "./tab_visual.ts";
 // The `sessions` values. A tab holds only its workspace id and the window holds the id it shows, so a rename touches no tab.
 export const WORKSPACE_TAB_VALUE = "workspace";
 export const ACTIVE_WORKSPACE_WINDOW_VALUE = "workspace_active";
+// The workspace the window showed before the one it shows now, for `workspace.last`.
+export const PREVIOUS_WORKSPACE_WINDOW_VALUE = "workspace_previous";
 
-export type WorkspaceEntry = { id: string; name: string };
+// `num` is the workspace's number across all windows. It is optional so a registry written before numbers, or by a build that does not
+// know them, still reads: the next reconcile numbers the entries that lack one.
+export type WorkspaceEntry = { id: string; name: string; num?: number };
 
-// The array keeps creation order, which slot keys follow.
+// The array keeps creation order, which numbers are given in.
 export type StoredWorkspaces = { v: 1; workspaces: WorkspaceEntry[] };
 
 const is_entry = (value: unknown): value is WorkspaceEntry => {
@@ -18,12 +22,17 @@ const is_entry = (value: unknown): value is WorkspaceEntry => {
   return typeof entry?.id === "string" && typeof entry.name === "string";
 };
 
+const is_number = (num: unknown): num is number => typeof num === "number" && Number.isInteger(num) && num >= 1;
+
+const without_num = ({ num: _num, ...rest }: WorkspaceEntry): WorkspaceEntry => rest;
+
 export function read_registry(stored: unknown): WorkspaceEntry[] {
   if (stored === undefined || stored === null) return [];
   const value = stored as Partial<StoredWorkspaces>;
   // A newer version may hold a shape this code cannot keep. Refusing keeps a later write from destroying it.
   if (value.v !== 1 || !Array.isArray(value.workspaces)) throw new RuntimeRefusal("The saved workspace names have a format this version cannot read");
-  return value.workspaces.filter(is_entry);
+  // A number that is not a whole number of 1 or more is dropped. A number two entries hold stays: only `with_numbers` knows which of them is live.
+  return value.workspaces.filter(is_entry).map((entry) => (entry.num === undefined || is_number(entry.num) ? entry : without_num(entry)));
 }
 
 export const registry_value = (entries: readonly WorkspaceEntry[]): StoredWorkspaces => ({ v: 1, workspaces: [...entries] });
@@ -37,10 +46,54 @@ export function default_name(entries: readonly WorkspaceEntry[]): string {
   for (let number = 1; ; number += 1) if (!find_by_name(entries, String(number))) return String(number);
 }
 
-// An id found on a tab with no entry (the registry was lost, or a reopened window brought back a pruned workspace) gets a default name.
-export function with_ids(entries: readonly WorkspaceEntry[], ids: Iterable<string>): WorkspaceEntry[] {
-  const result = [...entries];
-  for (const id of ids) if (!result.some((entry) => entry.id === id)) result.push({ id, name: default_name(result) });
+// The lowest number no live workspace holds. A workspace that has no open tab holds none.
+export function free_number(entries: readonly WorkspaceEntry[], live: ReadonlySet<string>): number {
+  const held = new Set(entries.flatMap((entry) => (live.has(entry.id) && entry.num !== undefined ? [entry.num] : [])));
+  let number = 1;
+  while (held.has(number)) number += 1;
+  return number;
+}
+
+// Adds an entry that takes the lowest free number. The dead entry that held that number loses it: a workspace with no open tab gives its
+// number up at once. `name_for` gets the number, so an unnamed workspace can be called by it.
+export function append_numbered(entries: readonly WorkspaceEntry[], live: ReadonlySet<string>, id: string, name_for: (num: number) => string): WorkspaceEntry[] {
+  const num = free_number(entries, live);
+  return [...entries.map((entry) => (entry.num === num && !live.has(entry.id) ? without_num(entry) : entry)), { id, name: name_for(num), num }];
+}
+
+// The name an unnamed workspace gets: its own number when no entry in `held` has that name, else the smallest free number.
+export const number_as_name = (num: number, held: readonly WorkspaceEntry[]): string => (find_by_name(held, String(num)) ? default_name(held) : String(num));
+
+// An id found on a tab with no entry (the registry was lost, or a reopened window brought back a pruned workspace) gets a number and an unnamed workspace's name.
+// The name must differ from every entry's name here, dead ones too, because this function drops none.
+export function with_ids(entries: readonly WorkspaceEntry[], ids: Iterable<string>, live: ReadonlySet<string>): WorkspaceEntry[] {
+  let result = [...entries];
+  const live_now = new Set(live);
+  for (const id of ids) {
+    if (result.some((entry) => entry.id === id)) continue;
+    live_now.add(id);
+    const before = result;
+    result = append_numbered(before, live_now, id, (num) => number_as_name(num, before));
+  }
+  return result;
+}
+
+// Gives every live entry that lacks a number the lowest free one, in array order, and repairs a number two entries hold: the live holder
+// keeps it, else the earlier one. A dead entry loses its number only when a live entry takes it, so a workspace whose tabs return keeps
+// its number when nobody took it. Entries that do not change keep their identity, so a caller can compare for a write.
+export function with_numbers(entries: readonly WorkspaceEntry[], live: ReadonlySet<string>): WorkspaceEntry[] {
+  const keeper = new Map<number, number>();
+  entries.forEach((entry, at) => {
+    if (entry.num === undefined) return;
+    const kept = keeper.get(entry.num);
+    if (kept === undefined || (live.has(entry.id) && !live.has(entries[kept]!.id))) keeper.set(entry.num, at);
+  });
+  let result = entries.map((entry, at) => (entry.num !== undefined && keeper.get(entry.num) !== at ? without_num(entry) : entry));
+  for (const entry of result) {
+    if (!live.has(entry.id) || entry.num !== undefined) continue;
+    const num = free_number(result, live);
+    result = result.map((each) => (each === entry ? { ...each, num } : each.num === num && !live.has(each.id) ? without_num(each) : each));
+  }
   return result;
 }
 
@@ -200,9 +253,84 @@ export function leaving_groups(sent: ReadonlySet<number>, asked: ReadonlySet<num
   return tabs.filter((tab) => sent.has(tab.id) && group_of(tab) !== -1 && !goes_whole(group_of(tab))).map((tab) => tab.id);
 }
 
-export type WorkspaceSlot = { slot: number; name: string };
+export type WorkspaceSlot = { num: number; name: string };
 
-// Slot 1 is the oldest workspace of the window, in creation order, so a slot key keeps its workspace as others come and go.
-export function slots_of(entries: readonly WorkspaceEntry[], in_window: ReadonlySet<string>): WorkspaceSlot[] {
-  return entries.filter((entry) => in_window.has(entry.id)).map((entry, at) => ({ slot: at + 1, name: entry.name }));
+// A workspace as a number key, the `w` panel and the pickers read it. `here`: this window holds a tab of it or shows it. `muted`: another
+// window shows it and this one holds none of its tabs, so nothing here can switch to it.
+export type WorkspaceRow = WorkspaceSlot & { id: string; count: number; sound: boolean; here: boolean; muted: boolean };
+
+export type ReorderPlan = { kind: "shift"; direction: "earlier" | "later"; steps: number } | { kind: "set"; number: number };
+
+// `entries` undefined: nothing to write, and `text` says why. `refused`: the key could not act at all.
+export type Reordered = { entries: WorkspaceEntry[] | undefined; text: string; refused: boolean };
+
+// A workspace whose name is its number is unnamed, so it takes its new number as its name. A name no longer one of the old numbers is the user's.
+// A user name that equals the number cannot be told from an unnamed one, so it follows too. Every proposal is checked against the names the
+// entries end with, because a carry can put a name on two entries: a proposal another entry ends up holding is dropped, until nothing changes.
+// `entries` are the ones that hold their names, so the name of a workspace with no open tab stops nobody.
+function followed_names(entries: readonly WorkspaceEntry[], renumbered: ReadonlyMap<string, number>): Map<string, string> {
+  const proposals = new Map<string, string>();
+  for (const entry of entries) {
+    const num = renumbered.get(entry.id);
+    if (num !== undefined && entry.num !== undefined && entry.name === String(entry.num)) proposals.set(entry.id, String(num));
+  }
+  const final_name = (entry: WorkspaceEntry) => proposals.get(entry.id) ?? entry.name;
+  for (let dropped = true; dropped; ) {
+    dropped = false;
+    for (const [id, name] of proposals) {
+      if (!entries.some((other) => other.id !== id && same_name(final_name(other), name))) continue;
+      proposals.delete(id);
+      dropped = true;
+    }
+  }
+  return proposals;
+}
+
+// The new numbers in one result, for `workspace.shift` and `workspace.number`. `entries` is as `with_numbers` left it. Only live
+// workspaces are partners and the numbers of the others stay, so gaps stay. A number only a dead entry held is free: the dead entry loses it.
+// `named` are the workspaces that keep their names, so an entry outside it that holds a name a workspace takes here drops, as at a new workspace.
+export function reorder_numbers(entries: readonly WorkspaceEntry[], { live, named }: { live: ReadonlySet<string>; named: ReadonlySet<string> }, current_id: string, plan: ReorderPlan): Reordered {
+  const current = entries.find((entry) => entry.id === current_id);
+  const refuse = (text: string): Reordered => ({ entries: undefined, text, refused: true });
+  if (current?.num === undefined) return refuse("This workspace has no number yet");
+  const renumbered = new Map<string, number>();
+  const losing = new Set<string>();
+  if (plan.kind === "shift") {
+    const line = entries.filter((entry) => live.has(entry.id) && entry.num !== undefined).toSorted((a, b) => a.num! - b.num!);
+    const at = line.findIndex((entry) => entry.id === current_id);
+    const way = plan.direction === "later" ? 1 : -1;
+    const room = way > 0 ? line.length - 1 - at : at;
+    if (room === 0) return refuse(`${current.name} is already the ${way > 0 ? "last" : "first"}`);
+    const steps = Math.min(plan.steps, room);
+    // Each workspace passed takes the number of the one before it on the way back, and the mover takes the last one's number.
+    for (let step = 1; step <= steps; step += 1) renumbered.set(line[at + way * step]!.id, line[at + way * (step - 1)]!.num!);
+    renumbered.set(current_id, line[at + way * steps]!.num!);
+  } else {
+    if (current.num === plan.number) return { entries: undefined, text: `${current.name} is already number ${plan.number}`, refused: false };
+    renumbered.set(current_id, plan.number);
+    const holder = entries.find((entry) => entry.id !== current_id && entry.num === plan.number && live.has(entry.id));
+    if (holder) renumbered.set(holder.id, current.num);
+    else for (const entry of entries) if (entry.num === plan.number && entry.id !== current_id) losing.add(entry.id);
+  }
+  const names = followed_names(entries.filter((entry) => named.has(entry.id)), renumbered);
+  const taken = [...names.values()];
+  const kept = entries.filter((entry) => named.has(entry.id) || !taken.some((name) => same_name(entry.name, name)));
+  const result = kept.map((entry) => {
+    const num = renumbered.get(entry.id);
+    if (num !== undefined) return { ...entry, num, name: names.get(entry.id) ?? entry.name };
+    return losing.has(entry.id) ? without_num(entry) : entry;
+  });
+  const said = result.filter((entry) => renumbered.has(entry.id)).toSorted((a, b) => Number(b.id === current_id) - Number(a.id === current_id));
+  const text = said.map((entry, at) => (at === 0 ? `Workspace ${entry.name} is now number ${entry.num}` : `${entry.name} is number ${entry.num}`)).join(", ");
+  return { entries: result, text, refused: false };
+}
+
+export type PreviousTarget = { id: string } | { refusal: string };
+
+// The workspace `workspace.last` shows: the stored previous one when it still has a tab in this window and is not the shown one, else the
+// workspace of this window used last (the rule a close follows). `tabs` are this window's, so no other window is read.
+export function previous_target(previous_id: string | undefined, shown_id: string, entries: readonly WorkspaceEntry[], tabs: readonly WorkspaceTab[]): PreviousTarget {
+  if (previous_id !== undefined && previous_id !== shown_id && entries.some((entry) => entry.id === previous_id) && workspaces_in(tabs).has(previous_id)) return { id: previous_id };
+  const fallback = plan_close(shown_id, shown_id, tabs)?.show_first;
+  return fallback === undefined ? { refusal: "This window has no other workspace" } : { id: fallback };
 }

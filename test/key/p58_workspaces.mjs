@@ -5,7 +5,7 @@ import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["tabs", "cmdline"];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, open_page, settle_focus, press_keys, wait_cmdline, type_in_line, close_cmdline, run_line, on_teardown, in_background, in_active_tab, clear_notices }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, open_page, settle_focus, press_keys, wait_cmdline, type_in_line, close_cmdline, run_line, on_teardown, in_background, in_active_tab, clear_notices, wait_reinject_report }) {
   // The debugger client does not carry undefined, so a missing value reads null.
   // Not `in_background`, which turns a script error into undefined.
   const read_window = () =>
@@ -40,7 +40,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
       if (hidden.length > 0) await browser.tabs.show(hidden);
       for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
-      for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+      for (const window of await browser.windows.getAll()) for (const value of ["workspace_active", "workspace_previous"]) await browser.sessions.removeWindowValue(window.id, value);
       await browser.storage.local.remove("desertfox_workspaces");
       await browser.storage.session.remove("desertfox_workspace_seen");
     })()`);
@@ -118,7 +118,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     });
   });
 
-  await run_case("w2 switches to the second workspace by slot, and w1 back", async () => {
+  await run_case("w2 switches to the second workspace by number, and w1 back", async () => {
     // The new workspace holds a blank tab, which takes no keys, so a page opens in it first.
     await open_page("page", "p58_wozz", { new_tab: true });
     await press_keys("w2");
@@ -149,10 +149,14 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
 
   await run_case("wn starts a workspace with a default name, wr renames it and wx closes it", async () => {
     await open_page("page", "p58_wor", { new_tab: true });
+    const names_before = (await read_window()).names;
     await press_keys("wn");
-    await poll_until("the workspace 2", async () => {
+    // An unnamed workspace is called by its number, the lowest no open workspace holds.
+    let fresh;
+    await poll_until("the new workspace named by its number", async () => {
       const now = await read_window();
-      return now.names.includes("2") && now.active === now.ids["2"];
+      fresh = now.names.find((name) => !names_before.includes(name));
+      return fresh !== undefined && /^\d+$/.test(fresh) && now.active === now.ids[fresh];
     });
     await open_page("page", "p58_two", { new_tab: true });
     await press_keys("wr");
@@ -161,7 +165,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await press_keys("-k", "Return");
     await poll_until("the name tidy", async () => {
       const now = await read_window();
-      return now.names.includes("tidy") && !now.names.includes("2") && now.active === now.ids.tidy;
+      return now.names.includes("tidy") && !now.names.includes(fresh) && now.active === now.ids.tidy;
     });
     await settle_focus();
     await press_keys("wx");
@@ -206,6 +210,84 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await clear_notices();
   });
 
+  // The numbers of the workspaces and the one the window shows, by name.
+  const read_numbers = () =>
+    evaluate_in_background(rdp, extension_id, `(async () => {
+      const [current] = await browser.tabs.query({ active: true, currentWindow: true });
+      const entries = (await browser.storage.local.get("desertfox_workspaces")).desertfox_workspaces?.workspaces ?? [];
+      const active = await browser.sessions.getWindowValue(current.windowId, "workspace_active");
+      return { nums: Object.fromEntries(entries.map((entry) => [entry.name, entry.num ?? null])), shown: entries.find((entry) => entry.id === active)?.name ?? null };
+    })()`);
+  const panel_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.textContent ?? ""`);
+
+  await run_case("the w panel names every workspace with its tab count, and the numbers survive in the registry", async () => {
+    await settle_focus();
+    const { nums } = await read_numbers();
+    expect(Object.values(nums).every((num) => Number.isInteger(num)), `a workspace has no number: ${JSON.stringify(nums)}`);
+    await press_keys("w");
+    await poll_until("the panel to name each workspace with a count", async () => {
+      const text = await panel_text();
+      return Object.keys(nums).slice(0, 9).every((name) => new RegExp(`${name} \\(\\d+`).test(text));
+    });
+    await press_keys("-k", "Escape");
+  });
+
+  await run_case("w> and w< swap the shown workspace with its neighbor by number, and ws takes a number", async () => {
+    await settle_focus();
+    const before = await read_numbers();
+    const rank = Object.entries(before.nums).sort((a, b) => a[1] - b[1]).map(([name]) => name);
+    const last = rank[rank.length - 1] === before.shown;
+    await press_keys(last ? "w<" : "w>");
+    await poll_until("the numbers to swap", async () => (await read_numbers()).nums[before.shown] !== before.nums[before.shown]);
+    await press_keys(last ? "w>" : "w<");
+    await poll_until("the numbers to swap back", async () => (await read_numbers()).nums[before.shown] === before.nums[before.shown]);
+    expect(JSON.stringify((await read_numbers()).nums) === JSON.stringify(before.nums), "a swap and its undo changed the numbers");
+    await press_keys("ws");
+    await wait_cmdline((line) => line.open && line.value.startsWith("workspace.number"), "the number prompt to open");
+    await type_in_line("42");
+    await press_keys("-k", "Return");
+    await poll_until("the shown workspace to take 42", async () => (await read_numbers()).nums[before.shown] === 42);
+    await settle_focus();
+  });
+
+  await run_case("3w< carries the shown workspace past three others in one step, and 3w> carries it back", async () => {
+    await settle_focus();
+    const numbers_by_id = () => in_background(`browser.storage.local.get("desertfox_workspaces").then((stored) => Object.fromEntries(stored.desertfox_workspaces.workspaces.map((entry) => [entry.id, entry.num])))`);
+    const before = await numbers_by_id();
+    const shown = (await read_window()).active;
+    const line = Object.keys(before).sort((a, b) => before[a] - before[b]);
+    expect(line.length >= 4 && line.at(-1) === shown, `the case needs the shown workspace last of four: ${JSON.stringify(before)}`);
+    const carried = line.toSpliced(-1).toSpliced(-3, 0, shown);
+    await press_keys("3w<");
+    await poll_until("the shown workspace to stand three places earlier", async () => {
+      const now = await numbers_by_id();
+      return carried.every((id, at) => now[id] === before[line[at]]);
+    });
+    await press_keys("3w>");
+    await poll_until("3w> to undo it", async () => {
+      const now = await numbers_by_id();
+      return line.every((id) => now[id] === before[id]);
+    });
+    await settle_focus();
+  });
+
+  await run_case("wl goes to the previous workspace and a second wl goes back", async () => {
+    await settle_focus();
+    const { shown: first } = await read_numbers();
+    await press_keys("w1");
+    await poll_until("the window to leave the first workspace", async () => (await read_numbers()).shown !== first || first === "1");
+    await settle_focus();
+    const { shown: middle } = await read_numbers();
+    await press_keys("wl");
+    await poll_until("wl to leave the shown workspace", async () => (await read_numbers()).shown !== middle);
+    await settle_focus();
+    const { shown: back } = await read_numbers();
+    await press_keys("wl");
+    await poll_until("the second wl to return", async () => (await read_numbers()).shown === middle);
+    expect(back !== middle, "the first wl stayed in place");
+    await settle_focus();
+  });
+
   // Firefox 161 resolves remove with true for a required permission and still holds it, so nothing can strand the hidden tabs.
   await run_case("permissions.remove of the required tabHide changes nothing", async () => {
     const outcome = await evaluate_in_background(rdp, extension_id, `(async () => {
@@ -215,4 +297,31 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     })()`);
     expect(outcome.held === true, `tabHide was removed: ${JSON.stringify(outcome)}`);
   });
+
+  await run_case("after a restart of the extension the numbers and the previous workspace are the same, and wl goes back", async () => {
+    const stored = () =>
+      in_background(`(async () => {
+        const [current] = await browser.tabs.query({ active: true, currentWindow: true });
+        return {
+          registry: (await browser.storage.local.get("desertfox_workspaces")).desertfox_workspaces,
+          shown: (await browser.sessions.getWindowValue(current.windowId, "workspace_active")) ?? null,
+          previous: (await browser.sessions.getWindowValue(current.windowId, "workspace_previous")) ?? null,
+        };
+      })()`);
+    await settle_focus();
+    const before = await stored();
+    expect(before.previous !== null && before.previous !== before.shown, `the case needs a previous workspace: ${JSON.stringify(before)}`);
+    await in_background(`browser.storage.local.remove("desertfox_reinject_report")`);
+    await run_line(":debug.restart");
+    await wait_reinject_report();
+    await poll_until("the hidden tabs to hide again", async () => {
+      const now = await read_window();
+      return now.tabs.every((tab) => tab.hidden === (tab.workspace !== null && tab.workspace !== before.shown));
+    });
+    expect(JSON.stringify(await stored()) === JSON.stringify(before), `the restart changed ${JSON.stringify(before)} to ${JSON.stringify(await stored())}`);
+    await settle_focus();
+    await press_keys("wl");
+    await poll_until("wl to show the previous workspace", async () => (await stored()).shown === before.previous);
+    await settle_focus();
+  }, { setup: true });
 }
