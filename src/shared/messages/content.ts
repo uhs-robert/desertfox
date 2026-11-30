@@ -365,11 +365,10 @@ export type FindScan = {
 export type FindScanAnswer = { ok: true; from: Int32Array; to: Int32Array } | { ok: false; reason: "timeout" | "superseded" } | { ok: false; reason: "failed"; message: string };
 
 // From the `hints` bundle on `copy_image` and `download`: the background fetches `address` and answers an `Outcome`.
-export type ImageAction = {
-  type: "image_action";
-  action: "copy_image" | "download";
-  address: string;
-};
+// A screenshot takes no address. `rect` is the picked box in CSS px of the top document. It comes from a page script and is checked in the background. A `screenshot` goes to the clipboard and a `screenshot_file` to the downloads folder.
+export type ImageAction =
+  | { type: "image_action"; action: "copy_image" | "download"; address: string }
+  | { type: "image_action"; action: "screenshot" | "screenshot_file"; rect: { x: number; y: number; width: number; height: number } };
 
 // From the `hints` bundle once it has set `window.__desertfox_pick` to the picked element. The background hands the pick to the devtools page of the sender's tab, which selects it in the Inspector. The answer is an `InspectAnswer`: ok once a devtools page took it, ok with `waiting` when the pick waits for DevTools to open.
 export type InspectPick = {

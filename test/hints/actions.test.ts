@@ -24,8 +24,8 @@ function fixture(local: string, extra: Record<string, unknown> = {}) {
   const opened: [string, string][] = [];
   const copied: string[] = [];
   const started: string[] = [];
-  const images: [string, string][] = [];
-  const deps = { open_link_: (url: string, place: string) => opened.push([url, place]), copy: (text: string) => copied.push(text), strip_: (address: string) => address, image_action: (action: string, address: string) => images.push([action, address]), start_mode_: (_target: unknown, mode: string) => started.push(mode) };
+  const images: unknown[] = [];
+  const deps = { open_link_: (url: string, place: string) => opened.push([url, place]), copy: (text: string) => copied.push(text), strip_: (address: string) => address, image_action: (request: unknown) => images.push(request), start_mode_: (_target: unknown, mode: string) => started.push(mode) };
   const run = (action: HintAction) => perform(action, element as never, deps as never);
   return { calls, opened, copied, started, images, run, element };
 }
@@ -679,13 +679,13 @@ test("copy_image and download send the picture address to the background", () =>
   const image = fixture("img", { currentSrc: "https://example.com/cat.png", src: "https://example.com/cat.png" });
   image.run("copy_image");
   image.run("download");
-  assert.deepEqual(image.images, [["copy_image", "https://example.com/cat.png"], ["download", "https://example.com/cat.png"]]);
+  assert.deepEqual(image.images, [{ action: "copy_image", address: "https://example.com/cat.png" }, { action: "download", address: "https://example.com/cat.png" }]);
 });
 
 test("download sends the href of a link", () => {
   const link = fixture("a", { href: "https://example.com/file.zip" });
   link.run("download");
-  assert.deepEqual(link.images, [["download", "https://example.com/file.zip"]]);
+  assert.deepEqual(link.images, [{ action: "download", address: "https://example.com/file.zip" }]);
 });
 
 test("copy_image and download refuse an element with no address, and send nothing", () => {
@@ -695,6 +695,38 @@ test("copy_image and download refuse an element with no address, and send nothin
     assert.deepEqual(image.run("download"), { ok: false, message: "This element has no web address" });
     assert.deepEqual(image.images, []);
   }
+});
+
+// A window with the screen place Firefox gives it, and the top window it sits in.
+function screen_window(place: { x: number; y: number }, top?: object) {
+  const win: Record<string, unknown> = { mozInnerScreenX: place.x, mozInnerScreenY: place.y, scrollX: 0, scrollY: 0 };
+  win.top = top ?? win;
+  return win;
+}
+const box_in = (win: unknown, box: { x: number; y: number; width: number; height: number }) => ({ localName: "div", ownerDocument: { defaultView: win }, getBoundingClientRect: () => ({ toJSON: () => ({ ...box }) }) });
+
+test("a screenshot sends the box of the element on the top page, scrolled and through the frames that hold it", () => {
+  const top = screen_window({ x: 100, y: 200 });
+  top.scrollX = 30;
+  top.scrollY = 4000;
+  const frame = screen_window({ x: 150, y: 260 }, top);
+  const sent: unknown[] = [];
+  const deps = { image_action: (request: unknown) => sent.push(request) } as never;
+  perform("screenshot", box_in(top, { x: 5, y: 6, width: 70, height: 80 }) as never, deps);
+  perform("screenshot_file", box_in(frame, { x: 5, y: 6, width: 70, height: 80 }) as never, deps);
+  assert.deepEqual(sent, [
+    { action: "screenshot", rect: { x: 35, y: 4006, width: 70, height: 80 } },
+    { action: "screenshot_file", rect: { x: 85, y: 4066, width: 70, height: 80 } },
+  ]);
+});
+
+test("a screenshot in a frame of another site is refused and sends nothing", () => {
+  const top = { get mozInnerScreenX(): number { throw new DOMException("Permission denied", "SecurityError"); } };
+  const win = screen_window({ x: 0, y: 0 }, top);
+  const sent: unknown[] = [];
+  const answer = perform("screenshot", box_in(win, { x: 0, y: 0, width: 5, height: 5 }) as never, { image_action: (request: unknown) => sent.push(request) } as never);
+  assert.deepEqual(answer, { ok: false, message: "Not in a frame of another site" });
+  assert.deepEqual(sent, []);
 });
 
 const PRESS = ["pointerdown", "mousedown", "focus", "pointerup", "mouseup"];

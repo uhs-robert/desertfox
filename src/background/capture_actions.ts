@@ -2,6 +2,7 @@
 
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
+import { keep_chain } from "../shared/swallow.ts";
 
 export type CaptureTarget = "clipboard" | "file";
 export type PixelSize = { width: number; height: number };
@@ -80,8 +81,9 @@ async function capture_png(deps: CaptureDeps, tab_id: number, rect: PageRect | u
     const bytes = await (await fetch(await deps.capture(tab_id, rect))).arrayBuffer();
     const size = png_size(bytes);
     if (size) return { bytes, ...size };
-  } catch {
-    // Falls through to the one refusal.
+  } catch (error) {
+    // A refusal carries its own reason, such as a page that changed. Any other failure falls through to the one refusal.
+    if (error instanceof RuntimeRefusal) throw error;
   }
   throw new RuntimeRefusal(CAPTURE_FAILED);
 }
@@ -132,13 +134,34 @@ async function rect_of(deps: CaptureDeps, tab_id: number, area: Exclude<CaptureA
   return rect;
 }
 
-async function capture_bare(deps: CaptureDeps, tab_id: number, rect: PageRect | undefined): Promise<Image> {
-  await deps.hide_layers(tab_id);
-  try {
-    return await capture_png(deps, tab_id, rect);
-  } finally {
-    await deps.show_layers(tab_id);
-  }
+// Layers are per tab, so only the steps that hide, capture and show them take turns, tab by tab. The clipboard and the file come after the turn.
+// A turn that never settles (a tab whose process hangs) holds up only its own tab. Each turn waits at most this long from the moment it was asked for, not from the start of the turn before it, so turns queued behind a hung one all start together once it passes. The hide sheet ends by itself after 10 s (`HIDE_LAYERS_CSS`).
+export const TURN_WAIT_MS = 10_000;
+const last_turn = new Map<number, Promise<void>>();
+
+export async function in_turn<T>(tab_id: number, run: () => Promise<T>, wait_ms = TURN_WAIT_MS): Promise<T> {
+  const before = last_turn.get(tab_id) ?? Promise.resolve();
+  const turn = (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([before, new Promise((resolve) => (timer = setTimeout(resolve, wait_ms)))]);
+    clearTimeout(timer);
+    return run();
+  })();
+  const tail = keep_chain(turn);
+  last_turn.set(tab_id, tail);
+  void tail.then(() => last_turn.get(tab_id) === tail && last_turn.delete(tab_id));
+  return turn;
+}
+
+function capture_bare(deps: CaptureDeps, tab_id: number, rect: PageRect | undefined): Promise<Image> {
+  return in_turn(tab_id, async () => {
+    await deps.hide_layers(tab_id);
+    try {
+      return await capture_png(deps, tab_id, rect);
+    } finally {
+      await deps.show_layers(tab_id);
+    }
+  });
 }
 
 export async function run_capture(deps: CaptureDeps, tab: CaptureTab, area: CaptureArea, target: CaptureTarget): Promise<CaptureNotice> {

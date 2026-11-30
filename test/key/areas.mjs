@@ -44,7 +44,7 @@ const shared_files = [
   "src/commands/{bookmark,copy_tabs,firefox_page,help_tab,native,open_target,register_param,tab,window}.ts",
   "src/content/{align_target,hidden_frame,player_box,relay,surface}.ts",
   "src/content/handlers/page.ts",
-  "src/content/lib/{actions,dom_reader,drop_targets,entry,follow,groups,heading_match,headings,host_editable,hover,leave_watch,page_reader,selector_of,visible}.ts",
+  "src/content/lib/{actions,dom_reader,drop_targets,entry,follow,groups,heading_match,headings,host_editable,hover,leave_watch,page_box,page_reader,selector_of,visible}.ts",
   "src/help/{dom,site_rule_effect,transfer_model,transfer_page,user_css_gate}.ts",
   "src/shared/{anything_ref,browser_module_headings,config_kinds,container_store,find_line,firefox_pages,folder_pick,host_version,key_caps,macro_stop_key,mark_names,mark_text,match_pattern,native_host,permission_grant,quickmark_names,rank_port,register_names,score,send_key_limit,site_key,storage_watch,tab_model_port,tab_visible,theme_names,themes,url_build,zip}.ts",
   "src/shared/completion/tab_rows.ts",
