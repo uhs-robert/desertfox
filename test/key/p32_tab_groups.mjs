@@ -1,9 +1,9 @@
 // Key test cases of the tg keys (native tab groups) and the groups completion. run.mjs calls run_cases with its helpers.
-import { evaluate_in_background } from "./rdp.mjs";
+import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["tabs", "cmdline", "keys"];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, press_keys, open_page, poll_until, settle_focus, expect }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, press_keys, open_page, poll_until, settle_focus, expect, on_teardown, in_background, run_line, wait_cmdline, type_in_line, close_cmdline }) {
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
   const active = () => background(`(async () => { const [tab] = await browser.tabs.query({ active: true, currentWindow: true }); return { id: tab.id, group_id: tab.groupId, pinned: tab.pinned }; })()`);
   // A tab in no group answers `{ id: -1 }`, because the debugger client does not carry undefined.
@@ -52,5 +52,48 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
     // Measured probe: how Firefox lists a closed group. The result goes to docs/firefox-behavior.md.
     const closed = await background(`(async () => (await browser.sessions.getRecentlyClosed()).slice(0, 2).map((entry) => Object.keys(entry).filter((key) => entry[key] && typeof entry[key] === "object")))()`);
     console.log("tgD probe: recently closed before", before, "newest entries", JSON.stringify(closed));
+  });
+
+  // The teardown shows the hidden tabs and drops the workspace values, since the window outlives the piece.
+  on_teardown(async () => {
+    await in_background(`(async () => {
+      const tabs = await browser.tabs.query({});
+      const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
+      if (hidden.length > 0) await browser.tabs.show(hidden);
+      for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
+      for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+      await browser.storage.local.remove("desertfox_workspaces");
+      await browser.storage.session.remove("desertfox_workspace_seen");
+    })()`);
+  });
+
+  await run_case("tga lists only the groups of the shown workspace, and a name of another workspace's group starts a new group", async () => {
+    await open_page("page", "p32_ws", { new_tab: true });
+    const first_ws_tab = (await active()).id;
+    await run_line(":tabgroup.add Alpha");
+    await poll_until("the tab to join Alpha", async () => (await background(`browser.tabGroups.query({ title: "Alpha" })`)).length === 1);
+    await run_line(":workspace.new other");
+    // Firefox asks once about hidden tabs, and its panel takes the focus until answered. An earlier piece can have answered already, so the wait is for the hidden first tab and the panel is answered only when it is open.
+    await poll_until("the first workspace's tab to hide", async () => {
+      await evaluate_in_chrome(rdp, `(() => {
+        const panel = Services.wm.getMostRecentWindow("navigator:browser").document.getElementById("extension-notification-panel");
+        if (panel?.state === "open") panel.querySelector("popupnotification:not([hidden])").button.click();
+      })()`);
+      return (await background(`browser.tabs.get(${first_ws_tab})`)).hidden === true;
+    });
+    await open_page("page", "p32_ws_other", { new_tab: true });
+    await settle_focus();
+    await press_keys("tga");
+    await wait_cmdline((line) => line.open && line.value.startsWith("tabgroup.add"), "the group picker to open");
+    await type_in_line("Alpha", { until: (line) => line.row_texts.length === 0, what: "the list to hold no group of the first workspace" });
+    await press_keys("-k", "Return");
+    await poll_until("a second group titled Alpha", async () => (await background(`browser.tabGroups.query({ title: "Alpha" })`)).length === 2);
+    await run_line(":workspace.switch 1");
+    await poll_until("the first workspace's page to show", async () => (await active()).id === first_ws_tab);
+    await settle_focus();
+    await press_keys("tga");
+    await wait_cmdline((line) => line.open && line.value.startsWith("tabgroup.add"), "the group picker to open in the first workspace");
+    await type_in_line("Alp", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("Alpha"), what: "the list to show Alpha" });
+    await close_cmdline();
   });
 }
