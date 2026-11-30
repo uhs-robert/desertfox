@@ -1,4 +1,4 @@
-// Site mode binds: a site row's `keymap.<mode>` binds keys in caret and visual mode for the pages it matches. The row binds x to `mode insert`, so the INSERT badge shows that the bound key ran. A page the row does not match leaves x unbound in caret mode.
+// Site mode binds: a site row's `keymap.<mode>` binds keys in caret and visual mode for the pages it matches. The row binds x to `mode insert`, so the INSERT badge shows that the bound key ran. A page the row does not match leaves x unbound in caret mode, and which-key lists x in visual mode only on the matching page.
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -58,8 +58,13 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await poll_until("the INSERT badge after x in visual mode", async () => badge_of("smb_hit_visual") === "INSERT");
     await leave_insert_and_mode("smb_hit_visual");
     await enter("smb_hit_visual", "V", "VISUAL");
-    expect((await panel_rows("smb_hit_visual")) > 0, "which-key listed no keys in visual mode");
+    const hit_rows = await panel_rows("smb_hit_visual");
     await escape_to_normal("smb_hit_visual");
+    await open_page("caret", "smb_miss_visual", { new_tab: true });
+    await enter("smb_miss_visual", "V", "VISUAL");
+    const miss_rows = await panel_rows("smb_miss_visual");
+    expect(hit_rows === miss_rows + 1, `which-key listed ${hit_rows} rows on the matching page and ${miss_rows} on the other, expected one more`);
+    await escape_to_normal("smb_miss_visual");
   });
 
   await run_case("a caret mode bind of a matching page runs, and the same key on another page does nothing", async () => {
