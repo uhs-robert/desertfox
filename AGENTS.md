@@ -124,9 +124,9 @@ Reproduce a visual bug and record it, at 60 fps so flicker shows, before you ask
 
 Name a test file by where it sits: `test/<folder>/<name>.test.ts`, or at `test/` root `<folder>_<topic>.test.ts` or `<src file stem>.test.ts`. `<folder>` is a directory name under `src/` or `tools/` (also `key` and `support` as subfolders). `test/tools_test_naming.test.ts` fails on any other test file. It lists the older misfits, which only shrink.
 
-Run `just test` before every commit. `just test-all` runs `just test` and the full `just key-test` at once. It needs labwc, Hyprland, dbus-daemon and python3. `test/key/session.mjs` starts the nested session. It runs on demand only. Read [`test/key/README.md`](test/key/README.md) before you run it.
+Run `just test` before every commit. `just test-all` runs `just test` and the full `just key-test` at once and needs labwc, Hyprland, dbus-daemon and python3. A PR does not need `just test-all`. `test/key/session.mjs` starts the nested session. It runs on demand only. Read [`test/key/README.md`](test/key/README.md) before you run it.
 
-While building and before a PR merges, run `just key-test-changed [base]` on the PR's final head, or set `KEY_TEST_PIECES` while building. Do not run the full suite per PR. A full `just key-test` runs once per batch of merged PRs, alone on the machine. When it fails, bisect the batch to find the breaking PR. Run the serial reverse run (`KEY_TEST_ORDER=reverse`) only when the shared test machinery changes: the harness, run, session, server or keyboard files in `test/key/`.
+A PR needs a passing `just test` and `just key-test-changed [base]` on its final head. While building, set `KEY_TEST_PIECES` instead. A piece that fails in that run and passes alone twice on the same head does not hold the PR: name its failure in the PR body. A failure that main also shows does not hold the PR. The full `just key-test` blocks no merge. Run the serial reverse run (`KEY_TEST_ORDER=reverse`) only when the shared test machinery changes: the harness, run, session, server or keyboard files in `test/key/`.
 
 ## Planning
 
