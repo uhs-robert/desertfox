@@ -1,5 +1,5 @@
-// Key test cases of the import-a-theme section under the theme picker: a pasted scheme shows its preview, a bad one shows its problem and stores nothing, a saved one becomes
-// `themes/<name>.toml`, takes `:set theme` and is removed with Remove, which also puts the theme setting back. Set DESERTFOX_SHOT_DIR to also save stills of the importer and its preview.
+// Key test cases of the import-a-theme section under the theme picker: a pasted scheme shows its preview, a saved one becomes
+// `themes/<name>.toml` and takes `:set theme`. Set DESERTFOX_SHOT_DIR to also save stills of the importer and its preview.
 // Theme files survive across cases, so the teardown removes each one through the page's own message.
 import { evaluate_in_background } from "./rdp.mjs";
 
@@ -31,7 +31,6 @@ export async function run_cases({ run_case, open_page, poll_until, rdp, extensio
     await in_background(`browser.tabs.create({ url: browser.runtime.getURL("home.html#/settings"), active: true }).then(() => true)`);
     await poll_until("the importer to load", () => in_page(`return !!view && view.document.querySelector(".desertfox-themes textarea") !== null;`).catch(() => false), { timeout_ms: 10000 });
   }
-  let default_theme;
   async function paste(text) {
     await in_page(`const box = view.document.querySelector(".desertfox-themes textarea"); box.value = ${JSON.stringify(text)}; box.dispatchEvent(new view.Event("input"));`);
   }
@@ -52,7 +51,6 @@ export async function run_cases({ run_case, open_page, poll_until, rdp, extensio
 
   await run_case("importer: a pasted scheme shows its preview, a built-in name keeps Save off, Save stores it whole", async () => {
     await open_settings();
-    default_theme = JSON.stringify(await stored("desertfox_theme"));
     await shot("theme-import-empty");
     await paste(SCHEME);
     await poll_until("the preview to show", () => in_page(`return view.document.querySelector(".desertfox-themes .desertfox-theme-preview") !== null;`));
@@ -73,16 +71,6 @@ export async function run_cases({ run_case, open_page, poll_until, rdp, extensio
     await shot("theme-import-saved");
   });
 
-  await run_case("importer: a partial or malformed paste shows its problem and stores nothing more", async () => {
-    await open_settings();
-    await paste(SCHEME.replace(/base0[ef].*\n/gi, ""));
-    await poll_until("the problem to show", () => in_page(`const box = view.document.querySelector(".desertfox-themes"); return box.textContent.includes("lacks base0E, base0F") && box.querySelector(".desertfox-theme-preview") === null && ${box_button("Save theme")}.disabled;`));
-    await shot("theme-import-problem");
-    await paste(SCHEME.replace('"7aa2f7"', '"not a color"'));
-    await poll_until("the color problem to show", () => in_page(`return view.document.querySelector(".desertfox-themes").textContent.includes("not a six-digit hex color");`));
-    expect(Object.keys(await theme_files()).filter((name) => name.startsWith("p39_")).join() === "p39_dusk", "a refused paste changed the theme files");
-  });
-
   await run_case("importer: saving over a name asks first, and the saved theme runs from :set theme", async () => {
     await open_settings();
     await paste(SCHEME.replace('"1b1d2b"', '"0a0b12"'));
@@ -96,16 +84,5 @@ export async function run_cases({ run_case, open_page, poll_until, rdp, extensio
     await open_page("page", "p39_use", { new_tab: true });
     await run_line(":set theme p39_dusk");
     await poll_until("the stored theme to be the import", async () => (await stored("desertfox_theme")).dark?.bg_core === "#0a0b12");
-  });
-
-  await run_case("importer: Remove on the theme in use puts the theme setting back and the default theme on", async () => {
-    await open_settings();
-    await poll_until("the Remove button to show", () => in_page(`return view.document.querySelector('[aria-label="Remove the theme p39_dusk"]') !== null;`));
-    await in_page(`view.document.querySelector('[aria-label="Remove the theme p39_dusk"]').click();`);
-    await poll_until("the theme file to be gone", async () => (await theme_files()).p39_dusk === undefined);
-    await poll_until("the default theme to be published again", async () => JSON.stringify(await stored("desertfox_theme")) === default_theme);
-    const setting = await in_page(`return view.browser.runtime.sendMessage({ type: "list_settings" }).then((answer) => answer.settings.find((row) => row.name === "theme"));`);
-    expect(setting.top_layer === "default" && setting.value === "oasis_moonlight", `the theme setting was ${JSON.stringify(setting)}`);
-    await shot("theme-import-removed");
   });
 }

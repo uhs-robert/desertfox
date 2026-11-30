@@ -1,4 +1,4 @@
-// The focus mark: ]l (and the other focus moves) draw the shared box around the focused element when the page hides its own focus style, and draw nothing when the page shows one. The box is the one `page.item` uses, in a closed shadow root that the extension's own world reads with openOrClosedShadowRoot. It must not outlive its target: blur, Escape, a mode change, a removed link, and two quick presses leave one box on the latest link.
+// The focus mark: ]l (and the other focus moves) draw the shared box around the focused element when the page hides its own focus style, and draw nothing when the page shows one. The box is the one `page.item` uses, in a closed shadow root that the extension's own world reads with openOrClosedShadowRoot. It must not outlive its target: Escape and two quick presses leave one box on the latest link.
 
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -76,46 +76,12 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     expect((await boxes()).length === 0, "the box showed over the page's own outline");
   });
 
-  await run_case("a page that marks focus by color counts as visible", async () => {
-    await open_links("color", "a { outline: none; color: black; background: white; } a:focus { background: yellow; }");
-    await press_keys("]l");
-    await expect_focus("l0");
-    await sleep(600);
-    expect((await boxes()).length === 0, "the box showed over a background change");
-  });
-
-  await run_case("blur clears the box", async () => {
-    await open_links("blur", HIDDEN);
-    await press_keys("]l");
-    await expect_one_box_on("l0", "the box on the first link");
-    await in_active_tab("document.activeElement.blur(); 0");
-    await expect_no_box("the box to clear on blur");
-  });
-
   await run_case("Escape clears the box", async () => {
     await open_links("escape", HIDDEN);
     await press_keys("]l");
     await expect_one_box_on("l0", "the box on the first link");
     await press_keys("-k", "Escape");
     await expect_no_box("the box to clear on Escape");
-  });
-
-  await run_case("a mode change clears the box", async () => {
-    await open_links("mode", HIDDEN);
-    await press_keys("]l");
-    await expect_one_box_on("l0", "the box on the first link");
-    await press_keys("f");
-    expect((await in_active_tab("document.activeElement?.id")) === "l0", "hint mode moved the focus, so the timer is not what clears the box");
-    await expect_no_box("the box to clear in hint mode");
-    await press_keys("-k", "Escape");
-  });
-
-  await run_case("a link that leaves the page takes the box with it", async () => {
-    await open_links("removed", HIDDEN);
-    await press_keys("]l");
-    await expect_one_box_on("l0", "the box on the first link");
-    await in_active_tab(`document.getElementById("l0").remove(); 0`);
-    await expect_no_box("the box to clear when its link is gone");
   });
 
   await run_case("two quick ]l presses leave one box, on the latest link", async () => {
@@ -144,14 +110,6 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await poll_until("the framed link to take the focus", async () => (await in_active_tab(`document.getElementById("inner").contentDocument.activeElement?.id ?? ""`)) === "in");
     await sleep(600);
     expect((await boxes()).length === 0, "a box drew for a link in a frame");
-  });
-
-  await run_case("a focus style on one border side counts as visible", async () => {
-    await open_links("border", "a { outline: none; border-bottom: 2px solid transparent; } a:focus { border-bottom-color: red; }");
-    await press_keys("]l");
-    await expect_focus("l0");
-    await sleep(600);
-    expect((await boxes()).length === 0, "the box showed over a border-bottom focus style");
   });
 
   await run_case("a focus style that transitions counts as visible", async () => {

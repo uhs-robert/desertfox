@@ -324,13 +324,12 @@ export function start_server() {
       const slow = id.includes("_slow") ? '<img src="/slow_pixel?ms=2500">' : "";
       return response.end(page(`${url.pathname.slice(1)} ${id}`, field + slow + frame + section_cards + cards, "<script>addEventListener('focusin', (event) => send('focused', { id: event.target.id }))</script>"));
     }
-    if (url.pathname === "/hn_thread" || url.pathname === "/hn_front") {
-      // A stand-in for Hacker News. The thread is a story row and seven comments (k0 to k6) as `tr.athing.comtr` with the depth in `td.ind[indent]`: k0 holds k1 (which holds k2) and k3, k4 holds k5, k6 stands alone. Clicking an `a.togg` folds like the site: the row gets `coll`, the rows below it that are deeper get `noshow`, and each click is recorded in the `clicks` data attribute of the root element. The front page has story rows only, and is wide so that a sideways key shows.
+    if (url.pathname === "/hn_thread") {
+      // A stand-in for Hacker News. The thread is a story row and seven comments (k0 to k6) as `tr.athing.comtr` with the depth in `td.ind[indent]`: k0 holds k1 (which holds k2) and k3, k4 holds k5, k6 stands alone. Clicking an `a.togg` folds like the site: the row gets `coll`, the rows below it that are deeper get `noshow`, and each click is recorded in the `clicks` data attribute of the root element.
       const depths = [0, 1, 2, 1, 0, 1, 0];
       const story = '<tr class="athing" id="story"><td><span class="titleline"><a href="#story_link">The story</a></span></td></tr>';
       const comment = (depth, index) => `<tr class="athing comtr" id="k${index}"><td><table><tbody><tr><td class="ind" indent="${depth}"><img src="s.gif" height="1" width="${depth * 40}"></td><td><span class="comhead"><a class="togg clicky" href="javascript:void(0)">[-]</a></span><div class="comment" style="height:40px">comment k${index}</div></td></tr></tbody></table></td></tr>`;
-      const rows = url.pathname === "/hn_thread" ? story + depths.map(comment).join("") : story + Array.from({ length: 3 }, (_, index) => `<tr class="athing" id="s${index}"><td><span class="titleline"><a href="#s${index}_link">Story ${index}</a></span></td></tr>`).join("");
-      const wide = url.pathname === "/hn_front" ? '<div style="width:3000px;height:1px"></div>' : "";
+      const rows = story + depths.map(comment).join("");
       const script = `<style>.noshow { display: none }</style><script>
         document.documentElement.dataset.clicks = "";
         const depth_of = (row) => Number(row.querySelector("td.ind").getAttribute("indent"));
@@ -351,7 +350,7 @@ export function start_server() {
           document.documentElement.dataset.clicks += row.id + ",";
         });
       </script>`;
-      return response.end(page(`${url.pathname.slice(1)} ${id}`, `<table><tbody>${rows}</tbody></table>${wide}${tall_filler}`, script));
+      return response.end(page(`${url.pathname.slice(1)} ${id}`, `<table><tbody>${rows}</tbody></table>${tall_filler}`, script));
     }
     if (url.pathname === "/reddit_thread") {
       // A stand-in for a Reddit thread: `shreddit-comment[depth] > details > summary` with the replies nested in `div#comment-children`. The summary ids are k0 to k6: k0 holds k1 (which holds k2) and k3, k4 holds k5, k6 stands alone. The native `details` folds on a click of its summary. Closed replies keep their boxes, as on the site, and only `checkVisibility()` tells. k4 starts folded. Each click is recorded in the `clicks` data attribute of the root element.
@@ -564,11 +563,6 @@ export function start_server() {
     }
     // Answers after `ms`, so a page that embeds it stays in its load that long.
     if (url.pathname === "/slow_pixel") return void setTimeout(() => response.end(), Number(url.searchParams.get("ms")));
-    if (url.pathname === "/replaces_address") {
-      // Changes its own address while it still loads, as Google Docs does. Firefox reports that to the extension like the start of a new page.
-      const script = `<script>setTimeout(() => history.replaceState(null, "", location.href + "&replaced=1"), 300)</script>`;
-      return response.end(page(`replaces_address ${id}`, '<img src="/slow_pixel?ms=2500">' + tall_filler, script));
-    }
     if (url.pathname === "/hints") {
       const covered = '<div style="position:relative;width:200px"><a href="/page?id=hint_covered">covered</a><div style="position:absolute;inset:0;background:#fff"></div></div>';
       const links = `<a href="/page?id=hint_hidden" style="display:none">hidden</a>${covered}<p><a href="/page?id=hint_one">one</a></p><p><a href="/page?id=hint_two">two</a></p>`;
