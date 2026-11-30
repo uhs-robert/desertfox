@@ -126,7 +126,7 @@ export const WORKSPACES_STORAGE_KEY = "desertfox_workspaces";
 // Window id to the workspace ids that window held at its last reconcile, in `storage.session`, so a tab close can end a workspace. Removed when the window closes.
 export const WORKSPACE_SEEN_STORAGE_KEY = "desertfox_workspace_seen";
 
-// Tab id to the workspace id of every tab a workspace move plans to send to another window, written before the first move call and dropped when its attach event runs or the move ends, in `storage.session`, so the attach keeps the tag. It survives a restart of the background but not of the browser.
+// Tab id to the workspace id of every tab a workspace move plans to send to another window, written before the first move call. It sits in `storage.session`, so the attach keeps the tag. The attach event of a tab drops its entry after the shared reconcile. The end of the move drops the entries of tabs that never arrived. The record survives a restart of the background but not of the browser.
 export const WORKSPACE_MOVING_STORAGE_KEY = "desertfox_workspace_moving";
 
 // Set while the user has turned DesertFox off from the toolbar or its shortcut. Absent means on, so a profile from before the switch stays on. Only the background writes it.
