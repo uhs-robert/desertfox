@@ -456,7 +456,7 @@ test("the e group is named Pane and binds the split commands that gp and gP also
   assert.equal(bound("e<"), 'pane.resize {"direction":"narrow"}');
   assert.equal(bound("e>"), 'pane.resize {"direction":"widen"}');
   assert.equal(bound("ej"), 'pane.focus_side {"direction":"down"}');
-  assert.equal(bound("ek"), 'pane.focus {"region":"page"}');
+  assert.equal(bound("ek"), 'pane.focus_side {"direction":"up"}');
   assert.equal(bound("ee"), 'pane.focus {"region":"sidebar"}');
   assert.equal(bound("e="), "pane.equalize {}");
   assert.equal(bound("eh"), 'pane.focus_side {"direction":"left"}');
@@ -531,16 +531,16 @@ test("the default keymap gives the browser module one sidebar row per sidebar ke
   ].sort());
 });
 
-test("which-key reads Focus left and Focus right for eh and el, with the order in the intent", () => {
+test("which-key reads Focus left and Focus right for eh and el", () => {
   const { compiled } = compile(DEFAULT_KEYMAP);
   const rows = panel_after_prefix(compiled.modes.normal, ["e"], (id) => registry.get(id) as never).rows;
   assert.equal(rows.find((row) => row.keys === "h")?.command, "Focus left");
   assert.equal(rows.find((row) => row.keys === "l")?.command, "Focus right");
   assert.equal(rows.find((row) => row.keys === "j")?.command, "Focus down");
-  assert.equal(rows.find((row) => row.keys === "k")?.command, "Focus page");
+  assert.equal(rows.find((row) => row.keys === "k")?.command, "Focus up");
   assert.equal(rows.find((row) => row.keys === "e")?.command, "Focus sidebar");
   assert.equal(rows.find((row) => row.keys === "D")?.command, "Focus DevTools");
-  assert.match(rows.find((row) => row.keys === "h")!.description, /^Focus DevTools, a pane or the sidebar on that side\./);
+  assert.equal(rows.find((row) => row.keys === "h")!.description, "Focus the nearest pane on that side. Needs the browser module.");
 });
 
 test("which-key reads Move left, Move right and Dock DevTools at the bottom for eH, eL and eJ, and eK stays free", () => {

@@ -171,6 +171,9 @@ test("the pane kinds take their args and refuse junk and oversize args", () => {
   for (const steps of [0, 1.5, MAX_RESIZE_STEPS + 1, -21, 1e9, Number.NaN, Infinity, "3", null, undefined]) assert.equal(request("pane.resize", { steps }).ok, false, String(steps));
   for (const region of ["sidebar", "page", "split", "devtools"]) assert.ok(request("pane.focus_region", { region }).ok, region);
   for (const region of ["Sidebar", "", "x".repeat(5000), 1, null, undefined, "chrome://browser"]) assert.equal(request("pane.focus_region", { region }).ok, false, String(region));
+  for (const direction of ["left", "right", "up", "down"]) assert.ok(request("pane.focus_toward", { direction }).ok, direction);
+  for (const direction of ["Up", "", "back", "x".repeat(5000), 1, null, undefined, ["up"]]) assert.equal(request("pane.focus_toward", { direction }).ok, false, String(direction));
+  assert.equal(request("pane.focus_direction", { direction: "up" }).ok, false, "an older module has no up");
   assert.equal(request("pane.eval", { code: "1" }).ok, false);
 });
 

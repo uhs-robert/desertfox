@@ -55,6 +55,7 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.equal(constant_in(source, "CARET_KEY_ROWS"), String(protocol.MAX_HELLO_KEY_ROWS), "the hello says the limit the extension caps k at");
   assert.match(source, new RegExp(`\\{1,${protocol.MAX_MESSAGE_ID_CHARS}\\}`), "the message id pattern takes MAX_MESSAGE_ID_CHARS");
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_REGIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_REGIONS);
+  assert.deepEqual(plain(vm.runInNewContext(/const PANE_FOCUS_DIRECTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_FOCUS_DIRECTIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_ACTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_ACTIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_VISUAL_OPS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_VISUAL_OPS);
   assert.deepEqual(plain(vm.runInNewContext(/const INSERT_KEY_COMMAND_IDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.INSERT_KEY_COMMAND_IDS);

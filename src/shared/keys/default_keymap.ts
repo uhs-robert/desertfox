@@ -197,7 +197,7 @@ const BASE_SECTIONS: KeymapConfig = {
     eh: { id: "pane.focus_side", args: { direction: "left" }, label: "Focus left" },
     el: { id: "pane.focus_side", args: { direction: "right" }, label: "Focus right" },
     ej: { id: "pane.focus_side", args: { direction: "down" }, label: "Focus down" },
-    ek: { id: "pane.focus", args: { region: "page" }, label: "Focus page" },
+    ek: { id: "pane.focus_side", args: { direction: "up" }, label: "Focus up" },
     ee: { id: "pane.focus", args: { region: "sidebar" }, label: "Focus sidebar" },
     eD: { id: "pane.focus", args: { region: "devtools" }, label: "Focus DevTools" },
     eH: { id: "pane.move", args: { direction: "left" }, label: "Move left" },

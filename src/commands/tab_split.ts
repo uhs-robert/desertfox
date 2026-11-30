@@ -3,7 +3,7 @@ import { browser_tab_split_deps, focus_other_pane, swap_panes } from "../backgro
 import { browser_module_call, read_module_hello } from "../background/browser_module_call.ts";
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
-import { has_hello_feature, MAX_RESIZE_STEPS, PANE_DIRECTIONS, PANE_MOVE_DIRECTIONS, PANE_REGIONS } from "../shared/browser_module_protocol.ts";
+import { has_hello_feature, MAX_RESIZE_STEPS, PANE_FOCUS_DIRECTIONS, PANE_MOVE_DIRECTIONS, PANE_REGIONS } from "../shared/browser_module_protocol.ts";
 import { require_tab_id } from "./open_target.ts";
 
 define("tab.split_other", {
@@ -69,7 +69,7 @@ define("pane.resize", {
 define("pane.focus", {
   label: "Focus region",
   intent: "Move the focus to the sidebar, page, other pane or DevTools. Needs the browser module.",
-  params: [{ name: "region", type: "enum", values: PANE_REGIONS, value_labels: { devtools: "DevTools" }, description: { sidebar: "Focus the sidebar.", page: "Focus the page.", split: "Focus the other pane of the split view.", devtools: "Focus the docked DevTools." } }],
+  params: [{ name: "region", type: "enum", values: PANE_REGIONS, value_labels: { devtools: "DevTools" }, description: { sidebar: "Focus the sidebar, or go back to the page from it.", page: "Focus the page.", split: "Focus the other pane of the split view.", devtools: "Focus the docked DevTools." } }],
   bridge: false,
   runs_in: "background",
   run: (_ctx, args) => pane_call("pane.focus_region", { region: args.region }),
@@ -83,21 +83,33 @@ define("pane.equalize", {
   run: () => pane_call("pane.equalize"),
 });
 
-// A module from before the `pane_focus_down` bit would read down as no direction, so the extension refuses for it. With no hello at all, the call gives the usual "Needs the browser module".
+// A module from before the `pane_focus_down` bit would read down as no direction, so the extension refuses for it.
 async function module_focuses_down(): Promise<boolean> {
   const hello = await read_module_hello();
   return hello === undefined || has_hello_feature(hello, "pane_focus_down");
 }
 
+// The fixed words of a core that does not list the kind, or lists it with no pane file that answers it.
+const KIND_UNKNOWN: readonly string[] = ["the kind is not on the allow list", "no handler for this kind"];
+
+// What a module from before `pane.focus_toward` can do instead. It has no up, and the page is what is above its one lower pane, DevTools at the bottom.
+async function focus_toward_in_old_module(direction: (typeof PANE_FOCUS_DIRECTIONS)[number]): Promise<void> {
+  if (direction === "up") return pane_call("pane.focus_region", { region: "page" });
+  if (direction === "down" && !(await module_focuses_down())) throw new RuntimeRefusal("The browser module is too old to focus down. Rerun its install script.");
+  await pane_call("pane.focus_direction", { direction });
+}
+
 define("pane.focus_side", {
-  label: "Focus left, right or down",
-  intent: "Focus DevTools, a pane or the sidebar on that side. Down focuses DevTools docked at the bottom, from the page. Needs the browser module.",
-  params: [{ name: "direction", type: "enum", values: PANE_DIRECTIONS, description: { left: "Focus what is on the left.", right: "Focus what is on the right.", down: "Focus DevTools docked at the bottom." } }],
+  label: "Focus left, right, up or down",
+  intent: "Focus the nearest pane on that side. Needs the browser module.",
+  params: [{ name: "direction", type: "enum", values: PANE_FOCUS_DIRECTIONS, description: { left: "Focus what is on the left.", right: "Focus what is on the right.", up: "Focus what is above.", down: "Focus what is below." } }],
   bridge: false,
   runs_in: "background",
   run: async (_ctx, args) => {
-    if (args.direction === "down" && !(await module_focuses_down())) throw new RuntimeRefusal("The browser module is too old to focus down. Rerun its install script.");
-    await pane_call("pane.focus_direction", { direction: args.direction });
+    const result = await browser_module_call.call("pane.focus_toward", { direction: args.direction });
+    if (result.ok) return;
+    if (!KIND_UNKNOWN.includes(result.error)) throw new RuntimeRefusal(result.error);
+    await focus_toward_in_old_module(args.direction);
   },
 });
 
