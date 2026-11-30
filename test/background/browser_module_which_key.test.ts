@@ -4,8 +4,11 @@ import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { chrome_hint_keys_of_keymap, create_browser_module, sidebar_page_hint_keys_of, sidebar_rows_of, tab_range_rows_of, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { grab_rows_of } from "../../src/background/browser_module_grab_keys.ts";
+import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
+import { item_rows_of } from "../../src/background/browser_module_item_keys.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_TOOL_SECOND_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_CMDLINE_KEY, DEVTOOLS_FLAGGED_KEYS, DEVTOOLS_TOOL_SECOND_KEYS, DEVTOOLS_TREE_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, KEYMAP_MODE_NAMES, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { resolve_mode_parents } from "../../src/shared/keys/mode_parents.ts";
@@ -135,13 +138,72 @@ test("a panel shows the page panel's rows for the same keys: the label, the grou
   assert.deepEqual(table.panels["g"]!.rows.map((row) => row.keys), order);
 });
 
+// The rows of every mode with a root list of its own.
+const all_mode_rows_of = (keymap = DEFAULT_KEYMAP_COMPILED) => ({ ...mode_rows_of(keymap), item_keys: item_rows_of(keymap, real_check, true)!, grab_keys: grab_rows_of(keymap, real_check)!, devtools_table: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ keys }) => keys), DEVTOOLS_CMDLINE_KEY] });
+
+// The table a module with every hello feature gets.
+const full_table = () => {
+  const keymap_modes = keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, KEYMAP_MODE_NAMES)!;
+  const mode_rows = { ...all_mode_rows_of(), sidebar_keys: sidebar_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, true, true), keymap_modes };
+  return which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, true, mode_rows, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true)!;
+};
+
+test("each mode of the module with keys of its own has a root list of those keys, with which-key off too", () => {
+  for (const which_key_delay_ms of [DEFAULT_KEYMAP_COMPILED.which_key_delay_ms, 0]) {
+    const keymap = { ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms };
+    const table = which_key_table_of_keymap(keymap, DEFAULT_TREE, find_command, true, false, false, false, all_mode_rows_of(keymap))!;
+    const roots = table.keymap_modes!;
+    const keys = (mode: keyof typeof roots) => roots[mode]!.root!.rows.map((row) => row.keys);
+    for (const key of ["j", "k", "g", "G", "<Enter>", "l", "h", "d", "/", "v", "<Escape>"]) assert.ok(keys("sidebar").includes(key), `sidebar ${key}`);
+    assert.ok(!keys("sidebar").includes("x"), "a normal key is in the sidebar list");
+    for (const key of ["j", "d", "y", "<Escape>"]) assert.ok(keys("range").includes(key), `range ${key}`);
+    for (const key of ["j", "<Enter>", "v", "<Escape>"]) assert.ok(keys("item").includes(key), `item ${key}`);
+    for (const key of ["j", "o", "<Escape>"]) assert.ok(keys("item_visual").includes(key), `item_visual ${key}`);
+    for (const key of ["h", "[", "<Enter>", "?", "<A-?>", "<Escape>"]) assert.ok(keys("grab").includes(key), `grab ${key}`);
+    assert.ok(roots.devtools!.root!.rows.some((row) => row.keys === "g t" && row.command === "Next tool"));
+    assert.ok(roots.devtools!.root!.rows.some((row) => row.keys === "g T" && row.command === "Previous tool"));
+    assert.ok(!keys("devtools").includes("g"), "the bare g does nothing alone");
+    assert.deepEqual(which_key_table_of(table), table);
+  }
+});
+
+test("a key the item tables take and drop is in no item list", () => {
+  const item_keys = { item: [{ keys: ["j"], op: "down" as const }, { keys: ["k"], op: "none" as const }] };
+  const roots = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, { ...mode_rows_of(), item_keys })!.keymap_modes!;
+  assert.deepEqual(roots.item!.root!.rows.map((row) => row.keys).sort(), ["<Escape>", "j"]);
+  assert.deepEqual([roots.item_visual, roots.grab, roots.devtools], [undefined, undefined, undefined], "a mode with no table has no list");
+});
+
+test("the DevTools list follows the rows the hello lets the module take", async () => {
+  const keys = async (hello: Record<string, unknown>) => {
+    const { module, state } = setup({ hello });
+    await module.sync();
+    return state()?.which_key?.keymap_modes?.devtools?.root?.rows.map((row) => row.keys);
+  };
+  const base = { v: 1, module_version: "1", which_key_root: true };
+  assert.deepEqual(await keys(base), ["j", "k", "h", "l"]);
+  assert.deepEqual(await keys({ ...base, devtools_tools: true }), ["j", "k", "h", "l", "g t", "g T", "J", "K"]);
+});
+
+test("a new hello with another DevTools feature of as many rows rebuilds the DevTools list", async () => {
+  const base = { v: 1, module_version: "1", which_key_root: true };
+  const { module, config, state, data, timers } = setup({ hello: { ...base, devtools_tools: true } });
+  await module.sync();
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { ...base, devtools_search: true });
+  config.now += HELLO_MIN_INTERVAL_MS + 1;
+  module.read_hello();
+  timers.splice(0).forEach((run) => run());
+  for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
+  assert.deepEqual(state()?.which_key?.keymap_modes?.devtools?.root?.rows.map((row) => row.keys), ["j", "k", "h", "l", "/", "n", "N"]);
+});
+
 test("the default table stays small beside its cap", () => {
-  const with_modes = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
+  const with_modes = full_table();
+  assert.ok(with_modes.media && with_modes.keymap_modes?.popup && with_modes.keymap_modes.sidebar, "the lists are not measured");
   assert.ok(with_modes.modes?.sidebar && with_modes.modes.range && with_modes.modes.devtools, "the sets are not measured");
   const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
-  // A user keymap's own rows keep at least 60% of the cap.
-  assert.ok(bytes < 17 * 1024, `${bytes} bytes`);
-  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.4);
+  // A user keymap's own rows keep at least 45% of the cap.
+  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.55, `${bytes} bytes`);
 });
 
 test("which-key off sends only the root list, and the skip list and the border follow the settings", () => {
@@ -281,7 +343,7 @@ test("the state carries the table beside the tree, and a keymap change rewrites 
   // Nor `aa`, whose action waits for `hint_media_mode`.
   const pre_mode_check = (id: string, args: Record<string, unknown> | undefined) => (id === "media.act" && args?.["action"] === "enter" ? undefined : real_check(id, args));
   const pre_hello_tree = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, pre_mode_check, native_allowed_by(undefined));
-  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false)));
+  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), devtools_table: DEVTOOLS_TREE_KEYS }));
   assert.ok(state()?.which_key?.modes?.sidebar?.["g"], "the state's table has no sidebar panels");
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();

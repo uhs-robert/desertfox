@@ -653,7 +653,7 @@ export async function run_cases(context) {
     const host = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
     const root = host?.openOrClosedShadowRoot;
     if (!root) return null;
-    return { title: root.querySelector(".chip")?.textContent ?? "", rows: [...root.querySelectorAll(".row")].length };
+    return { title: root.querySelector(".chip")?.textContent ?? "", rows: [...root.querySelectorAll(".row")].length, keys: [...root.querySelectorAll(".row .key")].map((key) => key.textContent) };
   })()`;
   const selected_index = () => chrome(`(async () => { const w = ${W}; return w.gBrowser.tabs.indexOf(w.gBrowser.selectedTab); })()`);
   const select_index = async (index) => {
@@ -700,6 +700,25 @@ export async function run_cases(context) {
     const bar = await menu_bar();
     expect(bar.open === 0 && bar.inactive === "true", `the chord opened the menu bar: ${JSON.stringify(bar)}`);
     await moves("j", markup_state, ["p", false], "j after the one-shots moves the tree");
+  });
+
+  await run_case("docked Inspector: Alt+? lists the DevTools keys with g t and g T, the next key closes the list and runs, and the menu bar stays shut", async () => {
+    await home("bm_dt_list");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    await press_keys(...ALT("?"));
+    let listed = [];
+    await poll_until("the DevTools list", async () => {
+      listed = (await chrome(WHICHKEY_NOW))?.keys ?? [];
+      return ["j", "g t", "g T"].every((key) => listed.includes(key));
+    }, { timeout_ms: 3000 });
+    expect(!listed.includes("t"), `a normal key is in the DevTools list: ${listed.join(" ")}`);
+    const bar = await menu_bar();
+    expect(bar.open === 0 && bar.inactive === "true", `Alt+? opened the menu bar: ${JSON.stringify(bar)}`);
+    await moves("j", markup_state, ["p", false], "j after the list moves the tree");
+    await root_list_closed("j");
   });
 
   await run_case("in the console input, Alt+O J switches one browser tab and types nothing, and a key the tree lacks after Alt+O types nothing and shows no notice", async () => {

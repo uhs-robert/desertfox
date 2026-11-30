@@ -657,6 +657,7 @@ test("the feature's copy of the names and limits equals src/shared", () => {
   assert.match(source, new RegExp(`const STATE_STORAGE_KEY = "${protocol.BROWSER_MODULE_STATE_STORAGE_KEY}";`));
   assert.deepEqual(JSON.parse(/const WHICH_KEY_BORDERS = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_BORDERS);
   assert.equal(constant("MAX_WHICH_KEY_MODE_PANELS"), String(protocol.MAX_WHICH_KEY_MODE_PANELS));
+  assert.equal(constant("MAX_KEYMAP_MODES"), String(protocol.MAX_WHICH_KEY_KEYMAP_MODES));
   assert.deepEqual(JSON.parse(/const WHICH_KEY_MODE_SOURCES = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_MODE_SOURCES);
   assert.deepEqual(JSON.parse(/const PENDING_SOURCES = (\[[^\]]*\]);/.exec(source_of("desertfox-browser.js"))![1]!), [...protocol.WHICH_KEY_MODE_SOURCES, ...protocol.KEYMAP_MODE_NAMES.map((name) => `keymap:${name}`)], "the core's list of sources");
   const roles = JSON.parse(/const THEME_ROLES = (\[[^\]]*\]);/.exec(source)![1]!) as string[];

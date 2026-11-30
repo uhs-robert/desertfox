@@ -393,8 +393,8 @@ export type MediaKeys = { rows: MediaKeyRow[]; pass: string[] };
 // The own rows and the inherited `a` keys of the default keymap come to about 40.
 export const MAX_MEDIA_KEY_ROWS = 64;
 export const MAX_MEDIA_PASS_KEYS = 16;
-// The keys of the grab mode on a locked page, from the keymap's `grab` mode (`grab_rows_of`), for a module with `hint_grab_move`. A row is one key token and one op: a `grab.move` direction, a `grab.step` scale, `drop` or `cancel`. Escape always cancels, so no row takes it. Every other key goes to the page.
-export const GRAB_KEY_OPS = ["left", "down", "up", "right", "finer", "coarser", "drop", "cancel"] as const;
+// The keys of the grab mode on a locked page, from the keymap's `grab` mode (`grab_rows_of`), for a module with `hint_grab_move`. A row is one key token and one op: a `grab.move` direction, a `grab.step` scale, `drop`, `cancel` or `which_key`, which shows the mode's key list. A module skips a row whose op it does not know. Escape always cancels, so no row takes it. Every other key goes to the page.
+export const GRAB_KEY_OPS = ["left", "down", "up", "right", "finer", "coarser", "drop", "cancel", "which_key"] as const;
 export type GrabKeyOp = (typeof GRAB_KEY_OPS)[number];
 export type GrabKeyRow = { key: string; op: GrabKeyOp };
 export const MAX_GRAB_KEY_ROWS = 32;
@@ -492,9 +492,14 @@ export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"] as const;
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 // `keymap_modes` holds each keymap mode's panels, apart from `modes` so a mode may share a set's name: `root`, which `show_root_list(win, "keymap:<name>")` draws, and the prefix panels keyed by path, which a feature picks with the source `keymap:<name>` of `set_pending_keys`. An older module ignores the field.
+// `WHICH_KEY_ROOT_MODES` are the other modes that hold a root list there, with no panels of their own. Their rows come from their own tables, so they are no keymap modes of KEYMAP_MODE_OPS. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
+// A module refuses a whole table with more than MAX_WHICH_KEY_KEYMAP_MODES names.
+export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools"] as const;
+export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
+export const MAX_WHICH_KEY_KEYMAP_MODES = 8;
 export type WhichKeyModePanels = { root?: WhichKeyTablePanel; panels: Record<string, WhichKeyTablePanel> };
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName, WhichKeyModePanels>> };
-// The default table is about 13 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode, WhichKeyModePanels>> };
+// The default table is about 26 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 256;
 export const LEGACY_MAX_WHICH_KEY_PANELS = 64;
@@ -992,7 +997,7 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (value.keymap_modes !== undefined) {
     if (!is_record(value.keymap_modes)) return undefined;
     keymap_modes = {};
-    for (const name of KEYMAP_MODE_NAMES) {
+    for (const name of [...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES]) {
       const given = value.keymap_modes[name];
       if (given === undefined) continue;
       const mode_panels = is_record(given) ? which_key_panels_of(given.panels, MAX_WHICH_KEY_MODE_PANELS) : undefined;

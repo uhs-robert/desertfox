@@ -648,6 +648,10 @@
         walk.end();
       }
     }
+    function shows_key_list(win, record, token) {
+      const keys = core2.walk_tree?.(win)?.children;
+      return is_record(keys) && Object.hasOwn(keys, token) && keys[token]?.native === "help.whichkey" && core2.show_root_list?.(win, `keymap:${record.mode}`) === true;
+    }
     const list_gone = (record) => !record.root.isConnected || !record.root.checkVisibility();
     function claim_key({ window: win, browser, document: document2, token, event }) {
       const record = modes.get(win);
@@ -666,6 +670,10 @@
         }
         const { prefix, prefix_event, count_events } = record.typed;
         let op = op_after(record, table_for(record.mode), token, event);
+        if (op === void 0 && shows_key_list(win, record, token)) {
+          record.typed = fresh_typed();
+          return true;
+        }
         if (op === void 0 && record.mode === "item_visual") {
           switch_mode(record, "item");
           op = op_after(record, table_for("item"), token, event);

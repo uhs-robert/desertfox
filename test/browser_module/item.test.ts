@@ -1255,3 +1255,24 @@ test("a prefix that made no row is not in the report: x j in a range that binds 
   w.typed("v", "x", "j");
   assert.deepEqual(r.mode_steps(), [{ mode: "item", keys: "v", count: 0, tab_id: r.tab_id }, { mode: "item", keys: "j", count: 0, tab_id: r.tab_id }]);
 });
+
+test("the key of help.whichkey shows the list of the mode the tab is in and keeps the mode, its range and no half-typed key", () => {
+  const w = world();
+  const asked: unknown[] = [];
+  const draw = { on: true };
+  (w.core as unknown as { watch_root_list(fn: (win: unknown, shown: boolean, which?: string) => boolean): void }).watch_root_list((_win, shown, which) => (shown && asked.push(which), draw.on));
+  w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, item_keys: TABLE, tree: { children: { "<A-?>": { native: "help.whichkey", args: {} } } } });
+  w.run();
+  const list_key = () => w.type("?", { altKey: true });
+  assert.equal(list_key(), true);
+  w.typed("g");
+  assert.equal(list_key(), true, "a held g hid the list");
+  w.typed("v", "j");
+  assert.equal(list_key(), true);
+  assert.deepEqual(asked, ["keymap:item", "keymap:item", "keymap:item_visual"]);
+  // The range still extends: j is the range's, and o swaps its ends.
+  assert.deepEqual(w.typed("j", "o"), [true, true]);
+  draw.on = false;
+  assert.equal(list_key(), false, "a list nothing drew took the key");
+  assert.equal(w.type("?"), false, "? is no key of the list here");
+});

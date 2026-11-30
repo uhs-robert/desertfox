@@ -1944,6 +1944,58 @@ test("a key no sidebar row binds runs its native leaf on the selected tab, the f
   assert.deepEqual([typed, scrolls().length], [["ArrowDown"], 1]);
 });
 
+const LIST_TREE = { children: { ...FALL_TREE.children, "<A-?>": { native: "help.whichkey", args: {} }, ",": { children: { "?": { native: "help.whichkey", args: {} } } } } };
+// The root list calls, in order: the list asked for, or false for a hide. `draws` names the lists the state holds.
+function watch_lists(env: { firefox: ReturnType<typeof fall_setup>["firefox"] }, draws: (which: string | undefined) => boolean = () => true) {
+  const lists: unknown[] = [];
+  const core = env.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean, which?: string) => boolean): void };
+  core.watch_root_list((_win, shown, which) => (lists.push(shown ? (which ?? "normal") : false), draws(which)));
+  return lists;
+}
+
+test("the key of help.whichkey in a panel shows the sidebar's list, takes the Alt keyup too, and the next key hides it and still runs", () => {
+  const env = fall_setup({ written: state({ tree: LIST_TREE }) });
+  const lists = watch_lists(env);
+  env.focus(panel_row(env.panel_doc));
+  const event = env.press("?", { altKey: true });
+  assert.ok(event.prevented && event.stopped);
+  assert.deepEqual([lists, env.held()], [["keymap:sidebar"], undefined], "the key started a walk");
+  const up = key_event("Alt");
+  env.root.fire("keyup", up);
+  assert.ok(up.prevented);
+  env.press("j");
+  env.run_timers();
+  assert.deepEqual([lists, env.typed], [["keymap:sidebar", false], ["ArrowDown"]]);
+  // A path of two keys falls into the walk, which ends with the list up.
+  env.press(",");
+  assert.ok(env.press("?").prevented);
+  assert.deepEqual([lists.at(-1), env.held()], ["keymap:sidebar", undefined]);
+});
+
+test("an extension that sends no sidebar list keeps the normal one", () => {
+  const env = fall_setup({ written: state({ tree: LIST_TREE }) });
+  const lists = watch_lists(env, (which) => which === undefined);
+  env.focus(panel_row(env.panel_doc));
+  assert.ok(env.press("?", { altKey: true }).prevented);
+  assert.deepEqual(lists.slice(0, 2), ["keymap:sidebar", "normal"]);
+});
+
+test("the key of help.whichkey in a tab range shows the range's list and keeps the range, and with no list it ends the range as before", async () => {
+  const drawn = range_setup({ written: range_state({ tree: LIST_TREE }) });
+  const lists = watch_lists(drawn);
+  await drawn.start();
+  assert.ok(drawn.press("?", { altKey: true }).prevented);
+  assert.deepEqual(lists, ["keymap:range"]);
+  drawn.press("j");
+  assert.deepEqual(drawn.kinds(), ["tab_range.start", "tab_range.key"]);
+  assert.deepEqual(drawn.runs().at(-1), { keys: "j" });
+  const older = range_setup({ written: range_state({ tree: LIST_TREE }) });
+  watch_lists(older, () => false);
+  await older.start();
+  older.press("?", { altKey: true });
+  assert.deepEqual(older.runs().at(-1), { keys: "<Escape>" });
+});
+
 test("n and N fall through to the page keys in a panel as before, while d there still does not", () => {
   const tree = { ...FALL_TREE, children: { ...FALL_TREE.children, n: "forward", N: "forward", d: "forward" } };
   const { panel_doc, focus, press, runs, run_timers } = fall_setup({ written: state({ tree, sidebar_keys: FIND_ROWS }) });

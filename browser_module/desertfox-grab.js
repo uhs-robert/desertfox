@@ -210,7 +210,7 @@
     const MODE_OWNER = "grab";
     const MODE_ATTRIBUTE = "desertfox-module-grab";
     const STATE_KEY = "desertfox_browser_module_state";
-    const GRAB_KEY_OPS = ["left", "down", "up", "right", "finer", "coarser", "drop", "cancel"];
+    const GRAB_KEY_OPS = ["left", "down", "up", "right", "finer", "coarser", "drop", "cancel", "which_key"];
     const MAX_GRAB_KEY_ROWS = 32;
     const FIXED_KEYS = /* @__PURE__ */ new Map([["h", "left"], ["j", "down"], ["k", "up"], ["l", "right"], ["[", "finer"], ["]", "coarser"], ["<Enter>", "drop"], ["<C-[>", "cancel"]]);
     const DIRECTIONS = ["left", "down", "up", "right"];
@@ -358,6 +358,7 @@
       else if (key_op === "drop") leave(win, "drop");
       else if (DIRECTIONS.includes(key_op)) move(win, record, key_op);
       else if (key_op === "finer" || key_op === "coarser") step(win, record, key_op === "finer");
+      else if (key_op === "which_key") return core2.show_root_list?.(win, "keymap:grab") === true ? true : "page";
       else return "page";
       return true;
     }
