@@ -101,7 +101,7 @@ Each piece exports `export const areas = ["hints", ...]`, the feature areas it e
 - With no src, piece or harness change it says so and runs nothing.
 - Renames count both paths, so a moved file selects the areas of its old path too.
 - `node test/key/areas.mjs <base> [head]` prints the same choice without running anything.
-- The full suite still runs once before a PR is ready.
+- Run it on the PR's final head before the PR merges. The full suite runs once per batch of merged PRs, alone on the machine. When it fails, bisect the batch to find the breaking PR.
 
 ## Shards
 
