@@ -2,7 +2,7 @@
 // Also a g with no B after it goes back into the field, f labels the same rows, Escape ends the labels and leaves the view, and a quick action that restarts Firefox only waits for Enter.
 import { module_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["hints", "toolbar"];
+export const areas = ["hints", "toolbar", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 // Three bookmarks give the results rows, with no network. Each opens a page of the test server.
