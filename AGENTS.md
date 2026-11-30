@@ -126,7 +126,7 @@ Name a test file by where it sits: `test/<folder>/<name>.test.ts`, or at `test/`
 
 Run `just test` before every commit. `just test-all` runs `just test` and the full `just key-test` at once and needs labwc, Hyprland, dbus-daemon and python3. A PR does not need `just test-all`. `test/key/session.mjs` starts the nested session. It runs on demand only. Read [`test/key/README.md`](test/key/README.md) before you run it.
 
-A PR needs a passing `just test` and `just key-test-changed [base]` on its final head. While building, set `KEY_TEST_PIECES` instead. A piece that fails in that run and passes alone twice on the same head does not hold the PR: name its failure in the PR body. A failure that main also shows does not hold the PR. The full `just key-test` blocks no merge. Run the serial reverse run (`KEY_TEST_ORDER=reverse`) only when the shared test machinery changes: the harness, run, session, server or keyboard files in `test/key/`.
+A PR needs a passing `just test` and `just key-test-changed [base]` on its final head. While building, set `KEY_TEST_PIECES` instead. A piece that fails in that run and passes alone twice on the same head does not hold the PR: name its failure in the PR body. A failure that main also shows does not hold the PR. The full `just key-test` blocks no merge. It runs on the maintainer's word and once before a release (a version bump). A red run before a release goes to the maintainer. Run the serial reverse run (`KEY_TEST_ORDER=reverse`) only when the shared test machinery changes: the harness, run, session, server or keyboard files in `test/key/`.
 
 ## Planning
 
