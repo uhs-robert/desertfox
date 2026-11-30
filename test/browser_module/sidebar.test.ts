@@ -1220,14 +1220,101 @@ test(";c in a panel list starts the lent hints with the whole binding, and gg st
   assert.equal(calls.length, 1);
 });
 
-test("on the Customize page the second key of ;c falls through to the walk and starts no hints", () => {
-  const tree = { children: { f: "forward", c: { children: { w: "forward" } } }, line_keys: [] };
-  const run = once_setup({ panel_url: CUSTOMIZE_URL, written: state({ tree, normal_once_keys: ["<A-o>"], chrome_hint_keys: HINT_KEYS }) });
-  const calls = with_lent_start(run, true, [["f"]]);
-  run.focus(make_node(run.panel_doc, "input", { type: "checkbox" }));
-  assert.equal(run.press(";").prevented, false);
-  assert.equal(run.press("c").prevented, true);
-  assert.equal(calls.length, 0);
+// The page tree's `c` and `y` groups would take the second key of `;c` and `;yl`.
+const CUSTOMIZE_HINT_TREE = { children: { f: "forward", t: "forward", c: { children: { w: "forward" } }, y: { children: { l: "forward" } } }, line_keys: [] };
+function customize_hint_setup(chrome_hint_keys: string[][], page_keys: string[][] = [["f"], [";", "y", "l"], [";", "e"], [";", "g", "g"]]) {
+  const run = once_setup({ panel_url: CUSTOMIZE_URL, vertical: true, written: state({ tree: CUSTOMIZE_HINT_TREE, normal_once_keys: ["<A-o>"], chrome_hint_keys }) });
+  const page_calls: Record<string, unknown>[] = [];
+  const calls = with_lent_start(run, true, page_keys, page_calls);
+  const first = make_node(run.panel_doc, "input", { type: "checkbox" });
+  const second = make_node(run.panel_doc, "input", { type: "checkbox" });
+  run.focus(first);
+  const module_pending = () => (run.core as unknown as { module_pending(win: unknown): unknown }).module_pending(run.win);
+  return { ...run, first, second, calls, page_calls, module_pending };
+}
+
+for (const keys of [[";", "c"], [";", "y", "l"], [";", "e"], [";", "g", "g"]]) {
+  const name = keys.join("");
+  test(`on the Customize page no key of ${name} is taken, walked or listed, and the key after it is walked again`, () => {
+    const run = customize_hint_setup(HINT_KEYS);
+    for (const key of keys) {
+      assert.equal(run.press(key).prevented, false, `${key} of ${name} was taken`);
+      assert.equal(run.held(), undefined, `${key} of ${name} started the walk`);
+      assert.equal(run.module_pending(), undefined, `${key} of ${name} was listed`);
+    }
+    run.run_timers();
+    assert.deepEqual([run.calls.length, run.page_calls.length, run.typed], [0, 0, []]);
+    assert.ok(run.press("t").prevented, `t was not walked after ${name}`);
+  });
+}
+
+test("on the Customize page a row key that goes on with a held hint key does not act, and a key off the hint key counts alone", () => {
+  const run = customize_hint_setup(HINT_KEYS, [[";", "j"]]);
+  run.press(";");
+  assert.equal(run.press("j").prevented, false, "the j of ;j was taken");
+  assert.equal(run.second.focused, 0, "the j of ;j moved the focus");
+  run.press(";");
+  assert.ok(run.press("t").prevented, "a t after a dropped ; was not walked");
+});
+
+test("on the Customize page a count typed before a hint key is gone once it completes, drops or waits", () => {
+  for (const keys of [[";"], [";", "g"], [";", "c"]]) {
+    const run = customize_hint_setup(HINT_KEYS, [[";", "g"], [";", "x"]]);
+    const third = make_node(run.panel_doc, "input", { type: "checkbox" });
+    run.press("3");
+    for (const key of keys) run.press(key);
+    run.press("j");
+    assert.deepEqual([run.second.focused, third.focused], [1, 0], `the 3 before ${keys.join("")} counted j`);
+  }
+});
+
+test("on the Customize page the auto-repeat of a hint key's keys starts no walk and drops no hint key", () => {
+  const last = customize_hint_setup(HINT_KEYS);
+  last.press(";");
+  last.press("c");
+  assert.equal(last.press("c", { repeat: true }).prevented, false, "the held-down c was taken");
+  assert.equal(last.held(), undefined, "the held-down c started the walk");
+  assert.ok(last.press("c").prevented, "a new c was not walked");
+
+  const middle = customize_hint_setup(HINT_KEYS);
+  middle.press(";");
+  middle.press("y");
+  assert.equal(middle.press("y", { repeat: true }).prevented, false, "the held-down y was taken");
+  assert.equal(middle.press("l").prevented, false);
+  assert.equal(middle.held(), undefined);
+
+  const row = customize_hint_setup(HINT_KEYS, [[";", "j"]]);
+  row.press(";");
+  row.press("j");
+  row.press("j", { repeat: true });
+  assert.equal(row.second.focused, 0, "the held-down j of ;j moved the focus");
+  const third = make_node(row.panel_doc, "input", { type: "checkbox" });
+  row.press("j");
+  row.press("j", { repeat: true });
+  assert.deepEqual([row.second.focused, third.focused], [1, 1], "a j held down after ;j stopped repeating");
+});
+
+test("a hint key typed in the strip after one on the Customize page starts hints", () => {
+  const run = customize_hint_setup(HINT_KEYS);
+  run.press(";");
+  run.press("c");
+  run.focus(run.strip_tabs[0]!);
+  assert.ok(run.press(";").prevented);
+  run.press("c");
+  assert.equal(run.calls.length, 1);
+});
+
+test("on the Customize page a g binding starts no hints, and gg still goes to the first control", () => {
+  for (const binding of [["g", "B"], ["g"]]) {
+    const run = customize_hint_setup([binding]);
+    run.focus(run.second);
+    run.press("g");
+    assert.ok(run.press("g").prevented, `gg was not taken with ${binding.join("")} bound`);
+    assert.equal(run.first.focused, 1);
+    run.press("g");
+    if (binding.length > 1) assert.equal(run.press("B").prevented, false, "the B of gB was taken");
+    assert.equal(run.calls.length, 0);
+  }
 });
 
 test("on the Customize page a hint key starts no hints and is not walked, while another unbound key still is", () => {
