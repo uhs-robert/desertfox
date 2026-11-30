@@ -1,3 +1,4 @@
+import { has_content_script, is_locked_page } from "../background/browser_deps.ts";
 import { browser_module_call } from "../background/browser_module_call.ts";
 import type { CallResult } from "../background/browser_module_call.ts";
 import { MAX_ZOOM_TIMES, ZOOM_NOT_PDF, ZOOM_NOT_SELECTED, ZOOM_STEPS } from "../shared/browser_module_protocol.ts";
@@ -20,6 +21,8 @@ export type PdfZoom = { step: (typeof ZOOM_STEPS)[number]; times: number };
 export type ZoomDeps = {
   get_zoom: (tab_id: number) => Promise<number>;
   set_zoom: (tab_id: number, level: number) => Promise<void>;
+  // False for a tab with a content script, which the PDF viewer never has.
+  may_be_pdf: (tab_id: number) => Promise<boolean>;
   zoom_pdf: (tab_id: number, zoom: PdfZoom) => Promise<CallResult>;
 };
 
@@ -44,14 +47,15 @@ export function make_zoom_handlers(deps: ZoomDeps) {
     await deps.set_zoom(tab_id, wanted);
     if ((await deps.get_zoom(tab_id)) !== before) return;
     const already_there = Math.abs(wanted - before) < 0.005;
-    if (!pdf_zoom) {
-      if (already_there) return;
-      throw new RuntimeRefusal(PDF_NO_LEVEL);
-    }
+    // A PDF reads 1, so only its reset is already there. A counted zoom past the cap must not ask the module once per step.
+    if (already_there && pdf_zoom?.step !== "reset") return;
+    // A web page stays too when another zoom ran between the set and the read.
+    if (!(await deps.may_be_pdf(tab_id))) return;
+    if (!pdf_zoom) throw new RuntimeRefusal(PDF_NO_LEVEL);
     const asked = await deps.zoom_pdf(tab_id, pdf_zoom);
     if (asked.ok || asked.error === ZOOM_NOT_PDF) return;
     if (asked.error === ZOOM_NOT_SELECTED) throw new RuntimeRefusal(asked.error);
-    // With no word from the module, a web page that already has the level looks the same as a PDF.
+    // With no word from the module, a reset of another page at 100% looks the same as one of a PDF.
     if (!already_there) throw new RuntimeRefusal(PDF_NEEDS_MODULE);
   }
   return {
@@ -71,6 +75,8 @@ export function make_zoom_handlers(deps: ZoomDeps) {
 export const browser_zoom_deps: ZoomDeps = {
   get_zoom: (tab_id) => browser.tabs.getZoom(tab_id),
   set_zoom: (tab_id, level) => browser.tabs.setZoom(tab_id, level),
+  // With browser_module_pages on, DesertFox's page code makes the PDF viewer answer as a tab with a content script.
+  may_be_pdf: async (tab_id) => (await is_locked_page(tab_id)) || !(await has_content_script(tab_id)),
   zoom_pdf: (tab_id, { step, times }) => browser_module_call.call("zoom.apply", { tab_id, step, times }),
 };
 

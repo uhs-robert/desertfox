@@ -25,7 +25,8 @@ test("clamp_zoom limits to Firefox bounds and rounds", () => {
 });
 
 // A web page takes the level that setZoom gives it. The PDF viewer takes none and reads 1.
-function zoom_world({ level = 1, pdf = false, answer = { ok: false, error: ZOOM_NOT_PDF } as CallResult } = {}) {
+// A web page has a content script unless `no_content_script` says otherwise.
+function zoom_world({ level = 1, pdf = false, no_content_script = false, answer = { ok: false, error: ZOOM_NOT_PDF } as CallResult } = {}) {
   const set: number[] = [];
   const asked: PdfZoom[] = [];
   const handlers = make_zoom_handlers({
@@ -34,6 +35,7 @@ function zoom_world({ level = 1, pdf = false, answer = { ok: false, error: ZOOM_
       set.push(wanted);
       if (!pdf) level = wanted;
     },
+    may_be_pdf: async () => pdf || no_content_script,
     zoom_pdf: async (_id, zoom) => {
       asked.push(zoom);
       return answer;
@@ -50,13 +52,36 @@ test("zoom.by adds to the current zoom and clamps, and a page that moved asks th
   assert.deepEqual(asked, []);
 });
 
-test("a web page already at the level stays with no error, whatever the module answers", async () => {
-  for (const answer of [{ ok: false, error: ZOOM_NOT_PDF }, { ok: false, error: NEEDS_MODULE }, { ok: false, error: NEEDS_MODULE, unanswered: true }, { ok: false, error: "the kind is not on the allow list" }] as CallResult[]) {
-    const { handlers } = zoom_world({ level: 5, answer });
-    await handlers.by(ctx, { delta: 0.1 });
-    await handlers.set(ctx, { level: 5 });
-    const at_default = zoom_world({ answer });
-    await at_default.handlers.set(ctx, { level: 1 });
+const NO_VERDICTS: CallResult[] = [{ ok: false, error: NEEDS_MODULE }, { ok: false, error: NEEDS_MODULE, unanswered: true }, { ok: false, error: "the kind is not on the allow list" }];
+
+test("a step past the cap asks the module nothing, on a web page and on a page with no content script", async () => {
+  for (const no_content_script of [false, true]) {
+    for (const [level, delta] of [[5, 0.1], [0.3, -0.1]] as const) {
+      const { handlers, asked } = zoom_world({ level, no_content_script });
+      for (let step = 0; step < 50; step++) await handlers.by(ctx, { delta });
+      await handlers.set(ctx, { level });
+      assert.deepEqual(asked, []);
+    }
+  }
+});
+
+test("a reset at 100% asks the module only on a page with no content script, and stays silent whatever it answers", async () => {
+  for (const answer of [{ ok: false, error: ZOOM_NOT_PDF } as CallResult, ...NO_VERDICTS]) {
+    const web = zoom_world({ answer });
+    await web.handlers.set(ctx, { level: 1 });
+    assert.deepEqual(web.asked, []);
+    const locked = zoom_world({ answer, no_content_script: true });
+    await locked.handlers.set(ctx, { level: 1 });
+    assert.equal(locked.asked.length, 1);
+  }
+});
+
+test("two zoom keys that overlap on a web page refuse nothing, though the first reads back the level it started from", async () => {
+  for (const first of [(handlers: ReturnType<typeof make_zoom_handlers>) => handlers.set(ctx, { level: 3 }), (handlers: ReturnType<typeof make_zoom_handlers>) => handlers.by(ctx, { delta: 0.1 })]) {
+    const { handlers, set, asked } = zoom_world({ answer: { ok: false, error: NEEDS_MODULE } });
+    await Promise.all([first(handlers), handlers.set(ctx, { level: 1 })]);
+    assert.equal(set.length, 2);
+    assert.deepEqual(asked, []);
   }
 });
 
@@ -82,7 +107,7 @@ test("on the PDF viewer a level is refused and the module is not asked", async (
 });
 
 test("on the PDF viewer with no module, an old one or no answer, a zoom that stayed is refused", async () => {
-  for (const answer of [{ ok: false, error: NEEDS_MODULE }, { ok: false, error: NEEDS_MODULE, unanswered: true }, { ok: false, error: "the kind is not on the allow list" }] as CallResult[]) {
+  for (const answer of NO_VERDICTS) {
     const { handlers, asked } = zoom_world({ pdf: true, answer });
     await assert.rejects(handlers.by(ctx, { delta: 0.1 }), { name: "RuntimeRefusal", message: PDF_NEEDS_MODULE });
     assert.equal(asked.length, 1, "the request is not sent again");
