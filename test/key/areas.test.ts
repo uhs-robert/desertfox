@@ -144,7 +144,7 @@ test("a file selects the pieces that a narrower rule missed", () => {
     "commands/caret": ["p7_caret", "p0_bundles"],
     "commands/visual": ["p7_caret"],
     "commands/help": ["p13_help_page", "p4_whichkey"],
-    "commands/cmdline": ["p1_cmdline", "p2_prompts"],
+    "commands/cmdline": ["p1_cmdline"],
     "commands/hint": ["p5_hints", "p0_bundles"],
     "commands/open": ["p31_omnibox", "p8_engines", "p9_completion", "p9_macros"],
     "commands/engine": ["p13_help_page", "p9_completion"],

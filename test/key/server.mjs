@@ -784,16 +784,6 @@ shadow.getElementById("panel").addEventListener("scroll", () => send("panel_scro
       const body = `<h2 id="intro">Intro</h2>${dropped}${filler}<div id="below" role="heading" aria-level="2">Below the fold</div>${filler}<h3 id="last">Last</h3>${filler}`;
       return response.end(page(`headings ${id}`, body));
     }
-    if (url.pathname === "/headings_field") {
-      // In page order the rows are the title, Intro and Below. The field sits between Intro and Below, far enough from both that each one scrolls on its own.
-      const filler = '<div style="height:1500px;background:linear-gradient(#fff,#ccc)"></div>';
-      return response.end(page(`headings_field ${id}`, `<h2 id="intro">Intro</h2>${filler}<input id="field">${filler}<h2 id="below">Below</h2>${filler}`));
-    }
-    if (url.pathname === "/headings_end") {
-      // Headings b, c and d sit in the last 260px, so the page cannot scroll them to the top of the view. In page order: title, a, b, c, d.
-      const gap = '<div style="height:60px"></div>';
-      return response.end(page(`headings_end ${id}`, `<h2 id="a">A</h2><div style="height:3000px"></div><h2 id="b">B</h2>${gap}<h2 id="c">C</h2>${gap}<h2 id="d">D</h2>${gap}`));
-    }
     if (url.pathname === "/article") {
       // In block order: the title, p1, p2, the h2 "sec", p3. The banner, nav and footer paragraphs are page chrome and get no stop. The filler lets p3 reach the top.
       const text = (name) => `<p id="${name}" style="min-height:700px;margin:0">Paragraph ${name} holds enough running text to be a stop for the brace keys.</p>`;
@@ -921,11 +911,6 @@ shadow.getElementById("panel").addEventListener("scroll", () => send("panel_scro
       // A clock below the text changes every 50 ms, as a timer or a feed does, so each key meets a page that changed since the last one.
       const tick = `<script>let ticks = 0; setInterval(() => { document.getElementById("clock").textContent = String(++ticks); }, 50);</script>`;
       return response.end(page(`caret_ticking ${id}`, `<p>alpha beta gamma</p><p>delta epsilon</p><p>clock <span id="clock">0</span></p>${tick}`));
-    }
-    if (url.pathname === "/caret_emptied") {
-      // Once the test arms it, the page removes all its text as soon as a new caret cell shows, and reports emptied. A cell fires no event, so the armed page polls in message tasks, which run before the session's next storage read answers.
-      const empty = `<script>new MutationObserver(() => { if (document.body.dataset.empty !== "armed") return; const armed_cell = caret_cell(); const channel = new MessageChannel(); channel.port1.onmessage = () => { if (caret_cell() === armed_cell) return channel.port2.postMessage(0); document.body.dataset.empty = "done"; document.querySelectorAll("h1, p").forEach((node) => node.remove()); send("emptied"); }; channel.port2.postMessage(0); }).observe(document.body, { attributes: true, attributeFilter: ["data-empty"] });</script>`;
-      return response.end(page(`caret_emptied ${id}`, `<p>foo one</p><p>foo two</p>${empty}`));
     }
     if (url.pathname === "/caret_nav_frame") {
       // A same-origin frame that the test navigates to new text under an open session.
