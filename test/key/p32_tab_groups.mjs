@@ -73,15 +73,14 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
     await run_line(":tabgroup.add Alpha");
     await poll_until("the tab to join Alpha", async () => (await background(`browser.tabGroups.query({ title: "Alpha" })`)).length === 1);
     await run_line(":workspace.new other");
-    // Firefox asks once about hidden tabs, and its panel takes the focus until the user answers.
-    await poll_until("Firefox's hidden tabs panel", () =>
-      evaluate_in_chrome(rdp, `(() => {
+    // Firefox asks once about hidden tabs, and its panel takes the focus until answered. An earlier piece can have answered already, so the wait is for the hidden first tab and the panel is answered only when it is open.
+    await poll_until("the first workspace's tab to hide", async () => {
+      await evaluate_in_chrome(rdp, `(() => {
         const panel = Services.wm.getMostRecentWindow("navigator:browser").document.getElementById("extension-notification-panel");
-        if (panel?.state !== "open") return false;
-        panel.querySelector("popupnotification:not([hidden])").button.click();
-        return true;
-      })()`),
-    );
+        if (panel?.state === "open") panel.querySelector("popupnotification:not([hidden])").button.click();
+      })()`);
+      return (await background(`browser.tabs.get(${first_ws_tab})`)).hidden === true;
+    });
     await open_page("page", "p32_ws_other", { new_tab: true });
     await settle_focus();
     await press_keys("tga");
