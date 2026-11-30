@@ -4,7 +4,7 @@ Guidance for coding agents in this repository. `CLAUDE.md` points here. Keep the
 
 ## Overview
 
-DesertFox is a keyboard-first Firefox extension built around one command registry. Every command is defined once, and keys, the command line, completion, help and which-key all read that definition. It works on its own. Oasis Dots integration is optional, through a native host. A second optional tier, the browser module, is a script that the user installs with sudo into Firefox's own startup folder. It takes the tab and scroll keys on pages an extension cannot reach.
+DesertFox is a keyboard-first Firefox extension built around one command registry. Every command is defined once, and keys, the command line, completion, help and which-key all read that definition. It works on its own. Oasis Dots integration is optional, through a native host. A second optional tier, the browser module, is a script that the user installs with sudo into Firefox's own startup folder. The script adds a loader only when no AutoConfig loader exists. It takes the tab and scroll keys on pages an extension cannot reach.
 
 ## Where to look
 
