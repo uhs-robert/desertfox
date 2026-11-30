@@ -77,7 +77,7 @@ The host also installs a `desertfox` shell command. See [The desertfox shell com
 
 The browser module is a set of small scripts for Linux. You install them yourself, with `sudo`, into the folder where Firefox loads its startup scripts. DesertFox never installs or loads them. You do not need the module. It gives DesertFox the keys on pages where Firefox blocks extensions: tab and scroll keys, hints (also on Firefox's own buttons with `;c`), item mode, caret mode, sidebar and DevTools keys, and a status bar.
 
-Install with `sudo browser_module/install.sh` from a checkout, and remove it with `sudo browser_module/install.sh --uninstall`. Set `DESERTFOX_FIREFOX_DIR` if Firefox is not in `/usr/lib/firefox`. Then turn on both switches and restart Firefox: the Firefox pref `desertfox.browser_module.enabled` in `about:config`, and the DesertFox setting `browser_module`. If Firefox misbehaves, follow the recovery steps in [docs/browser-module.md](docs/browser-module.md), lightest first. Safe mode does not turn off AutoConfig, so if Firefox does not start, remove the files. The guide also lists the unlocks and the settings.
+See [docs/browser-module.md](docs/browser-module.md) to install it, turn it on, remove it and recover from a problem.
 
 ### From source
 
