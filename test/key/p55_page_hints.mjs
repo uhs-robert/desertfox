@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { CTRL } from "./harness.mjs";
 import { HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
+import { CONTENT_PAGES, LEFT_OUT, OTHER_ROUTES, PARENT_PAGES } from "./about_pages.ts";
 
 export const areas = ["hints", "keys"];
 
@@ -144,14 +145,23 @@ export async function run_cases(context) {
   await run_case("the later pages of the allowlist run in the parent process, including about:memory, about:crashes and about:profiling, which have the system principal", async () => {
     await home("ph_process_more");
     const where = {};
-    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling"]) {
+    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling", "about:networking", "about:webrtc", "about:logging", "about:serviceworkers", "about:about"]) {
       await open_tab(url);
       await sleep(300);
       where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, system: b.contentPrincipal.isSystemPrincipal, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
       await close_selected_tab();
     }
     console.log(`more page processes: ${JSON.stringify(where)}`);
-    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling"]) expect(where[url].remote === false && where[url].system === true && where[url].labelled === true, `${url} is not a labelled parent-process page with the system principal: ${JSON.stringify(where[url])}`);
+    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling", "about:networking", "about:webrtc", "about:logging", "about:serviceworkers", "about:about"]) expect(where[url].remote === false && where[url].system === true && where[url].labelled === true, `${url} is not a labelled parent-process page with the system principal: ${JSON.stringify(where[url])}`);
+  });
+
+  // One way: a name of this Firefox that the reviewed list lacks fails, a name of the list that this Firefox lacks does not (a later Firefox drops pages). Names only, no page opens, so no crash page runs.
+  await run_case("every about: page of this Firefox is in the reviewed list", async () => {
+    const names = await chrome(`(async () => { const found = []; for (const id in Cc) { const match = /^@mozilla.org\\/network\\/protocol\\/about;1\\?what=(.*)$/.exec(id); if (match) found.push(match[1].toLowerCase()); } return found.sort(); })()`);
+    expect(names.length > 40, `the walk found only ${names.length} about: pages`);
+    const reviewed = new Set([...PARENT_PAGES, ...CONTENT_PAGES, ...OTHER_ROUTES, ...Object.keys(LEFT_OUT)]);
+    const unreviewed = names.filter((name) => !reviewed.has(name));
+    expect(unreviewed.length === 0, `about:${unreviewed.join(", about:")} not reviewed: read the page's source in this Firefox, then add the name to test/key/about_pages.ts (a labelled group with its row, or LEFT_OUT with the reason)`);
   });
 
   await tab_case("on about:preferences f labels the page in the window's layer, the bar says HINT, a label picks a section and then a checkbox in it", async () => {

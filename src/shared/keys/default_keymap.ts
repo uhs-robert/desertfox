@@ -217,7 +217,6 @@ const BASE_SECTIONS: KeymapConfig = {
     gx0: { id: "tab.close", args: { side: "all_before" }, label: "Close tabs before this one" },
     gx$: { id: "tab.close", args: { side: "all_after" }, label: "Close tabs after this one" },
     u: { id: "tab.undo_close" },
-    "<A-p>": { id: "tab.pin" },
     "<A-m>": { id: "tab.mute" },
 
     // The a group works on the page's video and audio, in every frame. `A` types the rest of a media command.
@@ -243,8 +242,7 @@ const BASE_SECTIONS: KeymapConfig = {
     td: { id: "tab.duplicate" },
     tm: { id: "tab.move", prompt: { param: "tab" } },
     tM: { id: "cmdline.open", args: { text: "tab.move --offset=" }, label: "Move tab by an offset" },
-    tn: { id: "tab.next" },
-    tp: { id: "tab.prev" },
+    tp: { id: "tab.pin" },
     ta: { id: "tab.goto_audible" },
     t0: { id: "tab.goto", args: { index: 1 }, label: "First tab" },
     "t$": { id: "tab.goto", args: { index: -1 }, label: "Last tab" },
@@ -548,7 +546,7 @@ const MEDIA_KEYS: ModeBindings = {
   i: media_action("info", undefined, "Show the time, speed, quality and volume"),
 };
 
-// The keys of item mode, which walks the list or grid of items that the finder reads (`src/content/item/finder.ts`). A site row binds the same keys with its own item selector in its `item` keymap. With no list on the page, j, k, h, l, gg and G scroll as the plain keys do. It takes the normal keys whose commands run in item mode (`MODE_PARENTS`), and any other key goes to the page. A taken key can make a free letter a prefix (`t` for `tn`), and then that letter no longer reaches the page. Media mode started here returns to item mode on Escape. The hints label the whole page, with the current item's targets first. `I` picks another list. `zt`, `zz` and `zb` go back to the current item and then scroll it to the top, middle or bottom.
+// The keys of item mode, which walks the list or grid of items that the finder reads (`src/content/item/finder.ts`). A site row binds the same keys with its own item selector in its `item` keymap. With no list on the page, j, k, h, l, gg and G scroll as the plain keys do. It takes the normal keys whose commands run in item mode (`MODE_PARENTS`), and any other key goes to the page. A taken key can make a free letter a prefix (`t` for `t0`), and then that letter no longer reaches the page. Media mode started here returns to item mode on Escape. The hints label the whole page, with the current item's targets first. `I` picks another list. `zt`, `zz` and `zb` go back to the current item and then scroll it to the top, middle or bottom.
 // The `hover` arg is the `item_hover` setting: compile drops it when the setting is off.
 const item_step = (direction: "down" | "up" | "left" | "right" | "first" | "last" | "next_section" | "prev_section", label: string) => ({ id: "page.item", args: { direction, hover: true }, label });
 const item_align = (position: "top" | "center" | "bottom", label: string) => [{ id: "page.item", args: { direction: "current" }, label }, { id: "scroll.align", args: { position } }];

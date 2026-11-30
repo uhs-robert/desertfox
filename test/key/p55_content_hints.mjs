@@ -367,7 +367,7 @@ export async function run_cases(context) {
 
   await run_case("about:protections, about:certificate and about:logins run in privilegedabout under a principal of their own, and the route labels them", async () => {
     await home("ch_listed");
-    for (const [url, kind, ready] of [["about:protections", "protections", "#manage-passwords-button, #save-passwords-button"], [CERTIFICATE_PAGE, "certificate", "button[role=tab]"], ["about:certificate", "certificate", "button[role=tab]"], ["about:logins", "logins", "input.filter"]]) {
+    for (const [url, kind, ready] of [["about:protections", "protections", "#manage-passwords-button, #save-passwords-button"], [CERTIFICATE_PAGE, "certificate", "button[role=tab]"], ["about:certificate", "certificate", "button[role=tab]"], ["about:logins", "logins", "input.filter"], ["about:studies", "studies", "#app *"], ["about:translations", "translations", "textarea, moz-select"]]) {
       await open_listed(url, ready);
       const where = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; const p = b.browsingContext.currentWindowGlobal.documentPrincipal; return { remote: b.isRemoteBrowser, type: b.remoteType, content: p.isContentPrincipal, system: p.isSystemPrincipal, about: p.schemeIs("about"), addon: p.addonId }; })()`);
       expect(where.remote === true && where.type === "privilegedabout" && where.content === true && where.system === false && where.about === true && where.addon === "", `${kind} is elsewhere: ${JSON.stringify(where)}`);
