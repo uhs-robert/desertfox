@@ -94,9 +94,9 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, ev
 
   await run_case("a description with angle brackets shows them as written", async () => {
     await focus_address_bar();
-    await type_in_address_bar("df tab.pi");
-    // The keys column of tab.pin is <A-p>. A description that Firefox parsed as markup would lose it or show it as &lt;A-p&gt;.
-    await poll_until("the tab.pin row with its keys", async () => (await bar_rows()).some((row) => /^tab\.pin .*<A-p>/.test(row)));
+    await type_in_address_bar("df tab.mut");
+    // The keys column of tab.mute is <A-m>. A description that Firefox parsed as markup would lose it or show it as &lt;A-m&gt;.
+    await poll_until("the tab.mute row with its keys", async () => (await bar_rows()).some((row) => /^tab\.mute .*<A-m>/.test(row)));
     expect(!(await bar_rows()).some((row) => row.includes("&lt;")), "an entity showed literally");
     await press_keys("-k", "Escape");
   });

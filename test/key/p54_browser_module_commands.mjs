@@ -108,13 +108,13 @@ export async function run_cases(context) {
       await close_others();
     });
 
-    await run_case(`on ${page}: gt, tn and 5J switch tabs, and << moves the tab`, async () => {
+    await run_case(`on ${page}: gt, ]t and 5J switch tabs, and << moves the tab`, async () => {
       await two_tabs("switch");
       const here = await selected_index();
       await switches_one(`gt on ${page}`, ["gt"]);
       await select_index(here);
       await focus_page();
-      await switches_one(`tn on ${page}`, ["tn"]);
+      await switches_one(`]t on ${page}`, ["]t"]);
       await select_index(here);
       await focus_page();
       await steps.watch_switches();

@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 590 (normal 296, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4)
+bound: 588 (normal 294, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4)
 
 ### normal
 
@@ -123,7 +123,6 @@ bound: 590 (normal 296, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `gx0` | `tab.close --all-before` | Close tabs before this one | yes |
 | `gx$` | `tab.close --all-after` | Close tabs after this one | yes |
 | `u` | `tab.undo_close` | Reopen closed tab | yes |
-| `<A-p>` | `tab.pin` | Toggle pin | yes |
 | `<A-m>` | `tab.mute` | Toggle mute | yes |
 | `am` | `tab.mute` | Toggle mute | yes |
 | `aa` | `media enter` | Start media mode | yes |
@@ -145,8 +144,7 @@ bound: 590 (normal 296, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `td` | `tab.duplicate` | Duplicate tab | yes |
 | `tm` | `tab.move` (prompts) | Move tab | yes |
 | `tM` | `cmdline.open --text='tab.move --offset='` | Move tab by an offset | yes |
-| `tn` | `tab.next` | Next tab | yes |
-| `tp` | `tab.prev` | Previous tab | yes |
+| `tp` | `tab.pin` | Toggle pin | yes |
 | `ta` | `tab.goto_audible` | Go to audible tab | yes |
 | `t0` | `tab.goto 1` | First tab | yes |
 | `t$` | `tab.goto -1` | Last tab | yes |
