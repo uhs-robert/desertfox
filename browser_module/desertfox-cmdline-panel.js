@@ -90,6 +90,20 @@
     // The element the line is placed against. Over DevTools it is the tab's whole browser container, so the line sits at the window's bottom below a docked toolbox.
     const anchor_of = (win, devtools) => (devtools ? win.gBrowser.getBrowserContainer?.(win.gBrowser.selectedBrowser) ?? win.gBrowser.selectedBrowser : win.gBrowser.selectedBrowser);
 
+    // The panel keeps Firefox's own frame (a border, padding, rounded corners and a shadow) around its content, which shows as a second frame behind the page's own.
+    // `panel-no-padding` is no help: Firefox honors it only on `panel[type="arrow"]`. So the frame is cleared on the content part. The part name is Firefox's, so a Firefox that renames it brings the frame back, and the module logs it once.
+    function strip_panel_frame(panel) {
+      const content = panel.shadowRoot?.querySelector('[part="content"]');
+      if (!content) {
+        core.log_once("the command line panel has no content part to clear, so Firefox's frame shows behind it");
+        return;
+      }
+      // border-style, not border-width: a theme's menus.css sets border-width with !important, and style none still computes the width to 0.
+      for (const [name, value] of [["border-style", "none"], ["padding", "0"], ["border-radius", "0"], ["box-shadow", "none"]]) content.style.setProperty(name, value, "important");
+      // The panel keeps the 4px margin Firefox leaves for the shadow. Firefox then shifts a panel at the screen's edge, so the line sits 4px off the page.
+      panel.style.setProperty("--panel-box-shadow-margin", "0px", "important");
+    }
+
     // `from_strip` is the strip find line: the focus goes back to the strip item that had it, as it does to a DevTools element.
     function open(win, extension, devtools, devtools_window, from_strip = false) {
       const doc = win.document;
@@ -105,7 +119,6 @@
       const key = Services.uuid.generateUUID().toString().slice(1, -1);
       const panel = doc.createXULElement("panel");
       panel.id = PANEL_ID;
-      panel.setAttribute("class", "panel-no-padding");
       panel.setAttribute("noautofocus", "true");
       panel.setAttribute("consumeoutsideclicks", "false");
       const browser = doc.createXULElement("browser");
@@ -124,6 +137,7 @@
       browser.style.width = `${page_box().width}px`;
       browser.style.height = `${height}px`;
       popup_set.appendChild(panel);
+      strip_panel_frame(panel);
 
       // The line sits at the bottom of the page, as on a web page, and grows upward with the list.
       const place = () => {
