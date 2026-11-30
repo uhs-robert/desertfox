@@ -634,7 +634,7 @@
 
     // ---- Grab: the source of `;gg` waits here between its pick and the target pass. Chrome never holds it, and only a pick of the source pass sets it.
     // The drag routes and the drop guess are the web grab's, which the grab feature's frame script lends on the frame scripts' shared global (browser_module/sources/grab_frame.js).
-    const grab_routes = () => globalThis.desertfox_grab_routes;
+    const grab_routes = () => globalThis.desertfox_grab_routes?.get?.(this_tab);
     let grab_source = null;
     let grab_source_timer;
     // The source waits for the target pass as long as a session may sit idle, and goes with its page. A new source collect drops it too, in the collect handler.
