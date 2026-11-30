@@ -216,7 +216,10 @@ export function make_tab_handlers(deps: TabDeps) {
       // closes. With no other workspace the window closes, as Firefox does. A failed switch stops the close, which would take the window.
       // The close that ends the workspace also ends a count, so `5dd` never closes tabs of the workspace shown next.
       const close_tabs = async (tab_ids: number[]): Promise<Outcome | undefined> => {
-        const ends_workspace = ctx.window_id !== undefined && tabs.some((tab) => !counts_as_visible(tab)) && closes_every_shown_tab(tabs, tab_ids) && (await deps.show_another_workspace(ctx.window_id));
+        // Pinned tabs belong to every workspace, so one that stays keeps the window but not the workspace.
+        const own = visible.filter((tab) => !tab.pinned);
+        const closes_own = own.length > 0 && own.every((tab) => tab_ids.includes(tab.id));
+        const ends_workspace = ctx.window_id !== undefined && tabs.some((tab) => !counts_as_visible(tab)) && (closes_own || closes_every_shown_tab(tabs, tab_ids)) && (await deps.show_another_workspace(ctx.window_id));
         await deps.remove(tab_ids);
         return ends_workspace ? { ok: true, cancelled: true } : undefined;
       };

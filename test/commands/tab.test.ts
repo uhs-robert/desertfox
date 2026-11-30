@@ -183,6 +183,12 @@ test("a close that ends the workspace answers cancelled, which ends a count, and
   assert.equal(await alone.handlers.close(ctx_at(101), { side: "none" }), undefined);
 });
 
+test("closing the last unpinned shown tab ends the workspace and a count, although a pinned tab stays shown", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{ pinned: true, active: false }, {}, { hidden: true, active: false }]));
+  assert.deepEqual(await handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
+  assert.deepEqual(log, ["activate 100", "show another in 1", "remove 101"]);
+});
+
 test("tab.close of the only tab, with no hidden tab, shows nothing and closes", async () => {
   const { handlers, log } = make_fake(make_tabs(1));
   await handlers.close(ctx_at(100), { side: "none" });
