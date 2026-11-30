@@ -172,6 +172,40 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await settle_focus();
   });
 
+  const read_tab = (text) =>
+    in_background(`(async () => {
+      const found = (await browser.tabs.query({})).find((tab) => tab.url.includes(${JSON.stringify(text)}));
+      return { id: found.id, hidden: found.hidden, active: found.active, highlighted: found.highlighted, group: found.groupId ?? -1 };
+    })()`);
+
+  await run_case("tab.act --workspace takes a tab out of its group, hides it in the other workspace and stays", async () => {
+    await open_page("page", "p58_send", { new_tab: true });
+    await in_background(`browser.tabs.group({ tabIds: [${(await read_tab("p58_send")).id}, ${(await read_tab("id=p58_wor")).id}] })`);
+    await run_line(":tab.act --workspace 1");
+    await poll_until("the tab to hide in workspace 1", async () => {
+      const now = await read_window();
+      return tab_with(now, "p58_send")?.hidden === true && tab_with(now, "p58_send").workspace === now.ids["1"] && now.active === now.ids.wor && tab_with(now, "id=p58_wor")?.active === true;
+    });
+    const groups = [(await read_tab("p58_send")).group, (await read_tab("id=p58_wor")).group];
+    expect(groups[0] === -1 && groups[1] !== -1, `the groups are ${groups.join()}`);
+    await settle_focus();
+  });
+
+  await run_case("a send beside a pinned active tab skips the pinned tab, says so and leaves no hidden tab selected", async () => {
+    await open_page("page", "p58_second", { new_tab: true });
+    await in_background(`browser.tabs.update(${(await read_tab("p58_second")).id}, { pinned: true })`);
+    await in_background(`browser.tabs.update(${(await read_tab("id=p58_wor")).id}, { highlighted: true, active: false })`);
+    const spare = await in_background(`browser.tabs.create({ active: false }).then((tab) => tab.id)`);
+    await settle_focus();
+    await run_line(":tab.act --workspace 1");
+    await poll_until("the selected tab to hide", async () => (await read_tab("id=p58_wor")).hidden === true);
+    await poll_until("the skip toast", async () => /Sent 1 tab to workspace 1, skipped 1 pinned/.test(await toast_text()));
+    const [pinned, sent] = [await read_tab("p58_second"), await read_tab("id=p58_wor")];
+    expect(pinned.active && !pinned.hidden && !sent.highlighted, `pinned ${JSON.stringify(pinned)}, sent ${JSON.stringify(sent)}, spare ${spare}`);
+    await in_background(`browser.tabs.update(${pinned.id}, { pinned: false })`);
+    await clear_notices();
+  });
+
   // Firefox 161 resolves remove with true for a required permission and still holds it, so nothing can strand the hidden tabs.
   await run_case("permissions.remove of the required tabHide changes nothing", async () => {
     const outcome = await evaluate_in_background(rdp, extension_id, `(async () => {

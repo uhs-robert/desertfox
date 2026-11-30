@@ -5,6 +5,7 @@ import type { ActTab, TabActDeps } from "../../src/commands/tab_act.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
+import { parse_command_line } from "../../src/shared/registry/command_line.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import "../../src/background/command_modules.ts";
 
@@ -37,6 +38,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     },
     copy: async (_ctx, ids, format) => void log.push(`copy ${ids.join(",")} ${format}`),
     attach: async (_ctx, ids) => void log.push(`attach ${ids.join(",")}`),
+    send_to_workspace: async (_ctx, ids, name, follow) => void log.push(`send ${ids.join(",")} to ${name}${follow ? " and follow" : ""}`),
     bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
     show_another_workspace: async (id) => (log.push(`show another in ${id}`), has_other_workspace),
   };
@@ -180,6 +182,25 @@ test("reopen takes at most the close limit unless force is on", async () => {
   const exact = make(many, ids.slice(0, CLOSE_LIMIT));
   await exact.run(ctx, { action: "reopen", container: "work" });
   assert.equal(exact.log.filter((line) => line.startsWith("remove")).length, CLOSE_LIMIT);
+});
+
+test("workspace sends the visible selected tabs by name, and follow goes with it", async () => {
+  const { run, log } = make(strip(4).map((one) => (one.id === 2 ? { ...one, hidden: true } : one)), [2, 3, 4]);
+  await run(ctx, { action: "workspace", workspace: "mail" });
+  await run(ctx, { action: "workspace", workspace: "mail", follow: true });
+  assert.deepEqual(log, ["send 3,4 to mail", "send 3,4 to mail and follow"]);
+  await assert.rejects(make(strip(4).map((one) => (one.id === 2 ? { ...one, hidden: true } : one)), [2]).run(ctx, { action: "workspace", workspace: "mail" }), refused(/No tabs selected/));
+});
+
+test("the typed workspace action takes a name of several words, needs one, and takes no flag of the other actions", () => {
+  const command = registry.get("tab.act")!;
+  assert.deepEqual(parse_command_line(registry, "tab.act --workspace --follow read later"), { kind: "invocation", invocation: { id: "tab.act", args: { action: "workspace", follow: true, workspace: "read later" } } });
+  assert.equal(check_args(command, { action: "workspace" }).ok, false);
+  assert.equal(check_args(command, { action: "workspace", workspace: " -x" }).ok, false);
+  assert.equal(check_args(command, { action: "workspace", workspace: "mail", follow: true }).ok, true);
+  assert.equal(check_args(command, { action: "workspace", workspace: "mail", force: true }).ok, false);
+  assert.equal(check_args(command, { action: "pin", workspace: "mail" }).ok, false);
+  assert.equal(check_args(command, { action: "pin", follow: true }).ok, false);
 });
 
 test("reopen with the container default moves tabs to the container-less store", async () => {
