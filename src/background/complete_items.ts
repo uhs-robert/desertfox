@@ -179,7 +179,7 @@ export type CompleteItemsDeps = typeof browser_complete_items_deps & {
   history_list_max: () => Promise<number>;
   read_tab: (tab_id: number) => Promise<TabLike | undefined>;
   discard: DiscardDeps;
-  tab_actions: Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab">;
+  tab_actions: Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab" | "join_group">;
 };
 
 const TAB_ROWS_ACTIONS: readonly string[] = ["close", "unload", "load", "mute", "unmute", "pin", "unpin", "reopen"] satisfies TabRowsAction[];
@@ -246,13 +246,13 @@ export function create_complete_items(deps: CompleteItemsDeps) {
         if (asker.incognito || typeof cookie_store_id !== "string" || !(cookie_store_id === DEFAULT_COOKIE_STORE_ID || (await deps.containers()).has(cookie_store_id))) return undefined;
         if (!(await deps.is_opener(asker.tab_id, asker.frame_id))) return undefined;
         const movable = found.flatMap(({ id, tab }) =>
-          tab && id !== asker.tab_id && tab.windowId !== undefined ? [{ id, window_id: tab.windowId, index: tab.index, pinned: tab.pinned === true, url: tab.url, cookie_store_id: tab.cookieStoreId }] : [],
+          tab && id !== asker.tab_id && tab.windowId !== undefined ? [{ id, window_id: tab.windowId, index: tab.index, pinned: tab.pinned === true, url: tab.url, cookie_store_id: tab.cookieStoreId, group_id: tab.groupId ?? -1 }] : [],
         );
-        const reopened = await reopen_tabs_in_container(deps.tab_actions, movable, cookie_store_id);
+        const { reopened, group_lost } = await reopen_tabs_in_container(deps.tab_actions, movable, cookie_store_id);
         const left_out = ids.includes(asker.tab_id) ? 1 : 0;
         const already_there = movable.filter((tab) => tab.cookie_store_id === cookie_store_id).length;
         const failed = ids.length - reopened.length - left_out - already_there;
-        const skipped = [already_there > 0 ? `${already_there} already there` : "", left_out > 0 ? "line tab left out" : "", failed > 0 ? `${failed} failed` : ""].filter(Boolean);
+        const skipped = [already_there > 0 ? `${already_there} already there` : "", left_out > 0 ? "line tab left out" : "", failed > 0 ? `${failed} failed` : "", group_lost.length > 0 ? `${group_lost.length} lost their group` : ""].filter(Boolean);
         return skipped.length === 0 ? {} : { refusal: [`reopened ${reopened.length}`, ...skipped].join(", ") };
       }
       try {

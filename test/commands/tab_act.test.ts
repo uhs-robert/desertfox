@@ -15,6 +15,7 @@ const tab = (id: number, over: Partial<ActTab> = {}): ActTab => ({ id, index: id
 function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }, has_other_workspace = false) {
   const log: string[] = [];
   const refused_urls = new Set<string>();
+  const join_refused = { value: false };
   const deps: TabActDeps = {
     selected_tabs: async () => window_tabs.filter((one) => selected_ids.includes(one.id)),
     window_tabs: async () => window_tabs,
@@ -27,6 +28,11 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     open_tab: async ({ url, index, pinned, cookie_store_id, active = true }) => {
       if (refused_urls.has(url)) throw new Error("Illegal URL");
       log.push(`open ${url} at ${index} in ${cookie_store_id}${pinned ? " pinned" : ""}${active ? " active" : ""}`);
+      return 900;
+    },
+    join_group: async (id, group) => {
+      if (join_refused.value) throw new Error("Invalid tab ID");
+      log.push(`join ${id} ${group}`);
     },
     find_container_store_id: async (name) => containers[name],
     group: {
@@ -42,7 +48,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
     show_another_workspace: async (id) => (log.push(`show another in ${id}`), has_other_workspace),
   };
-  return { run: make_tab_act_handler(deps), log, refused_urls };
+  return { run: make_tab_act_handler(deps), log, refused_urls, join_refused };
 }
 
 const strip = (count: number, active_id = 3) => Array.from({ length: count }, (_, at) => tab(at + 1, { active: at + 1 === active_id }));
@@ -153,6 +159,21 @@ test("reopen opens each selected tab again in place, in strip order, and closes 
     "open https://t4.test/ at 3 in store-work",
     "remove 4",
   ]);
+});
+
+test("reopen puts each tab back in its group before the old tab closes, for a whole group and its first and last members", async () => {
+  const tabs = strip(6).map((one) => (one.id <= 3 ? { ...one, group_id: 7 } : one.id === 4 ? { ...one, group_id: 8 } : one));
+  const { run, log } = make(tabs, [1, 2, 3, 4]);
+  await run(ctx, { action: "reopen", container: "work" });
+  assert.deepEqual(log.filter((line) => line.startsWith("join") || line.startsWith("remove")), ["join 900 7", "remove 1", "join 900 7", "remove 2", "join 900 7", "remove 3", "join 900 8", "remove 4"]);
+});
+
+test("reopen finishes when a group rejoin fails and then says the group was not kept", async () => {
+  const tabs = strip(3).map((one) => ({ ...one, group_id: 7 }));
+  const { run, log, join_refused } = make(tabs, [1, 2]);
+  join_refused.value = true;
+  await assert.rejects(run(ctx, { action: "reopen", container: "work" }), refused(/2 reopened tabs did not keep the tab group/));
+  assert.deepEqual(log.filter((line) => line.startsWith("remove")), ["remove 1", "remove 2"]);
 });
 
 test("reopen leaves a tab that is already in the container", async () => {

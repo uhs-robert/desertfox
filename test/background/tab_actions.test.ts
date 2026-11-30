@@ -3,13 +3,20 @@ import { test } from "node:test";
 import { close_tabs, move_tabs, reopen_in_container, reopen_tabs_in_container, set_muted, set_pinned } from "../../src/background/tab_actions.ts";
 import type { TabActionDeps } from "../../src/background/tab_actions.ts";
 
-function make_deps() {
+function make_deps(refuse_group = false) {
   const log: string[] = [];
   const deps: TabActionDeps = {
     set_muted: async (ids, muted) => void log.push(`mute ${ids.join(",")} ${muted}`),
     set_pinned: async (ids, pinned) => void log.push(`pin ${ids.join(",")} ${pinned}`),
     move: async (ids, index) => void log.push(`move ${ids.join(",")} ${index}`),
-    open_tab: async (open) => void log.push(`open ${open.url} ${open.index} ${open.cookie_store_id} ${open.pinned}${open.active === undefined ? "" : ` active=${open.active}`}`),
+    open_tab: async (open) => {
+      log.push(`open ${open.url} ${open.index} ${open.cookie_store_id} ${open.pinned}${open.active === undefined ? "" : ` active=${open.active}`}`);
+      return 100 + log.length;
+    },
+    join_group: async (id, group) => {
+      if (refuse_group) throw new Error("Invalid tab ID");
+      log.push(`join ${id} ${group}`);
+    },
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
   };
   return { deps, log };
@@ -33,7 +40,7 @@ test("an empty list calls nothing", async () => {
 
 test("reopen opens every tab where it was, then closes its old one", async () => {
   const { deps, log } = make_deps();
-  const reopened = await reopen_in_container(
+  const { reopened } = await reopen_in_container(
     deps,
     1,
     [
@@ -48,7 +55,7 @@ test("reopen opens every tab where it was, then closes its old one", async () =>
 
 test("a tab with no address stays open", async () => {
   const { deps, log } = make_deps();
-  const reopened = await reopen_in_container(
+  const { reopened } = await reopen_in_container(
     deps,
     1,
     [
@@ -63,13 +70,13 @@ test("a tab with no address stays open", async () => {
 
 test("nothing reopens and nothing closes when no tab has an address", async () => {
   const { deps, log } = make_deps();
-  assert.deepEqual(await reopen_in_container(deps, 1, [{ id: 10, index: 0, pinned: false, url: undefined }], "c"), []);
+  assert.deepEqual((await reopen_in_container(deps, 1, [{ id: 10, index: 0, pinned: false, url: undefined }], "c")).reopened, []);
   assert.deepEqual(log, []);
 });
 
 test("tabs given out of order reopen in tab bar order at their own places", async () => {
   const { deps, log } = make_deps();
-  const reopened = await reopen_in_container(
+  const { reopened } = await reopen_in_container(
     deps,
     1,
     [
@@ -88,7 +95,7 @@ test("a failed open stops the run and leaves no duplicate", async () => {
     ...deps,
     open_tab: async (open) => {
       if (open.url.startsWith("data:")) throw new Error("illegal url");
-      await deps.open_tab(open);
+      return deps.open_tab(open);
     },
   };
   const tabs = [
@@ -114,7 +121,7 @@ test("close_tabs closes each tab on its own, so a tab that closed already does n
 
 test("many-tab reopen skips tabs already in the container and activates none of the new tabs", async () => {
   const { deps, log } = make_deps();
-  const reopened = await reopen_tabs_in_container(
+  const { reopened } = await reopen_tabs_in_container(
     deps,
     [
       { id: 12, index: 7, pinned: false, url: "https://c.test/", window_id: 1, cookie_store_id: "work" },
@@ -129,14 +136,16 @@ test("many-tab reopen skips tabs already in the container and activates none of 
 
 test("many-tab reopen skips a tab that fails and goes on, and every new tab opens inactive", async () => {
   const log: string[] = [];
-  const deps: Pick<TabActionDeps, "open_tab" | "remove"> = {
+  const deps: Pick<TabActionDeps, "open_tab" | "join_group" | "remove"> = {
     open_tab: async (open) => {
       if (open.url.startsWith("about:")) throw new Error("not allowed");
       log.push(`open ${open.url} active=${open.active}`);
+      return 100;
     },
+    join_group: async () => {},
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
   };
-  const reopened = await reopen_tabs_in_container(
+  const { reopened } = await reopen_tabs_in_container(
     deps,
     [
       { id: 1, index: 0, pinned: false, url: "about:config", window_id: 1 },
@@ -153,7 +162,7 @@ test("many-tab reopen skips a tab that fails and goes on, and every new tab open
 test("many-tab reopen skips a tab whose old copy fails to close and counts it as not moved", async () => {
   const { deps, log } = make_deps();
   const failing = { ...deps, remove: async (ids: number[]) => { if (ids[0] === 10) throw new Error("gone"); log.push(`remove ${ids.join(",")}`); } };
-  const reopened = await reopen_tabs_in_container(failing, [{ id: 10, index: 0, pinned: false, url: "https://a.test/", window_id: 1 }, { id: 11, index: 1, pinned: false, url: "https://b.test/", window_id: 1 }], "work");
+  const { reopened } = await reopen_tabs_in_container(failing, [{ id: 10, index: 0, pinned: false, url: "https://a.test/", window_id: 1 }, { id: 11, index: 1, pinned: false, url: "https://b.test/", window_id: 1 }], "work");
   assert.deepEqual(reopened, [11]);
 });
 
@@ -205,4 +214,62 @@ test("ungroup_tabs and set_group pass through, and an empty list ungroups nothin
   await ungroup_tabs(deps, []);
   await set_group(deps, 4, { collapsed: true });
   assert.deepEqual(log, ["ungroup 1,2", 'update 4 {"collapsed":true}']);
+});
+
+test("a reopened tab rejoins its group before the old tab closes, also a group's first and only tab", async () => {
+  const { deps, log } = make_deps();
+  const { reopened, group_lost } = await reopen_in_container(
+    deps,
+    1,
+    [
+      { id: 10, index: 2, pinned: false, url: "https://a.test/", group_id: 7 },
+      { id: 11, index: 3, pinned: false, url: "https://b.test/", group_id: -1 },
+    ],
+    "c",
+  );
+  assert.deepEqual(reopened, [10, 11]);
+  assert.deepEqual(group_lost, []);
+  assert.deepEqual(log, ["open https://a.test/ 2 c false", "join 101 7", "remove 10", "open https://b.test/ 3 c false", "remove 11"]);
+});
+
+test("a refused rejoin still finishes the reopen and names the tab that lost its group", async () => {
+  const { deps, log } = make_deps(true);
+  const { reopened, group_lost } = await reopen_in_container(deps, 1, [{ id: 10, index: 2, pinned: false, url: "https://a.test/", group_id: 7 }], "c");
+  assert.deepEqual(reopened, [10]);
+  assert.deepEqual(group_lost, [10]);
+  assert.deepEqual(log, ["open https://a.test/ 2 c false", "remove 10"]);
+});
+
+test("many-tab reopen takes a parent and the tab it opened, each in place and in order", async () => {
+  const { deps, log } = make_deps();
+  const { reopened } = await reopen_tabs_in_container(
+    deps,
+    [
+      { id: 11, index: 3, pinned: false, url: "https://child.test/", window_id: 1, group_id: 7 },
+      { id: 10, index: 2, pinned: false, url: "https://parent.test/", window_id: 1, group_id: 7 },
+    ],
+    "work",
+  );
+  assert.deepEqual(reopened, [10, 11]);
+  assert.deepEqual(log, ["open https://parent.test/ 2 work false active=false", "join 101 7", "remove 10", "open https://child.test/ 3 work false active=false", "join 104 7", "remove 11"]);
+});
+
+test("many-tab reopen keeps a whole group and several groups, and counts the rejoins that failed", async () => {
+  const { deps, log } = make_deps();
+  const { reopened, group_lost } = await reopen_tabs_in_container(
+    deps,
+    [
+      { id: 10, index: 0, pinned: false, url: "https://a.test/", window_id: 1, group_id: 7 },
+      { id: 11, index: 1, pinned: false, url: "https://b.test/", window_id: 1, group_id: 7 },
+      { id: 12, index: 2, pinned: false, url: "https://c.test/", window_id: 1, group_id: 8 },
+    ],
+    "work",
+  );
+  assert.deepEqual(reopened, [10, 11, 12]);
+  assert.deepEqual(group_lost, []);
+  assert.deepEqual(log.filter((line) => line.startsWith("join")), ["join 101 7", "join 104 7", "join 107 8"]);
+  assert.deepEqual(log.indexOf("join 101 7") < log.indexOf("remove 10"), true);
+  const refusing = make_deps(true);
+  const lost = await reopen_tabs_in_container(refusing.deps, [{ id: 10, index: 0, pinned: false, url: "https://a.test/", window_id: 1, group_id: 7 }], "work");
+  assert.deepEqual(lost, { reopened: [10], group_lost: [10] });
 });
