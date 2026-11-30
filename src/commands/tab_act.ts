@@ -4,7 +4,7 @@ import { define } from "../shared/registry/builtin.ts";
 import { LIST_FORMATS } from "../shared/copy/link_list.ts";
 import type { ListFormat } from "../shared/copy/link_list.ts";
 import { listed_tabs } from "../shared/completion/tab_rows.ts";
-import { browser_group_deps, browser_tab_action_deps, close_tabs, group_tabs, reopen_tabs_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
+import { browser_group_deps, browser_tab_action_deps, close_tabs, group_lost_notice, group_tabs, reopen_tabs_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
 import type { GroupDeps, TabActionDeps } from "../background/tab_actions.ts";
 import { add_many_bookmarks } from "./bookmark.ts";
 import { browser_copy_tabs_deps, copy_listed_tabs } from "./copy_tabs.ts";
@@ -25,7 +25,7 @@ export const CLOSE_LIMIT = 10;
 
 export type ActTab = { id: number; index: number; active: boolean; pinned: boolean; muted: boolean; hidden: boolean; group_id: number; url: string; title: string; cookie_store_id: string | undefined; incognito: boolean };
 
-export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab"> & {
+export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab" | "join_group"> & {
   find_container_store_id: FindContainerStoreId;
   // The tabs Firefox shows as selected in the window, in strip order. A window with no selection answers the active tab.
   // `tab_id` is the tab the action came from: the moves it sent before are waited for.
@@ -69,7 +69,8 @@ export function make_tab_act_handler(deps: TabActDeps) {
     if (tabs.some((tab) => tab.incognito)) throw new RuntimeRefusal("A private window has no containers");
     if (!force && tabs.length > CLOSE_LIMIT) throw new RuntimeRefusal(`Refused to reopen ${tabs.length} tabs, the limit is ${CLOSE_LIMIT}. Add --force`);
     const store_id = await resolve_container_store_id(container, deps.find_container_store_id);
-    await reopen_tabs_in_container(deps, tabs.map((tab) => ({ ...tab, window_id })), store_id, new Set(tabs.filter((tab) => tab.active).map((tab) => tab.id)));
+    const { group_lost } = await reopen_tabs_in_container(deps, tabs.map((tab) => ({ ...tab, window_id })), store_id, new Set(tabs.filter((tab) => tab.active).map((tab) => tab.id)));
+    if (group_lost.length > 0) throw new RuntimeRefusal(group_lost_notice(group_lost.length));
   }
 
   // A tab of another workspace can still be selected, and it is none of the tabs the user sees.

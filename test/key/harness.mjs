@@ -884,6 +884,7 @@ export async function create_session({ name: session_name, timings, sweep = true
       row_flags: items.map((item) => [...item.querySelectorAll("[class*='desertfox-cmdline-flag-']")].map((flag) => flag.className.match(/desertfox-cmdline-flag-(\w+)/)[1])),
       selected: items.find((item) => item.classList.contains("desertfox-cmdline-selected"))?.getAttribute("data-index") ?? null,
       marked: items.filter((item) => item.classList.contains("desertfox-cmdline-item-marked")).length,
+      marked_texts: items.filter((item) => item.classList.contains("desertfox-cmdline-item-marked")).map((item) => item.textContent),
       note: note.hidden ? "" : text(note),
     };
   };
