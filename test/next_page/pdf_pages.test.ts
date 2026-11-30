@@ -1,6 +1,7 @@
 // `]]` and `[[` on the PDF viewer (src/content/next_page/pdf_pages.ts): which document has page buttons, and how far a count moves.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Outcome } from "../../src/shared/messages/content.ts";
 import { move_pdf_pages, pdf_page_button } from "../../src/content/next_page/pdf_pages.ts";
 
 // pdf.js's button: each click moves one page and disables the button at the end at once.
@@ -27,4 +28,20 @@ test("a count moves that many pages and stops where pdf.js disables the button",
   assert.equal(far.clicks, 5);
   assert.equal(move_pdf_pages(as_button(far), 1), false);
   assert.equal(far.clicks, 5, "a disabled button is not clicked");
+});
+
+test("the handler says so at an end of the PDF and for a place other than here, and clicks nothing then", async () => {
+  const buttons = { "#toolbarContainer button#next": button_to_end(1), "#toolbarContainer button#previous": button_to_end(0) };
+  let follow: ((args: Record<string, unknown>) => Promise<Outcome>) | undefined;
+  const globals = globalThis as Record<string, unknown>;
+  globals.window = { desertfox_host: { register_handler_: (_id: string, handler: typeof follow) => void (follow = handler) } };
+  globals.document = page("application/pdf", buttons);
+  await import(`${new URL("../../src/content/next_page/main.ts", import.meta.url).href}?pdf`);
+  const run = (direction: string, where = "here") => follow!({ direction, where, steps: 1 });
+  assert.deepEqual(await run("next", "tab"), { ok: false, message: "A PDF page opens only here" });
+  assert.equal(buttons["#toolbarContainer button#next"].clicks, 0);
+  assert.deepEqual(await run("next"), { ok: true });
+  assert.deepEqual(await run("next"), { ok: false, message: "No next page" });
+  assert.deepEqual(await run("prev"), { ok: false, message: "No previous page" });
+  assert.equal(buttons["#toolbarContainer button#next"].clicks, 1);
 });

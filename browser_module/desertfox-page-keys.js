@@ -75,6 +75,8 @@
     }
     core.define_command("page.follow", {
       args: { direction: enum_of(FIELD_DIRECTIONS), steps: int },
+      // A page with DesertFox's own page code has its own `]]`, so the notice would be wrong there.
+      skips_live_page: (browser) => !is_pdf_viewer(browser),
       run: (context) => (is_pdf_viewer(context.browser) ? follow(context) : no_page_link(context)),
     });
     key_command("page.focus_input", {});
