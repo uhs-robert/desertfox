@@ -8,8 +8,8 @@ This page is the user guide: install, uninstall, what it unlocks, its settings a
 
 - Linux and a Firefox install folder that root can write to. The default is `/usr/lib/firefox`. Set `DESERTFOX_FIREFOX_DIR` to use another folder.
 - DesertFox 1.0.3, or a beta after 1.0.2.88.
-- A loader that is already in place. The module needs two things from it: Firefox AutoConfig (an `autoconfig.js` file in `defaults/pref` that names a `mozilla.cfg` file) and a `mozilla.cfg` that runs every `*.js` file in the `chrome.d` folder once per browser window. This repository does not ship a loader. `install.sh` never makes one, never touches `mozilla.cfg` and never creates `chrome.d`. Oasis Dots is one optional source of such a loader. Any loader with the same contract works.
-- The `chrome.d` folder must be a real folder, owned by root and not writable by group or others. The loader skips a folder that anyone else can write, and `install.sh` refuses it too.
+- A loader, which is the part that makes Firefox run the module files. If Firefox has none, `install.sh` adds one. See "What the script sets up" below.
+- The Firefox install folder, `defaults/pref` and `chrome.d` must be real folders, owned by root and not writable by group or others. The script refuses any other folder, and the loader runs nothing from a `chrome.d` that anyone else can write.
 
 ## Install
 
@@ -30,13 +30,31 @@ The module does nothing until both are on. `browser_module_pages` is on by defau
 
 While the pref `desertfox.browser_module.enabled` is on, the module also accepts Firefox's hidden-tabs notice (Keep Tabs Hidden) for DesertFox only, so the workspace keys open no notice. That choice stays in Firefox when you turn the pref off.
 
+### What the script sets up
+
+The script copies the module files into `chrome.d` in the Firefox install folder. When Firefox has no loader, it also writes `mozilla.cfg` in that folder and `defaults/pref/autoconfig.js`. Together they make Firefox run every `*.js` file in `chrome.d` in each browser window, with full browser rights.
+
+This affects every user of the machine. The Firefox install folder is shared, so the loader runs those files for every user and every profile. The module stays off until both switches above are on in a profile. Any other script in `chrome.d` has no switch and runs in every window.
+
+To copy the module files and nothing else, run `sudo browser_module/install.sh --no-loader`. Then you own the loader. `chrome.d` must exist already and a loader of yours must run it, or the module never starts.
+
+A Firefox update that replaces the install folder drops the loader and the module. Run the script again. It refuses a read-only install folder, such as a Snap install.
+
+### When the script stops
+
+The script checks everything before it writes. When it stops, it changes nothing and says why. Three cases need you:
+
+- Another tool owns `mozilla.cfg` or sets `general.config` prefs. The script adds no loader of its own then. It installs only the module files when that loader already reads `chrome.d`. Otherwise it stops. Make that loader read `chrome.d`, or run again with `--no-loader` and set it up yourself.
+- `chrome.d` already holds `*.js` files that the script did not write. Nothing runs them today, and the new loader would run them in every window. The script lists them and stops. Read each file. If you trust them all, run again with `--run-existing`. Otherwise move them out, or use `--no-loader`.
+- A pref file it cannot read for certain, or a folder that is a link, not owned by root or writable by others. Fix the folder or the file the message names.
+
 ## Uninstall
 
 ```
 sudo browser_module/install.sh --uninstall
 ```
 
-This removes every `desertfox-*.js` file from `chrome.d` and leaves other files alone. Restart Firefox.
+This removes every `desertfox-*.js` file from `chrome.d`. It also removes `autoconfig.js`, then `mozilla.cfg`, but only when the script wrote both, you changed neither and no other `*.js` file is left in `chrome.d`. Otherwise it keeps the loader and says why. It never touches another file and leaves the `chrome.d` folder in place. Restart Firefox.
 
 ## What it unlocks
 
@@ -85,14 +103,14 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
 
    Remove that line once Firefox works again. Firefox applies `user.js` at each start, so the line keeps the module off.
 
-3. Remove the module files. Safe mode does not turn off AutoConfig, so only removing files helps. Run `sudo browser_module/install.sh --uninstall` from the checkout, or delete them by hand:
+3. Remove the module files. Safe mode does not turn off AutoConfig, so only removing files helps. Run `sudo browser_module/install.sh --uninstall` from the checkout, or delete them by hand. The script also removes the loader when it can (step 4):
 
    ```
    sudo rm -f /usr/lib/firefox/chrome.d/desertfox-*.js
    ```
 
    Use your Firefox install folder if it is not `/usr/lib/firefox`. This leaves other files in `chrome.d` alone.
-4. Remove the loader. Do this only if the loader itself is the problem. Delete `defaults/pref/autoconfig.js` in the Firefox install folder first, then `mozilla.cfg`. Never delete `mozilla.cfg` alone: Firefox refuses to start when `autoconfig.js` names a `mozilla.cfg` that is missing.
+4. Remove the loader. Do this only if the loader itself is the problem, and only if the script wrote it. Another tool may need those files. Delete `defaults/pref/autoconfig.js` in the Firefox install folder first, then `mozilla.cfg`, in that order. Never delete `mozilla.cfg` alone: Firefox refuses to start when `autoconfig.js` names a `mozilla.cfg` that is missing.
 
 ## Known gaps
 
