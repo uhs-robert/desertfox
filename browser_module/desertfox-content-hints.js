@@ -88,9 +88,9 @@
       return String(principal.asciiHost).toLowerCase();
     }
 
-    // Firefox's start pages, about:protections, about:certificate and about:logins run in the privilegedabout process. In a normal window DesertFox's own new tab page replaces about:newtab and runs in the extension's process, so its remote type keeps it off this row and the content script alone labels it.
-    const PRIVILEGED_PAGES = ["privatebrowsing", "home", "newtab", "protections", "certificate", "logins"];
-    const PRIVILEGED_ADDRESS = /^about:(privatebrowsing|home|newtab|protections|certificate|logins)(?:[?#]|$)/i;
+    // Firefox's start pages, about:protections, about:certificate, about:logins, about:studies and about:translations run in the privilegedabout process. In a normal window DesertFox's own new tab page replaces about:newtab and runs in the extension's process, so its remote type keeps it off this row and the content script alone labels it.
+    const PRIVILEGED_PAGES = ["privatebrowsing", "home", "newtab", "protections", "certificate", "logins", "studies", "translations"];
+    const PRIVILEGED_ADDRESS = /^about:(privatebrowsing|home|newtab|protections|certificate|logins|studies|translations)(?:[?#]|$)/i;
     const PRIVILEGED_PROCESS = "privilegedabout";
     function privileged_page_of(browser) {
       if (browser?.isRemoteBrowser !== true || browser.remoteType !== PRIVILEGED_PROCESS) return undefined;
@@ -416,7 +416,7 @@
     }
 
     // The pages of the privilegedabout process again, on this process's own view: the process and the document's own address.
-    const PRIVILEGED_ADDRESS = /^about:(privatebrowsing|home|newtab|protections|certificate|logins)(?:[?#]|$)/i;
+    const PRIVILEGED_ADDRESS = /^about:(privatebrowsing|home|newtab|protections|certificate|logins|studies|translations)(?:[?#]|$)/i;
     const privileged_page = (name) => (doc) => Services.appinfo.remoteType === "privilegedabout" && !doc?.nodePrincipal?.addonId && PRIVILEGED_ADDRESS.exec(String(doc?.documentURI ?? ""))?.[1]?.toLowerCase() === name;
     // The error pages again, on this process's own view: a web process, an about: content principal and the document's own address. The buttons are `moz-button` elements, each a button in a shadow root, and `deep_all` reaches them.
     const ERROR_ADDRESS = /^about:(?:neterror|certerror|httpsonlyerror|blocked)\?/i;
@@ -459,6 +459,9 @@
       protections: { matches: privileged_page("protections"), acts_at_once: plain_link, no_links: true },
       certificate: { matches: privileged_page("certificate"), acts_at_once: (element) => element.getAttribute("role") === "tab", never: certificate_export_button, no_links: true },
       logins: { matches: privileged_page("logins"), acts_at_once: (element) => login_row(element) || login_filter(element), actions: ["follow", "focus"], never: login_password, click_target: login_click_target, texts: login_texts, no_links: true, permits_password_inputs: true },
+      // about:studies: Remove and the opt-in button wait. about:translations: a link and a text field or select act at once, and the copy, swap, clear and unblock buttons wait. Neither sends the text of what the user typed or the page lists.
+      studies: { matches: privileged_page("studies"), acts_at_once: plain_link, no_links: true },
+      translations: { matches: privileged_page("translations"), acts_at_once: (element) => plain_link(element) || text_field(element), no_links: true },
       // Only a plain link acts at once. Try Again, Go Back, Advanced, Accept the Risk and Continue to HTTP Site all wait for Enter.
       error_page: { matches: error_page, acts_at_once: plain_link },
     };
@@ -634,7 +637,7 @@
 
     // ---- Grab: the source of `;gg` waits here between its pick and the target pass. Chrome never holds it, and only a pick of the source pass sets it.
     // The drag routes and the drop guess are the web grab's, which the grab feature's frame script lends on the frame scripts' shared global (browser_module/sources/grab_frame.js).
-    const grab_routes = () => globalThis.desertfox_grab_routes;
+    const grab_routes = () => globalThis.desertfox_grab_routes?.get?.(this_tab);
     let grab_source = null;
     let grab_source_timer;
     // The source waits for the target pass as long as a session may sit idle, and goes with its page. A new source collect drops it too, in the collect handler.

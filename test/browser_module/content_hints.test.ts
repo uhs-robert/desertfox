@@ -150,8 +150,12 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
   const listening = () => [...events.values()].reduce((sum, set) => sum + set.size, 0);
   // The parent asks the frame script directly, as a parent that skipped its own checks would.
   const ask = (name: string, data: Record<string, unknown>) => (message_listeners.get(PREFIX + name) ?? []).forEach((listener) => listener({ data }));
-  // `global` is the frame scripts' shared global, where the grab feature's frame script lends its routes.
-  return { sent, tamper, fire, listening, ask, pump, timers, load_again: load, global: context as Record<string, unknown>, kill: () => void (alive = false), received: () => chrome.to_child };
+  // `global` is the frame scripts' shared global. `lend` is what the grab feature's frame script does there: it files its routes under this tab's own message manager.
+  const lend = (routes: object) => {
+    const shared = context as { desertfox_grab_routes?: WeakMap<object, object> };
+    (shared.desertfox_grab_routes ??= new WeakMap()).set(tab_scope.docShell.messageManager, routes);
+  };
+  return { sent, tamper, fire, listening, ask, pump, timers, lend, load_again: load, global: context as Record<string, unknown>, kill: () => void (alive = false), received: () => chrome.to_child };
 }
 
 function start_on(options: Options = {}, build = listing().build, { state_hints = true, files = [] as string[], more_state = {} as Record<string, unknown> } = {}) {
@@ -1289,7 +1293,7 @@ test("a start page and an error page give their links, and a link with a control
 });
 
 // about:protections, about:certificate and about:logins, pages of the privilegedabout process that the route labels beside the start pages.
-const LISTED_PAGES = ["protections", "certificate", "logins"];
+const LISTED_PAGES = ["protections", "certificate", "logins", "studies", "translations"];
 const SECRET = "pw-SENTINEL-unit";
 
 // A control in an open shadow root, as the pages' own components hold it.
@@ -1333,7 +1337,7 @@ function logins_page({ revealed = false, display_type = "password" } = {}) {
 }
 const LOGINS: Options = { about: "about:logins" };
 
-test("about:protections, about:certificate and about:logins are labelled in the privilegedabout process only, and the two copies of the rule agree", () => {
+test("about:protections, about:certificate, about:logins, about:studies and about:translations are labelled in the privilegedabout process only, and the two copies of the rule agree", () => {
   for (const name of LISTED_PAGES) {
     const about = `about:${name}`;
     const cases: [Options, boolean][] = [
@@ -1385,6 +1389,15 @@ async function expect_wait(options: Options, page: () => { parts: Record<string,
 test("on about:logins the search box and the list rows act at once, and Copy, Reveal, Edit, Remove, Export, Import, a link and every other control wait for the user's own Enter", () =>
   expect_wait(LOGINS, logins_page, ["filter", "row"], ["copy_password", "reveal", "edit", "remove", "export_all", "import_file", "origin", "help", "username", "sort", "account"]));
 
+test("on about:studies only a plain link acts at once, and on about:translations a field and a select do too, while every button waits", async () => {
+  const page = () => {
+    const parts = { help: link("https://support.mozilla.org/1/", 20, 20), remove: el("button", 400, 20), copy: el("button", 500, 20), field: el("textarea", 20, 100), picker: el("select", 200, 100) };
+    return { parts, build: (root: Node) => root.append(...Object.values(parts)) };
+  };
+  await expect_wait({ about: "about:studies" }, page, ["help"], ["remove", "copy", "field", "picker"]);
+  await expect_wait({ about: "about:translations" }, page, ["help", "field", "picker"], ["remove", "copy"]);
+});
+
 test("on about:protections a web link acts at once and a button and the settings link wait, and on about:certificate only a tab acts at once", async () => {
   await expect_wait(
     { about: "about:protections" },
@@ -1424,7 +1437,7 @@ const ask_pair = (run: Run, kind: string, { action, filter }: (typeof every_pair
 test("on about:logins the frame script runs only follow and focus, whatever action of the protocol the parent asks", () => {
   const page = (about: string) => {
     const run = start_on({ about }, logins_page().build);
-    run.child.global.desertfox_grab_routes = { draggable: () => true };
+    run.child.lend({ draggable: () => true });
     Object.assign(run.chrome.content, { getComputedStyle: () => ({ overflowX: "auto", overflowY: "auto", scrollSnapType: "x" }) });
     // The password field is the other reason a page is refused.
     for (const node of run.chrome.page_root.children.filter((child) => about !== "about:logins" && child.localName === "input" && child.attrs.get("type") === "password")) node.remove();
@@ -2265,7 +2278,7 @@ function grab_board(dropped: unknown = true) {
 
 async function grab_start(board: ReturnType<typeof grab_board>, { lend = true } = {}) {
   const run = start_on({}, board.build);
-  if (lend) run.child.global.desertfox_grab_routes = board.routes;
+  if (lend) run.child.lend(board.routes);
   return run;
 }
 
@@ -2410,7 +2423,7 @@ test("the other ;g sources label what their filter names, with no text, and a ta
   const board = grab_board();
   const button = el("button", 400, 40, { text: "Go" });
   const run = start_on({}, (root) => (board.build(root), root.append(button)));
-  run.child.global.desertfox_grab_routes = board.routes;
+  run.child.lend(board.routes);
   const { pick } = await labelled(run, 5, "grab", { filter: "buttons" });
   assert.deepEqual(run.rows(5).map(([id]) => id), [run.id_of(5, button)]);
   assert.deepEqual(run.pushes("chrome_hints.texts"), [], "a grab sent the page's text");
@@ -2429,7 +2442,7 @@ test("a ;Gg pick presses the source through the grab feature's frame script and 
   const held: Node[] = [];
   const handed: unknown[] = [];
   const run = await grab_start(board);
-  run.child.global.desertfox_grab_routes = { ...board.routes, hold: (element: Node) => (held.push(element), true) };
+  run.child.lend({ ...board.routes, hold: (element: Node) => (held.push(element), true) });
   const core = run.core as unknown as { share_grab(grab: unknown): void };
   core.share_grab({ drag: async () => true, hold: () => ({ ok: false }), hold_remote: (_win: unknown, browser: unknown, inner: number) => (handed.push([browser === run.chrome.browser, inner]), { ok: true }) });
   const { pick } = await labelled(run, 5, "grab_move", { filter: "draggable" });
@@ -2445,11 +2458,31 @@ test("a ;Gg pick presses the source through the grab feature's frame script and 
   const refusing_board = grab_board();
   const refusing = await grab_start(refusing_board);
   const no_hold: unknown[] = [];
-  refusing.child.global.desertfox_grab_routes = { ...refusing_board.routes, hold: () => false };
+  refusing.child.lend({ ...refusing_board.routes, hold: () => false });
   (refusing.core as unknown as { share_grab(grab: unknown): void }).share_grab({ drag: async () => true, hold: () => ({ ok: false }), hold_remote: () => (no_hold.push(true), { ok: true }) });
   const refused = (await (await labelled(refusing, 5, "grab_move", { filter: "draggable" })).pick(refusing_board.cards[0]!)) as { ok?: boolean; error?: string } | undefined;
   assert.deepEqual([refused?.ok, refused?.error], [false, "The page refused the drag"]);
   assert.deepEqual(no_hold, []);
+});
+
+test("a ;Gg pick in the older of two tabs of one process presses through its own routes, while the newer tab is open and after it closed", async () => {
+  const older_board = grab_board();
+  const newer_board = grab_board();
+  const pressed = { older: [] as Node[], newer: [] as Node[] };
+  const older = await grab_start(older_board);
+  older.child.lend({ ...older_board.routes, hold: (element: Node) => (pressed.older.push(element), true) });
+  const newer = start_on({ shared_global: older.child.global }, newer_board.build);
+  newer.child.lend({ ...newer_board.routes, hold: (element: Node) => (pressed.newer.push(element), true) });
+  (older.core as unknown as { share_grab(grab: unknown): void }).share_grab({ drag: async () => true, hold: () => ({ ok: false }), hold_remote: () => ({ ok: true }) });
+  const { pick } = await labelled(older, 5, "grab_move", { filter: "draggable" });
+  assert.equal(((await pick(older_board.cards[1]!)) as { ok?: boolean } | undefined)?.ok, true);
+  assert.deepEqual([pressed.older.length, pressed.newer.length], [1, 0]);
+
+  // The newer tab closes: the older tab's routes stay.
+  newer.child.kill();
+  const again = await labelled(older, 6, "grab_move", { filter: "draggable" });
+  assert.equal(((await again.pick(older_board.cards[0]!)) as { ok?: boolean } | undefined)?.ok, true);
+  assert.deepEqual([pressed.older.length, pressed.newer.length], [2, 0]);
 });
 
 // ---- Item mode (`I`) on a restricted host: chrome hints label the lists the item feature's frame script finds, and a press that waits takes this file's own Enter.

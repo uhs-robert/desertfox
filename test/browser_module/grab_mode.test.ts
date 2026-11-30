@@ -339,7 +339,7 @@ test("on a page of this process the drop checks the source again at the Enter: a
 
 // ---- The frame script, run alone with a page of its own.
 
-function frame_child(firefox: World["firefox"]) {
+function frame_child(firefox: World["firefox"], { shared_global = undefined as vm.Context | undefined, doc_shell = { messageManager: {} } as unknown } = {}) {
   const url = firefox.frame_scripts.find((each) => decodeURIComponent(each).includes(PREFIX));
   assert.ok(url, "the grab feature loads its frame script as text");
   const listeners = new Map<string, (message: { data: unknown }) => void>();
@@ -351,21 +351,27 @@ function frame_child(firefox: World["firefox"]) {
   const document = page.doc as Record<string, unknown>;
   Object.assign(document, { visibilityState: "visible" });
   const content = { document, location: { href: "https://support.mozilla.org/list" }, windowGlobalChild: { innerWindowId: 10 } };
-  const context = vm.createContext({
+  const tab_scope = {
+    ...(doc_shell !== undefined && { docShell: doc_shell }),
     content,
     ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.set(++next_timer, run), next_timer), clearTimeout: (id: number) => void timers.delete(id) }) },
     addMessageListener: (name: string, listener: (message: { data: unknown }) => void) => listeners.set(name, listener),
     sendAsyncMessage: (name: string, data: Record<string, unknown>) => sent.push({ name, data: plain(data) }),
     addEventListener: (type: string, listener: (event: unknown) => void) => (events.get(type) ?? events.set(type, new Set()).get(type)!).add(listener),
     removeEventListener: (type: string, listener: (event: unknown) => void) => void events.get(type)?.delete(listener),
-  });
-  vm.runInContext(decodeURIComponent(url.slice(url.indexOf(",") + 1)), context);
-  const routes = (context as unknown as { desertfox_grab_routes: { hold(element: unknown): boolean } }).desertfox_grab_routes;
+  };
+  // The tabs of one process share one global, and each frame script sees its own tab's names over it.
+  const context = shared_global ?? vm.createContext({});
+  const load = () => vm.runInContext(`(function (tab_scope) { with (tab_scope) { ${decodeURIComponent(url.slice(url.indexOf(",") + 1))} } })`, context)(tab_scope);
+  load();
+  type Routes = { hold(element: unknown): boolean };
+  const filed = () => (context as unknown as { desertfox_grab_routes?: WeakMap<object, Routes> }).desertfox_grab_routes;
+  const routes = (doc_shell as { messageManager?: object } | undefined)?.messageManager ? filed()?.get((doc_shell as { messageManager: object }).messageManager)! : (undefined as unknown as Routes);
   const op = (data: Record<string, unknown>) => listeners.get(PREFIX + "op")!({ data: { inner: 10, ...data } });
   const fire = (type: string, target: unknown = document, composedTarget: unknown = target) => [...(events.get(type) ?? [])].forEach((listener) => listener({ type, target, composedTarget }));
   const listening = () => [...events.values()].reduce((sum, set) => sum + set.size, 0);
   const ended = () => sent.filter((each) => each.name === PREFIX + "ended").map((each) => each.data);
-  return { routes, op, fire, listening, ended, sent, page, content, timers };
+  return { routes, context, load, filed, manager: (doc_shell as { messageManager?: object } | null)?.messageManager as object, op, fire, listening, ended, sent, page, content, timers };
 }
 
 test("the frame script presses on a hold, waits for chrome's start, then moves, steps and drops on chrome's ops", () => {
@@ -387,6 +393,25 @@ test("the frame script presses on a hold, waits for chrome's start, then moves, 
   assert.deepEqual(child.ended(), [{ inner: 10, dropped: true }]);
   assert.equal(child.listening(), 0);
   assert.equal(child.timers.size, 0);
+});
+
+test("tabs of one process each file their own routes, a second load replaces only that tab's, and a tab with no docShell files none", () => {
+  const first_tab = frame_child(world().firefox);
+  const shared = first_tab.context;
+  const newer_tab = frame_child(world().firefox, { shared_global: shared });
+  const older_routes = first_tab.routes;
+  assert.equal(first_tab.filed()!.get(first_tab.manager), older_routes, "a newer tab dropped the older tab's routes");
+  assert.notEqual(older_routes, newer_tab.routes, "the newer tab overwrote the older tab's routes");
+  // The older tab still holds its own page after the newer one loaded, and after the newer one closed.
+  assert.equal(older_routes.hold(first_tab.page.source), true);
+  assert.equal(newer_tab.routes.hold(first_tab.page.source), false, "a tab pressed an element of another tab's page");
+  first_tab.op({ op: "cancel" });
+  // A double load of the same tab files fresh routes under the same key.
+  first_tab.load();
+  assert.notEqual(first_tab.filed()!.get(first_tab.manager), older_routes);
+  // A docShell-less tab files nothing and throws nothing.
+  const lost = frame_child(world().firefox, { shared_global: shared, doc_shell: null });
+  assert.equal(lost.routes, undefined);
 });
 
 test("the frame script puts the source back on a cancel, a page that hides or goes away, a source that left the page and a start that never came", () => {

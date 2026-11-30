@@ -50,7 +50,7 @@ Measured on Firefox 160 with the key test `test/key/p31_omnibox.mjs`, which type
 - Plain Enter arrives with the disposition `currentTab`. DesertFox changes `where` only for the other two dispositions.
 - A refused line (`df rust`) runs nothing and the tab stays where it was.
 - Suggestions from `onInputChanged` fill the rows below the default one. The address bar showed 10 rows in all, so nine suggestions fit beside the default row, and DesertFox sends at most nine. A user's `browser.urlbar.maxRichResults` can lower that.
-- The description is plain text. Firefox 160 showed `<dim>` tags and `&lt;` entities literally, so DesertFox sends neither (the key test checks that a keys column such as `<A-p>` shows as written), although the API documentation says the markup works.
+- The description is plain text. Firefox 160 showed `<dim>` tags and `&lt;` entities literally, so DesertFox sends neither (the key test checks that a keys column such as `<A-m>` shows as written), although the API documentation says the markup works.
 - The headless test cannot judge the look of the row, a clash with the user's own address bar keywords, or the private window case.
 
 ### Managed storage
@@ -644,8 +644,8 @@ Not measured: the spread modes, and a PDF that failed to load.
 ## Processes of Firefox's own pages (locked-page-hints)
 
 Firefox 161, the key-test copy, read from each tab's `<browser>` (key piece `test/key/p55_page_hints.mjs`):
-- In the parent process (`isRemoteBrowser` false, no `remoteType`): about:preferences, about:settings, about:addons, about:downloads, about:config, about:support, about:firefoxview, about:opentabs (in a split; as a plain tab it becomes about:newtab), about:policies, about:unloads, about:telemetry, about:profiles, about:processes, about:debugging, about:memory, about:crashes and about:profiling. All of them hold the system principal, and chrome code reads their DOM directly.
-- In a content process (`remoteType` `privilegedabout`): about:protections, about:logins, about:certificate (with and without `?cert=`) and about:newtab. Chrome code cannot read their DOM, so hints there run through the module's frame script (#1045, key piece `test/key/p55_content_hints.mjs`). The first three hold a content principal of the `about` scheme.
+- In the parent process (`isRemoteBrowser` false, no `remoteType`): about:preferences, about:settings, about:addons, about:downloads, about:config, about:support, about:firefoxview, about:opentabs (in a split; as a plain tab it becomes about:newtab), about:policies, about:unloads, about:telemetry, about:profiles, about:processes, about:debugging, about:memory, about:crashes, about:profiling, about:networking, about:webrtc, about:logging, about:serviceworkers and about:about. All of them hold the system principal, and chrome code reads their DOM directly.
+- In a content process (`remoteType` `privilegedabout`): about:protections, about:logins, about:certificate (with and without `?cert=`), about:studies, about:translations and about:newtab. Chrome code cannot read their DOM, so hints there run through the module's frame script (#1045, key piece `test/key/p55_content_hints.mjs`). The first three hold a content principal of the `about` scheme.
 - A row of the about:logins list is a `li role=option` whose site and username are slotted, so its `innerText` is empty. The page selects a login on a click whose target sits in the shadow root of `login-list-item`, so a `click()` on the `li` selects nothing and one on `login-list-item` does.
 - A load that moves a tab from privilegedabout to a web process gives chrome no `pagehide` message of the old frame script. The browser element's `DidChangeBrowserRemoteness` fires.
 

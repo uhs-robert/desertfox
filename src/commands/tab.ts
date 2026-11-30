@@ -515,6 +515,7 @@ define("tab.pin", {
   intent: "Pin the tab, or unpin it when it is pinned.",
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "item"],
   run: (ctx) => handlers.pin(ctx),
 });
 
