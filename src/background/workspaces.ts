@@ -243,12 +243,13 @@ export function plan_send(asked: ReadonlySet<number>, target: string, shown: str
   const ends_elsewhere = (tab: WorkspaceTab) => !send.has(tab.id) && workspace_of(tab) !== target;
   const left = tabs_left_behind(send, shown, tabs);
   const can_activate = (tab: WorkspaceTab) => !refused.has(tab.id);
-  const stays = !follow && left.some(can_activate);
+  const can_hold_window = (tab: WorkspaceTab) => can_activate(tab) && !tab.closing;
+  const stays = !follow && left.some(can_hold_window);
   const active_at = tabs.findIndex((tab) => tab.active);
   const active_goes = active_at >= 0 && send.has(tabs[active_at]!.id);
   // The rule of `tab.act close`: the nearest tab, the one after on a tie, and a tab of a collapsed group only when no other is left.
   const nearest_outside = (): WorkspaceTab | undefined => {
-    const outside = tabs.flatMap((tab, at) => (can_activate(tab) && (left.includes(tab) || (tab.pinned && !tab.hidden)) ? [{ tab, distance: Math.abs(at - active_at), after: at > active_at }] : []));
+    const outside = tabs.flatMap((tab, at) => (can_hold_window(tab) && (left.includes(tab) || (tab.pinned && !tab.hidden)) ? [{ tab, distance: Math.abs(at - active_at), after: at > active_at }] : []));
     const open = outside.filter(({ tab }) => !places.get(tab.id)?.collapsed);
     return (open.length > 0 ? open : outside).toSorted((a, b) => a.distance - b.distance || Number(b.after) - Number(a.after))[0]?.tab;
   };

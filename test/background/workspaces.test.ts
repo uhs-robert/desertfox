@@ -1198,15 +1198,20 @@ type Answer = "stay" | "leave" | "fail";
 
 // Closes with the last-tab rule over the fake. `took_window` says whether Firefox would have closed a window: the removed tab was its last shown one.
 // Firefox shows and selects an `asking` tab and holds its remove until `answer`, whose "fail" is a remove that Firefox refuses.
-function closing_with_the_rule({ fake, deps, workspaces }: Pick<Awaited<ReturnType<typeof started>>, "fake" | "deps" | "workspaces">, asking: readonly number[] = []) {
+// With `nested` an answered remove goes on only when every newer question is answered, as in Firefox.
+function closing_with_the_rule({ fake, deps, workspaces }: Pick<Awaited<ReturnType<typeof started>>, "fake" | "deps" | "workspaces">, asking: readonly number[] = [], { nested = false } = {}) {
   const state = { took_window: false };
+  const questions: Promise<Answer>[] = [];
   const answers = new Map<number, (answer: Answer) => void>();
   const last_tab = create_last_tab({ tabs_of: (window_id) => deps.tabs_of(window_id), show_another: (window_id, closing) => workspaces.show_another(window_id, closing), close_ended: (tab_ids) => workspaces.close_ended(tab_ids) });
   fake.is_closing = last_tab.is_closing;
   const remove = async (id: number) => {
     if (asking.includes(id)) {
       fake.activate(id);
-      const answer = await new Promise<Answer>((resolve) => answers.set(id, resolve));
+      const question = new Promise<Answer>((resolve) => answers.set(id, resolve));
+      const at = questions.push(question);
+      const answer = await question;
+      if (nested) await Promise.all(questions.slice(at));
       if (answer === "fail") throw new Error("Invalid tab ID");
       if (answer === "stay") return;
     }
@@ -1442,6 +1447,87 @@ test("two tabs of two workspaces that ask, answered in any order, never take the
   }
 });
 
+test("a tab kept by the older of two questions is followed only when the newer one is answered", async () => {
+  for (const newer_selected of [true, false]) {
+    for (const docs_choice of ["leave", "stay"] as const) {
+      const run = await asking_mail();
+      const both = closing_with_the_rule(run, [run.mail_tab, run.docs_tab], { nested: true });
+      const closing_mail = both.close([run.mail_tab]);
+      await both.asked(run.mail_tab);
+      await run.workspaces.switch_to(1, "docs");
+      const closing_docs = both.close([run.docs_tab]);
+      await both.asked(run.docs_tab);
+      await both.answer(run.mail_tab, "stay");
+      await run.settled();
+      const what = `docs ${docs_choice}, newer selected ${newer_selected}`;
+      assert.equal(run.fake.window_values.get(1), run.fake.value_of(1), `${what}: the older one is not followed yet`);
+      await both.answer(run.docs_tab, docs_choice, { selected: newer_selected });
+      await Promise.all([closing_mail, closing_docs]);
+      await run.settled();
+      const shown = !newer_selected ? run.mail : docs_choice === "stay" ? run.docs : run.fake.value_of(1);
+      assert.equal(run.fake.window_values.get(1), shown, what);
+      assert.deepEqual([run.names().includes("mail"), both.state.took_window], [true, false], what);
+      assert_invariant(run.fake);
+    }
+  }
+});
+
+test("a batch whose second tab stays shows its workspace again, by the end of the close", async () => {
+  const run = await asking_mail();
+  const plain_tab = run.fake.open({ value: run.mail });
+  await run.settled();
+  const closing = run.close([plain_tab, run.mail_tab]);
+  await run.answer(run.mail_tab, "stay");
+  assert.equal(await closing, "ends_workspace");
+  kept_mail(run, "stay");
+});
+
+test("a send beside a tab that asks does not count on it, so the window goes along and the answer says so", async () => {
+  for (const choice of ["leave", "stay"] as const) {
+    const run = await asking_mail();
+    const sent_tab = run.fake.open({ value: run.mail });
+    await run.settled();
+    const closing = run.close([run.mail_tab]);
+    await run.asked(run.mail_tab);
+    const sent = await run.workspaces.send(1, [sent_tab], "docs");
+    assert.deepEqual([sent.stayed, run.fake.window_values.get(1)], [false, run.docs]);
+    assert.ok(run.fake.state.find((tab) => tab.id === sent_tab)!.active);
+    await run.answer(run.mail_tab, choice);
+    await closing;
+    await run.settled();
+    if (choice === "leave") ended_mail(run, "leave");
+    else kept_mail(run, "stay");
+  }
+});
+
+test("a send to another window beside a tab that asks shows the workspace used last, and refuses with no other", async () => {
+  for (const has_other of [true, false]) {
+    const run = await two_windows();
+    const { fake, workspaces, id_of } = run;
+    if (has_other) await workspaces.create(1, "news");
+    else await workspaces.send(1, [1], "news", { starts: true });
+    await settle_all(workspaces);
+    const news = id_of("news")!;
+    const asking = fake.state.find((tab) => tab.value === news)!.id;
+    const sent_tab = fake.open({ window_id: 1, value: news });
+    await settle_all(workspaces);
+    const { state, close, asked, answer } = closing_with_the_rule(run, [asking]);
+    const closing = close([asking]);
+    await asked(asking);
+    const sending = workspaces.send(1, [sent_tab], "mail");
+    if (has_other) {
+      assert.equal((await sending).stayed, false);
+      assert.equal(fake.window_values.get(1), fake.value_of(1));
+    } else await assert.rejects(sending, /The window would close with no tab left/);
+    await answer(asking, "leave");
+    await closing;
+    await settle_all(workspaces);
+    assert.equal(state.took_window, false);
+    assert_invariant(fake, 1);
+    assert_invariant(fake, 2);
+  }
+});
+
 test("a tab that asks in one window changes nothing in another, and both windows keep their rule, whatever the gap", async () => {
   for (const choice of ["leave", "stay"] as const) {
     for (let gap = 0; gap <= 40; gap += 2) {
@@ -1567,6 +1653,8 @@ test("no plan counts on a closing tab, follows it or hides it", () => {
   assert.equal(plan_close("b", "b", [asking, hidden_b, plain(3, { workspace: "c" })])?.show_first, "c");
   assert.deepEqual(plan_switch("a", [asking, plain(4)]), { tag_left: [], activate: 4, closing: false });
   assert.deepEqual(plan_switch("a", [asking, hidden_b]), { tag_left: [], activate: 1, closing: true });
+  const sent = plan_send(new Set([4]), "b", "a", [plain(5), { ...asking, active: false }, plain(4, { active: true }), hidden_b], new Map());
+  assert.deepEqual([sent.stays, sent.activate], [true, 5], "not the nearer tab, which is closing");
   assert.deepEqual(plan_switch("new", [asking]), { tag_left: [], activate: undefined, closing: false });
 });
 

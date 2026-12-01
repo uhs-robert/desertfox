@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_last_tab } from "../../src/background/last_tab.ts";
+import { browser_last_tab, create_last_tab } from "../../src/background/last_tab.ts";
+import { browser_workspace_deps, browser_workspaces } from "../../src/background/workspace_browser.ts";
 import type { CloseOutcome } from "../../src/background/last_tab.ts";
 import { held_close } from "../support/held_close.ts";
 
@@ -168,6 +169,25 @@ test("the end of a close is told once with the ids it closed, when they are free
   assert.deepEqual(ended, ["1,2 closing false", "1 closing false", "2 closing false"], "the repeat of 1 ended nothing");
   other.resolve();
   await waiting;
+});
+
+test("the browser's workspaces read the browser's closes, and hear when one ends", async (t) => {
+  const globals = globalThis as { browser?: unknown };
+  const saved = { browser: globals.browser, close_ended: browser_workspaces.close_ended };
+  t.after(() => {
+    globals.browser = saved.browser;
+    browser_workspaces.close_ended = saved.close_ended;
+  });
+  globals.browser = { tabs: { query: async () => [tab(1, { active: true }), tab(2)] } };
+  const ended: (readonly number[])[] = [];
+  browser_workspaces.close_ended = async (tab_ids) => void ended.push(tab_ids);
+  const held = held_close();
+  const closing = browser_last_tab.before_close(1, [1], held.run);
+  assert.deepEqual([browser_workspace_deps.is_closing(1), browser_workspace_deps.is_closing(2)], [true, false]);
+  held.resolve();
+  await closing;
+  assert.equal(browser_workspace_deps.is_closing(1), false);
+  assert.deepEqual(ended, [[1]]);
 });
 
 // The read answers with the tabs of before the other close ended, as a reply that Firefox wrote first does.

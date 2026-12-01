@@ -132,7 +132,7 @@ const HIDDEN_TAB = { id: 3, hidden: true };
 
 // Runs pane.close_both from tab 1 of window 1 in that strip: the tabs the extension removed, whether the module was called, and the refusal, if any.
 // `remove` holds the close, as a page that asks whether to leave does.
-async function close_both(strip: { id: number; active?: boolean; hidden?: boolean; splitViewId?: number }[], { has_module = true, closing = [] as number[], remove = async () => {} } = {}): Promise<{ removed: number[][]; called_module: boolean; refusal?: string }> {
+async function close_both(strip: { id: number; active?: boolean; hidden?: boolean; splitViewId?: number }[], { has_module = true, has_other_workspace = true, closing = [] as number[], remove = async () => {} } = {}): Promise<{ removed: number[][]; called_module: boolean; refusal?: string }> {
   const globals = globalThis as { browser?: unknown };
   const saved = { browser: globals.browser, call: browser_module_call.call, show_another: browser_workspaces.show_another };
   const removed: number[][] = [];
@@ -151,7 +151,7 @@ async function close_both(strip: { id: number; active?: boolean; hidden?: boolea
     },
   };
   browser_module_call.call = async () => ((called_module = true), { ok: true });
-  browser_workspaces.show_another = async () => true;
+  browser_workspaces.show_another = async () => has_other_workspace;
   // Another close of these tabs, under way until the command ends.
   const other = held_close();
   const waiting = browser_last_tab.before_close(1, closing, other.run);
@@ -173,7 +173,7 @@ async function close_both(strip: { id: number; active?: boolean; hidden?: boolea
 
 // The module answers while a page still asks whether to leave.
 test("pane.close_both closes the pair itself, and its tabs are closing until the remove settles", async () => {
-  for (const strip of [[...SPLIT_PAIR, HIDDEN_TAB], [...SPLIT_PAIR, { id: 4 }, HIDDEN_TAB], SPLIT_PAIR]) {
+  for (const strip of [[...SPLIT_PAIR, HIDDEN_TAB], [...SPLIT_PAIR, { id: 4 }, HIDDEN_TAB], [...SPLIT_PAIR, { id: 4 }]]) {
     const during: boolean[] = [];
     const remove = async () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
@@ -183,6 +183,14 @@ test("pane.close_both closes the pair itself, and its tabs are closing until the
     assert.deepEqual(during, [true, true]);
     assert.ok(!browser_last_tab.is_closing(1));
   }
+});
+
+test("pane.close_both of a pair that takes the window goes to the module, whose close lets Firefox ask first", async () => {
+  const by_module = { removed: [], called_module: true };
+  assert.deepEqual(await close_both(SPLIT_PAIR), by_module);
+  assert.deepEqual(await close_both([...SPLIT_PAIR, HIDDEN_TAB], { has_other_workspace: false }), by_module, "only another add-on's tab is hidden");
+  assert.deepEqual(await close_both([...SPLIT_PAIR, { id: 4 }], { closing: [4] }), { removed: [[1, 2]], called_module: false }, "a shown tab whose own close is under way");
+  assert.deepEqual(await close_both(SPLIT_PAIR, { closing: [2] }), { removed: [[1]], called_module: false }, "one pane's close is under way");
 });
 
 test("pane.close_both leaves out a pane whose close is under way", async () => {
