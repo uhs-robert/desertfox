@@ -181,12 +181,13 @@ export function plan_close(target: string, window_active: string, tabs: readonly
 
 // One step of a move between windows, in strip order so the tabs keep their order. A group moves whole only when every tab of it
 // moves. The moving tabs of a group that also holds other tabs go loose, because the other tabs must stay.
-// `pair` is a split view, which Firefox moves whole when either tab moves.
-export type MoveStep = { group: number } | { tab: number } | { pair: [number, number] };
+// `tabs` are the group's tabs at the plan, as one can leave the group before its step runs. `pair` is a split view, which Firefox moves whole when either tab moves.
+export type MoveStep = { group: number; tabs: number[] } | { tab: number } | { pair: [number, number] };
 
 function steps_of_groups(tabs: readonly WorkspaceTab[], moves: (tab: WorkspaceTab) => boolean, smallest_whole_group: number): MoveStep[] {
+  const members_of = (group_id: number) => tabs.filter((tab) => tab.group_id === group_id);
   const goes_whole = (group_id: number) => {
-    const members = tabs.filter((tab) => tab.group_id === group_id);
+    const members = members_of(group_id);
     return members.length >= smallest_whole_group && members.every(moves);
   };
   const steps: MoveStep[] = [];
@@ -195,7 +196,7 @@ function steps_of_groups(tabs: readonly WorkspaceTab[], moves: (tab: WorkspaceTa
     if (tab.group_id === -1 || !goes_whole(tab.group_id)) steps.push({ tab: tab.id });
     else if (!moved_groups.has(tab.group_id)) {
       moved_groups.add(tab.group_id);
-      steps.push({ group: tab.group_id });
+      steps.push({ group: tab.group_id, tabs: members_of(tab.group_id).map((member) => member.id) });
     }
   }
   return steps;

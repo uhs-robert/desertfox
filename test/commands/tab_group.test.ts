@@ -24,7 +24,7 @@ function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] 
     activate: async (id) => void log.push(`activate ${id}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
     send_to_workspace: async (to, ids, name, { follow, whole_group }) => void log.push(`send ${ids.join(",")} of ${to.window_id} to ${name}${whole_group ? " as a group" : ""}${follow ? " and follow" : ""}`),
-    show_another_workspace: async (id) => (log.push(`show another in ${id}`), has_other_workspace),
+    show_another_workspace: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace),
   };
   return { handlers: make_tab_group_handlers(deps), log };
 }
@@ -214,7 +214,7 @@ test("close refuses a tab in no group and a group that holds every tab of the wi
   const whole = [{ id: 1, index: 0, group_id: 10, active: true, hidden: false }, { id: 2, index: 1, group_id: 10, active: false, hidden: false }];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], whole);
   await assert.rejects(handlers.close(ctx), refused(/every shown tab in the window/));
-  assert.deepEqual(log, ["show another in 5"]);
+  assert.deepEqual(log, ["show another in 5 for 1,2"]);
 });
 
 test("close of a group of every shown tab shows another workspace first, and never takes a hidden tab", async () => {
@@ -224,7 +224,7 @@ test("close of a group of every shown tab shows another workspace first, and nev
   ];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs, true);
   await handlers.close(ctx);
-  assert.deepEqual(log, ["show another in 5", "remove 1,2"]);
+  assert.deepEqual(log, ["show another in 5 for 1,2", "remove 1,2"]);
 });
 
 test("close moves focus to the nearest tab outside the group, then closes every tab of the group", async () => {

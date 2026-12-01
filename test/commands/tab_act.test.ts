@@ -47,7 +47,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     attach: async (_ctx, ids) => void log.push(`attach ${ids.join(",")}`),
     send_to_workspace: async (_ctx, ids, name, { follow, starts }) => void log.push(`send ${ids.join(",")} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}`),
     bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
-    show_another_workspace: async (id) => (log.push(`show another in ${id}`), has_other_workspace),
+    show_another_workspace: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace),
   };
   return { run: make_tab_act_handler(deps), log, refused_urls, join_refused };
 }
@@ -128,14 +128,14 @@ test("close refuses a range of every shown tab when the window has no other work
   await assert.rejects(run(ctx, { action: "close" }), refused(/every shown tab/));
   const with_hidden = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3]);
   await assert.rejects(with_hidden.run(ctx, { action: "close", force: true }), refused(/every shown tab/));
-  assert.deepEqual([...log, ...with_hidden.log], ["show another in 5", "show another in 5"]);
+  assert.deepEqual([...log, ...with_hidden.log], ["show another in 5 for 1,2,3", "show another in 5 for 1,2,3"]);
 });
 
 test("close of every shown tab shows another workspace first and closes only the range, with and without force", async () => {
   for (const force of [false, true]) {
     const { run, log } = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3], [], {}, true);
     await run(ctx, { action: "close", force });
-    assert.deepEqual(log, ["show another in 5", "remove 1", "remove 2", "remove 3"]);
+    assert.deepEqual(log, ["show another in 5 for 1,2,3", "remove 1", "remove 2", "remove 3"]);
   }
 });
 
