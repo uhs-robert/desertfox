@@ -192,6 +192,23 @@ export async function run_cases(context) {
     await explain(poll_until("five tabs again", async () => (await strip()).count === 5));
   });
 
+  await run_case("a key after w that the range does not bind does nothing, so wd closes no tab, the range goes on and Escape after w keeps it", async () => {
+    await fresh();
+    const { count } = await strip();
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([0, 1], "j to extend the range");
+    await press_keys("w");
+    await press_keys("d");
+    await press_keys("j");
+    await expect_selected([0, 1, 2], "j after wd to extend the range, so wd did not end it");
+    await press_keys("w");
+    await press_keys("-k", "Escape");
+    await press_keys("j");
+    await expect_selected([0, 1, 2, 3], "j after w and Escape to extend the range, so Escape dropped only the w");
+    expect((await strip()).count === count, "wd closed tabs");
+  });
+
   await run_case("a key off the range table ends the range, and d closes the range", async () => {
     await fresh();
     await press_keys("v");

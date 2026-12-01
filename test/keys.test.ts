@@ -12,6 +12,7 @@ import {
 import type { KeyEventLike } from "../src/shared/keys/index.ts";
 import type { CompiledKeymap, KeymapConfig, TreeLeaf } from "../src/shared/index.ts";
 import { capture_branch } from "../src/shared/prefix_tree.ts";
+import { with_resolved_modes } from "../src/shared/keys/mode_parents.ts";
 import { default_layer_of, merge_keymaps } from "../src/background/keymap_merge.ts";
 
 const tokens_of = (sequence: string) => parse_sequence(sequence).tokens;
@@ -429,6 +430,46 @@ test("matcher: a second Space ends the hold and is spent, and a Space at the roo
   assert.deepEqual(matcher.feed("normal", "<Space>"), { kind_: "no_match", ended_: true });
   assert.equal(matcher.feed("normal", "i").kind_, "no_match");
   assert.equal(matcher.feed("normal", "<Space>").kind_, "no_match");
+});
+
+const RANGE_KEYMAP: KeymapConfig = {
+  normal: { zi: { id: "zoom.in" }, J: { id: "tab.next" } },
+  tab_visual: { d: { id: "tab.close" }, yy: { id: "tab.copy" }, "<Escape>": { id: "mode.escape" } },
+  mode_parents: { tab_visual: { parent: "normal", leave: true } },
+};
+
+test("matcher: in a tab range a key a group does not bind is spent, not retried as a first key", () => {
+  const matcher = matcher_for(RANGE_KEYMAP);
+  matcher.feed("tab_visual", "y");
+  assert.deepEqual(matcher.feed("tab_visual", "d"), { kind_: "no_match", ended_: true });
+  assert.equal(leaf_id(matcher.feed("tab_visual", "d")), "tab.close", "the walk is back at the root");
+  matcher.feed("tab_visual", "y");
+  assert.deepEqual(matcher.feed("tab_visual", "<Escape>"), { kind_: "no_match", ended_: true });
+  assert.equal(leaf_id(matcher.feed("tab_visual", "<Escape>")), "mode.escape", "the second Escape ends the range");
+  assert.equal(matcher.binds_after_("tab_visual", ["y"], "d"), true, "a spent key counts as bound, so a loading page holds it");
+  assert.equal(leaf_id(matcher.feed("tab_visual", "y")), "pending");
+});
+
+test("matcher: in a tab range a normal leaf still runs behind the leave step, and a stray key after its prefix is spent", async () => {
+  await import("../src/background/command_modules.ts");
+  const { compile_config } = await import("../src/background/compile.ts");
+  const { empty_config } = await import("../src/shared/config/config_load.ts");
+  const { DEFAULT_KEYMAP } = await import("../src/shared/keys/default_keymap.ts");
+  const { registry } = await import("../src/shared/registry/builtin.ts");
+  const { compiled } = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: [], containers: [] } });
+  const matcher = create_matcher(with_resolved_modes(compiled));
+  matcher.feed("tab_visual", "g");
+  const leaf = matcher.feed("tab_visual", "t");
+  assert.ok(leaf.kind_ === "match" && leaf.leaf.steps.some((step) => step.leave), "gt is no leaf behind the leave step");
+  matcher.feed("tab_visual", "w");
+  assert.deepEqual(matcher.feed("tab_visual", "d"), { kind_: "no_match", ended_: true });
+});
+
+test("matcher: normal mode keeps the retry of a key a group does not bind", () => {
+  const matcher = matcher_for(RANGE_KEYMAP);
+  matcher.feed("normal", "z");
+  assert.equal(leaf_id(matcher.feed("normal", "J")), "tab.next");
+  assert.equal(leaf_id(matcher.feed("tab_visual", "d")), "tab.close", "no prefix is typed, so a first key runs");
 });
 
 test("matcher: a user Space child wins over the hold", () => {
