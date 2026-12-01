@@ -2837,6 +2837,20 @@ test("an r inside a label, and one that a label starts with, is no reload", asyn
   typed.chrome.press("/");
   typed.chrome.press("r");
   assert.equal(plain(await typed.reload(5, 1)).value, "none", "an r typed before the draw of text mode counted");
+  for (const key of ["o", "Backspace", "r"]) typed.chrome.press(key);
+  assert.equal(plain(await typed.reload(5, 1)).value, "none", "an r typed as text after Backspace counted");
+});
+
+test("after a rapid pick in text mode r reads again", async () => {
+  const run = start_on("about:preferences", (root) => root.append(Object.assign(link("https://one.test/", 20, 20), { innerText: "One" }), Object.assign(link("https://two.test/", 200, 20), { innerText: "Two" })), {}, RELOAD_STATE);
+  const { labels } = await labelled_session(run, 5, "background", { filter: "links", rapid: 1 });
+  const [first] = [...labels.keys()];
+  run.chrome.clock.now += SEEN_MS;
+  for (const key of ["/", "o", "n"]) run.chrome.press(key);
+  assert.equal((await run.pick(5, first!))?.ok, true);
+  await run.draw(5, [...labels], 2);
+  run.chrome.press("r");
+  assert.equal(plain(await run.reload(5, 1)).value, "sent");
 });
 
 test("r takes the late read's timer away, so the read r asked for shows", async () => {

@@ -291,4 +291,5 @@ test("the address bar's results read again, and a link session there keeps to th
   run.chrome.press("r");
   assert.equal(value_of(await run.reload(6, 1)), "sent");
   assert.deepEqual(run.read_rows(6, 1), session_rows);
+  assert.deepEqual(run.read_rows(6, 1).map(([, left, top]) => [left, top]), [[chrome.bookmark_main.box.left, chrome.bookmark_main.box.top]], "the reload took more or less than the row with a web address");
 });
