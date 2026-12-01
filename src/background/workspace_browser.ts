@@ -9,8 +9,8 @@ import { session_age } from "./session_store.ts";
 import type { SessionStorage } from "./session_store.ts";
 import { create_write_queue } from "./store_turns.ts";
 import { read_recent_window_ids } from "./window_focus.ts";
-import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, leaving_groups, number_as_name, plan_close, plan_move, plan_reconcile, plan_send, plan_switch, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_registry, registry_value, reorder_numbers, tabs_left_behind, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
-import type { ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceTab } from "./workspaces.ts";
+import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, leaving_groups, number_as_name, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_registry, registry_value, reorder_numbers, tabs_left_behind, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
+import type { MoveStep, ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceTab } from "./workspaces.ts";
 
 export type WorkspaceDeps = {
   // Undefined for a window that is gone.
@@ -55,8 +55,12 @@ export type WorkspaceDeps = {
 // The ids each window held at its last reconcile, in `storage.session`, so a tab close can tell which workspace lost its last tab.
 type SeenIds = Record<string, string[]>;
 
-// Tab id to workspace id, for the tabs a move sent whose attach has not run yet (`WORKSPACE_MOVING_STORAGE_KEY`).
-type MovingTabs = Record<string, string>;
+// Tab id to the workspace the tab has once it is in window `to`, for the tabs a move sent whose attach has not run yet
+// (`WORKSPACE_MOVING_STORAGE_KEY`). An older build wrote the workspace id alone.
+type MovingTabs = Record<string, string | { workspace: string; to: number }>;
+
+// An entry of an older build names no window, so it counts for the one asked about.
+const moved_into = (entry: MovingTabs[string], window_id: number | undefined) => (typeof entry === "string" ? { workspace: entry, to: window_id } : entry);
 
 // The window that holds a workspace, and whether it shows it.
 type Place = { window_id: number; shown: boolean };
@@ -87,15 +91,24 @@ export function picker_item(row: WorkspaceRow, now: number): SessionItem {
 }
 
 export function create_workspaces(deps: WorkspaceDeps) {
-  const window_turns = new Map<number, ReturnType<typeof create_write_queue>>();
+  const window_turns = new Map<number, { run: ReturnType<typeof create_write_queue>; unfinished: number }>();
   // The registry and the seen ids are global, so every window's turn writes them through this one queue.
   const registry_turn = create_write_queue();
 
   function in_window<T>(window_id: number, job: () => Promise<T>): Promise<T> {
-    let turn = window_turns.get(window_id);
-    if (!turn) window_turns.set(window_id, (turn = create_write_queue()));
-    return turn(job);
+    const turn = window_turns.get(window_id) ?? { run: create_write_queue(), unfinished: 0 };
+    window_turns.set(window_id, turn);
+    turn.unfinished += 1;
+    return turn.run(async () => {
+      try {
+        return await job();
+      } finally {
+        turn.unfinished -= 1;
+      }
+    });
   }
+
+  const is_idle = (window_id: number) => (window_turns.get(window_id)?.unfinished ?? 0) === 0;
 
   const read_entries = async () => read_registry(await deps.local.get(WORKSPACES_STORAGE_KEY));
   const write_entries = (entries: readonly WorkspaceEntry[]) => deps.local.set(WORKSPACES_STORAGE_KEY, registry_value(entries));
@@ -299,13 +312,18 @@ export function create_workspaces(deps: WorkspaceDeps) {
   // The order keeps a crash safe: up to the window value write the active tab still names the left workspace, so the next reconcile
   // undoes the switch, and after the activation it names the target, so the next reconcile finishes it.
   async function switch_now(window_id: number, target: string): Promise<void> {
+    await leave_for(window_id, target);
+    await reconcile_now(window_id, { tag_discarded: true });
+  }
+
+  // A switch without the reconcile that hides the workspace left. `leaving` are tabs about to go to another window, so none is activated.
+  async function leave_for(window_id: number, target: string, leaving: ReadonlySet<number> = new Set()): Promise<void> {
     const left = await active_of(window_id);
-    const plan = plan_switch(target, await tagged_tabs(window_id));
+    const plan = plan_switch(target, (await tagged_tabs(window_id)).filter((tab) => !leaving.has(tab.id)));
     for (const tab_id of plan.tag_left) await tag_if_untagged(tab_id, left);
     await set_active(window_id, left, target);
     const activated = plan.activate !== undefined && (await ignore_refusal(deps.activate(plan.activate).then(() => true)));
     if (!activated) await tag_if_untagged(await deps.create_tab(window_id), target);
-    await reconcile_now(window_id, { tag_discarded: true });
   }
 
   // At most one reconcile waits per window: a reconcile reads everything fresh, so a burst of events (a held tab key) needs only one.
@@ -325,7 +343,8 @@ export function create_workspaces(deps: WorkspaceDeps) {
   type Created = { name: string; first: string | undefined };
 
   // `started` is true when the send started the target, and `first` names the workspace the tabs that stay took when the send started the window's first one.
-  type Sent = { name: string; started: boolean; sent: number; pinned: number; already_there: number; first: string | undefined; stayed: boolean };
+  // `other_window` is set for a send to another window, with how many tabs it tried to move there.
+  type Sent = { name: string; started: boolean; sent: number; pinned: number; already_there: number; first: string | undefined; stayed: boolean; other_window?: { tried: number } };
 
   // Registers the new workspace, and the window's first one when it has none. The ids count as live until the caller drops them from `creating`.
   // The order matters: read what is live, take the lowest free number (the dead entry that held it loses it), name an unnamed workspace by
@@ -378,23 +397,34 @@ export function create_workspaces(deps: WorkspaceDeps) {
     await switch_now(window_id, entry.id);
   }
 
-  // Sends the tabs of the workspaces from one window to the other, inside the turns of both, groups whole where they can. The tabs arrive
-  // shown, and the caller hides or shows them in the same turn. Returns how many tabs arrived.
+  // Moves the tabs to the window and gives each that arrives its workspace there. Runs inside the turns of both windows. The tabs arrive
+  // shown, and the caller hides or shows them in the same turn. Returns how many arrived.
+  // No tag is written before the move: a tab Firefox refused would sit in the old window with a workspace of the other one.
+  async function carry(workspace_by_tab: ReadonlyMap<number, string>, steps: readonly MoveStep[], to: number): Promise<number> {
+    // Stored before the first move, so the attach events and a background that restarts mid-move give the tabs their workspace.
+    await change_moving((moving) => ({ ...moving, ...Object.fromEntries([...workspace_by_tab].map(([tab_id, workspace]) => [tab_id, { workspace, to }])) }));
+    // One call per tab, pair or group: a tab that closed meanwhile makes Firefox refuse a whole batch.
+    for (const step of steps) {
+      if ("group" in step) await ignore_refusal(deps.move_group(step.group, to));
+      else if ("tab" in step) await ignore_refusal(deps.move_tab(step.tab, to));
+      else for (const tab_id of step.pair) if ((await deps.window_of_tab(tab_id)) !== to) await ignore_refusal(deps.move_tab(tab_id, to));
+    }
+    const in_target = new Set((await refused_as(deps.tabs_of(to), [])).map((tab) => tab.id));
+    const arrived = [...workspace_by_tab].filter(([tab_id]) => in_target.has(tab_id));
+    // Firefox keeps the values on a move, but can drop the one of an unloaded tab.
+    for (const [tab_id, workspace] of arrived) if ((await ignore_refusal(deps.read_tag(tab_id))) !== workspace) await ignore_refusal(deps.write_tag(tab_id, workspace));
+    // A tab that stayed gets no attach event to take its entry.
+    const stayed = [...workspace_by_tab.keys()].filter((tab_id) => !in_target.has(tab_id));
+    if (stayed.length > 0) await change_moving(without_tabs(stayed));
+    return arrived.length;
+  }
+
+  // Sends the tabs of the workspaces from one window to the other, groups whole where they can, as `carry`.
   async function move_workspaces(workspace_ids: ReadonlySet<string>, from: number, to: number): Promise<number> {
     const tabs = await tagged_tabs(from);
     const carried = tabs.filter((tab) => !tab.pinned && tab.workspace !== undefined && workspace_ids.has(tab.workspace));
     if (carried.length === 0) return 0;
-    // Stored before the first move, so the attach events and a background that restarts mid-move keep the tags.
-    await change_moving((moving) => ({ ...moving, ...Object.fromEntries(carried.map((tab) => [tab.id, tab.workspace!])) }));
-    // One call per tab or group: a tab that closed meanwhile makes Firefox refuse a whole batch.
-    for (const step of plan_move(workspace_ids, tabs)) await ignore_refusal("group" in step ? deps.move_group(step.group, to) : deps.move_tab(step.tab, to));
-    const arrived = new Set((await deps.tabs_of(to)).map((tab) => tab.id));
-    // Firefox keeps the values on a move. A tab whose value did not come along gets it again.
-    for (const tab of carried) if (arrived.has(tab.id) && (await ignore_refusal(deps.read_tag(tab.id))) !== tab.workspace) await ignore_refusal(deps.write_tag(tab.id, tab.workspace!));
-    // A tab that stayed gets no attach event to take its entry.
-    const stayed = carried.filter((tab) => !arrived.has(tab.id)).map((tab) => tab.id);
-    if (stayed.length > 0) await change_moving(without_tabs(stayed));
-    return carried.length - stayed.length;
+    return carry(new Map(carried.map((tab) => [tab.id, tab.workspace!])), plan_move(workspace_ids, tabs), to);
   }
 
   // Both windows' turns, taken in id order, so two moves between the same windows in opposite directions cannot wait on each other.
@@ -458,21 +488,25 @@ export function create_workspaces(deps: WorkspaceDeps) {
     return (await deps.recent_window_ids()).find((id) => others.includes(id)) ?? others[0];
   }
 
-  // The workspace a send asks for, or undefined for a name a send starts. A workspace only another window holds is refused.
-  async function send_target(window_id: number, name: string, shown: string | undefined, tabs: WorkspaceTab[]): Promise<WorkspaceEntry | undefined> {
+  // The workspace of this window a send asks for, or undefined for a name a send starts. One that another window holds is `send_away_now`'s.
+  async function send_target(name: string, shown: string | undefined, tabs: WorkspaceTab[]): Promise<WorkspaceEntry | undefined> {
     const entry = find_by_name(await read_entries(), name);
-    if (!entry) return undefined;
-    if (entry.id === shown || workspaces_in(tabs).has(entry.id)) {
-      if (shown === undefined) throw new RuntimeRefusal(NO_WORKSPACES);
-      return entry;
-    }
-    if ((await live_ids(window_id)).has(entry.id)) throw new RuntimeRefusal(`Workspace "${entry.name}" is in another window, and a send stays in this one. The wm key, where bound, moves workspaces between windows`);
-    return undefined;
+    if (!entry || (entry.id !== shown && !workspaces_in(tabs).has(entry.id))) return undefined;
+    if (shown === undefined) throw new RuntimeRefusal(NO_WORKSPACES);
+    return entry;
   }
 
   function whole_splits(plan: SendPlan): SendPlan {
     if (plan.parts_split) throw new RuntimeRefusal("A tab of a split view cannot be sent without the other one. Select both tabs, or end the split view first");
     return plan;
+  }
+
+  function tabs_to_send(asked: ReadonlySet<number>, tabs: readonly WorkspaceTab[]): { found: WorkspaceTab[]; pinned: number } {
+    const found = tabs.filter((tab) => asked.has(tab.id));
+    const pinned = found.filter((tab) => tab.pinned).length;
+    if (found.length === 0) throw new RuntimeRefusal("The tabs are not in this window any more");
+    if (pinned === found.length) throw new RuntimeRefusal("Pinned tabs show in every workspace, so they cannot be sent to one");
+    return { found, pinned };
   }
 
   // Activating the tab to show comes before any tag, as Firefox cannot hide the active tab. A crash after it has sent nothing, and a crash
@@ -481,12 +515,9 @@ export function create_workspaces(deps: WorkspaceDeps) {
   async function send_now(window_id: number, tab_ids: readonly number[], name: string, follow: boolean): Promise<Sent> {
     const asked = new Set(tab_ids);
     const tabs = await tagged_tabs(window_id);
-    const found = tabs.filter((tab) => asked.has(tab.id));
-    const pinned = found.filter((tab) => tab.pinned).length;
-    if (found.length === 0) throw new RuntimeRefusal("The tabs are not in this window any more");
-    if (pinned === found.length) throw new RuntimeRefusal("Pinned tabs show in every workspace, so they cannot be sent to one");
+    const { found, pinned } = tabs_to_send(asked, tabs);
     const shown_before = await deps.read_active(window_id);
-    const known = await send_target(window_id, name, shown_before, tabs);
+    const known = await send_target(name, shown_before, tabs);
     const { send: movable } = whole_splits(plan_send(asked, known?.id ?? "", shown_before, tabs, await deps.places_of(window_id)));
     if (known && movable.length === 0) throw new RuntimeRefusal(found.length - pinned === 1 ? `The tab is already in workspace "${known.name}"` : `The tabs are already in workspace "${known.name}"`);
     // A dormant window that sends everything needs no first workspace: none of its tabs stays to be in it.
@@ -531,6 +562,56 @@ export function create_workspaces(deps: WorkspaceDeps) {
     } finally {
       creating.delete(target.id);
       if (first) creating.delete(first.id);
+    }
+  }
+
+  // Sends the tabs to a workspace that the window `to` hides, inside the turns of both windows, and the target hides them in the same turn.
+  // The window stays on its workspace, or shows the one used last when every tab of it goes. A dormant window stays dormant.
+  async function send_away_now(window_id: number, to: number, target: WorkspaceEntry, tab_ids: readonly number[]): Promise<Sent> {
+    // A tab the user selected meanwhile may show another workspace. The reconcile makes each window follow it before anything is read.
+    for (const each of [window_id, to]) await reconcile_now(each);
+    const place = await locate(target.id, window_id);
+    if (place?.window_id !== to) throw new RuntimeRefusal(`Workspace "${target.name}" moved meanwhile`);
+    if (place.shown) throw new RuntimeRefusal(`Workspace ${target.name} is shown in another window`);
+    const asked = new Set(tab_ids);
+    const { pinned } = tabs_to_send(asked, await tagged_tabs(window_id));
+    const shown = await deps.read_active(window_id);
+    const refused = new Set<number>();
+    const plan_now = async () => {
+      const tabs = await tagged_tabs(window_id);
+      const places = await deps.places_of(window_id);
+      const refusal = pair_refusal(asked, tabs, places, await tagged_tabs(to));
+      if (refusal !== undefined) throw new RuntimeRefusal(refusal);
+      // No target, so no tab is skipped as already there: a dormant window's tab can keep the target's id.
+      const plan = whole_splits(plan_send(asked, "", shown, tabs, places, { refused }));
+      const staying = tabs.filter((tab) => !plan.send.includes(tab.id));
+      const show_next = plan.stays || shown === undefined ? undefined : plan_close(shown, shown, staying)?.show_first;
+      if (!plan.stays && show_next === undefined) {
+        throw new RuntimeRefusal(staying.some((tab) => tab.pinned) ? "Only pinned tabs would stay. Close or move them first" : "The window would close with no tab left. Use tab.act attach to move the tabs to another window, or window.close");
+      }
+      return { ...plan, show_next };
+    };
+    // Its last tab can close before the first tab arrives.
+    creating.add(target.id);
+    try {
+      let plan = await plan_now();
+      while (plan.stays && plan.activate !== undefined && !(await ignore_refusal(deps.activate(plan.activate).then(() => true)))) {
+        refused.add(plan.activate);
+        plan = await plan_now();
+      }
+      const send = new Set(plan.send);
+      // The sent tabs stay in view until they move, so no pair is hidden on the way: a move of a hidden pair was not measured.
+      if (plan.show_next !== undefined) await leave_for(window_id, plan.show_next, send);
+      // Read again, because a tab can join or leave a group while another one activates.
+      const tabs = await tagged_tabs(window_id);
+      const carried = tabs.filter((tab) => send.has(tab.id) && !tab.pinned);
+      const sent = await carry(new Map(carried.map((tab) => [tab.id, target.id])), plan_send_move(send, tabs, await deps.places_of(window_id)), to);
+      await reconcile_now(to);
+      await reconcile_now(window_id);
+      if (sent === 0) throw new RuntimeRefusal(`Firefox moved no tab to "${target.name}"`);
+      return { name: target.name, started: false, sent, pinned, already_there: 0, first: undefined, stayed: plan.stays, other_window: { tried: send.size } };
+    } finally {
+      creating.delete(target.id);
     }
   }
 
@@ -583,16 +664,24 @@ export function create_workspaces(deps: WorkspaceDeps) {
     },
 
     // A tab the user dragged in joins the window's shown workspace, or none in a window with no workspaces. Its old id means nothing here.
-    // A tab a workspace move sent keeps its workspace. The move's own turn reconciled the window already, so the attaches of a move share
-    // one waiting reconcile. Its entry goes only after that reconcile, which would otherwise take the tab for a stray.
+    // A tab a workspace move sent takes the workspace of its entry, in the window of its entry only. The move's own turn reconciled the
+    // window already, so the attaches of a move share one waiting reconcile. Its entry goes only after that reconcile, which would
+    // otherwise take the tab for a stray.
     attached: async (tab_id: number, window_id: number) => {
       const carried = await in_window(window_id, async () => {
         const window = await deps.window_of(window_id);
         if (!window || window.incognito) return undefined;
-        const carried = (await read_moving())[tab_id];
-        if (carried !== undefined) {
-          await ignore_refusal(deps.write_tag(tab_id, carried));
-          return carried;
+        const entry = (await read_moving())[tab_id];
+        if (entry !== undefined) {
+          const { workspace, to } = moved_into(entry, window_id);
+          const is_here = (await deps.window_of_tab(tab_id)) === window_id;
+          if (to === window_id && is_here) {
+            await ignore_refusal(deps.write_tag(tab_id, workspace));
+            return workspace;
+          }
+          // The tab left again, so the attach of the window it is in decides. An entry for another window is that move's.
+          if (to === window_id) await change_moving(without_tabs([tab_id]));
+          if (!is_here) return undefined;
         }
         const active = await deps.read_active(window_id);
         await ignore_refusal(active === undefined ? deps.remove_tag(tab_id) : deps.write_tag(tab_id, active));
@@ -601,19 +690,39 @@ export function create_workspaces(deps: WorkspaceDeps) {
       }).catch(warn_and_go("workspace attach", undefined));
       if (carried === undefined) return;
       await reconcile(window_id);
-      // Inside the turn, and only while the tab is here: a second move that took it on has an entry of its own for the next attach.
+      // Inside the turn. A second move that took the tab on has an entry for its own window, which stays for the next attach. A tab the
+      // user dragged on has no such move, so this window's entry goes although the tab is not here.
       await in_window(window_id, async () => {
-        if ((await deps.window_of_tab(tab_id)) === window_id) await change_moving(without_tabs([tab_id]));
+        const is_here = (await deps.window_of_tab(tab_id)) === window_id;
+        await change_moving((moving) => {
+          const entry = moving[tab_id];
+          const names_this_window = entry !== undefined && moved_into(entry, window_id).to === window_id;
+          return is_here || names_this_window ? without_tabs([tab_id])(moving) : moving;
+        });
       }).catch(warn_and_go("workspace attach"));
     },
 
-    // At the start: a move that a background restart cut short left entries whose attach events went to the old background. The
-    // reconcile after this leaves those tabs out of its stray check, so they stay in their workspace. Returns the tabs.
+    // At the start: a move that a background restart cut short left entries whose attach events went to the old background. A tab that
+    // arrived gets its workspace, and the reconcile after this leaves it out of its stray check. A tab that did not arrive keeps its own
+    // and loses its entry. Returns the tabs that arrived.
     restore_moves: () =>
       registry_turn(async () => {
         const moving = await read_moving();
-        for (const [tab_id, workspace] of Object.entries(moving)) await ignore_refusal(deps.write_tag(Number(tab_id), workspace));
-        return Object.keys(moving).map(Number);
+        const arrived: number[] = [];
+        const stayed: number[] = [];
+        for (const [tab_id, entry] of Object.entries(moving).map(([id, each]) => [Number(id), each] as const)) {
+          const window_id = await deps.window_of_tab(tab_id);
+          const { workspace, to } = moved_into(entry, window_id);
+          if (window_id !== to) {
+            stayed.push(tab_id);
+            continue;
+          }
+          arrived.push(tab_id);
+          await ignore_refusal(deps.write_tag(tab_id, workspace));
+        }
+        // Not `change_moving`, which would wait for this very turn.
+        if (stayed.length > 0) await deps.session.set(WORKSPACE_MOVING_STORAGE_KEY, without_tabs(stayed)(await read_moving()));
+        return arrived;
       }).catch(warn_and_go("workspace restore_moves", [])),
 
     // Drops only the entries `restore_moves` found: a command can start a move while the start still reconciles, and its attach
@@ -728,11 +837,12 @@ export function create_workspaces(deps: WorkspaceDeps) {
     // The rows of this window only, for a command that acts on the workspaces here (`workspace.close`).
     here_listing: async (window_id: number | undefined): Promise<SessionItem[]> => (await rows_now(window_id, { detail: true })).filter((row) => row.here).map((row) => picker_item(row, Date.now())),
 
-    // Where a send can go: the rows of this window except the shown one, and the rows another window shows, muted. A workspace only another window hides
-    // is left out, because a send stays in its window.
+    // Where a send can go: the rows of this window except the shown one, then those another window hides, then those another window shows, muted.
     send_listing: async (window_id: number | undefined): Promise<SessionItem[]> => {
       const shown = window_id === undefined ? undefined : await deps.read_active(window_id);
-      return (await rows_now(window_id, { detail: true })).filter((row) => row.id !== shown && (row.here || row.muted)).map((row) => picker_item(row, Date.now()));
+      const place_in_list = (row: WorkspaceRow) => (row.here ? 0 : row.muted ? 2 : 1);
+      const rows = (await rows_now(window_id, { detail: true })).filter((row) => row.id !== shown);
+      return rows.toSorted((a, b) => place_in_list(a) - place_in_list(b) || a.num - b.num).map((row) => picker_item(row, Date.now()));
     },
 
     // The workspaces of every window by number, with what the `w` panel and the number keys read.
@@ -787,10 +897,25 @@ export function create_workspaces(deps: WorkspaceDeps) {
   return {
     ...commands,
 
-    // Moves tabs of the window into the named workspace, a new one when no workspace has the name. The window stays on its workspace unless `follow` is set or the send takes its last tab.
+    // Moves tabs of the window into the named workspace, also one that another window hides, and a new one when no workspace has the name. The window stays on its workspace unless `follow` is set or the send takes its last tab.
     send: async (ctx_window_id: number | undefined, tab_ids: readonly number[], name: string, { follow = false } = {}): Promise<Sent> => {
       const window_id = await ready_window(ctx_window_id);
-      return in_window(window_id, () => send_now(window_id, tab_ids, name, follow));
+      // Located inside this window's turn, so a send inside this window runs in the order it was asked for. A send to another window keeps
+      // that order too when it can take the other turn from here: after a lower id, as `in_windows` does, or when nothing holds or waits for
+      // it, so there is no wait to deadlock on. Else it leaves this turn and takes both in id order, and a command of this window asked for
+      // meanwhile runs first.
+      const in_turn = await in_window(window_id, async () => {
+        const entry = find_by_name(await read_entries(), name);
+        const place = entry && (await locate(entry.id, window_id));
+        if (!place || place.window_id === window_id) return { sent: await send_now(window_id, tab_ids, name, follow) };
+        if (place.shown) throw new RuntimeRefusal(`Workspace ${entry.name} is shown in another window`);
+        if (follow) throw new RuntimeRefusal(`Workspace "${entry.name}" is in another window, and follow shows a workspace of this window only`);
+        const to = place.window_id;
+        const send_away = () => send_away_now(window_id, to, entry, tab_ids);
+        if (window_id < to || is_idle(to)) return { sent: await in_window(to, send_away) };
+        return { to, send_away };
+      });
+      return "sent" in in_turn ? in_turn.sent : in_windows([window_id, in_turn.to], in_turn.send_away);
     },
 
     // The picker's rule: a name that equals a workspace of this window (ignoring case) switches to it, and any other text, a partial match too, starts a workspace of that name.

@@ -181,15 +181,18 @@ export function plan_close(target: string, window_active: string, tabs: readonly
 
 // One step of a move between windows, in strip order so the tabs keep their order. A group moves whole only when every tab of it
 // moves. The moving tabs of a group that also holds other tabs go loose, because the other tabs must stay.
-export type MoveStep = { group: number } | { tab: number };
+// `pair` is a split view, which Firefox moves whole when either tab moves.
+export type MoveStep = { group: number } | { tab: number } | { pair: [number, number] };
 
-export function plan_move(workspace_ids: ReadonlySet<string>, tabs: readonly WorkspaceTab[]): MoveStep[] {
-  const moves = (tab: WorkspaceTab) => !tab.pinned && tab.workspace !== undefined && workspace_ids.has(tab.workspace);
-  const whole = new Set(tabs.filter((tab) => tab.group_id !== -1 && moves(tab)).map((tab) => tab.group_id).filter((group) => tabs.every((tab) => tab.group_id !== group || moves(tab))));
+function steps_of_groups(tabs: readonly WorkspaceTab[], moves: (tab: WorkspaceTab) => boolean, smallest_whole_group: number): MoveStep[] {
+  const goes_whole = (group_id: number) => {
+    const members = tabs.filter((tab) => tab.group_id === group_id);
+    return members.length >= smallest_whole_group && members.every(moves);
+  };
   const steps: MoveStep[] = [];
   const moved_groups = new Set<number>();
   for (const tab of tabs.filter(moves)) {
-    if (!whole.has(tab.group_id)) steps.push({ tab: tab.id });
+    if (tab.group_id === -1 || !goes_whole(tab.group_id)) steps.push({ tab: tab.id });
     else if (!moved_groups.has(tab.group_id)) {
       moved_groups.add(tab.group_id);
       steps.push({ group: tab.group_id });
@@ -197,6 +200,9 @@ export function plan_move(workspace_ids: ReadonlySet<string>, tabs: readonly Wor
   }
   return steps;
 }
+
+export const plan_move = (workspace_ids: ReadonlySet<string>, tabs: readonly WorkspaceTab[]): MoveStep[] =>
+  steps_of_groups(tabs, (tab) => !tab.pinned && tab.workspace !== undefined && workspace_ids.has(tab.workspace), 1);
 
 // What a send needs of a tab's group and split view, by tab id. -1 is none, as in Firefox. A tab in neither can have no entry.
 export type TabPlaces = ReadonlyMap<number, { group_id: number; collapsed: boolean; split_id: number }>;
@@ -255,6 +261,43 @@ export function leaving_groups(sent: ReadonlySet<number>, asked: ReadonlySet<num
     return members.length > 1 && members.every((tab) => asked.has(tab.id));
   };
   return tabs.filter((tab) => sent.has(tab.id) && group_of(tab) !== -1 && !goes_whole(group_of(tab))).map((tab) => tab.id);
+}
+
+// The moves of a send to another window, for the tabs `plan_send` sends. A tab alone in its group goes without it, as in `leaving_groups`.
+export function plan_send_move(send: ReadonlySet<number>, tabs: readonly WorkspaceTab[], places: TabPlaces): MoveStep[] {
+  const pair_of = (tab_id: number): WorkspaceTab[] => {
+    const split_id = places.get(tab_id)?.split_id ?? -1;
+    return split_id === -1 ? [] : tabs.filter((tab) => send.has(tab.id) && place_id(places, tab, "split_id") === split_id);
+  };
+  return steps_of_groups(tabs, (tab) => send.has(tab.id) && !tab.pinned, 2).flatMap((step): MoveStep[] => {
+    if (!("tab" in step)) return [step];
+    const [first, second] = pair_of(step.tab);
+    if (!first || !second) return [step];
+    return first.id === step.tab ? [{ pair: [first.id, second.id] }] : [];
+  });
+}
+
+// Why a split view among the asked tabs cannot go to another window. Only a loose, loaded and shown pair at the end of the strip was measured
+// (docs/firefox-behavior.md, "Split view"), so every other case is refused. A pair that would be parted is `parts_split`'s to refuse.
+export function pair_refusal(asked: ReadonlySet<number>, tabs: readonly WorkspaceTab[], places: TabPlaces, target_tabs: readonly WorkspaceTab[]): string | undefined {
+  const split_of = (tab: WorkspaceTab) => place_id(places, tab, "split_id");
+  const asked_splits = new Set(tabs.filter((tab) => asked.has(tab.id)).map(split_of));
+  const paired = (tab: WorkspaceTab | undefined) => tab !== undefined && split_of(tab) !== -1 && asked_splits.has(split_of(tab));
+  const members = tabs.filter(paired);
+  if (members.length === 0) return undefined;
+  if (members.some((tab) => tab.pinned)) return "A split view with a pinned tab cannot go to another window. Unpin the tab or end the split view first";
+  if (members.some((tab) => tab.hidden)) return "A split view with a hidden tab cannot go to another window. End the split view first";
+  if (members.some((tab) => tab.discarded)) return "A split view with an unloaded tab cannot go to another window. Load the tab first";
+  const grouped = (tab: WorkspaceTab | undefined) => tab !== undefined && tab.group_id !== -1;
+  const beside_group_here = tabs.some((tab, at) => paired(tab) && [tabs[at - 1], tab, tabs[at + 1]].some(grouped));
+  const steps = plan_send_move(asked, tabs, places);
+  const beside_group_there = steps.some((step, at) => {
+    const before = steps[at - 1];
+    if ("pair" in step) return before ? "group" in before : grouped(target_tabs.at(-1));
+    return "group" in step && before !== undefined && "pair" in before;
+  });
+  if (beside_group_here || beside_group_there) return "A split view in a tab group or next to one, here or where it would arrive, cannot go to another window. Ungroup the tabs or end the split view first";
+  return undefined;
 }
 
 export type WorkspaceSlot = { num: number; name: string };
