@@ -903,6 +903,22 @@ test("a tool that changed before the read gets the labels, the old tool's layer 
   }
 });
 
+test("a reload that comes in one write with the session's end sends nothing and leaves no listener on a newly shown panel", async () => {
+  for (const kind of ["devtools_hints.clear", "devtools_hints.pick"]) {
+    const run = await reloadable();
+    run.dom.console_panel.frame.visible = true;
+    run.dom.console_panel.inner!.add(".jsterm-input-container", { left: 10, top: 500, width: 600, height: 30 });
+    run.press("r");
+    const message = (id: string, message_kind: string, args: object) => ({ v: 1, id, kind: message_kind, args: { session: 1, ...args }, sent_at: Date.now() });
+    run.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [message("both1", "devtools_hints.reload", { read: 1 }), message("both2", kind, kind === "devtools_hints.pick" ? { id: run.first[0]![0] } : {})]);
+    await settle();
+    assert.equal(run.held(), undefined, kind);
+    assert.equal(run.reply("both1")?.value, "none", kind);
+    assert.deepEqual(run.rows_of(1), [], kind);
+    assert.equal(run.dom.console_panel.inner!.view.listeners.get("pagehide")?.size ?? 0, 0, kind);
+  }
+});
+
 test("a toolbox that closes between the read and its draw ends the session", async () => {
   const run = await reloadable();
   await run.ask();
