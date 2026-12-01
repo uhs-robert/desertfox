@@ -292,6 +292,7 @@
       "devtools_cmdline.ask": { args: { tab_id: "optional_int" }, reply: true, max_bytes: 256 },
       "strip_find.ask": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
       "strip_find.report": { args: { tab_id: "int", result: "int", current: "int", total: "int" }, reply: false, max_bytes: 256 },
+      "tab_close.ask": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
       "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
       "visual.report": { args: { tab_id: "int", mode: "visual_mode" }, reply: false, max_bytes: 256 },
       "notice.show": { args: { tab_id: "int", notice: "module_notice", n: "notice_count", ns: "notice_counts" }, reply: false, max_bytes: 256 },
