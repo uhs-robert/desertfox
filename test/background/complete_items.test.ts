@@ -539,6 +539,7 @@ function closing_windows(switch_fails: readonly number[] = []) {
       if (switch_fails.includes(window_id)) throw new Error("the switch failed");
       return window_id !== 20;
     },
+    close_ended: async () => undefined,
   });
   const read_tab = async (id: number) => {
     const window_id = Number(Object.keys(windows).find((each) => [...windows[Number(each)]!.shown, ...windows[Number(each)]!.hidden].includes(id)));

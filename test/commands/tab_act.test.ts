@@ -49,7 +49,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     attach: async (_ctx, ids) => void log.push(`attach ${ids.join(",")}`),
     send_to_workspace: async (_ctx, ids, name, { follow, starts }) => void log.push(`send ${ids.join(",")} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}`),
     bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
-    before_close: create_last_tab({ tabs_of: async () => window_tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace) }).before_close,
+    before_close: create_last_tab({ tabs_of: async () => window_tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
   };
   return { run: make_tab_act_handler(deps), log, refused_urls, join_refused, deps };
 }

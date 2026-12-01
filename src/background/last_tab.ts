@@ -1,6 +1,7 @@
 // The rule for a close of every tab a window shows. A command, row key or host verb that closes tabs the user or a script named runs its remove inside `before_close`. Behavior: `docs/design/interfaces_tabs.md`, "Last shown tab".
 
 import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
+import { warn_and_go } from "../shared/swallow.ts";
 import { browser_workspaces } from "./workspace_browser.ts";
 
 // What the close does to its window. `closes_window`: every shown tab closes and the window has no other workspace.
@@ -10,6 +11,8 @@ export type LastTabDeps = {
   tabs_of: (window_id: number) => Promise<readonly { id: number; active: boolean; hidden: boolean; pinned: boolean }[]>;
   // Shows the workspace used last. False when the window has no other workspace.
   show_another: (window_id: number, closing: readonly number[]) => Promise<boolean>;
+  // Runs when a close settles and its tabs no longer count as closing. A page can have kept one open.
+  close_ended: (tab_ids: readonly number[]) => Promise<void>;
 };
 
 export function create_last_tab(deps: LastTabDeps) {
@@ -48,6 +51,7 @@ export function create_last_tab(deps: LastTabDeps) {
         return await close(await outcome_of(window_id), fresh_ids);
       } finally {
         under_way.delete(entry);
+        await deps.close_ended(fresh_ids).catch(warn_and_go("last_tab.close_ended"));
       }
     },
   };
@@ -58,4 +62,5 @@ export type BeforeClose = ReturnType<typeof create_last_tab>["before_close"];
 export const browser_last_tab = create_last_tab({
   tabs_of: async (window_id) => (await browser.tabs.query({ windowId: window_id })).map((tab) => ({ id: tab.id!, active: tab.active, hidden: tab.hidden ?? false, pinned: tab.pinned })),
   show_another: (window_id, closing) => browser_workspaces.show_another(window_id, closing),
+  close_ended: (tab_ids) => browser_workspaces.close_ended(tab_ids),
 });
