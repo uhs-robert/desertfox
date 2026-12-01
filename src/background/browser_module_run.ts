@@ -88,7 +88,7 @@ export const RANGE_ON = "on";
 export const RANGE_OFF = "off";
 
 // The handlers of `tab_range.start` and `tab_range.key`, the keys of a tab range in the vertical strip. Each throws for a refusal, which keeps the module's range (a refused action, a close over the limit), except a refused start.
-// The keys run one at a time in the order they came, so a move typed fast behind `v` never lands before the start. Each waits at most `wait_ms` from its arrival, its time in the queue included, as an action on a page does, so one stuck run cannot hold every later key.
+// The keys run one at a time in the order they came, so a move typed fast behind `v` never lands before the start. Each waits at most `wait_ms` from its arrival, its time in the queue included. So one stuck run cannot hold every later key.
 // How many waits, counted from the arrival, a late run holds later keys back at most.
 const LATE_RUN_CEILING_WAITS = 5;
 

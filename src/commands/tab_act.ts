@@ -14,7 +14,6 @@ import type { FindContainerStoreId } from "./open_target.ts";
 import { nearest_tab } from "./tab.ts";
 import { browser_last_tab } from "../background/last_tab.ts";
 import type { BeforeClose } from "../background/last_tab.ts";
-import { tab_visual } from "./tab_visual.ts";
 import { attach_many_tabs } from "./window.ts";
 import { send_tabs_to_workspace } from "./workspace.ts";
 import { NEW_NAME_PATTERN } from "../background/session_store.ts";
@@ -28,8 +27,7 @@ export type ActTab = { id: number; index: number; active: boolean; pinned: boole
 export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab" | "join_group"> & {
   find_container_store_id: FindContainerStoreId;
   // The tabs Firefox shows as selected in the window, in strip order. A window with no selection answers the active tab.
-  // `tab_id` is the tab the action came from: the moves it sent before are waited for.
-  selected_tabs: (window_id: number, tab_id: number | undefined) => Promise<ActTab[]>;
+  selected_tabs: (window_id: number) => Promise<ActTab[]>;
   window_tabs: (window_id: number) => Promise<ActTab[]>;
   collapsed_group_ids: (window_id: number) => Promise<ReadonlySet<number>>;
   activate: (tab_id: number) => Promise<void>;
@@ -88,7 +86,7 @@ export function make_tab_act_handler(deps: TabActDeps) {
   // One tab is a range of one: the keys and the typed command act on the tab itself.
   return async (ctx: CommandContext, args: { action: TabAction; format?: ListFormat; force?: boolean; container?: string; workspace?: string; follow?: boolean }): Promise<void> => {
     if (ctx.window_id === undefined) throw new RuntimeRefusal("No window");
-    const tabs = await deps.selected_tabs(ctx.window_id, ctx.tab_id);
+    const tabs = await deps.selected_tabs(ctx.window_id);
     if (tabs.length === 0) throw new RuntimeRefusal("No tabs selected");
     const ids = tabs.map((tab) => tab.id);
     switch (args.action) {
@@ -154,8 +152,7 @@ export const copy_selected_tabs =
 const browser_tab_act_deps: TabActDeps = {
   ...browser_tab_action_deps,
   find_container_store_id,
-  selected_tabs: async (window_id, tab_id) => {
-    await tab_visual.idle(tab_id);
+  selected_tabs: async (window_id) => {
     const selected = (await browser.tabs.query({ windowId: window_id, highlighted: true })).map(to_act_tab);
     return (selected.length > 0 ? selected : (await browser.tabs.query({ windowId: window_id, active: true })).map(to_act_tab)).toSorted(by_index);
   },
@@ -175,7 +172,7 @@ const handler = make_tab_act_handler(browser_tab_act_deps);
 
 define("tab.act", {
   label: "Act on the selected tabs",
-  intent: `Act on the selected tabs. They are the tab range of tab visual mode, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. Reopen takes at most ${CLOSE_LIMIT} tabs unless force is on. A private window is refused. Workspace sends the tabs to the named workspace, or starts one of that name. The window stays on its workspace unless follow is on or no tab is left there. A workspace that another window hides takes the tabs there. Follow is refused for it, and the window shows the workspace used last when no tab is left. Pinned tabs show in every workspace and are skipped, and a tab leaves its group unless the whole group of two or more goes. One tab of a split view is refused. A workspace that another window shows, the workspace the tabs are in and a private window are refused. Workspace new sends the tabs to a new workspace by the same rules. With no name it gets the next free number, and a name another workspace holds is refused.`,
+  intent: `Act on the selected tabs. They are the tab range of the focused vertical tab strip, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. Reopen takes at most ${CLOSE_LIMIT} tabs unless force is on. A private window is refused. Workspace sends the tabs to the named workspace, or starts one of that name. The window stays on its workspace unless follow is on or no tab is left there. A workspace that another window hides takes the tabs there. Follow is refused for it, and the window shows the workspace used last when no tab is left. Pinned tabs show in every workspace and are skipped, and a tab leaves its group unless the whole group of two or more goes. One tab of a split view is refused. A workspace that another window shows, the workspace the tabs are in and a private window are refused. Workspace new sends the tabs to a new workspace by the same rules. With no name it gets the next free number, and a name another workspace holds is refused.`,
   params: [
     {
       name: "action",

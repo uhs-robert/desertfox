@@ -249,9 +249,9 @@ test("a remapped key follows, and an unbound key leaves the tree", () => {
   // A key bound to a page command leaves too.
   const to_page = scope_tree_of(compiled({ normal: { u: { id: "hint.run" } } }), allowed, real_check);
   assert.equal(node_at(to_page, ["u"]), undefined);
-  // The key test's remap case binds a key to this command to keep it out of the tree. It must compile into the normal keymap (a command of another mode is skipped with a warning) and stay out of the locked tree, so a later native port fails here first.
-  assert.equal(allowed.has("tab.visual_enter"), false);
-  const to_unlocked_key = compile_config({ config: { ...empty_config(), keymap: { normal: { xx: { id: "tab.visual_enter" } } } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
+  // The key test's remap case binds a key to a page-only command (`hint.run`) to keep it out of the tree. It must compile into the normal keymap (a command of another mode is skipped with a warning) and stay out of the locked tree, so a later native port fails here first.
+  assert.equal(allowed.has("hint.run"), false);
+  const to_unlocked_key = compile_config({ config: { ...empty_config(), keymap: { normal: { xx: { id: "hint.run" } } } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
   assert.deepEqual(to_unlocked_key.warnings, []);
   assert.equal(node_at(scope_tree_of(to_unlocked_key.compiled, allowed, real_check), ["x", "x"]), undefined);
   const in_normal = to_unlocked_key.compiled.modes.normal;
@@ -374,13 +374,12 @@ test("a hint key on one of Firefox's own pages maps to the page action of its bi
   assert.equal(page_hint_action_of(undefined, "f").ok, false);
 });
 
-test("the mode keys of the keymap become the module's own commands: v and gV caret, V visual, never item mode or gv", () => {
+test("the mode keys of the keymap become the module's own commands: v and gV caret, V visual, never item mode", () => {
   const caret = { native: "mode.caret", args: {} };
   assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), caret);
   assert.deepEqual(node_at(DEFAULT_TREE, ["g", "V"]), caret);
   assert.deepEqual(node_at(DEFAULT_TREE, ["V"]), { native: "mode.visual", args: { line: 0 } });
   assert.equal(node_at(DEFAULT_TREE, ["I"]), undefined, "I is item mode");
-  assert.equal(node_at(DEFAULT_TREE, ["g", "v"]), undefined, "gv belongs to the tab range mode");
   const line = compiled({ normal: { W: { id: "mode.set", args: { mode: "visual_line" } }, X: { id: "mode.set", args: { mode: "item" } }, Q: { id: "mode.set", args: { mode: "insert" } } } } as KeymapConfig);
   const tree = scope_tree_of(line, allowed, real_check);
   assert.deepEqual(node_at(tree, ["W"]), { native: "mode.visual", args: { line: 1 } });

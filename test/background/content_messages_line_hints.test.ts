@@ -32,7 +32,6 @@ function make() {
     cmdline_panel: { asker_of: async (sender: Sender) => (sender === panel_page ? { tab_id: 4, frame_id: -1, window_id: 1, incognito: false } : undefined), closed: async () => {} },
     router: create_router(router_deps),
     router_deps: {},
-    tab_visual: { note_run: () => 1, answered: () => {} },
   } as unknown as ContentDeps;
   return { asked, run: (sender: Sender, from_line: boolean) => content_handlers(deps).run.run({ type: "run", mode: "normal", invocations: [{ id: "hint.run", args: {} }], ...(from_line && { from_line: true }) } as never, sender) };
 }

@@ -102,7 +102,6 @@ const make_handlers = (cmdline_panel: unknown) => {
     get_config: async () => ({ search_engines: {}, settings: {} }),
     media_discovery: { key_ran: async () => undefined },
     macro_replay: { wait_unless_from: async () => undefined },
-    tab_visual: { note_run: () => 1, answered: () => undefined },
   } as never);
 };
 let repeat: ReturnType<typeof make_repeat_handler>;
@@ -358,7 +357,6 @@ test("a panel's run reads no line of the tab, reports no key to its media frames
     cmdline_panel: { asker_of: async () => (calls.push("asker"), undefined), closed: async () => undefined },
     media_discovery: { key_ran: async () => void calls.push("media") },
     macro_replay: { wait_unless_from: async (tab_id: unknown) => void calls.push(["replay", tab_id]) },
-    tab_visual: { note_run: () => 1, answered: () => undefined },
     router: { run: async (request: Record<string, unknown>) => (requests.push(request), { ok: true }) },
   };
   await content_handlers(deps as never).run.run({ type: "run", mode: "normal", invocations: [{ id: "scroll.lines" }], from_line: true } as never, from(PANEL, SURFACE_FRAME, WEB) as never);

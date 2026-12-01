@@ -39,15 +39,3 @@ define("tab.visual", {
   modes: ["normal", "tab_visual"],
   run: (ctx, args) => tab_visual.run(require_window_id(ctx.window_id), args, ctx),
 });
-
-// The second step of `gv`. It runs in the page, so the bundle with the mode's sink loads before the mode is set.
-define("tab.visual_enter", {
-  completion: "hidden",
-  label: "Show the tab range mode",
-  intent: "Switch the page to tab range mode. It follows tab.visual start.",
-  bridge: false,
-  runs_in: "content",
-  bundle: "tab_visual",
-  repeatable: false,
-  modes: ["normal"],
-});

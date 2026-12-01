@@ -493,14 +493,17 @@ test("a line that never opens holds the later keys only until the wait ends", as
 // ---- Keys typed after `wn` and before its line has the focus. The strip reads them, with the tabs still selected and no range.
 
 // Three tabs, the first active and the second marked. The range commands are the real ones, and any `tab.act` takes the selected tabs.
-function line_setup({ open_line, keep_gate, wait_ms = 2000 }: { open_line: (tab_id: number, invocation: BoundInvocation) => Promise<void>; keep_gate?: () => Promise<void>; wait_ms?: number }) {
+function line_setup({ open_line, keep_gate, wait_ms = 2000, highlight_ms = 0 }: { open_line: (tab_id: number, invocation: BoundInvocation) => Promise<void>; keep_gate?: () => Promise<void>; wait_ms?: number; highlight_ms?: number }) {
   const tabs = [1, 2, 3].map((id) => ({ id, index: id, active: id === 1, highlighted: id < 3, hidden: false, group_id: -1 }));
   const acted: string[] = [];
   let record: RangeRecord | undefined;
   const visual = make_tab_visual_handler({
     tabs_in_window: async () => structuredClone(tabs),
     collapsed_group_ids: async () => new Set(),
-    set_highlighted: async (id, highlighted) => void (tabs.find((tab) => tab.id === id)!.highlighted = highlighted),
+    set_highlighted: async (id, highlighted) => {
+      if (highlight_ms > 0) await new Promise((resolve) => setTimeout(resolve, highlight_ms));
+      tabs.find((tab) => tab.id === id)!.highlighted = highlighted;
+    },
     read_record: async () => record,
     write_record: async (_window, next) => void (record = next),
     remove_record: async () => void (record = undefined),
@@ -535,6 +538,13 @@ function line_setup({ open_line, keep_gate, wait_ms = 2000 }: { open_line: (tab_
   const marks_key = (keys: string) => Promise.all([start(), key(keys)]);
   return { start, key, marks_key, acted, tabs, record: () => record, drop_record: () => (record = undefined) };
 }
+
+test("keys sent at once run in order, so a close sees the tabs of the move before it, also while Firefox is slow to select them", async () => {
+  const { start, key, acted, tabs } = line_setup({ open_line: no_line, highlight_ms: 40 });
+  tabs[1]!.highlighted = false;
+  await Promise.all([start(), key("j"), key("d")]);
+  assert.deepEqual(acted, ["close 1,2"]);
+});
 
 // A promise and its end, for a step the test ends.
 function gate() {

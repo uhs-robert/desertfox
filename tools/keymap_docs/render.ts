@@ -67,7 +67,8 @@ const listed = (keys: readonly string[]): string => {
 // One line for the keys a child mode takes from its parent: listing them would repeat the parent's table.
 function parent_line(mode: KeymapMode, keymap: KeymapConfig): string {
   const link = keymap.mode_parents?.[mode];
-  if (!link) return "";
+  // The strip runs this mode, and its own note says what a key off the table does.
+  if (!link || mode === "tab_visual") return "";
   const runs = link.leave ? `switches to ${link.parent} mode first and then runs as there` : `runs as in ${link.parent} mode`;
   // After a leave step a key runs in the parent mode, where the compile already checked it, so only a link without one filters.
   const filter = link.leave ? "" : ` A key of ${link.parent} mode comes here only when each command of the key runs in ${mode} mode.`;
@@ -84,7 +85,7 @@ const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
   window:
     "These keys need the browser module. It takes them in the whole Firefox window, text fields, the address bar, the sidebar and DevTools included, docked or in its own window, ahead of every other key on the same chord. Without a module that takes them, the same chord in the browser table runs. A page in ignore mode keeps them. Pass-next and a site's off and only rules do not stop them on web pages. A key you bind on one of these chords in another table, a site row that passes the chord and an unbind in `[browser]` take the default row away everywhere. On `<A-j>` and `<A-k>` the default chord of the browser table still beats a normal, insert or site row key and a pass on a page. A row of your own in `[window]` wins over every other table, and an empty text unbinds one.",
   tab_visual:
-    "A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
+    "These keys are the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. A key this table does not bind ends the range and goes on as a sidebar key. A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
 };
 
 export function render(keymap: KeymapConfig, registry: Lookup, locked?: LockedKeys): string {

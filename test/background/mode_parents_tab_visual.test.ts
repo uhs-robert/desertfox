@@ -1,4 +1,4 @@
-// Tab range mode: `gv` starts it, its own keys move and act, and any other normal key ends the range and then runs.
+// Tab range mode, which the strip runs: its own keys move and act, and any other normal key ends the range and then runs.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -24,8 +24,11 @@ test("the default keymap compiles with no warnings, with gg a motion and no key 
   assert.deepEqual(ids_of(own.get("gg")), ["tab.visual"]);
 });
 
-test("gv starts the range in the background and then enters the mode in the page", () => {
-  assert.deepEqual(ids_of(leaves_of(compiled.modes.normal).get("gv")), ["tab.visual", "tab.visual_enter"]);
+test("gv is free in normal mode, and a binding of the removed tab.visual_enter warns as an unknown command", () => {
+  assert.equal(leaves_of(compiled.modes.normal).get("gv"), undefined);
+  const { warnings: user_warnings } = compile_config({ config: { ...empty_config(), keymap: { normal: { xx: { id: "tab.visual_enter" } } } as never }, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: {} });
+  assert.equal(user_warnings.length, 1);
+  assert.match(user_warnings[0]!, /unknown command "tab.visual_enter"/);
 });
 
 test("each motion and action key is bound, and an action ends the range except close", () => {
@@ -62,11 +65,6 @@ test("any other normal key ends the range first and then runs, as in visual item
   for (const key of ["J", "gt", "<C-d>", ":", "f"]) assert.deepEqual(ids_of(taken.get(key))?.slice(0, 1), ["mode.set"], key);
   assert.deepEqual(ids_of(taken.get("J")), ["mode.set", "tab.next"]);
   assert.equal(compiled.mode_parents?.tab_visual?.leave?.invocation.id, "mode.set");
-});
-
-test("the mode label is TAB VISUAL with no count", async () => {
-  const { mode_label } = await import("../../src/shared/ui/mode_label.ts");
-  assert.equal(mode_label("tab_visual", false, "always", undefined), "TAB VISUAL");
 });
 
 test("with container keys, c is a branch of the range, and a user's own normal c key still ends the range and runs there", () => {
