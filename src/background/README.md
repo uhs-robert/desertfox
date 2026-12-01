@@ -151,7 +151,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `capture_browser.ts`: the Firefox calls behind `capture_actions.ts`, the read of the full page's rect, and the `screenshot` picks of the `hints` bundle (`image_action`).
 - `browser_deps.ts`: the only file that wires the router to Firefox calls.
 - `tab_visual.ts`: the tab range record, strip order and the Firefox selection behind `tab.visual`, over `TabVisualDeps`.
-- `tab_split.ts`: `focus_other_pane` and `swap_panes` (`tab.split_other`, `tab.split_swap`) over `TabSplitDeps`; a swap moves the partner onto the tab's place.
+- `tab_split.ts`: `pair_of` (`pane.close_both`), `focus_other_pane` and `swap_panes` (`tab.split_other`, `tab.split_swap`) over `TabSplitDeps`; a swap moves the partner onto the tab's place.
 - `browser_module_call.ts`: one call to the browser module and its reply, shared by every command that starts one.
 - `tab_model.ts`: the live tab model (rows also carry `group_id` and `split_id`, and a groups table follows the `tabGroups` events).
 - `command_modules.ts`: one import per command group. The commands.json build tool imports it, so it is the only list.

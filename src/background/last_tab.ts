@@ -15,12 +15,15 @@ export type LastTabDeps = {
 export function create_last_tab(deps: LastTabDeps) {
   // Closes that have not ended yet. Two closes at once each see the other's tab still open, and together they would take the window.
   const under_way = new Set<{ window_id: number; tab_ids: readonly number[] }>();
-  const closing_in = (window_id: number): number[] => [...new Set([...under_way].filter((each) => each.window_id === window_id).flatMap((each) => each.tab_ids))];
+  const closing_in = (window_id: number): number[] => [...under_way].filter((each) => each.window_id === window_id).flatMap((each) => each.tab_ids);
+  // In any window: a tab can move to another one while its close waits.
+  const is_closing = (tab_id: number): boolean => [...under_way].some((each) => each.tab_ids.includes(tab_id));
 
   async function outcome_of(window_id: number): Promise<CloseOutcome> {
+    const closing_before = closing_in(window_id);
     const tabs = await deps.tabs_of(window_id);
-    // Read after the tabs, so a close that began during the read counts.
-    const closing = closing_in(window_id);
+    // `tabs` can still hold the tab of a close that ends during the read, and of one that begins during it.
+    const closing = [...new Set([...closing_before, ...closing_in(window_id)])];
     const shown = tabs.filter(counts_as_visible);
     // Pinned tabs belong to every workspace, so one that stays keeps the window but not the workspace.
     const own = shown.filter((tab) => !tab.pinned);
@@ -32,13 +35,17 @@ export function create_last_tab(deps: LastTabDeps) {
   }
 
   return {
-    // Shows another workspace when the close takes every shown tab, then runs `close`. A failed switch throws and nothing closes.
-    // No lock: `close` can wait for as long as a page asks whether to leave.
-    before_close: async <T>(window_id: number, tab_ids: readonly number[], close: (outcome: CloseOutcome) => Promise<T>): Promise<T> => {
-      const entry = { window_id, tab_ids };
+    is_closing,
+    // Shows another workspace when the close takes every shown tab, then runs `close` with the ids whose close is not under way yet. With none
+    // left it runs nothing: Firefox answers a second remove of a tab that asks whether to leave by closing it without the answer.
+    // A failed switch throws and nothing closes. No lock: `close` can wait for as long as a page asks whether to leave.
+    before_close: async <T>(window_id: number, tab_ids: readonly number[], close: (outcome: CloseOutcome, fresh_ids: number[]) => Promise<T>): Promise<T | undefined> => {
+      const fresh_ids = tab_ids.filter((id) => !is_closing(id));
+      if (fresh_ids.length === 0) return undefined;
+      const entry = { window_id, tab_ids: fresh_ids };
       under_way.add(entry);
       try {
-        return await close(await outcome_of(window_id));
+        return await close(await outcome_of(window_id), fresh_ids);
       } finally {
         under_way.delete(entry);
       }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_last_tab } from "../../src/background/last_tab.ts";
+import { held_close } from "../support/held_close.ts";
 import { GROUP_COLORS, group_stops, make_tab_group_handlers, pick_group_stop } from "../../src/commands/tab_group.ts";
 import type { GroupInfo, GroupedTab, TabGroupDeps } from "../../src/commands/tab_group.ts";
 import type { GroupTabInfo } from "../../src/background/tab_actions.ts";
@@ -27,7 +28,7 @@ function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] 
     send_to_workspace: async (to, ids, name, { follow, whole_group }) => void log.push(`send ${ids.join(",")} of ${to.window_id} to ${name}${whole_group ? " as a group" : ""}${follow ? " and follow" : ""}`),
     before_close: create_last_tab({ tabs_of: async () => window_tabs.map((one) => ({ ...one, pinned: pinned_ids.includes(one.id) })), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace) }).before_close,
   };
-  return { handlers: make_tab_group_handlers(deps), log };
+  return { handlers: make_tab_group_handlers(deps), log, deps };
 }
 const ctx = { tab_id: 1, window_id: 5 } as CommandContext;
 const tab = (extra: Partial<GroupTabInfo> = {}): GroupTabInfo => ({ id: 1, window_id: 5, pinned: false, group_id: -1, ...extra });
@@ -246,6 +247,27 @@ test("close moves focus to the nearest tab outside the group, then closes every 
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
   await handlers.close(ctx);
   assert.deepEqual(log, ["activate 8", "remove 1,2"]);
+});
+
+test("close drops a member whose close is under way and closes the rest, and it closes again once that close ended", async () => {
+  const window_tabs = [{ id: 8, index: 0, group_id: -1, active: true, hidden: false }, { id: 1, index: 1, group_id: 10, active: false, hidden: false }, { id: 2, index: 2, group_id: 10, active: false, hidden: false }];
+  const { handlers, log, deps } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
+  const other = held_close();
+  const waiting = deps.before_close(5, [2], other.run);
+  await handlers.close(ctx);
+  assert.deepEqual(log, ["remove 1"]);
+  other.resolve();
+  await waiting;
+  await handlers.close(ctx);
+  assert.deepEqual(log, ["remove 1", "remove 1,2"]);
+});
+
+test("close of a group that leaves a shown tab is not refused because that tab's close waits", async () => {
+  const window_tabs = [{ id: 8, index: 0, group_id: -1, active: false, hidden: false }, { id: 1, index: 1, group_id: 10, active: true, hidden: false }];
+  const { handlers, log, deps } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
+  void deps.before_close(5, [8], held_close().run);
+  await handlers.close(ctx);
+  assert.deepEqual(log, ["activate 8", "remove 1"]);
 });
 
 test("close leaves focus alone when no tab of the group is active", async () => {

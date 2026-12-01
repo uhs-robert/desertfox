@@ -12,6 +12,7 @@ import {
   type TabInfo,
 } from "../../src/commands/tab.ts";
 import { create_last_tab } from "../../src/background/last_tab.ts";
+import { held_close } from "../support/held_close.ts";
 import { create_model_client } from "../../src/shared/completion/model_client.ts";
 import { listed_tabs } from "../../src/shared/completion/tab_rows.ts";
 import type { TabRow } from "../../src/shared/messages/ports.ts";
@@ -39,6 +40,7 @@ function make_tabs(count: number, overrides: Partial<TabInfo>[] = []): TabInfo[]
 
 function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has_other_workspace = true) {
   const log: string[] = [];
+  const last_tab = create_last_tab({ tabs_of: async () => tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace) });
   const deps: TabDeps = {
     tabs_in_window: async () => tabs,
     activate: async (id) => void log.push(`activate ${id}`),
@@ -61,7 +63,7 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has
     last_used_tab_of: async () => undefined,
     discard: {} as TabDeps["discard"],
     toast: async () => {},
-    before_close: create_last_tab({ tabs_of: async () => tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace) }).before_close,
+    ...last_tab,
   };
   return { handlers: make_tab_handlers(deps), log, deps };
 }
@@ -188,6 +190,20 @@ test("closing the last unpinned shown tab ends the workspace and a count, althou
   const { handlers, log } = make_fake(make_tabs(3, [{ pinned: true, active: false }, {}, { hidden: true, active: false }]));
   assert.deepEqual(await handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
   assert.deepEqual(log, ["activate 100", "show another in 1 for 101", "remove 101"]);
+});
+
+test("tab.close of a tab whose close is under way does nothing and leaves the focus, and the tab closes again once that close ended", async () => {
+  const { handlers, log, deps } = make_fake(make_tabs(3));
+  const other = held_close();
+  const waiting = deps.before_close(1, [101], other.run);
+  assert.equal(await handlers.close(ctx_at(101), { side: "none" }), undefined);
+  assert.deepEqual(log, []);
+  await handlers.close(ctx_at(102), { side: "all_before" });
+  assert.deepEqual(log, ["remove 100"], "the rest closes");
+  other.resolve();
+  await waiting;
+  await handlers.close(ctx_at(101), { side: "none" });
+  assert.deepEqual(log, ["remove 100", "activate 102", "remove 101"]);
 });
 
 test("tab.close of the only tab, with no hidden tab, shows nothing and closes", async () => {

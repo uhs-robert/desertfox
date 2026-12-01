@@ -6,7 +6,7 @@ import { browser_group_deps, group_tabs, set_group, ungroup_tabs } from "../back
 import type { GroupDeps, GroupTabInfo } from "../background/tab_actions.ts";
 import { require_tab_id } from "./open_target.ts";
 import { nearest_tab } from "./tab.ts";
-import { counts_as_visible } from "../shared/tab_visible.ts";
+import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
 import { browser_last_tab } from "../background/last_tab.ts";
 import type { BeforeClose } from "../background/last_tab.ts";
 import { NEW_NAME_PATTERN } from "../background/session_store.ts";
@@ -116,15 +116,16 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
       if (!current) throw new RuntimeRefusal("the tab left its group");
       const member_ids = members.map((tab) => tab.id);
       // A group of every shown tab ends the shown workspace, and the window shows the one used last. Firefox would close the window.
-      await deps.before_close(info.window_id, member_ids, async (outcome) => {
-        if (outcome === "closes_window") throw new RuntimeRefusal("the group holds every shown tab in the window, use Wc to close the window");
+      await deps.before_close(info.window_id, member_ids, async (outcome, fresh_ids) => {
+        // The outcome counts other closes under way too, and a group that leaves a shown tab is never refused for those.
+        if (outcome === "closes_window" && closes_every_shown_tab(tabs, member_ids)) throw new RuntimeRefusal("the group holds every shown tab in the window, use Wc to close the window");
         // Focus moves first, as in tab.close, so Firefox does not pick its own tab after the close. Only an active tab in the group needs it.
         // A tab in a collapsed group is a poor target (see go_to_group), so it counts only when no other tab is outside.
         const collapsed_ids = new Set(groups.filter((candidate) => candidate.collapsed).map((candidate) => candidate.id));
         const outside_group = (tab: GroupedTab) => tab.group_id !== group.id && !tab.hidden;
         const outside = nearest_tab(tabs, current.index, (tab) => outside_group(tab) && !collapsed_ids.has(tab.group_id)) ?? nearest_tab(tabs, current.index, outside_group);
-        if (outcome === "stays" && outside && members.some((tab) => tab.active)) await deps.activate(outside.id);
-        await deps.remove(member_ids);
+        if (outcome !== "ends_workspace" && outside && members.some((tab) => tab.active)) await deps.activate(outside.id);
+        await deps.remove(fresh_ids);
       });
     },
     send: async (ctx: CommandContext, args: { workspace: string; follow: boolean }) => {

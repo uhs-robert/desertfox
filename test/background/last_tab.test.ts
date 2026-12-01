@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_last_tab } from "../../src/background/last_tab.ts";
 import type { CloseOutcome } from "../../src/background/last_tab.ts";
+import { held_close } from "../support/held_close.ts";
 
 type FakeTab = { id: number; active: boolean; hidden: boolean; pinned: boolean };
 const tab = (id: number, extra: Partial<FakeTab> = {}): FakeTab => ({ id, active: false, hidden: false, pinned: false, ...extra });
@@ -31,13 +32,6 @@ function make(windows: Record<number, FakeTab[]>, { has_other = true, switch_fai
   };
   const close = (window_id: number, ids: number[]) => last_tab.before_close(window_id, ids, remove(window_id, ids));
   return { ...last_tab, asked, windows, close };
-}
-
-// A close that Firefox holds, as it does while a page asks whether to leave.
-function held() {
-  let settle!: { resolve: () => void; reject: (error: Error) => void };
-  const promise = new Promise<void>((resolve, reject) => (settle = { resolve, reject }));
-  return { run: () => promise, ...settle };
 }
 
 const later_turns = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -71,8 +65,8 @@ test("a close of every unpinned shown tab ends the workspace beside a pinned tab
 });
 
 test("a close of a hidden tab or of a window that is gone stays", async () => {
-  const { close, asked } = make({ 1: [tab(1, { active: true }), hidden(2)] });
-  assert.deepEqual([await close(1, [2]), await close(9, [4])], ["stays", "stays"]);
+  const { close, asked } = make({ 1: [tab(1, { active: true }), hidden(2)], 2: [tab(5, { active: true, pinned: true }), hidden(6)] });
+  assert.deepEqual([await close(1, [2]), await close(9, [4]), await close(2, [6])], ["stays", "stays", "stays"], "the last window shows only a pinned tab");
   assert.deepEqual(asked, []);
 });
 
@@ -93,7 +87,7 @@ test("two overlapping closes of a two-tab workspace end it and keep the window",
 
 test("a close counts another one under way in its own window only", async () => {
   const { before_close, close, asked } = make({ 1: [tab(1, { active: true }), tab(2), hidden(3)], 2: [tab(1, { active: true }), tab(5), hidden(6)] });
-  const open_prompt = held();
+  const open_prompt = held_close();
   const waiting = before_close(2, [1], open_prompt.run);
   await later_turns();
   assert.equal(await close(1, [2]), "stays");
@@ -104,7 +98,7 @@ test("a close counts another one under way in its own window only", async () => 
 
 test("a close that never settles holds no other close of its window, and counts in it", async () => {
   const { before_close, close, windows, asked } = make({ 1: [tab(1, { active: true }), tab(2), tab(3), hidden(4)] });
-  void before_close(1, [1], held().run);
+  void before_close(1, [1], held_close().run);
   await later_turns();
   assert.equal(await close(1, [2]), "stays");
   assert.equal(await close(1, [3]), "ends_workspace");
@@ -132,10 +126,45 @@ test("the ids drop after a close that fails, after one the caller refuses and af
   assert.equal(await made.close(1, [2]), "stays", "a failed switch");
 });
 
-test("a close that ends drops its own ids only, when two closes name the same tab", async () => {
+test("a close of ids under way drops them and closes the rest, and with none left runs nothing", async () => {
+  const { before_close } = make({ 1: [tab(1, { active: true }), tab(2), tab(3), hidden(4)] });
+  const other = held_close();
+  const waiting = before_close(1, [1], other.run);
+  const seen: number[][] = [];
+  const close = (ids: number[], window_id = 1) => before_close(window_id, ids, async (_outcome, fresh_ids) => (seen.push(fresh_ids), "closed"));
+  assert.deepEqual([await close([1]), await close([1, 2])], [undefined, "closed"]);
+  assert.equal(await close([1], 2), undefined, "a tab that moved to another window while its close waits");
+  assert.deepEqual(seen, [[2]]);
+  other.reject(new Error("the remove failed"));
+  await assert.rejects(waiting);
+  assert.equal(await close([1]), "closed", "the failed close let the tab go");
+  assert.deepEqual(seen, [[2], [1]]);
+});
+
+test("a repeat of a close under way leaves it counted", async () => {
   const { before_close, close } = make({ 1: [tab(1, { active: true }), tab(2), hidden(3)] });
-  void before_close(1, [1], held().run);
-  await later_turns();
+  void before_close(1, [1], held_close().run);
   await before_close(1, [1], async () => undefined);
   assert.equal(await close(1, [2]), "ends_workspace");
+});
+
+// The read answers with the tabs of before the other close ended, as a reply that Firefox wrote first does.
+test("a close that ends during the read of the tabs still counts", async () => {
+  const tabs = [tab(1, { active: true }), tab(2), hidden(3)];
+  const reads: (() => void)[] = [];
+  const asked: string[] = [];
+  const { before_close } = create_last_tab({
+    tabs_of: () => new Promise((resolve) => reads.push(() => resolve(structuredClone(tabs)))),
+    show_another: async (_window_id, closing) => (asked.push(closing.toSorted().join(",")), true),
+  });
+  const other = held_close();
+  const first = before_close(1, [2], other.run);
+  reads.shift()!();
+  await later_turns();
+  const second = before_close(1, [1], async (outcome) => outcome);
+  other.resolve();
+  await first;
+  reads.shift()!();
+  assert.equal(await second, "ends_workspace");
+  assert.deepEqual(asked, ["1,2"]);
 });

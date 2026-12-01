@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
+import { browser_tab_switch } from "../../src/background/bridge_browser.ts";
 import { create_last_tab } from "../../src/background/last_tab.ts";
+import { browser_workspaces } from "../../src/background/workspace_browser.ts";
+import { held_close } from "../support/held_close.ts";
 import { create_tab_switch, PREFACE_LIFETIME_MS } from "../../src/background/tab_switch.ts";
 import type { TabInfo, TabSwitchDeps, WindowInfo } from "../../src/background/tab_switch.ts";
 
@@ -46,14 +49,14 @@ function make(options: { windows?: WindowInfo[]; tabs?: TabInfo[]; fail?: Set<st
       if (gates.length > 0 && text !== "") await new Promise<void>((resolve) => gates.push(resolve));
     },
     remove: async (id) => step(`remove ${id}`),
-    before_close: create_last_tab({
+    ...create_last_tab({
       tabs_of: async (window_id) => tabs.filter((tab) => tab.windowId === window_id).map((tab) => ({ id: tab.id!, active: tab.active === true, hidden: tab.hidden === true, pinned: tab.pinned === true })),
       show_another: async (window_id, closing) => (step(`show_another ${window_id} for ${closing.join(",")}`), true),
-    }).before_close,
+    }),
     capture: async (id, capture_options) => (step(`capture ${id} ${JSON.stringify(capture_options)}`), "data:image/jpeg;base64,/9j/"),
     after: (run, delay_ms) => void timers.push({ run, delay_ms }),
   };
-  return { tab_switch: create_tab_switch(deps), calls, timers, gates };
+  return { tab_switch: create_tab_switch(deps), calls, timers, gates, deps };
 }
 
 const NO_SUCH_TAB = { ok: false, message: "no such tab" };
@@ -172,18 +175,49 @@ test("close removes a normal tab", async () => {
 
 test("close of the last shown tab of a normal window shows another workspace first, and a failed switch closes nothing", async () => {
   const tabs: TabInfo[] = [
-    { id: 10, windowId: 1, active: true, incognito: false },
-    { id: 11, windowId: 1, hidden: true, incognito: false },
+    { id: 10, windowId: 7, active: true, incognito: false },
+    { id: 11, windowId: 7, hidden: true, incognito: false },
     { id: 20, windowId: 2, active: true, incognito: true },
     { id: 21, windowId: 2, hidden: true, incognito: true },
   ];
-  const ends = make({ tabs });
+  const windows: WindowInfo[] = [...WINDOWS, { id: 7, type: "normal", incognito: false }];
+  const ends = make({ tabs, windows });
   assert.deepEqual(await ends.tab_switch.handle("close", { tab_id: 10 }), { ok: true });
   assert.deepEqual(await ends.tab_switch.handle("close", { tab_id: 20 }), NO_SUCH_TAB);
-  assert.deepEqual(ends.calls, ["show_another 1 for 10", "remove 10"]);
-  const failing = make({ tabs, fail: new Set(["show_another"]) });
+  assert.deepEqual(ends.calls, ["show_another 7 for 10", "remove 10"]);
+  const failing = make({ tabs, windows, fail: new Set(["show_another"]) });
   assert.deepEqual(await failing.tab_switch.handle("close", { tab_id: 10 }), { ok: false, message: "close failed" });
-  assert.deepEqual(failing.calls, ["show_another 1 for 10"]);
+  assert.deepEqual(failing.calls, ["show_another 7 for 10"]);
+});
+
+test("close of a tab whose close is under way answers ok and removes nothing, and the tab closes again once that close ended", async () => {
+  const { tab_switch, deps, calls } = make();
+  const other = held_close();
+  const waiting = deps.before_close(1, [12], other.run);
+  assert.deepEqual(await tab_switch.handle("close", { tab_id: 12 }), { ok: true });
+  assert.deepEqual(calls, []);
+  other.resolve();
+  await waiting;
+  await tab_switch.handle("close", { tab_id: 12 });
+  assert.deepEqual(calls, ["remove 12"]);
+});
+
+test("the browser's close verb runs the last tab rule", async (t) => {
+  const globals = globalThis as { browser?: unknown };
+  const saved = { browser: globals.browser, show_another: browser_workspaces.show_another };
+  t.after(() => {
+    globals.browser = saved.browser;
+    browser_workspaces.show_another = saved.show_another;
+  });
+  const calls: string[] = [];
+  const tabs = [{ id: 10, windowId: 7, active: true, hidden: false, pinned: false, incognito: false }, { id: 11, windowId: 7, active: false, hidden: true, pinned: false, incognito: false }, { id: 12, windowId: 8, active: true, hidden: false, pinned: false, incognito: false }];
+  globals.browser = {
+    windows: { get: async (id: number) => ({ id, type: "normal", incognito: false }) },
+    tabs: { get: async (id: number) => tabs.find((tab) => tab.id === id), query: async ({ windowId }: { windowId: number }) => tabs.filter((tab) => tab.windowId === windowId), remove: async (id: number) => void calls.push(`remove ${id}`) },
+  };
+  browser_workspaces.show_another = async (window_id) => (calls.push(`show another in ${window_id}`), true);
+  assert.deepEqual(await browser_tab_switch().handle("close", { tab_id: 10 }), { ok: true });
+  assert.deepEqual(calls, ["show another in 7", "remove 10"]);
 });
 
 test("capture renders a loaded tab at a scale that fits the box, refuses an unloaded one and returns the address with the image", async () => {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bookmark_usage, bookmark_rows, bookmark_view, create_complete_items, engine_items, folder_items, folder_nodes, listed_windows, read_container_identities, read_containers } from "../../src/background/complete_items.ts";
 import { create_last_tab } from "../../src/background/last_tab.ts";
+import { held_close } from "../support/held_close.ts";
 import type { BeforeClose } from "../../src/background/last_tab.ts";
 import { bookmark_items, closed_tab_rows, flatten_bookmarks, listed_favicon, listed_tabs } from "../../src/shared/completion/tab_rows.ts";
 import { anything_items, history_items, history_list, OPEN_TAB_BOOST, open_items, reads_history, site_items, usage_boost, usage_by_url } from "../../src/background/completion_rank.ts";
@@ -38,7 +39,7 @@ const window_of = (id: number, incognito: boolean, title: string, type = "normal
   incognito,
   tabs: [{ active: false, title: "background tab" }, { active: true, title, url: `https://w${id}.test/`, lastAccessed: id }],
 });
-const CLOSE_STAYS: BeforeClose = (_window_id, _tab_ids, close) => close("stays");
+const CLOSE_STAYS: BeforeClose = (_window_id, tab_ids, close) => close("stays", [...tab_ids]);
 
 // Two normal windows and one private window, in `windows.getAll` order.
 const WINDOWS = [window_of(10, false, "Mail"), window_of(20, true, "Secret"), window_of(11, false, "Docs\n tab")];
@@ -554,10 +555,32 @@ test("tab_rows_action close of marks over several windows runs the last tab rule
   assert.deepEqual(log.filter((line) => line.startsWith("close")).toSorted(), ["close 1", "close 3", "close 8"]);
 });
 
-test("tab_rows_action close keeps the tabs of a window whose workspace does not switch, closes the rest and says so", async () => {
+test("tab_rows_action close keeps the tabs of a window whose workspace does not switch, closes the rest, says so and logs the cause", async (t) => {
   const { log, options } = closing_windows([11]);
+  const warnings: unknown[][] = [];
+  const { warn } = console;
+  console.warn = (...parts) => void warnings.push(parts);
+  t.after(() => void (console.warn = warn));
   assert.deepEqual(await make(options).service.tab_rows_action("close", [3, 1, 8], NORMAL_LINE), { refusal: "Tabs of 1 window stayed open, showing another workspace failed" });
   assert.deepEqual(log.filter((line) => line.startsWith("close")).toSorted(), ["close 1", "close 8"]);
+  assert.deepEqual(warnings.map(([label, error]) => [label, (error as Error).message]), [["desertfox: complete_items.close", "the switch failed"]]);
+});
+
+test("tab_rows_action close drops a tab whose close is under way with no refusal, and the tab closes again once that close ended", async () => {
+  const { log, options } = closing_windows();
+  const { service } = make(options);
+  const other = held_close();
+  const waiting = options.before_close(12, [8], other.run);
+  assert.deepEqual(await service.tab_rows_action("close", [8], NORMAL_LINE), {});
+  assert.deepEqual(await service.tab_rows_action("close", [1, 8], NORMAL_LINE), {});
+  assert.deepEqual(log, ["close 1"]);
+  other.resolve();
+  await waiting;
+  await service.tab_rows_action("close", [8], NORMAL_LINE);
+  assert.deepEqual(log, ["close 1", "close 8"]);
+  void options.before_close(11, [3], held_close().run);
+  await service.tab_rows_action("close", [7, 3], NORMAL_LINE);
+  assert.deepEqual(log.slice(2).filter((line) => line.startsWith("close")), ["close 7"], "the rest of the window's marks close");
 });
 
 test("tab_rows_action close from a private line closes the last shown tab of its window, which has no workspaces", async () => {

@@ -18,7 +18,7 @@ import { tab_visual } from "./tab_visual.ts";
 import { attach_many_tabs } from "./window.ts";
 import { send_tabs_to_workspace } from "./workspace.ts";
 import { NEW_NAME_PATTERN } from "../background/session_store.ts";
-import { counts_as_visible } from "../shared/tab_visible.ts";
+import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
 
 // The most tabs `close` takes at once. A bigger range is refused until a way to confirm exists.
 export const CLOSE_LIMIT = 10;
@@ -49,10 +49,11 @@ export function make_tab_act_handler(deps: TabActDeps) {
   async function close(window_id: number, tabs: ActTab[], force: boolean): Promise<void> {
     if (!force && tabs.length > CLOSE_LIMIT) throw new RuntimeRefusal(`Refused to close ${tabs.length} tabs, the limit is ${CLOSE_LIMIT}. Press D, or add --force`);
     const ids = tabs.map((tab) => tab.id);
-    await deps.before_close(window_id, ids, async (outcome) => {
-      if (outcome === "closes_window") throw new RuntimeRefusal("The range holds every shown tab in the window, use Wc to close the window");
-      if (outcome === "stays") await focus_outside(window_id, tabs);
-      await close_tabs(deps, ids);
+    await deps.before_close(window_id, ids, async (outcome, fresh_ids) => {
+      // The outcome counts other closes under way too, and a range that leaves a shown tab is never refused for those.
+      if (outcome === "closes_window" && closes_every_shown_tab(await deps.window_tabs(window_id), ids)) throw new RuntimeRefusal("The range holds every shown tab in the window, use Wc to close the window");
+      if (outcome !== "ends_workspace") await focus_outside(window_id, tabs);
+      await close_tabs(deps, fresh_ids);
     });
   }
 

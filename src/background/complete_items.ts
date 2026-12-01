@@ -238,8 +238,12 @@ export function create_complete_items(deps: CompleteItemsDeps) {
   const close_by_window = async (found: readonly { id: number; tab: TabLike | undefined }[]): Promise<TabRowsActionAnswer> => {
     const by_window = new Map<number, number[]>();
     for (const { id, tab } of found) if (tab?.windowId !== undefined) by_window.set(tab.windowId, [...(by_window.get(tab.windowId) ?? []), id]);
-    const closes = await Promise.allSettled([...by_window].map(([window_id, ids]) => deps.before_close(window_id, ids, () => close_tabs(deps.tab_actions, ids))));
-    const failed = closes.filter((close) => close.status === "rejected").length;
+    const close_in = async (window_id: number, ids: number[]): Promise<boolean> => {
+      await deps.before_close(window_id, ids, (_outcome, fresh_ids) => close_tabs(deps.tab_actions, fresh_ids));
+      return true;
+    };
+    const closes = await Promise.all([...by_window].map(([window_id, ids]) => close_in(window_id, ids).catch(warn_and_go("complete_items.close", false))));
+    const failed = closes.filter((closed) => !closed).length;
     return failed === 0 ? {} : { refusal: `Tabs of ${failed} ${failed === 1 ? "window" : "windows"} stayed open, showing another workspace failed` };
   };
 
