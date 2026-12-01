@@ -237,6 +237,12 @@ export async function run_cases(context) {
 
   // The actions that run Firefox's own tab, bookmark and clipboard code, which the unit tests of tab.act fake. Each runs on a range of the second and third tab.
   await run_case("m, r, yy, b and ga act on the two tabs of a range and end it", async () => {
+    // The blank tab goes, so the second and third tab are web pages and yy and b have two addresses to act on.
+    // It opens from the browser, because a page opened by the harness waits for the focus, which the strip holds.
+    await chrome(`(async () => { const w = ${W}; const web = w.gBrowser.tabs.map((tab) => tab.linkedBrowser.currentURI.spec).find((spec) => spec.startsWith("http")); w.gBrowser.addTab(web.replace(/id=[^&]*/, "id=p56r_w1"), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+    await poll_until("the web page to load", () => chrome(`(async () => ${W}.gBrowser.tabs.some((tab) => tab.linkedBrowser.currentURI.spec.endsWith("id=p56r_w1")))()`));
+    await chrome(`(async () => { const w = ${W}; for (const tab of w.gBrowser.tabs.filter((each) => each.linkedBrowser.currentURI.spec === "about:blank")) w.gBrowser.removeTab(tab); })()`);
+    on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of w.gBrowser.tabs.filter((each) => /p56r_w1/.test(each.linkedBrowser.currentURI.spec))) w.gBrowser.removeTab(tab); })()`));
     const range_of_two = async () => {
       await fresh();
       await focus_moves(0);
@@ -264,18 +270,17 @@ export async function run_cases(context) {
     await range_of_two();
     await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString("before"); })()`);
     await press_keys("y", "y");
-    // A tab with no web address (about:blank) is left out of the copy.
-    const urls = (await tab_urls()).filter((url) => url.startsWith("http"));
-    expect(urls.length > 0, "no web tab in the range to copy");
+    const urls = await tab_urls();
+    expect(urls.length === 2 && urls.every((url) => url.startsWith("http")), `the range does not hold two web pages: ${JSON.stringify(urls)}`);
     await explain(poll_until("yy to copy both tabs", async () => {
       const text = await chrome(CLIPBOARD_TEXT);
-      return urls.every((url) => text.includes(url));
+      return text.split("\n").filter((line) => line.startsWith("- [")).length === 2 && urls.every((url) => text.includes(url));
     }, { timeout_ms: 5000 }));
     await ended();
 
     await range_of_two();
-    const marked = (await tab_urls()).filter((url) => url.startsWith("http"));
-    expect(marked.length > 0, "no web tab in the range to bookmark");
+    const marked = await tab_urls();
+    expect(marked.length === 2 && marked.every((url) => url.startsWith("http")), `the range does not hold two web pages: ${JSON.stringify(marked)}`);
     const bookmarked = (url) => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); return (await PlacesUtils.bookmarks.fetch({ url: ${JSON.stringify(url)} })) !== null; })()`);
     on_teardown(() => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); for (const url of ${JSON.stringify(marked)}) { const found = await PlacesUtils.bookmarks.fetch({ url }); if (found) await PlacesUtils.bookmarks.remove(found); } })()`));
     await press_keys("b");
