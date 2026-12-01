@@ -44,22 +44,57 @@ test("the devtools mode has no feature, so its rows go out whatever the hello sa
   assert.ok(json_bytes(keymap_mode_rows_of(compiled(), real_check, []))! < 1024);
 });
 
-test("a devtools remap follows, a leaf with more than its op is left out, and a key with Ctrl, Alt or Meta is skipped with a warning", () => {
-  const devtools = { J: "", q: { id: "tab.next" }, ga: { id: "devtools.move", args: { direction: "last" } }, a: { id: "cmdline.open", args: { text: "open " } }, b: { id: "tab.next", count: 3 }, c: { id: "popup.close" }, "<C-n>": { id: "devtools.move", args: { direction: "down" } }, "z<A-x>": { id: "devtools.hints" }, "<S-Tab>": { id: "devtools.hints" } };
+test("a devtools remap follows, a leaf with more than its op is left out, and a key that DevTools keeps is skipped with a warning", () => {
+  const devtools = { J: "", q: { id: "tab.next" }, ga: { id: "devtools.move", args: { direction: "last" } }, a: { id: "cmdline.open", args: { text: "open " } }, b: { id: "tab.next", count: 3 }, c: { id: "popup.close" }, "<C-n>": { id: "devtools.move", args: { direction: "down" } }, "z<A-x>": { id: "devtools.hints" }, "<S-Tab>": { id: "devtools.hints" }, "<ArrowDown>": { id: "devtools.hints" }, "g<Enter>": { id: "devtools.hints" } };
   const { compiled: keymap, warnings } = compile_config({ config: { ...empty_config(), keymap: { devtools } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} });
   const rows = pairs(keymap_mode_rows_of(keymap, real_check, []), "devtools");
   assert.deepEqual(rows.filter((row) => !DEFAULT_DEVTOOLS.includes(row)), ["<S-Tab>=hints", "g a=last", "q=tab_next"]);
   assert.ok(!rows.includes("J=tab_next"));
   const chord_warnings = warnings.filter((warning) => warning.includes("Ctrl, Alt or Meta"));
   assert.deepEqual(chord_warnings.map((warning) => /"([^"]*)"/.exec(warning)![1]), ["<C-n>", "z<A-x>"]);
+  assert.deepEqual(warnings.filter((warning) => warning.includes("no Enter, Escape, arrow, Home or End key")).map((warning) => /"([^"]*)"/.exec(warning)![1]).sort(), ["<ArrowDown>", "g<Enter>"]);
 });
 
-test("the devtools rows change no which-key list", () => {
-  const keymap = compiled();
+const DEFAULT_DEVTOOLS_KEYS = ["j", "k", "h", "l", "gg", "G", "f", ";", "v", "/", "n", "N", "gt", "gT", "J", "K", ":", "?"];
+const devtools_table = (keymap: CompiledKeymap, with_rows = true) => {
   const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
-  const mode_rows = { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [] };
-  const table_with = (keymap_modes: KeymapModes | undefined) => which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { ...mode_rows, ...(keymap_modes && { keymap_modes }) });
-  assert.deepEqual(table_with(keymap_mode_rows_of(keymap, real_check, [])), table_with(undefined));
+  const keymap_modes = with_rows ? keymap_mode_rows_of(keymap, real_check, []) : undefined;
+  return which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) });
+};
+
+test("the devtools rows add a list under a name of their own and leave the pushed list as it was", () => {
+  const keymap = compiled();
+  const with_rows = devtools_table(keymap)!;
+  const without_rows = devtools_table(keymap, false)!;
+  assert.deepEqual(with_rows.keymap_modes?.devtools, without_rows.keymap_modes?.devtools, "an older module draws the same list");
+  assert.deepEqual(with_rows.modes, without_rows.modes);
+  const own = with_rows.keymap_modes?.devtools_rows;
+  assert.deepEqual(own?.root?.rows.map((row) => row.keys).sort(), ["/", ":", ";", "?", "G", "J", "K", "N", "f", "g", "h", "j", "k", "l", "n", "v"].sort());
+  assert.deepEqual(own?.panels["g"]?.rows.map((row) => `${row.keys} ${row.command}`), ["g First row", "t Next tool", "T Previous tool"]);
+  assert.deepEqual(own?.panels["g"]?.title, ["+Go"]);
+  assert.equal(without_rows.keymap_modes?.devtools_rows, undefined);
+});
+
+test("a devtools remap shows in the list of the rows, and a key bound off the rows does not", () => {
+  const keymap = compiled({ devtools: { gx: { id: "devtools.move", args: { direction: "last" } }, "<C-n>": { id: "devtools.move", args: { direction: "down" } }, gt: null } });
+  const own = devtools_table(keymap)!.keymap_modes?.devtools_rows;
+  assert.deepEqual(own?.panels["g"]?.rows.map((row) => row.keys), ["g", "T", "x"]);
+  assert.ok(!own?.root?.rows.some((row) => row.keys === "<C-n>"));
+});
+
+test("a devtools mode over the panel limit loses its deepest panels with a warning, so the module keeps the table", (t) => {
+  const warn = t.mock.method(console, "warn", () => undefined);
+  const groups = Object.fromEntries(Array.from({ length: MAX_WHICH_KEY_MODE_PANELS + 4 }, (_, index) => [`<F${index + 1}>j`, { id: "devtools.move", args: { direction: "down" } }]));
+  const table = devtools_table(compiled({ devtools: groups }))!;
+  assert.ok(table.keymap_modes?.devtools_rows);
+  assert.ok(Object.keys(table.keymap_modes.devtools_rows.panels).length <= MAX_WHICH_KEY_MODE_PANELS);
+  assert.ok(warn.mock.calls.some((call) => /devtools which-key panels are over the limit/.test(String(call.arguments[0]))));
+});
+
+test("with every devtools key unbound the rows list still goes out, with no root, so no key that does not run is listed", () => {
+  const keymap = compiled({ devtools: Object.fromEntries(DEFAULT_DEVTOOLS_KEYS.map((key) => [key, null])) });
+  const own = devtools_table(keymap)!.keymap_modes?.devtools_rows;
+  assert.deepEqual(own, { panels: {} });
 });
 
 test("no popup rows without the mode's feature, and no rows without a keymap", () => {

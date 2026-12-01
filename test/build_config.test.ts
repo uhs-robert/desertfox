@@ -8,6 +8,8 @@ import { DEFAULT_SETTINGS } from "../src/shared/config.ts";
 import { write_schemas } from "../tools/build-config/output.ts";
 import { fill_template } from "../src/shared/engines/index.ts";
 import { build_schemas } from "../src/shared/config_build/schemas.ts";
+import "../src/background/command_modules.ts";
+import { registry as builtin_registry } from "../src/shared/registry/builtin.ts";
 import { build_commands_file, create_registry } from "../src/shared/registry/index.ts";
 import { parse_snippet } from "../src/shared/config_build/snippet.ts";
 import { make_tmp_dir } from "./support/tmp_dir.ts";
@@ -820,4 +822,15 @@ test("a binding may leave out the count param in a mode with counts, and a Firef
   }
   assert.equal(problems.length, 1, problems.join("\n"));
   assert.match(problems[0]!, /keymap browser "<A-j>": missing <times>/);
+});
+
+test("a devtools key that the mode never runs gets the compiler's warning, and unbinding one or a plain key gets none", () => {
+  const dir = config_dir_with({ "keymap.toml": '[devtools]\n"<C-n>" = "devtools_move down"\n"z<A-x>" = "devtools_move up"\n"<ArrowDown>" = "devtools_move last"\n"<C-p>" = ""\ns = "devtools_move down"\n[popup]\n"<C-n>" = "popup_move down"\n' });
+  const warnings: string[] = [];
+  build_config(dir, build_commands_file(builtin_registry).commands, warnings);
+  assert.deepEqual(warnings.map((warning) => warning.replace(`${dir}/`, "")), [
+    'keymap.toml: keymap devtools "<C-n>": the devtools mode takes no key with Ctrl, Alt or Meta',
+    'keymap.toml: keymap devtools "z<A-x>": the devtools mode takes no key with Ctrl, Alt or Meta',
+    'keymap.toml: keymap devtools "<ArrowDown>": the devtools mode takes no Enter, Escape, arrow, Home or End key',
+  ]);
 });

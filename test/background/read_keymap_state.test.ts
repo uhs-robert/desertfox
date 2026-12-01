@@ -69,3 +69,14 @@ test("the bar flag and the register of the macro being recorded come with the st
   await browser_macro_recorder.stop(true);
   assert.deepEqual(await run({ join: false }, sender_of({ id: 7, url: PDF })), { address: PDF, bar: true });
 });
+
+test("a panel or popup of another add-on gets its own address and nothing of the tab, locked or not", async () => {
+  const address = "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/";
+  await browser_macro_recorder.start("a", false);
+  for (const locked of [true, false]) {
+    const { asked, run } = handler({ locked, bar: true, insert_held: true });
+    assert.deepEqual(await run({ join: true }, { tab: { id: 7, url: PDF, incognito: false }, frameId: -44, url: address } as never), { address });
+    assert.deepEqual(asked, []);
+  }
+  await browser_macro_recorder.stop(false);
+});

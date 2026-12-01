@@ -71,3 +71,13 @@ test("the bar shows a message only for the selected tab of a window that is not 
   assert.equal(bar_shows_tab({ active: true }, "minimized"), false);
   assert.equal(bar_shows_tab({}, undefined), false);
 });
+
+test("a refusal in a panel or popup of another add-on goes there or nowhere, as its text can quote that page", async () => {
+  const channels = { show_in_bar: async () => assert.fail("the bar"), notify: async () => assert.fail("a notification") };
+  const sent: unknown[][] = [];
+  assert.equal(await deliver_refusal({ ...channels, send_to_tab: async (...args) => void sent.push(args) }, 4, refusal, -44), "toast");
+  assert.deepEqual(sent, [[4, { type: "refusal", refusal }, -44]]);
+  const gone = { ...channels, send_to_tab: async () => Promise.reject(new Error("gone")) };
+  assert.equal(await deliver_refusal(gone, 4, refusal, -44), "dropped");
+  assert.equal(await deliver_refusal(gone, undefined, refusal, -44), "dropped");
+});

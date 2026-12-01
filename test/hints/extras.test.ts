@@ -1327,6 +1327,19 @@ test("across frames the keyboard frame sends its count, draws its own share and 
   assert.equal(page.mode(), "normal");
 });
 
+// What a sidebar panel or popup of another add-on gets for both (`SURFACE_ROUTES`, "silent").
+test("with no answer to its start and none to its step, hints draw this frame's own labels at once and a pick works", async () => {
+  const page = await page_with(["one", "two"]);
+  page.answer_start(() => undefined);
+  void page.run({ action: "background", frames: "all_frames" });
+  await settle();
+  assert.equal(page.labels().length, 2);
+  page.type(page.labels()[1]!.toLowerCase());
+  await settle();
+  assert.deepEqual(opened(page), ["https://example.com/two"]);
+  assert.equal(page.repeat_records.length, 1, "the step was sent, and its missing answer raised no rejection, which would fail this file");
+});
+
 test("a parked frame makes the default frames setting hint across frames, and a page with no link of its own still starts", async () => {
   const page = await page_with([]);
   page.park_frame();

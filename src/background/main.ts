@@ -336,9 +336,12 @@ browser.windows.onFocusChanged.addListener((window_id) => {
 browser.windows.onRemoved.addListener((window_id) => {
   void last_used_tabs.window_removed(window_id);
   void tab_visual.forget_window(window_id).catch(warn_and_go("tab_visual.forget_window"));
+  void browser_module_rpc.window_removed(window_id).catch(warn_and_go("browser_module_rpc.window_removed"));
 });
 
 void wire_workspace_events(browser, browser_workspaces);
+// Not a timer per workspace: an interval that fires late after a sleep finds everything that is due by the wall clock.
+setInterval(() => void browser_workspaces.unload_left(async () => effective_settings((await get_config()).settings).workspace_unload_minutes).catch(warn_and_go("workspace unload")), 60_000);
 
 const inspect_relay = create_inspect_relay(browser.storage.session, Date.now);
 // Only the extension's own devtools page may register, because a content script can open a port too.

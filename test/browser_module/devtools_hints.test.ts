@@ -5,7 +5,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import { Node } from "./chrome_dom.ts";
 import type { Box } from "./chrome_dom.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
@@ -121,8 +121,8 @@ function toolbox_in(win: { document: unknown }, docked: boolean) {
   return { toolbox, tabs, inspector, rules, search, markup, lines, console_panel, network_panel, other_panel };
 }
 
-function started({ table = TABLE as unknown, docked = true, state = {} as Record<string, unknown> } = {}) {
-  const firefox = create_firefox({ extra_files: { [CHROME_HINTS_FILE]: source_of(CHROME_HINTS_FILE) } });
+function started({ table = TABLE as unknown, docked = true, state = {} as Record<string, unknown>, files = [] as string[] } = {}) {
+  const firefox = create_firefox({ extra_files: Object.fromEntries([CHROME_HINTS_FILE, ...files].map((file) => [file, source_of(file)])) });
   // Chrome hints watch new windows. None here is one they label.
   Object.assign(firefox.Services, { ww: { registerNotification: () => undefined, unregisterNotification: () => undefined } });
   const extension = firefox.start_extension();
@@ -147,7 +147,7 @@ function started({ table = TABLE as unknown, docked = true, state = {} as Record
     firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, id, kind, args, sent_at }]);
     return id;
   };
-  const from_module = () => plain(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: Record<string, unknown>; reply_to?: string; ok?: boolean; error?: string }[];
+  const from_module = () => plain(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: Record<string, unknown>; reply_to?: string; ok?: boolean; error?: string; value?: string }[];
   const reply = (id: string) => from_module().find((message) => message.reply_to === id);
   const pushes = (kind: string) => from_module().filter((message) => message.kind === kind).map((message) => message.args!);
   const press = (key: string, patch: Partial<FakeEvent> = {}, target: unknown = focused) => window.press(key_event(key, { target, originalTarget: target, ...patch }));
@@ -552,8 +552,9 @@ test("text is opt-in per row: the Console input sends its name only, and request
 });
 
 test("without hint mode keys a session sends no texts", async () => {
-  const { press, collect, pushes } = started();
+  const { press, collect, pushes, dom } = started();
   await settle();
+  dom.tabs[0]!.text = "Inspector";
   press("f");
   await settle();
   await collect();
@@ -639,4 +640,319 @@ test("letters right after a text pick are dropped for 300 ms, and none after an 
   // A letter that arrives after Enter but before the pick reply does not turn the Enter pick into a text pick.
   const late = await picked("Enter", "x");
   assert.equal(late.press("p").prevented, false, "an Enter pick started the grace");
+});
+
+// ---- The reload (`r`).
+
+const RELOAD = { hint_reload: true, hint_mode_keys: [] };
+const LETTERS = "abcdefghijklmnop";
+const LINE = { left: 20, top: 70, width: 400, height: 18 };
+
+// A drawn session with the key line, and the parts a reload takes. `at` gives the labels of read `read`.
+async function reloadable(options: Parameters<typeof started>[0] = {}, letters: string | string[] = LETTERS) {
+  const run = started({ state: RELOAD, ...options });
+  await settle();
+  run.press("f");
+  await settle();
+  await run.collect();
+  const rows_of = (read?: number) => run.pushes("chrome_hints.targets").filter((args) => args.read === read).flatMap((args) => JSON.parse(args.targets as string) as number[][]);
+  const texts_of = (read?: number) => run.pushes("chrome_hints.texts").filter((args) => args.read === read).map((args) => JSON.parse(args.texts as string) as [number, string][]);
+  const labelled = (rows: number[][], letters: string | string[] = LETTERS) => rows.map(([id], index) => [id!, letters[index]!] as [number, string]);
+  const reload = async (read = 1, session = 1) => {
+    const answer = await run.call("devtools_hints.reload", { session, read });
+    return answer?.ok ? answer.value : answer?.error;
+  };
+  const ask = async (read = 1) => {
+    run.press("r");
+    return reload(read);
+  };
+  const keys = () => run.pushes("chrome_hints.key").map(({ key, read }) => [key, read]);
+  const key_line = () => run.layers().flatMap((host) => host.shadow!.descendants()).find((node) => node.className === "desertfox-hint-keys")?.textContent;
+  const texts = () => run.labels().map(({ text }) => text).filter((text) => text.length === 1);
+  const first = rows_of();
+  await run.draw(1, 1, labelled(first, letters), "", { key_line: 1, reload: 1 });
+  const held = () => (run.firefox.Services.desertfox_browser_module as { keys_held_by(win: unknown): unknown }).keys_held_by(run.window.win.context ? vm.runInContext("globalThis", run.window.win.context) : run.window.win);
+  return { ...run, first, rows_of, texts_of, labelled, reload, ask, keys, key_line, texts, held };
+}
+type Reloadable = Awaited<ReturnType<typeof reloadable>>;
+
+test("r reads DevTools again, docked and in a window of its own: an id stays with its element, a new line joins, one that went leaves, and the pick runs on the new labels", async () => {
+  for (const docked of [true, false]) {
+    const run = await reloadable({ docked });
+    assert.match(run.key_line() ?? "", /r: reload$/);
+    run.dom.lines[0]!.visible = false;
+    const late = run.dom.markup.add(".tag-line", LINE);
+    assert.equal(await run.ask(), "sent");
+    const rows = run.rows_of(1);
+    assert.equal(rows.length, run.first.length);
+    const gone = run.first[5]![0];
+    assert.deepEqual(rows.map(([id]) => id).filter((id) => run.first.some(([old]) => old === id)), run.first.map(([id]) => id).filter((id) => id !== gone));
+    const fresh = rows.find(([id]) => !run.first.some(([old]) => old === id))!;
+    assert.equal(fresh[2], 130);
+    assert.deepEqual(run.texts(), [...LETTERS.slice(0, 8)], "the labels changed before the draw of the read");
+    await run.draw(1, 2, run.labelled(rows, "ABCDEFGH"), "", { key_line: 1, reload: 1, read: 1 });
+    assert.deepEqual(run.texts(), [..."ABCDEFGH"]);
+    run.press("H");
+    assert.deepEqual(run.keys(), [["r", 0], ["H", 1]]);
+    assert.equal((await run.call("devtools_hints.pick", { session: 1, id: fresh[0] }))?.ok, true);
+    assert.deepEqual((late as Element).dispatched, ["mousedown", "mouseup", "click"]);
+  }
+});
+
+test("the ids of a read that adds targets are ids of no target of the session", async () => {
+  const run = await reloadable();
+  for (const top of [60, 80, 100]) run.dom.markup.add(".tag-line", { ...LINE, top });
+  await run.ask();
+  const ids = run.rows_of(1).map(([id]) => id);
+  assert.equal(ids.length, 11);
+  assert.equal(new Set(ids).size, 11, "a new target took the id of one that stays");
+});
+
+test("a read sends the texts of its own targets, and one with none says so", async () => {
+  const run = await reloadable();
+  run.dom.tabs[0]!.text = "Inspector";
+  await run.ask();
+  assert.deepEqual(run.texts_of(1), [[[run.first[0]![0], "Inspector"]]]);
+  const bare = await reloadable();
+  await bare.ask();
+  assert.deepEqual(bare.texts_of(1), [[]]);
+});
+
+test("without hint_reload in the state, as from an older extension, no key names a read, the key line offers none, and a reload reads nothing", async () => {
+  const run = await reloadable({ state: { hint_mode_keys: [] } });
+  assert.doesNotMatch(run.key_line() ?? "", /r: reload/);
+  assert.equal(await run.ask(), "none");
+  assert.deepEqual(run.keys(), [["r", undefined]]);
+  assert.deepEqual(run.rows_of(1), []);
+  // An extension that knows no reload here draws without the field.
+  const plain_draw = await reloadable();
+  await plain_draw.draw(1, 2, plain_draw.labelled(plain_draw.first), "", { key_line: 1 });
+  assert.doesNotMatch(plain_draw.key_line() ?? "", /r: reload/);
+});
+
+test("a reload with no r, with an r in text mode, after another key, over 2 s old, of another session or of an old read reads nothing", async () => {
+  const cases: [string, (run: Reloadable) => Promise<unknown>][] = [
+    ["no r", (run) => run.reload()],
+    ["text mode", async (run) => {
+      run.dom.tabs[0]!.text = "Inspector";
+      await run.draw(1, 2, run.labelled(run.first), "", { query: "" });
+      return run.ask();
+    }],
+    ["another key", (run) => (run.press("r"), run.press("z"), run.reload())],
+    ["2 s", (run) => (run.press("r"), (run.clock.now += 2001), run.reload())],
+    ["session", (run) => (run.press("r"), run.reload(1, 2))],
+    ["old read", (run) => (run.press("r"), run.reload(0))],
+  ];
+  for (const [what, ask] of cases) {
+    const run = await reloadable();
+    assert.equal(await ask(run), "none", what);
+    assert.deepEqual(run.rows_of(1), [], what);
+    assert.equal(run.held(), "devtools_hints", `${what} ended the session`);
+  }
+});
+
+test("an r that continues a label allows no reload, and neither does one typed while / waits for its draw", async () => {
+  const run = await reloadable();
+  run.dom.tabs[0]!.text = "Inspector";
+  assert.equal(await run.ask(), "sent");
+  const rows = run.rows_of(1);
+  await run.draw(1, 2, rows.map(([id], index) => [id!, ["r", "kr"][index] ?? `k${LETTERS[index]}`]), "", { read: 1 });
+  run.clock.now += 300;
+  assert.equal(await run.ask(2), "none", "r is a label of its own");
+  run.press("k");
+  assert.equal(await run.ask(2), "none", "r ended the label kr");
+  const start = await reloadable({}, ["kr", ..."abcdefg"]);
+  start.press("k");
+  assert.equal(await start.ask(), "none", "r ended the label kr of the start");
+  const slash = await reloadable();
+  slash.dom.tabs[0]!.text = "Inspector";
+  await slash.ask();
+  await slash.draw(1, 2, slash.labelled(slash.rows_of(1)), "", { read: 1 });
+  slash.clock.now += 300;
+  slash.press("/");
+  assert.equal(await slash.ask(2), "none", "r after / is text");
+});
+
+test("one r allows one reload, and a second r within 250 ms waits out the gap unless a key or an end comes first", async () => {
+  const run = await reloadable();
+  assert.equal(await run.ask(), "sent");
+  assert.equal(await run.reload(2), "none", "one r ran two reloads");
+  run.clock.now += 100;
+  run.press("r");
+  const id = run.send("devtools_hints.reload", { session: 1, read: 2 });
+  await settle();
+  assert.equal(run.reply(id), undefined);
+  assert.deepEqual(run.rows_of(2), []);
+  run.window.run_timers();
+  await settle();
+  assert.equal(run.reply(id)?.value, "sent");
+  assert.equal(run.rows_of(2).length, run.first.length);
+
+  for (const end of ["z", "Escape"]) {
+    const other = await reloadable();
+    await other.ask();
+    other.press("r");
+    const waiting = other.send("devtools_hints.reload", { session: 1, read: 2 });
+    await settle();
+    other.press(end);
+    await settle();
+    assert.equal(other.reply(waiting)?.value, "none", end);
+    other.window.run_timers();
+    await settle();
+    assert.deepEqual(other.rows_of(2), [], end);
+  }
+});
+
+test("a key typed before the draw of a read drops the read, the old labels pick, and a later draw of it shows nothing", async () => {
+  const run = await reloadable();
+  await run.ask();
+  run.press("b");
+  await run.draw(1, 2, run.labelled(run.rows_of(1), "ABCDEFGH"), "", { read: 1 });
+  assert.deepEqual(run.texts(), [...LETTERS.slice(0, 8)]);
+  assert.deepEqual(run.keys(), [["r", 0], ["b", 0]]);
+  assert.equal((await run.call("devtools_hints.pick", { session: 1, id: run.first[1]![0] }))?.ok, true);
+  assert.deepEqual((run.dom.tabs[1] as Element).dispatched, ["mousedown", "mouseup", "click"]);
+});
+
+test("a pick between a read and its draw finds the targets that show, and a target only the read holds cannot be picked", async () => {
+  const run = await reloadable();
+  run.dom.markup.add(".tag-line", LINE);
+  await run.ask();
+  const fresh = run.rows_of(1).find(([id]) => !run.first.some(([old]) => old === id))!;
+  assert.equal((await run.call("devtools_hints.pick", { session: 1, id: fresh[0] }))?.error, "No such hint");
+  assert.equal((await run.call("devtools_hints.pick", { session: 1, id: run.first[0]![0] }))?.ok, true);
+  await run.draw(1, 2, run.labelled(run.rows_of(1)), "", { read: 1 });
+  assert.equal(run.layers().length, 0, "the draw of a read came after the pick and showed");
+});
+
+test("a draw of a read nobody sent, one over 2 s late, one that mixes reads, and one of the old read after the swap show nothing", async () => {
+  const run = await reloadable();
+  await run.draw(1, 2, run.labelled(run.first, "ABCDEFGH"), "", { read: 1 });
+  assert.deepEqual(run.texts(), [...LETTERS.slice(0, 8)], "no read");
+  await run.ask();
+  const part = async (index: number, rows: [number, string][], read: number) => {
+    run.send("devtools_hints.draw", { session: 1, gen: 3, part: index, parts: 2, typed: "", labels: JSON.stringify(rows), ...(read > 0 && { read }) });
+    await settle();
+  };
+  const rows = run.labelled(run.rows_of(1), "ABCDEFGH");
+  await part(0, rows.slice(0, 4), 1);
+  await part(1, rows.slice(4), 0);
+  assert.deepEqual(run.texts(), [...LETTERS.slice(0, 8)], "two reads");
+  run.clock.now += 2001;
+  await run.draw(1, 4, rows, "", { read: 1 });
+  assert.deepEqual(run.texts(), [...LETTERS.slice(0, 8)], "late");
+  assert.equal(await run.ask(2), "sent");
+  await run.draw(1, 5, run.labelled(run.rows_of(2), "ABCDEFGH"), "", { read: 2 });
+  await run.draw(1, 6, run.labelled(run.first), "", {});
+  assert.deepEqual(run.texts(), [..."ABCDEFGH"], "the old read");
+});
+
+test("a toolbox that the focus left or that moved to another window, and one with nothing left to label, ends the session with a reason", async () => {
+  const run = async (setup: (fixture: Reloadable) => void, error: string) => {
+    const fixture = await reloadable();
+    fixture.press("r");
+    setup(fixture);
+    assert.equal(await fixture.reload(), error);
+    assert.equal(fixture.held(), undefined, error);
+    assert.equal(fixture.layers().length, 0, error);
+    await settle();
+    assert.deepEqual(fixture.pushes("chrome_hints.end"), [{ session: 1 }]);
+  };
+  await run(({ set_focus, window }) => set_focus({ localName: "browser", ownerDocument: window.win.document }), "The focus left DevTools");
+  await run(({ set_focus, window }) => set_focus(toolbox_in(window.win, true).lines[0]), "The focus left DevTools");
+  await run(({ dom }) => [...dom.tabs, ...dom.lines, dom.rules, dom.search, ...dom.inspector.html.query[".devtools-button"]!].forEach((node) => (node.visible = false)), "Nothing to hint here");
+  // The same while an r waits out the gap.
+  const waiting = await reloadable();
+  await waiting.ask();
+  waiting.press("r");
+  const id = waiting.send("devtools_hints.reload", { session: 1, read: 2 });
+  await settle();
+  waiting.set_focus({ localName: "browser", ownerDocument: waiting.window.win.document });
+  waiting.window.run_timers();
+  await settle();
+  assert.equal(waiting.reply(id)?.error, "The focus left DevTools");
+  assert.equal(waiting.held(), undefined);
+});
+
+test("a window that is not in front refuses the reload and keeps the labels", async () => {
+  const run = await reloadable();
+  run.press("r");
+  (run.firefox.Services.focus as { activeWindow: unknown }).activeWindow = {};
+  assert.equal(await run.reload(), "The window is not in front");
+  assert.deepEqual(run.rows_of(1), []);
+  assert.equal(run.layers().length, 3);
+});
+
+test("a tool that changed before the read gets the labels, the old tool's layer is empty, and the new panel's pagehide ends the session", async () => {
+  for (const drawn of [false, true]) {
+    const run = await reloadable();
+    (run.dom.inspector.view.frameElement as unknown as Node).visible = false;
+    run.dom.console_panel.frame.visible = true;
+    run.dom.console_panel.inner!.add(".jsterm-input-container", { left: 10, top: 500, width: 600, height: 30 });
+    assert.equal(await run.ask(), "sent");
+    const rows = run.rows_of(1);
+    assert.deepEqual(rows.map((row) => row.slice(1, 3)), [[10, 5], [90, 5], [10, 530]]);
+    if (drawn) {
+      await run.draw(1, 2, run.labelled(rows), "", { read: 1 });
+      assert.deepEqual(run.texts(), ["a", "b"], "a label of the old tool stayed");
+    }
+    run.dom.console_panel.inner!.view.fire("pagehide");
+    assert.equal(run.held(), undefined, `drawn: ${drawn}`);
+    await run.draw(1, 3, run.labelled(rows), "", { read: 1 });
+    assert.equal(run.layers().length, 0);
+  }
+});
+
+test("a reload that comes in one write with the session's end sends nothing and leaves no listener on a newly shown panel", async () => {
+  for (const kind of ["devtools_hints.clear", "devtools_hints.pick"]) {
+    const run = await reloadable();
+    run.dom.console_panel.frame.visible = true;
+    run.dom.console_panel.inner!.add(".jsterm-input-container", { left: 10, top: 500, width: 600, height: 30 });
+    run.press("r");
+    const message = (id: string, message_kind: string, args: object) => ({ v: 1, id, kind: message_kind, args: { session: 1, ...args }, sent_at: Date.now() });
+    run.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [message("both1", "devtools_hints.reload", { read: 1 }), message("both2", kind, kind === "devtools_hints.pick" ? { id: run.first[0]![0] } : {})]);
+    await settle();
+    assert.equal(run.held(), undefined, kind);
+    assert.equal(run.reply("both1")?.value, "none", kind);
+    assert.deepEqual(run.rows_of(1), [], kind);
+    assert.equal(run.dom.console_panel.inner!.view.listeners.get("pagehide")?.size ?? 0, 0, kind);
+  }
+});
+
+test("a toolbox that closes between the read and its draw ends the session", async () => {
+  const run = await reloadable();
+  await run.ask();
+  run.dom.toolbox.view.fire("pagehide");
+  assert.equal(run.held(), undefined);
+  await run.draw(1, 2, run.labelled(run.rows_of(1)), "", { read: 1 });
+  assert.equal(run.layers().length, 0);
+});
+
+test("the keymap mode's own r row moves the tree before and after the hints, and never while they show", async () => {
+  const run = await reloadable({ files: [COMMANDS_FILE], state: { ...RELOAD, keymap_modes: { devtools: [{ keys: ["f"], op: "hints" }, { keys: ["r"], op: "down" }] } } });
+  assert.deepEqual(run.dom.lines[0]!.dispatched, []);
+  assert.equal(await run.ask(), "sent");
+  assert.deepEqual(run.dom.lines[0]!.dispatched, [], "the r of the hints moved the tree");
+  run.press("Escape");
+  assert.ok(run.press("r").prevented);
+  assert.deepEqual(run.dom.lines[0]!.dispatched, ["keydown"]);
+  assert.equal(await run.reload(2), "none");
+});
+
+test("after the swap narrowing draws of the read show, and a session after it starts at read 0", async () => {
+  const run = await reloadable();
+  await run.ask();
+  const rows = run.labelled(run.rows_of(1), "ABCDEFGH");
+  await run.draw(1, 2, rows, "", { read: 1 });
+  await run.draw(1, 3, rows.slice(0, 2), "", { read: 1 });
+  assert.deepEqual(run.texts(), ["A", "B"]);
+  run.press("Escape");
+  run.press("f");
+  await settle();
+  await run.collect(2);
+  const again = run.pushes("chrome_hints.targets").filter((args) => args.session === 2);
+  assert.deepEqual(again.map((args) => args.read), [undefined]);
+  await run.draw(2, 1, run.labelled(JSON.parse(again[0]!.targets as string) as number[][]));
+  run.press("z");
+  assert.deepEqual(run.keys().at(-1), ["z", 0]);
 });

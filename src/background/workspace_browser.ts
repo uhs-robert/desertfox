@@ -8,9 +8,10 @@ import type { SessionItem } from "../shared/messages/content.ts";
 import { session_age } from "./session_store.ts";
 import type { SessionStorage } from "./session_store.ts";
 import { create_write_queue } from "./store_turns.ts";
+import { browser_discard_deps, unload_left_tab } from "./tab_discard.ts";
 import { read_recent_window_ids } from "./window_focus.ts";
-import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, leaving_groups, number_as_name, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_registry, registry_value, reorder_numbers, SMALLEST_SENT_GROUP, tabs_left_behind, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
-import type { MoveStep, ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceTab } from "./workspaces.ts";
+import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, is_unload_candidate, is_unload_due, LEFT_WORKSPACES_WINDOW_VALUE, leaving_groups, number_as_name, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, plan_unload, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_left_times, read_registry, registry_value, reorder_numbers, SMALLEST_SENT_GROUP, tabs_left_behind, UNLOAD_PASS_DONE, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
+import type { DueWorkspace, LeftTimes, MoveStep, ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceTab } from "./workspaces.ts";
 
 export type WorkspaceDeps = {
   // Undefined for a window that is gone.
@@ -25,6 +26,12 @@ export type WorkspaceDeps = {
   // The workspace the window showed before the shown one. Undefined when it has none.
   read_previous: (window_id: number) => Promise<string | undefined>;
   write_previous: (window_id: number, workspace: string) => Promise<void>;
+  read_left: (window_id: number) => Promise<LeftTimes>;
+  write_left: (window_id: number, left: LeftTimes) => Promise<void>;
+  // Reads the tab again and unloads it if it is still a hidden tab of the window with nothing to lose. Firefox answers when the page has
+  // saved its state, with no time limit, so a hung page holds the call.
+  unload: (tab_id: number, window_id: number) => Promise<"loading" | undefined>;
+  now: () => number;
   // What the tabs of a window say that the tab list does not. By tab id, for the tabs the window holds.
   tab_facts: (window_id: number) => Promise<Map<number, { audible: boolean; title: string }>>;
   // Tab group id to title, for the groups of a window.
@@ -327,10 +334,57 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
   // Every change of the shown workspace goes through here, so `workspace.last` knows where the window came from. The previous workspace is
   // written first: a crash between the two writes leaves it equal to the shown one, which counts as none. A window's first workspace has no
-  // old value and writes the active value alone.
+  // old value and writes the active value alone. The time of the leave is last: a crash before it leaves none, and the next unload check sets it.
   async function set_active(window_id: number, from: string, to: string): Promise<void> {
     if (from !== to) await deps.write_previous(window_id, from);
     await deps.write_active(window_id, to);
+    const { [to]: _shown, ...left } = await deps.read_left(window_id);
+    await ignore_refusal(deps.write_left(window_id, from === to ? left : { ...left, [from]: deps.now() }));
+  }
+
+  // Drops the times, so the next unload check starts the workspaces anew.
+  async function restart_clocks(window_id: number, workspace_ids: ReadonlySet<string>): Promise<void> {
+    const left = await deps.read_left(window_id);
+    const kept = Object.entries(left).filter(([id]) => !workspace_ids.has(id));
+    if (kept.length < Object.keys(left).length) await ignore_refusal(deps.write_left(window_id, Object.fromEntries(kept)));
+  }
+
+  // The windows with an unload pass under way. It lives only in memory on purpose: a pass that a background restart cut short is done
+  // again by the next check, because only a finished pass is stored.
+  const unloading = new Set<number>();
+
+  // The plan and the mark run in the window's turn, and the unloads outside it, so a hung page never blocks the workspace keys.
+  async function unload_left_in(window_id: number, read_minutes: () => Promise<number>): Promise<void> {
+    const due = await in_window(window_id, async (): Promise<DueWorkspace[]> => {
+      const shown = await deps.read_active(window_id);
+      if (shown === undefined || !(await deps.tabs_of(window_id)).some(is_unload_candidate)) return [];
+      const left_before = await deps.read_left(window_id);
+      const plan = plan_unload(shown, await tagged_tabs(window_id), left_before, deps.now(), await read_minutes());
+      const ids = Object.keys(plan.left);
+      if (ids.length !== Object.keys(left_before).length || ids.some((id) => plan.left[id] !== left_before[id])) await deps.write_left(window_id, plan.left);
+      return plan.due;
+    });
+    for (const { workspace, left_at, tab_ids } of due) {
+      if (!(await unload_workspace(window_id, { workspace, left_at, tab_ids }, read_minutes))) continue;
+      await in_window(window_id, async () => {
+        const left = await deps.read_left(window_id);
+        // Another time means the window left the workspace again meanwhile, and that leave has a pass of its own.
+        if (left[workspace] === left_at) await deps.write_left(window_id, { ...left, [workspace]: UNLOAD_PASS_DONE });
+      });
+    }
+  }
+
+  // False when the workspace needs another pass: a tab still loads, or the window showed it, a send reached it or the setting changed meanwhile.
+  async function unload_workspace(window_id: number, { workspace, left_at, tab_ids }: DueWorkspace, read_minutes: () => Promise<number>): Promise<boolean> {
+    let all_tried = true;
+    for (const tab_id of tab_ids) {
+      if (!is_unload_due(left_at, deps.now(), await read_minutes())) return false;
+      if ((await deps.read_left(window_id))[workspace] !== left_at) return false;
+      // Sent to another workspace of this window that is hidden too.
+      if ((await ignore_refusal(deps.read_tag(tab_id))) !== workspace) continue;
+      if ((await deps.unload(tab_id, window_id)) === "loading") all_tried = false;
+    }
+    return all_tried;
   }
 
   // The order keeps a crash safe: up to the window value write the active tab still names the left workspace, so the next reconcile
@@ -466,6 +520,8 @@ export function create_workspaces(deps: WorkspaceDeps) {
       arrived += 1;
       if (differs) await ignore_refusal(deps.write_tag(tab_id, workspace));
     }
+    // The source's time would otherwise wait there for the workspace to come back.
+    if (arrived > 0) for (const window_id of [from, to]) await restart_clocks(window_id, new Set(workspace_by_tab.values()));
     // A tab that stayed gets no attach event to take its entry.
     const stayed = Object.fromEntries(Object.entries(entries).filter(([tab_id]) => !in_target.has(Number(tab_id))));
     if (Object.keys(stayed).length > 0) await change_moving(without_entries(stayed));
@@ -602,6 +658,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
       // A tab dragged to another window just before its write takes the target's id there, after that window's `attached` gave it its own.
       // Accepted: the gap is one call long, and this turn must not wait for the other window's queue, which can wait for this one.
       for (const tab_id of plan.send) await ignore_refusal(deps.write_tag(tab_id, target.id));
+      await restart_clocks(window_id, new Set([target.id]));
       const asked_to_send = new Set(plan.send);
       const leaving_now = async () => leaving_groups(asked_to_send, asked, await tagged_tabs(window_id), await deps.places_of(window_id), smallest_group(whole_group));
       // Read after the tags, because a tab can join or leave a group during the send. A refused call is made again without the tab that closed.
@@ -713,6 +770,19 @@ export function create_workspaces(deps: WorkspaceDeps) {
     reconcile,
 
     reconcile_all: async () => void (await Promise.all((await deps.normal_window_ids()).map(reconcile))),
+
+    // `read_minutes` is read again before each tab, so a pass stops when the user turns the unload off.
+    unload_left: async (read_minutes: () => Promise<number>): Promise<void> => {
+      if ((await read_minutes()) === 0) return;
+      const window_ids = (await deps.normal_window_ids()).filter((window_id) => !unloading.has(window_id));
+      await Promise.all(
+        window_ids.map(async (window_id) => {
+          unloading.add(window_id);
+          await unload_left_in(window_id, read_minutes).catch(warn_and_go("workspace unload"));
+          unloading.delete(window_id);
+        }),
+      );
+    },
 
     // After a window close: the browser module's move can have brought hidden workspace tabs into a dormant window.
     reconcile_after_close: async () => {
@@ -1048,6 +1118,10 @@ export const browser_workspace_deps: WorkspaceDeps = {
     return typeof value === "string" ? value : undefined;
   },
   write_previous: (window_id, workspace) => browser.sessions.setWindowValue(window_id, PREVIOUS_WORKSPACE_WINDOW_VALUE, workspace),
+  read_left: async (window_id) => read_left_times(await ignore_refusal(browser.sessions.getWindowValue(window_id, LEFT_WORKSPACES_WINDOW_VALUE))),
+  write_left: (window_id, left) => browser.sessions.setWindowValue(window_id, LEFT_WORKSPACES_WINDOW_VALUE, left),
+  unload: (tab_id, window_id) => unload_left_tab(browser_discard_deps, tab_id, window_id),
+  now: () => Date.now(),
   // A private tab never gives its title, even if one reaches a normal window's query.
   tab_facts: async (window_id) => new Map((await browser.tabs.query({ windowId: window_id })).filter((tab) => !tab.incognito).map((tab) => [tab.id!, { audible: tab.audible ?? false, title: tab.title ?? "" }])),
   group_titles: async (window_id) => new Map((await browser.tabGroups.query({ windowId: window_id })).map((group) => [group.id, group.title ?? ""])),

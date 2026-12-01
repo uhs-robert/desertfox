@@ -402,7 +402,7 @@ export type ItemKeyRow = { keys: string[]; op: ItemKeyOp };
 export type ItemKeys = Partial<Record<ItemKeyMode, ItemKeyRow[]>>;
 // The keymap modes the module matches on a surface of its own, one closed op list per mode. The module maps each op to an action of its own table, so a row never names a key to type or an element to act on. Rows may be chords and run up to MAX_SEQUENCE_KEYS tokens, the depth the shared matcher walks in the tree.
 // `popup` walks Firefox's menus and panels: the moves are the arrow keys and Home and End there, `activate` is Enter, `close` closes the menu and `which_key` shows the mode's root list. A row that binds `<Enter>` to `activate` or `<Escape>` to `close` leaves the key to Firefox, whose own Enter and Escape do that and more (Escape closes one submenu level).
-// `devtools` is for the DevTools lists and trees: the moves go to another row, `collapse` and `expand` fold one, and the other ops are the actions of the pushed DevTools table (DEVTOOLS_ACTIONS) by a name each. No surface reads its rows yet.
+// `devtools` is for the DevTools lists and trees: the moves go to another row, `collapse` and `expand` fold one, and the other ops are the actions of the pushed DevTools table (DEVTOOLS_ACTIONS) by a name each. A module that does not know the mode runs the pushed table.
 export const KEYMAP_MODE_OPS = {
   popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"],
   devtools: ["down", "up", "collapse", "expand", "first", "last", "hints", "visual", "search_focus", "search_next", "search_prev", "tool_next", "tool_prev", "tab_next", "tab_prev", "cmdline", "which_key"],
@@ -528,12 +528,14 @@ export const MAX_WHICH_KEY_MODE_PANELS = 16;
 export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line"] as const;
 export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
 // Every name in the order it was added, which the table keeps. A module takes the first names up to its limit (`m` of the hello), so a later name goes last and an older module keeps every list it draws. A module without `m` refuses a whole table of more than LEGACY_MAX_WHICH_KEY_KEYMAP_MODES names.
-export const WHICH_KEY_LIST_MODES = ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line"] as const satisfies readonly (KeymapModeName | WhichKeyRootMode)[];
+export const WHICH_KEY_LIST_MODES = ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "devtools_rows"] as const satisfies readonly (KeymapModeName | WhichKeyRootMode | "devtools_rows")[];
+// The list of the state's `devtools` rows. A module that runs the rows reads it as the source `keymap:devtools`, in place of the pushed table's `devtools` list, which stays for a module that does not run them. A module with no `m` in its hello never draws it.
+export const DEVTOOLS_ROWS_LIST = "devtools_rows";
 export const MAX_WHICH_KEY_KEYMAP_MODES = 16;
 export const LEGACY_MAX_WHICH_KEY_KEYMAP_MODES = 8;
 export type WhichKeyModePanels = { root?: WhichKeyTablePanel; panels: Record<string, WhichKeyTablePanel> };
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode, WhichKeyModePanels>> };
-// The default table is about 30 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST, WhichKeyModePanels>> };
+// The default table is about 31 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 256;
 export const LEGACY_MAX_WHICH_KEY_PANELS = 64;
@@ -583,7 +585,7 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `macro_replay_stop`: on a tab the state's `replay` lists, the module holds the keys the tree binds until the replay ends and sends Escape as `macro.replay_stop`. Without it a replay on a locked page runs to its end or its first refusal.
 // `macro_mode_keys`: the module answers `macro.mode_replay_step`, so a macro replayed on a locked page runs a key of the mode the module holds the tab in (the media mode first). Without it such a step stops the replay with "needs a page DesertFox runs on". A module reports mode keys while a macro records (`macro.mode_step`) with no bit, because an older extension drops a kind it does not know.
 // `macro_replay`: the module answers `macro.replay_step`, so a macro replayed on a locked page runs its native steps (the scrolls, the marks, the page keys) there. Without it such a step stops the replay with "needs a page DesertFox runs on".
-// `hint_reload`: a chrome hint session or a page session reads its targets again, on `chrome_hints.reload` or on its own after a rapid pick, and sends them with their `read` number on `chrome_hints.targets` and `chrome_hints.texts`. A draw then names its read (`read`, 0 when left out), a key names the read that shows, and `reload: 1` on a draw puts "r: reload" in the key line.
+// `hint_reload`: a chrome hint session or a page session reads its targets again, on `chrome_hints.reload` or on its own after a rapid pick, and sends them with their `read` number on `chrome_hints.targets` and `chrome_hints.texts`. A draw then names its read (`read`, 0 when left out), a key names the read that shows (a DevTools session that reads again on `devtools_hints.reload` names read 0 too, since a module can have this bit without that kind), and `reload: 1` on a draw puts "r: reload" in the key line.
 export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29, hint_reload: 30 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
@@ -1250,9 +1252,11 @@ export const CHROME_HINT_MAX_PARTS = 32;
 export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   // A message of the page for the background. `document_id` names one attach of the page code (the module counts them), so a call from a document that a load left is refused, and a page that Back restores from the cache attaches again under a new id. A page waits on its first calls while it starts, so they may be older than the default.
   // `addon` is 1 for a document of another add-on, as chrome read it at the attach. A module that leaves it out runs no page code there.
-  page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
+  // `surface` is set for a sidebar panel (`surface_kind` 1) or popup (2) of another add-on: the `browserId` of its `<browser>`. `tab_id` is then the tab its window shows, `address` the add-on's origin with a slash and no path, and `surface_private` 1 for a private window, else 0. Chrome reads all of them, the page none.
+  page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int", surface: "optional_int", surface_kind: "optional_int", surface_private: "optional_int", address: "optional_text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
   // Chrome's word that the page code of `document_id` ended: its document hid or went away. A late one only ends a lock that already ended, so it keeps a long age.
-  page_gone: { args: { tab_id: "int", document_id: "int" }, reply: false, max_bytes: PAGE_GONE_BYTES, max_age_ms: PAGE_GONE_MAX_AGE_MS },
+  // With `surface`, `tab_id` is -1.
+  page_gone: { args: { tab_id: "int", document_id: "int", surface: "optional_int" }, reply: false, max_bytes: PAGE_GONE_BYTES, max_age_ms: PAGE_GONE_MAX_AGE_MS },
   // A forward leaf of the tree matched: `keys` holds the tokens of its path, joined by one space, and `count` the typed count or 0 for none. `repeat` is 1 for the repeat of a held key, which the router records as one press (`repeat` on its request); an older module sends none. The background matches the keys again against its own tree and runs the binding in the active tab. Chrome names no tab.
   run: { args: { keys: "text", count: "int", repeat: "optional_int" }, reply: true, max_bytes: RUN_BYTES },
   // One part of a session's targets: `targets` is a list of [id, left, top, width, height] in CSS pixels.
@@ -1299,7 +1303,8 @@ export const HELD_KEYS_TAKE_KIND = "held_keys.take";
 export const MAX_HELD_KEY_CHARS = 32;
 export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // A message of the background for the page, in place of `tabs.sendMessage`. `document_id` is the attach the tab's lock names, and the module refuses the push when another document holds the tab, so a push sent before a reload never reaches the next document. It is optional, so an older extension that sends none still reaches the tab's page.
-  page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
+  // With `surface`, `tab_id` is -1 and `document_id` is set, so a module that does not know the arg finds no tab.
+  page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text", surface: "optional_int" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
   // The pane calls change the window, so each expects a reply: the module answers with its refusal text when it cannot do the call. A resize step is 5 percent of the area around the pane. Each message is tiny, so one limit covers all.
   "pane.split_new_tab": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.split_next_tab": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
@@ -1349,6 +1354,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int", read: "optional_int", reload: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
   "devtools_hints.pick": { args: { session: "int", id: "int", rapid: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   "devtools_hints.clear": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
+  // Only to a session whose keys name their read.
+  "devtools_hints.reload": { args: { session: "int", read: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The keys of visual mode in DevTools, pushed with the key table and kept the same way. Each row maps a key to an op from the closed list, so the module moves and copies only the user's own selection. No text, selector or range comes or goes.
   "devtools.visual_keys": { args: { keys: "devtools_visual_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86_400_000 },
   // Opens one Firefox page from the fixed list, sent only to a module whose hello says `firefox_pages`. The module builds the address from its own table, so no address, query or fragment crosses the channel.
@@ -1530,8 +1537,9 @@ export type PageAnswer = { value?: unknown; error?: string };
 
 // Read-only data the in-page DesertFox needs whole, too big for a message: one key per part, written by the extension and rewritten when the part changes. The module reads each once and again on `storage.onChanged`, and never on a key press.
 // A snapshot is `{ v, value? }`. Every field but `v` is optional, and a reader ignores fields it does not know.
+// `surfaces`, on the config part alone, names the kinds of surface the module may attach to. Absent means none, so a newer module attaches nothing under an older extension. Only the module reads it: `validate_snapshot` drops it.
 export type SnapshotPart = "keymap" | "config" | "theme" | "which_key";
-export type Snapshot = { v: number; value?: unknown };
+export type Snapshot = { v: number; value?: unknown; surfaces?: readonly string[] };
 // No part goes past this, whatever its own cap.
 export const MAX_SNAPSHOT_BYTES = 512 * 1024;
 

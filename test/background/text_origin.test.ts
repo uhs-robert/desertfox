@@ -32,3 +32,12 @@ test("a sender with no tab has no origin, and a private tab's stays private", ()
   assert.equal(text_origin_of({ url: VAULT }, OWN), undefined);
   assert.deepEqual(text_origin_of({ url: VAULT, frameId: 0, tab: { url: VAULT, incognito: true } }, OWN), { is_private: true, from_addon: true });
 });
+
+test("a negative frame id is a panel or popup of another add-on, whatever its address and its tab say, and the tab record decides on private", () => {
+  for (const url of [WEB, undefined, "about:blank", `${OWN}help.html`]) {
+    for (const tab_url of [WEB, `${OWN}help.html`]) {
+      assert.deepEqual(text_origin_of({ url, frameId: -44, tab: { url: tab_url, incognito: false } }, OWN), ADDON, `${url} ${tab_url}`);
+      assert.deepEqual(text_origin_of({ url, frameId: -44, tab: { url: tab_url, incognito: true } }, OWN), { is_private: true, from_addon: true });
+    }
+  }
+});

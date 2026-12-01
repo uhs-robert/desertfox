@@ -103,13 +103,14 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `complete_items.ts`: `complete_items` answers the command line page with the lists it asks for (bookmarks, windows, folders, sessions, registers, engines), and `tab_rows_action` its row keys.
 - `first_install.ts`: opens the help page at Quick Start when `runtime.onInstalled` gives reason `install`. Nothing else opens it.
 - `tab_discard.ts`: the one place that calls `tabs.discard`.
-- `workspaces.ts`: the pure side of workspaces: the name and number registry, the reconcile, switch, close and move plans, and the reorder rule.
-- `workspace_browser.ts`: the Firefox side of workspaces: `WorkspaceDeps`, one turn queue per window, the commands' steps, the move between windows and the events `main.ts` wires.
+- `workspaces.ts`: the pure side of workspaces: the name and number registry, the reconcile, switch, close, move and unload plans, and the reorder rule.
+- `workspace_browser.ts`: the Firefox side of workspaces: `WorkspaceDeps`, one turn queue per window, the commands' steps, window moves, the unload pass and the events `main.ts` wires.
 - `media_actions.ts`: the `media` command across frames.
 - `media_quality.ts`: the `media_quality` rule.
 - `quality_levels.ts`: the `quality` bundle seen from the background, and the injections of the probe and of the bundle into one frame.
 - `tab_actions.ts`: the one place that mutes, pins, moves and reopens tabs in a container, each over a list of ids.
 - `browser_module.ts`: the state writer and hello reader for the optional browser module, kept in `storage.session`. It builds the which-key table of locked pages with `list_keys.ts`.
+- `surfaces.ts`: the sidebar panel or popup of another add-on as the sender of a page call: its frame id, what it may send and run, its session rows. No kind is on.
 - `browser_module_rpc.ts`: the background end of DesertFox's page code on a locked page: page calls through the message table, pushes in place of `tabs.sendMessage`, the snapshots.
 - `browser_module_page_keys.ts`: the page keys on a locked page: the heading list and pick that `sh` runs through the module (`heading.go` with no page), and the `register.read` reply for `<C-r>`.
 - `browser_module_line_hints.ts`: the typed `hint` line on a locked page (`;;`): asks the module for a start token and starts the page session.

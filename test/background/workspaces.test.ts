@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { default_name, leaving_groups, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, read_registry, reorder_numbers, with_ids, with_numbers } from "../../src/background/workspaces.ts";
-import type { WorkspaceEntry, WorkspaceTab } from "../../src/background/workspaces.ts";
+import { default_name, leaving_groups, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_unload, read_left_times, read_registry, reorder_numbers, with_ids, with_numbers } from "../../src/background/workspaces.ts";
+import type { LeftTimes, WorkspaceEntry, WorkspaceTab } from "../../src/background/workspaces.ts";
 import { browser_workspace_deps, create_workspaces, NO_WORKSPACES, picker_item, wire_workspace_events } from "../../src/background/workspace_browser.ts";
 import type { WorkspaceDeps } from "../../src/background/workspace_browser.ts";
+import { unload_left_tab } from "../../src/background/tab_discard.ts";
+import type { DiscardDeps } from "../../src/background/tab_discard.ts";
 import { WORKSPACES_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 
-type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; audible?: boolean; title?: string; split_id?: number | undefined; highlighted?: boolean; value?: string | undefined; reads_before_restore?: number };
+type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; audible?: boolean; title?: string; split_id?: number | undefined; sharing?: boolean; loading?: boolean; highlighted?: boolean; value?: string | undefined; reads_before_restore?: number };
 type Listener = (...args: never[]) => void;
 
 // A small Firefox with the measured behavior of 161 (docs/firefox-behavior.md, "Workspaces"): `tabs.hide` skips the active and pinned
@@ -17,6 +19,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
   let clock = 100;
   const state: FakeTab[] = tabs.map((tab, at) => ({ id: at + 1, window_id: 1, active: at === 0, pinned: false, hidden: false, discarded: false, last_accessed: at, group_id: -1, ...tab }));
   const previous_values = new Map<number, string>();
+  const left_values = new Map<number, LeftTimes>();
   const window_values = new Map<number, string>(windows.flatMap((window) => (window.value ? [[window.id, window.value] as [number, string]] : [])));
   const local = new Map<string, unknown>();
   if (registry) local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: registry });
@@ -35,7 +38,18 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     log,
     window_values,
     previous_values,
+    left_values,
     local,
+    now: 1_000_000_000,
+    left_writes: 0,
+    tag_reads: 0,
+    // Every tab Firefox was asked to unload. It answers when `before_discard` lets it, and keeps the tabs in `refused_discards` loaded.
+    discards: [] as number[],
+    refused_discards: new Set<number>(),
+    before_discard: undefined as ((id: number) => void | Promise<void>) | undefined,
+    // Runs before the unload reads the tab, after the pass checked the workspace.
+    before_unload: undefined as ((id: number) => void | Promise<void>) | undefined,
+    before_left_write: undefined as (() => void) | undefined,
     session,
     reads: 0,
     // How many times the registry was written through the deps, and what each write held. A reconcile heals a wrong number, so a race test
@@ -127,6 +141,25 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     visible: (window_id = 1) => state.filter((other) => other.window_id === window_id && !other.hidden).map((other) => other.id),
     value_of: (id: number) => tab(id)?.value,
   };
+  const unused = () => Promise.reject(new Error("The unload pass never calls this"));
+  const discard_deps: DiscardDeps = {
+    read_tab: async (id) => {
+      await yield_now();
+      const read = tab(id);
+      return read && { id, window_id: read.window_id, index: state.indexOf(read), active: read.active, audible: read.audible === true, discarded: read.discarded, hidden: read.hidden, pinned: read.pinned, sharing: read.sharing === true, in_split: (read.split_id ?? -1) !== -1, loading: read.loading === true };
+    },
+    discard: async (id) => {
+      await yield_now();
+      fake.discards.push(id);
+      await fake.before_discard?.(id);
+      const target = tab(id);
+      if (target && !target.active && !fake.refused_discards.has(id)) target.discarded = true;
+    },
+    tabs_in_window: unused,
+    alternate_of: unused,
+    activate: unused,
+    reload: unused,
+  };
   const deps: WorkspaceDeps = {
     window_of: async (window_id) => (await yield_now(), windows.find((window) => window.id === window_id)),
     normal_window_ids: async () => (await yield_now(), windows.filter((window) => !window.incognito).map((window) => window.id)),
@@ -134,6 +167,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       (await yield_now(), (fake.reads += 1), state.filter((other) => other.window_id === window_id).map(({ id, active, pinned, hidden, discarded, last_accessed, group_id }) => ({ id, active, pinned, hidden, discarded, last_accessed, group_id }))),
     read_tag: async (id) => {
       await yield_now();
+      fake.tag_reads += 1;
       const target = tab(id);
       if (!target) throw new Error("Invalid tab ID");
       if (target.reads_before_restore) {
@@ -154,6 +188,19 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     write_active: async (window_id, workspace) => void (await yield_now(), log.push(`window ${workspace}`), window_values.set(window_id, workspace)),
     read_previous: async (window_id) => (await yield_now(), previous_values.get(window_id)),
     write_previous: async (window_id, workspace) => void (await yield_now(), log.push(`previous ${workspace}`), previous_values.set(window_id, workspace)),
+    read_left: async (window_id) => (await yield_now(), structuredClone(left_values.get(window_id) ?? {})),
+    write_left: async (window_id, left) => {
+      await yield_now();
+      fake.before_left_write?.();
+      if (!windows.some((window) => window.id === window_id)) throw new Error("Invalid window ID");
+      fake.left_writes += 1;
+      left_values.set(window_id, structuredClone(left));
+    },
+    unload: async (tab_id, window_id) => {
+      await fake.before_unload?.(tab_id);
+      return unload_left_tab(discard_deps, tab_id, window_id);
+    },
+    now: () => fake.now,
     tab_facts: async (window_id) => {
       await yield_now();
       await fake.before_facts?.(window_id);
@@ -4099,4 +4146,396 @@ test("two windows that close into one pinned-only window at once open one new ta
   for (const name of ["mail", "news"]) assert.deepEqual(fake.state.filter((tab) => tab.value === id_of(name)).map((tab) => [tab.window_id, tab.hidden]), [[1, true]], name);
   assert.equal(fake.state.filter((tab) => tab.window_id === 1 && !tab.hidden && !tab.pinned).length, 1);
   assert_invariant(fake, 1);
+});
+
+const MINUTE = 60_000;
+const START = 1_000_000_000;
+const HOUR_AGO = START - 60 * MINUTE;
+
+test("the unload times that cannot be read are dropped", () => {
+  assert.deepEqual(read_left_times({ a: 5, b: 0, c: -1, d: Number.NaN, e: "5", f: Number.POSITIVE_INFINITY }), { a: 5, b: 0 });
+  for (const value of [undefined, null, "a", 5, [5]]) assert.deepEqual(read_left_times(value), {});
+});
+
+test("the unload plan takes the hidden loaded tabs of the workspaces left long enough ago, and no time of the shown or of a gone one", () => {
+  const tabs = [plain(1, { workspace: "shown", active: true }), plain(2, { workspace: "shown", hidden: true }), plain(3, { hidden: true }), plain(4, { hidden: true, discarded: true }), plain(5), plain(6, { hidden: true, pinned: true }), plain(7, { workspace: "fresh", hidden: true }), plain(8, { workspace: "new", hidden: true }), plain(9, { workspace: "done", hidden: true }), plain(10, { workspace: "ahead", hidden: true }), plain(11, { workspace: undefined, hidden: true })];
+  const left = { shown: 1, a: HOUR_AGO, fresh: HOUR_AGO + 1, done: 0, ahead: START + MINUTE, gone: 1 };
+  assert.deepEqual(plan_unload("shown", tabs, left, START, 60), {
+    left: { a: HOUR_AGO, fresh: HOUR_AGO + 1, new: START, done: 0, ahead: START },
+    due: [{ workspace: "a", left_at: HOUR_AGO, tab_ids: [3] }],
+  });
+  assert.deepEqual(plan_unload("shown", tabs, left, START, 0).due, []);
+  assert.deepEqual(plan_unload("a", [plain(1, { active: true }), plain(2, { workspace: "b", hidden: true, discarded: true })], { b: 1 }, START, 60), { left: { b: 1 }, due: [] });
+});
+
+// Window 1 shows "b" (tab 1) and hides "a" (tabs 2 to 4), which it left an hour ago.
+async function an_hour_left(hidden_tabs: Partial<FakeTab>[] = [{}, {}, {}], { extra = [] as Partial<FakeTab>[], left = { a: HOUR_AGO } as LeftTimes, listening = true, windows = [{ id: 1, incognito: false, value: "b" }] as { id: number; incognito: boolean; value?: string }[] } = {}) {
+  const tabs = [{ value: "b", active: true }, ...hidden_tabs.map((tab) => ({ value: "a", hidden: true, ...tab })), ...extra];
+  const registry = ["b", "a", "c", "d"].map((id, at) => ({ id, name: id, num: at + 1 }));
+  const harness = await started(tabs, { windows, registry }, { listening });
+  harness.fake.now = START;
+  if (Object.keys(left).length > 0) harness.fake.left_values.set(1, left);
+  const setting = { minutes: 60 };
+  const tick = () => harness.workspaces.unload_left(async () => setting.minutes);
+  const loaded = () => harness.fake.state.filter((tab) => tab.value === "a" && !tab.discarded).map((tab) => tab.id);
+  // Holds the discard of a tab, as a hung page does.
+  const hang = (id: number) => {
+    let answer = () => {};
+    let reached = () => {};
+    const hung = new Promise<void>((resolve) => (reached = resolve));
+    harness.fake.before_discard = (asked) => (asked === id ? new Promise<void>((resolve) => ((answer = resolve), reached())) : undefined);
+    return { hung, answer: () => answer() };
+  };
+  return { ...harness, setting, tick, loaded, hang };
+}
+
+test("a check unloads the hidden tabs of a workspace left an hour ago once, and nothing of one left a moment later", async () => {
+  const { fake, tick } = await an_hour_left([{}, {}, {}], { extra: [{ value: "c", hidden: true }], left: { a: HOUR_AGO, c: HOUR_AGO + 1 } });
+  await tick();
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[2, 3, 4], { a: 0, c: HOUR_AGO + 1 }]);
+  assert.deepEqual(fake.state.map((tab) => [tab.hidden, tab.value]), [[false, "b"], [true, "a"], [true, "a"], [true, "a"], [true, "c"]]);
+  assert_invariant(fake);
+});
+
+test("a computer that slept for hours unloads at the first check after it", async () => {
+  const { fake, tick } = await an_hour_left([{}], { left: { a: START - MINUTE } });
+  await tick();
+  assert.deepEqual(fake.discards, []);
+  fake.now += 3 * 60 * MINUTE;
+  await tick();
+  assert.deepEqual(fake.discards, [2]);
+});
+
+test("a restart keeps the times, and a pass it cut short is finished by the new background", async () => {
+  const { fake, deps, tick, hang } = await an_hour_left();
+  hang(3);
+  void tick();
+  await pass_turns(60);
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[2, 3], { a: HOUR_AGO }]);
+  fake.before_discard = undefined;
+  const restarted = create_workspaces(deps);
+  await restarted.unload_left(async () => 60);
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[2, 3, 3, 4], { a: 0 }]);
+});
+
+test("a hidden workspace with no time gets that of the next check and unloads an hour after it", async () => {
+  const { fake, tick } = await an_hour_left([{}], { left: {} });
+  await tick();
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[], { a: START }]);
+  fake.now += 60 * MINUTE;
+  await tick();
+  assert.deepEqual(fake.discards, [2]);
+});
+
+test("every way to leave a workspace stores the time and drops that of the shown one", async () => {
+  const ways: [string, (harness: Awaited<ReturnType<typeof an_hour_left>>) => Promise<unknown>, string][] = [
+    ["switch", ({ workspaces }) => workspaces.switch_to(1, "a"), "a"],
+    ["number", ({ workspaces }) => workspaces.go_to_number(1, 2), "a"],
+    ["last", ({ workspaces }) => workspaces.last(1), "a"],
+    ["open", ({ workspaces }) => workspaces.open(1, "a"), "a"],
+    ["followed tab", async ({ fake, settled }) => (fake.activate(2), settled()), "a"],
+    ["new", ({ workspaces }) => workspaces.create(1, "news"), "w1"],
+    ["last shown tab", ({ workspaces }) => workspaces.show_another(1, [1, 3]), "a"],
+    ["send that follows", ({ workspaces }) => workspaces.send(1, [3], "a", { follow: true }), "a"],
+  ];
+  for (const [way, leave, shown] of ways) {
+    const harness = await an_hour_left([{}], { extra: [{ value: "b" }] });
+    await leave(harness);
+    await harness.settled();
+    assert.equal(harness.fake.window_values.get(1), shown, way);
+    assert.deepEqual(harness.fake.left_values.get(1), shown === "a" ? { b: START } : { a: HOUR_AGO, b: START }, way);
+  }
+});
+
+test("a send of every shown tab to another window stores the time of the workspace the window leaves", async () => {
+  const { fake, workspaces } = await an_hour_left([{}], { extra: [{ id: 50, window_id: 2, active: true, value: "d" }, { id: 51, window_id: 2, hidden: true, value: "c" }], windows: [{ id: 1, incognito: false, value: "b" }, { id: 2, incognito: false, value: "d" }] });
+  await workspaces.send(1, [1], "c");
+  assert.deepEqual([fake.window_values.get(1), fake.left_values.get(1)], ["a", { b: START }]);
+});
+
+test("a crash before the time of a leave is written leaves none, and a refused write does not stop the switch", async () => {
+  const { fake, workspaces, tick } = await an_hour_left([{}]);
+  fake.before_left_write = () => {
+    throw new Error("refused");
+  };
+  await workspaces.switch_to(1, "a");
+  assert_invariant(fake);
+  fake.before_left_write = undefined;
+  await tick();
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[], { b: START }]);
+});
+
+test("a tab that loads and plays sound is tried again once it has loaded and is silent", async () => {
+  const { fake, tick, loaded } = await an_hour_left([{ loading: true, audible: true }]);
+  await tick();
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[], { a: HOUR_AGO }]);
+  Object.assign(fake.state[1]!, { loading: false, audible: false });
+  await tick();
+  assert.deepEqual([loaded(), fake.left_values.get(1)], [[], { a: 0 }]);
+});
+
+test("the leave times are read and written under one window value, and the unload asks Firefox about a hidden tab of the window only", async () => {
+  const values = new Map<string, unknown>();
+  const firefox_tab = { id: 5, windowId: 1, index: 0, active: false, pinned: false, hidden: true, discarded: false, status: "complete" };
+  const sessions = { getWindowValue: async (window_id: number, key: string) => values.get(`${window_id} ${key}`), setWindowValue: async (window_id: number, key: string, value: unknown) => void values.set(`${window_id} ${key}`, value) };
+  const tabs = { get: async () => firefox_tab, discard: async () => void (firefox_tab.discarded = true) };
+  Object.assign(globalThis, { browser: { sessions, tabs } });
+  try {
+    await browser_workspace_deps.write_left(1, { a: 5 });
+    assert.deepEqual([...values], [["1 workspace_left_at", { a: 5 }]]);
+    assert.deepEqual([await browser_workspace_deps.read_left(1), await browser_workspace_deps.read_left(2)], [{ a: 5 }, {}]);
+    values.set("1 workspace_left_at", "broken");
+    assert.deepEqual(await browser_workspace_deps.read_left(1), {});
+    firefox_tab.status = "loading";
+    assert.equal(await browser_workspace_deps.unload(5, 1), "loading");
+    firefox_tab.status = "complete";
+    await browser_workspace_deps.unload(5, 2);
+    assert.equal(firefox_tab.discarded, false);
+    assert.equal(await browser_workspace_deps.unload(5, 1), undefined);
+    assert.equal(firefox_tab.discarded, true);
+  } finally {
+    Reflect.deleteProperty(globalThis, "browser");
+  }
+});
+
+test("a tab that loads is taken by the next check, and the workspace is done only then", async () => {
+  const { fake, tick, loaded } = await an_hour_left([{}, { loading: true }, {}]);
+  await tick();
+  assert.deepEqual([loaded(), fake.left_values.get(1)], [[3], { a: HOUR_AGO }]);
+  fake.state.find((tab) => tab.id === 3)!.loading = false;
+  await tick();
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[2, 4, 3], { a: 0 }]);
+});
+
+test("tabs that share, play sound or sit in a split view stay loaded, and a page Firefox keeps is tried once for each leave", async () => {
+  const { fake, workspaces, tick, loaded } = await an_hour_left([{ sharing: true }, { audible: true }, { split_id: 7 }, { split_id: 7 }, {}, {}]);
+  fake.refused_discards.add(6);
+  await tick();
+  await tick();
+  assert.deepEqual([fake.discards, loaded(), fake.left_values.get(1)], [[6, 7], [2, 3, 4, 5, 6], { a: 0 }]);
+  await workspaces.switch_to(1, "a");
+  await workspaces.switch_to(1, "b");
+  assert.deepEqual(fake.left_values.get(1), { a: START });
+  fake.now += 60 * MINUTE;
+  fake.state.find((tab) => tab.id === 7)!.discarded = false;
+  await tick();
+  assert.ok(fake.discards.slice(2).includes(6) && fake.discards.slice(2).includes(7));
+});
+
+test("a tab that changes between the plan and its turn stays loaded", async () => {
+  const changes: [string, (fake: ReturnType<typeof fake_firefox>["fake"], tab: FakeTab) => void][] = [
+    ["pinned", (_fake, tab) => (tab.pinned = true)],
+    ["plays sound", (_fake, tab) => (tab.audible = true)],
+    ["shares", (_fake, tab) => (tab.sharing = true)],
+    ["joins a split view", (_fake, tab) => (tab.split_id = 7)],
+    ["loads", (_fake, tab) => (tab.loading = true)],
+    ["is shown", (_fake, tab) => (tab.hidden = false)],
+    ["is in another window and hidden there", (_fake, tab) => (tab.window_id = 2)],
+    ["closes", (fake, tab) => fake.remove(tab.id)],
+  ];
+  for (const [change, act] of changes) {
+    const { fake, tick } = await an_hour_left([{}, {}, {}], { listening: false, extra: [{ id: 50, window_id: 2, active: true }], windows: [{ id: 1, incognito: false, value: "b" }, { id: 2, incognito: false }] });
+    // After the pass checked the workspace and just before it reads the tab, so only that read can tell.
+    fake.before_unload = (id) => {
+      if (id === 3) act(fake, fake.state.find((tab) => tab.id === 3)!);
+    };
+    await tick();
+    assert.deepEqual(fake.discards, [2, 4], change);
+    assert.deepEqual(fake.left_values.get(1), { a: change === "loads" ? HOUR_AGO : 0 }, change);
+  }
+});
+
+test("a tab sent to another hidden workspace of the window during the pass stays loaded", async () => {
+  const { fake, workspaces, tick, hang } = await an_hour_left([{}, {}, {}], { extra: [{ value: "c", hidden: true }], left: { a: HOUR_AGO, c: START } });
+  const { hung, answer } = hang(2);
+  const pass = tick();
+  await hung;
+  await workspaces.send(1, [3], "c");
+  answer();
+  await pass;
+  assert.deepEqual([fake.discards, fake.value_of(3)], [[2, 4], "c"]);
+});
+
+test("a hidden workspace shown during the pass keeps the tabs not yet unloaded, and the switch does not wait for a hung page", async () => {
+  const { fake, workspaces, settled, tick, loaded, hang } = await an_hour_left();
+  const { hung, answer } = hang(2);
+  const pass = tick();
+  await hung;
+  await within_2s(workspaces.switch_to(1, "a"), "the switch waits for the discard");
+  // Left again at once, so the tabs are hidden again and only the time tells.
+  await within_2s(workspaces.switch_to(1, "b"), "the switch waits for the discard");
+  fake.now += 1;
+  answer();
+  await pass;
+  await settled();
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[2], { a: START }]);
+  assert.ok(loaded().includes(3));
+  assert_invariant(fake);
+});
+
+test("a pass that ends after the window left the workspace again does not mark the new leave as done", async () => {
+  const { fake, workspaces, tick, hang } = await an_hour_left([{}]);
+  const { hung, answer } = hang(2);
+  const pass = tick();
+  await hung;
+  await workspaces.switch_to(1, "a");
+  await workspaces.switch_to(1, "b");
+  answer();
+  await pass;
+  assert.deepEqual(fake.left_values.get(1), { a: START });
+});
+
+test("a hung page holds no key and no pass of another window, and no second pass starts in its own window", async () => {
+  const { fake, workspaces, tick, hang } = await an_hour_left([{}, {}], { extra: [{ id: 50, window_id: 2, active: true, value: "d" }, { id: 51, window_id: 2, hidden: true, value: "c" }], windows: [{ id: 1, incognito: false, value: "b" }, { id: 2, incognito: false, value: "d" }] });
+  fake.left_values.set(2, { c: HOUR_AGO });
+  const { hung, answer } = hang(2);
+  const pass = tick();
+  await hung;
+  await pass_turns(100);
+  assert.deepEqual([fake.discards.toSorted(), fake.left_values.get(2)], [[2, 51], { c: 0 }], "the pass of window 2 waits in the same check");
+  await within_2s(workspaces.switch_to(2, "c"), "the key of window 2 waits");
+  await within_2s(workspaces.switch_to(2, "d"), "the key of window 2 waits");
+  fake.left_values.set(2, { c: HOUR_AGO });
+  fake.state.find((tab) => tab.id === 51)!.discarded = false;
+  fake.discards.length = 0;
+  await within_2s(tick(), "the pass of window 2 waits");
+  assert.deepEqual(fake.discards, [51]);
+  answer();
+  await pass;
+  assert.deepEqual([fake.discards, fake.left_values.get(1), fake.left_values.get(2)], [[51, 3], { a: 0 }, { c: 0 }]);
+  await tick();
+  assert.deepEqual(fake.discards, [51, 3]);
+});
+
+test("two checks at once unload each tab once, and a pass that fails does not stop the next one", async () => {
+  const { fake, deps, tick } = await an_hour_left();
+  await Promise.all([tick(), tick()]);
+  assert.deepEqual(fake.discards, [2, 3, 4]);
+  fake.left_values.set(1, { a: HOUR_AGO });
+  for (const tab of fake.state) tab.discarded = false;
+  const { unload } = deps;
+  const { warn } = console;
+  console.warn = () => {};
+  deps.unload = () => Promise.reject(new Error("failed"));
+  await tick();
+  console.warn = warn;
+  deps.unload = unload;
+  await tick();
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[2, 3, 4, 2, 3, 4], { a: 0 }]);
+});
+
+test("each window unloads its own part of a workspace by its own time, and a dormant and a private window are not read or written", async () => {
+  const windows = [{ id: 1, incognito: false, value: "b" }, { id: 2, incognito: false, value: "d" }, { id: 3, incognito: false }, { id: 4, incognito: true, value: "x" }];
+  const { fake, tick } = await an_hour_left([{}], { listening: false, windows, extra: [{ id: 50, window_id: 2, active: true, value: "d" }, { id: 51, window_id: 2, hidden: true, value: "a" }, { id: 60, window_id: 3, hidden: true, value: "a" }, { id: 70, window_id: 4, hidden: true, value: "a" }] });
+  fake.left_values.set(2, { a: START - MINUTE });
+  for (const window_id of [3, 4]) fake.left_values.set(window_id, { a: HOUR_AGO });
+  await tick();
+  assert.deepEqual(fake.discards, [2]);
+  assert.deepEqual([1, 2, 3, 4].map((id) => fake.left_values.get(id)), [{ a: 0 }, { a: START - MINUTE }, { a: HOUR_AGO }, { a: HOUR_AGO }]);
+  fake.now += 59 * MINUTE;
+  await tick();
+  assert.deepEqual(fake.discards, [2, 51]);
+});
+
+test("a check of windows with no hidden loaded tab or no workspaces reads no tab value and writes nothing", async () => {
+  const { fake, tick } = await an_hour_left([{ discarded: true }], { listening: false, windows: [{ id: 1, incognito: false, value: "b" }, { id: 3, incognito: false }], extra: [{ id: 60, window_id: 3, hidden: true, value: "a" }] });
+  await tick();
+  assert.deepEqual([fake.tag_reads, fake.left_writes, fake.discards], [0, 0, []]);
+});
+
+test("a send into a hidden workspace starts its time anew, also after a finished pass and during one", async () => {
+  for (const left of [HOUR_AGO, 0]) {
+    const { fake, workspaces, tick } = await an_hour_left([{}], { left: { a: left }, extra: [{ value: "b" }] });
+    await workspaces.send(1, [3], "a");
+    await tick();
+    assert.deepEqual([fake.discards, fake.left_values.get(1)], [[], { a: START }], String(left));
+    fake.now += 60 * MINUTE;
+    await tick();
+    assert.deepEqual(fake.discards, [2, 3], String(left));
+  }
+  const { fake, workspaces, tick, hang } = await an_hour_left([{}, {}], { extra: [{ value: "b" }] });
+  const { hung, answer } = hang(2);
+  const pass = tick();
+  await hung;
+  await workspaces.send(1, [4], "a");
+  answer();
+  await pass;
+  assert.deepEqual(fake.discards, [2]);
+});
+
+test("a send into a workspace that another window hides starts its time anew there", async () => {
+  const { fake, workspaces, tick } = await an_hour_left([{}], { extra: [{ id: 50, window_id: 2, active: true, value: "d" }, { id: 51, window_id: 2, value: "d" }], windows: [{ id: 1, incognito: false, value: "b" }, { id: 2, incognito: false, value: "d" }] });
+  await workspaces.send(2, [51], "a");
+  await tick();
+  assert.deepEqual([fake.discards, fake.left_values.get(1)], [[], { a: START }]);
+});
+
+test("a workspace that moves to another window and back has no old time in either window", async () => {
+  const { fake, workspaces, tick } = await an_hour_left([{}], { extra: [{ id: 50, window_id: 2, active: true, value: "d" }], windows: [{ id: 1, incognito: false, value: "b" }, { id: 2, incognito: false, value: "d" }] });
+  // Window 2 hid it once, and the time of that stayed there.
+  fake.left_values.set(2, { a: HOUR_AGO });
+  await workspaces.move_out(1);
+  assert.deepEqual([fake.left_values.get(1), fake.left_values.get(2)], [{}, {}]);
+  assert.equal(fake.state.find((tab) => tab.id === 2)!.window_id, 2);
+  await tick();
+  assert.deepEqual([fake.discards, fake.left_values.get(2)], [[], { a: START }]);
+});
+
+test("a workspace that moves to another window during the pass keeps the tabs not yet unloaded", async () => {
+  const { fake, workspaces, tick, hang } = await an_hour_left([{}, {}], { extra: [{ id: 50, window_id: 2, active: true, value: "d" }], windows: [{ id: 1, incognito: false, value: "b" }, { id: 2, incognito: false, value: "d" }] });
+  const { hung, answer } = hang(2);
+  const pass = tick();
+  await hung;
+  await within_2s(workspaces.bring(2, "a"), "the move waits for the discard");
+  answer();
+  await pass;
+  assert.deepEqual(fake.discards, [2]);
+  assert_invariant(fake, 2);
+});
+
+test("with the setting 0 nothing unloads, and a lower setting takes what is then due", async () => {
+  const { fake, setting, tick } = await an_hour_left([{}], { left: { a: START - 10 * MINUTE }, extra: [{ value: "c", hidden: true }] });
+  setting.minutes = 0;
+  await tick();
+  assert.deepEqual([fake.discards, fake.left_writes], [[], 0]);
+  setting.minutes = 60;
+  await tick();
+  assert.deepEqual(fake.discards, []);
+  setting.minutes = 5;
+  await tick();
+  assert.deepEqual(fake.discards, [2]);
+});
+
+test("a setting changed to 0 or raised during the pass stops it, and a lowered one does not", async () => {
+  for (const [minutes, discards] of [[0, [2]], [120, [2]], [5, [2, 3]]] as const) {
+    const { fake, setting, tick, hang } = await an_hour_left([{}, {}]);
+    const { hung, answer } = hang(2);
+    const pass = tick();
+    await hung;
+    setting.minutes = minutes;
+    answer();
+    await pass;
+    assert.deepEqual([fake.discards, fake.left_values.get(1)], [[...discards], { a: minutes === 5 ? 0 : HOUR_AGO }]);
+  }
+});
+
+test("a window that closes during the pass ends it without an error", async () => {
+  const { fake, tick, hang } = await an_hour_left([{}, {}], { extra: [{ id: 50, window_id: 2, active: true }], windows: [{ id: 1, incognito: false, value: "b" }, { id: 2, incognito: false }] });
+  const { hung, answer } = hang(2);
+  const pass = tick();
+  await hung;
+  await fake.close_window(1);
+  fake.left_values.delete(1);
+  answer();
+  await within_2s(pass, "the pass never ends");
+  assert.deepEqual(fake.discards, [2]);
+});
+
+test("an unload changes no count, number or name of a workspace and leaves the reconcile nothing to do", async () => {
+  const { fake, workspaces, tick, names } = await an_hour_left();
+  const before = [await workspaces.rows(1), names()];
+  await tick();
+  assert.deepEqual([await workspaces.rows(1), names()], before);
+  const { tag, untag, show, hide } = plan_reconcile("b", fake.state.map((tab) => ({ ...tab, workspace: tab.value })));
+  assert.deepEqual([tag, untag, show, hide], [[], [], [], []]);
 });

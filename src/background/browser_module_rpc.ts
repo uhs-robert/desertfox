@@ -1,14 +1,17 @@
 // The background end of DesertFox's own page code on a locked page (the PDF viewer, Reader View, another add-on's tab page and the rest), where the browser module runs `content.js` and the bundles in a sandbox (`src/content/locked_shim.ts`).
 // It answers the page's calls through the message table, stands in for `tabs.sendMessage` to such a tab, and keeps the snapshots of read-only data the page needs whole. Nothing is written or served while the `browser_module_pages` setting is off.
+// A sidebar panel or popup of another add-on (`surfaces.ts`) calls through the same kinds, on a path of its own that takes nothing from a tab's.
 // Every call is foreign input from chrome storage: the base channel (`browser_module.ts`) checks the envelope and the size, this file checks the message and builds the sender itself.
 
-import type { ModuleArgs, ModuleReply, ModuleStatus, PageAnswer, SnapshotPart } from "../shared/browser_module_protocol.ts";
+import type { ModuleArgs, ModuleReply, ModuleStatus, PageAnswer, Snapshot, SnapshotPart } from "../shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, json_bytes, locked_route_of, MAX_ERROR_CHARS, MAX_STATE_TABS, snapshot_cap, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY } from "../shared/prefix_tree.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { best_effort, keep_chain } from "../shared/swallow.ts";
+import { create_surface_rows, is_surface_id, REFUSED_SURFACE_MESSAGE, SURFACE_KINDS_ON, surface_frame_of, surface_kind_of_code, surface_of_frame, surface_route_of } from "./surfaces.ts";
+import type { SurfaceKind } from "./surfaces.ts";
 
 type SessionStorage = Pick<typeof browser.storage.session, "get" | "set" | "remove">;
 type Sender = browser.runtime.MessageSender;
@@ -16,6 +19,10 @@ type Sent = { ok: true; id: string } | { ok: false; problem: string };
 // What the locked tabs key holds per tab: the address and document of the page code's first call, and the documents that later loads left.
 type LockedTab = { url?: string; document_id?: number; left?: number[] };
 const LEFT_DOCUMENTS_KEPT = 8;
+// The args of a surface's page call (`surfaces.ts`), whose shapes the kind row checked. Any of the optional ones can be missing.
+type SurfaceCall = { tab_id: number; document_id: number; message: string; addon?: number; surface?: number; surface_kind?: number; surface_private?: number; address?: string };
+// Where a push goes. A surface's `tab_id` is -1.
+type PushTarget = { tab_id: number; document_id: number; surface?: number };
 
 // Whether both settings are on in the stored config status, for the reason `module_setting_on` gives.
 export async function pages_setting_on(storage: Pick<typeof browser.storage.local, "get">): Promise<boolean> {
@@ -39,6 +46,8 @@ export type BrowserModuleRpcDeps = {
   is_on: () => Promise<boolean>;
   // Whether page code may run on the tab pages of other add-ons, which `is_on` alone does not say.
   addons_on: () => Promise<boolean>;
+  // The kinds of surface that may call. `SURFACE_KINDS_ON` when absent.
+  surface_kinds_on?: readonly SurfaceKind[];
   // The address every page of DesertFox starts with. Page code never runs there.
   own_base: string;
   // Drops the tab's mode record, whose `live` mark keeps the module's keys off the tab.
@@ -73,6 +82,9 @@ export const runs_page_code = (address: string): boolean => address.startsWith("
 // A page of an add-on. Its blob:, about:blank and view-source: documents have other addresses and never count.
 const is_addon_address = (address: string): boolean => address.startsWith("moz-extension://");
 
+// The address of a surface: the add-on's origin alone, so no path of a vault is stored or matched.
+const ADDON_ORIGIN = /^moz-extension:\/\/[0-9a-f-]{36}\/$/;
+
 const answer_text = (answer: PageAnswer): string => {
   try {
     return JSON.stringify(answer);
@@ -94,7 +106,7 @@ async function answer_of(run: () => Promise<unknown> | undefined | void): Promis
 
 export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
   // The page's answers to pushes that are on their way, by the push's message id. In memory only, as the promise of a `tabs.sendMessage` is.
-  const waiting = new Map<string, { tab_id: number; document_id: number; resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  const waiting = new Map<string, PushTarget & { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
 
   // Whether page code may run on the page at `address` now.
   const runs_on = async (address: string): Promise<boolean> =>
@@ -142,9 +154,30 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     entry?.reject(new Error(why));
   };
   const drop_waiting = (tab_id: number | undefined, why: string): void => {
-    if (tab_id === undefined) epoch += 1;
-    else loads.set(tab_id, (loads.get(tab_id) ?? 0) + 1);
-    for (const [id, entry] of [...waiting]) if (tab_id === undefined || entry.tab_id === tab_id) settle_waiting(id, why);
+    if (tab_id === undefined) {
+      epoch += 1;
+      surface_epoch += 1;
+    } else loads.set(tab_id, (loads.get(tab_id) ?? 0) + 1);
+    for (const [id, entry] of [...waiting]) if (tab_id === undefined || is_for_tab(entry, tab_id)) settle_waiting(id, why);
+  };
+  // No fact about a tab ends a wait of a surface.
+  const is_for_tab = (entry: PushTarget, tab_id: number): boolean => entry.surface === undefined && entry.tab_id === tab_id;
+
+  const surface_kinds_on = deps.surface_kinds_on ?? SURFACE_KINDS_ON;
+  const surfaces_on = async (): Promise<boolean> => surface_kinds_on.length > 0 && (await deps.is_on()) && (await deps.addons_on());
+  const surface_rows = create_surface_rows(deps.session);
+  // What `loads` and `epoch` are for a tab: the documents that came and went in each surface, and every end of all surfaces.
+  const surface_turns = new Map<number, number>();
+  let surface_epoch = 0;
+  const settle_surface_waits = (surface: number | undefined, why: string, document_id?: number): void => {
+    for (const [id, entry] of [...waiting]) {
+      if (entry.surface !== undefined && (surface === undefined || entry.surface === surface) && (document_id === undefined || entry.document_id === document_id)) settle_waiting(id, why);
+    }
+  };
+  const drop_surface_waiting = (surface: number | undefined, why: string): void => {
+    if (surface === undefined) surface_epoch += 1;
+    else surface_turns.set(surface, (surface_turns.get(surface) ?? 0) + 1);
+    settle_surface_waits(surface, why);
   };
 
   // No lock outlives the module: with no module to read the pushes, a locked tab is an ordinary tab again.
@@ -155,6 +188,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     locked_urls.clear();
     return in_turn(async () => {
       if (Object.keys(await read_locked()).length > 0) await deps.session.remove(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY);
+      await surface_rows.clear();
     });
   };
 
@@ -171,11 +205,14 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
   };
 
   // Chrome's word that a document's page code ended (pagehide, or its window went away). Only chrome sees documents, so only this ends a lock: the tab's load events also fire for a page that stays. The id goes on the tab's left list, and a lock it held ends. A push of the module may come twice, and the second changes nothing.
-  const page_gone = (args: ModuleArgs): Promise<void> =>
+  const page_gone = (args: ModuleArgs): Promise<void> => {
+    const { tab_id, document_id, surface } = args as { tab_id: number; document_id: number; surface?: number };
+    return surface === undefined ? tab_page_gone(tab_id, document_id) : surface_gone(surface, document_id);
+  };
+  const tab_page_gone = (tab_id: number, document_id: number): Promise<void> =>
     in_turn(async () => {
-      const { tab_id, document_id } = args as { tab_id: number; document_id: number };
       // Its pushes get no answer from a page that is gone. A newer document's pushes stay.
-      for (const [id, entry] of [...waiting]) if (entry.tab_id === tab_id && entry.document_id === document_id) settle_waiting(id, "the page went away");
+      for (const [id, entry] of [...waiting]) if (is_for_tab(entry, tab_id) && entry.document_id === document_id) settle_waiting(id, "the page went away");
       const locked = await read_locked();
       const entry = locked[tab_id];
       const newer_document = entry?.document_id !== undefined && entry.document_id !== document_id;
@@ -194,8 +231,66 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       await deps.session.set({ [BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY]: { ...locked, [tab_id]: newer_document ? { ...entry, left } : { left } } });
     });
 
+  // The same word for a surface. It never reads or writes a tab's record, lock or waits.
+  const surface_gone = (surface: number, document_id: number): Promise<void> =>
+    in_turn(async () => {
+      if (!is_surface_id(surface)) return;
+      const is_current = (await surface_rows.live_document_of(surface)) === document_id;
+      if (is_current) drop_surface_waiting(surface, "the page went away");
+      // A late word about a replaced document must not refuse a push on its way to the newer one.
+      else settle_surface_waits(surface, "the page went away", document_id);
+      if (await surfaces_on()) await surface_rows.leave(surface, document_id);
+    });
+
+  const window_removed = (window_id: number): Promise<void> =>
+    in_turn(async () => {
+      for (const surface of await surface_rows.forget_window(window_id)) drop_surface_waiting(surface, "the window closed");
+    });
+
+  const mark_surface = (surface: number, kind: SurfaceKind, document_id: number, tab: browser.tabs.Tab, epoch_at_start: number): Promise<boolean> =>
+    in_turn(async () => {
+      // A call that started before the surfaces ended must not bring one back, nor one whose window closed meanwhile.
+      if (epoch_at_start !== surface_epoch || !(await surfaces_on()) || (await deps.get_tab(tab.id!)) === undefined) return false;
+      const { ok, changed } = await surface_rows.enter(surface, { kind, document_id, window_id: tab.windowId });
+      if (changed) drop_surface_waiting(surface, "the page went away");
+      return ok;
+    });
+
+  // A page call that names a surface. It answers every refusal as an error answer, because the base channel puts no text of a throw in its reply.
+  // It shares no check with a tab's call: the lock, the loads and the top document are facts about the context tab, and a lock set here would lock a web tab.
+  const surface_call = async (args: SurfaceCall): Promise<PageAnswer> => {
+    const { tab_id, document_id, message, addon, surface, surface_private, address } = args;
+    const epoch_at_start = surface_epoch;
+    const kind = surface_kind_of_code(args.surface_kind);
+    if (!is_surface_id(surface) || kind === undefined || !surface_kinds_on.includes(kind)) return { error: "DesertFox's page code does not run on this page" };
+    if (addon !== 1 || address === undefined || !ADDON_ORIGIN.test(address) || address === deps.own_base) return { error: "DesertFox's page code does not run on this page" };
+    if (!(await surfaces_on())) return { error: "the setting for page code on this page is off" };
+    const request = page_message_of(message);
+    if (request === undefined) return { error: "the message is not one a locked page may send" };
+    const tab = await deps.get_tab(tab_id);
+    if (tab === undefined || tab.id !== tab_id) return { error: "no such tab" };
+    // The stores part private text by the context tab, so a panel it does not speak for writes to none of them.
+    if (surface_private !== (tab.incognito ? 1 : 0)) return { error: "the panel and its tab differ in privacy" };
+    const marked = await mark_surface(surface, kind, document_id, tab, epoch_at_start);
+    // The surfaces can end while the mark reads, and the handler's write cannot be undone by the check after it.
+    if (!marked || epoch_at_start !== surface_epoch) return { error: "the page went away" };
+    const route = surface_route_of(request.type);
+    if (route === "silent") return {};
+    if (route === "refuse") return { value: REFUSED_SURFACE_MESSAGE };
+    // No `id`, as for a tab's call, and no `documentId`: the top document of the context tab is another page.
+    const sender = { tab, frameId: surface_frame_of(surface), url: address } as Sender;
+    // `from_line` would aim a key at the frame that the context tab's line was opened for.
+    const { from_line: _, ...kept } = request;
+    const answer = await answer_of(() => deps.dispatch("url" in kept ? { ...kept, url: address } : kept, sender));
+    // The answer can hold page text, so it goes nowhere once the setting is off or its page went.
+    const still_there = (await surfaces_on()) && epoch_at_start === surface_epoch && (await surface_rows.live_document_of(surface)) === document_id;
+    return still_there ? answer : { error: "the page went away" };
+  };
+
   // The base runs this outside its queue, so the dispatch may send to the same tab. The text it returns is the reply's value.
   const page_call = async (args: ModuleArgs): Promise<string> => {
+    // Any of the surface's facts makes it a surface's call, so a broken one never passes for a call of the tab.
+    if (["surface", "surface_kind", "surface_private", "address"].some((name) => args[name] !== undefined)) return answer_text(await surface_call(args as SurfaceCall));
     // The kind row checked the arg shapes: `tab_id` and `document_id` are whole numbers and `message` text.
     const { tab_id, document_id, message, addon } = args as { tab_id: number; document_id: number; message: string; addon?: number };
     const load_at_start = loads.get(tab_id) ?? 0;
@@ -255,25 +350,48 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     // The document whose first call locked the tab. None once chrome said it is gone.
     const document_id = (await read_locked())[tab_id]?.document_id;
     if (document_id === undefined) throw new Error("the page went away");
+    return push_to({ tab_id, document_id }, message, page_left, () => epoch !== epoch_at_start);
+  };
+
+  const is_live_surface = async (frame_id: number): Promise<boolean> => {
+    const surface = surface_of_frame(frame_id);
+    return surface !== undefined && (await surfaces_on()) && (await surface_rows.live_document_of(surface)) !== undefined;
+  };
+
+  // In place of `tabs.sendMessage` for a surface. Nothing stands in for a surface that is gone.
+  const send_to_surface = async (frame_id: number, message: unknown): Promise<unknown> => {
+    const surface = surface_of_frame(frame_id);
+    if (surface === undefined) throw new Error("no such panel or popup");
+    const turn_at_start = surface_turns.get(surface) ?? 0;
+    const epoch_at_start = surface_epoch;
+    if (!(await surfaces_on())) throw new Error("the setting for page code on this page is off");
+    const document_id = await surface_rows.live_document_of(surface);
+    if (document_id === undefined) throw new Error("the page went away");
+    const ended = () => surface_epoch !== epoch_at_start;
+    return push_to({ tab_id: -1, document_id, surface }, message, () => ended() || (surface_turns.get(surface) ?? 0) !== turn_at_start, ended);
+  };
+
+  // `page_left`: the document went, or every page did (`all_ended`), since the caller read where to send.
+  const push_to = async (to: PushTarget, message: unknown, page_left: () => boolean, all_ended: () => boolean): Promise<unknown> => {
     let answer: Promise<unknown> | undefined;
     let wait_id: string | undefined;
     // The wait is set before the module can see the push, so a fast reply finds it. A load or a setting off during the send sets none and leaves the push unwritten, so the next document never gets it.
     const on_id = (id: string): boolean => {
       if (page_left()) return false;
       wait_id = id;
-      answer = new Promise<unknown>((resolve, reject) => waiting.set(id, { tab_id, document_id, resolve, reject }));
+      answer = new Promise<unknown>((resolve, reject) => waiting.set(id, { ...to, resolve, reject }));
       // A load can reject it before this function hands it back. The caller still gets the rejection.
       void best_effort(answer);
       return true;
     };
     let sent: Awaited<ReturnType<BrowserModuleRpcDeps["send"]>>;
     try {
-      sent = await deps.send("page_push", { tab_id, document_id, message: JSON.stringify(message) }, on_id);
+      sent = await deps.send("page_push", { ...to, message: JSON.stringify(message) }, on_id);
     } catch (error) {
       if (wait_id !== undefined) settle_waiting(wait_id, error_text(error));
       throw error;
     }
-    if (answer === undefined && page_left()) throw new Error(epoch === epoch_at_start ? "the page went away" : "the browser_module_pages setting is off");
+    if (answer === undefined && page_left()) throw new Error(all_ended() ? "the browser_module_pages setting is off" : "the page went away");
     if (!sent.ok || answer === undefined) {
       if (wait_id !== undefined) settle_waiting(wait_id, sent.ok ? "the push was not sent" : sent.problem);
       throw new Error(sent.ok ? "the push was not sent" : sent.problem);
@@ -298,11 +416,16 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       drop_waiting(undefined, "the browser_module_pages setting is off");
       locked_urls.clear();
       await deps.session.remove([...SNAPSHOT_PART_NAMES.map((part) => SNAPSHOT_PARTS[part].key), BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY]);
+      await surface_rows.clear();
       return;
+    }
+    if (!(await deps.addons_on())) {
+      drop_surface_waiting(undefined, "the browser_module_addons setting is off");
+      await surface_rows.clear();
     }
     for (const part of parts) {
       const value = await deps.read_part[part]();
-      const snapshot = { v: BROWSER_MODULE_PROTOCOL_VERSION, ...(value !== undefined && { value }) };
+      const snapshot: Snapshot = { v: BROWSER_MODULE_PROTOCOL_VERSION, ...(value !== undefined && { value }), ...(part === "config" && surface_kinds_on.length > 0 && { surfaces: surface_kinds_on }) };
       if (validate_snapshot(part, snapshot).ok) await deps.session.set({ [SNAPSHOT_PARTS[part].key]: snapshot });
       else {
         warn_if_over_cap(part, snapshot);
@@ -318,6 +441,9 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     push_answered,
     is_locked_tab,
     send_to_locked_tab,
+    is_live_surface,
+    send_to_surface,
+    window_removed,
     // Run at each background start. A setting change runs it too, through `storage_changed`.
     sync: () => sync_parts(SNAPSHOT_PART_NAMES),
     storage_changed(changes: Record<string, unknown>, area: string): void {

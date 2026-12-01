@@ -104,6 +104,7 @@ export function create_snippets(registry: Registry, deps: SnippetDeps, router_de
           ...(entry.params === undefined ? {} : { params: entry.params }),
           ...(entry.modes === undefined ? {} : { modes: entry.modes }),
           runs_in: "background",
+          user_code: true,
           run: (context, args) => run_snippet(entry, context, args, 1),
         });
         entries_by_id.set(entry.id, entry);

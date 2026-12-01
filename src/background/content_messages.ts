@@ -14,6 +14,7 @@ import { requirement_lookup, site_engine_for, with_site_engines } from "./availa
 import { list_keys } from "./list_keys.ts";
 import { is_scan_request } from "./find_scan.ts";
 import { answer_register_request, browser_register_store } from "./register_store.ts";
+import { is_surface_frame } from "./surfaces.ts";
 import { text_origin_of } from "./text_origin.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
@@ -106,12 +107,15 @@ export const content_handlers = (deps: ContentDeps) => {
     run: {
       from: "any",
       run: (request, sender) => {
-        if (sender.tab?.id !== undefined && sender.frameId !== undefined) void media_discovery.key_ran(sender.tab.id, sender.frameId, request.mode).catch(warn_and_go("media_discovery.key_ran"));
+        // A surface is no frame of its tab, and no line of that tab is its line.
+        const in_surface = is_surface_frame(sender.frameId);
+        const from_line = request.from_line === true && !in_surface;
+        if (sender.tab?.id !== undefined && sender.frameId !== undefined && !in_surface) void media_discovery.key_ran(sender.tab.id, sender.frameId, request.mode).catch(warn_and_go("media_discovery.key_ran"));
         // Noted before the first await, so the order is the order the messages arrived in. A run that holds `tab.act` as well is not noted: its action would wait on its own run.
         const ids = request.invocations.map((invocation) => invocation.id);
         const noted_run = sender.tab?.id !== undefined && ids.includes("tab.visual") && !ids.includes("tab.act") ? deps.tab_visual.note_run(sender.tab.id) : undefined;
         const answer = get_config().then(async (config) => {
-          const asker = request.from_line === true ? await asker_of(sender) : undefined;
+          const asker = from_line ? await asker_of(sender) : undefined;
           // Read before the panel's record goes. The sender is the browser's word, so a page that leaves `from_line` out still counts.
           const from_addon = await line_is_from_addon(sender, asker);
           // The panel's line has no tab, and runs its command from the tab it was opened over.
@@ -120,9 +124,9 @@ export const content_handlers = (deps: ContentDeps) => {
           // Enter ends the panel's line. Its command can open a new panel, which the record must not outlive.
           if (from_recorded_panel) await deps.cmdline_panel.closed(sender);
           const tab_id = sender.tab?.id ?? panel_tab_id;
-          await macro_replay.wait_unless_from(tab_id);
+          await macro_replay.wait_unless_from(in_surface ? undefined : tab_id);
           // A line drawn in the top frame for a subframe's keys runs its command in that subframe, if that frame is still there.
-          const frame_id = (request.from_line === true ? await cmdline.target_of(tab_id) : undefined) ?? sender.frameId;
+          const frame_id = (from_line ? await cmdline.target_of(tab_id) : undefined) ?? sender.frameId;
           const page = sender.tab?.url ? { url: sender.tab.url, ...(sender.tab.title ? { title: sender.tab.title } : {}) } : undefined;
           const settled = with_site_engines(request.invocations, config.search_engines, page);
           if ("unfit_letter" in settled) {
@@ -135,13 +139,13 @@ export const content_handlers = (deps: ContentDeps) => {
             mode: request.mode,
             may_prompt: true,
             ...(request.repeat === true && { repeat: true as const }),
-            ...(request.from_hints === true && request.invocations.length === 1 && request.invocations[0]?.id === "open.url" ? { skip_repeat: true } : {}),
+            ...(in_surface || (request.from_hints === true && request.invocations.length === 1 && request.invocations[0]?.id === "open.url") ? { skip_repeat: true } : {}),
             ...(tab_id === undefined ? {} : { sender_tab_id: tab_id }),
             ...(frame_id === undefined ? {} : { frame_id }),
             // The panel's page is web-accessible, so `is_own_page` refuses it, and its record stands for the trust.
             ...(!deps.is_own_page(sender) && !from_recorded_panel && { from_page: true }),
             ...(from_addon && { from_addon }),
-            ...(request.from_line === true && { from_line: true as const }),
+            ...(from_line && { from_line: true as const }),
             ...(from_recorded_panel && { from_panel: true as const }),
             ...(noted_run !== undefined && { noted_run }),
           });
@@ -279,6 +283,8 @@ export const content_handlers = (deps: ContentDeps) => {
     read_keymap_state: {
       from: "any",
       run: async (request, sender) => {
+        // The page draws its own badge there, and the holds, the recording and the bar are the tab's.
+        if (is_surface_frame(sender.frameId)) return sender.url === undefined ? undefined : { address: sender.url };
         const tab_id = sender.tab?.id;
         const address = sender.tab?.url;
         if (tab_id === undefined || address === undefined || !(await deps.is_locked_tab(tab_id))) return undefined;
@@ -295,7 +301,7 @@ export const content_handlers = (deps: ContentDeps) => {
     find_scan: {
       from: "any",
       // A request that is no scan gets no answer. The sender's type leaves that out, because the content script always sends a well-formed scan.
-      run: (request, sender) => (is_scan_request(request) ? deps.find_scan.answer(request, `${sender.tab?.id}:${sender.frameId}`) : (undefined as never)),
+      run: (request, sender) => (is_scan_request(request) ? deps.find_scan.answer(request, is_surface_frame(sender.frameId) ? `${sender.frameId}` : `${sender.tab?.id}:${sender.frameId}`) : (undefined as never)),
     },
     image_action: { from: "any", run: (request, sender) => is_picked_capture(request) ? capture_picked_in_browser(request, { tab_id: sender.tab?.id, frame_id: sender.frameId, document_id: (sender as { documentId?: string }).documentId }) : run_image_action(image_deps, request, { incognito: sender.tab?.incognito === true, cookie_store_id: sender.tab?.cookieStoreId }) },
     inspect_pick: { from: "any", run: (_request, sender) => (sender.tab?.id === undefined ? Promise.resolve({ ok: false as const, message: "No tab to inspect" }) : inspect_relay.pick(sender.tab.id)) },

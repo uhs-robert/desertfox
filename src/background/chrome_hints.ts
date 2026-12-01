@@ -396,7 +396,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
           return;
         }
         if (await deps.key_line()) session.key_line = true;
-        if (session.surface === undefined && !letters.includes("r") && (await deps.module_reloads())) session.reloads = true;
+        if (!letters.includes("r") && (await deps.module_reloads())) session.reloads = true;
         await write(session);
         await send_draw(session, { typed: "", ids: session.labels.map(([id]) => id) });
       }),
@@ -436,10 +436,12 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         const step = token === undefined ? undefined : key_step(session.labels, texts_by_label(session), session.tokens ?? [], token);
         if (step === undefined) return void (await write(session));
         if ("reload" in step) {
-          if (session.reloads) session.asked_read = session.last_asked = Math.max(session.last_read ?? 0, session.last_asked ?? 0) + 1;
+          // A DevTools session says with its key that it reads again. A module with `hint_reload` can have DevTools code that does not.
+          const reloads = session.reloads && (session.surface !== "devtools" || args.read !== undefined);
+          if (reloads) session.asked_read = session.last_asked = Math.max(session.last_read ?? 0, session.last_asked ?? 0) + 1;
           await write(session);
           // Not awaited in the turn, as a pick: the read's targets must not wait for this reply.
-          if (session.reloads) void reload(session);
+          if (reloads) void reload(session);
           return;
         }
         if ("rapid_toggle" in step) {

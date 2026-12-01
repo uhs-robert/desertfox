@@ -61,6 +61,7 @@ const EXPECTATIONS: Record<string, string> = {
   browser_module_pages: "true or false",
   browser_module_addons: "true or false",
   completion_all_windows: "true or false",
+  workspace_unload_minutes: "a whole number of minutes, from 0 to 10080",
   item_navigator: '"shipped", true or false',
   item_hover: "true or false",
   item_select: '"off" or "arrows"',
@@ -206,6 +207,7 @@ const ACCEPTS: Record<string, unknown[]> = {
   browser_module_pages: [true, false],
   browser_module_addons: [true, false],
   completion_all_windows: [true, false],
+  workspace_unload_minutes: [0, 60, 10080],
   item_navigator: ["shipped", true, false],
   item_hover: [true, false],
   item_select: ["off", "arrows"],
@@ -290,6 +292,7 @@ const REFUSES: Record<string, unknown[]> = {
   browser_module_pages: ["true", 1],
   browser_module_addons: ["true", 1],
   completion_all_windows: ["true", 1],
+  workspace_unload_minutes: [-1, 10081, 1.5, "60"],
   item_navigator: ["true", "Shipped", 1],
   item_hover: ["true", 1],
   item_select: ["on", "Arrows", 1, true],
@@ -419,6 +422,7 @@ test("the defaults stay the same", () => {
     browser_module_pages: true,
     browser_module_addons: true,
     completion_all_windows: false,
+    workspace_unload_minutes: 60,
     item_navigator: "shipped",
     item_hover: true,
     item_select: "off",
@@ -485,7 +489,7 @@ test("the editor schema matches its output before #85, apart from the listed cha
   // Removed: no setting can turn the first-install Quick Start page off.
   delete properties.open_quick_start_on_install;
   // Settings added since the fixture was taken.
-  for (const name of ["item_navigator", "item_hover", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
+  for (const name of ["item_navigator", "item_hover", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale", "workspace_unload_minutes"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
   // #620 rewrote every description for a first-time reader.
   const described_now = settings_schema(all_commands).properties as Record<string, { description: string }>;
   for (const [name, property] of Object.entries(properties as Record<string, { description?: string | undefined }>)) property.description = described_now[name]?.description;
