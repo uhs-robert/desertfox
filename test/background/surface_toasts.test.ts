@@ -61,6 +61,7 @@ const TOASTS: Record<string, { run: Parameters<typeof said>[1]; in_panel: string
     in_panel: "Searched the tab info",
     on_page: "3/17 info",
   },
+  "a value read from a source": { run: (ctx) => command("workspace.rename", { name: "the tab's title" })({ ...ctx, from_source: true } as never), in_panel: "Done", on_page: `Workspace ${STORED} is now the tab's title` },
   "the config reloaded": { run: (ctx, toast) => toast(ctx, config_toast(ctx, { config_dir: `/home/${STORED}`, warnings: 1 })), in_panel: "Config reloaded, with 1 warning(s) on the Help page", on_page: `Config reloaded from /home/${STORED}, with 1 warning(s) on the Help page` },
 };
 

@@ -30,7 +30,7 @@ import type { SelectionAskDeps } from "./selection_ask.ts";
 import { browser_jump_store } from "./jump_store.ts";
 import { in_browser_is_other_addon_page } from "./text_origin.ts";
 import type { SnippetDeps } from "./snippets.ts";
-import { is_surface_frame } from "./surfaces.ts";
+import { is_surface_frame, toast_text } from "./surfaces.ts";
 import { ignore_refusal, refused_as } from "../shared/swallow.ts";
 
 declare const browser: MessagingBrowser;
@@ -83,8 +83,10 @@ export async function send_to_tab<R extends BackgroundToContent>(tab_id: number,
 export const send_editor_done = (tab_id: number, frame_id: number, message: EditorDone): Promise<unknown> => send_to_tab(tab_id, message, frame_id);
 
 // A warning, info or success toast on the command's tab, with the notification fallback a refusal has. `desktop_fallback: false` drops the toast instead where neither the page nor the bar can show it.
-export async function show_toast_on_tab(ctx: { tab_id?: number | undefined; frame_id?: number | undefined }, id: string, message: string, kind: ToastKind, { desktop_fallback = true } = {}): Promise<void> {
-  await deliver_toast({ send_to_tab, show_in_bar, notify: desktop_fallback ? notify : async () => {} }, ctx.tab_id, { id, message }, kind, ctx.frame_id);
+export async function show_toast_on_tab(ctx: { tab_id?: number | undefined; frame_id?: number | undefined; from_source?: true }, id: string, message: string, kind: ToastKind, { desktop_fallback = true } = {}): Promise<void> {
+  // The text can quote what the source read, such as the tab's address, and another add-on can read what its panel shows.
+  const text = ctx.from_source ? toast_text(ctx, message, "Done") : message;
+  await deliver_toast({ send_to_tab, show_in_bar, notify: desktop_fallback ? notify : async () => {} }, ctx.tab_id, { id, message: text }, kind, ctx.frame_id);
 }
 
 // A tab whose DesertFox page code runs in the browser module: Reader View, the PDF viewer and the other kinds of `runs_page_code`.
