@@ -214,6 +214,8 @@ test("the key settings list the window table, say which keys it covers, and say 
   assert.equal(window_key_runs(row(listed, "browser", "<A-j>"), listed, true), false, "the window key on it stands back");
   assert.equal(window_key_runs(row(listed, "window", "<A-l>"), listed, true), false);
   assert.notEqual(window_table_note(true), window_table_note(false));
+  assert.match(window_table_note(true, true), /in a DevTools window/);
+  assert.doesNotMatch(window_table_note(true), /DevTools/, "a module from before the panes inside DevTools");
 
   const bound = await messages.change({ type: "change_keymap", mode: "window", keys: "<A-x>", action: "set", text: "pane.focus_side up" });
   assert.ok(bound.ok, JSON.stringify(bound));
