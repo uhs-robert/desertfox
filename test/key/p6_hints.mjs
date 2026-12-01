@@ -152,6 +152,80 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, press_
     await close_tabs_with("hint_two");
   });
 
+  // The line reads the top page's closed shadow roots, as the other hint probes do. Its box is measured in the page's own pixels.
+  const key_line_state = () => in_active_tab(`(() => { const node = [...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-hint-keys")).find(Boolean); if (!node) return null; const box = node.getBoundingClientRect(); return { text: node.textContent, right_gap: innerWidth - box.right, bottom_gap: innerHeight - box.bottom, top_gap: innerHeight - box.top }; })()`);
+
+  // A button above the links, labelled "a" in `f`, so the links are "s" and "d". Its click runs `effect` 120 ms later, as a slow page does.
+  const add_slow_button = (effect) => in_active_tab(`(() => { const button = document.createElement("button"); button.textContent = "more"; button.onclick = () => setTimeout(() => { ${effect} }, 120); document.body.prepend(button); })(); 0`);
+  const prepend_link = `const link = document.createElement("a"); link.href = "/page?id=hint_late"; link.textContent = "late"; document.body.prepend(link);`;
+  const late_link_there = () => in_active_tab(`document.querySelector("a[href*=hint_late]") !== null`);
+  const start_rapid_on = async (page_id, effect) => {
+    await open_page("hints", page_id, { new_tab: true });
+    await add_slow_button(effect);
+    await press_keys("f");
+    await wait_for_label_count(3, "on the button and the two links");
+    await press_keys("-k", "space");
+    await poll_until("rapid mode", async () => (await key_line_state())?.text?.includes("stop rapid"));
+  };
+
+  await run_case("rapid: a link that comes 120 ms after a pick gets a label, the others keep theirs, and its label opens it", async () => {
+    await start_rapid_on("p6_late", prepend_link);
+    await press_keys("a");
+    await wait_for_label_count(4, "with the late link");
+    const labels = (await hint_labels_in_order()).toLowerCase();
+    expect(labels === "f,a,s,d", `the labels are ${labels}`);
+    const mark = events.length;
+    await press_keys("f");
+    await wait_event(mark, loaded("hint_late"), "the late link to open");
+  });
+
+  await run_case("rapid: a key typed after a pick keeps its labels when a late link comes", async () => {
+    await start_rapid_on("p6_late_typed", prepend_link);
+    await press_keys("a", "-k", "Tab");
+    await poll_until("the late link", late_link_there);
+    await sleep(400);
+    expect((await hint_label_count()) === 3, "the labels were drawn again after a key");
+    await press_keys("r");
+    await wait_for_label_count(4, "after r");
+    await press_keys("-k", "Escape");
+  });
+
+  await run_case("rapid: Escape inside the wait for late elements leaves no labels", async () => {
+    await start_rapid_on("p6_late_escape", prepend_link);
+    await press_keys("a", "-k", "Escape");
+    await poll_until("the late link", late_link_there);
+    await sleep(400);
+    expect((await hint_label_count()) === 0, "labels came back after Escape");
+    expect((await scroll_delta_by_press("p6_late_escape", ["j"])) > 0, "keys did not work after Escape");
+  });
+
+  await run_case("rapid: a same-origin frame that goes 120 ms after a pick takes its label with it, and the others keep theirs", async () => {
+    await open_page("hints", "p6_late_frame", { new_tab: true });
+    await add_slow_button(`document.querySelector("iframe").remove();`);
+    await in_active_tab(`(() => { const frame = document.createElement("iframe"); document.body.prepend(frame); const link = frame.contentDocument.createElement("a"); link.href = "#in_frame"; link.textContent = "in frame"; frame.contentDocument.body.append(link); })(); 0`);
+    await run_hint({ action: "here", filter: "custom", selector: "button, a[href]", rapid: true });
+    await wait_for_label_count(4, "on the button, the two links and the link in the frame");
+    const before = (await hint_labels_in_order()).toLowerCase().split(",");
+    const button_index = await in_active_tab(`(() => { const top = document.querySelector("button").getBoundingClientRect().top; const nodes = [...document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint") ?? [])]); return nodes.findIndex((node) => Math.abs(parseFloat(node.style.top) - top) < 2); })()`);
+    await press_keys(before[button_index]);
+    await wait_for_label_count(3, "once the frame is gone");
+    const after = (await hint_labels_in_order()).toLowerCase().split(",");
+    expect(after.every((label) => before.includes(label)), `the labels went from ${before} to ${after}`);
+    await press_keys("-k", "Escape");
+  });
+
+  await run_case("r in f reads the page again and labels a link that came after the labels", async () => {
+    await open_page("hints", "p6_reload", { new_tab: true });
+    await press_keys("f");
+    await wait_for_label_count(2, "on the two links");
+    await in_active_tab(`(() => { ${prepend_link} })(); 0`);
+    await press_keys("r");
+    await wait_for_label_count(3, "with the late link");
+    const mark = events.length;
+    await press_keys("a");
+    await wait_event(mark, loaded("hint_late"), "the late link to open");
+  });
+
   // `sh` opens the command line with `heading ` typed. The list lives in the extension's frame, which the page cannot read, so these cases check what a pick does to the page.
   const toast_layer = 2147483647 - 2;
   const toast_text = async () => await in_active_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.style.zIndex === "${toast_layer}"); return host?.openOrClosedShadowRoot?.textContent ?? ""; })()`);
@@ -326,9 +400,6 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, press_
     await wait_event(mark, loaded("hint_one"), "Enter to open the address in this tab");
     await close_tabs_with("hint_one");
   });
-
-  // The line reads the top page's closed shadow roots, as the other hint probes do. Its box is measured in the page's own pixels.
-  const key_line_state = () => in_active_tab(`(() => { const node = [...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-hint-keys")).find(Boolean); if (!node) return null; const box = node.getBoundingClientRect(); return { text: node.textContent, right_gap: innerWidth - box.right, bottom_gap: innerHeight - box.bottom, top_gap: innerHeight - box.top }; })()`);
 
   await run_case("the key line shows bottom right, below the toast and which-key spots, and its words follow the mode", async () => {
     await open_page("hints", "p6_key_line", { new_tab: true });

@@ -84,6 +84,7 @@ test("a key narrows, drops a letter that continues no label, takes one back on B
   assert.equal(key_step(labels, none, ["s"], "q"), undefined);
   assert.deepEqual(key_step(labels, none, ["s"], "<Backspace>"), { view: { typed: "", ids: [11, 12, 13] }, tokens: ["s", "<Backspace>"] });
   for (const token of ["<Backspace>", "<Enter>", "<Tab>", "<S-Tab>"]) assert.equal(key_step(labels, none, [], token), undefined, token);
+  for (const token of ["r", "R"]) assert.equal(key_step(labels, none, [], token), undefined, "the reload of the page's hints changes nothing in a module session");
   assert.deepEqual(key_step(labels, none, [], "<Space>"), { rapid_toggle: true, view: { typed: "", ids: labels.map(([id]) => id) } }, "Space in label mode is the rapid toggle");
   assert.equal(key_step(labels, none, [], "/"), undefined, "text mode opened with no text to type against");
 });

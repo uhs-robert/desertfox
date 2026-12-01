@@ -206,3 +206,23 @@ test("physical letters: text mode keeps the typed text, and a slash stays a slas
   assert.deepEqual(typed.kind === "handled" ? [typed.text, typed.still_possible_] : undefined, ["ф", [0, 3]]);
   assert.deepEqual(text_picker().on_token_("/", "q"), { kind: "handled", typed: "", still_possible_: [0, 1, 2, 3], text: "", active: 0 });
 });
+
+test("r with nothing typed asks for a reload, in either case and from the physical key", () => {
+  for (const keys of [["r"], ["R"], ["к", "r"]] as [string, string?][]) assert.deepEqual(create_picker(labels).on_token_(...keys), { kind: "reload" });
+});
+
+test("r after a prefix is dropped, and a label that starts with r takes it", () => {
+  const picker = create_picker(labels);
+  picker.on_token_("s");
+  assert.deepEqual(picker.on_token_("r"), { kind: "handled", typed: "s", still_possible_: [1, 2, 3] });
+  picker.on_token_("<Backspace>");
+  assert.deepEqual(picker.on_token_("r"), { kind: "reload" });
+  assert.deepEqual(create_picker(["a", "r"]).on_token_("r"), { kind: "handled", typed: "r", still_possible_: [1], picked: 1 });
+});
+
+test("r in text mode is text", () => {
+  const picker = text_picker();
+  picker.on_token_("/");
+  const outcome = picker.on_token_("r");
+  assert.equal(outcome.kind === "handled" ? outcome.text : undefined, "r");
+});
