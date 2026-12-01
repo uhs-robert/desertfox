@@ -113,12 +113,12 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
 
    Use your Firefox install folder if it is not `/usr/lib/firefox`. This leaves other files in `chrome.d` alone.
 
-4. Remove the loader. Do this only if the loader itself is the problem, and only if the script wrote it. Another tool may need those files. Delete `defaults/pref/autoconfig.js` in the Firefox install folder first, then `mozilla.cfg`, in that order. Never delete `mozilla.cfg` alone: Firefox refuses to start when `autoconfig.js` names a `mozilla.cfg` that is missing.
+4. Remove the loader. Do this only if the loader itself is the problem, and only if the script wrote it. Another tool can need those files. Delete `defaults/pref/autoconfig.js` in the Firefox install folder first, then `mozilla.cfg`, in that order. Never delete `mozilla.cfg` alone: Firefox refuses to start when `autoconfig.js` names a `mozilla.cfg` that is missing.
 
 ## Known gaps
 
 - The Browser Toolbox gets no keys. The sidebar panel, toolbar popup and options page of another add-on get none of DesertFox's page code.
-- Hints run only on a fixed list of `about:` pages. It covers most pages, such as `about:preferences`, `about:addons`, `about:config`, `about:downloads`, `about:memory`, `about:logins` and `about:cache`. A page that is not on the list shows "Hints do not run on this page". These are pages whose buttons restore a session, delete a profile, restart Firefox or crash a process, pages that only show text, such as `about:license`, `about:compat` (an add-on page), and pages that a later Firefox adds.
+- Hints run only on a fixed list of `about:` pages. It covers most pages, such as `about:preferences`, `about:addons`, `about:config`, `about:downloads`, `about:memory`, `about:logins` and `about:cache`. A page that is not on the list shows "Hints do not run on this page". Some pages stay off the list. They have buttons that restore a session, delete a profile, restart Firefox or crash a process. Others only show text, such as `about:license`. Others are not reviewed yet, and `about:compat` belongs to an add-on. Pages that a later Firefox adds start off the list too.
 - Where you want arrow keys on a control, an OS-level tool such as `keyd` can turn a held Tab into an arrow-key modifier, for example so that Tab with `h`, `j`, `k` and `l` sends the arrow keys.
 - The loader does not check who owns the module files. Install them with `install.sh`, which sets root as the owner.
 - If the status bar fails to draw, every bar stays off until you restart Firefox.
