@@ -162,7 +162,7 @@ test("the default keymap gives the strip's range table, and the sidebar table th
   const rows = tab_range_rows_of(keymap, real_check);
   const by_kind = (kind: string) => rows.filter((row) => row.kind === kind).map((row) => row.keys.join(" "));
   assert.deepEqual(by_kind("move"), ["G", "g g", "j", "k"]);
-  assert.deepEqual(by_kind("act"), ["D", "W", "b", "d", "g a", "m", "p", "r", "w m", "w n", "y o", "y t", "y u", "y y"]);
+  assert.deepEqual(by_kind("act"), ["D", "R", "U", "W", "b a", "b d", "d", "g A", "g a", "g d", "m", "p", "r", "u", "w m", "w n", "y m", "y o", "y t", "y y"]);
   assert.deepEqual(by_kind("end"), ["<C-[>", "<Escape>"]);
   // The keys of normal mode that end the range first, and the key panel, need a page.
   assert.ok(!rows.some((row) => ["g t", "?", "<A-?>"].includes(row.keys.join(" "))));

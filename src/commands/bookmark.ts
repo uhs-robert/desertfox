@@ -95,6 +95,25 @@ export function make_bookmark_handlers(deps: BookmarkDeps) {
       if (added === 0) throw new RuntimeRefusal(`Nothing to bookmark, ${skipped} skipped`);
       await deps.toast(ctx, "success", `Bookmarked ${added}${skipped > 0 ? `, skipped ${skipped}` : ""}`);
     },
+    // The unmanaged bookmarks of each tab's page, once per address. A tab with none, or only managed ones, is skipped and counted.
+    remove_many: async (ctx: CommandContext, tabs: readonly { id: number; url: string }[]) => {
+      const seen = new Set<string>();
+      const first_of_url = tabs.filter((tab) => !seen.has(tab.url) && seen.add(tab.url));
+      let removed = 0;
+      const refusals: string[] = [];
+      for (const tab of first_of_url) {
+        try {
+          const matches = await editable_bookmarks({ ...ctx, tab_id: tab.id }, "", "removed");
+          for (const { id } of matches) await deps.remove(id);
+          removed += matches.length;
+        } catch (error) {
+          if (!(error instanceof RuntimeRefusal)) throw error;
+          refusals.push(error.message);
+        }
+      }
+      if (removed === 0) throw new RuntimeRefusal(first_of_url.length === 1 ? refusals[0]! : `Nothing to remove, ${refusals.length} skipped`);
+      await deps.toast(ctx, "success", `Removed ${count_of(removed)}${refusals.length > 0 ? `, skipped ${refusals.length}` : ""}`);
+    },
     move: async (ctx: CommandContext, args: { folder: string; bookmark: string }) => {
       const folder = await writable_folder(args.folder);
       const matches = await editable_bookmarks(ctx, args.bookmark, "moved");
@@ -163,6 +182,7 @@ export const browser_bookmark_deps: BookmarkDeps = {
 
 const handlers = make_bookmark_handlers(browser_bookmark_deps);
 export const add_many_bookmarks = handlers.add_many;
+export const remove_many_bookmarks = handlers.remove_many;
 
 define("bookmark.add", {
   label: "Add bookmark",

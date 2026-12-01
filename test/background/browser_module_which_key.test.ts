@@ -525,10 +525,12 @@ test("the sidebar panel set lists the sidebar's own rows and the hint.browser bi
   assert.deepEqual([table.modes!.sidebar!["g"]!.title, panel_rows(table.modes!.sidebar!["g"])], [["+Go"], ["g First row"]]);
   assert.ok(panel_rows(table.modes!.sidebar![";"])?.includes("c Hint browser buttons"), "the hint.browser binding is not listed under ;");
   assert.notDeepEqual(table.modes!.sidebar!["g"]!.rows, table.panels["g"]!.rows, "the sidebar g lists the Go group");
-  assert.deepEqual(Object.keys(table.modes!.range!).sort(), ["g", "w", "y"]);
+  assert.deepEqual(Object.keys(table.modes!.range!).sort(), ["b", "g", "w", "y"]);
+  assert.deepEqual([table.modes!.range!["b"]!.title, panel_rows(table.modes!.range!["b"])], [["+Bookmark"], ["a Bookmark the tabs", "d Remove the bookmarks of the tabs"]]);
   assert.deepEqual([table.modes!.range!["w"]!.title, panel_rows(table.modes!.range!["w"])], [["+Workspaces"], ["m Move the tabs to a workspace", "n New workspace with the tabs"]]);
-  assert.deepEqual(panel_rows(table.modes!.range!["g"]), ["a Put the tabs in a new group", "g Extend to the first tab"]);
-  assert.deepEqual(table.modes!.range!["y"]!.rows.map((row) => row.keys), ["o", "t", "u", "y"]);
+  assert.deepEqual(panel_rows(table.modes!.range!["g"]), ["a Put the tabs in a new group", "A Put the tabs in a new group", "d Take the tabs out of their groups", "g Extend to the first tab"]);
+  assert.equal(table.modes!.range!["y"]!.title[0], "+Copy");
+  assert.deepEqual(table.modes!.range!["y"]!.rows.map((row) => row.keys), ["m", "o", "t", "y"]);
   assert.deepEqual(which_key_table_of(table), table);
 });
 
@@ -558,12 +560,12 @@ test("a sidebar row on the path of a page hint key wins in the sidebar panel", (
 });
 
 test("the panel sets follow the keymap: a remapped prefix moves its panel, and with no rows or which-key off there is no set", () => {
-  const keymap = compiled({ ...empty_config(), keymap: { sidebar: { gg: null, zf: { id: "sidebar.first", label: "First row" } }, normal: { ";c": null, ",B": { id: "hint.browser" } }, tab_visual: { yy: null, yu: null, yo: null, yt: null } } as never });
+  const keymap = compiled({ ...empty_config(), keymap: { sidebar: { gg: null, zf: { id: "sidebar.first", label: "First row" } }, normal: { ";c": null, ",B": { id: "hint.browser" } }, tab_visual: { yy: null, ym: null, yo: null, yt: null } } as never });
   const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, false, false, false, mode_rows_of(keymap))!;
   assert.deepEqual(Object.keys(table.modes!.sidebar!).sort(), [",", "; B", "; n", "; r", "; y", ";", "W", "z"].sort());
   assert.deepEqual(table.modes!.sidebar![","]!.rows.map((row) => row.keys), ["B"]);
   assert.deepEqual(panel_rows(table.modes!.sidebar!["z"]), ["f First row"]);
-  assert.deepEqual(Object.keys(table.modes!.range!).sort(), ["g", "w"]);
+  assert.deepEqual(Object.keys(table.modes!.range!).sort(), ["b", "g", "w"]);
   assert.equal(which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command)!.modes, undefined, "no rows gave a set");
   const off = which_key_table_of_keymap({ ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms: 0 }, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
   assert.equal(off.modes, undefined);

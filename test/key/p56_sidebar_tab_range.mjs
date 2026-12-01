@@ -236,7 +236,7 @@ export async function run_cases(context) {
   });
 
   // The actions that run Firefox's own tab, bookmark and clipboard code, which the unit tests of tab.act fake. Each runs on a range of the second and third tab.
-  await run_case("m, r, yy, b and ga act on the two tabs of a range and end it", async () => {
+  await run_case("m, r, R, yy, ym, ba, bd, gA, gd, u, U and J act on the two tabs of a range and end it", async () => {
     // The blank tab goes, so the second and third tab are web pages and yy and b have two addresses to act on.
     // It opens from the browser, because a page opened by the harness waits for the focus, which the strip holds.
     await chrome(`(async () => { const w = ${W}; const web = w.gBrowser.tabs.map((tab) => tab.linkedBrowser.currentURI.spec).find((spec) => spec.startsWith("http")); w.gBrowser.addTab(web.replace(/id=[^&]*/, "id=p56r_w1"), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
@@ -272,7 +272,13 @@ export async function run_cases(context) {
     await press_keys("y", "y");
     const urls = await tab_urls();
     expect(urls.length === 2 && urls.every((url) => url.startsWith("http")), `the range does not hold two web pages: ${JSON.stringify(urls)}`);
-    await explain(poll_until("yy to copy both tabs", async () => {
+    await explain(poll_until("yy to copy both tabs as plain addresses", async () => JSON.stringify((await chrome(CLIPBOARD_TEXT)).trim().split("\n")) === JSON.stringify(urls), { timeout_ms: 5000 }));
+    await ended();
+
+    await range_of_two();
+    await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString("before"); })()`);
+    await press_keys("y", "m");
+    await explain(poll_until("ym to copy both tabs as Markdown", async () => {
       const text = await chrome(CLIPBOARD_TEXT);
       return text.split("\n").filter((line) => line.startsWith("- [")).length === 2 && urls.every((url) => text.includes(url));
     }, { timeout_ms: 5000 }));
@@ -283,14 +289,65 @@ export async function run_cases(context) {
     expect(marked.length === 2 && marked.every((url) => url.startsWith("http")), `the range does not hold two web pages: ${JSON.stringify(marked)}`);
     const bookmarked = (url) => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); return (await PlacesUtils.bookmarks.fetch({ url: ${JSON.stringify(url)} })) !== null; })()`);
     on_teardown(() => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); for (const url of ${JSON.stringify(marked)}) { const found = await PlacesUtils.bookmarks.fetch({ url }); if (found) await PlacesUtils.bookmarks.remove(found); } })()`));
-    await press_keys("b");
-    await explain(poll_until("b to bookmark both tabs", async () => (await Promise.all(marked.map(bookmarked))).every(Boolean), { timeout_ms: 5000 }));
+    await press_keys("b", "a");
+    await explain(poll_until("ba to bookmark both tabs", async () => (await Promise.all(marked.map(bookmarked))).every(Boolean), { timeout_ms: 5000 }));
     await ended();
 
     await range_of_two();
-    await press_keys("g", "a");
-    await explain(poll_until("ga to put both tabs in one new group", async () => (await chrome(`(async () => { const [first, second] = ${W}.gBrowser.tabs.slice(1, 3); return first.group !== null && first.group === second.group; })()`)) === true, { timeout_ms: 5000 }));
+    await press_keys("b", "d");
+    await explain(poll_until("bd to remove both bookmarks", async () => (await Promise.all(marked.map(bookmarked))).every((found) => !found), { timeout_ms: 5000 }));
+    await ended();
+
+    await range_of_two();
+    await press_keys("g", "A");
+    await explain(poll_until("gA to put both tabs in one new group", async () => (await chrome(`(async () => { const [first, second] = ${W}.gBrowser.tabs.slice(1, 3); return first.group !== null && first.group === second.group; })()`)) === true, { timeout_ms: 5000 }));
     await ended();
     await chrome(`(async () => { const w = ${W}; for (const tab of w.gBrowser.tabs.slice(1, 3)) w.gBrowser.ungroupTab(tab); })()`);
+
+    // The last two tabs in a group, and the range that G, v and k make from the last row: gd takes both out.
+    const last_two_grouped = () => chrome(`(async () => { const [first, second] = ${W}.gBrowser.tabs.slice(-2); return first.group !== null && first.group === second.group; })()`);
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTabGroup(w.gBrowser.tabs.slice(-2)); })()`);
+    await explain(poll_until("the last two tabs to join a group", async () => (await last_two_grouped()) === true, { timeout_ms: 5000 }));
+    await fresh();
+    await press_keys("G");
+    await explain(poll_until("G to move the strip's focus to the last tab", async () => (await strip()).focused === (await strip()).count - 1));
+    await press_keys("v");
+    await press_keys("k");
+    await explain(poll_until("the range to hold the two grouped tabs", async () => JSON.stringify((await strip()).selected) === JSON.stringify([(await strip()).count - 2, (await strip()).count - 1])));
+    await press_keys("g", "d");
+    await explain(poll_until("gd to take both tabs out of the group", async () => (await last_two_grouped()) === false, { timeout_ms: 5000 }));
+    await ended();
+
+    const pending = () => chrome(`(async () => ${W}.gBrowser.tabs.slice(1, 3).map((tab) => tab.hasAttribute("pending")))()`);
+    await range_of_two();
+    await press_keys("u");
+    await explain(poll_until("u to unload both tabs, the active one after the focus left it", async () => (await pending()).every(Boolean), { timeout_ms: 8000 }));
+    await ended();
+    // Space marks the two unloaded tabs beside the loaded first one, which stays the active tab: v would make an unloaded tab the active one and load it.
+    await fresh();
+    await focus_moves(0);
+    await press_keys("-k", "space");
+    await press_keys("j");
+    await press_keys("-k", "space");
+    await expect_selected([0, 1, 2], "Space to mark the two unloaded tabs");
+    await press_keys("U");
+    await explain(poll_until("U to load both unloaded tabs", async () => (await pending()).every((one) => !one), { timeout_ms: 8000 }));
+    await explain(poll_until("U to end the marks", async () => (await strip()).selected.length === 1, { timeout_ms: 5000 }));
+
+    await range_of_two();
+    const before_hard = await windows();
+    await press_keys("R");
+    await explain(poll_until("R to reload both tabs", async () => (await windows()).every((id, at) => id !== before_hard[at]), { timeout_ms: 8000 }));
+    await ended();
+
+    // K moves the range's tabs as a block and ends the range, as any key off the range table does. J moves the focused tab alone.
+    const urls_at = (from, to) => chrome(`(async () => ${W}.gBrowser.tabs.slice(${from}, ${to}).map((tab) => tab.linkedBrowser.currentURI.spec))()`);
+    await range_of_two();
+    const order_before = await tab_urls();
+    await press_keys("K");
+    await explain(poll_until("K to move both tabs one place up", async () => JSON.stringify(await urls_at(0, 2)) === JSON.stringify(order_before), { timeout_ms: 5000 }));
+    await fresh();
+    await press_keys("J");
+    await explain(poll_until("J to move the focused tab one place down", async () => (await urls_at(1, 2))[0] === order_before[0], { timeout_ms: 5000 }));
   });
 }

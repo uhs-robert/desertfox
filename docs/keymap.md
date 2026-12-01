@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 639 (normal 319, media 27, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 645 (normal 319, media 27, item 26, item_visual 18, tab_visual 28, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -492,17 +492,23 @@ Every key of item mode that this table does not bind also works here: it switche
 | `d` | `tab.act --close` | Close the tabs, at most 10 |
 | `D` | `tab.act --close --force` | Close the tabs, any number |
 | `ga` | `tab.act --group ; mode normal` | Put the tabs in a new group |
-| `yy` | `tab.act --copy ; mode normal` | Copy the tabs as Markdown |
-| `yu` | `tab.act --copy --plain ; mode normal` | Copy the tabs as plain addresses |
+| `gA` | `tab.act --group ; mode normal` | Put the tabs in a new group |
+| `gd` | `tab.act --ungroup ; mode normal` | Take the tabs out of their groups |
+| `yy` | `tab.act --copy --plain ; mode normal` | Copy the tabs as plain addresses |
+| `ym` | `tab.act --copy ; mode normal` | Copy the tabs as Markdown |
 | `yo` | `tab.act --copy --org ; mode normal` | Copy the tabs as an Org list |
 | `yt` | `tab.act --copy --title ; mode normal` | Copy the tabs as titles |
 | `p` | `tab.act --pin ; mode normal` | Toggle the pin of the tabs |
 | `m` | `tab.act --mute ; mode normal` | Toggle the mute of the tabs |
 | `r` | `tab.act --reload ; mode normal` | Reload the tabs |
+| `R` | `tab.act --reload --hard ; mode normal` | Reload the tabs, skipping the cache |
+| `u` | `tab.act --unload ; mode normal` | Unload the tabs |
+| `U` | `tab.act --load ; mode normal` | Load the tabs |
 | `wn` | `tab.visual --keep ; mode normal ; tab.act --workspace-new` (prompts) | New workspace with the tabs |
 | `wm` | `tab.visual --keep ; mode normal ; tab.act --workspace` (prompts) | Move the tabs to a workspace |
 | `W` | `tab.act --attach ; mode normal` | Move the tabs to another window |
-| `b` | `tab.act --bookmark ; mode normal` | Bookmark the tabs |
+| `ba` | `tab.act --bookmark ; mode normal` | Bookmark the tabs |
+| `bd` | `tab.act --unbookmark ; mode normal` | Remove the bookmarks of the tabs |
 | `<Escape>` | `mode.escape` | Escape |
 | `<C-[>` | `mode.escape` | Escape |
 | `?` | `help.whichkey` | Show the keys |

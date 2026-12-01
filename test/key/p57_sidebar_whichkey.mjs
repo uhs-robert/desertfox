@@ -151,12 +151,12 @@ export async function run_cases(context) {
     };
     await fresh();
     const copy = await shows("y", "the range's y panel", (now) => now.title === "+Copy");
-    expect(copy.rows.length === 4 && copy.rows.some((row) => row.startsWith("y") && row.endsWith("Copy the tabs as Markdown")), `the y panel lists ${JSON.stringify(copy)}`);
+    expect(copy.rows.length === 4 && copy.rows.some((row) => row.startsWith("y") && row.endsWith("Copy the tabs as plain addresses")) && copy.rows.some((row) => row.startsWith("m") && row.endsWith("Copy the tabs as Markdown")), `the y panel lists ${JSON.stringify(copy)}`);
     await press_keys("-k", "Escape");
     await gone("Escape in the range");
     await fresh();
     const go = await shows("g", "the range's g panel", (now) => now.title === "+Go");
-    expect(go.rows.length === 2 && go.rows.some((row) => row.startsWith("g") && row.endsWith("Extend to the first tab")), `the range's g panel lists ${JSON.stringify(go)}`);
+    expect(go.rows.length === 4 && ["A", "a", "d"].every((key) => go.rows.some((row) => row.startsWith(key))) && go.rows.some((row) => row.startsWith("g") && row.endsWith("Extend to the first tab")), `the range's g panel lists ${JSON.stringify(go)}`);
     await press_keys("g");
     await gone("gg in the range");
     await press_keys("g", "-M", "alt", "?", "-m", "alt");

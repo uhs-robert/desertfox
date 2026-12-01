@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { DiscardTab } from "../../src/background/tab_discard.ts";
 import { create_last_tab } from "../../src/background/last_tab.ts";
 import { held_close } from "../support/held_close.ts";
 import { CLOSE_LIMIT, make_tab_act_handler } from "../../src/commands/tab_act.ts";
@@ -15,8 +16,14 @@ import "../../src/background/command_modules.ts";
 const ctx = { tab_id: 3, window_id: 5 } as CommandContext;
 const tab = (id: number, over: Partial<ActTab> = {}): ActTab => ({ id, index: id - 1, active: false, pinned: false, muted: false, hidden: false, group_id: -1, url: `https://t${id}.test/`, title: `T${id}`, cookie_store_id: "firefox-default", incognito: false, ...over });
 
-function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }, has_other_workspace = false) {
+// `loaded` is how Firefox sees the tabs: ids in `discarded` start unloaded, ids in `audible` or `sharing` carry that flag, and ids in `firefox_declines` stay loaded when discarded.
+type Loaded = { discarded?: number[]; audible?: number[]; sharing?: number[]; firefox_declines?: number[] };
+
+function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }, has_other_workspace = false, loaded: Loaded = {}) {
   const log: string[] = [];
+  const toasts: string[] = [];
+  const discarded = new Set(loaded.discarded ?? []);
+  const discard_tab = (id: number): DiscardTab => ({ id, window_id: 5, index: id - 1, active: window_tabs.find((one) => one.id === id)!.active, audible: (loaded.audible ?? []).includes(id), discarded: discarded.has(id), sharing: (loaded.sharing ?? []).includes(id) });
   const refused_urls = new Set<string>();
   const join_refused = { value: false };
   const deps: TabActDeps = {
@@ -24,7 +31,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     window_tabs: async () => window_tabs,
     collapsed_group_ids: async () => new Set(collapsed),
     activate: async (id) => void log.push(`activate ${id}`),
-    reload: async (id) => void log.push(`reload ${id}`),
+    reload: async (id, bypass_cache) => void log.push(`reload ${id}${bypass_cache ? " hard" : ""}`),
     set_muted: async (ids, muted) => void log.push(`mute ${ids.join(",")} ${muted}`),
     set_pinned: async (ids, pinned) => void log.push(`pin ${ids.join(",")} ${pinned}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
@@ -42,16 +49,32 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
       tab_infos: async (ids) => ids.map((id) => ({ id, window_id: 5, pinned: window_tabs.find((one) => one.id === id)!.pinned, group_id: -1 })),
       group_window: async () => 5,
       group: async (ids) => (log.push(`group ${ids.join(",")}`), 50),
-      ungroup: async () => {},
+      ungroup: async (ids) => void log.push(`ungroup ${ids.join(",")}`),
       update_group: async () => {},
     },
+    discard: {
+      read_tab: async (id) => (window_tabs.some((one) => one.id === id) ? discard_tab(id) : undefined),
+      tabs_in_window: async () => window_tabs.map((one) => discard_tab(one.id)),
+      alternate_of: async () => undefined,
+      activate: async (id) => void log.push(`activate ${id}`),
+      discard: async (id) => {
+        log.push(`discard ${id}`);
+        if (!(loaded.firefox_declines ?? []).includes(id)) discarded.add(id);
+      },
+      reload: async (id) => {
+        log.push(`load ${id}`);
+        discarded.delete(id);
+      },
+    },
+    toast: async (_ctx, kind, message) => void toasts.push(`${kind}: ${message}`),
+    unbookmark: async (_ctx, tabs) => void log.push(`unbookmark ${tabs.map((one) => one.id).join(",")}`),
     copy: async (_ctx, ids, format) => void log.push(`copy ${ids.join(",")} ${format}`),
     attach: async (_ctx, ids) => void log.push(`attach ${ids.join(",")}`),
     send_to_workspace: async (_ctx, ids, name, { follow, starts }) => void log.push(`send ${ids.join(",")} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}`),
     bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
     before_close: create_last_tab({ tabs_of: async () => window_tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
   };
-  return { run: make_tab_act_handler(deps), log, refused_urls, join_refused, deps };
+  return { run: make_tab_act_handler(deps), log, toasts, refused_urls, join_refused, deps };
 }
 
 const strip = (count: number, active_id = 3) => Array.from({ length: count }, (_, at) => tab(at + 1, { active: at + 1 === active_id }));
@@ -71,12 +94,18 @@ test("mute follows the same any-off rule", async () => {
   assert.deepEqual(mixed.log, ["mute 1,2 true"]);
 });
 
-test("reload, copy, attach and bookmark take every selected tab, copy in the format asked for", async () => {
+test("reload, copy, attach, bookmark and unbookmark take every selected tab, copy in the format asked for", async () => {
   const { run, log } = make(strip(4), [2, 3, 4]);
-  for (const action of ["reload", "attach", "bookmark"] as const) await run(ctx, { action });
+  for (const action of ["reload", "attach", "bookmark", "unbookmark"] as const) await run(ctx, { action });
   await run(ctx, { action: "copy" });
   await run(ctx, { action: "copy", format: "org" });
-  assert.deepEqual(log, ["reload 2", "reload 3", "reload 4", "attach 2,3,4", "bookmark 2,3,4", "copy 2,3,4 markdown", "copy 2,3,4 org"]);
+  assert.deepEqual(log, ["reload 2", "reload 3", "reload 4", "attach 2,3,4", "bookmark 2,3,4", "unbookmark 2,3,4", "copy 2,3,4 markdown", "copy 2,3,4 org"]);
+});
+
+test("reload with hard skips the cache for every tab", async () => {
+  const { run, log } = make(strip(4), [2, 3]);
+  await run(ctx, { action: "reload", hard: true });
+  assert.deepEqual(log, ["reload 2 hard", "reload 3 hard"]);
 });
 
 test("group makes one group of the selection and refuses a pinned tab", async () => {
@@ -85,6 +114,65 @@ test("group makes one group of the selection and refuses a pinned tab", async ()
   assert.deepEqual(log, ["group 2,3"]);
   const pinned = make(strip(4).map((one) => (one.id === 2 ? { ...one, pinned: true } : one)), [2, 3]);
   await assert.rejects(pinned.run(ctx, { action: "group" }), refused(/pinned/));
+});
+
+test("ungroup takes only the grouped tabs out of their groups and refuses a selection with none", async () => {
+  const tabs = strip(5).map((one) => (one.id === 2 || one.id === 4 ? { ...one, group_id: 7 } : one));
+  const { run, log } = make(tabs, [2, 3, 4]);
+  await run(ctx, { action: "ungroup" });
+  assert.deepEqual(log, ["ungroup 2,4"]);
+  const loose = make(tabs, [1, 3]);
+  await assert.rejects(loose.run(ctx, { action: "ungroup" }), refused(/in a group/));
+  assert.deepEqual(loose.log, []);
+  const pinned = make(tabs.map((one) => (one.id === 1 ? { ...one, pinned: true } : one)), [1, 2]);
+  await pinned.run(ctx, { action: "ungroup" });
+  assert.deepEqual(pinned.log, ["ungroup 2"], "a pinned tab holds no group and is skipped");
+});
+
+test("unload unloads each selected tab, skips an audible one and one already unloaded, and says so", async () => {
+  const { run, log, toasts } = make(strip(6, 1), [2, 3, 4, 5], [], undefined, false, { audible: [3], discarded: [4] });
+  await run(ctx, { action: "unload" });
+  assert.deepEqual(log, ["discard 2", "discard 5"]);
+  assert.deepEqual(toasts, ["warning: unloaded 2 tabs, skipped 2 (audible, already unloaded)"]);
+  const clean = make(strip(4, 1), [2, 3]);
+  await clean.run(ctx, { action: "unload" });
+  assert.deepEqual(clean.toasts, ["success: unloaded 2 tabs"]);
+});
+
+test("unload of the active tab moves the focus to the next loaded tab outside the selection first", async () => {
+  const { run, log } = make(strip(5, 3), [2, 3], [], undefined, false, { discarded: [4] });
+  await run(ctx, { action: "unload" });
+  assert.deepEqual(log, ["activate 5", "discard 2", "discard 3"]);
+  const stuck = make(strip(3, 2), [2, 3], [], undefined, false, { discarded: [1] });
+  await stuck.run(ctx, { action: "unload" });
+  assert.deepEqual(stuck.log, ["discard 3"], "the active tab stays loaded when no other loaded tab is left");
+  assert.deepEqual(stuck.toasts, ["warning: unloaded 1 tab, skipped 1 (no other loaded tab to switch to)"]);
+  const alone = make(strip(3, 2), [2], [], undefined, false, { discarded: [1, 3] });
+  await assert.rejects(alone.run(ctx, { action: "unload" }), refused(/no other loaded tab/));
+});
+
+test("unload takes a pinned tab and a tab that shares the screen, as tab.unload does, and refuses when Firefox declines every one", async () => {
+  const tabs = strip(4, 1).map((one) => (one.id === 2 ? { ...one, pinned: true } : one));
+  const { run, log } = make(tabs, [2, 3], [], undefined, false, { sharing: [3] });
+  await run(ctx, { action: "unload" });
+  assert.deepEqual(log, ["discard 2", "discard 3"]);
+  const declined = make(strip(3, 1), [2, 3], [], undefined, false, { firefox_declines: [2, 3] });
+  await assert.rejects(declined.run(ctx, { action: "unload" }), refused(/unloaded 0 tabs, skipped 2/));
+});
+
+test("unload in a private window works like any other", async () => {
+  const { run, log } = make(strip(3, 1).map((one) => ({ ...one, incognito: true })), [2, 3]);
+  await run(ctx, { action: "unload" });
+  assert.deepEqual(log, ["discard 2", "discard 3"]);
+});
+
+test("load reloads the unloaded tabs of the selection without touching a loaded one, and refuses when none was unloaded", async () => {
+  const { run, log, toasts } = make(strip(5, 1), [2, 3, 4], [], undefined, false, { discarded: [2, 4] });
+  await run(ctx, { action: "load" });
+  assert.deepEqual(log, ["load 2", "load 4"]);
+  assert.deepEqual(toasts, ["warning: loaded 2 tabs, skipped 1 (already loaded)"]);
+  const loaded = make(strip(4, 1), [2, 3]);
+  await assert.rejects(loaded.run(ctx, { action: "load" }), refused(/loaded 0 tabs, skipped 2 \(already loaded x2\)/));
 });
 
 test("one selected tab is acted on as a range of one", async () => {
@@ -179,7 +267,9 @@ test("close of a range that leaves a shown tab is not refused because that tab's
 
 test("the schema takes each action and a format only with copy", () => {
   const command = registry.get("tab.act")!;
-  for (const action of ["close", "pin", "mute", "reload", "copy", "group", "attach", "bookmark"]) assert.equal(check_args(command, { action }).ok, true, action);
+  for (const action of ["close", "pin", "mute", "reload", "copy", "group", "ungroup", "attach", "bookmark", "unbookmark", "unload", "load"]) assert.equal(check_args(command, { action }).ok, true, action);
+  assert.equal(check_args(command, { action: "reload", hard: true }).ok, true);
+  assert.equal(check_args(command, { action: "unload", hard: true }).ok, false);
   assert.equal(check_args(command, { action: "copy", format: "org" }).ok, true);
   assert.equal(check_args(command, { action: "pin", format: "org" }).ok, false);
   assert.equal(check_args(command, { action: "close", force: true }).ok, true);
