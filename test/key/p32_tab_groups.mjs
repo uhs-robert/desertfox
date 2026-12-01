@@ -61,7 +61,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
       const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
       if (hidden.length > 0) await browser.tabs.show(hidden);
       for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
-      for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+      for (const window of await browser.windows.getAll()) for (const value of ["workspace_active", "workspace_left_at"]) await browser.sessions.removeWindowValue(window.id, value);
       await browser.storage.local.remove("desertfox_workspaces");
       await browser.storage.session.remove("desertfox_workspace_seen");
     })()`);

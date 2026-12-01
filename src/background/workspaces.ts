@@ -9,6 +9,7 @@ export const WORKSPACE_TAB_VALUE = "workspace";
 export const ACTIVE_WORKSPACE_WINDOW_VALUE = "workspace_active";
 // The workspace the window showed before the one it shows now, for `workspace.last`.
 export const PREVIOUS_WORKSPACE_WINDOW_VALUE = "workspace_previous";
+export const LEFT_WORKSPACES_WINDOW_VALUE = "workspace_left_at";
 
 // `num` is the workspace's number across all windows. It is optional so a registry written before numbers, or by a build that does not
 // know them, still reads: the next reconcile numbers the entries that lack one.
@@ -302,6 +303,36 @@ export function pair_refusal(asked: ReadonlySet<number>, tabs: readonly Workspac
   });
   if (beside_group_here || beside_group_there) return "A split view in a tab group or next to one, here or where it would arrive, cannot go to another window. Ungroup the tabs or end the split view first";
   return undefined;
+}
+
+// When the window left each workspace it hides, in milliseconds since 1970, or `UNLOAD_PASS_DONE`.
+export type LeftTimes = Record<string, number>;
+
+// A workspace is unloaded once per leave, so a page that refuses is not asked again each minute.
+export const UNLOAD_PASS_DONE = 0;
+
+export function read_left_times(value: unknown): LeftTimes {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] >= 0));
+}
+
+// Wall clock time, so a computer that slept counts the time it slept. 0 minutes is off.
+export const is_unload_due = (left_at: number | undefined, now: number, minutes: number): boolean => left_at !== undefined && left_at !== UNLOAD_PASS_DONE && minutes > 0 && now - left_at >= minutes * 60_000;
+
+// A pinned tab is in no workspace and the tabs of the shown one are in use, so neither unloads.
+export const is_unload_candidate = (tab: Pick<WorkspaceTab, "hidden" | "pinned" | "discarded">): boolean => tab.hidden && !tab.pinned && !tab.discarded;
+
+export type DueWorkspace = { workspace: string; left_at: number; tab_ids: number[] };
+
+// `left` is the window's value as it must read from now on. A hidden workspace with no time, or with one the clock was set back from, starts now.
+export function plan_unload(shown: string, tabs: readonly WorkspaceTab[], left_before: Readonly<LeftTimes>, now: number, minutes: number): { left: LeftTimes; due: DueWorkspace[] } {
+  const hidden_ids = [...workspaces_in(tabs.filter((tab) => !tab.pinned))].filter((id) => id !== shown);
+  const left = Object.fromEntries(hidden_ids.map((id) => [id, Math.min(left_before[id] ?? now, now)]));
+  const due = hidden_ids
+    .filter((id) => is_unload_due(left[id], now, minutes))
+    .map((id) => ({ workspace: id, left_at: left[id]!, tab_ids: tabs.filter((tab) => tab.workspace === id && is_unload_candidate(tab)).map((tab) => tab.id) }))
+    .filter(({ tab_ids }) => tab_ids.length > 0);
+  return { left, due };
 }
 
 export type WorkspaceSlot = { num: number; name: string };

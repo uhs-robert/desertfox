@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describe_result, set_unloaded } from "../../src/background/tab_discard.ts";
+import { browser_discard_deps, describe_result, set_unloaded, unload_left_tab } from "../../src/background/tab_discard.ts";
 import type { DiscardDeps, DiscardTab } from "../../src/background/tab_discard.ts";
 
 // A small browser: `tabs.discard` does nothing for the active tab and for ids in `privileged`, as Firefox does, and never rejects.
@@ -116,4 +116,33 @@ test("the result line counts changes and merges equal reasons", () => {
   assert.equal(describe_result("unloaded", { changed: [1, 2, 3], skipped: [{ id: 4, reason: "audible" }] }), "unloaded 3 tabs, skipped 1 (audible)");
   assert.equal(describe_result("loaded", { changed: [1], skipped: [] }), "loaded 1 tab");
   assert.equal(describe_result("unloaded", { changed: [], skipped: [{ id: 1, reason: "audible" }, { id: 2, reason: "audible" }, { id: 3, reason: "closed" }] }), "unloaded 0 tabs, skipped 3 (audible x2, closed)");
+});
+
+test("the unload of a left workspace skips a shown, pinned, sharing, split or loading tab and one of another window", async () => {
+  const left = { hidden: true };
+  const { deps, log } = make([left, {}, { ...left, pinned: true }, { ...left, sharing: true }, { ...left, in_split: true }, { ...left, loading: true }, { ...left, window_id: 2 }, { ...left, audible: true }]);
+  const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const result = await set_unloaded(deps, ids, true, { left_in_window: 1 });
+  assert.deepEqual(log, ["discard 1"]);
+  assert.deepEqual(result.skipped.map(({ reason }) => reason), ["shown", "pinned", "sharing", "in a split view", "still loading", "in another window", "audible", "closed"]);
+  assert.equal(await unload_left_tab(deps, 6, 1), "loading");
+  for (const id of [2, 3, 4, 5, 7, 8, 9]) assert.equal(await unload_left_tab(deps, id, 1), undefined, String(id));
+});
+
+test("tab.unload keeps its own rules: it unloads a shown, pinned, sharing, split or loading tab", async () => {
+  const { deps, log } = make([{}, { pinned: true }, { sharing: true }, { in_split: true }, { loading: true }]);
+  await set_unloaded(deps, [1, 2, 3, 4, 5], true);
+  assert.deepEqual(log, ["discard 1", "discard 2", "discard 3", "discard 4", "discard 5"]);
+});
+
+test("a tab shares when Firefox lists its screen, camera or microphone, and a tab with no split view id sits in none", async () => {
+  const read = async (tab: object) => {
+    Object.assign(globalThis, { browser: { tabs: { get: async () => ({ id: 1, windowId: 1, index: 0, active: false, pinned: false, status: "complete", ...tab }) } } });
+    const { sharing, in_split, loading } = (await browser_discard_deps.read_tab(1))!;
+    return [sharing, in_split, loading];
+  };
+  assert.deepEqual(await read({}), [false, false, false]);
+  assert.deepEqual(await read({ sharingState: { camera: false, microphone: false }, splitViewId: -1 }), [false, false, false]);
+  for (const sharingState of [{ screen: "Window", camera: false, microphone: false }, { camera: true, microphone: false }, { camera: false, microphone: true }]) assert.deepEqual(await read({ sharingState }), [true, false, false]);
+  assert.deepEqual(await read({ splitViewId: 3, status: "loading" }), [false, true, true]);
 });

@@ -66,10 +66,14 @@ test("every listener of the background page registers in the first turn, in a fi
   // The page retries its rank Worker on a timer chain, and node cannot start that Worker. A timer set after the test body ends (a retry fires from a timer callback) would keep the process alive, so the patch stays for the whole process. Each test file runs in its own process.
   const real_set_timeout = globalThis.setTimeout;
   globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => real_set_timeout(...args).unref()) as typeof setTimeout;
+  const real_set_interval = globalThis.setInterval;
+  const intervals_ms: (number | undefined)[] = [];
+  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => (intervals_ms.push(args[1]), real_set_interval(...args).unref())) as typeof setInterval;
   await import("../../src/background/main.ts");
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(late, [], "a listener registered after an await");
+  assert.deepEqual(intervals_ms, [60_000], "the check that unloads the workspaces a window left");
   const first_read = log.indexOf("storage read resolved");
   assert.ok(first_read > 0, "main.ts reads storage while it loads");
   assert.deepEqual(listeners_of(log), listeners_of(log.slice(0, first_read)), "a listener registered after the first storage read resolved");

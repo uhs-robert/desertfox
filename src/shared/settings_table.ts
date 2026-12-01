@@ -142,6 +142,7 @@ export const SETTINGS_TABLE = {
   // Consent to run that page code in the tab pages of other add-ons too. Needs `browser_module` and `browser_module_pages`.
   browser_module_addons: { kind: "boolean", default: true },
   completion_all_windows: { kind: "boolean", default: false },
+  workspace_unload_minutes: { kind: "number", whole: true, min: 0, max: 10080, unit: "minutes", default: 60 },
   // Starts item mode on a page that has finished loading and holds a list or a grid that the finder (`src/content/item/finder.ts`) finds. The mode itself starts with `I` and ends with Escape, with the setting off or on.
   item_navigator: { kind: "enum", values: ["shipped", true, false], default: "shipped", per_site: true },
   // Sends the pointer events of a resting mouse to the item that `page.item` boxes on a thumbnail tile, so a video preview starts. Fills the `hover` arg of the rows that ask for it (`src/background/compile.ts`).
