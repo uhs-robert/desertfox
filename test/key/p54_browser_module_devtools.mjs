@@ -14,6 +14,8 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const STATE_KEY = "desertfox_browser_module_state";
 const DT = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
 const TOOLBOX = `${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab);`;
+// The markup view moves its own selected container to the new node some time after the selection and its container exist, and the arrow keys walk from that container.
+const MARKUP_MARKS_NODE = `if (inspector.markup.getSelectedContainer()?.node !== node) return false;`;
 // A trusted mouse press on an element's middle, as a user's click, so the focus moves through every frame on the way. A focus() call from chrome left the focus nowhere (measured).
 const CLICK = `const click = (element) => { const box = element.getBoundingClientRect(); const view = element.ownerDocument.defaultView; for (const [type, buttons] of [["mousedown", 1], ["mouseup", 0]]) view.synthesizeMouseEvent(type, box.left + Math.min(box.width / 2, 40), box.top + box.height / 2, { button: 0, buttons, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false }); };`;
 const HINT_HOST = "desertfox-devtools-hints";
@@ -103,6 +105,7 @@ export async function run_cases(context) {
         const node = await inspector.walker.querySelector(inspector.walker.rootNode, "section");
         await inspector.selection.setNodeFront(node, { reason: "test" });
         if (!inspector.markup.getContainer(node)) return false;
+        ${MARKUP_MARKS_NODE}
         await inspector.markup.collapseNode(node);
         inspector.markup.doc.defaultView.focus();
         inspector.markup.getContainer(node).focus();
@@ -341,6 +344,7 @@ export async function run_cases(context) {
         const node = await inspector.walker.querySelector(inspector.walker.rootNode, "section");
         await inspector.selection.setNodeFront(node, { reason: "test" });
         if (!inspector.markup.getContainer(node)) return false;
+        ${MARKUP_MARKS_NODE}
         await inspector.markup.collapseNode(node);
         ${W}.focus();
         inspector.markup.doc.defaultView.focus();
@@ -1026,6 +1030,7 @@ export async function run_cases(context) {
         const node = await inspector.walker.querySelector(inspector.walker.rootNode, "section");
         await inspector.selection.setNodeFront(node, { reason: "test" });
         if (!inspector.markup.getContainer(node)) return false;
+        ${MARKUP_MARKS_NODE}
         await inspector.markup.collapseNode(node);
         ${W}.focus();
         inspector.markup.doc.defaultView.focus();
