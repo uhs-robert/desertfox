@@ -97,7 +97,7 @@ Then open the Practice page from the help sidebar or the new tab page. It has 15
 
 The first day needs five keys: `j` and `k` to scroll, `f` to click, `:` for the command line and `g?` for help. Press `g?`, `,h` or `<F1>` on a normal page to open the help page. Press `g` and wait: a short pause after a key that starts a sequence shows the keys that can follow. Press `<A-?>` to see every top-level key.
 
-On a page where keys never reach DesertFox, such as an `about:` page or the PDF viewer, press `<A-j>` or `<A-k>` to switch to the next or previous tab.
+On a page where keys never reach DesertFox, such as an `about:` page or the PDF viewer, press `<A-j>` or `<A-k>` to switch to the next or previous tab. With the browser module, `J` and `K` switch tabs there, and `<A-h>`, `<A-j>`, `<A-k>` and `<A-l>` move the focus between the page, a split view, the sidebar and DevTools. Pass-next and a site's off and only rules do not stop them on web pages. A site row that passes one of them drops it on every site.
 
 ## 🔍 How it compares
 
@@ -212,7 +212,6 @@ Open a group for the details. [docs/keymap.md](docs/keymap.md) lists every defau
 - Drag and drop: `;Gg` grabs an element and moves it with `h` `j` `k` `l`, `;gg` grabs one and drops it on a target you pick, and `;s` swipes a carousel.
 - Scroll with `j` and `k`, jump with `gg` and `G`, and go back and forward with `H` and `L`.
 - Jump between headings with `sh`, and to the next or previous page with `]]` and `[[`. On a page that loads more as you scroll, `]]` loads more when the page shows at least three stacked items and has no next-page control: it clicks a load-more button below the list, or scrolls to the end of a list that fills the page.
-- Press `Alt+l` for the arrow mode, where `h` `j` `k` `l` press the arrow keys on the focused control. `Escape` ends it.
 
 </details>
 
@@ -310,7 +309,7 @@ It works on Linux only and needs the native host and the bridge setup. See [host
 - Without the [browser module](docs/browser-module.md), plain keys never work on pages where Firefox blocks extensions: `about:` pages, the PDF viewer, reader view and addons.mozilla.org. The `df` keyword in the address bar and the `Alt` chords still work there. With the module (Linux, opt-in), most keys work there. Exceptions: hints run only on a fixed list of `about:` pages, and every other one (for example `about:memory`, `about:crashes`, `about:profiling`, `about:protections`, `about:logins` and `about:certificate`) shows a notice, and the Browser Toolbox and other add-ons' sidebars get nothing.
 - Without the module, a plain key such as `J` is lost when it lands on a tab that has not started loading. [docs/firefox-behavior.md](docs/firefox-behavior.md#working-around-the-limits) has the PDF viewer setup and the tab switch detail.
 - Opening a `file://` link from DesertFox fails, because Firefox refuses `file:` addresses to extensions (`tabs.create` says "Illegal URL").
-- Pages of other extensions (`moz-extension://`) get no page features: no content script runs there, so hints, item mode and the other page keys do not work on them.
+- Pages of other extensions (`moz-extension://`) get no page features without the browser module: no content script runs there. With the module, they work on such a page in a tab (`browser_module_addons`), and not in a sidebar panel, a toolbar popup or an options page inside `about:addons`.
 - Keyboard drag sends synthetic input. A page that accepts only real mouse input ignores it, and a drag cannot leave its frame, tab or window.
 
 ## 💛 Support

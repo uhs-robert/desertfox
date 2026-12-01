@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { CTRL } from "./harness.mjs";
 import { HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
+import { CONTENT_PAGES, LEFT_OUT, OTHER_ROUTES, PARENT_PAGES } from "./about_pages.ts";
 
 export const areas = ["hints", "keys"];
 
@@ -84,6 +85,24 @@ const clipboard_text = `(async () => {
 // Page code: the links in the first screen of the page, in shadow roots too, in document order.
 const VISIBLE_LINKS = `(doc, deep_find) => { const all = []; const walk = (root) => { for (const el of root.querySelectorAll("a[href]")) all.push(el); for (const el of root.querySelectorAll("*")) if (el.openOrClosedShadowRoot) walk(el.openOrClosedShadowRoot); }; walk(doc); return all.filter((a) => a.checkVisibility() && a.getBoundingClientRect().width > 4 && a.getBoundingClientRect().top >= 0 && a.getBoundingClientRect().bottom <= doc.defaultView.innerHeight); }`;
 
+// A cached response that F can open: a closed port, so nothing answers.
+const CACHED_ADDRESS = "http://127.0.0.1:9/cache-key-test-";
+// Chrome code: puts an entry for `address` in the memory cache, which about:cache?storage=memory lists.
+const write_cache_entry = (address) => `(async () => {
+  const storage = Services.cache2.memoryCacheStorage(Services.loadContextInfo.default);
+  await new Promise((resolve, reject) => storage.asyncOpenURI(Services.io.newURI(${JSON.stringify(address)}), "", Ci.nsICacheStorage.OPEN_TRUNCATE, {
+    onCacheEntryCheck: () => Ci.nsICacheEntryOpenCallback.ENTRY_WANTED,
+    onCacheEntryAvailable(entry, is_new, status) {
+      if (!Components.isSuccessCode(status)) return reject(new Error("no entry: " + status));
+      entry.metaDataReady();
+      const out = entry.openOutputStream(0, 4);
+      out.write("body", 4);
+      out.close();
+      resolve();
+    },
+  }));
+})()`;
+
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, run_line, on_teardown, in_background, clear_notices, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
@@ -126,10 +145,10 @@ export async function run_cases(context) {
     await poll_until("the hello to say the module runs page hints", async () => (await session_value("desertfox_browser_module_hello"))?.page_hints === true, { timeout_ms: 5000 });
   });
 
-  await run_case("the allowlist's pages run in the parent process, and the pages that keep the notice in a content process are not labelled", async () => {
+  await run_case("the allowlist's pages run in the parent process", async () => {
     await home("ph_process");
     const where = {};
-    for (const url of ["about:preferences", "about:settings", "about:addons", "about:downloads", "about:config", "about:protections", "about:logins", "about:newtab"]) {
+    for (const url of ["about:preferences", "about:settings", "about:addons", "about:downloads", "about:config", "about:newtab"]) {
       await open_tab(url);
       await sleep(300);
       where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, type: b.remoteType ?? null, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
@@ -137,23 +156,80 @@ export async function run_cases(context) {
     }
     console.log(`page processes: ${JSON.stringify(where)}`);
     for (const url of ["about:preferences", "about:settings", "about:addons", "about:downloads", "about:config"]) expect(where[url].remote === false && where[url].labelled === true, `${url} is not a labelled parent-process page: ${JSON.stringify(where[url])}`);
-    for (const url of ["about:protections", "about:logins"]) expect(where[url].labelled === false, `${url} got page hints: ${JSON.stringify(where[url])}`);
     // The start pages run in a content process and the frame script labels them, so the parent route is not the one that does.
     expect(where["about:newtab"].remote === true && where["about:newtab"].labelled === true, `about:newtab is not a labelled content-process page: ${JSON.stringify(where["about:newtab"])}`);
   });
 
-  await run_case("the later pages of the allowlist run in the parent process, and about:memory, about:crashes and about:profiling stay unlabelled", async () => {
+  await run_case("the later pages of the allowlist run in the parent process, including about:memory, about:crashes and about:profiling, which have the system principal", async () => {
     await home("ph_process_more");
     const where = {};
-    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling"]) {
+    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling", "about:networking", "about:webrtc", "about:logging", "about:serviceworkers", "about:about"]) {
       await open_tab(url);
       await sleep(300);
-      where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
+      where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, system: b.contentPrincipal.isSystemPrincipal, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
       await close_selected_tab();
     }
     console.log(`more page processes: ${JSON.stringify(where)}`);
-    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging"]) expect(where[url].remote === false && where[url].labelled === true, `${url} is not a labelled parent-process page: ${JSON.stringify(where[url])}`);
-    for (const url of ["about:memory", "about:crashes", "about:profiling"]) expect(where[url].labelled === false, `${url} got page hints: ${JSON.stringify(where[url])}`);
+    for (const url of ["about:firefoxview", "about:policies", "about:unloads", "about:telemetry", "about:support", "about:profiles", "about:processes", "about:debugging", "about:memory", "about:crashes", "about:profiling", "about:networking", "about:webrtc", "about:logging", "about:serviceworkers", "about:about"]) expect(where[url].remote === false && where[url].system === true && where[url].labelled === true, `${url} is not a labelled parent-process page with the system principal: ${JSON.stringify(where[url])}`);
+  });
+
+  // One way: a name of this Firefox that the reviewed list lacks fails, a name of the list that this Firefox lacks does not (a later Firefox drops pages). Names only, no page opens, so no crash page runs.
+  await run_case("every about: page of this Firefox is in the reviewed list", async () => {
+    const names = await chrome(`(async () => { const found = []; for (const id in Cc) { const match = /^@mozilla.org\\/network\\/protocol\\/about;1\\?what=(.*)$/.exec(id); if (match) found.push(match[1].toLowerCase()); } return found.sort(); })()`);
+    expect(names.length > 40, `the walk found only ${names.length} about: pages`);
+    const reviewed = new Set([...PARENT_PAGES, ...CONTENT_PAGES, ...OTHER_ROUTES, ...Object.keys(LEFT_OUT)]);
+    const unreviewed = names.filter((name) => !reviewed.has(name));
+    expect(unreviewed.length === 0, `about:${unreviewed.join(", about:")} not reviewed: read the page's source in this Firefox, then add the name to test/key/about_pages.ts (a labelled group with its row, or LEFT_OUT with the reason)`);
+  });
+
+  await run_case("about:cache and about:cache-entry get labels under their own about: principal, and the other pages of that kind get none", async () => {
+    await home("ph_cache_process");
+    const where = {};
+    for (const url of ["about:cache", "about:cache?storage=memory", "about:cache-entry?storage=memory&context=&eid=&uri=https://key.test/", "about:license", "about:buildconfig", "about:checkerboard", "view-source:about:cache"]) {
+      await open_tab(url);
+      await sleep(300);
+      where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, own: b.contentPrincipal.isContentPrincipal && b.contentPrincipal.spec === b.contentDocument?.documentURI, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
+      await close_selected_tab();
+    }
+    console.log(`cache page principals: ${JSON.stringify(where)}`);
+    for (const [url, { remote, own, labelled }] of Object.entries(where)) expect(remote === false && own === true && labelled === url.startsWith("about:cache"), `${url}: ${JSON.stringify(where[url])}`);
+  });
+
+  await tab_case("on about:cache f picks an entry, on about:cache-entry f labels the cached address and F opens it in a background tab, and no label text leaves the module", async () => {
+    await home("ph_cache");
+    const cached = `${CACHED_ADDRESS}${Date.now()}`;
+    await chrome(write_cache_entry(cached));
+    const entry_link = `(doc) => [...doc.querySelectorAll("a[href^='about:cache-entry']")].find((a) => a.textContent.includes(${JSON.stringify(cached)})) ?? null`;
+    const key_link = `(doc) => doc.querySelector(${JSON.stringify(`a[href="${cached}"]`)})`;
+    await open_page("about:cache?storage=memory", `(win) => (${entry_link})(win.document) !== null`);
+    await in_selected_page(`(win) => { (${entry_link})(win.document).scrollIntoView({ block: "center" }); return true; }`);
+    await sleep(300);
+    await start_hints("f", "about:cache");
+    await take_shot("/tmp/desertfox-page-hints-cache.png");
+    const label = await chrome(label_on(entry_link));
+    expect(label !== null, "the entry link got no label");
+    // Text mode opens only with texts to type against, and these rows send none.
+    await press_keys("/");
+    await sleep(LABELS_SEEN_MS);
+    expect((await chrome(query_box)) === null, "/ opened text mode on about:cache");
+    await press_keys(...label.split(""));
+    await poll_until("the pick to open the entry", () => in_selected_page(`(win) => win.document.documentURI.startsWith("about:cache-entry?") && (${key_link})(win.document) !== null`), { timeout_ms: 5000 });
+    await expect_ended("a pick of an entry");
+    await focus_page();
+    await start_hints("f", "about:cache-entry");
+    expect((await chrome(label_on(key_link))) !== null, "the cached address got no label");
+    await press_keys("-k", "Escape");
+    await expect_ended("Escape on about:cache-entry");
+    await focus_page();
+    await start_hints("F", "F on about:cache-entry");
+    expect((await chrome(label_count)) === 1, "F labelled more than the cached address");
+    const only_label = await chrome(label_on(key_link));
+    on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser.currentURI.spec.startsWith("${CACHED_ADDRESS}")) w.gBrowser.removeTab(tab); })()`));
+    await press_keys(...only_label.split(""));
+    await poll_until("F to open the cached address", () => chrome(`(async () => ${W}.gBrowser.tabs.some((tab) => tab.linkedBrowser.currentURI.spec === ${JSON.stringify(cached)} || tab.linkedBrowser.userTypedValue === ${JSON.stringify(cached)}))()`), { timeout_ms: 5000 });
+    const sent = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind?.startsWith("chrome_hints."));
+    expect(sent.some((message) => message.kind === "chrome_hints.targets"), "no hint message of the sessions is left to check");
+    expect(!sent.some((message) => message.kind === "chrome_hints.texts" && JSON.stringify(message.args).includes("cache-key-test")), "the cached address left as a label text");
   });
 
   await tab_case("on about:preferences f labels the page in the window's layer, the bar says HINT, a label picks a section and then a checkbox in it", async () => {

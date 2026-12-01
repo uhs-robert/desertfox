@@ -2,13 +2,13 @@
 
 The browser module: plain scripts that Firefox loads with browser privileges from `chrome.d` in its install folder. It takes DesertFox's tab and scroll keys on pages a content script misses. Behavior: [docs/design/browser_module.md](../docs/design/browser_module.md). The channel it reads: `src/shared/browser_module_protocol.ts`.
 
-- `desertfox-browser.js`: the core. The state, the hello, the message lists, the guards (fields, DevTools, modes, liveness, private windows), the report frame script and the surface feature files use. Start here.
+- `desertfox-browser.js`: the core. The state, the hello, the message lists, the guards (fields, DevTools, modes, liveness, private windows), the window keys, the report frame script and the surface feature files use. Start here.
 - `desertfox-tabs-scroll.js`: the tab and scroll feature. It defines `tab.next`, `tab.prev` and the four scroll commands, and holds the scroll frame script.
 - `desertfox-page-keys.js`: the page keys (`]i ]l ]h } zt gi ,b`), the heading list of `sh`, the paste of `<C-r>` and the marks and jumps (`m ' ]' <C-o>`). Its frame script runs in every tab.
 - `desertfox-devtools.js`: the DevTools feature, docked, in a DevTools window or in a toolbox tab: the pushed tree keys as arrow keys, hints from its own target table, visual mode with copy, and the one-shot walk for `<A-o>` and `e`.
-- `desertfox-panes.js`: the pane feature. It answers the extension's `pane.*` requests (split, unsplit, close both, resize, equal widths, focus a region or a side) in the focused window.
+- `desertfox-panes.js`: the pane feature. It answers the extension's `pane.*` requests (split, unsplit, close both, resize, equal widths, focus a region or a side), runs the window keys and lists the panes inside DevTools.
 - `desertfox-popup-walk.js`: the popup walk. The popup mode's rows (or its fixed rows) type arrow keys, Home, End and Enter in open menus and panels and in the Library, Page Info and Picture-in-Picture windows. Open it for the op table and the gates.
-- `desertfox-print-dialog.js`: the normal keys in Firefox's print dialog, its settings and its preview, on the commands feature's walk. Open it for the surface checks, the scroll target or the hint starts there.
+- `desertfox-print-dialog.js`: the normal keys of Firefox's print dialog, and its settings and preview as panes. Open it for the surface checks, the scroll target or the hint starts.
 - `desertfox-cmdline-panel.js`: the command line panel. It answers `cmdline_panel.open` with DesertFox's own `cmdline.html` in a panel over the selected tab.
 - `desertfox-firefox-pages.js`: Firefox's own pages. It answers `firefox_page.open` from its own frozen page table, in the asking tab's window. Open it for the dedupe, the rate limit or the entry points.
 - `desertfox-selection.js`: the page selection of a locked page, in the parent for an about: page and through its own small frame script for a page in a content process. It answers `selection.read` with the cleaned, capped text. Open it for what it reads and when it refuses.
@@ -34,7 +34,8 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 - `sources/media.js`: the source of `desertfox-media.js`. Its frame script `sources/media_frame.js` imports the extension's media code and goes into the file as text. `sources/frame_timers.js` gives every bundled frame script its timers.
 - `desertfox-grab.js`: generated from `sources/grab.js`, never edited. The drag of `;gg` and the hold of `;Gg`, lent to chrome hints (`core.grab()`), the grab mode's keys, and the frame script that lends the drag and the hold to the content hints frame script. Open it for what the drop reports.
 - `sources/grab.js`: the source of `desertfox-grab.js`. `sources/grab_drag.js` holds the one drag both ends run, and `sources/grab_frame.js` is the frame script, with the web grab's drag code inside.
-- `install.sh`: `sudo browser_module/install.sh [--uninstall]` copies or removes every `desertfox-*.js` file here.
+- `loader/`: the loader that install.sh adds when no AutoConfig loader exists. `mozilla.cfg` runs `chrome.d`, `autoconfig.js` names it. Behavior: the design's "The loader".
+- `install.sh`: `sudo browser_module/install.sh [--uninstall] [--no-loader] [--run-existing]` copies or removes every `desertfox-*.js` file here, and adds or removes the loader.
 
 Rules:
 

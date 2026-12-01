@@ -116,6 +116,7 @@ export type ToTab = Checked<{
   tree_updated: Entry<tab.TreeUpdated, Void>;
   get_selection: Entry<tab.GetSelection, string>;
   get_jump_offset: Entry<tab.GetJumpOffset, { x: number; y: number; url: string }>;
+  get_page_rect: Entry<tab.GetPageRect, { x: number; y: number; width: number; height: number }>;
   hint_frames_collect: Entry<tab.HintFramesCollect, Void>;
   hint_frames_labels: Entry<tab.HintFramesLabels, Void>;
   hint_frames_typed: Entry<content.HintFramesTyped, Void>;

@@ -9,6 +9,7 @@ import type { BoundInvocation } from "../shared/invocation.ts";
 import type { ReplayField } from "../shared/browser_module_protocol.ts";
 import { MAX_REPLAY_TABS } from "../shared/browser_module_protocol.ts";
 import type { RunResponse } from "../shared/messages/content.ts";
+import type { StoredMacro } from "./register_store.ts";
 import { LAST_PLAYED_REGISTER } from "../shared/register_names.ts";
 import { PAGE_READY_TIMEOUT_MS, type PageReady, type PageWatch } from "./page_ready.ts";
 import { best_effort, warn_and_go } from "../shared/swallow.ts";
@@ -19,11 +20,11 @@ export const MAX_MACRO_DEPTH = 10;
 // Where a step runs: the sender frame while the replay is still in the tab it started in, the top frame of any other tab.
 // `step_number` counts from 1 in the macro being played, so a refusal can name the step.
 // `stopped` settles at Escape and `is_stopped` says it came, so a step that awaits before it sends (a browser module step) sends nothing after Escape, and one that waits long for its answer ends at once.
-export type StepPlace = { tab_id: number | undefined; frame_id: number; mode: Mode; step_number: number; stopped?: Promise<void>; is_stopped?: () => boolean };
+export type StepPlace = { tab_id: number | undefined; frame_id: number; mode: Mode; step_number: number; stopped?: Promise<void>; is_stopped?: () => boolean; from_addon?: true };
 
 export type MacroReplayDeps = {
   // The steps stored in the register, or undefined when it holds no macro.
-  read_macro: (register: string, is_private: boolean) => Promise<BoundInvocation[] | undefined>;
+  read_macro: (register: string, is_private: boolean) => Promise<StoredMacro | undefined>;
   // Runs one step through the router with no command line and with instant scrolls. The router shows a failure itself.
   // `lost_reply` is asked when the page unloaded before it answered: true when the tab navigated, which makes the step done.
   run_step: (step: BoundInvocation, place: StepPlace, lost_reply: () => Promise<boolean>) => Promise<RunResponse>;
@@ -65,6 +66,8 @@ const timer_turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 export type ReplayStart = { register: string; count?: number; tab_id: number | undefined; frame_id: number | undefined; mode: Mode; is_private: boolean };
 
 type Replay = {
+  // A macro played so far came from another add-on's page, so its steps stay off the disk wherever they run.
+  from_addon: boolean;
   // The tab the replay is in now. A run from another tab waits for the end.
   tab_id: number | undefined;
   stopped: boolean;
@@ -158,7 +161,7 @@ export function create_macro_replay(deps: MacroReplayDeps) {
     try {
       const may_navigate = may_navigate_tab(step);
       const lost_reply = async () => before !== undefined && watch !== undefined && (await navigation_started(replay, before, watch, was_loading));
-      const answer = await deps.run_step(step, { tab_id: before, frame_id: before === start.tab_id ? (start.frame_id ?? 0) : 0, mode: start.mode, step_number, stopped: replay.stopped_signal, is_stopped: () => replay.stopped }, lost_reply);
+      const answer = await deps.run_step(step, { tab_id: before, frame_id: before === start.tab_id ? (start.frame_id ?? 0) : 0, mode: start.mode, step_number, stopped: replay.stopped_signal, is_stopped: () => replay.stopped, ...(replay.from_addon && { from_addon: true as const }) }, lost_reply);
       if (!answer.ok || answer.cancelled) return false;
       const ready = await settle_page(replay, before, watch, was_loading, may_navigate);
       // `gone` is Escape or a tab closed during the wait. Either way the macro has no page to go on in.
@@ -195,7 +198,8 @@ export function create_macro_replay(deps: MacroReplayDeps) {
     }
     const nested = await deps.read_macro(register, start.is_private);
     if (!nested) return refuse(`Register ${register} holds no macro`);
-    return play_passes(replay, nested, checked.count, depth + 1, start);
+    replay.from_addon ||= nested.from_addon;
+    return play_passes(replay, nested.steps, checked.count, depth + 1, start);
   }
 
   // The whole macro `count` times, stopping at the first failed pass. An empty macro has nothing to repeat, so a huge count on it ends at once.
@@ -231,15 +235,16 @@ export function create_macro_replay(deps: MacroReplayDeps) {
       let finish!: (finished: boolean) => void;
       let signal_stop!: () => void;
       const stopped_signal = new Promise<void>((resolve) => (signal_stop = resolve));
-      const replay: Replay = { tab_id: start.tab_id, stopped: false, passes: 0, reached: new Set(), stopped_signal, signal_stop, end_wait: () => undefined, ended: new Promise((resolve) => (finish = resolve)) };
+      const replay: Replay = { from_addon: false, tab_id: start.tab_id, stopped: false, passes: 0, reached: new Set(), stopped_signal, signal_stop, end_wait: () => undefined, ended: new Promise((resolve) => (finish = resolve)) };
       current = replay;
       let finished = false;
       try {
         const register = await resolve_register(start.register, start.is_private);
-        const steps = await deps.read_macro(register, start.is_private);
-        if (!steps) throw new RuntimeRefusal(`Register ${register} holds no macro`);
+        const macro = await deps.read_macro(register, start.is_private);
+        if (!macro) throw new RuntimeRefusal(`Register ${register} holds no macro`);
         if (start.tab_id !== undefined) await hold(replay, start.tab_id);
-        finished = await play_passes(replay, steps, start.count ?? 1, 1, start);
+        replay.from_addon = macro.from_addon;
+        finished = await play_passes(replay, macro.steps, start.count ?? 1, 1, start);
       } finally {
         current = undefined;
         finish(finished);

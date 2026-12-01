@@ -449,7 +449,7 @@ function compile_rows(rules: Settings["site_rules"], resolve: ResolveCommand, se
     const from_keymap = compile_binds((row.keymap?.normal ?? {}) as BindingTable, resolve, settings, sources, warnings, `keymap "normal" `);
     const compiled_bind = bind === undefined ? {} : { bind: { ...from_keymap, ...compile_binds((row.bind ?? {}) as BindingTable, resolve, settings, sources, warnings) } };
     const compiled_keymap = keymap === undefined ? {} : { keymap: Object.fromEntries(Object.entries(keymap).map(([mode, table]) => [mode, compile_binds(table as BindingTable, resolve, settings, sources, warnings, `keymap "${mode}" `, mode as KeymapMode)])) };
-    const compiled_modes = modes === undefined ? {} : { modes: Object.fromEntries(Object.entries(modes).map(([name, mode]) => [name, { label: mode.label, ...(mode.sticky && { sticky: true }), bind: compile_binds(mode.bind as BindingTable, resolve, settings, sources, warnings, `mode "${name}" `) }])) };
+    const compiled_modes = modes === undefined ? {} : { modes: Object.fromEntries(Object.entries(modes).map(([name, mode]) => [name, { label: mode.label, bind: compile_binds(mode.bind as BindingTable, resolve, settings, sources, warnings, `mode "${name}" `) }])) };
     const rule: SiteRule = { ...(row_sources[index] ?? { origin: "user" }), site: row.site, regex, ...columns, ...compiled_bind, ...compiled_keymap, ...compiled_modes };
     if (keys === undefined) return [{ site: row.site, rule }];
     return [{ site: row.site, rule: { ...rule, keys: "pass" in keys ? { pass: key_sequences(keys.pass, warnings) } : { only: key_sequences(keys.only, warnings) } } }];
@@ -487,7 +487,7 @@ export const keeps_empty_root = (mode: string): boolean => MODULE_KEYMAP_MODES.i
 export function compile_keymap(keymap: KeymapConfig, settings: Partial<Settings>, resolve: ResolveCommand, label_sources: LabelSources = { engine_labels: {} }, default_layer: KeymapConfig = {}, row_sources: readonly SiteRuleSource[] = []): CompileResult {
   const warnings: string[] = [];
   const modes: CompiledKeymap["modes"] = {};
-  const keymap_modes: readonly KeymapMode[] = [...RUNTIME_MODES, "browser"];
+  const keymap_modes: readonly KeymapMode[] = [...RUNTIME_MODES, "browser", "window"];
   const modifier_names = Object.fromEntries(Object.entries(keymap.modifiers ?? {}).flatMap(([sequence, { label }]) => (typeof label === "string" ? [[sequence, label]] : [])));
   const group_names = parse_group_names({ ...modifier_names, ...keymap.group_names }, warnings);
   for (const mode of keymap_modes) {

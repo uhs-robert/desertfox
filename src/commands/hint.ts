@@ -12,12 +12,12 @@ const GRABBABLE = [...NON_LINK_FILTERS, "draggable"];
 define("hint.run", {
   name: "hint",
   label: "Hint",
-  intent: "Pick a page element by key and act on it. It labels the elements on the page with keys, then acts on the one you pick: open it here, in a tab, in a background tab or in a window, copy its address, its text, its picture, its CSS selector or its HTML, select it in the DevTools Inspector, download it, delete it, focus it, hover it or double-click it. Hover sends the pointer events a mouse sends on entering, so menus, tooltips and previews that a script opens appear. A menu that only a CSS :hover rule opens does not. Escape or the next hover ends it. Caret and visual start caret mode or visual mode at the element. Prompt opens the command line with a command and the address of the element, to edit before Enter runs it. Rapid keeps hint mode open for more picks, and opens links in background tabs unless the action says otherwise. Rapid with copy or copy text collects the picks into one deduplicated list on the clipboard. Grab drags one element to another: it picks the element, then the target, and drops it there. The target pass labels the places the element can likely go (the other cards and the columns of a board, marked drop zones), or every visible element when it finds few. Tab in it labels every element. Grab move picks the element and moves it with h j k l, Enter drops it and Escape cancels. Swipe picks a carousel or snap box and flings it with h j k l until Escape, and l shows the next slide. A page that ignores synthetic events ignores the drag. Prompt, the grabs and swipe ignore rapid. Lists labels every list and grid and starts item mode on the one you pick, at once when the page has one. Text keeps only the links whose text holds it. In item mode the labels of the current item come first, so they are the shortest.",
+  intent: "Pick a page element by key and act on it. It labels the elements on the page with keys, then acts on the one you pick: open it here, in a tab, in a background tab or in a window, copy its address, its text, its picture, its CSS selector or its HTML, select it in the DevTools Inspector, download it, delete it, focus it, hover it or double-click it. Hover sends the pointer events a mouse sends on entering, so menus, tooltips and previews that a script opens appear. A menu that only a CSS :hover rule opens does not. Escape or the next hover ends it. Caret and visual start caret mode or visual mode at the element. Prompt opens the command line with a command and the address of the element, to edit before Enter runs it. Rapid keeps hint mode open for more picks, and opens links in background tabs unless the action says otherwise. Rapid with copy or copy text collects the picks into one deduplicated list on the clipboard. Grab drags one element to another: it picks the element, then the target, and drops it there. The target pass labels the places the element can likely go (the other cards and the columns of a board, marked drop zones), or every visible element when it finds few. Tab in it labels every element. Grab move picks the element and moves it with h j k l, Enter drops it and Escape cancels. Swipe picks a carousel or snap box and flings it with h j k l until Escape, and l shows the next slide. A page that ignores synthetic events ignores the drag. Screenshot copies a picture of the element, or saves it with screenshot file, and the blocks filter labels what is worth one. It works in a frame of the same site only. Prompt, the grabs and swipe ignore rapid. Lists labels every list and grid and starts item mode on the one you pick, at once when the page has one. Text keeps only the links whose text holds it. In item mode the labels of the current item come first, so they are the shortest.",
   params: [
     {
       name: "action",
       type: "enum",
-      values: [...WHERE, "caret", "visual", "copy", "copy_text", "copy_image", "copy_selector", "copy_html", "inspect", "download", "delete", "focus", "hover", "double_click", "play_pause", "mute", "fullscreen", "enter_media", "enter_item", "prompt", "grab", "grab_move", "grab_swipe"],
+      values: [...WHERE, "caret", "visual", "copy", "copy_text", "copy_image", "copy_selector", "copy_html", "inspect", "download", "delete", "focus", "hover", "double_click", "play_pause", "mute", "fullscreen", "enter_media", "enter_item", "prompt", "screenshot", "screenshot_file", "grab", "grab_move", "grab_swipe"],
       default: [{ value: "enter_item", when: { filter: ["lists"], frames: ["same_origin"] } }, { value: "play_pause", when: { filter: ["media"] } }, { value: "background", when: { filter: ["links"], rapid: [true] } }, { value: "tab", when: { filter: ["images"] } }, { value: "focus", when: { filter: ["frames"] } }, "here"],
       value_when: {
         prompt: { filter: HAS_ADDRESS },
@@ -42,8 +42,11 @@ define("hint.run", {
         double_click: { filter: NON_LINK_FILTERS },
         // The devtools eval runs in the top window, so a pick in another frame cannot reach the Inspector.
         inspect: { frames: ["same_origin"] },
+        // The box of the element is read through the frames that hold it, which only a frame of the same site allows.
+        screenshot: { frames: ["same_origin"] },
+        screenshot_file: { frames: ["same_origin"] },
       },
-      short: { ...WHERE_SHORT, caret: "c", visual: "v", copy: "y", copy_text: "Y", copy_image: "C", copy_selector: "S", copy_html: "H", inspect: "o", download: "D", delete: "d", focus: "f", double_click: "k", play_pause: "P", mute: "M", fullscreen: "F", enter_media: "A", prompt: "L", grab: "g", grab_move: "G", grab_swipe: "z" },
+      short: { ...WHERE_SHORT, caret: "c", visual: "v", copy: "y", copy_text: "Y", copy_image: "C", copy_selector: "S", copy_html: "H", inspect: "o", download: "D", delete: "d", focus: "f", double_click: "k", play_pause: "P", mute: "M", fullscreen: "F", enter_media: "A", prompt: "L", screenshot: "X", screenshot_file: "x", grab: "g", grab_move: "G", grab_swipe: "z" },
       value_labels: {
         here: "to click",
         tab: "in new tab",
@@ -68,6 +71,8 @@ define("hint.run", {
         enter_media: "to start media mode",
         enter_item: "to start item mode",
         prompt: "to edit in the command line",
+        screenshot: "to screenshot",
+        screenshot_file: "to save a screenshot",
         grab: "to grab and drop",
         grab_move: "to grab and move",
         grab_swipe: "to swipe",
@@ -96,6 +101,8 @@ define("hint.run", {
         enter_media: "Start media mode on the video, and pin it.",
         enter_item: "Start item mode on the list, so j and k walk it.",
         prompt: "Put the address of the element in the command line.",
+        screenshot: "Copy a picture of the element to the clipboard.",
+        screenshot_file: "Save a picture of the element in the downloads folder.",
         grab: "Grab the element and drop it on a target you pick.",
         grab_move: "Grab the element and move it with the keys.",
         grab_swipe: "Swipe the element with h j k l, until Escape.",
@@ -104,12 +111,12 @@ define("hint.run", {
     {
       name: "filter",
       type: "enum",
-      values: ["all", "every", "clickable", "buttons", "inputs", "links", "prose", "scrollable", "draggable", "swipeable", "media", "images", "frames", "headings", "lists", "custom"],
+      values: ["all", "every", "clickable", "buttons", "inputs", "links", "prose", "scrollable", "draggable", "swipeable", "media", "images", "frames", "headings", "blocks", "lists", "custom"],
       default: "clickable",
       // A list is picked only to start item mode there.
       value_when: { lists: { action: ["enter_item"] } },
-      short: { all: "a", every: "e", buttons: "B", inputs: "i", links: "l", prose: "p", scrollable: "s", media: "m", images: "I", frames: "E", headings: "T", lists: "n", custom: "u" },
-      value_labels: { all: "for all elements", every: "for every visible element", buttons: "for buttons", inputs: "for inputs", links: "for links", prose: "for text", scrollable: "for scroll boxes", draggable: "for draggable elements", swipeable: "for swipeable elements", media: "for video and audio", images: "for images", frames: "for frames", headings: "for headings", lists: "for lists", custom: "for a selector" },
+      short: { all: "a", every: "e", buttons: "B", inputs: "i", links: "l", prose: "p", scrollable: "s", media: "m", images: "I", frames: "E", headings: "T", blocks: "K", lists: "n", custom: "u" },
+      value_labels: { all: "for all elements", every: "for every visible element", buttons: "for buttons", inputs: "for inputs", links: "for links", prose: "for text", scrollable: "for scroll boxes", draggable: "for draggable elements", swipeable: "for swipeable elements", media: "for video and audio", images: "for images", frames: "for frames", headings: "for headings", blocks: "for blocks", lists: "for lists", custom: "for a selector" },
       description: {
         all: "Label every element.",
         every: "Label visible elements, not empty or one-child wrappers.",
@@ -124,6 +131,7 @@ define("hint.run", {
         images: "Label the pictures of at least 24 px, even as backgrounds.",
         frames: "Label the frames of at least 24 px, to focus one.",
         headings: "Label the headings, to focus one.",
+        blocks: "Label tables, code, figures, quotes, comments and pictures.",
         lists: "Label every list and grid, to start item mode on one.",
         custom: "Label the elements that match a selector.",
       },

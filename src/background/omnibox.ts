@@ -16,6 +16,7 @@ import type { CommandMeta } from "../shared/command.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import type { SearchEngine } from "../shared/config.ts";
 import { engine_items } from "./complete_items.ts";
+import type { TextOrigin } from "./text_origin.ts";
 
 export type OmniboxSuggestion = { content: string; description: string };
 
@@ -32,7 +33,8 @@ export type OmniboxDeps = {
   show_refusal: (tab_id: number | undefined, refusal: Refusal) => Promise<unknown>;
   // The command line's completer over the loaded config, and the keys column. It has no live source, so no tab, bookmark or history rows appear, in any window.
   completer: () => Promise<{ complete: (text: string, caret: number) => Completion; keys: ReadonlyMap<string, string> }>;
-  record_history: (text: string, from_private_window: boolean) => Promise<unknown>;
+  record_history: (text: string, origin: TextOrigin) => Promise<unknown>;
+  is_other_addon_page: (address: string | undefined) => boolean;
 };
 
 export const OMNIBOX_HINT = "Type a DesertFox command, for example tab.next";
@@ -87,8 +89,8 @@ export function create_omnibox(deps: OmniboxDeps) {
     });
     // The router delivers every refusal itself except this one, and a line typed while off is not history.
     if (!response.ok && response.refusal.id === "desertfox.off") return void (await deps.show_refusal(active?.tab_id, response.refusal));
-    // Recorded as the command line records: what the user typed, from a normal window only.
-    await deps.record_history(line, active?.incognito === true);
+    // Recorded as the command line records: what the user typed, and nothing typed over a private tab or another add-on's page.
+    await deps.record_history(line, { is_private: active?.incognito === true, from_addon: deps.is_other_addon_page(active?.url) });
   }
 
   // An answer that finishes after a newer keystroke is dropped, because Firefox shows whatever `suggest` was last called with.

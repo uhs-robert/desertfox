@@ -1,4 +1,4 @@
-// DesertFox browser module, the locked pages feature: DesertFox's own page code (`content.js` and the bundles) in the PDF viewer, Reader View, view-source:, the JSON viewer and a blob: page shown in its tab, where no content script runs. See docs/design/browser_module.md.
+// DesertFox browser module, the locked pages feature: DesertFox's own page code (`content.js` and the bundles) in the PDF viewer, Reader View, view-source:, the JSON viewer, a blob: page shown in its tab and another add-on's page in a tab, where no content script runs. See docs/design/browser_module.md.
 // Chrome only carries the page code's messages. It hands the JSON text of each one on as it came and never parses it, so no message can pick an action, an address or a selector for chrome code.
 // The code runs in a sandbox under the expanded principal [page, extension], as Firefox runs a content script, never under the system principal. Every other page, about:addons and about:preferences included, gets nothing. Chrome hints label a few of those themselves.
 //
@@ -83,11 +83,18 @@
     };
     const snapshots_of = (extension) => Object.fromEntries(Object.entries(SNAPSHOT_KEYS).map(([part, key]) => [part, session_value(extension, key)]));
 
+    const settings_of = (config) => (is_record(config) && config.v === PROTOCOL_VERSION && is_record(config.value) && is_record(config.value.settings) ? config.value.settings : {});
+
     // The `browser_module_pages` setting, as the extension's config snapshot says. The extension writes the snapshots only while it is on, and removes them when it goes off. A snapshot of another protocol version counts as off, so a mismatched extension gets no page code.
     function pages_on(extension, config = session_value(extension, SNAPSHOT_KEYS.config)) {
       if (stopped || !module_on() || !extension) return false;
-      const settings = is_record(config) && config.v === PROTOCOL_VERSION && is_record(config.value) ? config.value.settings : undefined;
-      return is_record(settings) && settings.browser_module === true && settings.browser_module_pages === true && session_value(extension, SNAPSHOT_KEYS.keymap)?.v === PROTOCOL_VERSION;
+      const settings = settings_of(config);
+      return settings.browser_module === true && settings.browser_module_pages === true && session_value(extension, SNAPSHOT_KEYS.keymap)?.v === PROTOCOL_VERSION;
+    }
+
+    // Whether page code runs on a page of `kind` now. A page of another add-on also needs the `browser_module_addons` setting, which an older extension never writes.
+    function kind_on(kind, extension, config = session_value(extension, SNAPSHOT_KEYS.config)) {
+      return kind !== undefined && pages_on(extension, config) && (kind !== "addon" || settings_of(config).browser_module_addons === true);
     }
 
     // The JSON viewer's own principal. A page of any address can show it, so the address is no test for it.
@@ -101,6 +108,12 @@
     // The maker's principal, which a blob: of HTML carries. A blob: of JSON or a PDF shows under its viewer's principal instead: the JSON viewer's stays out, and the PDF viewer's is the "pdf" kind.
     const BLOB_MAKER_PRINCIPAL = /^(?:https?|file):/;
 
+    // A page of another add-on, shown in its tab. A blob:, about:blank or view-source: document of an add-on has another address and stays out.
+    const ADDON_PAGE = /^moz-extension:\/\//;
+    // A privileged add-on's page reaches APIs no other add-on has, so it stays out. An id with no policy counts as privileged.
+    const is_privileged_addon = (id) => Components.utils.getGlobalForObject(Services).WebExtensionPolicy.getByID(id)?.isPrivileged !== false;
+    const is_addon_page = (principal, address) => principal.addonId !== EXTENSION_ID && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
+
     // The host of a web address, or of the web page a view-source: or blob: address names, without a final dot.
     const web_host_of = (address) => /^(?:view-source:|blob:)?https?:\/\/(?:[^/?#@]*@)?([^/?#:]*)/i.exec(address)?.[1]?.toLowerCase().replace(/\.$/, "");
     // The account and Sync hosts, which content hints never label, get no page code either, as the source, the JSON or a blob: of one of their pages. The list is the content hints feature's, and without it these kinds stay out.
@@ -111,14 +124,15 @@
       return typeof excluded_host !== "function" || excluded_host(host);
     }
 
-    // The page kinds that get page code, read from the document chrome sees, never from the frame's word. A principal that is the system's or an extension's is never one of them.
+    // The page kinds that get page code, read from the document chrome sees, never from the frame's word. A principal that is the system's is never one of them, and an extension's is only the "addon" kind, which is never DesertFox.
     // The JSON viewer's sandbox holds the viewer's resource://devtools principal, the one principal that reaches its DOM. That reach can also load devtools files. Page code never loads one: it fetches only its own extension files, and the one address it navigates to is a page link the user asks to follow (`]]`).
     // The frame's copy (`is_locked_page`) has no account host test, because the host list lives here in chrome. Chrome refuses the attach, so the frame starts nothing.
     function page_kind_of(browser, inner) {
       const global = browser.browsingContext?.currentWindowGlobal;
       const principal = global?.documentPrincipal;
-      if (!principal || global.innerWindowId !== inner || principal.isSystemPrincipal || principal.addonId) return undefined;
+      if (!principal || global.innerWindowId !== inner || principal.isSystemPrincipal) return undefined;
       const address = global.documentURI?.spec ?? "";
+      if (principal.addonId) return is_addon_page(principal, address) ? "addon" : undefined;
       if (principal.spec.startsWith("resource://pdf.js/")) return "pdf";
       if (principal.spec.startsWith("about:reader?") && address.startsWith("about:reader?")) return "reader";
       if (VIEW_SOURCE_OF_PAGE.test(principal.spec) && VIEW_SOURCE_OF_PAGE.test(address)) return on_account_host(address) ? undefined : "source";
@@ -218,6 +232,23 @@
       end_pushes(undefined);
     }
 
+    // An add-on that is disabled, reloads or goes away: Firefox can leave its tab page open, with no pagehide, so the module takes the page code out itself.
+    function on_addon_shutdown(_event, stopped_addon) {
+      for (const [browser_id, { addon_id }] of [...attached]) {
+        if (!addon_id || addon_id !== stopped_addon?.id) continue;
+        const browser = element_of(browser_id);
+        end_attach(browser_id);
+        send_to(browser, MESSAGE.detach, {});
+      }
+    }
+    ExtensionParent.apiManager.on("shutdown", on_addon_shutdown);
+
+    // `browser_module_addons` is off: the pages of other add-ons drop their code, a cached one too, and every other page keeps it.
+    function detach_addons() {
+      for (const [browser_id, { kind }] of [...attached]) if (kind === "addon") end_attach(browser_id);
+      Services.mm.broadcastAsyncMessage(MESSAGE.detach, { addons_only: true });
+    }
+
     // Each tab asks again for its shown page, so a PDF or Reader View that was open while page code was off gets it with no reload.
     function ask_all(extension) {
       if (pages_on(extension)) Services.mm.broadcastAsyncMessage(MESSAGE.ask, { mark: mark_of(extension) });
@@ -241,9 +272,11 @@
       const extension = desertfox();
       for (const each of [...attached.keys()]) if (!element_of(each)) forget(each);
       const refuse = () => send_to(browser, MESSAGE.detach, {});
-      if (!Number.isSafeInteger(inner) || !pages_on(extension) || !page_kind_of(browser, inner)) return refuse();
+      const kind = Number.isSafeInteger(inner) ? page_kind_of(browser, inner) : undefined;
+      if (!kind_on(kind, extension)) return refuse();
       const tab_id = tab_id_of(browser);
-      if (!Number.isSafeInteger(tab_id) || tab_id < 0) return refuse();
+      // An add-on's options page in about:addons gets the id of the about:addons tab, whose own <browser> is another one.
+      if (!Number.isSafeInteger(tab_id) || tab_id < 0 || browser_of_tab(tab_id) !== browser) return refuse();
       if (PrivateBrowsingUtils.isBrowserPrivate(browser) && !extension.privateBrowsingAllowed) return refuse();
       const browser_id = browser.browserId;
       const current = attached.get(browser_id);
@@ -251,7 +284,9 @@
       if (current?.inner === inner && current.extension === extension) return;
       end_attach(browser_id);
       const attach_id = ++last_attach_id;
-      attached.set(browser_id, { attach_id, inner, extension, tab_id });
+      const { documentPrincipal, documentURI } = browser.browsingContext.currentWindowGlobal;
+      // A PDF that an add-on ships shows under the PDF viewer's principal, so the address decides.
+      attached.set(browser_id, { attach_id, inner, extension, tab_id, kind, addon_id: documentPrincipal.addonId, shows_addon: ADDON_PAGE.test(documentURI?.spec ?? "") });
       send_to(browser, MESSAGE.attached, { inner, attach_id, mark: mark_of(extension), base_url: extension.baseURI.spec, snapshots: snapshots_of(extension) });
     });
 
@@ -259,7 +294,7 @@
       if (attached.get(browser.browserId)?.attach_id === attach_id) end_attach(browser.browserId);
     });
 
-    // A page call: its text goes out as it came, with the tab and the attach that chrome knows.
+    // A page call: its text goes out as it came, with the tab, the attach and whether the document is an add-on's, which chrome knows.
     on(MESSAGE.call, (browser, { attach_id, call_id, message }) => {
       if (!Number.isSafeInteger(call_id)) return;
       const browser_id = browser.browserId;
@@ -271,7 +306,7 @@
         const now = browser_of_tab(attach.tab_id);
         answer(now?.browserId === browser_id ? now : browser, fields);
       });
-      const sent = core.send("page_call", { tab_id: attach.tab_id, document_id: attach_id, message }, (reply) =>
+      const sent = core.send("page_call", { tab_id: attach.tab_id, document_id: attach_id, message, ...(attach.shows_addon && { addon: 1 }) }, (reply) =>
         settle(reply.ok && typeof reply.value === "string" ? { ok: true, value: reply.value } : { ok: false, error: reply.error ?? "the call failed" }),
       );
       if (!sent.ok) settle({ ok: false, error: sent.problem });
@@ -283,7 +318,7 @@
       const browser_id = browser?.browserId;
       const attach = browser && attached.get(browser_id);
       // An older extension names no document: the push goes to the tab's page as it is now.
-      if (!attach || (document_id !== undefined && attach.attach_id !== document_id) || attach.extension !== desertfox() || !pages_on(attach.extension)) return { ok: false, error: WENT_AWAY };
+      if (!attach || (document_id !== undefined && attach.attach_id !== document_id) || attach.extension !== desertfox() || !kind_on(attach.kind, attach.extension)) return { ok: false, error: WENT_AWAY };
       const push_id = ++last_push_id;
       return new Promise((resolve) => {
         pushes.set(push_id, { browser_id, resolve });
@@ -301,8 +336,10 @@
     core.watch_session(Object.values(SNAPSHOT_KEYS), (key, value) => {
       const extension = desertfox();
       // Without either snapshot the page code cannot run, so it goes, and the next good snapshot attaches it again.
-      if (!pages_on(extension, key === SNAPSHOT_KEYS.config ? value : undefined)) return detach_all();
+      const config = key === SNAPSHOT_KEYS.config ? value : undefined;
+      if (!pages_on(extension, config)) return detach_all();
       if ([...attached.values()].some((attach) => attach.extension !== extension)) detach_all();
+      if (key === SNAPSHOT_KEYS.config && !kind_on("addon", extension, config)) detach_addons();
       const part = Object.keys(SNAPSHOT_KEYS).find((name) => SNAPSHOT_KEYS[name] === key);
       for (const [browser_id, attach] of [...attached]) send_to(element_of(browser_id), MESSAGE.snapshot, { attach_id: attach.attach_id, part, snapshot: value });
       ask_all(extension);
@@ -316,6 +353,7 @@
       stopped = true;
       for (const [name, listener] of listeners.splice(0)) Services.mm.removeMessageListener(name, listener);
       Services.prefs.removeObserver(ENABLED_PREF, on_pref_change);
+      ExtensionParent.apiManager.off("shutdown", on_addon_shutdown);
       detach_all();
     });
 
@@ -354,6 +392,9 @@
     const JSON_VIEWER_DOCUMENT = /^(?:https?|file):/;
     const BLOB_OF_PAGE = /^blob:(?:https?|file):/;
     const BLOB_MAKER_PRINCIPAL = /^(?:https?|file):/;
+    const ADDON_PAGE = /^moz-extension:\/\//;
+    const is_privileged_addon = (id) => Cu.getGlobalForObject(Services).WebExtensionPolicy.getByID(id)?.isPrivileged !== false;
+    const is_addon_page = (principal, address) => principal.addonId !== EXTENSION_ID && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
 
     // The page code of each document of this tab, by inner window id: the shown one, and any in the back-forward cache (`suspended`), which Back brings back under a new attach.
     const pages = new Map();
@@ -368,12 +409,13 @@
         return false;
       }
     };
-    // The same rule chrome checks again (`page_kind_of`): the PDF viewer, Reader View, view-source: of a web or file page, the JSON viewer on a web or file document and a blob: that a web page made, never a page under the system principal or an extension's.
+    // The same rule chrome checks again (`page_kind_of`): the PDF viewer, Reader View, view-source: of a web or file page, the JSON viewer on a web or file document, a blob: that a web page made and another add-on's page, never a page under the system principal or DesertFox's own. The setting for add-on pages is chrome's to check.
     function is_locked_page(doc) {
       const principal = doc?.nodePrincipal;
-      if (!principal || principal.isSystemPrincipal || principal.addonId) return false;
+      if (!principal || principal.isSystemPrincipal) return false;
       const { spec } = principal;
       const address = doc.documentURI;
+      if (principal.addonId) return is_addon_page(principal, address);
       return (
         spec.startsWith("resource://pdf.js/") ||
         (spec.startsWith("about:reader?") && address.startsWith("about:reader?")) ||
@@ -385,9 +427,9 @@
     const inner_of = (win) => win?.windowGlobalChild?.innerWindowId;
     const is_top_document = (event) => !!content && event.target === content.document;
 
-    // With the pref off, a page Back restores drops the code it held instead of asking.
+    // With the pref off, or its add-on stopped, a page Back restores drops the code it held instead of asking.
     function ask_to_attach() {
-      if (!is_locked_page(content.document)) return;
+      if (!is_locked_page(content.document)) return drop(pages.get(inner_of(content)));
       if (!module_on()) return drop(pages.get(inner_of(content)));
       sendAsyncMessage(MESSAGE.attach, { inner: inner_of(content) });
     }
@@ -453,7 +495,7 @@
         // The core's report counts a keydown listener of this sandbox as DesertFox's, so the module leaves the keys to the page code.
         metadata: { addonId: EXTENSION_ID, "inner-window-id": inner_of(win) },
       });
-      const current = { attach_id, mark, inner: inner_of(win), base_url, sandbox, snapshots: is_snapshots(snapshots) ? snapshots : {}, calls: new Map(), pushes: new Set(), loaded: new Set(), suspended: false, on_push: null, on_snapshot: null };
+      const current = { attach_id, mark, inner: inner_of(win), addon: !!page_principal.addonId, base_url, sandbox, snapshots: is_snapshots(snapshots) ? snapshots : {}, calls: new Map(), pushes: new Set(), loaded: new Set(), suspended: false, on_push: null, on_snapshot: null };
       if (pages.size === 0) Services.obs.addObserver(on_window_destroyed, "inner-window-destroyed");
       pages.set(current.inner, current);
       // Waived, so the property lands on the sandbox's own global and not on this script's view of it. The page's window is only the sandbox's prototype and never sees it.
@@ -520,8 +562,8 @@
       }
     });
 
-    addMessageListener(MESSAGE.detach, () => {
-      for (const current of [...pages.values()]) drop(current, "the browser_module_pages setting is off");
+    addMessageListener(MESSAGE.detach, ({ data }) => {
+      for (const current of [...pages.values()]) if (current.addon || !data.addons_only) drop(current, "DesertFox's page code is off here");
     });
 
     addMessageListener(MESSAGE.ask, ({ data }) => {

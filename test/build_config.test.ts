@@ -25,9 +25,9 @@ function config_dir_with(files: Record<string, string>, base?: string): string {
   return dir;
 }
 
-function problems_of(dir: string): string[] {
+function problems_of(dir: string, known = commands): string[] {
   try {
-    build_config(dir, commands);
+    build_config(dir, known);
   } catch (error) {
     if (error instanceof ConfigErrors) return error.problems;
     throw error;
@@ -410,6 +410,18 @@ test("keymap keys are parsed, in every mode", () => {
   assert.match(text, /keymap normal "a b"/);
   assert.match(text, /keymap browser "j": .*Ctrl or Alt/);
   assert.doesNotMatch(text, /"<A-j>"/);
+});
+
+test("a window key is one Ctrl or Alt chord that runs the pane focus, and an empty text unbinds one", () => {
+  const dir = config_dir_with({ "keymap.toml": '[window]\nj = "pane.focus_side down"\n"<A-j>x" = "pane.focus_side down"\n"<A-x>" = "tab.next"\n"<A-y>" = ["pane.focus_side up", "pane.focus_side up"]\n"<C-A-j>" = "pane.focus_side down"\n"<A-l>" = ""\n' });
+  const focus_side = { id: "pane.focus_side", label: "Focus side", intent: "Focus a side.", params: [{ name: "direction", type: "enum" as const, values: ["left", "right", "up", "down"] }], runs_in: "background" as const };
+  const problems = problems_of(dir, [...commands, focus_side]);
+  const of = (key: string) => problems.filter((problem) => problem.includes(`"${key}"`)).join("; ");
+  assert.match(of("j"), /Ctrl or Alt/);
+  assert.match(of("<A-j>x"), /one chord/);
+  assert.match(of("<A-x>"), /runs only pane\.focus_side/);
+  assert.match(of("<A-y>"), /runs one command/);
+  for (const key of ["<C-A-j>", "<A-l>"]) assert.equal(of(key), "", key);
 });
 
 test("generator keys must be one key", () => {

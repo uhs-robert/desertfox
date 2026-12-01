@@ -8,6 +8,7 @@ import { is_secret_field } from "../lib/secret_field.ts";
 import { CLIPBOARD_NOT_RESTORED, copy_through_clipboard, paste_through_clipboard, VIRTUALIZED_EDITOR } from "./clipboard_fallback.ts";
 import { RuntimeRefusal } from "../../shared/command.ts";
 import type { EditorAnswer, EditorOpen, BackgroundToContent, EditorDone } from "../../shared/messages/index.ts";
+import { CLIPBOARD_REGISTER, UNNAMED_REFUSES_ADDON_TEXT, UNNAMED_REGISTER } from "../../shared/register_names.ts";
 import { refused_as } from "../../shared/swallow.ts";
 
 declare const browser: MessagingBrowser;
@@ -70,12 +71,16 @@ function finish(host: BundleHostApi, { token, text }: EditorDone): Promise<boole
   return keep_in_register(host, text, reason).then(() => true);
 }
 
-// The edited text must not be lost, and must not overwrite the newer text. The toast says so only when the register took it.
+// The edited text must not be lost, and must not overwrite the newer text. Only a page of another add-on has the clipboard as a second place, because the unnamed register refuses its text. The toast says so only when the text was kept.
 async function keep_in_register(host: BundleHostApi, text: string, reason: string, note = ""): Promise<void> {
-  const saved = await refused_as(browser.runtime.sendMessage({ type: "register_yank", name: "", text }), undefined);
-  if (saved?.ok !== true) return host.show_toast_(`${note}The edited text (${text.length} characters) could not be saved to a register${saved?.message ? `: ${saved.message}` : ""}`);
+  const write = (name: string) => refused_as(browser.runtime.sendMessage({ type: "register_write", name, text }), undefined);
+  let saved = await write(UNNAMED_REGISTER);
+  const in_register = saved?.ok === true;
+  const from_addon = saved?.ok === false && saved.message === UNNAMED_REFUSES_ADDON_TEXT;
+  if (from_addon) saved = await write(CLIPBOARD_REGISTER);
+  if (saved?.ok !== true) return host.show_toast_(`${note}The edited text (${text.length} characters) could not be saved${from_addon ? "" : " to a register"}${saved?.message ? `: ${saved.message}` : ""}`);
   const why = reason === "changed" ? "The field changed while the editor was open." : "The field did not take the edited text.";
-  host.show_toast_(`${note}${why} The edited text is in the unnamed register: paste it with <C-r>"`);
+  host.show_toast_(`${note}${why} The edited text is in ${in_register ? 'the unnamed register: paste it with <C-r>"' : "the clipboard"}`);
 }
 
 async function edit_external(host: BundleHostApi, args: Record<string, unknown>): Promise<void> {

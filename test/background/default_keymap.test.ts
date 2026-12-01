@@ -62,7 +62,7 @@ test("the approved keys are all bound", () => {
   for (const key of ["h", "j", "k", "l", "gg", "G", "<C-d>", "<C-u>", "<C-f>", "<C-b>", "H", "L", "J", "K", "gt", "gT", "rr", "rh", "R", "xx", "dd", "u", "yy", "gu", "gU", "gi", "zi", "zo", "zz", "zt", "zb", "<S-Escape>", "<Escape>", "<C-v>", "<F1>", "o", "O", "tt", "f", "F", ":", "g?"]) {
     assert.ok(normal.includes(key), key);
   }
-  assert.deepEqual(Object.keys(DEFAULT_KEYMAP.browser ?? {}), ["<A-j>", "<A-k>", "<A-,>", "<A-l>", "<A-o>"]);
+  assert.deepEqual(Object.keys(DEFAULT_KEYMAP.browser ?? {}), ["<A-j>", "<A-k>", "<A-,>", "<A-o>"]);
   assert.deepEqual(DEFAULT_KEYMAP.ignore?.["<S-Escape>"], { id: "mode.set", args: { mode: "normal" } });
 });
 
@@ -160,7 +160,7 @@ test("visual item mode takes the other item keys, each after a step back to item
 test("plain r, t, x, tu and tU are prefixes only", () => {
   const normal = Object.keys(DEFAULT_KEYMAP.normal ?? {});
   for (const key of ["r", "t", "x", "tu", "tU", "tH"]) assert.ok(!normal.includes(key), key);
-  for (const key of ["rr", "rh", "tt", "tT", "td", "tm", "tn", "tp", "ta", "t0", "t$", "tl", "gl", "tL", "gL", "tuu", "tuh", "tul", "tUh", "tUl", "xx", "xp"]) assert.ok(normal.includes(key), key);
+  for (const key of ["rr", "rh", "tt", "tT", "td", "tm", "tp", "ta", "t0", "t$", "tl", "gl", "tL", "gL", "tuu", "tuh", "tul", "tUh", "tUl", "xx", "xp"]) assert.ok(normal.includes(key), key);
   for (const key of ["tL", "gL"]) assert.deepEqual(DEFAULT_KEYMAP.normal?.[key], { id: "tab.alternate_any_window" });
   for (const prefix of ["tu", "tU"]) assert.ok(DEFAULT_KEYMAP.group_names?.[prefix], prefix);
 });
@@ -216,6 +216,9 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   for (const mode of ["hint", "cmdline", "caret", "visual", "visual_line"] as const) {
     assert.equal(leaf_id(mode, "<Escape>"), "mode.escape {}", mode);
   }
+  assert.deepEqual(DEFAULT_KEYMAP.normal?.tp, { id: "tab.pin" });
+  assert.equal(DEFAULT_KEYMAP.normal?.tn, undefined);
+  assert.equal(DEFAULT_KEYMAP.normal?.["<A-p>"], undefined);
   for (const key of ["<Tab>", "<C-n>", "<A-ArrowDown>"]) assert.equal(leaf_id("cmdline", key), "cmdline.next_completion {}", key);
   for (const key of ["<S-Tab>", "<C-p>", "<A-ArrowUp>"]) assert.equal(leaf_id("cmdline", key), "cmdline.prev_completion {}", key);
   assert.equal(leaf_id("cmdline", "<C-Space>"), 'list.select {"action":"toggle"}');
@@ -296,6 +299,7 @@ test("a search binding on the selection opens the command line when nothing is s
     has_content_script: async () => true,
     ask_selection: async () => "",
     runs_with_empty: async () => false,
+    is_other_addon_page: () => false,
     read_clipboard: async () => "",
     read_offset: async () => undefined,
     record_jump: async () => undefined,
@@ -446,14 +450,16 @@ test("the e group is named Pane and binds the split commands that gp and gP also
   const normal = DEFAULT_KEYMAP.normal! as Record<string, { id: string; args?: Record<string, unknown> }>;
   assert.deepEqual([normal.ep!.id, normal.es!.id], ["tab.split_other", "tab.split_swap"]);
   const keys = Object.keys(normal).filter((key) => key.startsWith("e"));
-  assert.deepEqual(keys.sort(), ["eD", "eH", "eJ", "eL", "eN", "ee", "e<", "e>", "e=", "eh", "ej", "ek", "el", "ep", "es", "eu", "ex", "en"].sort());
+  assert.deepEqual(keys.sort(), ["eD", "eH", "eJ", "eL", "eN", "ee", "e<", "e>", "e-", "e+", "e=", "eh", "ej", "ek", "el", "ep", "es", "eu", "ex", "en"].sort());
   const bound = (key: string) => `${normal[key]!.id} ${JSON.stringify(normal[key]!.args ?? {})}`;
   assert.equal(bound("en"), 'pane.split {"with":"new"}');
   assert.equal(bound("eN"), 'pane.split {"with":"next"}');
   assert.equal(bound("e<"), 'pane.resize {"direction":"narrow"}');
   assert.equal(bound("e>"), 'pane.resize {"direction":"widen"}');
+  assert.equal(bound("e-"), 'pane.resize {"direction":"shorter"}');
+  assert.equal(bound("e+"), 'pane.resize {"direction":"taller"}');
   assert.equal(bound("ej"), 'pane.focus_side {"direction":"down"}');
-  assert.equal(bound("ek"), 'pane.focus {"region":"page"}');
+  assert.equal(bound("ek"), 'pane.focus_side {"direction":"up"}');
   assert.equal(bound("ee"), 'pane.focus {"region":"sidebar"}');
   assert.equal(bound("e="), "pane.equalize {}");
   assert.equal(bound("eh"), 'pane.focus_side {"direction":"left"}');
@@ -528,16 +534,16 @@ test("the default keymap gives the browser module one sidebar row per sidebar ke
   ].sort());
 });
 
-test("which-key reads Focus left and Focus right for eh and el, with the order in the intent", () => {
+test("which-key reads Focus left and Focus right for eh and el", () => {
   const { compiled } = compile(DEFAULT_KEYMAP);
   const rows = panel_after_prefix(compiled.modes.normal, ["e"], (id) => registry.get(id) as never).rows;
   assert.equal(rows.find((row) => row.keys === "h")?.command, "Focus left");
   assert.equal(rows.find((row) => row.keys === "l")?.command, "Focus right");
   assert.equal(rows.find((row) => row.keys === "j")?.command, "Focus down");
-  assert.equal(rows.find((row) => row.keys === "k")?.command, "Focus page");
+  assert.equal(rows.find((row) => row.keys === "k")?.command, "Focus up");
   assert.equal(rows.find((row) => row.keys === "e")?.command, "Focus sidebar");
   assert.equal(rows.find((row) => row.keys === "D")?.command, "Focus DevTools");
-  assert.match(rows.find((row) => row.keys === "h")!.description, /^Focus DevTools, a pane or the sidebar on that side\./);
+  assert.equal(rows.find((row) => row.keys === "h")!.description, "Focus the nearest pane on that side. Needs the browser module.");
 });
 
 test("which-key reads Move left, Move right and Dock DevTools at the bottom for eH, eL and eJ, and eK stays free", () => {

@@ -112,7 +112,7 @@ async function download(deps: ImageDeps, address: string, context: TabContext): 
 }
 
 // The request comes from a page script, so its fields are checked here.
-export async function run_image_action(deps: ImageDeps, request: ImageAction, context: TabContext): Promise<Outcome> {
+export async function run_image_action(deps: ImageDeps, request: Extract<ImageAction, { address: string }>, context: TabContext): Promise<Outcome> {
   try {
     if (typeof request.address !== "string") throw new RuntimeRefusal("Could not fetch the image");
     if (request.action === "copy_image") await copy_image(deps, request.address, context);

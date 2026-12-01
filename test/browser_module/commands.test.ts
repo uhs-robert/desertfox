@@ -1199,6 +1199,36 @@ test("a page key goes to the frame script with its checked args and the count in
   assert.deepEqual(bare.errors, []);
 });
 
+test("]] and [[ go to the frame script only while the tab shows the PDF viewer, a first press leaves its place in the jump list, and another page gets a notice, or a refusal in a replay", async () => {
+  const world = started();
+  const principal = { spec: "https://example.org/resource://pdf.js/web/viewer.html" };
+  Object.assign(world.first.browser, { browsingContext: { currentWindowGlobal: { documentPrincipal: principal } } });
+  const follows = () => world.firefox.sent_to_frames.filter(({ name, data }) => name.endsWith(":page-key") && (data as { id: string }).id === "page.follow").map(({ data }) => plain(data));
+  const notices = () => ((world.firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { kind?: string; args?: unknown }[]).filter((message) => message.kind === "notice.show").map((message) => plain(message.args));
+  const [first_id, second_id] = [world.first, world.second].map(({ tab }) => world.firefox.tab_id_of(tab));
+  world.type("3", "]", "]");
+  world.type("]", "]");
+  assert.deepEqual(notices(), [{ tab_id: first_id, notice: "page_no_next" }], "keys in a row send one notice");
+  world.on_tab(world.second);
+  world.press("[");
+  world.press("[", { repeat: true });
+  assert.equal(notices().length, 1, "a held key sends none");
+  world.type("[", "[");
+  assert.deepEqual(notices().at(-1), { tab_id: second_id, notice: "page_no_previous" });
+  world.on_tab(world.first);
+  const target = { window: world.window.win, browser: world.second.browser, tab: world.second.tab, repeat: false, instant: true };
+  const refused = await (world.core as unknown as { run_command(id: string, args: unknown, context: unknown): Promise<unknown> }).run_command("page.follow", { direction: "next", steps: 1 }, target);
+  assert.deepEqual(plain(refused), { ok: false, error: "Page moves need the PDF viewer here" });
+  assert.deepEqual([follows(), frame_asks(world.firefox, "position")], [[], []], "another page gets no message and leaves no jump");
+  assert.equal(notices().length, 2, "a replay shows its refusal, not a notice");
+  principal.spec = "resource://pdf.js/web/viewer.html";
+  world.type("3", "]", "]");
+  world.press("[");
+  world.press("[", { repeat: true });
+  assert.deepEqual(follows(), [{ id: "page.follow", args: { direction: "next", steps: 3 }, inner: 10 }, { id: "page.follow", args: { direction: "prev", steps: 1 }, inner: 10 }]);
+  assert.equal(frame_asks(world.firefox, "position").length, 1, "a held key pushes no second place");
+});
+
 // The `page_position` requests the module wrote, newest last, as { id, args }, and the questions it sent the frame script.
 type World = ReturnType<typeof started>;
 const position_requests = (firefox: World["firefox"]) =>

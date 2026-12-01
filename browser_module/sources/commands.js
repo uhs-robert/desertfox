@@ -979,6 +979,9 @@ function define(core) {
     take_held,
     walk: once_walk,
     ignores: is_ignored,
+    passes_next: is_pass_armed,
+    holds_line: (win) => holds.has(win),
+    replays: (win) => replay_tab_of(win) !== undefined,
     field_key,
   });
 

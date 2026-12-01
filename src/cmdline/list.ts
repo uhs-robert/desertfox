@@ -147,7 +147,7 @@ export function create_list(element: HTMLElement, keys_of: (id: string) => strin
     images.start_draw();
     element.replaceChildren(
       ...visible.map((row, offset) => {
-        const item = cell(`item${top + offset === selected ? " desertfox-cmdline-selected" : ""}${row.unavailable ? " desertfox-cmdline-unavailable" : ""}${row.tab?.flags.includes("discarded") ? " desertfox-cmdline-item-discarded" : ""}${row.tab && marked.has(row.tab.id) ? " desertfox-cmdline-item-marked" : ""}`);
+        const item = cell(`item${top + offset === selected ? " desertfox-cmdline-selected" : ""}${row.unavailable || row.muted ? " desertfox-cmdline-unavailable" : ""}${row.tab?.flags.includes("discarded") ? " desertfox-cmdline-item-discarded" : ""}${row.tab && marked.has(row.tab.id) ? " desertfox-cmdline-item-marked" : ""}`);
         // The absolute index, because a click picks by it and the window may be scrolled.
         item.dataset.index = String(top + offset);
         const args = cell("args");

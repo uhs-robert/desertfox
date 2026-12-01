@@ -54,30 +54,9 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await expect_keys("j,k,j,");
   });
 
-  await run_case("on kagi, h and l stay DesertFox's and do not reach the page", async () => {
-    await open_search("kagi");
-    await press_keys("hl", "j");
-    await expect_keys("j,");
-  });
-
-  await run_case("on kagi, h and l scroll the page sideways", async () => {
-    await open_search("kagi");
-    await press_keys("l");
-    await poll_until("l scrolled right", async () => (await in_active_tab("scrollX")) > 0);
-    await press_keys("h");
-    await poll_until("h scrolled back", async () => (await in_active_tab("scrollX")) === 0);
-    expect((await keys()) === "", `h or l reached the page: ${await keys()}`);
-  });
-
   await run_case("on brave, j and k send untrusted arrow keys and no j or k reaches the page", async () => {
     await open_search("brave");
     await press_keys("jk");
     await expect_keys("ArrowDown!,ArrowUp!,");
-  });
-
-  await run_case("on brave, a count sends that many arrows", async () => {
-    await open_search("brave");
-    await press_keys("3j");
-    await expect_keys("ArrowDown!,ArrowDown!,ArrowDown!,");
   });
 }

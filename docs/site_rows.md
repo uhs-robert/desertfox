@@ -8,7 +8,7 @@ Generated from `src/background/default_site_rows.ts`. Do not edit between the ma
 
 <!-- BEGIN generated -->
 
-Shipped rows: 30 (`sheets`, `maps`, `arrow`, `google_images`, `google_videos`, `google_news`, `google_short_videos`, `google_shopping`, `ddg_images`, `ddg_videos`, `ddg_news`, `ddg`, `kagi_images`, `kagi`, `brave_images`, `brave`, `google`, `bing`, `hackernews`, `wikipedia`, `lobsters`, `archwiki`, `startpage`, `arxiv`, `stackoverflow`, `tildes`, `amazon`, `reddit_thread`, `reddit`, `drive`).
+Shipped rows: 29 (`sheets`, `maps`, `google_images`, `google_videos`, `google_news`, `google_short_videos`, `google_shopping`, `ddg_images`, `ddg_videos`, `ddg_news`, `ddg`, `kagi_images`, `kagi`, `brave_images`, `brave`, `google`, `bing`, `hackernews`, `wikipedia`, `lobsters`, `archwiki`, `startpage`, `arxiv`, `stackoverflow`, `tildes`, `amazon`, `reddit_thread`, `reddit`, `drive`).
 
 ### `sheets`
 
@@ -69,22 +69,6 @@ Addresses: `https://www.google.com/maps*`, `https://google.com/maps*`
 | `l` | Press ArrowRight in the page (only while nothing has focus or the focus is on the part this row names) |
 
 - When the page loads, the cursor goes to the first match of `div[role="application"][tabindex="0"]`, in place of a text box.
-
-### `arrow`
-
-Addresses: `<all_urls>`
-
-#### Mode ARROW
-
-Start it with `<A-l>`.
-
-| Key | What it does |
-| --- | --- |
-| `h` | Press the left arrow on the focused control |
-| `j` | Press the down arrow on the focused control |
-| `k` | Press the up arrow on the focused control |
-| `l` | Press the right arrow on the focused control |
-| `<Escape>` | End the mode, then press Escape in the page |
 
 ### `google_images`
 

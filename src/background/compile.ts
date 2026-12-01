@@ -30,6 +30,7 @@ import { without_hover } from "./item_hover.ts";
 import { item_select_keys } from "./item_select.ts";
 import { with_item_landings } from "./item_landings.ts";
 import { default_layer_of, merge_keymaps } from "./keymap_merge.ts";
+import { settle_window_table } from "./window_keys.ts";
 
 export type CompileInput = {
   config: MergedConfig;
@@ -162,13 +163,20 @@ export function compile_config(input: CompileInput): CompileOutput {
     // The leave step runs in the child mode, before the parent's key.
     if (link.leave && !keep_node({ kind: "leaf", steps: [link.leave] }, [], child, input, warnings)) delete compiled.mode_parents![child as KeymapMode];
   }
+  const check_window_args = (id: string, args: Record<string, unknown> | undefined) => {
+    const command = input.get_command(id);
+    const checked = command && check_args(command, args, input.enum_sources);
+    return checked?.ok ? checked.args : undefined;
+  };
   for (const rule of compiled.site_rules ?? []) {
     const { site } = rule;
     check_site_binds(rule.bind, `bind or keymap "normal" `, "normal", site, input, warnings);
     for (const [mode, binds] of Object.entries(rule.keymap ?? {})) check_site_binds(binds, `keymap "${mode}" `, mode, site, input, warnings);
     for (const [name, mode] of Object.entries(rule.modes ?? {})) check_site_binds(mode.bind, `mode "${name}" `, "normal", site, input, warnings);
   }
-  warn_unknown_modes(compiled.site_rules ?? [], compiled.modes.normal, warnings);
+  // After the site binds, so a bind the checks dropped takes no default away.
+  settle_window_table(compiled, user_keymap, check_window_args, warnings);
+  warn_unknown_modes(compiled.site_rules ?? [], { normal: compiled.modes.normal, browser: compiled.modes.browser }, warnings);
   fill_parent_runs(compiled, input);
   const selects_with_arrows = compiled.frame_site_globals?.item_select === "arrows" || (compiled.site_rules ?? []).some((rule) => rule.values?.["item_select"] === "arrows");
   const select_keys = selects_with_arrows ? item_select_keys(input.get_command, input.enum_sources) : undefined;
@@ -214,7 +222,7 @@ function check_site_binds(binds: Record<string, SiteBind> | undefined, column_sc
 const choices_of = (leaf: TreeLeaf): TreeLeaf[] => (leaf.otherwise ? [leaf, ...choices_of(leaf.otherwise)] : [leaf]);
 
 // A `mode.site` bind that names a mode no site row defines does nothing on any page. Rows merge by mode name across sites, so the check is over every row, and it only warns. The keymap's normal mode is checked too, because a key there can start a mode as well.
-function warn_unknown_modes(rules: readonly SiteRule[], normal: TreeBranch | undefined, warnings: string[]): void {
+function warn_unknown_modes(rules: readonly SiteRule[], trees: Record<string, TreeBranch | undefined>, warnings: string[]): void {
   const defined = new Set(rules.flatMap((rule) => Object.keys(rule.modes ?? {})));
   const check = (owner: string, tokens: readonly string[], leaf: TreeLeaf) => {
     for (const { invocation } of leaf.steps) {
@@ -222,11 +230,11 @@ function warn_unknown_modes(rules: readonly SiteRule[], normal: TreeBranch | und
       if (typeof name === "string" && name !== "off" && !defined.has(name)) warnings.push(`${owner}: bind "${tokens.join("")}" starts the site mode "${name}", which no site row defines`);
     }
   };
-  const walk = (node: TreeNode, tokens: readonly string[]) => {
-    if (node.kind === "leaf") check("normal", tokens, node);
-    else for (const [token, child] of Object.entries(node.children)) walk(child, [...tokens, token]);
+  const walk = (owner: string, node: TreeNode, tokens: readonly string[]) => {
+    if (node.kind === "leaf") check(owner, tokens, node);
+    else for (const [token, child] of Object.entries(node.children)) walk(owner, child, [...tokens, token]);
   };
-  if (normal) walk(normal, []);
+  for (const [owner, tree] of Object.entries(trees)) if (tree) walk(owner, tree, []);
   for (const rule of rules) {
     for (const { tokens, leaf } of [...Object.values(rule.bind ?? {}), ...Object.values(rule.keymap ?? {}).flatMap((binds) => Object.values(binds)), ...Object.values(rule.modes ?? {}).flatMap((mode) => Object.values(mode.bind))]) for (const choice of choices_of(leaf)) check("site_rules", tokens, choice);
   }
@@ -330,9 +338,9 @@ function keep_node(node: TreeNode, path: string[], mode: string, input: CompileI
 
 const runs_in_every_mode = (command: Pick<CommandDef, "modes"> | undefined): boolean => MODES.every((mode) => command?.modes?.includes(mode));
 
-// Firefox shortcuts fire in the tab's normal mode, so a `browser` binding needs a command that runs there.
+// Firefox shortcuts fire in the tab's normal mode, so a `browser` binding needs a command that runs there. `window` is no mode either, and its one command names none.
 function mode_problem(keymap_mode: string, command: Pick<CommandDef, "id" | "modes">): string | undefined {
-  const runtime_mode = keymap_mode === "browser" ? "normal" : keymap_mode;
+  const runtime_mode = keymap_mode === "browser" || keymap_mode === "window" ? "normal" : keymap_mode;
   const allowed = command.modes ?? ["normal"];
   if (allowed.includes(runtime_mode as Mode)) return undefined;
   return `${command.id} runs in ${allowed.join(", ")} mode, not ${runtime_mode}`;

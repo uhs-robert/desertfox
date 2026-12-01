@@ -1,8 +1,9 @@
 // DesertFox browser module, the print dialog feature: DesertFox's normal keys in Firefox's tab-modal print dialog, in its settings (`print.html`) and its preview. See docs/design/browser_module.md, "The print dialog".
 // No content script runs in either: the settings are a chrome page, and the preview is a static clone of the page in a browser of its own. So this file runs each key sequence on the commands feature's walk (`core.key_walk`), the selected tab's tree with counts, holds and the which-key panels.
-// The scroll commands scroll the dialog, never the tab under it: the settings pane here in the parent, and the preview through the scroll frame script of desertfox-tabs-scroll.js. Every other leaf runs as on a page.
+// The scroll commands scroll the dialog, never the tab under it: the settings pane here in the parent, and the preview through the scroll frame script of desertfox-tabs-scroll.js. `]]` and `[[` (`page.follow`) move Firefox's own paginator of the preview. Every other leaf runs as on a page.
 // It never types a key. An arrow key would change a focused drop-down or radio, and Enter would print. Enter always goes on to Firefox, so Print stays behind the user's own Enter.
-// In the settings the `hint.browser` bindings and the page hint keys are leaves of the same walk, so the `g` of `gg` and of `gB` never splits between two listeners. A whole one calls the start chrome hints lend (`start_print`, `start_print_page`).
+// The `hint.browser` bindings and the page hint keys are leaves of the same walk, so the `g` of `gg` and of `gB` never splits between two listeners. A whole one calls the start chrome hints lend (`start_print`, `start_print_page`).
+// Its settings and its preview are two panes of the pane graph (desertfox-panes.js), which this file lends to the core while the dialog is open.
 // A text field keeps its keys. Escape, or a key the insert table binds to `mode.escape`, leaves the field first, and the next Escape closes the dialog as Firefox does.
 
 (function desertfox_browser_module_print_dialog(scope) {
@@ -40,7 +41,9 @@
     const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
     const SCROLL_COMMANDS = new Set(["scroll.lines", "scroll.pixels", "scroll.pages", "scroll.to"]);
     // The natives that may run in the dialog. Any other native acts on the tab page under it (the page keys move its focus, the visual modes start in it), so it is spent: a new native fails closed.
-    const DIALOG_NATIVES = new Set([...SCROLL_COMMANDS, "tab.next", "tab.prev", "page.stop", "mode.insert", "mode.pass_next", "mode.set", "help.whichkey", "scroll.align", "mark.add", "mark.jump", "mark.step", "page.jump"]);
+    const DIALOG_NATIVES = new Set([...SCROLL_COMMANDS, "tab.next", "tab.prev", "page.stop", "mode.insert", "mode.pass_next", "mode.set", "help.whichkey", "scroll.align", "mark.add", "mark.jump", "mark.step", "page.jump", "page.follow"]);
+    // MAX_STEPS of desertfox-page-keys.js, the cap of the same count in the PDF viewer.
+    const MAX_SHEET_STEPS = 1000;
     // LINE_PIXELS in src/content/scroll_target.ts, as the scroll frame script uses it.
     const LINE_PIXELS = 5;
 
@@ -79,6 +82,51 @@
       if (settings_frame(win, focused.ownerDocument)) return { kind: "settings", doc: focused.ownerDocument, focused };
       const doc = preview_settings(win, focused);
       return doc ? { kind: "preview", doc, focused, preview: focused } : undefined;
+    }
+
+    // ---- The dialog's panes.
+
+    // The preview holds one browser per version of the page, and its stack names the one it shows.
+    function shown_preview(win, frame) {
+      const root = [...(frame.parentElement?.children ?? [])].find((child) => child.localName === "print-preview");
+      const stack = [...(root?.children ?? [])].find((child) => child.classList.contains("previewStack"));
+      const shown = stack?.getAttribute("previewtype");
+      const browser = [...(stack?.children ?? [])].find((child) => child.localName === "browser" && child.getAttribute("previewtype") === shown);
+      return browser && preview_settings(win, browser) === frame.contentDocument ? { root, browser } : undefined;
+    }
+
+    // The panes of the print dialog that shows over `browser`, the settings first, or undefined. Firefox shows only the first dialog of a tab, so one that waits behind a login prompt is none.
+    function print_panes(win, browser) {
+      if (browser?.hasAttribute?.("tabDialogShowing") !== true) return undefined;
+      const dialog = browser.tabDialogBox?.getTabDialogManager?.()?.dialogs?.[0];
+      const frame = dialog?._frame;
+      if (!frame || dialog._isClosing === true || settings_frame(win, frame.contentDocument) !== frame) return undefined;
+      const preview = shown_preview(win, frame);
+      return [{ root: frame, focus: () => focus_settings(win, frame) }, ...(preview ? [{ root: preview.root, focus: () => focus_preview(win, preview.browser) }] : [])];
+    }
+
+    // The control of a settings document that had the focus last. Firefox forgets it once the focus goes to the preview or the window around the dialog.
+    const last_controls = new WeakMap();
+    function note_control(win) {
+      const focused = core.focused_element(win);
+      const doc = focused?.ownerDocument;
+      if (settings_frame(win, doc) && focused !== doc.body && focused !== doc.documentElement) last_controls.set(doc, focused);
+    }
+
+    // A control that went hidden or disabled does not take the focus. Before the settings have loaded the drop-down does not either, and the frame alone does.
+    function focus_settings(win, frame) {
+      const doc = frame.contentDocument;
+      for (const control of [last_controls.get(doc), doc?.getElementById("printer-picker")]) {
+        control?.focus({ focusVisible: true });
+        if (control && core.focused_element(win) === control) return true;
+      }
+      frame.focus();
+      return settings_frame(win, core.focused_element(win)?.ownerDocument) === frame;
+    }
+
+    function focus_preview(win, browser) {
+      browser.focus();
+      return core.focused_element(win) === browser;
     }
 
     // A drop-down's list opens as a menupopup of the browser window, and the popup walk walks it with j and k.
@@ -139,6 +187,32 @@
       return true;
     }
 
+    // ---- `]]` and `[[`: Firefox's own sheet buttons, from the settings and the preview.
+
+    // The paginator of a preview that shows its sheets. While Firefox renders, `navigate` throws before the first sheets, and later moves a count that the new sheets reset to 1.
+    function ready_paginator(win, place) {
+      const beside_settings = [...(settings_frame(win, place.doc)?.parentElement?.children ?? [])];
+      const preview = beside_settings.find((child) => child.localName === "print-preview");
+      const stack = [...(preview?.children ?? [])].find((child) => child.classList.contains("previewStack"));
+      if (!stack || stack.hasAttribute("rendering")) return undefined;
+      const paginator = [...stack.children].find((child) => child.localName === "printpreview-pagination");
+      return paginator?.previewBrowser?.isConnected === true ? paginator : undefined;
+    }
+
+    // `currentSheet` follows each call at once. At an end nothing is called, because Firefox would scroll back to the top of the same sheet.
+    function move_sheets(win, place, { direction, steps }) {
+      if ((direction !== "next" && direction !== "prev") || !Number.isInteger(steps)) return;
+      const sign = direction === "next" ? 1 : -1;
+      try {
+        const paginator = ready_paginator(win, place);
+        if (!paginator) return;
+        const more_sheets = () => (sign > 0 ? paginator.currentSheet < paginator.sheetCount : paginator.currentSheet > 1);
+        for (let step = 0; step < Math.min(steps, MAX_SHEET_STEPS) && more_sheets(); step++) paginator.navigate(sign, 0, 0);
+      } catch (error) {
+        core.log_once(`the print preview did not move: ${error}`);
+      }
+    }
+
     // ---- One key sequence on the walk. It holds the window's keys from its first key on, so no other feature takes half of it.
 
     const sequences = new WeakMap();
@@ -170,7 +244,7 @@
       sequence.timer = sequence.win.setTimeout(() => sequences.get(sequence.win) === sequence && end(sequence.win), IDLE_MS);
     }
 
-    // The `line_keys` of the tree the walk runs (a site rule's or an about: page's tree first), read as data: the keys after which the command line opens (`:`, `o`, `T` and the rest).
+    // The `line_keys` of the tree the walk starts from (a site rule's or an about: page's tree first), read as data. `walk_tree` leaves out commands that `covers_page` keeps, and both have the same `line_keys`: the keys after which the command line opens (`:`, `o`, `T` and the rest).
     const opens_line = (win, keys) => {
       const line_keys = core.walk_tree(win)?.line_keys;
       return Array.isArray(line_keys) && line_keys.includes(keys);
@@ -194,16 +268,23 @@
       sequence.walk = core.key_walk(win, {
         run_native: (id, args, context) => {
           if (!DIALOG_NATIVES.has(id)) return true;
+          // Not the command itself, which moves the PDF viewer under the dialog or says that the page has no next page.
+          if (id === "page.follow") {
+            move_sheets(win, sequence.place, args);
+            return true;
+          }
           if (!SCROLL_COMMANDS.has(id)) return core.run_command(id, args, context);
           if (sequence.place.kind === "preview") return core.run_command(id, args, { ...context, browser: sequence.place.preview });
           return scroll_settings(sequence.place, id, args, context.repeat);
         },
         // A key that opens the command line is spent and runs nothing: the line would open in the page under the dialog, where it never gets the focus.
-        // In the preview a `hint.browser` binding goes on to the extension, as from a page: chrome hints label no preview.
-        forward: (keys, count, has_register) => opens_line(win, keys) || (!has_register && sequence.place.kind === "settings" && is_hint_binding(win, keys) && (start_hints(sequence, keys, count, sequence.event), true)),
+        // A `hint.browser` binding listed in `chrome_hint_keys` starts here: the extension's own start labels the window behind the dialog. One with a register typed before it runs nothing.
+        // A binding the list leaves out (`chrome_hint_keys_of_keymap`) still goes on to the extension.
+        forward: (keys, count, has_register) => opens_line(win, keys) || (is_hint_binding(win, keys) && (has_register || start_hints(sequence, keys, count, sequence.event), true)),
         hint_start: (keys, count, event) => start_hints(sequence, keys, count, event),
         hint_paths: core.chrome_hint_keys(win).map((binding) => binding.join(" ")),
         modes: true,
+        covers_page: true,
       });
       if (!sequence.walk) {
         undo_all(sequence);
@@ -225,9 +306,9 @@
     // Where the core hands out no walk (a site rule turned DesertFox off on the tab, or no tree yet), the `hint.browser` bindings still start, as chrome hints' own listener did before this file took the settings' keys.
     // Per window, the binding's tokens typed so far.
     const binding_keys = new WeakMap();
-    function binding_key(win, place, event) {
+    function binding_key(win, event) {
       const lent = lent_starts();
-      if (place.kind !== "settings" || typeof lent?.match_binding !== "function" || typeof lent.start_print !== "function") return;
+      if (typeof lent?.match_binding !== "function" || typeof lent.start_print !== "function") return;
       const step = lent.match_binding(core.chrome_hint_keys(win), binding_keys.get(win) ?? [], event);
       binding_keys.set(win, step.held);
       if (!step.take) return;
@@ -264,7 +345,7 @@
         return take(event);
       }
       const sequence = current ?? begin(win, place, event);
-      if (!sequence) return binding_key(win, place, event);
+      if (!sequence) return binding_key(win, event);
       binding_keys.delete(win);
       sequence.place = place;
       sequence.event = event;
@@ -295,13 +376,22 @@
           core.log_once(`a key was left alone after an error in the print dialog keys: ${error}`);
         }
       };
+      const focus_moved = () => {
+        try {
+          note_control(win);
+        } catch (error) {
+          core.log_once(`the print dialog's focused control was not noted: ${error}`);
+        }
+      };
       const unload = () => detach(win);
       const root = win.windowRoot;
       root.addEventListener("keydown", keydown, true);
+      root.addEventListener("focusin", focus_moved, true);
       win.addEventListener("unload", unload, { once: true });
       attached.set(win, () => {
         end(win);
         root.removeEventListener("keydown", keydown, true);
+        root.removeEventListener("focusin", focus_moved, true);
         win.removeEventListener("unload", unload);
       });
     }
@@ -358,6 +448,8 @@
 
     try {
       core.on_shut_down(stop_all);
+      core.on_window_key?.(end);
+      core.share_print_panes?.(print_panes);
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(null)) attach_when_loaded(win);
     } catch (error) {

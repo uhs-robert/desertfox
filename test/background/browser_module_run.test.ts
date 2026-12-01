@@ -126,6 +126,7 @@ test("a count over the limit reaches the router, which refuses it before the com
     get_command,
     is_disabled: async () => false,
     active_tab: async () => ({ tab_id: 9, window_id: 1, url: "about:preferences" }),
+    is_other_addon_page: () => false,
     get_tab: async () => undefined,
     show_refusal: async (tab_id: number | undefined, refusal: Refusal) => void shown.push({ tab_id, refusal }),
     repeat_memory: { save: async () => undefined },
@@ -256,9 +257,9 @@ test("the panel, then the address bar, stand in for the command line only on a t
   };
   const call = async (kind: string, args: Record<string, unknown>) => (calls.push([kind, args]), { ok: true as const });
   const panels: unknown[] = [];
-  const panel = (opens: boolean) => async (tab_id: number, text: string) => (panels.push([tab_id, text]), opens);
-  assert.deepEqual(await with_address_bar(fails, async () => false, panel(true), call)(4, 0, "open "), { ok: true, cancelled: true });
-  assert.deepEqual(panels, [[4, "open "]]);
+  const panel = (opens: boolean) => async (tab_id: number, text: string, from_addon?: boolean) => (panels.push([tab_id, text, from_addon]), opens);
+  assert.deepEqual(await with_address_bar(fails, async () => false, panel(true), call)(4, 0, "open ", true), { ok: true, cancelled: true });
+  assert.deepEqual(panels, [[4, "open ", true]]);
   assert.deepEqual(calls, [], "the address bar opened beside the panel");
   // The module refused the panel or has no handler for it.
   await with_address_bar(fails, async () => false, panel(false), call)(4, 0, "open ");
@@ -322,6 +323,7 @@ test("a prompt step handed to the address bar ends the binding, so its later ste
     get_enum_sources: async () => ({ search_engines: [] }),
     is_disabled: async () => false,
     active_tab: async () => ({ tab_id: 9, window_id: 1, url: "about:preferences" }),
+    is_other_addon_page: () => false,
     get_tab: async () => undefined,
     has_content_script: async () => false,
     has_permission: async () => true,

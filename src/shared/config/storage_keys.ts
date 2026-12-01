@@ -79,7 +79,7 @@ export const BUNDLE_LOADS_STORAGE_KEY = "desertfox_bundle_loads";
 // The last command round trips and hint builds with their times, in `storage.session`. `debug.perf` summarizes them.
 export const TIMINGS_STORAGE_KEY = "desertfox_timings";
 
-// The command line history, oldest first. Capped, and never filled from a private window.
+// The command line history, oldest first. Capped, and never filled from a private window or a page of another add-on.
 export const CMDLINE_HISTORY_STORAGE_KEY = "desertfox_cmdline_history";
 
 // Prefix of one `storage.session` key per command line ticket, holding the tab it was issued for. Removed when used.
@@ -90,6 +90,9 @@ export const CMDLINE_LATEST_TICKET_STORAGE_PREFIX = "desertfox_cmdline_latest_ti
 
 // Prefix of one `storage.session` key per tab whose command line redeemed a ticket. The value is the frame id of the line that redeemed it, and only that frame is an opener. Removed when the tab closes or navigates.
 export const CMDLINE_OPENER_STORAGE_PREFIX = "desertfox_cmdline_opener_";
+
+// Prefix of one `storage.session` key per tab whose last command line opened over a page of another add-on. The value is that line's frame id, as of the opener. It stays through a navigation, so a line of that page whose record arrives late is still known. Removed by the next line and when the tab closes.
+export const CMDLINE_ADDON_LINE_STORAGE_PREFIX = "desertfox_cmdline_addon_line_";
 
 // A `storage.session` key: the command line panel the background last asked the browser module to open over a locked page (`background/cmdline_panel.ts`). Replaced by the next one, removed when its tab closes.
 export const CMDLINE_PANEL_STORAGE_KEY = "desertfox_cmdline_panel";
@@ -113,6 +116,9 @@ export const REPEAT_PRIVATE_STORAGE_KEY = "desertfox_last_repeat_private";
 
 // Prefix of one `storage.local` key per register, holding its value (text or a list of invocations). Only `register_store.ts` reads and writes it. A private window never reaches it.
 export const REGISTER_STORAGE_PREFIX = "desertfox_register_";
+
+// Prefix of one `storage.session` key per register that holds text from another add-on's page. The value hides the one on disk until Firefox closes. Only `register_store.ts` reads and writes it. A private window never reaches it.
+export const REGISTER_MEMORY_STORAGE_PREFIX = "desertfox_memory_register_";
 
 // Prefix of one `storage.session` key per register of the private windows. Cleared when the last private window closes.
 export const REGISTER_PRIVATE_STORAGE_PREFIX = "desertfox_private_register_";
@@ -147,7 +153,7 @@ export const JUMP_STORAGE_KEY = "desertfox_jumps";
 // The same shape for the private windows. Cleared when the last private window closes.
 export const JUMP_PRIVATE_STORAGE_KEY = "desertfox_private_jumps";
 
-// The macro being recorded, `{ register, steps }`, in `storage.session`. Absent means no recording. A private window has a key of its own, so a private recording never shows in or reaches a normal window. Only `macro_recorder.ts` reads and writes them.
+// The macro being recorded, `{ register, steps, from_addon? }`, in `storage.session`. Absent means no recording. A private window has a key of its own, so a private recording never shows in or reaches a normal window. Only `macro_recorder.ts` reads and writes them.
 export const MACRO_RECORDING_STORAGE_KEY = "desertfox_macro_recording";
 export const MACRO_RECORDING_PRIVATE_STORAGE_KEY = "desertfox_private_macro_recording";
 

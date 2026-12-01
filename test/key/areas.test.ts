@@ -144,7 +144,7 @@ test("a file selects the pieces that a narrower rule missed", () => {
     "commands/caret": ["p7_caret", "p0_bundles"],
     "commands/visual": ["p7_caret"],
     "commands/help": ["p13_help_page", "p4_whichkey"],
-    "commands/cmdline": ["p1_cmdline", "p2_prompts"],
+    "commands/cmdline": ["p1_cmdline"],
     "commands/hint": ["p5_hints", "p0_bundles"],
     "commands/open": ["p31_omnibox", "p8_engines", "p9_completion", "p9_macros"],
     "commands/engine": ["p13_help_page", "p9_completion"],
@@ -220,7 +220,7 @@ test("a file that the build reads by path selects every piece", () => {
 test("every test/key file but the pieces and a fixed list selects every piece, as runs read some by path", () => {
   const no_effect = new Set(["README.md", "demo.mjs", "demo_scenes.mjs", "flakes.mjs", "lifecycle_probe.mjs"].map((name) => `test/key/${name}`));
   const machinery = tracked_files.filter((path) => path.startsWith("test/key/") && !no_effect.has(path) && !path.endsWith(".test.ts") && decision_of_path(path, pieces).kind !== "piece");
-  for (const path of ["user.js", "keyboard.py", "us.xkb", "launch_firefox.sh", "chrome_loader.cfg", "chrome_throws.js", "config/settings.toml"]) assert.ok(machinery.includes(`test/key/${path}`), path);
+  for (const path of ["user.js", "keyboard.py", "us.xkb", "launch_firefox.sh", "chrome_throws.js", "config/settings.toml"]) assert.ok(machinery.includes(`test/key/${path}`), path);
   for (const path of machinery) assert.deepEqual(selected_by(path), every_piece, path);
 });
 

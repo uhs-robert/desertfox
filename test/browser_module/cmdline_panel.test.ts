@@ -18,7 +18,7 @@ function fake_element(local_name: string, log: string[]) {
     localName: local_name,
     id: "",
     attributes: new Map<string, string>(),
-    style: {} as Record<string, string>,
+    style: { setProperty(name: string, value: string) { this[name] = value; } } as Record<string, unknown> & { setProperty(name: string, value: string): void },
     children: [] as unknown[],
     state: "closed",
     setAttribute: (name: string, value: string) => void element.attributes.set(name, value),
@@ -35,7 +35,7 @@ function fake_element(local_name: string, log: string[]) {
   return element;
 }
 
-function panel_world({ private_window = false, private_access = false, enabled = true, popup_set = true } = {}) {
+function panel_world({ private_window = false, private_access = false, enabled = true, popup_set = true, content_part = true } = {}) {
   const firefox = create_firefox({ extra_files: { [PANEL_FILE]: source_of(PANEL_FILE) } });
   const extension = Object.assign(firefox.start_extension({ private_access }), {
     remote: true,
@@ -50,6 +50,8 @@ function panel_world({ private_window = false, private_access = false, enabled =
   const tab_a = { linkedBrowser: opener, closing: false };
   const tab_b = { linkedBrowser: { localName: "browser" }, closing: false };
   const emitted: unknown[] = [];
+  const content_styles = new Map<string, { value: string; priority: string }>();
+  const content = { style: { setProperty: (name: string, value: string, priority: string) => void content_styles.set(name, { value, priority }) } };
   // The element each panel was opened or moved against.
   const anchors: unknown[] = [];
   firefox.module_exports = {
@@ -80,6 +82,8 @@ function panel_world({ private_window = false, private_access = false, enabled =
       const element = fake_element(name, log);
       if (name === "panel") {
         Object.assign(element, {
+          // Firefox's panel draws its frame on this part of its shadow tree.
+          shadowRoot: { querySelector: (selector: string) => (content_part && selector === '[part="content"]' ? content : null) },
           openPopup: (anchor: unknown) => {
             anchors.push(anchor);
             element.state = "open";
@@ -124,7 +128,7 @@ function panel_world({ private_window = false, private_access = false, enabled =
   }
   const panel = () => created.find((element) => element.localName === "panel");
   const browser = () => created.find((element) => element.localName === "browser") as (ReturnType<typeof fake_element> & { resized(height: unknown): void }) | undefined;
-  return { firefox, extension, window, tab_a, tab_b, anchors, popups, ask, log, loaded, messages, emitted, panel, browser, tab_container, select_b: () => void (selected = tab_b), created, opener, other_browser: tab_b.linkedBrowser, location_change, progress_listeners };
+  return { content_styles, firefox, extension, window, tab_a, tab_b, anchors, popups, ask, log, loaded, messages, emitted, panel, browser, tab_container, select_b: () => void (selected = tab_b), created, opener, other_browser: tab_b.linkedBrowser, location_change, progress_listeners };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -154,6 +158,23 @@ test("the panel opens over the selected tab with DesertFox's own page, its princ
   assert.equal(browser.style.height, "600px");
   browser.resized("tall");
   assert.equal(browser.style.height, "600px");
+});
+
+test("the panel clears Firefox's own frame on its content part, so only the page's frame shows", async () => {
+  const world = panel_world();
+  await world.ask({ tab_id: 7 });
+  const cleared = Object.fromEntries([...world.content_styles].map(([name, { value, priority }]) => [name, `${value} ${priority}`]));
+  assert.deepEqual(cleared, { "border-style": "none important", padding: "0 important", "border-radius": "0 important", "box-shadow": "none important" });
+  assert.equal(world.panel()!.style["--panel-box-shadow-margin"], "0px");
+  // The class that did nothing on a panel of no type is gone.
+  assert.equal(world.panel()!.attributes.has("class"), false);
+});
+
+test("a Firefox with no content part still opens the panel", async () => {
+  const world = panel_world({ content_part: false });
+  assert.deepEqual(await world.ask({ tab_id: 7 }), OPENED);
+  assert.equal(world.content_styles.size, 0);
+  assert.ok(world.firefox.errors.some((text) => text.includes("the command line panel has no content part")), "the missing part was not logged");
 });
 
 test("the page's window.close() closes the panel and the focus goes back to the page", async () => {

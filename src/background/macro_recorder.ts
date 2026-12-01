@@ -16,8 +16,9 @@ import { send_to_tab, show_toast_on_tab } from "./browser_deps.ts";
 
 declare const browser: MessagingBrowser;
 
+// `from_addon`: a step came from a page of another add-on, so the whole macro stays off the disk.
 // `full`: a request no longer fit, so later steps are dropped too and the toast shows once.
-export type Recording = { register: string; steps: BoundInvocation[]; full?: true };
+export type Recording = { register: string; steps: BoundInvocation[]; from_addon?: true; full?: true };
 
 type SessionArea = Pick<typeof browser.storage.session, "get" | "set" | "remove">;
 
@@ -75,7 +76,7 @@ export function create_macro_recorder(deps: MacroRecorderDeps) {
       if (deps.tell_full) void best_effort(deps.tell_full(origin.is_private));
       return;
     }
-    await deps.session().set({ [key_of(origin.is_private)]: { register: recording.register, steps: [...recording.steps, ...kept] } });
+    await deps.session().set({ [key_of(origin.is_private)]: { ...recording, steps: [...recording.steps, ...kept], ...(origin.from_addon && { from_addon: true as const }) } satisfies Recording });
   }
 
   const record: RecordStep = (steps, outcome, origin) => (replay_running() ? Promise.resolve() : in_turn(() => record_now(steps, outcome, origin)));

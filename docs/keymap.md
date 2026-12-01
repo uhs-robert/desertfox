@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 589 (normal 294, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 5)
+bound: 599 (normal 301, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -56,8 +56,8 @@ bound: 589 (normal 294, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `gv` | `tab.visual --start ; tab.visual_enter` | Select a range of tabs |  |
 | `gh` | `page.home` | Home page | yes |
 | `gH` | `page.home --tab` | Home page | yes |
-| `]]` | `page.follow --next` | Next page |  |
-| `[[` | `page.follow --prev` | Previous page |  |
+| `]]` | `page.follow --next` | Next page | yes |
+| `[[` | `page.follow --prev` | Previous page | yes |
 | `]i` | `page.focus_field --next` | Next form control | yes |
 | `[i` | `page.focus_field --prev` | Previous form control | yes |
 | `]h` | `page.heading --next` | Next heading | yes |
@@ -97,13 +97,15 @@ bound: 589 (normal 294, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `eN` | `pane.split --next` | Split view | yes |
 | `eu` | `pane.unsplit` | Unsplit | yes |
 | `ex` | `pane.close_both` | Close both panes | yes |
-| `e<` | `pane.resize --narrow` | Resize pane | yes |
-| `e>` | `pane.resize` | Resize pane | yes |
+| `e<` | `pane.resize --narrow` | Shrink pane | yes |
+| `e>` | `pane.resize` | Grow pane | yes |
+| `e-` | `pane.resize --shorter` | Shrink pane height | yes |
+| `e+` | `pane.resize --taller` | Grow pane height | yes |
 | `e=` | `pane.equalize` | Equal panes | yes |
 | `eh` | `pane.focus_side left` | Focus left | yes |
 | `el` | `pane.focus_side right` | Focus right | yes |
 | `ej` | `pane.focus_side down` | Focus down | yes |
-| `ek` | `pane.focus page` | Focus page | yes |
+| `ek` | `pane.focus_side up` | Focus up | yes |
 | `ee` | `pane.focus sidebar` | Focus sidebar | yes |
 | `eD` | `pane.focus devtools` | Focus DevTools | yes |
 | `eH` | `pane.move left` | Move left | yes |
@@ -123,7 +125,6 @@ bound: 589 (normal 294, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `gx0` | `tab.close --all-before` | Close tabs before this one | yes |
 | `gx$` | `tab.close --all-after` | Close tabs after this one | yes |
 | `u` | `tab.undo_close` | Reopen closed tab | yes |
-| `<A-p>` | `tab.pin` | Toggle pin | yes |
 | `<A-m>` | `tab.mute` | Toggle mute | yes |
 | `am` | `tab.mute` | Toggle mute | yes |
 | `aa` | `media enter` | Start media mode | yes |
@@ -145,8 +146,7 @@ bound: 589 (normal 294, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `td` | `tab.duplicate` | Duplicate tab | yes |
 | `tm` | `tab.move` (prompts) | Move tab | yes |
 | `tM` | `cmdline.open --text='tab.move --offset='` | Move tab by an offset | yes |
-| `tn` | `tab.next` | Next tab | yes |
-| `tp` | `tab.prev` | Previous tab | yes |
+| `tp` | `tab.pin` | Toggle pin | yes |
 | `ta` | `tab.goto_audible` | Go to audible tab | yes |
 | `t0` | `tab.goto 1` | First tab | yes |
 | `t$` | `tab.goto -1` | Last tab | yes |
@@ -191,6 +191,10 @@ bound: 589 (normal 294, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `wr` | `workspace.rename` (prompts) | Rename workspace | yes |
 | `wx` | `workspace.close` | Close workspace | yes |
 | `wm` | `workspace.move` (prompts) | Move workspace here | yes |
+| `w<` | `workspace.shift --earlier` | Move workspace earlier | yes |
+| `w>` | `workspace.shift --later` | Move workspace later | yes |
+| `ws` | `workspace.number` (prompts) | Give the workspace a number | yes |
+| `wl` | `workspace.last` | Switch to the previous workspace | yes |
 | `U` | `window.undo_close` | Reopen closed window | yes |
 | `yy` | `copy` | Copy URL | yes |
 | `yc` | `copy --canonical` | Copy URL | yes |
@@ -216,6 +220,8 @@ bound: 589 (normal 294, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `P` | `paste --tab` | Open clipboard | yes |
 | `pr` | `page.print` | Print | yes |
 | `ps` | `page.save_pdf` | Save as PDF | yes |
+| `pc` | `screenshot` | Screenshot | yes |
+| `pC` | `screenshot --page` | Screenshot full page | yes |
 | `ba` | `bookmark.add` (prompts) | Add bookmark, edit URL | yes |
 | `bA` | `bookmark.add` (prompts) | Add bookmark, pick folder | yes |
 | `be` | `bookmark.edit_url` (prompts) | Edit bookmark address | yes |
@@ -290,6 +296,7 @@ bound: 589 (normal 294, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `;a` | `hint --every` | Click every element |  |
 | `;t` | `hint --prose` | Click text |  |
 | `;s` | `hint --grab-swipe --swipeable` | Swipe a carousel or slider with the keys |  |
+| `;S` | `hint --screenshot --blocks` | Screenshot an element |  |
 | `;i` | `hint --inputs` | Click input |  |
 | `;l` | `hint --links` | Click link |  |
 | `;I` | `hint --images` | Open image in new tab |  |
@@ -742,7 +749,17 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `<A-j>` | `tab.next` | Next tab |
 | `<A-k>` | `tab.prev` | Previous tab |
 | `<A-,>` | `browser.focus_page` | Focus page |
-| `<A-l>` | `mode.site --toggle arrow` | Arrow mode |
 | `<A-o>` | `mode.normal_once` | One normal command |
+
+### window
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `<A-h>` | `pane.focus_side left` | Focus left |
+| `<A-j>` | `pane.focus_side down` | Focus down |
+| `<A-k>` | `pane.focus_side up` | Focus up |
+| `<A-l>` | `pane.focus_side right` | Focus right |
+
+These keys need the browser module. It takes them in the whole Firefox window, text fields, the address bar, the sidebar and DevTools included, docked or in its own window, ahead of every other key on the same chord. Without a module that takes them, the same chord in the browser table runs. A page in ignore mode keeps them. Pass-next and a site's off and only rules do not stop them on web pages. A key you bind on one of these chords in another table, a site row that passes the chord and an unbind in `[browser]` take the default row away everywhere. On `<A-j>` and `<A-k>` the default chord of the browser table still beats a normal, insert or site row key and a pass on a page. A row of your own in `[window]` wins over every other table, and an empty text unbinds one.
 
 <!-- END generated -->

@@ -1,5 +1,5 @@
 // Key test cases of moving workspaces between windows: wm brings a hidden workspace of another window with its history, values and
-// tab group, the picker focuses the window that shows a workspace, Wc moves the hidden workspaces out first, where they arrive hidden, and
+// tab group, a key for a workspace another window shows is refused, Wc moves the hidden workspaces out first, where they arrive hidden, and
 // a close of every shown tab (dd, gv with d and D, tgD) shows the window's other workspace and keeps the window. run.mjs calls run_cases with its helpers.
 
 import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
@@ -17,7 +17,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
       if (hidden.length > 0) await browser.tabs.show(hidden);
       for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
-      for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+      for (const window of await browser.windows.getAll()) for (const value of ["workspace_active", "workspace_previous"]) await browser.sessions.removeWindowValue(window.id, value);
       await browser.storage.local.remove("desertfox_workspaces");
       await browser.storage.session.remove(["desertfox_workspace_seen", "desertfox_workspace_moving"]);
     })()`);
@@ -127,7 +127,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       const moved = tabs.filter((tab) => !tab.url.includes("_shown"));
       return moved.length === 3 && moved.every((tab) => tab.window_id === main_id && !tab.hidden) && (await shown_in(main_id)) === side.workspace;
     });
-    await poll_until("the toast to name the slot that holds the old tabs", async () => /w2 shows them/.test(await toast_text()));
+    await poll_until("the toast to name the key that holds the old tabs", async () => /w\d shows them/.test(await toast_text()));
     await answer_hidden_tabs_notice();
     const moved = (await tabs_with("p58b_mv_")).filter((tab) => !tab.url.includes("_shown"));
     expect(moved.every((tab) => tab.workspace === side.workspace), `a moved tab lost its workspace: ${JSON.stringify(moved)}`);
@@ -141,13 +141,13 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     expect(moving === 0, `${moving} moving entries stayed`);
   });
 
-  await run_case("ww on a workspace another window shows focuses that window and moves nothing", async () => {
+  await run_case("ww on a workspace another window shows is refused with a notice, makes no focus request and moves nothing", async () => {
     const [shown_tab] = await tabs_with("p58b_mv_shown");
     await settle_focus();
     await press_keys("ww");
     await wait_cmdline((line) => line.open && line.value.startsWith("workspace.open"), "the picker to open");
     await type_in_line("p58b_mv_shown", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("shown in another window"), what: "the row of the other window's workspace" });
-    // The compositor of the key test ignores a window's request for the focus, so the case reads the request DesertFox made.
+    // The test compositor ignores a window's request for the focus, so the case reads the requests DesertFox makes.
     const spied = await background(`(() => {
       const windows = browser.windows;
       globalThis.p58_window_update = windows.update;
@@ -158,9 +158,63 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     on_teardown(() => background(`globalThis.p58_window_update && Object.defineProperty(browser.windows, "update", { configurable: true, writable: true, value: globalThis.p58_window_update })`));
     expect(spied, "the case could not watch windows.update");
     await press_keys("-k", "Return");
-    await poll_until("a focus request for the other window", async () => (await background(`globalThis.p58_focus_calls`)).some((call) => call.id === side.window_id && call.focused));
+    await poll_until("the refusal notice", async () => /is shown in another window/.test(await toast_text()));
+    const calls = await background(`globalThis.p58_focus_calls`);
+    expect(!calls.some((call) => call.id === side.window_id && call.focused), `a focus request went to the other window: ${JSON.stringify(calls)}`);
     const [after] = await tabs_with("p58b_mv_shown");
     expect(after.window_id === shown_tab.window_id && !after.hidden, `the shown workspace moved: ${JSON.stringify(after)}`);
+  });
+
+  await run_case("the w panel lists the workspace another window shows as dim, with the reason in words", async () => {
+    await settle_focus({ tab_id: home_tab_id });
+    await press_keys("w");
+    const text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.textContent ?? ""`);
+    await poll_until("the panel to say that the other window shows a workspace", async () => /\(\d+\) shown in another window/.test(await text()));
+    const dim = await in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.querySelectorAll(".row.muted").length ?? 0`);
+    expect(dim === 1, `${dim} dim rows`);
+    await press_keys("-k", "Escape");
+  });
+
+  await run_case("the number key of a workspace another window shows gives the notice, makes no focus request and moves nothing", async () => {
+    await poll_until("the earlier notice to go", async () => !/is shown in another window/.test(await toast_text()), { timeout_ms: 15000 });
+    await settle_focus({ tab_id: home_tab_id });
+    const [shown_tab] = await tabs_with("p58b_mv_shown");
+    const num = await background(`browser.storage.local.get("desertfox_workspaces").then((stored) => stored.desertfox_workspaces.workspaces.find((entry) => entry.id === ${JSON.stringify(shown_tab.workspace)}).num)`);
+    const shown_here = await shown_in(main_id);
+    await background(`globalThis.p58_focus_calls = []`);
+    await press_keys(`w${num}`);
+    await poll_until("the refusal notice", async () => /Workspace p58b_mv_shown is shown in another window/.test(await toast_text()));
+    const calls = await background(`globalThis.p58_focus_calls`);
+    expect(!calls.some((call) => call.focused), `a focus request: ${JSON.stringify(calls)}`);
+    const [after] = await tabs_with("p58b_mv_shown");
+    expect(after.window_id === shown_tab.window_id && !after.hidden && (await shown_in(main_id)) === shown_here, `something moved: ${JSON.stringify(after)}`);
+  });
+
+  await run_case("wl goes back and forth in each window and leaves the other window alone", async () => {
+    const back_and_forth = async (window_id, other_id, settle) => {
+      const previous = await background(`browser.sessions.getWindowValue(${window_id}, "workspace_previous")`);
+      const shown = await shown_in(window_id);
+      const other = await shown_in(other_id);
+      expect(previous && previous !== shown, `the window has no previous workspace: ${previous}`);
+      for (const target of [previous, shown]) {
+        await settle(target);
+        await press_keys("wl");
+        await poll_until("wl to show the previous workspace", async () => (await shown_in(window_id)) === target);
+      }
+      expect((await shown_in(other_id)) === other, "wl changed the other window");
+    };
+    const settle_active = (window_id) => async () => {
+      const [tab] = await background(`browser.tabs.query({ windowId: ${window_id}, active: true }).then((tabs) => tabs.map((tab) => tab.id))`);
+      await settle_focus({ tab_id: tab });
+    };
+    await settle_active(main_id)();
+    await back_and_forth(main_id, side.window_id, settle_active(main_id));
+    await settle_active(side.window_id)();
+    await run_line(":workspace.new p58b_side");
+    await poll_until("the side window to show p58b_side", async () => (await shown_in(side.window_id)) === (await workspace_id("p58b_side")));
+    await open_page("page", "p58b_side_page", { new_tab: true });
+    await back_and_forth(side.window_id, main_id, settle_active(side.window_id));
+    await settle_active(main_id)();
   });
 
   // The main window shows a workspace of its own by now, so the moved tabs must arrive hidden there and stay so.

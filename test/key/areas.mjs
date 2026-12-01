@@ -40,11 +40,11 @@ const shared_files = [
   "src/shared/browser_module_protocol.ts",
   // Files that many areas import, or that only such files import.
   "src/shared/{config_build,theme}/**.ts",
-  "src/background/{autoconfig_mirror,bookmark_title,browser_module_call,browser_module_rpc,browser_module_run,cmdline_panel,complete_items,completion_rank,config_file_writes,config_import,config_reload,config_setting_writes,config_store,config_swap,count,css_limits,default_site_rows,edit_layers,engine_file,engine_keys_file,extension_page,history_cache,host_start,host_update,host_update_browser,import_reach,item_hover,item_landings,item_select,jump_store,keymap_message,last_used_tab,list_keys,load_log,macro_replay,native_client,open_help,page_ready,previous_tab,rank_service,register_store,repeat_memory,saved_fold,selection_ask,session_store,snippets,store_turns,strip_patterns,tab_actions,tab_discard,tab_modes,tab_steps,tab_visual,theme_message,toolbar,window_focus}.ts",
+  "src/background/{autoconfig_mirror,bookmark_title,browser_module_call,browser_module_rpc,browser_module_run,cmdline_panel,complete_items,completion_rank,config_file_writes,config_import,config_reload,config_setting_writes,config_store,config_swap,count,css_limits,default_site_rows,edit_layers,engine_file,engine_keys_file,extension_page,history_cache,host_start,host_update,host_update_browser,import_reach,item_hover,item_landings,item_select,jump_store,keymap_message,last_used_tab,list_keys,load_log,macro_replay,native_client,open_help,page_ready,previous_tab,rank_service,register_store,text_origin,repeat_memory,saved_fold,selection_ask,session_store,snippets,store_turns,strip_patterns,tab_actions,tab_discard,tab_modes,tab_steps,tab_visual,theme_message,toolbar,window_focus}.ts",
   "src/commands/{bookmark,copy_tabs,firefox_page,help_tab,native,open_target,register_param,tab,window}.ts",
   "src/content/{align_target,hidden_frame,player_box,relay,surface}.ts",
   "src/content/handlers/page.ts",
-  "src/content/lib/{actions,dom_reader,drop_targets,entry,follow,groups,heading_match,headings,host_editable,hover,leave_watch,page_reader,selector_of,visible}.ts",
+  "src/content/lib/{actions,dom_reader,drop_targets,entry,follow,groups,heading_match,headings,host_editable,hover,leave_watch,page_box,page_reader,selector_of,visible}.ts",
   "src/help/{dom,site_rule_effect,transfer_model,transfer_page,user_css_gate}.ts",
   "src/shared/{anything_ref,browser_module_headings,config_kinds,container_store,find_line,firefox_pages,folder_pick,host_version,key_caps,macro_stop_key,mark_names,mark_text,match_pattern,native_host,permission_grant,quickmark_names,rank_port,register_names,score,send_key_limit,site_key,storage_watch,tab_model_port,tab_visible,theme_names,themes,url_build,zip}.ts",
   "src/shared/completion/tab_rows.ts",
@@ -74,7 +74,7 @@ export const area_rules = [
   { globs: ["src/shared/completion/keys.ts"], areas: ["cmdline", "hints", "whichkey", "ui", "omnibox"] },
   { globs: ["src/shared/completion/{anything,sources,tokenize,word_lookup}.ts"], areas: ["cmdline", "omnibox"] },
   { globs: ["src/shared/setting_completion.ts"], areas: ["cmdline", "help", "omnibox"] },
-  { globs: ["src/shared/bound_keys.ts"], areas: ["help", "newtab", "cmdline", "tabs", "config"] },
+  { globs: ["src/shared/bound_keys.ts"], areas: ["help", "newtab", "cmdline", "tabs", "config", "keys", "bundles", "ui"] },
   { globs: ["src/shared/key_docs.ts"], areas: ["help", "newtab", "config"] },
   { globs: ["src/shared/{config_file_path,setting_list,settings_docs,settings_plan}.ts"], areas: ["help", "config"] },
   { globs: ["src/shared/group_name.ts"], areas: ["tabs", "cmdline"] },
@@ -82,6 +82,8 @@ export const area_rules = [
   { globs: ["src/shared/engine_fields.ts", "src/background/{settings_file,toml_key_edit,toml_table_edit}.ts"], areas: ["config", "engines", "help"] },
   { globs: ["src/background/config_transfer.ts"], areas: ["config", "engines"] },
   { globs: ["src/shared/site/site_state.ts"], areas: ["toolbar", "config"] },
+  // The window keys move the pane focus: p56 and p57 run them. The module, its macro step and the help page import them.
+  { globs: ["src/background/window_keys.ts", "src/shared/window_table.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "help"] },
   { globs: ["src/background/record_step.ts"], areas: ["keys", "whichkey"] },
   // page.ts holds the reload-clear command, which p22 tests, so it also selects the keys and cmdline pieces.
   { globs: ["src/commands/{page,reload_clear}.ts"], areas: ["keys", "cmdline", "hints", "bundles"] },
@@ -101,12 +103,12 @@ export const area_rules = [
   { globs: ["src/content/strip_setting.ts"], areas: ["hints", "bundles"] },
   // The user-left watch serves the next_page load wait and the end follow of page.item.
   { globs: ["src/content/user_left.ts", "src/content/pointer_events.ts"], areas: ["hints", "engines", "bundles", "keys"] },
-  { globs: ["src/content/hints/**", "src/content/grab/**", "src/shared/grab_steps.ts", "src/commands/grab.ts", "src/background/image_actions.ts", "src/background/inspect_relay.ts", "src/background/hint_frames.ts", "src/devtools/**", "src/shared/inspect.ts"], areas: ["hints"] },
+  { globs: ["src/content/hints/**", "src/content/grab/**", "src/shared/grab_steps.ts", "src/commands/grab.ts", "src/background/{image_actions,capture_actions,capture_browser}.ts", "src/commands/screenshot.ts", "src/background/inspect_relay.ts", "src/background/hint_frames.ts", "src/devtools/**", "src/shared/inspect.ts"], areas: ["hints"] },
   // Ahead of page/**: first match wins, and scroll.align belongs to the scroll area.
   { globs: ["src/content/page/align.ts"], areas: ["scroll", "engines", "bundles", "keys"] },
   // The page bundle answers the selection ask that the engine keys read.
   { globs: ["src/content/page/**", "src/content/lib/{clipboard,send_key}.ts", "src/content/site_actions/**", "src/content/item/**", "src/content/lib/item_types.ts", "src/content/item_act/**", "src/content/tree/**"], areas: ["engines", "bundles", "keys"] },
-  { globs: ["src/content/text/**", "src/content/lib/secret_field.ts", "src/content/lib/field_text.ts", "src/content/editor/**", "src/background/external_editor.ts", "src/commands/text.ts"], areas: ["bundles"] },
+  { globs: ["src/content/text/**", "src/content/lib/field_text.ts", "src/content/editor/**", "src/background/external_editor.ts", "src/commands/text.ts"], areas: ["bundles"] },
   { globs: ["src/shared/page_bundle_tag.ts"], areas: ["bundles", "help", "newtab"] },
   { globs: ["src/shared/{icons,key_caps,page_base}.*"], areas: ["help", "newtab"] },
   { globs: ["src/background/{find_scan,find_worker,regex_scan}.ts"], areas: ["find"] },
@@ -125,11 +127,13 @@ export const area_rules = [
   { globs: ["src/background/browser_module.ts", "src/commands/sidebar.ts", "src/background/browser_module_macro_step.ts", "src/background/browser_module_macro_modes.ts", "src/background/browser_module_macro_replay.ts", "src/shared/browser_module_page_links.ts", "src/background/browser_module_page_keys.ts", "src/background/browser_module_line_hints.ts", "src/background/browser_module_media_keys.ts", "src/background/browser_module_grab_keys.ts", "src/background/browser_module_item_keys.ts", "src/background/browser_module_keymap_modes.ts", "src/commands/popup.ts", "src/background/browser_module_positions.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey"] },
   // DesertFox page code on a locked page (the PDF viewer, Reader View): the keys, hints and caret mode run there.
   { globs: ["src/content/locked_shim.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey"] },
+  // The text bundles read it too.
+  { globs: ["src/content/lib/secret_field.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "bundles"] },
   // The last search sits in register `/`, and `:registers` completes through the command line.
   { globs: ["src/commands/register.ts"], areas: ["find", "cmdline", "keys"] },
   { globs: ["src/content/tab_visual/**", "src/commands/{tab_visual,tab_act}.ts"], areas: ["tabs", "keys", "bundles", "ui"] },
   { globs: ["src/commands/session.ts", "src/background/sessions_transfer.ts"], areas: ["cmdline", "tabs"] },
-  { globs: ["src/commands/workspace.ts"], areas: ["cmdline", "tabs"] },
+  { globs: ["src/commands/workspace.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
   { globs: ["src/background/{workspaces,workspace_browser}.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
   {
     globs: ["src/cmdline/**", "src/commands/history.ts", "src/background/{cmdline_service,rank_index,rank_worker}.ts", "src/shared/completion/**"],
@@ -235,7 +239,7 @@ const no_effect_globs = [
   // Unit tests and their helpers run no Firefox, and no run imports them. `just build` type-checks them, as `just test` does. The helpers are listed one by one, because a piece can import one (`pane_page.mjs` and `tmp_dir.ts` are not here).
   "test/**/*.test.ts", "host/{test_*,host_under_test}.py",
   "test/{content_sources,import_boundaries,typed_define_types}.ts", "test/{background,browser_module,cmdline,registry}/**",
-  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,history_fixture,keymap_mode_rows,metafile,rank_pipeline,ranked_items,snapshot_page,stub_send}.ts",
+  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,history_fixture,keymap_mode_rows,metafile,rank_pipeline,ranked_items,snapshot_page,stub_send,text_origins}.ts",
   // Scripts that start the key-test code for another purpose: the README demo, the flake loop and the lifecycle probes.
   "test/key/{demo,demo_scenes,flakes,lifecycle_probe}.mjs",
   // Generators and their inputs. `just test` fails when the committed output is stale, and the output has its own rule.

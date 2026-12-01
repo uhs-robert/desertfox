@@ -2,13 +2,17 @@
 
 import { el } from "./dom.ts";
 import { button } from "./transfer_page.ts";
-import { actions_of, create_keys_session, is_read_only, matches_filter, READ_ONLY_ROW_NOTE, RESERVED_CHORDS_NOTE, freed_keys } from "./keys_model.ts";
+import { actions_of, create_keys_session, is_read_only, matches_filter, READ_ONLY_ROW_NOTE, RESERVED_CHORDS_NOTE, freed_keys, window_key_runs, window_table_note, WINDOW_KEY_RUNS_NOTE } from "./keys_model.ts";
 import type { CheckView, Editor, KeysDeps, KeysSession } from "./keys_model.ts";
 import type { BindingRow } from "../shared/messages/page.ts";
 import type { KeymapMode } from "../shared/keymap.ts";
 import { LISTED_KEYMAP_MODES } from "./model.ts";
 import { event_to_token } from "../shared/keys/token.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
+import { BROWSER_MODULE_STATUS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { moves_in_devtools, takes_window_keys } from "../shared/browser_module_protocol.ts";
+import type { ModuleStatus } from "../shared/browser_module_protocol.ts";
+import { warn_and_go } from "../shared/swallow.ts";
 
 export type CaptureHandlers = { token: (token: string) => void; backspace: () => void; cancel: () => void; save: () => void };
 
@@ -85,7 +89,9 @@ function check_lines(check: CheckView, saves_hint: boolean, freed: string | unde
 }
 
 // Draws the section into `container`. The returned function stops the storage listener, the check timer and the capture, and the router calls it before it rebuilds the body.
-export function mount_keys(container: HTMLElement, deps: Omit<KeysDeps, "on_change">, capture: KeyCapture, storage_changed: StorageChangedEvents): () => void {
+export function mount_keys(container: HTMLElement, deps: Omit<KeysDeps, "on_change">, capture: KeyCapture, storage_changed: StorageChangedEvents, read_module_status: () => Promise<ModuleStatus | undefined>): () => void {
+  let window_keys_taken = false;
+  let window_keys_in_devtools = false;
   let session: KeysSession;
   let stopped = false;
   let release_capture: () => void = () => undefined;
@@ -177,7 +183,7 @@ export function mount_keys(container: HTMLElement, deps: Omit<KeysDeps, "on_chan
     const text = row.text === "" ? el("span", "desertfox-help-muted", "(unbound)") : el("code", undefined, row.text);
     const tag = el("span", "desertfox-help-badge", origin_label(row));
     tag.title = origin_title(row);
-    const cells = [el("td", undefined, el("kbd", undefined, row.keys)), el("td", undefined, text, " ", tag, ...(row.skipped ? [el("div", "desertfox-settings-error", row.skipped)] : [])), el("td", undefined, open)];
+    const cells = [el("td", undefined, el("kbd", undefined, row.keys)), el("td", undefined, text, " ", tag, ...(row.skipped ? [el("div", "desertfox-settings-error", row.skipped)] : []), ...(window_key_runs(row, session.state.rows, window_keys_taken) ? [el("div", "desertfox-help-muted", WINDOW_KEY_RUNS_NOTE)] : [])), el("td", undefined, open)];
     const node = el("tr", "desertfox-keys-row", ...cells);
     node.addEventListener("click", (event) => {
       if (event.target instanceof Element && event.target.closest("button")) return;
@@ -197,7 +203,8 @@ export function mount_keys(container: HTMLElement, deps: Omit<KeysDeps, "on_chan
     const add = button("Add a key", () => session.open_new(mode));
     add.setAttribute("aria-label", `Add a key in ${mode} mode`);
     const heading = el("h3", undefined, mode, " ", el("span", "desertfox-help-muted", `(${rows.length})`));
-    const section = el("div", "desertfox-keys-mode", heading, add, body.length === 0 ? el("p", "desertfox-help-muted", "No keys match.") : el("table", "desertfox-keys-table", ...body));
+    const note = mode === "window" ? [el("p", "desertfox-help-muted", window_table_note(window_keys_taken, window_keys_in_devtools))] : [];
+    const section = el("div", "desertfox-keys-mode", heading, ...note, add, body.length === 0 ? el("p", "desertfox-help-muted", "No keys match.") : el("table", "desertfox-keys-table", ...body));
     return section;
   }
 
@@ -237,9 +244,19 @@ export function mount_keys(container: HTMLElement, deps: Omit<KeysDeps, "on_chan
 
   const listener = (changes: Record<string, unknown>, area: string) => {
     if (touches_settings(changes, area)) void session.refresh();
+    if (area === "session" && BROWSER_MODULE_STATUS_STORAGE_KEY in changes) void show_window_keys().catch(warn_and_go("keys_page.window_keys"));
   };
+  async function show_window_keys(): Promise<void> {
+    const status = await read_module_status();
+    const [taken, in_devtools] = [takes_window_keys(status), moves_in_devtools(status)];
+    if (stopped || (taken === window_keys_taken && in_devtools === window_keys_in_devtools)) return;
+    window_keys_taken = taken;
+    window_keys_in_devtools = in_devtools;
+    draw_rows();
+  }
   storage_changed.addListener(listener);
   void session.load();
+  void show_window_keys().catch(warn_and_go("keys_page.window_keys"));
   return () => {
     stopped = true;
     storage_changed.removeListener(listener);

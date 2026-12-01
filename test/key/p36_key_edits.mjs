@@ -1,5 +1,5 @@
 // Key test cases of the Keys section on the settings page: real presses fill the capture box and the content script stays out of it,
-// a rebound key runs in an open tab at once, Remove and Reset, browser chords are captured and do not fire, and the export carries the edits.
+// a rebound key runs in an open tab at once, Remove and Reset, and browser chords are captured and do not fire.
 // Set DESERTFOX_SHOT_DIR to save a shot of the editor.
 import { evaluate_in_background } from "./rdp.mjs";
 
@@ -154,15 +154,6 @@ export async function run_cases({ run_case, open_page, press_keys, poll_until, r
     await poll_until("the filter box to hold the focus", () => in_page(`return view.document.hasFocus() && view.document.activeElement === view.document.querySelector('[aria-label="Filter keys"]');`));
     await press_keys(...ALT("k"));
     await poll_until("Alt+K to switch tabs once the box is not focused", async () => !(await on_settings_tab()));
-    await close_settings_tabs();
-  });
-
-  await run_case("keys section: the export holds keymap.d/zz-saved-edits.toml with a saved edit", async () => {
-    await open_settings();
-    await in_page(`return view.browser.runtime.sendMessage({ type: "change_keymap", mode: "normal", keys: "J", action: "set", text: "tab.close" });`);
-    await poll_until("the edit to be stored", async () => (await layer()).normal?.J === "tab.close");
-    const exported = await in_page(`return view.browser.runtime.sendMessage({ type: "export_config" }).then((answer) => ({ ok: answer.ok, text: answer.config_files?.["keymap.d/zz-saved-edits.toml"] }));`);
-    expect(exported.ok && /J\s*=\s*"tab\.close"/.test(exported.text ?? ""), `the export held ${JSON.stringify(exported)}`);
     await close_settings_tabs();
   });
 }

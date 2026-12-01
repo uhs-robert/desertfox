@@ -1,7 +1,7 @@
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
-import { find_group } from "../shared/group_name.ts";
+import { find_group, groups_with_shown_tab } from "../shared/group_name.ts";
 import { browser_group_deps, group_tabs, set_group, ungroup_tabs } from "../background/tab_actions.ts";
 import type { GroupDeps, GroupTabInfo } from "../background/tab_actions.ts";
 import { require_tab_id } from "./open_target.ts";
@@ -87,7 +87,8 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
       }
       const [info] = await deps.tab_infos([tab_id]);
       if (!info) throw new RuntimeRefusal("the active tab is gone");
-      const match = find_group(await deps.groups_in_window(info.window_id), text);
+      const joinable = groups_with_shown_tab(await deps.groups_in_window(info.window_id), await deps.tabs_in_window(info.window_id));
+      const match = find_group(joinable, text);
       if (match.kind === "ambiguous") throw new RuntimeRefusal(`several groups are titled "${text}", name one with its id, for example "${text} #${match.ids[0]}"`);
       if (match.kind === "found") {
         if (info.group_id !== match.id) await group_tabs(deps, [tab_id], { group_id: match.id });
@@ -150,8 +151,8 @@ const handlers = make_tab_group_handlers(browser_tab_group_deps);
 
 define("tabgroup.add", {
   label: "Add tab to group",
-  intent: "Put the tab in a tab group. Name an existing group of this window to join it, or a new title to start a group with that title. With no name it starts an untitled group. Pinned tabs cannot join a group. When several groups share a title, name one with its id suffix, as the completion shows.",
-  params: [{ name: "group", type: "string", rest: true, main: true, optional: true, values: { from: "groups" }, description: "Join this group, or start a group with this title." }],
+  intent: "Put the tab in a tab group. Name an existing group of this workspace to join it, or a new title to start a group with that title. A group that has no tab in this workspace is not listed, and its name starts a new group. A window without workspaces lists all its groups. With no name it starts an untitled group. Pinned tabs cannot join a group. When several groups share a title, name one with its id suffix, as the completion shows.",
+  params: [{ name: "group", type: "string", rest: true, main: true, optional: true, values: { from: "groups" }, description: "Join a group here, or start one with this title." }],
   bridge: false,
   runs_in: "background",
   run: (ctx, args) => handlers.add(ctx, args),

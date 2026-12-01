@@ -10,7 +10,7 @@ import { keep_visible, scroll_clips_of, viewport_size } from "./visible.ts";
 import type { PageProbe, Rect } from "./visible.ts";
 
 // `drop` is internal: the target pass of a grab asks for it, and no command accepts it.
-export type HintFilter = "lists" | "drop" | "all" | "every" | "clickable" | "buttons" | "inputs" | "links" | "prose" | "scrollable" | "draggable" | "swipeable" | "media" | "images" | "frames" | "headings" | "custom";
+export type HintFilter = "lists" | "drop" | "all" | "every" | "clickable" | "buttons" | "inputs" | "links" | "prose" | "scrollable" | "draggable" | "swipeable" | "media" | "images" | "frames" | "headings" | "blocks" | "custom";
 
 const TEXT_FIELDS = 'input:not([type=hidden]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [contenteditable=""], [contenteditable="true"]';
 export const LINKS = "a[href]";
@@ -107,6 +107,8 @@ export const is_swipeable = (element: Element): boolean => is_draggable(element,
 
 // What the `lists` filter labels: the first shown item of each list the item bundle found, mapped to its list. Module state, because `I` never runs rapid and so never rebuilds labels from a stored session.
 export const list_targets = new Map<Element, unknown>();
+// The boxes worth a picture: tables, code, figures, quotes, articles and comments, and the pictures themselves.
+const BLOCKS = "table, pre, figure, blockquote, article, .comment, img, svg, canvas";
 const QUERIES: Record<Exclude<HintFilter, "custom" | "drop">, Query> = {
   lists: { selector: "*", test: (element) => list_targets.has(element) },
   all: { selector: ALL },
@@ -122,6 +124,7 @@ const QUERIES: Record<Exclude<HintFilter, "custom" | "drop">, Query> = {
   images: { selector: "*", test: is_image },
   frames: { selector: "iframe, frame", test: is_pickable_frame },
   headings: { selector: HEADINGS, test: is_heading },
+  blocks: { selector: BLOCKS, test: image_has_size },
   scrollable: { selector: "*", test: (element) => !takes_typing(element as HTMLElement) && is_scroll_box(element) },
 };
 

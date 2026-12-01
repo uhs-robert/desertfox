@@ -17,6 +17,7 @@ export type TabLike = {
   incognito: boolean;
   favIconUrl?: string | undefined;
   cookieStoreId?: string | undefined;
+  groupId?: number | undefined;
   active?: boolean | undefined;
   pinned?: boolean | undefined;
   audible?: boolean | undefined;

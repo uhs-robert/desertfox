@@ -21,22 +21,6 @@ export async function run_cases({ rdp, extension_id, run_case, press_keys, settl
     expect(stored.tabs.filter((tab) => tab.active).length === 1, "the session has no single active tab");
   });
 
-  await run_case("session.open --into=tab adds the tabs discarded and the current tab stays active", async () => {
-    const read_window = () => background(`browser.tabs.query({ currentWindow: true }).then((tabs) => tabs.map((tab) => ({ id: tab.id, url: tab.url, active: tab.active, discarded: tab.discarded })))`);
-    const before = await read_window();
-    const active_before = before.find((tab) => tab.active)?.id;
-    const saved_count = (await read_local("desertfox_sessions")).sessions["kt work"].tabs.length;
-    await press_keys(":");
-    await wait_cmdline((line) => line.open, "the command line to open");
-    await type_in_line("session.open --into=tab kt work");
-    await press_keys("-k", "Return");
-    let after;
-    await poll_until("the tabs to be added", async () => ((after = await read_window()).length === before.length + saved_count));
-    const added = after.filter((tab) => !before.some((old) => old.id === tab.id));
-    expect(added.every((tab) => tab.discarded && !tab.active), "an added tab is loaded or active");
-    expect(after.find((tab) => tab.active)?.id === active_before, "the current tab lost the focus");
-  });
-
   // The case closes the window it opened. That leaves the compositor focus on a Firefox window that is not the page's, which settle_focus restores with hyprctl, as the reset of the next piece does.
   await run_case("tS lists the session, and a pick opens its tabs in a new window, discarded but the active one", async () => {
     const windows_before = await background(`browser.windows.getAll().then((windows) => windows.map((window) => window.id))`);

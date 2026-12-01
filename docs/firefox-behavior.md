@@ -50,7 +50,7 @@ Measured on Firefox 160 with the key test `test/key/p31_omnibox.mjs`, which type
 - Plain Enter arrives with the disposition `currentTab`. DesertFox changes `where` only for the other two dispositions.
 - A refused line (`df rust`) runs nothing and the tab stays where it was.
 - Suggestions from `onInputChanged` fill the rows below the default one. The address bar showed 10 rows in all, so nine suggestions fit beside the default row, and DesertFox sends at most nine. A user's `browser.urlbar.maxRichResults` can lower that.
-- The description is plain text. Firefox 160 showed `<dim>` tags and `&lt;` entities literally, so DesertFox sends neither (the key test checks that a keys column such as `<A-p>` shows as written), although the API documentation says the markup works.
+- The description is plain text. Firefox 160 showed `<dim>` tags and `&lt;` entities literally, so DesertFox sends neither (the key test checks that a keys column such as `<A-m>` shows as written), although the API documentation says the markup works.
 - The headless test cannot judge the look of the row, a clash with the user's own address bar keywords, or the private window case.
 
 ### Managed storage
@@ -70,6 +70,7 @@ A second test checked whether Firefox reads `~/.mozilla/managed-storage/<extensi
 - After an extension reload (then `config.reload`, now `debug.restart`), Firefox loaded the content script again into every open `http` tab. The background stored `already_loaded: 5, injected: 0, failed: 0`, so its own injection had nothing to do. A `j` after the reload scrolled by the same distance as before the reload, in the tab that took the reload key and in a tab that did not. So the old script does not act a second time. This is one run with a temporary add-on. A signed add-on has not been checked.
 - `browser.focus_page` works. With the address bar focused, the `<A-,>` chord ran it, and the next `j` scrolled the page.
 - A chord that the content script cancels does not also fire the Firefox shortcut. On a page that cancels every key in its own capture listener, and on a normal page, `<A-j>` and `<A-k>` switched tabs exactly once. Tab counts cannot show which side ran the action. The count shows no double action.
+- Measured in Firefox 161 on Linux: an add-on shortcut on Alt+H never fires. Firefox's Help menu opened on a web page, in the address bar and on `about:license`. A capture listener on the chrome window that prevents the default of the keydown keeps the menu shut in those places and in the print dialog, and the menu bar stays inactive.
 - `<A-j>` and `<A-k>` also switch tabs from an `about:license` page (the key test) and from `about:support`, where no content script runs.
 
 ## Extension pages and `tabs.sendMessage` (0.1.1)
@@ -473,6 +474,7 @@ Measured in Firefox 160 in the key test, with probe pieces that opened a split t
 - So the pair cannot move one place right through its own tab: the first tab to the next place swaps. A move of the first tab to an earlier place, or two or more places right, moves the pair whole. A move of the tab after the pair to the pair's first place puts that tab in front of the pair and moves the pair one place right (key test `p35_split_view`).
 - A tab outside the pair moved onto a place inside the pair lands on the far side of the pair from where it started: a tab before the pair lands after it, and a tab after the pair lands in front of it (key test `p35_split_view`). The pair stays whole.
 - A whole-pair move sends `onMoved` for both tabs, one after the other, in an order that keeps the tab model's shifts right. A swap sends it for the moved tab only. After `tabs.remove` ends a split, the surviving tab gets `onUpdated` with `splitViewId` -1.
+- `tabs.move` of one tab of a pair into another window (`windowId`, index -1) moves both tabs and keeps the split, also when one of them is active, when both are moved in one call or two, and when the target has a pair of its own. Both tabs arrive inactive at the end of the strip with their `sessions` values, and the source selects its next tab. A move to an index inside a pair of the target lands after that pair. `tabs.hide` of either tab hides both and lists one id, and `tabs.show` of either shows both. A hide of a pair whose member is active hides only the other, so activate another tab first. Measured in Firefox 161 with a probe extension, three runs per case. Not measured: an index among plain tabs, a pinned member, an unloaded pair, a pair hidden before the move and a pair in a tab group or next to one.
 - Firefox places a new split's two tabs at the end of the strip. Not measured: private windows, a split inside a collapsed group, and Firefox 153 to 159.
 - Session restore (`sessions.restore`, the tab sessions in `session_store.ts`) is not measured. The stored fields (address, title, pinned, active) carry no split id, and the extension cannot create a split, so a restore loses it.
 
@@ -486,19 +488,24 @@ Measured in Firefox 161.0 in the key test (`p55_panes`), through the pane keys, 
 | Split with a new tab | `BrowserCommands.addTabSplitView()`: a new `about:opentabs` tab split beside the selected tab, then selected. It returns silently for a tab that is pinned, hidden or already split, so the module checks those first. |
 | Split with the next tab | `gBrowser.addTabSplitView([tab, next], { insertBefore: tab })` over `gBrowser.visibleTabs`. It returns the `<tab-split-view-wrapper>`, or null when no tab could join. |
 | Unsplit, close both | `tab.splitview.unsplitTabs()` and `tab.splitview.close()`. Unsplit also closes an `about:opentabs` tab of the pair. |
-| Resize | The splitter between the panes sizes the first panel only: its `width` attribute and inline width. The first panel is `document.getElementById(gBrowser.tabpanels.splitViewPanels[0])`, the area is `gBrowser.tabpanels.clientWidth`, and Firefox's own limit is the panel's computed `min-width` on either side. Then `splitview.resetRightPanelWidth()` and `tabpanels.updateSplitterAriaAttributes()`, as a drag does. |
+| Resize a split view | The splitter between the panes sizes the first panel only: its `width` attribute and inline width. The first panel is `document.getElementById(gBrowser.tabpanels.splitViewPanels[0])`, the area is `gBrowser.tabpanels.clientWidth`, and Firefox's own limit is the panel's computed `min-width` on either side. Then `splitview.resetRightPanelWidth()` and `tabpanels.updateSplitterAriaAttributes()`, as a drag does. |
+| Resize docked DevTools | The frame's inline `width` (left, right) or `height` (bottom), within its computed minimum and maximum, then `doCommand()` on the `.devtools-toolbox-splitter` beside it, the event a drag ends with. Firefox writes the inline maximum itself and saves the size to its pref when the toolbox closes. The bottom frame has a CSS `min-height` of 29px. A side frame has an inline `min-width` of 74px times `devtools.toolbox.zoomValue` (`setMinWidthWithZoom` in `toolbox-host-manager.js`), none when that pref is not a number. |
+| Resize the sidebar panel | The inline `width` of `#sidebar-box`, within its computed `min-width` and `max-width`, then `doCommand()` on `#sidebar-splitter`. That command records Firefox's `sidebar.resize` telemetry event, once per key that changes the width, where a drag records one at its end. `SidebarState.panelWidth` reads the inline width. |
+| Resize the vertical strip | `SidebarController._state.expandedLauncherWidth`, with `_state.launcherExpanded` true and `launcherSplitter` showing, within the computed `max-width` of `SidebarController.sidebarContainer`. Firefox collapses a strip dragged below 100 pixels. While the strip expands on hover its splitter is `visibility: hidden`. |
 | Focus the page, the other pane | `gBrowser.selectedBrowser.focus()`. Selecting the partner tab keeps the split and moves the focus to its page. |
 | Focus the sidebar | Whatever shows, in this order. An open panel (`SidebarController.isOpen`): `SidebarController.browser.focus()`. Else, with `SidebarController.launcherVisible` and `gBrowser.tabContainer.verticalMode`, the strip: `tabContainer.ariaFocusedItem` set to the selected tab and `focus()` called on that tab (measured: the DOM focus lands in `#tabbrowser-tabs`, where the sidebar keys take `j` and `k`). Else, with the launcher visible, `SidebarController.sidebarMain.focusButtonGroup()`. Else `toggle(lastOpenedId ?? "viewBookmarksSidebar")`, because `toggle()` with no id opens the first panel in Firefox's table, History, when no panel was ever opened. |
 | Focus DevTools | `DevToolsShim` from `chrome://devtools-startup/content/DevToolsShim.sys.mjs`: `isInitialized()` says whether DevTools loaded, so the call never loads it, then `getToolboxForTab(tab)`. `toolbox.hostType` is `bottom`, `left` or `right` when docked and `window` when detached. `toolbox.focusTool(toolbox.currentToolId)` focuses the current tool's frame. |
 | Equal widths | The first panel's width set to half of the two panels' `getBoundingClientRect().width` together, written as for a resize, then `resetRightPanelWidth()`. |
 | Move a pane, DevTools or the sidebar | The focus place comes from the core's `focused_element(win)`: under a frame of class `devtools-toolbox-iframe` is DevTools, the sidebar `<browser>`'s document, `sidebar-main` (its buttons sit in its shadow root), `#sidebar-box` or, with vertical tabs, `#tabbrowser-tabs` is the sidebar. A pane swap is `tab.splitview.reverseTabs()`, which moves the second tab before the first and shows the panels again without changing the selected tab. Then `tab.linkedBrowser.focus()`. A DevTools move is `toolbox.switchHost(host)`, which blurs the tool, asks the host manager for the switch and settles on DevTools' `host-changed` event. It returns null for the host it is on or a toolbox that is not of a local tab. A sidebar move is `SidebarController.reversePosition()`, which sets `sidebar.position_start` to the other value at once. |
-| Focus left, right or down | The panes compare the left edges of `document.getElementById(tab.linkedPanel)`. DevTools counts when `toolbox.hostType` is that side. The sidebar counts only while it shows something (a panel, the strip or the launcher), and a move never opens it. Down counts only DevTools docked at the bottom, and only from the page. The sidebar is on the left when `sidebar.position_start` differs from the window global `RTL_UI`, as `SidebarController` labels its own move button. |
+| Focus left, right, up or down | Each pane's element: the `.browserStack` of `tab.linkedBrowser` (in Responsive Design Mode the browser has the device's size and the stack clips it, source read), the `.devtools-toolbox-iframe` in the tab's panel, `#sidebar-box`, and `SidebarController.sidebarMain`, which also holds the vertical tab strip. Its place is `windowUtils.toScreenRect` of its `getBoundingClientRect()`, and `checkVisibility({ visibilityProperty: true })` says whether it shows. A frame's element in the window comes from `frameElement`, else `browsingContext.embedderElement`. After a tab selection Firefox leaves the focus alone when something took it meanwhile (`_adjustFocusAfterTabSwitch`), so the DevTools of the other split tab keeps the focus it is given (source read). The panes inside DevTools are elements of the tool documents, in the `.toolbox-panel-iframe` frames of the toolbox document. An unselected tool panel has `visibility: hidden` (source read). `p57_window_keys` measures the roots in the docked toolbox with real keys, and the rest is source read in 161.0. The Console's `.sidebar` starts beside the first row of the filter bar (29 px) and its `.sidebar-contents` below that row. A narrow filter bar puts its buttons in a second row (`.narrow .webconsole-filterbar-secondary`), and the output starts below it. |
 
 - One `e>` widened the first panel by 5 percent of the panel area, within 2 px, and `e<` narrowed it back. A widen of 20 steps stopped the first panel at the area minus its `min-width`.
 - After `eD` with the console docked at the bottom, the window's focused window was the toolbox's.
 - `e=` after a widen made the two panels equal within 2 px. `e<Space><<<` narrowed the first panel three steps of 5 percent. `el` and `eh` moved between the panes of a split.
 - `eL` from the left pane of a split moved it to the right, and the pane kept the selection and the window's focused element. `eL` again was refused with "This pane is already on the right", and `eH` moved it back. `e<Space>LH` did the same inside the hold.
-- Not measured: the sidebar focus, DevTools docked left or right, a split in a private window, and the DevTools and sidebar moves with a key (unit tests only, no hand measurement). `switchHost` and `reversePosition` are read from the 161.0 source only.
+- The launcher and the panel header, source read in 161.0: no letter key is handled on their buttons, and they hold no text field. `sidebar-main` reads only Escape, and ArrowUp and ArrowDown while the More tools panel is open. The old header's button reads Enter, Space and Escape. The header's `panel-list` picks an item by a typed letter while it is open, through a listener on the document.
+- The sizes of docked DevTools and the sidebar panel were written by hand in a probe: 500 to 440 for a side dock, 250 to 190 for a bottom dock (a write of 5000px became 929), 340 to 390 for the panel, and `SidebarState` then read 390.
+- Not measured: DevTools docked left, the DevTools of both split tabs, a launcher that expands over the page on hover, a split in a private window, and the DevTools and sidebar moves with a key (unit tests only, no hand measurement). `p56_pane_graph` drives the focus keys with real keys. `switchHost`, `reversePosition` and the `doCommand()` calls on the splitters are read from the 161.0 source only.
 
 ## Sidebar keys (sidebar-keys)
 
@@ -542,7 +549,7 @@ Results:
 - These open from the command line: `about:preferences` (and any pane hash such as `#privacy`), `about:addons`, `about:downloads`, `about:config`, `about:profiles`, `about:support`, `about:debugging` (it becomes `#/setup`), `about:debugging#/runtime/this-firefox`, `about:logins`, `about:processes`, `about:memory`, `about:policies`, `about:crashes` and `about:protections`.
 - The add-on shortcuts view and the add-on update check have no URL. `about:addons` picks its first view from `history.state` or the `extensions.ui.lastCategory` pref and never reads the hash: `about:addons#shortcuts` opened the discover view. Both are one gear-menu click from `about:addons`.
 - No route without the host: `tabs.create`, `tabs.update` and `windows.create` refuse the URLs, and an extension page cannot navigate to them.
-- Focus: on X11 the window with the new tab was the active window. On Wayland it was not measured, because headless labwc has no input. Hyprland grants a focus request only with `misc:focus_on_activate`.
+- Focus: on X11 the window with the new tab was the active window. On Wayland it was not measured, because headless labwc has no input. Hyprland grants a focus request only with `misc:focus_on_activate`. DesertFox makes no focus request for a workspace another window shows, so a workspace key never depends on this.
 - A private window: not measured. Firefox opens command-line URLs in a normal window.
 
 ## Cost of the `media_quality` rule on a page with no video (quality-rule-load)
@@ -588,7 +595,7 @@ Principals, read from inside the sandbox and checked from the page:
 | Content principal of the page address, null principal | no access | no access |
 
 Results:
-- The PDF viewer and Reader View work under the expanded `[page, extension]` principal. The two about: pages work only under the system principal. So `browser_module_pages` runs DesertFox's page code on the PDF viewer and Reader View only, and the background refuses a page call from any other about: page. The rows below keep what the spike measured on all four.
+- The PDF viewer and Reader View work under the expanded `[page, extension]` principal. The two about: pages work only under the system principal. So `browser_module_pages` runs DesertFox's page code on neither of them, and the background refuses a page call from any about: page but Reader View. The rows below keep what the spike measured on all four.
 - On the PDF viewer and Reader View a page script sees nothing of the sandbox. On the two about: pages the sandbox shares the page's principal, so the globals `content.js` sets on `window` (`desertfox_host` and the load flags) show to the page's own scripts. `browser` and the transport stay on the sandbox global and do not show.
 - `content.js` loads on all four, and the keydown listener counts for the module's liveness check. `f` draws labels on all four (21 to 23 on the toolbars and lists, about 105 ms from key to labels, as on a web page), and a pick clicks. Adopted stylesheets work. `v`, `e`, `y` copies text. Item mode works on the about:addons list.
 - The command line iframe (`cmdline.html`) loads on the PDF viewer and Reader View. On the two about: pages the frame stays `about:blank`.
@@ -631,11 +638,23 @@ A blob: page in its tab (Firefox 161, same key piece):
 
 Not measured: the real `storage.session` channel, a dark theme, scanned, large or form PDFs, real Reader View articles, and an IME.
 
+## Page moves in the PDF viewer (pdf-viewer-keys)
+
+Measured in Firefox 161 (en-US) in the key-test session, on a PDF of 6 pages. The test's code in the content process called `click()` on pdf.js's `#next` and `#previous`.
+
+- Three `#next` clicks in one tick move three pages, and the page number is up to date at once. Ten stop at the last page.
+- `#previous` on the first page and `#next` on the last are disabled, and a click on them does nothing. pdf.js sets the disabled state at once with the page number.
+- A click works with the toolbar at `display: none`, with the `hidden` attribute on `#toolbarContainer` and in presentation mode.
+
+Not measured: the spread modes, and a PDF that failed to load.
+
 ## Processes of Firefox's own pages (locked-page-hints)
 
 Firefox 161, the key-test copy, read from each tab's `<browser>` (key piece `test/key/p55_page_hints.mjs`):
-- In the parent process (`isRemoteBrowser` false, no `remoteType`): about:preferences, about:settings, about:addons, about:downloads, about:config, about:support, about:firefoxview, about:opentabs (in a split; as a plain tab it becomes about:newtab), about:policies, about:unloads, about:telemetry, about:profiles, about:processes, about:debugging, about:memory, about:crashes and about:profiling. Chrome code reads their DOM directly.
-- In a content process (`remoteType` `privilegedabout`): about:protections, about:logins and about:newtab. Chrome code cannot read their DOM, so hints there run through the module's frame script (#1045). It labels about:privatebrowsing, about:home and about:newtab, and still skips about:protections and about:logins.
+- In the parent process (`isRemoteBrowser` false, no `remoteType`): about:preferences, about:settings, about:addons, about:downloads, about:config, about:support, about:firefoxview, about:opentabs (in a split; as a plain tab it becomes about:newtab), about:policies, about:unloads, about:telemetry, about:profiles, about:processes, about:debugging, about:memory, about:crashes, about:profiling, about:networking, about:webrtc, about:logging, about:serviceworkers and about:about. All of them hold the system principal, and chrome code reads their DOM directly.
+- In a content process (`remoteType` `privilegedabout`): about:protections, about:logins, about:certificate (with and without `?cert=`), about:studies, about:translations and about:newtab. Chrome code cannot read their DOM, so hints there run through the module's frame script (#1045, key piece `test/key/p55_content_hints.mjs`). The first three hold a content principal of the `about` scheme.
+- A row of the about:logins list is a `li role=option` whose site and username are slotted, so its `innerText` is empty. The page selects a login on a click whose target sits in the shadow root of `login-list-item`, so a `click()` on the `li` selects nothing and one on `login-list-item` does.
+- A load that moves a tab from privilegedabout to a web process gives chrome no `pagehide` message of the old frame script. The browser element's `DidChangeBrowserRemoteness` fires.
 
 ## Restricted hosts (restricted-domain-hints)
 
@@ -734,3 +753,44 @@ Measured in Firefox 161 with a probe extension (`tabs`, `tabHide`, `tabGroups`, 
 - Read from the 161 sources, not measured: Firefox records the hiding add-on (`hiddenBy`) and restores it. Disabling the add-on shows every tab it hid. Ctrl+Tab steps over hidden tabs.
 - Read from the 161 sources, not measured: `onUpdate` in `ext-tabs.js` shows every tab the add-on hid unless the new manifest's `permissions` lists `tabHide`. DesertFox lists it there, so an update shows nothing. Firefox shows the hidden tabs when the add-on is disabled or uninstalled: `shutdownExtension` in `ExtensionParent.sys.mjs` runs `onDisable` for `ADDON_DISABLE` and `ADDON_UNINSTALL`, and `onDisable` calls `showHiddenTabs`.
 - Not measured: a real notification click, a `target=` link into a hidden tab, and a hidden tab that plays audio when it is discarded.
+
+## Pages of other add-ons
+
+Measured in Firefox 161.0 in the key-test session with the browser module on and a fixture add-on (`test/key/fixtures/addon_pages/`: a tab page, a sidebar panel, a toolbar popup and an options page with `open_in_tab` false). A second page holds a login form with a made-up value in a password field. The keys were real key presses. `test/key/p59_addon_pages_probe.mjs` keeps the facts that the feature relies on. The rest were measured once and are not tests.
+
+Where the pages live:
+- A tab page, the sidebar panel's inner `browser#webext-panels-browser`, the popup's `browser[webextension-view-type=popup]` and the options page all run in the `extension` remote type, in one process that is not the parent. The panel sits in `chrome://browser/content/webext-panels.xhtml`, which is not remote. The popup sits in `#customizationui-widget-panel`.
+- With `open_in_tab` false, about:addons runs in the parent process (not remote). The options page is `browser#addon-inline-options` in its document, a remote `extension` browser.
+
+What chrome code reaches:
+- `browser.messageManager.loadFrameScript(data:...)` on each of the four browsers runs in the extension process. `content` is the add-on's page with its principal (`addonId` set). It reads the DOM, including the password field's value, and `content.scrollTo` scrolls it (120 px on each surface).
+- A `Cu.Sandbox([page principal, DesertFox's base principal], ...)` built as `desertfox-locked-pages.js` builds it constructs on all four, reads the page's DOM (title, password value), scrolls it (`scrollingElement.scrollTop`, 150 px) and runs `locked_shim.js` and `content.js` from `ChromeUtils.compileScript` with no error. That run had a transport that answers nothing. A real attach by the module works on the tab page: see the last group.
+- The module's own frame scripts also run on the tab page.
+
+Keys:
+- A real key typed in the sidebar panel, the popup or a tab page reaches the window's capture `keydown` listener first (`isTrusted`, target the remote browser). `preventDefault` there keeps it from the page. This is how the module takes `j` and `J` on the tab page.
+- With the module on and no page code on the add-on tab page: `j` scrolls (50 px), `J` switches one tab, `K` comes back, and the page never sees `j`. `f` draws no hints, shows no notice and reaches the page.
+- In the sidebar panel and the popup the module takes no key. `J`, `j`, `k` and `G` all reach the page. The popup walk skips an add-on's popup on purpose.
+- A page with a password field changes nothing for the module's own keys. With no field focused it acts as on the plain page. With the focus in the text field or the password field, `j` and `J` type into it, no tab switch and no scroll. On the tab page `Escape` takes the focus out of the field, password field included. In the sidebar panel `Escape` leaves it there.
+
+Popups:
+- The popup stays open when the window takes a key with `preventDefault`, when a chrome element is added to the window's document or to the panel, and when a label is added to the popup's own page.
+- A chrome element in the window's document or in the panel is not drawn: a screenshot showed only the label inside the popup's page. So chrome hint labels cannot show over the popup.
+- Moving the focus to the page under the popup (`selectedBrowser.focus()`) leaves it open. With it open, the module's `J` on that page switched a tab and the popup stayed open. `:` on about:robots opened the module's command line panel and the popup stayed open. The popup page did not have the focus.
+- `browserAction.openPopup()` fails with "openPopup() cannot be called while another panel is open" while a panel is open.
+- `Escape` in the text field left the popup open, and `Escape` in the password field closed it. The two are not separated: the order or the field may be the cause.
+
+Frames:
+- A page with the meta policy `default-src 'self'; frame-src 'none'` still takes an iframe of DesertFox's `cmdline.html` made by a frame script or by the sandbox. The iframe's location was `cmdline.html`. A frame made by the page's own script was not tried.
+
+A real attach (key piece `test/key/p59_addon_tab_pages.mjs`):
+- With the module's attach rule open to another add-on's tab page, the module's own transport, snapshots and calls work there. Hints, clicks, scroll, caret and visual mode, find, insert mode, `yL` and the command line work as on a web page. The page's window shows no DesertFox name.
+- `WebExtensionPolicy.getByID` is there in the parent and in the frame script, through the global of `Services`. `isPrivileged` is false for a temporary add-on that a test installs. The id of a stopped add-on has no policy.
+- Firefox leaves the tab page of a disabled add-on open: its document, principal and `addonId` stay, with no pagehide and no destroyed inner window. The page code ran on until the module heard the `shutdown` event of `ExtensionParent.apiManager`.
+- Firefox's extension code gives an options page in about:addons the id of the about:addons tab (read from its source, 161), and a popup and a panel -1.
+- The frame script of `selection.read` reads the selection of an add-on's tab page, password page or not.
+- `tabs.executeScript` fails on such a page, so a bundle comes only through the module.
+- A password input that moves into a same-origin frame's document is no instance of that frame's `HTMLInputElement` in the page code's sandbox. `hasBeenTypePassword` is there for a frame script, and stays true once the input is shown as text.
+- `browser.finder` is one `FinderParent` for the tab's life, and it reads the tab's browsing context at each call (read from its source, 161). A find that starts late searches the page shown then.
+
+Not answered: the page's own script making the frame, and what real password managers do in their panels.

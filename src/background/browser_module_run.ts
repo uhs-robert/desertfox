@@ -149,16 +149,16 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
 export const with_address_bar = (
   open_in_page: (tab_id: number, frame_id: number, text: string) => Promise<unknown>,
   has_content_script: (tab_id: number) => Promise<boolean>,
-  open_panel: (tab_id: number, text: string) => Promise<boolean>,
+  open_panel: (tab_id: number, text: string, from_addon?: boolean) => Promise<boolean>,
   call: (kind: string, args: ModuleArgs) => Promise<CallResult>,
 ) =>
-  async (tab_id: number, frame_id: number, text: string): Promise<unknown> => {
+  async (tab_id: number, frame_id: number, text: string, from_addon?: boolean): Promise<unknown> => {
     try {
       return await open_in_page(tab_id, frame_id, text);
     } catch (error) {
       if (await has_content_script(tab_id)) throw error;
       // A panel that broke on our side still leaves the address bar.
-      if (!(await open_panel(tab_id, text).catch(warn_and_go("open_panel", false)))) {
+      if (!(await open_panel(tab_id, text, from_addon).catch(warn_and_go("open_panel", false)))) {
         const opened = await call("address_bar.open", { text, tab_id });
         if (!opened.ok) throw error;
       }

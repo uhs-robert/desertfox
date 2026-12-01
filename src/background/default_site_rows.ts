@@ -64,21 +64,6 @@ const MAPS_TARGET = 'div[role="application"][tabindex="0"]';
 const map_arrow = (key: string, key_code: number): BoundInvocation => ({ id: "page.send_key", args: { key, key_code, target: MAPS_TARGET, focus: true }, when_focus: MAPS_TARGET });
 const MAPS_BIND: BindingTable = { h: map_arrow("ArrowLeft", 37), j: map_arrow("ArrowDown", 40), k: map_arrow("ArrowUp", 38), l: map_arrow("ArrowRight", 39) };
 
-// The arrow mode on every site, started by Alt+l (the `browser` block of the default keymap). Each key goes through `page.arrow`, which moves a native control itself because Firefox ignores a script's arrow keys there. Escape sends Escape to the page, so a script menu closes, and ends the mode.
-const arrow_key = (direction: "left" | "down" | "up" | "right"): BoundInvocation => ({ id: "page.arrow", args: { direction } });
-const ARROW_MODE: SiteModeTable[string] = {
-  label: "ARROW",
-  sticky: true,
-  bind: {
-    h: arrow_key("left"),
-    j: arrow_key("down"),
-    k: arrow_key("up"),
-    l: arrow_key("right"),
-    // The mode ends first, so a page that cannot take the Escape never leaves it on.
-    "<Escape>": [{ id: "mode.site", args: { name: "off" } }, { id: "page.send_key", args: { key: "Escape", key_code: 27 } }],
-  },
-};
-
 // Result pages that j and k walk item by item through `page.item` in item mode (the `item` keymap column, so j and k scroll in normal mode). Each row names the item and, where the item is not itself the link, the link inside it that takes focus, so Enter opens it. Selectors checked on live pages.
 const item_step = (selector: string, link: string | undefined, direction: "down" | "up" | "left" | "right" | "first" | "last" | "current", hover = false, extent = ""): BoundInvocation => ({ id: "page.item", args: { selector, ...(link ? { link } : {}), direction, ...(hover ? { hover } : {}), ...(extent ? { extent } : {}) } });
 // gg and G go to the first and last item. `page.item` does nothing for them on a page that shows no item, so `when_present` hands those pages the plain scroll to the top and bottom.
@@ -195,7 +180,6 @@ export const DEFAULT_SITE_ROWS: readonly DefaultSiteRow[] = [
   { name: "sheets", row: { site: "https://docs.google.com/a/*/spreadsheets/*", bind: SHEETS_BIND, modes: { visual: SHEETS_VISUAL }, pass: SHEETS_PASS, escape_to_page: true, editable_remove: [SHEETS_TARGET], editable_remove_unsized: true } },
   { name: "maps", row: { site: "https://www.google.com/maps*", bind: MAPS_BIND, focus_on_load: MAPS_TARGET } },
   { name: "maps", row: { site: "https://google.com/maps*", bind: MAPS_BIND, focus_on_load: MAPS_TARGET } },
-  { name: "arrow", row: { site: "<all_urls>", modes: { arrow: ARROW_MODE } } },
   // The Google image rows sit before the `google` row, which matches the same address (a pattern cannot exclude udm=2). The two patterns end the udm value at an ampersand or at the end, so udm=28 stays out.
   { name: "google_images", row: { site: "https://www.google.com/search*udm=2&*", keymap: { item: GOOGLE_IMAGE_TILES }, item_navigator: "shipped" } },
   { name: "google_images", row: { site: "https://www.google.com/search*udm=2", keymap: { item: GOOGLE_IMAGE_TILES }, item_navigator: "shipped" } },

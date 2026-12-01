@@ -40,18 +40,39 @@ test("add with no name starts an untitled group, with a new title starts a title
 
 test("add joins the group of that title or label, and does nothing for the group the tab is in", async () => {
   const groups = [{ id: 7, title: "Work", collapsed: false }, { id: 8, title: "Play", collapsed: false }, { id: 9, title: "Play", collapsed: false }];
-  const one = make(tab(), groups);
+  const one = make(tab(), groups, members_of(groups));
   await one.handlers.add(ctx, { group: "Work" });
   await one.handlers.add(ctx, { group: "Play #9" });
   assert.deepEqual(one.log, ["group 1 7", "group 1 9"]);
-  const inside = make(tab({ group_id: 7 }), groups);
+  const inside = make(tab({ group_id: 7 }), groups, members_of(groups));
   await inside.handlers.add(ctx, { group: "Work" });
   assert.deepEqual(inside.log, []);
 });
 
+const shown = (id: number, group_id: number): GroupedTab => ({ id, index: id, group_id, active: false, hidden: false });
+const hidden = (id: number, group_id: number): GroupedTab => ({ ...shown(id, group_id), hidden: true });
+const members_of = (groups: GroupInfo[]) => groups.map((group) => shown(group.id + 100, group.id));
+
+test("add starts a new group for a name that only a group of another workspace has", async () => {
+  const groups = [{ id: 7, title: "Work", collapsed: false }, { id: 8, title: "Play", collapsed: false }];
+  const { handlers, log } = make(tab(), groups, [shown(2, 8), hidden(3, 7)]);
+  await handlers.add(ctx, { group: "Work" });
+  await handlers.add(ctx, { group: "Work #7" });
+  await handlers.add(ctx, { group: "Play" });
+  assert.deepEqual(log, ["group 1 new", 'update 50 {"title":"Work"}', "group 1 new", 'update 50 {"title":"Work #7"}', "group 1 8"]);
+});
+
+test("add joins a group that spans workspaces, and a twin in another workspace does not make its title ambiguous", async () => {
+  const groups = [{ id: 7, title: "Work", collapsed: false }, { id: 8, title: "Work", collapsed: false }, { id: 9, title: "Span", collapsed: false }];
+  const { handlers, log } = make(tab(), groups, [shown(2, 8), hidden(3, 7), shown(4, 9), hidden(5, 9)]);
+  await handlers.add(ctx, { group: "Work" });
+  await handlers.add(ctx, { group: "Span" });
+  assert.deepEqual(log, ["group 1 8", "group 1 9"]);
+});
+
 test("add refuses an ambiguous bare title and names the id form", async () => {
   const groups = [{ id: 8, title: "Play", collapsed: false }, { id: 9, title: "Play", collapsed: false }];
-  const { handlers, log } = make(tab(), groups);
+  const { handlers, log } = make(tab(), groups, members_of(groups));
   await assert.rejects(handlers.add(ctx, { group: "Play" }), refused(/several groups.*Play #8/));
   assert.deepEqual(log, []);
 });

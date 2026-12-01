@@ -29,6 +29,8 @@ export type RouterDeps = {
   ask_selection: (tab_id: number, frame_id: number) => Promise<string | undefined>;
   // True when the command runs with the param empty on this tab, so an empty selection runs it instead of opening the command line.
   runs_with_empty: (command_id: string, args: CheckedArgs, param: string, context: CommandContext) => Promise<boolean>;
+  // Whether an address is a page of another add-on.
+  is_other_addon_page: (address: string | undefined) => boolean;
   read_clipboard: () => Promise<string>;
   // The scroll offset of the top frame's page, read through the `page` bundle (loaded on first use), with the address of the page that answered. Undefined when the page cannot answer.
   read_offset: (tab_id: number) => Promise<PageOffset | undefined>;
@@ -40,8 +42,8 @@ export type RouterDeps = {
   search_query: (url: string | undefined) => Promise<string | undefined>;
   has_permission: (permission: string) => Promise<boolean>;
   send_to_tab: (tab_id: number, message: BackgroundToContent, frame_id?: number) => Promise<unknown>;
-  // Opens the command line in the frame with the text typed in. Rejects when the tab has no content script.
-  open_cmdline: (tab_id: number, frame_id: number, text: string) => Promise<unknown>;
+  // Opens the command line in the frame with the text typed in. Rejects when the tab has no content script. `from_addon`: the text can come from a page of another add-on, whatever the tab shows by now.
+  open_cmdline: (tab_id: number, frame_id: number, text: string, from_addon?: boolean) => Promise<unknown>;
   show_refusal: (tab_id: number | undefined, refusal: Refusal, frame_id?: number) => Promise<unknown>;
   // True while the user has DesertFox turned off.
   is_disabled: () => Promise<boolean>;
@@ -68,6 +70,8 @@ export type RouteRequest = {
   frame_id?: number;
   // Set for a request from a page's content script, and carried to every step's context (`CommandContext.from_page`).
   from_page?: true;
+  // Set when the request came from a page of another add-on, by the sender the browser named. The router also sets it for the recorders when a tab it reads for a step shows such a page.
+  from_addon?: true;
   // Set when the command line submitted the request (`CommandContext.from_line`).
   from_line?: true;
   // Set only for a request the command line panel's own page sent: the background checked its sender, which the `from_line` of a message body does not prove.
@@ -90,6 +94,8 @@ export type RouteRequest = {
 export type Router = { run: (request: RouteRequest) => Promise<RunResponse> };
 
 type Now = { active: ActiveTab | undefined; context: CommandContext; sender_gone: boolean };
+// The pages the steps of one request ran on so far.
+type Pages = { from_addon: boolean };
 
 const done: Outcome = { ok: true };
 const cancelled: Outcome = { ok: true, cancelled: true };
@@ -133,10 +139,11 @@ export function create_router(deps: RouterDeps): Router {
 
   // Read at run time: an earlier step or repeat can change which tab is active. The first step is pinned to the sender, because
   // the active tab can change between the key press and this read. A sender that is gone falls back to the active tab, and so does a repeat.
-  async function read_now(request: RouteRequest, pin_to_sender: boolean): Promise<Now> {
+  async function read_now(request: RouteRequest, pin_to_sender: boolean, pages: Pages): Promise<Now> {
     const pinned = pin_to_sender && request.repeat !== true && request.sender_tab_id !== undefined;
     const sender = pinned ? await ignore_refusal(deps.get_tab(request.sender_tab_id!)) : undefined;
     const active = sender ?? (await deps.active_tab(request.window_id));
+    if (deps.is_other_addon_page(active?.url)) pages.from_addon = true;
     const tab_id = active?.tab_id ?? request.sender_tab_id;
     // The sender frame exists only in the sender tab. Another tab gets its top frame.
     const same_tab = tab_id !== undefined && tab_id === request.sender_tab_id;
@@ -150,14 +157,15 @@ export function create_router(deps: RouterDeps): Router {
     if (await deps.is_disabled()) return { ok: false, refusal: { id: "desertfox.off", message: "DesertFox is off" } };
     // Read before any step: window.new, window.close and tab.attach change which tab is active.
     const first_started_ms = performance.now();
-    const first_now = await read_now(request, true);
+    const pages: Pages = { from_addon: request.from_addon === true };
+    const first_now = await read_now(request, true, pages);
     const is_private = first_now.active?.incognito === true;
     const held_repeat = request.repeat === true;
     const prompted = new Set<BoundInvocation>();
     const fail_at = async (index: number, message: string): Promise<RunResponse> => {
-      await record_step(request.invocations, { ok: false, message, failed_step: index }, { is_private, held_repeat });
+      await record_step(request.invocations, { ok: false, message, failed_step: index }, { is_private, from_addon: pages.from_addon, held_repeat });
       const refusal: Refusal = { id: request.invocations[index]!.id, message };
-      const { active, context, sender_gone } = await read_now(request, index === 0);
+      const { active, context, sender_gone } = await read_now(request, index === 0, pages);
       // A sender that closed mid-command falls back to the active tab. Do not show a private refusal in a normal window, or the reverse.
       if (sender_gone && (active?.incognito === true) !== is_private) return { ok: false, refusal };
       await deps.show_refusal(context.tab_id, refusal, context.frame_id);
@@ -169,24 +177,24 @@ export function create_router(deps: RouterDeps): Router {
       if (over) return fail_at(index, over);
     }
     for (const [index, invocation] of request.invocations.entries()) {
-      const outcome = await run_one(invocation, request, prompted, index === 0 ? { now: first_now, started_ms: first_started_ms } : undefined).catch((error: unknown) => refuse(error instanceof Error ? error.message : String(error)));
+      const outcome = await run_one(invocation, request, pages, prompted, index === 0 ? { now: first_now, started_ms: first_started_ms } : undefined).catch((error: unknown) => refuse(error instanceof Error ? error.message : String(error)));
       // The user left a waiting step: the rest of the sequence does not run, and nothing is repeated.
       if (outcome.ok && outcome.cancelled) {
-        await record_step(request.invocations, { ...outcome, failed_step: index }, { is_private, held_repeat });
+        await record_step(request.invocations, { ...outcome, failed_step: index }, { is_private, from_addon: pages.from_addon, held_repeat });
         return { ok: true, cancelled: true };
       }
       if (outcome.ok) continue;
       return fail_at(index, outcome.message);
     }
     // Before the reply, so a `.` typed next finds the slot written.
-    await record_step(request.invocations, done, { is_private, prompted: prompted.size > 0, skip_repeat: request.skip_repeat === true, held_repeat });
+    await record_step(request.invocations, done, { is_private, from_addon: pages.from_addon, prompted: prompted.size > 0, skip_repeat: request.skip_repeat === true, held_repeat });
     return { ok: true };
   }
 
-  async function run_one(invocation: BoundInvocation, request: RouteRequest, prompted: Set<BoundInvocation>, first: { now: Now; started_ms: number } | undefined): Promise<Outcome> {
+  async function run_one(invocation: BoundInvocation, request: RouteRequest, pages: Pages, prompted: Set<BoundInvocation>, first: { now: Now; started_ms: number } | undefined): Promise<Outcome> {
     // Before the tab read, permission checks and validation, so a slow preflight shows in the time. Step 0 reuses the read `run` made, so its clock started there.
     const started_ms = first?.started_ms ?? performance.now();
-    const { active, context } = first?.now ?? (await read_now(request, false));
+    const { active, context } = first?.now ?? (await read_now(request, false, pages));
     const command = deps.get_command(invocation.id);
     if (!command) return refuse(`unknown command "${invocation.id}"`);
 
@@ -195,7 +203,7 @@ export function create_router(deps: RouterDeps): Router {
 
     const open = (args: Record<string, unknown>, param: string, prefill?: ContextSource) => {
       prompted.add(invocation);
-      return open_line(command, args, param, context, active, prefill);
+      return open_line(command, args, param, context, active, pages, prefill);
     };
     // A count before a key that opens the line is dropped.
     const sources = await deps.get_enum_sources(command);
@@ -228,7 +236,7 @@ export function create_router(deps: RouterDeps): Router {
     // The read finishes before the command starts, because the command moves the view.
     const left = await read_place_left(command, final_args, context, active);
     const from_source = Object.values(checked.args).some(is_context_source);
-    const outcome = await run_command(command, final_args, counted.times, context, request, from_source);
+    const outcome = await run_command(command, final_args, counted.times, context, request, pages, from_source);
     // Only background commands are timed. A content command can wait on the user (hint mode, find, caret, visual), the registry cannot say which, and the wait would read as a slow command.
     // Not `debug.perf`, which would time itself into the numbers it reports. A refusal or a throw is not a round trip.
     if (command.runs_in === "background" && outcome.ok && command.id !== "debug.perf") deps.record_timing?.(command.id, performance.now() - started_ms);
@@ -237,11 +245,11 @@ export function create_router(deps: RouterDeps): Router {
     return outcome;
   }
 
-  async function run_command(command: CommandDef, args: CheckedArgs, times: number, context: CommandContext, request: RouteRequest, from_source: boolean): Promise<Outcome> {
+  async function run_command(command: CommandDef, args: CheckedArgs, times: number, context: CommandContext, request: RouteRequest, pages: Pages, from_source: boolean): Promise<Outcome> {
     if (command.runs_in === "content") return run_in_content(command, args, times, context, request);
     const marked = (step_context: CommandContext): CommandContext => (from_source ? { ...step_context, from_source: true } : step_context);
     for (let time = 0; time < times; time++) {
-      const result = outcome_of_reply(await command.run!(marked(time === 0 ? context : (await read_now(request, false)).context), args));
+      const result = outcome_of_reply(await command.run!(marked(time === 0 ? context : (await read_now(request, false, pages)).context), args));
       if (!result.ok) return result;
       // A cancelled run ends its count. The runs before it are done, so the steps after it and the replay still see a done command.
       if (result.cancelled) return done;
@@ -293,6 +301,7 @@ export function create_router(deps: RouterDeps): Router {
     open_param: string,
     context: CommandContext,
     active: ActiveTab | undefined,
+    pages: Pages,
     prefill?: ContextSource,
   ): Promise<Outcome> {
     const typed: Record<string, unknown> = {};
@@ -307,7 +316,7 @@ export function create_router(deps: RouterDeps): Router {
     // so the rest of the sequence does not run against a page that is still loading, and no refusal shows.
     const had_page = await deps.has_content_script(tab_id, frame_id ?? 0);
     try {
-      return outcome_of_reply(await deps.open_cmdline(tab_id, frame_id ?? 0, print_command(command, typed, { open_param, sources: await deps.get_enum_sources(command) })));
+      return outcome_of_reply(await deps.open_cmdline(tab_id, frame_id ?? 0, print_command(command, typed, { open_param, sources: await deps.get_enum_sources(command) }), pages.from_addon));
     } catch {
       return had_page ? cancelled : refuse(`${command.label} needs a page DesertFox runs on`);
     }

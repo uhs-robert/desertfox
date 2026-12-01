@@ -19,7 +19,7 @@
 // In text mode the check is of the typed text: the target's own text must match it, and the last key must be Enter or a character that left that one match.
 // A page in a content process that the content hints route labels (desertfox-content-hints.js, through the core's `share_content_pages`) runs the same session. Its targets carry no element: the route's frame script holds them, and a pick goes to it.
 // A page hint key typed in a sidebar panel or the vertical strip runs the same page session over the sidebar's rows (`start_sidebar_page`, called by desertfox-sidebar.js). A link action there opens or copies the web address the row stands for, read here at the pick.
-// In the print dialog's settings the print dialog feature (desertfox-print-dialog.js) matches the binding and the page hint keys on its walk and calls `start_print` or `start_print_page`. A page hint key there runs `follow` only, over the dialog's controls and its preview.
+// In the print dialog the print dialog feature (desertfox-print-dialog.js) matches the binding and the page hint keys on its walk and calls `start_print` or `start_print_page`. A page hint key there runs `follow` only, over the dialog's controls and its preview.
 // In the results of the address bar and the search bar, once the user moved into them, the popup walk (desertfox-popup-walk.js) matches them and calls `start_urlbar` or `start_urlbar_page`. A pick there is Firefox's own mouse pick of the result.
 
 (function desertfox_browser_module_chrome_hints(scope) {
@@ -380,12 +380,19 @@
     // about:downloads: the rules of the downloads list in `grants`.
     // about:firefoxview: the dismiss button of a row closes an open tab, forgets a closed tab for good or dismisses a synced tab. Its sync button starts tab sync, its history and chat menus' delete items remove a page or a chat for good and a device item sends a tab to another device. about:unloads: Unload discards a tab and its page state.
     // about:support, about:profiles, about:processes and about:debugging: every control there can restart, delete or end something (Refresh Firefox, Clear startup cache, a profile's Launch, Set as default and Remove, a process's kill button, connecting a device), so every click there waits for Enter, whatever the element. A focus and a link action (a new tab, a copy) run at once.
-    // Left out: about:memory (it writes files and opens file pickers), about:crashes (it sends reports to Mozilla and deletes them) and about:profiling (it restarts the browser).
     const ADDON_GRANT_INPUTS = new Set(["private-browsing", "quarantined-domains-user-allowed"]);
     // Enabling an add-on again (toggle-disabled), undoing its removal and always activating a plugin each give back what it may do, with no prompt from Firefox.
     const ADDON_GRANT_ACTIONS = new Set(["remove", "toggle-disabled", "undo", "always-activate"]);
     // Menu items of a Firefox View row that delete a page from history or a chat, with no undo.
     const FXVIEW_DELETE_ITEMS = new Set(["firefoxview-history-context-delete", "firefoxview-chat-context-delete"]);
+    // A control that runs at once on the pages that write files, send reports or restart Firefox: a text field, a checkbox, a radio or a plain web link. Every other control there waits for Enter.
+    const is_free_control = (element) => core.is_field(element) || element.matches("input[type=checkbox], input[type=radio]") || (web_address(element) !== undefined && !element.hasAttribute("download"));
+    // about:memory writes files and opens file pickers, about:crashes sends reports to Mozilla and deletes them, and about:profiling restarts the browser from a menu item (`panel-item`, which only this page's row adds to the labelled controls).
+    const WAITS_UNLESS_FREE = { grants: (element) => !is_free_control(element) };
+    // about:about lists the pages Firefox shows there, which leaves out the pages that crash a process. A link to one would crash it on Enter with no prompt, so it never gets a label if a later Firefox lists it.
+    const CRASH_PAGE_LINK = /^about:crash(?:parent|content|gpu|extensions)(?:[?#]|$)/i;
+    const CACHE_LINK = /^about:cache(?:-entry)?(?:[?#]|$)/i;
+    const CACHE_PAGE = { own_principal: true, silent: () => true, grants: (element) => !(is_free_control(element) || (element.localName === "a" && CACHE_LINK.test(element.getAttribute("href") ?? ""))) };
     const PAGE_HINT_PAGES = {
       preferences: {},
       settings: {},
@@ -403,6 +410,10 @@
       profiles: { grants: () => true },
       processes: { grants: () => true },
       debugging: { grants: () => true },
+      // A memory tree row (`.hasKids`) toggles at once. Only a button sends its text: every other target there can be named after an open page's address.
+      memory: { grants: (element) => WAITS_UNLESS_FREE.grants(element) && !element.matches(".hasKids"), silent: (element) => element.localName !== "button" },
+      crashes: WAITS_UNLESS_FREE,
+      profiling: { ...WAITS_UNLESS_FREE, also_controls: "panel-item" },
       addons: {
         grants: (element) => (element.localName === "input" && ADDON_GRANT_INPUTS.has(element.name)) || closest_of(element, (at) => at.hasAttribute?.("permission-key") || at.hasAttribute?.("permission-all-sites") || ADDON_GRANT_ACTIONS.has(at.getAttribute?.("action"))) !== null,
       },
@@ -410,14 +421,30 @@
         grants: (element) => element.localName === "button" && closest_of(element, (at) => at.id === "prefs") !== null,
         never: (element) => element.id === "warningButton",
       },
+      // about:networking: Refresh, Resolve (a DNS lookup) and the two cache clears are buttons and wait. Its section tabs are plain divs.
+      networking: { grants: (element) => element.localName === "button", also_controls: ".category" },
+      // about:webrtc, about:logging and about:serviceworkers: a button there writes files, sends a profile to the profiler's server or unregisters a worker, so it waits. A fold of a webrtc section is a div that only shows or hides its table.
+      // A link on about:serviceworkers is a worker's script address and one on about:logging is the uploaded profile's address, so neither sends its text.
+      webrtc: { grants: (element) => WAITS_UNLESS_FREE.grants(element) && !element.matches(".fold-trigger"), also_controls: ".fold-trigger" },
+      logging: { ...WAITS_UNLESS_FREE, silent: (element) => element.localName === "a" },
+      serviceworkers: { ...WAITS_UNLESS_FREE, silent: (element) => element.localName === "a" },
+      // about:cache lists the addresses of cached responses and about:cache-entry shows one as a hex dump, so no target there sends its text. Both hold links only, and a control a later Firefox adds waits for Enter.
+      cache: CACHE_PAGE,
+      "cache-entry": CACHE_PAGE,
+      about: { never: (element) => CRASH_PAGE_LINK.test(element.getAttribute("href") ?? "") },
     };
-    const ABOUT_NAME = /^about:([a-z]+)(?:[?#]|$)/i;
+    const ABOUT_NAME = /^about:([a-z]+(?:-[a-z]+)*)(?:[?#]|$)/i;
+    const about_name = (address) => ABOUT_NAME.exec(String(address ?? ""))?.[1]?.toLowerCase();
 
-    // The allowlist's row for a document, only for a page of Firefox's own (the system principal). A page in a content process has no document in this process at all.
+    // Firefox runs a page it marks safe for untrusted content with a content principal of the page's own about: address, never the system principal. A web page's principal has the web's scheme and so never passes, and neither does a null principal.
+    const has_own_principal = (principal, name) => principal?.isContentPrincipal === true && !principal.addonId && principal.schemeIs("about") && about_name(principal.spec) === name;
+
+    // The allowlist's row for a document, only for a page of Firefox's own (the system principal, or the page's own about: principal on a row that says so). A page in a content process has no document in this process at all.
     function page_row(doc) {
-      if (doc?.nodePrincipal?.isSystemPrincipal !== true) return undefined;
-      const name = ABOUT_NAME.exec(String(doc.documentURI ?? ""))?.[1]?.toLowerCase();
-      return name !== undefined && Object.hasOwn(PAGE_HINT_PAGES, name) ? PAGE_HINT_PAGES[name] : undefined;
+      const name = about_name(doc?.documentURI);
+      const row = name !== undefined && Object.hasOwn(PAGE_HINT_PAGES, name) ? PAGE_HINT_PAGES[name] : undefined;
+      const principal = doc?.nodePrincipal;
+      return row && (row.own_principal ? has_own_principal(principal, name) : principal?.isSystemPrincipal === true) ? row : undefined;
     }
 
     // The tab's page, when this file labels it.
@@ -539,9 +566,9 @@
       else if (filter === "images") elements = deep_all(doc, "img").filter((element) => (action === IMAGE_ACTION ? image_loaded(element) : image_address(element) !== undefined));
       else if (filter !== undefined && filter !== "links") elements = filtered_elements(doc, action, filter);
       else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
-      else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
+      else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}${row?.also_controls ? `, ${row.also_controls}` : ""}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
       else elements = deep_all(doc, LINKS).filter((element) => web_address(element) !== undefined);
-      return visible_targets(win, elements.filter((element) => !row?.never?.(element)));
+      return visible_targets(win, elements.filter((element) => !row?.never?.(element))).map((target) => (row?.silent?.(target.element) ? { ...target, silent: true } : target));
     }
 
     // A list can run far past the view, as about:config's does, so its label sits on the part that shows.
@@ -711,7 +738,9 @@
       // A panel view that slid in, such as the blocked-download view, can leave no element focused. The keys then go to the window's own document, under the open panel.
       const nothing_focused = focused === win.document.documentElement || focused === win.document.body;
       const opened = open_panels(win.document).find(({ panel }) => holds(panel, focused) || nothing_focused);
-      return opened ? { opened } : undefined;
+      if (opened) return { opened };
+      const settings = previewed_settings(win, focused);
+      return settings ? { doc: settings, frame_win: settings.defaultView, print: true } : undefined;
     }
 
     // The print dialog's settings, by its exact address and the system principal, so no page passes as it. desertfox-print-dialog.js owns its keys.
@@ -721,6 +750,17 @@
       } catch {
         return false;
       }
+    }
+
+    // The settings document beside the preview browser `element`, by the structure Firefox builds: the preview's address is the source page's. Undefined for any other element and while the settings have not loaded.
+    function previewed_settings(win, element) {
+      if (element?.localName !== "browser" || !element.classList.contains("printPreviewBrowser") || element.ownerDocument !== win.document || element.isRemoteBrowser !== true) return undefined;
+      const stack = element.parentElement;
+      const preview = stack?.parentElement;
+      if (!stack?.classList.contains("previewStack") || preview?.localName !== "print-preview") return undefined;
+      const frame = [...(preview.parentElement?.children ?? [])].find((child) => child.localName === "browser" && child.classList.contains("dialogFrame"));
+      const doc = frame?.contentDocument;
+      return doc && print_settings(doc) && doc.defaultView?.browsingContext?.embedderElement === frame ? doc : undefined;
     }
 
     // The print dialog's preview of the page, beside the settings frame in the same dialog box: `<print-preview>` holds one preview browser per version, and its stack names the one it shows.
@@ -989,15 +1029,16 @@
     // `page`: the page of Firefox's own the hint key was typed on, with that key and its count. Its start asks with page_hints.want, and a refusal of it ends the start at once.
     // `quiet`: the extension asked for the token itself (`start_line`), so nothing is pushed.
     // `urlbar`: the bar whose results the binding was typed in.
-    function begin_start(win, { frame_win, page, urlbar, quiet } = {}) {
+    // `print_doc`: the settings of the print dialog the binding was typed in. Another tab can show a print dialog of its own, so a tab switch ends the start.
+    function begin_start(win, { frame_win, page, urlbar, quiet, print_doc } = {}) {
       end_start();
       const token = 1 + Math.floor(Math.random() * 0x7ffffffe);
-      starting = { win, token, made_at: Date.now(), early_keys: [], undo: [], page, urlbar };
+      starting = { win, token, made_at: Date.now(), early_keys: [], undo: [], page, urlbar, print_doc };
       if (!core.hold_keys(win, KEY_OWNER)) return end_start();
       starting.undo.push(() => core.release_keys(win, KEY_OWNER));
       for (const type of ["mousedown", "deactivate", "unload"]) listen(starting, win, type, end_start);
       if (frame_win) for (const type of ["mousedown", "unload"]) listen(starting, frame_win, type, end_start);
-      if (page) listen(starting, win, "TabSelect", end_start);
+      if (page || print_doc) listen(starting, win, "TabSelect", end_start);
       if (page?.doc) for (const type of ["mousedown", "pagehide"]) listen(starting, page.doc.defaultView, type, end_start);
       const timer = win.setTimeout(end_start, START_TOKEN_MS);
       starting.undo.push(() => win.clearTimeout(timer));
@@ -1090,7 +1131,7 @@
 
     // The print dialog's starts, for a key the print dialog feature matched on its own walk: the `g` of `gg` and of `gB` is the walk's there, so no listener order splits a binding.
     // `start_print` takes a `hint.browser` binding. `start_print_page` takes a page hint key, whose action the extension names, and `page_collect` runs only `follow` there.
-    // Both run only with the focus in the print settings and out of a text field.
+    // Both run with the focus in the settings or on the preview, and neither from a text field.
     function print_place(win, event) {
       if (event?.isTrusted !== true || !core.may_act(win)) return undefined;
       const place = chrome_place(win);
@@ -1099,7 +1140,7 @@
     function start_print({ window: win, event, keys }) {
       const place = print_place(win, event);
       if (!place || typeof keys !== "string" || !core.chrome_hint_keys(win).some((binding) => binding.join(" ") === keys)) return false;
-      begin_start(win, { frame_win: place.frame_win });
+      begin_start(win, { frame_win: place.frame_win, print_doc: place.doc });
       return starting?.win === win;
     }
     function start_print_page({ window: win, event, keys, count }) {
@@ -1476,6 +1517,7 @@
       if (asked.urlbar) return open_session(tag, win, urlbar_targets(win, asked.urlbar), colors, { urlbar: asked.urlbar, early_keys: asked.early_keys, keyed: true });
       const place = chrome_place(win);
       if (!place) return { ok: false, error: "Nothing to hint here" };
+      if (asked.print_doc && place.doc !== asked.print_doc) return { ok: false, error: "The print dialog changed" };
       if (place.opened) {
         const { found, places } = panel_place(place.opened);
         return open_session(tag, win, found, colors, { ...places, early_keys: asked.early_keys, keyed: true });
@@ -2114,7 +2156,7 @@
       if (page?.action === INSPECT_ACTION) return inspect_own_frame(win, element, page);
       if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(win, element, page.action) : { ok: false, error: "Type the hint key to pick this" };
       if (page?.action === IMAGE_ACTION) return keyed ? copy_image_of(win, element) : { ok: false, error: "Type the hint key to pick this" };
-      // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
+      // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because code with the system principal makes them, whatever principal the page's window has, so a page that acts on a hover alone would act here.
       if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
       // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
       if (ALWAYS_ENTER_ACTIONS.includes(page?.action)) {
@@ -2433,6 +2475,8 @@
 
     function run_target(win, { element, kind }) {
       const tabs = tabs_of(win);
+      // Typed on the preview, a pick in the settings brings the focus there, as a mouse click does.
+      if (print_settings(element.ownerDocument) && previewed_settings(win, core.focused_element(win)) === element.ownerDocument) element.focus();
       if (kind === "tab" && tabs) tabs.selectedTab = element;
       // A left press and release at the element, with no modifier, which the view's own mouse handlers turn into its pick: the press selects what a click selects, so search mode follows the pick and not the keyboard's selection.
       // A row has no click handler, and Enter needs Firefox's private selection.
@@ -2461,7 +2505,7 @@
       else list.ensureElementIsVisible?.(row);
     }
 
-    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. On a parent-process about: page they are trusted, since the window has the system principal. A CSS :hover rule does not set either way. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
+    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. On a parent-process about: page they are trusted, since code with the system principal makes them, whatever principal the page's window has. A CSS :hover rule does not set either way. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
     const ENTER_STEPS = [["pointerover", 0], ["mouseover", 0], ["pointerenter", 0], ["mouseenter", 0]];
     const HOVER_STEPS = [...ENTER_STEPS, ["pointermove", 0], ["mousemove", 0]];
     const URLBAR_PICK_STEPS = [["mousedown", 1], ["mouseup", 1]];
@@ -2642,6 +2686,8 @@
     // The popup walk listens on the window root too, sometimes first. A session, a start and a binding's first keys hold the window's keys in the core, so the walk's j and k leave them alone.
     const watched = new Map();
     const loading = new Map();
+    // Per window, the call that drops the first keys of a binding.
+    const drop_prefix = new WeakMap();
 
     function watch(win) {
       if (watched.has(win) || !WATCHED_TYPES.has(window_type(win))) return;
@@ -2665,6 +2711,7 @@
         record.typed = [];
         core.release_keys(win, PREFIX_OWNER);
       };
+      drop_prefix.set(win, deactivate);
       root.addEventListener("keydown", keydown, true);
       win.addEventListener("deactivate", deactivate);
       win.addEventListener("unload", unload, { once: true });
@@ -2733,6 +2780,11 @@
 
     try {
       core.on_shut_down(stop_all);
+      // A window key moves nothing while labels show: it ends the session here as every chord does. The first keys of a binding drop.
+      core.on_window_key?.((win) => {
+        drop_prefix.get(win)?.();
+        return [confirming, session, starting].some((each) => each?.win === win);
+      });
       Services.prefs.addObserver(ENABLED_PREF, on_pref);
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(null)) watch_when_loaded(win);
