@@ -4,6 +4,8 @@ import { refused_as } from "../shared/swallow.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, EXTENSION_TO_MODULE_KINDS, takes_window_keys, validate_module_hello } from "../shared/browser_module_protocol.ts";
 
 export const NEEDS_MODULE = "Needs the browser module";
+// The fixed words of a core that does not list the kind, or lists it with no file that answers it.
+export const KIND_UNKNOWN: readonly string[] = ["the kind is not on the allow list", "no handler for this kind"];
 export const MODULE_ANSWER_MS = 2000;
 
 // `value` is the module's text answer, foreign input for the caller to check.

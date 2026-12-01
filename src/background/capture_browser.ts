@@ -1,12 +1,15 @@
 // The Firefox side of `capture_actions.ts`, and the page size a full-page capture needs.
 
+import { PAGE_BOX_READ_KIND, parse_page_box } from "../shared/browser_module_page_box.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { LAYER_ATTRIBUTE, LAYERS } from "../shared/layers.ts";
 import { best_effort, ignore_refusal, refused_as } from "../shared/swallow.ts";
 import type { ImageAction, Outcome } from "../shared/messages/content.ts";
 import { send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
-import { run_capture } from "./capture_actions.ts";
-import type { CaptureDeps, CaptureNotice, CaptureTab, PixelSize } from "./capture_actions.ts";
+import { browser_module_call, KIND_UNKNOWN, NEEDS_MODULE } from "./browser_module_call.ts";
+import type { CallResult } from "./browser_module_call.ts";
+import { NO_PAGE_SIZE, run_capture, while_page_stands } from "./capture_actions.ts";
+import type { CaptureDeps, CaptureNotice, CaptureTab, PageRectRead, PixelSize } from "./capture_actions.ts";
 import { ask_page_bundle } from "./selection_ask.ts";
 
 declare const browser: MessagingBrowser;
@@ -57,8 +60,38 @@ async function hide_layers(tab_id: number): Promise<void> {
 // The page's own content script loads the bundle, because `executeScript` reaches no extension page and no page whose DesertFox code runs in the browser module. No handler has this id, so the run loads the bundle and then refuses.
 const load_page_bundle = (tab_id: number, frame_id: number): Promise<unknown> => send_to_tab(tab_id, { type: "run_in_content", invocations: [{ id: "page.size", bundle: "page" }] }, frame_id);
 
-const ask_page_rect = (tab_id: number): Promise<unknown> =>
+const ask_page_script_rect = (tab_id: number): Promise<unknown> =>
   refused_as(ask_page_bundle({ ask: (id, frame_id) => send_to_tab(id, { type: "get_page_rect" }, frame_id), load_page_bundle }, tab_id, 0), undefined);
+
+export type PageRectPorts = {
+  ask_page_script: (tab_id: number) => Promise<unknown>;
+  ask_module: (tab_id: number) => Promise<CallResult>;
+  document_of: (tab_id: number) => Promise<string | undefined>;
+  url_of: (tab_id: number) => Promise<string | undefined>;
+};
+
+// The browser module reads the page only where no DesertFox page code answers.
+export async function read_page_rect(ports: PageRectPorts, tab: CaptureTab): Promise<PageRectRead> {
+  const answer = await ports.ask_page_script(tab.id);
+  if (answer !== undefined) return { rect: answer };
+  // Read before the module is asked, so a page that takes the tab during the read counts as another one.
+  const document_id = await ports.document_of(tab.id);
+  const read = await ports.ask_module(tab.id);
+  if (!read.ok) {
+    if (read.error === NEEDS_MODULE) return { rect: undefined };
+    throw new RuntimeRefusal(KIND_UNKNOWN.includes(read.error) ? `${NO_PAGE_SIZE}. Update the browser module` : read.error);
+  }
+  // A reload keeps the address and an address change keeps the document, so both count.
+  const page_stands = async (): Promise<boolean> => (await ports.url_of(tab.id)) === tab.url && (await ports.document_of(tab.id)) === document_id;
+  return { rect: parse_page_box(read.value), page_stands };
+}
+
+const page_rect_ports: PageRectPorts = {
+  ask_page_script: ask_page_script_rect,
+  ask_module: (tab_id) => browser_module_call.call(PAGE_BOX_READ_KIND, { tab_id }),
+  document_of: (tab_id) => step_routes.document_of(tab_id, 0),
+  url_of: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.url,
+};
 
 async function crop_png(bytes: ArrayBuffer, { width, height }: PixelSize): Promise<ArrayBuffer> {
   const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }), 0, 0, width, height);
@@ -69,7 +102,7 @@ async function crop_png(bytes: ArrayBuffer, { width, height }: PixelSize): Promi
 }
 
 export const capture_deps: CaptureDeps = {
-  page_rect: ask_page_rect,
+  page_rect: (tab) => read_page_rect(page_rect_ports, tab),
   capture: (tab_id, rect) => browser.tabs.captureTab(tab_id, { format: "png", ...(rect && { rect }) }),
   // Firefox refuses it on a page DesertFox's own script reaches only through the browser module, and on an extension page. The layers then stay in the image.
   hide_layers,
@@ -86,20 +119,8 @@ export async function capture_tab_of(tab_id: number): Promise<CaptureTab | undef
 }
 
 // The picked box belongs to the document that showed it. A reload, a link, a login at the same address or a Back puts another document in its place, and the image would show that one. A hash or `pushState` change keeps the document, so its pick stands.
-export function on_same_document(deps: CaptureDeps, document_id: string | undefined, document_now: (tab_id: number) => Promise<string | undefined>): CaptureDeps {
-  const check = async (tab_id: number): Promise<void> => {
-    if ((await document_now(tab_id)) !== document_id) throw new RuntimeRefusal("The page changed before the capture");
-  };
-  return {
-    ...deps,
-    capture: async (tab_id, rect) => {
-      await check(tab_id);
-      const image = await deps.capture(tab_id, rect);
-      await check(tab_id);
-      return image;
-    },
-  };
-}
+export const on_same_document = (deps: CaptureDeps, document_id: string | undefined, document_now: (tab_id: number) => Promise<string | undefined>): CaptureDeps =>
+  while_page_stands(deps, async (tab_id) => (await document_now(tab_id)) === document_id);
 
 export type PickedCapture = Extract<ImageAction, { rect: unknown }>;
 export const is_picked_capture = (request: ImageAction): request is PickedCapture => request.action === "screenshot" || request.action === "screenshot_file";

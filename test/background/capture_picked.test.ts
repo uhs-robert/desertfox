@@ -24,7 +24,7 @@ function fake({ during_capture = async () => {}, during_find = async () => {}, t
   const state = { documents: { 0: "doc-1", 3: "frame-doc" } as Record<number, string | undefined> };
   const log = { steps: [] as string[], rects: [] as unknown[], copied: 0, saved: 0, notices: [] as CaptureNotice[] };
   const deps: CaptureDeps = {
-    page_rect: async () => undefined,
+    page_rect: async () => ({ rect: undefined }),
     capture: async (_tab_id, rect) => {
       log.steps.push("capture");
       log.rects.push(rect);
