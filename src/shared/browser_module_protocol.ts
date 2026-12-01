@@ -398,15 +398,19 @@ export type ItemKeyRow = { keys: string[]; op: ItemKeyOp };
 export type ItemKeys = Partial<Record<ItemKeyMode, ItemKeyRow[]>>;
 // The keymap modes the module matches on a surface of its own, one closed op list per mode. The module maps each op to an action of its own table, so a row never names a key to type or an element to act on. Rows may be chords and run up to MAX_SEQUENCE_KEYS tokens, the depth the shared matcher walks in the tree.
 // `popup` walks Firefox's menus and panels: the moves are the arrow keys and Home and End there, `activate` is Enter, `close` closes the menu and `which_key` shows the mode's root list. A row that binds `<Enter>` to `activate` or `<Escape>` to `close` leaves the key to Firefox, whose own Enter and Escape do that and more (Escape closes one submenu level).
-export const KEYMAP_MODE_OPS = { popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"] } as const;
+// `devtools` is for the DevTools lists and trees: the moves go to another row, `collapse` and `expand` fold one, and the other ops are the actions of the pushed DevTools table (DEVTOOLS_ACTIONS) by a name each. No surface reads its rows yet.
+export const KEYMAP_MODE_OPS = {
+  popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"],
+  devtools: ["down", "up", "collapse", "expand", "first", "last", "hints", "visual", "search_focus", "search_next", "search_prev", "tool_next", "tool_prev", "tab_next", "tab_prev", "cmdline", "which_key"],
+} as const;
 export type KeymapModeName = keyof typeof KEYMAP_MODE_OPS;
 // A list literal, not `Object.keys`, so a bundle that reads neither drops both. test/shared/browser_module_keymap_modes.test.ts keeps it whole.
-export const KEYMAP_MODE_NAMES = ["popup"] as const satisfies readonly KeymapModeName[];
+export const KEYMAP_MODE_NAMES = ["popup", "devtools"] as const satisfies readonly KeymapModeName[];
 export type KeymapModeOp<M extends KeymapModeName = KeymapModeName> = (typeof KEYMAP_MODE_OPS)[M][number];
 export type KeymapModeRow<M extends KeymapModeName = KeymapModeName> = { keys: string[]; op: KeymapModeOp<M> };
 export type KeymapModes = { [M in KeymapModeName]?: KeymapModeRow<M>[] };
-// The hello feature that lets the extension send each mode's rows and panels.
-export const KEYMAP_MODE_FEATURES = { popup: "popup_keymap" } as const satisfies Record<KeymapModeName, HelloFeature>;
+// The hello feature that lets the extension send each mode's rows and panels. A mode with none gets its rows whatever the hello says: a module that does not know the mode ignores them.
+export const KEYMAP_MODE_FEATURES = { popup: "popup_keymap", devtools: undefined } as const satisfies Record<KeymapModeName, HelloFeature | undefined>;
 // The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`WhichKeyTable.media`) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: a first key whose group runs in media mode too (`;` and the hints, `:`), and exact two-key paths such as `sh`, `tM` and `Wh`, written with a space. Every other key goes to the page. Digits count, and Escape always ends the mode.
 export const MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"] as const;
 export type MediaKeyAction = (typeof MEDIA_KEY_ACTIONS)[number];
@@ -478,7 +482,7 @@ export function replay_of(value: unknown): ReplayField | undefined {
 // `grab_step_px`: the `grab_step_px` setting, the start step of the grab mode on a locked page, for a module with the `hint_grab_move` feature. A value off the GRAB_STEPS_PX ladder is left out, and the module then starts at its default.
 // `grab_keys`: the keys of the grab mode on a locked page, for a module with the `hint_grab_move` feature. An older module ignores the field, and a module that finds none or a bad one keeps its fixed table.
 // `item_keys`: the keys of item mode on the module's about: pages, for a module with the `item_mode` feature. An older module ignores the field.
-// `keymap_modes`: the rows of each keymap mode (KEYMAP_MODE_OPS), for a module with that mode's feature (KEYMAP_MODE_FEATURES). An older module ignores the field, and a surface whose rows are missing or bad keeps its fixed keys.
+// `keymap_modes`: the rows of each keymap mode (KEYMAP_MODE_OPS), for a module with that mode's feature if it has one (KEYMAP_MODE_FEATURES). An older module ignores the field, and a surface whose rows are missing or bad keeps its fixed keys.
 // `media_keys`: the keys of the media mode on a locked page, for a module with the `hint_media_mode` feature. An older module ignores the field.
 // `caret_keys`: the user's keys of caret and visual mode on a parent-process about: page, for a module with the `caret_keys` feature. An older module ignores the field and keeps its fixed table.
 // `tab_range_keys`: the keys of a tab range in the strip. An older module ignores the field, and its sidebar leaves the `sidebar.visual` key to Firefox.
@@ -515,7 +519,7 @@ export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"] as const;
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 // `keymap_modes` holds each keymap mode's panels, apart from `modes` so a mode may share a set's name: `root`, which `show_root_list(win, "keymap:<name>")` draws, and the prefix panels keyed by path, which a feature picks with the source `keymap:<name>` of `set_pending_keys`. An older module ignores the field.
-// `WHICH_KEY_ROOT_MODES` are the other modes that hold a root list there, with no panels of their own. Their rows come from their own tables, so they are no keymap modes of KEYMAP_MODE_OPS. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
+// `WHICH_KEY_ROOT_MODES` are the modes that hold a root list there, with no panels of their own. Their rows come from their own tables, not from `keymap_modes` rows. `devtools` is a keymap mode too, and its list still comes from the pushed DevTools table. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
 // A module refuses a whole table with more than MAX_WHICH_KEY_KEYMAP_MODES names.
 export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools"] as const;
 export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
@@ -564,7 +568,7 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `item_mode`: the module runs item mode on its own about: pages: the `item` page hint action on the `lists` filter (`I`), `mode.item`, the state's `item_keys` tables and the `item` and `item_visual` modes of `visual.report`.
 // `item_keys_2`: the module takes the item mode key rows of the tree keys (`za`, `zc`, `zo`) as dead keys, aligns downloads rows on `zt`, `zz` and `zb`, and redraws the box when the browser moves. The extension sends the tree key rows only to a module with this feature.
 // `item_ranges`: item mode on the module's about: pages runs `open_background`, `open_range` and `toggle_range`. A module without it answers those keys with the `item_not_here` notice, and the extension sends the same rows to both.
-// `popup_keymap`: the module walks Firefox's menus and panels by the state's `keymap_modes.popup` rows and draws `which_key.keymap_modes.popup`. Each keymap mode has a bit of its own, so a module that runs one surface on rows gets no rows for another.
+// `popup_keymap`: the module walks Firefox's menus and panels by the state's `keymap_modes.popup` rows and draws `which_key.keymap_modes.popup`. A keymap mode with a bit has one of its own, so a module that runs one such surface on rows gets no rows for another.
 // `macro_replay_stop`: on a tab the state's `replay` lists, the module holds the keys the tree binds until the replay ends and sends Escape as `macro.replay_stop`. Without it a replay on a locked page runs to its end or its first refusal.
 // `macro_mode_keys`: the module answers `macro.mode_replay_step`, so a macro replayed on a locked page runs a key of the mode the module holds the tab in (the media mode first). Without it such a step stops the replay with "needs a page DesertFox runs on". A module reports mode keys while a macro records (`macro.mode_step`) with no bit, because an older extension drops a kind it does not know.
 // `macro_replay`: the module answers `macro.replay_step`, so a macro replayed on a locked page runs its native steps (the scrolls, the marks, the page keys) there. Without it such a step stops the replay with "needs a page DesertFox runs on".

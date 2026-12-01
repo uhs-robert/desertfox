@@ -23,9 +23,10 @@ const real_check = (id: string, args: Record<string, unknown> | undefined) => {
 };
 const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
   compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} }).compiled;
-const pairs = (modes: KeymapModes | undefined) => (modes?.popup ?? []).map((row) => `${row.keys.join(" ")}=${row.op}`);
+const pairs = (modes: KeymapModes | undefined, mode: keyof KeymapModes = "popup") => (modes?.[mode] ?? []).map((row) => `${row.keys.join(" ")}=${row.op}`);
 
 const DEFAULT_POPUP = ["<Enter>=activate", "<Escape>=close", "?=which_key", "G=last", "g g=first", "h=left", "j=down", "k=up", "l=right"];
+const DEFAULT_DEVTOOLS = ["/=search_focus", ":=cmdline", ";=hints", "?=which_key", "G=last", "J=tab_next", "K=tab_prev", "N=search_prev", "f=hints", "g T=tool_prev", "g g=first", "g t=tool_next", "h=collapse", "j=down", "k=up", "l=expand", "n=search_next", "v=visual"];
 
 test("the default keymap gives the popup mode a row for each of its keys", () => {
   assert.deepEqual(pairs(keymap_mode_rows_of(compiled(), real_check, ["popup"])), DEFAULT_POPUP);
@@ -37,8 +38,32 @@ test("a remap follows, a chord and a long sequence are rows, and a leaf the modu
   assert.ok(!rows.some((row) => row.startsWith("j=") || row.startsWith("x=") || row.startsWith("q=")), rows.join(" "));
 });
 
-test("no rows without the mode's feature or a keymap", () => {
-  assert.equal(keymap_mode_rows_of(compiled(), real_check, []), undefined);
+test("the devtools mode has no feature, so its rows go out whatever the hello says, one for each default key", () => {
+  assert.deepEqual(pairs(keymap_mode_rows_of(compiled(), real_check, []), "devtools"), DEFAULT_DEVTOOLS);
+  assert.deepEqual(pairs(keymap_mode_rows_of(compiled(), real_check, ["popup"]), "devtools"), DEFAULT_DEVTOOLS);
+  assert.ok(json_bytes(keymap_mode_rows_of(compiled(), real_check, []))! < 1024);
+});
+
+test("a devtools remap follows, a leaf with more than its op is left out, and a key with Ctrl, Alt or Meta is skipped with a warning", () => {
+  const devtools = { J: "", q: { id: "tab.next" }, ga: { id: "devtools.move", args: { direction: "last" } }, a: { id: "cmdline.open", args: { text: "open " } }, b: { id: "tab.next", count: 3 }, c: { id: "popup.close" }, "<C-n>": { id: "devtools.move", args: { direction: "down" } }, "z<A-x>": { id: "devtools.hints" }, "<S-Tab>": { id: "devtools.hints" } };
+  const { compiled: keymap, warnings } = compile_config({ config: { ...empty_config(), keymap: { devtools } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: find_command, enum_sources: {} });
+  const rows = pairs(keymap_mode_rows_of(keymap, real_check, []), "devtools");
+  assert.deepEqual(rows.filter((row) => !DEFAULT_DEVTOOLS.includes(row)), ["<S-Tab>=hints", "g a=last", "q=tab_next"]);
+  assert.ok(!rows.includes("J=tab_next"));
+  const chord_warnings = warnings.filter((warning) => warning.includes("Ctrl, Alt or Meta"));
+  assert.deepEqual(chord_warnings.map((warning) => /"([^"]*)"/.exec(warning)![1]), ["<C-n>", "z<A-x>"]);
+});
+
+test("the devtools rows change no which-key list", () => {
+  const keymap = compiled();
+  const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
+  const mode_rows = { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [] };
+  const table_with = (keymap_modes: KeymapModes | undefined) => which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { ...mode_rows, ...(keymap_modes && { keymap_modes }) });
+  assert.deepEqual(table_with(keymap_mode_rows_of(keymap, real_check, [])), table_with(undefined));
+});
+
+test("no popup rows without the mode's feature, and no rows without a keymap", () => {
+  assert.equal(keymap_mode_rows_of(compiled(), real_check, [])?.popup, undefined);
   assert.equal(keymap_mode_rows_of(undefined, real_check, ["popup"]), undefined);
 });
 
@@ -55,7 +80,7 @@ test("the which-key table carries the popup root list and its g panel, and stays
   assert.equal(without?.keymap_modes, undefined);
 });
 
-test("the popup rows and panels go only to a module whose hello says popup_keymap", async () => {
+test("the popup rows and panels go only to a module whose hello says popup_keymap, and the devtools rows go out with no hello", async () => {
   const data = new Map<string, unknown>();
   let now = 10_000;
   const timers: (() => void)[] = [];
@@ -86,9 +111,10 @@ test("the popup rows and panels go only to a module whose hello says popup_keyma
     for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
   };
   await module.sync();
-  assert.equal(state().keymap_modes, undefined, "no hello yet");
+  assert.equal(state().keymap_modes?.popup, undefined, "no hello yet");
+  assert.deepEqual(pairs(state().keymap_modes, "devtools"), DEFAULT_DEVTOOLS, "no hello yet");
   await say_hello([HELLO_FEATURE_BITS.visual_mode]);
-  assert.equal(state().keymap_modes, undefined, "an older module");
+  assert.equal(state().keymap_modes?.popup, undefined, "an older module");
   assert.equal(state().which_key?.keymap_modes?.popup, undefined, "an older module got panels");
   await say_hello([HELLO_FEATURE_BITS.visual_mode, HELLO_FEATURE_BITS.popup_keymap]);
   assert.deepEqual(pairs(state().keymap_modes), DEFAULT_POPUP);
@@ -106,8 +132,8 @@ test("the popup g panel and root list leave out the hint.browser bindings, which
 
 test("a popup mode with every key unbound publishes an empty table, and a keymap that compiles no popup table publishes none", () => {
   const unbound = compiled({ popup: Object.fromEntries(Object.keys(DEFAULT_KEYMAP.popup ?? {}).map((key) => [key, ""])) });
-  assert.deepEqual(keymap_mode_rows_of(unbound, real_check, ["popup"]), { popup: [] }, "the empty table was dropped, so the walk would fall back to its fixed keys");
+  assert.deepEqual(keymap_mode_rows_of(unbound, real_check, ["popup"])?.popup, [], "the empty table was dropped, so the walk would fall back to its fixed keys");
   assert.deepEqual([...MODULE_KEYMAP_MODES], [...KEYMAP_MODE_NAMES], "the compiler's copy of the module keymap modes drifted");
   const without_popup = { ...compiled(), modes: { ...compiled().modes, popup: undefined } } as unknown as CompiledKeymap;
-  assert.equal(keymap_mode_rows_of(without_popup, real_check, ["popup"]), undefined);
+  assert.equal(keymap_mode_rows_of(without_popup, real_check, ["popup"])?.popup, undefined);
 });

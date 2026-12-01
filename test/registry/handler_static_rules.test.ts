@@ -79,6 +79,12 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "popup.move": [/Works only in a menu or panel/],
   "popup.activate": [/Works only in a menu or panel/],
   "popup.close": [/Works only in a menu or panel/],
+  // The keys of DevTools. The extension has no focus there either.
+  "devtools.move": [/Works only in DevTools/],
+  "devtools.hints": [/Works only in DevTools/],
+  "devtools.visual": [/Works only in DevTools/],
+  "devtools.search": [/Works only in DevTools/],
+  "devtools.tool": [/Works only in DevTools/],
   "tabgroup.remove": [/no group/],
   "tabgroup.close": [/no group/],
   "tabgroup.name": [/no group/],
