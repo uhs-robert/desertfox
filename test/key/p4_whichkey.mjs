@@ -263,11 +263,13 @@ export async function run_cases(context) {
   const panel_bottom = () => in_active_tab(`Number(document.querySelector("[data-desertfox-whichkey]")?.getAttribute("data-desertfox-whichkey-bottom"))`);
   await run_case("the page panel sits 16px above the status bar, and keeps the badge's room with the bar off", async () => {
     await bar_steps.turn_on_module();
-    await panel_with_bar(true);
-    const on = await panel_bottom();
-    await press_keys("-k", "Escape");
+    // The bar defaults to on, so `:set browser_bar true` at its default changes nothing and its wait passes before its publish. That publish then drops the half-typed g. Starting with the bar off makes each `:set` a real change.
+    await poll_until("the status bar to be up", bar_showing, { timeout_ms: 8000 });
     await panel_with_bar(false);
     const off = await panel_bottom();
+    await press_keys("-k", "Escape");
+    await panel_with_bar(true);
+    const on = await panel_bottom();
     await press_keys("-k", "Escape");
     expect(Math.abs(on - 16) < 1, `with the bar on the panel was ${on}px above the bottom, wanted 16`);
     expect(off > 40, `with the bar off the panel was ${off}px above the bottom, wanted the badge's room of 44px or more`);
@@ -276,7 +278,7 @@ export async function run_cases(context) {
     await run_case("screenshots of the page panel with the status bar on and off", async () => {
       // A zoom left by an earlier shot case would scale the shot.
       await evaluate_in_background(rdp, extension_id, `(async () => { const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true }); await browser.tabs.setZoom(tab.id, 1); })()`);
-      for (const [on, name] of [[true, "page-bar-on"], [false, "page-bar-off"]]) {
+      for (const [on, name] of [[false, "page-bar-off"], [true, "page-bar-on"]]) {
         await panel_with_bar(on);
         await take_shot(`${process.env.DESERTFOX_SHOT_DIR}/${name}.png`);
         await press_keys("-k", "Escape");
