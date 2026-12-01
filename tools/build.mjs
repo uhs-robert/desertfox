@@ -27,7 +27,7 @@ const MAX_BYTES = {
   // The external editor hand-off and the clipboard fallback for code editors.
   "editor.js": 6.5 * 1024,
   // Media keys. The background injects it into each frame.
-  "media.js": 7 * 1024,
+  "media.js": 7.25 * 1024,
   // The media quality driver, injected on demand.
   "quality.js": 5 * 1024,
   // The only script the media_quality rule injects into every frame, so it stays small.

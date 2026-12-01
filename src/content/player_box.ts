@@ -23,34 +23,47 @@ const FULLSCREEN_LABEL = /full[\s_-]?screen/i;
 
 const labelled = (element: Element): boolean => [element.getAttribute("aria-label"), element.getAttribute("title"), element.getAttribute("class")].some((text) => FULLSCREEN_LABEL.test(text ?? ""));
 
-// The innermost matches, since a wrapper whose class names fullscreen holds the button itself. A match inside a control, such as an icon, stands for that control. An SVG has no `click`. A control that wraps the video, such as a link around the whole player, is no fullscreen button.
-function fullscreen_controls(scope: ParentNode, video: Element): HTMLElement[] {
-  const found = Array.from(scope.querySelectorAll("*")).filter(labelled);
-  const innermost = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
-  return innermost.map((match) => match.closest("button, a, [role=button]") ?? match).filter((control): control is HTMLElement => typeof (control as HTMLElement).click === "function" && !control.contains(video));
-}
-
 const holds = (ancestor: Element, inner: Element): boolean => {
   for (let up: Element | null = inner; up; up = parent_across_shadow(up)) if (up === ancestor) return true;
   return false;
 };
 
+// The innermost matches, since a wrapper whose class names fullscreen holds the button itself. A match inside a control, such as an icon, stands for that control. An SVG has no `click`. A control that wraps the video, such as a link around the whole player, is no fullscreen button.
+function fullscreen_controls(scope: ParentNode, video: Element): HTMLElement[] {
+  const found = Array.from(scope.querySelectorAll("*")).filter(labelled);
+  const innermost = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
+  return innermost.map((match) => match.closest("button, a, [role=button]") ?? match).filter((control): control is HTMLElement => typeof (control as HTMLElement).click === "function" && !holds(control, video));
+}
+
+// Outside the player box a label alone is too loose: a modal or a menu class also names fullscreen.
+const real_control = (element: Element): boolean => ["button", "a", "input"].includes(element.localName) || element.getAttribute("role") === "button" || element.localName.includes("-");
+
+// A second video that has an area and lies apart from this one is another player. A hidden or overlaid one belongs to this player, as an ad's video does.
+function apart_from(other: Element, video: Element): boolean {
+  const [a, b] = [other.getBoundingClientRect(), video.getBoundingClientRect()];
+  return a.width > 0 && a.height > 0 && (a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+}
+
 export type Player = { player: Element; button?: HTMLElement };
 
-// The nearest ancestor of the video that holds a fullscreen button, with that button. The size rule fails where the video sits in a box with no area or in a player wider than the video (theater view). The climb stops below the page body and below an ancestor that holds another video, so the button of another player or widget is not taken. With no button, `player_box` is the player.
+// The nearest ancestor of the video that holds a fullscreen button, with that button. The size rule fails where the video sits in a box with no area or in a player wider than the video (theater view). The climb stops below the page body and below an ancestor that holds another player's video. With no button, `player_box` is the player.
 export function find_player(video: Element): Player {
+  const box = player_box(video);
+  const browser_controls = (video as HTMLVideoElement).controls;
   const chain: Element[] = [];
   for (let up = parent_across_shadow(video); up && up !== up.ownerDocument.body && up !== up.ownerDocument.documentElement; up = parent_across_shadow(up)) {
-    if (Array.from(up.querySelectorAll("video")).some((other) => other !== video)) break;
+    if (Array.from(up.querySelectorAll("video")).some((other) => other !== video && apart_from(other, video))) break;
     chain.push(up);
+    // The browser draws the controls, so a page widget further up is not this player's.
+    if (browser_controls && up === box) break;
   }
-  // `querySelectorAll` stops at a shadow root, so each stretch of the chain between two shadow roots is searched from its top.
-  const controls = chain.filter((up, at) => at === chain.length - 1 || !up.parentElement).flatMap((top) => fullscreen_controls(top, video));
+  // `querySelectorAll` stops at a shadow root, so each shadow root the chain crosses is searched as well as the light tree under the chain's top.
+  const roots = [video, ...chain].map((element) => element.getRootNode()).filter((root): root is ShadowRoot => "host" in root);
+  const scopes = new Set<ParentNode>([...roots, ...chain.slice(-1)]);
+  const controls = [...scopes].flatMap((scope) => fullscreen_controls(scope, video)).filter((control) => holds(box, control) || real_control(control));
   for (const player of chain) {
     const button = controls.find((control) => holds(player, control));
     if (button) return { player, button };
   }
-  const box = player_box(video);
-  // The size climb ignores the stops above, so a box past them is cut back to the top of the chain.
-  return { player: box === video || chain.includes(box) ? box : (chain.at(-1) ?? video) };
+  return { player: box };
 }
