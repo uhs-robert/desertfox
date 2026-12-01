@@ -1109,7 +1109,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const stray = pair?.kind !== "act" && (held !== undefined || (sidebar_first !== undefined && !core.sidebar_row(win, [sidebar_first, token]) && (fall_missing || tree_node_at(win, [sidebar_first, token]) === undefined)));
       if (stray) {
         drop_held(record);
-        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_key_list(win, "range", event)) return true;
+        // With no range the list is the sidebar's, as before the stray-key rule.
+        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_sidebar_list(win, place, event)) return true;
         record.mark_spent = token;
         return true;
       }

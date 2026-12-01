@@ -3619,7 +3619,7 @@ test("with marks a key after the first key of a two-key row that the row does no
   assert.deepEqual(env.kinds(), [], "gg started a range");
 });
 
-test("with marks the key of help.whichkey after a first key draws the list and ends the pending key, and another stray key stays spent", async () => {
+test("with marks the key of help.whichkey after a first key draws the sidebar list and ends the pending key, and another stray key stays spent", async () => {
   const written = range_state({ tree: LIST_TREE, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }] });
   const env = marks_setup({ written });
   const lists = watch_lists(env);
@@ -3627,7 +3627,7 @@ test("with marks the key of help.whichkey after a first key draws the list and e
   env.press("Space");
   env.press("g");
   assert.ok(env.press("?", { altKey: true }).prevented);
-  assert.deepEqual([lists, pending_of(env)], [["keymap:range"], null], "the list was not drawn, or the g stayed pending");
+  assert.deepEqual([lists, pending_of(env)], [["keymap:sidebar"], null], "the list was not drawn, or the g stayed pending");
   env.press("g");
   env.press("a");
   await settle();
