@@ -15,7 +15,9 @@ const SITE_ROW = [
   'site = "*://127.0.0.1/*?id=p29_row*"',
   "[site_rules.keymap.media]",
   `"]" = "${player_key("ArrowRight", 39, "--ctrl")}"`,
-  `"/" = [ { run = ["media fullscreen", "${player_key("/", 191)}"], when_present = "#player:fullscreen" }, { run = "${player_key("/", 191)}" } ]`,
+  `"/" = [ { run = ["media fullscreen", "${player_key("/", 191)}"], when_present = ":fullscreen" }, { run = "${player_key("/", 191)}" } ]`,
+  "[site_rules.bind]",
+  `"a/" = [ { run = ["media fullscreen", "${player_key("/", 191)}"], when_present = ":fullscreen" }, { run = "${player_key("/", 191)}" } ]`,
   "",
 ].join("\n");
 
@@ -469,5 +471,45 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await press_keys("/");
     await poll_until("the field to take the focus", typing_has_focus);
     await expect_absent(mark, id, (event) => event.type === "media_fullscreen", "the search key started a fullscreen");
+  });
+
+  await run_case("a row's / leaves a fullscreen of the whole page, and the field takes the focus", async () => {
+    const id = "p29_row_slash_html";
+    await open_media_page(id);
+    await watch_player(id);
+    const mark = events.length;
+    // A script call has no key press to spend, so the page asks for fullscreen on Y, as its own key does.
+    await in_active_tab('addEventListener("keydown", (event) => { if (event.key === "Y") document.documentElement.requestFullscreen(); }); 0');
+    await press_keys("Y");
+    await poll_until("the page to be fullscreen", async () => await in_active_tab("document.fullscreenElement === document.documentElement"));
+    await press_keys("/");
+    await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "", "fullscreen to end");
+    await poll_until("the field to take the focus", typing_has_focus);
+  });
+
+  // YouTube keeps its class on the player for a while after the exit. The guard reads the document, so a key right after the exit must not enter fullscreen again.
+  await run_case("a/ right after fullscreen ended sends the key and starts no fullscreen, though the page still marks the player", async () => {
+    const id = "p29_row_slash_late";
+    await open_media_page(id);
+    await watch_player(id);
+    await in_active_tab(`(() => {
+      const player = document.getElementById("player");
+      document.addEventListener("fullscreenchange", () => {
+        if (document.fullscreenElement) player.classList.add("ytp-fullscreen");
+        else setTimeout(() => player.classList.remove("ytp-fullscreen"), 3000);
+      });
+      return 0;
+    })()`);
+    let mark = events.length;
+    await press_keys("F");
+    await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "player", "fullscreen to start");
+    mark = events.length;
+    await press_keys("F");
+    await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "", "fullscreen to end");
+    await normal(mark, id);
+    mark = events.length;
+    await press_keys("a", "/");
+    await poll_until("the field to take the focus", typing_has_focus);
+    await expect_absent(mark, id, (event) => event.type === "media_fullscreen", "a/ started a fullscreen");
   });
 }

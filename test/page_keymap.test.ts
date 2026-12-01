@@ -936,7 +936,7 @@ test("while the bar is up the reply hides the corner badge and says why, and the
 });
 
 const YOUTUBE = "https://www.youtube.com/watch?v=abc";
-const leaf_steps = (leaf: TreeNode | undefined) => (leaf?.kind === "leaf" ? leaf.steps.map((step) => [step.invocation.id, step.invocation.args?.["key"] ?? step.invocation.args?.["action"], step.invocation.args?.["ctrl"] ?? false]) : undefined);
+const leaf_steps = (leaf: TreeNode | undefined) => (leaf?.kind === "leaf" ? leaf.steps.map((step) => [step.invocation.id, step.invocation.args?.["key"] ?? step.invocation.args?.["action"], step.invocation.args?.["ctrl"] ?? false, step.invocation.args?.["key_code"], step.invocation.args?.["target"]]) : undefined);
 
 test("the youtube row binds the chapter, miniplayer and search keys in media mode and behind a in normal mode, on www.youtube.com only", async () => {
   const compiled = with_defaults({});
@@ -947,9 +947,9 @@ test("the youtube row binds the chapter, miniplayer and search keys in media mod
     assert.deepEqual(leaf_steps(normal.children[key]), leaf_steps(media[key]), key);
     assert.equal(media[key]?.kind, "leaf", key);
   }
-  assert.deepEqual(leaf_steps(media["]"]), [["page.send_key", "ArrowRight", true]]);
-  assert.deepEqual(leaf_steps(media["["]), [["page.send_key", "ArrowLeft", true]]);
-  assert.deepEqual(leaf_steps(media["M"]), [["page.send_key", "i", false]]);
+  assert.deepEqual(leaf_steps(media["]"]), [["page.send_key", "ArrowRight", true, 39, "#movie_player"]]);
+  assert.deepEqual(leaf_steps(media["["]), [["page.send_key", "ArrowLeft", true, 37, "#movie_player"]]);
+  assert.deepEqual(leaf_steps(media["M"]), [["page.send_key", "i", false, 73, "#movie_player"]]);
   // The a group keeps the media controls it already had.
   assert.equal(leaf_steps(normal.children["j"])?.[0]?.[0], "media.act");
   for (const url of ["https://music.youtube.com/watch?v=abc", "https://youtube.com/watch?v=abc", "https://example.org/"]) {
@@ -965,10 +965,10 @@ test("the youtube / leaves full screen only while the player is in it, then send
   for (const slash of [reply.keymap.modes.media!.children["/"], normal.children["/"]]) {
     assert.equal(slash?.kind, "leaf");
     if (slash?.kind !== "leaf") continue;
-    assert.equal(slash.when_present, "#movie_player.ytp-fullscreen");
-    assert.deepEqual(leaf_steps(slash), [["media.act", "fullscreen", false], ["page.send_key", "/", false]]);
+    assert.equal(slash.when_present, ":fullscreen");
+    assert.deepEqual(leaf_steps(slash), [["media.act", "fullscreen", false, undefined, undefined], ["page.send_key", "/", false, 191, "#movie_player"]]);
     assert.ok(slash.otherwise, "the unguarded choice is the fallback");
-    assert.deepEqual(leaf_steps(slash.otherwise), [["page.send_key", "/", false]]);
+    assert.deepEqual(leaf_steps(slash.otherwise), [["page.send_key", "/", false, 191, "#movie_player"]]);
   }
 });
 
@@ -977,6 +977,6 @@ test("a user can switch the youtube row off or remap one of its keys", async () 
   assert.equal(off.keymap.modes.media?.children["]"], undefined);
   assert.equal((off.keymap.modes.normal?.children["a"] as { children: Record<string, unknown> }).children["]"], undefined);
   const remapped = (await ask(with_defaults({ site_rules: [{ site: "https://www.youtube.com/*", keymap: { media: { "]": { id: "page.send_key", args: { key: "n", key_code: 78 } } } } }] }), YOUTUBE))!;
-  assert.deepEqual(leaf_steps(remapped.keymap.modes.media?.children["]"]), [["page.send_key", "n", false]]);
-  assert.deepEqual(leaf_steps(remapped.keymap.modes.media?.children["["]), [["page.send_key", "ArrowLeft", true]], "an unremapped key keeps the shipped bind");
+  assert.deepEqual(leaf_steps(remapped.keymap.modes.media?.children["]"]), [["page.send_key", "n", false, 78, ""]]);
+  assert.deepEqual(leaf_steps(remapped.keymap.modes.media?.children["["]), [["page.send_key", "ArrowLeft", true, 37, "#movie_player"]], "an unremapped key keeps the shipped bind");
 });
