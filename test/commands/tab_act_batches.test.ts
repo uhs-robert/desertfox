@@ -47,40 +47,60 @@ test("bookmarking a range with nothing new refuses and names the skipped count",
   assert.deepEqual(toasts, []);
 });
 
-// `bookmarks` maps an address to its nodes, `tab_urls` maps a tab id to the address the tab shows.
-function unbookmark_fake(bookmarks: Record<string, { id: string; unmodifiable?: string }[]>, tab_urls: Record<number, string>) {
+// `bookmarks` maps an address to its nodes. A search for an address in `refused_urls` rejects, as Firefox does for a file: page.
+function unbookmark_fake(bookmarks: Record<string, { id: string; unmodifiable?: string }[]>, refused_urls: string[] = []) {
   const removed: string[] = [];
   const toasts: string[] = [];
+  const searched: string[] = [];
   const deps = {
-    nodes_for_url: async (url: string) => (bookmarks[url] ?? []).map((node) => ({ ...node, url, type: "bookmark" })),
-    tab_url: async (tab_id: number) => tab_urls[tab_id],
+    nodes_for_url: async (url: string) => {
+      searched.push(url);
+      if (refused_urls.includes(url)) throw new Error("Type error for parameter query");
+      return (bookmarks[url] ?? []).map((node) => ({ ...node, url, type: "bookmark" }));
+    },
     remove: async (id: string) => void removed.push(id),
     toast: async (_ctx: CommandContext, _kind: string, message: string) => void toasts.push(message),
   } as unknown as BookmarkDeps;
-  return { remove_many: make_bookmark_handlers(deps).remove_many, removed, toasts };
+  return { remove_many: make_bookmark_handlers(deps).remove_many, removed, toasts, searched };
 }
 const tabs_of = (...ids: number[]) => ids.map((id) => ({ id, url: `https://t${id}.test/` }));
-const urls_of = (...ids: number[]) => Object.fromEntries(ids.map((id) => [id, `https://t${id}.test/`]));
 
 test("removing the bookmarks of a range removes every copy of each page, skips a page with none and a managed one, and counts both", async () => {
-  const { remove_many, removed, toasts } = unbookmark_fake({ "https://t1.test/": [{ id: "a" }, { id: "b" }], "https://t3.test/": [{ id: "m", unmodifiable: "managed" }] }, urls_of(1, 2, 3, 4));
+  const { remove_many, removed, toasts } = unbookmark_fake({ "https://t1.test/": [{ id: "a" }, { id: "b" }], "https://t3.test/": [{ id: "m", unmodifiable: "managed" }] });
   await remove_many(ctx, tabs_of(1, 2, 3, 4));
   assert.deepEqual(removed, ["a", "b"]);
   assert.deepEqual(toasts, ["Removed 2 bookmarks, skipped 3"]);
 });
 
-test("removing the bookmarks of tabs that show one address removes them once", async () => {
-  const { remove_many, removed, toasts } = unbookmark_fake({ "https://t1.test/": [{ id: "a" }] }, { 1: "https://t1.test/", 2: "https://t1.test/" });
+test("removing the bookmarks of tabs that show one address removes them once, and a managed copy beside an own one is not counted", async () => {
+  const { remove_many, removed, toasts } = unbookmark_fake({ "https://t1.test/": [{ id: "a" }, { id: "m", unmodifiable: "managed" }] });
   await remove_many(ctx, [{ id: 1, url: "https://t1.test/" }, { id: 2, url: "https://t1.test/" }]);
   assert.deepEqual(removed, ["a"]);
   assert.deepEqual(toasts, ["Removed 1 bookmark"]);
 });
 
+test("a browser page is skipped before any search, and a search Firefox refuses counts as no bookmark, so every other page still loses its bookmarks", async () => {
+  const { remove_many, removed, toasts, searched } = unbookmark_fake({ "https://t1.test/": [{ id: "a" }], "https://t3.test/": [{ id: "c" }] }, ["https://t2.test/"]);
+  const tabs = [...tabs_of(1, 2, 3), { id: 4, url: "about:preferences" }, { id: 5, url: "about:home" }];
+  await remove_many(ctx, tabs);
+  assert.deepEqual(removed, ["a", "c"]);
+  assert.deepEqual(toasts, ["Removed 2 bookmarks, skipped 3"]);
+  assert.ok(!searched.some((url) => url.startsWith("about:")), "no search for a browser page");
+});
+
+test("a tab that navigated keeps the bookmarks of its new page: the address read with the selection is the one removed", async () => {
+  const { remove_many, removed } = unbookmark_fake({ "https://old.test/": [{ id: "old" }], "https://new.test/": [{ id: "new" }] });
+  await remove_many(ctx, [{ id: 1, url: "https://old.test/" }]);
+  assert.deepEqual(removed, ["old"]);
+});
+
 test("removing the bookmarks of a range with none refuses: a single page says why, many pages count the skips", async () => {
-  const none = unbookmark_fake({}, urls_of(1, 2));
+  const none = unbookmark_fake({});
   await assert.rejects(none.remove_many(ctx, tabs_of(1)), (error) => error instanceof RuntimeRefusal && error.message === "No bookmark for this page");
   await assert.rejects(none.remove_many(ctx, tabs_of(1, 2)), (error) => error instanceof RuntimeRefusal && error.message === "Nothing to remove, 2 skipped");
-  const managed = unbookmark_fake({ "https://t1.test/": [{ id: "m", unmodifiable: "managed" }] }, urls_of(1));
+  const browser_page = unbookmark_fake({});
+  await assert.rejects(browser_page.remove_many(ctx, [{ id: 1, url: "about:home" }]), (error) => error instanceof RuntimeRefusal && error.message === "No bookmark for this page");
+  const managed = unbookmark_fake({ "https://t1.test/": [{ id: "m", unmodifiable: "managed" }] });
   await assert.rejects(managed.remove_many(ctx, tabs_of(1)), (error) => error instanceof RuntimeRefusal && /managed/.test(error.message));
   assert.deepEqual([none.removed, none.toasts, managed.removed], [[], [], []]);
 });

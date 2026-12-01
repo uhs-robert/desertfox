@@ -236,7 +236,7 @@ export async function run_cases(context) {
   });
 
   // The actions that run Firefox's own tab, bookmark and clipboard code, which the unit tests of tab.act fake. Each runs on a range of the second and third tab.
-  await run_case("m, r, R, yy, ym, ba, bd, gA, gd, u, U and J act on the two tabs of a range and end it", async () => {
+  await run_case("m, r, R, yy, ym, ba, bd, gA, gd, u and U act on the two tabs of a range and end it, K moves them and J moves the focused tab", async () => {
     // The blank tab goes, so the second and third tab are web pages and yy and b have two addresses to act on.
     // It opens from the browser, because a page opened by the harness waits for the focus, which the strip holds.
     await chrome(`(async () => { const w = ${W}; const web = w.gBrowser.tabs.map((tab) => tab.linkedBrowser.currentURI.spec).find((spec) => spec.startsWith("http")); w.gBrowser.addTab(web.replace(/id=[^&]*/, "id=p56r_w1"), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);

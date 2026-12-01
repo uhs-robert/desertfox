@@ -11,8 +11,8 @@ import { browser_copy_tabs_deps, copy_listed_tabs } from "./copy_tabs.ts";
 import type { CopyTabsDeps } from "./copy_tabs.ts";
 import { find_container_store_id, resolve_container_store_id } from "./open_target.ts";
 import type { FindContainerStoreId } from "./open_target.ts";
-import { nearest_tab } from "./tab.ts";
-import { browser_discard_deps, describe_result, set_unloaded } from "../background/tab_discard.ts";
+import { nearest_tab, report_loaded } from "./tab.ts";
+import { browser_discard_deps, set_unloaded } from "../background/tab_discard.ts";
 import type { DiscardDeps } from "../background/tab_discard.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import type { ToastKind } from "../shared/messages/index.ts";
@@ -94,11 +94,7 @@ export function make_tab_act_handler(deps: TabActDeps) {
   async function change_loaded(ctx: CommandContext, window_id: number, tabs: ActTab[], unloaded: boolean): Promise<void> {
     const active = tabs.find((tab) => tab.active);
     const result = await set_unloaded(deps.discard, tabs.map((tab) => tab.id), unloaded, active ? { leave_active: active.id } : {});
-    const message = describe_result(unloaded ? "unloaded" : "loaded", result);
-    if (result.changed.length === 0) throw new RuntimeRefusal(message);
-    // The command's own tab may have just unloaded, and a discarded tab shows no toast.
-    const shown = (await deps.window_tabs(window_id)).find((tab) => tab.active);
-    await deps.toast(shown ? { ...ctx, tab_id: shown.id, frame_id: 0 } : ctx, result.skipped.length === 0 ? "success" : "warning", message);
+    await report_loaded(deps, ctx, window_id, unloaded ? "unloaded" : "loaded", result);
   }
 
   // A tab in no group is left out. Pinned tabs hold no group, so they are left out too.
@@ -207,7 +203,7 @@ const handler = make_tab_act_handler(browser_tab_act_deps);
 
 define("tab.act", {
   label: "Act on the selected tabs",
-  intent: `Act on the selected tabs. They are the tab range of the focused vertical tab strip, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab, and with hard it skips the cache. Unload and load unload or load each tab, as tab.unload does: an audible tab is skipped, and the active tab unloads after the focus moves to another loaded tab. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Ungroup takes each grouped tab out of its group and skips a tab with no group. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder. Unbookmark removes the bookmarks of each tab's page and skips a page with none and a managed bookmark. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. Reopen takes at most ${CLOSE_LIMIT} tabs unless force is on. A private window is refused. Workspace sends the tabs to the named workspace, or starts one of that name. The window stays on its workspace unless follow is on or no tab is left there. A workspace that another window hides takes the tabs there. Follow is refused for it, and the window shows the workspace used last when no tab is left. Pinned tabs show in every workspace and are skipped, and a tab leaves its group unless the whole group of two or more goes. One tab of a split view is refused. A workspace that another window shows, the workspace the tabs are in and a private window are refused. Workspace new sends the tabs to a new workspace by the same rules. With no name it gets the next free number, and a name another workspace holds is refused.`,
+  intent: `Act on the selected tabs. They are the tab range of the focused vertical tab strip, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab, and with hard it skips the cache. Unload and load unload or load each tab, as tab.unload does: an audible tab is skipped, and the active tab unloads after the focus moves to another loaded tab, or stays loaded and is counted as skipped when no other loaded tab is outside the selection. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Ungroup takes each grouped tab out of its group and skips a tab with no group. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder. Unbookmark removes the bookmarks of each tab's page and skips a page with none and a managed bookmark. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. Reopen takes at most ${CLOSE_LIMIT} tabs unless force is on. A private window is refused. Workspace sends the tabs to the named workspace, or starts one of that name. The window stays on its workspace unless follow is on or no tab is left there. A workspace that another window hides takes the tabs there. Follow is refused for it, and the window shows the workspace used last when no tab is left. Pinned tabs show in every workspace and are skipped, and a tab leaves its group unless the whole group of two or more goes. One tab of a split view is refused. A workspace that another window shows, the workspace the tabs are in and a private window are refused. Workspace new sends the tabs to a new workspace by the same rules. With no name it gets the next free number, and a name another workspace holds is refused.`,
   params: [
     {
       name: "action",

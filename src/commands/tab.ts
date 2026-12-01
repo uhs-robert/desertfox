@@ -67,6 +67,14 @@ type CloseSide = "none" | "all_before" | "all_after" | "focus_previous" | "site"
 
 type Position = { tabs: TabInfo[]; current: TabInfo };
 
+// The toast goes to the tab that is active now: the command's own tab may have just unloaded, and a discarded tab shows nothing.
+export async function report_loaded(deps: { discard: Pick<DiscardDeps, "tabs_in_window">; toast: TabDeps["toast"] }, ctx: CommandContext, window_id: number, verb: "unloaded" | "loaded", result: SetUnloadedResult): Promise<void> {
+  const message = describe_result(verb, result);
+  if (result.changed.length === 0) throw new RuntimeRefusal(message);
+  const active = (await deps.discard.tabs_in_window(window_id)).find((tab) => tab.active);
+  await deps.toast(active ? { ...ctx, tab_id: active.id, frame_id: 0 } : ctx, result.skipped.length === 0 ? "success" : "warning", message);
+}
+
 export function make_tab_handlers(deps: TabDeps) {
   async function position_of(ctx: CommandContext): Promise<Position> {
     if (ctx.window_id === undefined) throw new RuntimeRefusal("No window");
@@ -137,15 +145,7 @@ export function make_tab_handlers(deps: TabDeps) {
           : unpinned.filter((tab) => (args.side === "all_before" ? tab.index < subject.index : tab.index > subject.index))
     ).map((tab) => tab.id);
     const result = await set_unloaded(deps.discard, ids, unloaded, ctx.tab_id === undefined ? {} : { leave_active: ctx.tab_id });
-    await report(ctx, window_id, unloaded ? "unloaded" : "loaded", result);
-  }
-
-  // The toast goes to the tab that is active now: the command's own tab may have just unloaded, and a discarded tab shows nothing.
-  async function report(ctx: CommandContext, window_id: number, verb: "unloaded" | "loaded", result: SetUnloadedResult): Promise<void> {
-    const message = describe_result(verb, result);
-    if (result.changed.length === 0) throw new RuntimeRefusal(message);
-    const active = (await deps.discard.tabs_in_window(window_id)).find((tab) => tab.active);
-    await deps.toast(active ? { ...ctx, tab_id: active.id, frame_id: 0 } : ctx, result.skipped.length === 0 ? "success" : "warning", message);
+    await report_loaded(deps, ctx, window_id, unloaded ? "unloaded" : "loaded", result);
   }
 
   return {
