@@ -1,5 +1,5 @@
 // Key test cases of the workspace commands: the first new, a tab opened in a workspace, switch,
-// a hidden tab that something else activates, and rename. run.mjs calls run_cases with its helpers.
+// a hidden tab that something else activates, rename, and the keys that send tabs (wm, tgw, wm and wn in a tab range). run.mjs calls run_cases with its helpers.
 
 import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
@@ -147,10 +147,12 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     });
   });
 
-  await run_case("wn starts a workspace with a default name, wr renames it and wx closes it", async () => {
+  await run_case("wn asks for a name and an empty line starts a workspace with a default name, wr renames it and wx closes it", async () => {
     await open_page("page", "p58_wor", { new_tab: true });
     const names_before = (await read_window()).names;
     await press_keys("wn");
+    await wait_cmdline((line) => line.open && line.ready && line.value === "workspace.new ", "the name prompt to open");
+    await press_keys("-k", "Return");
     // An unnamed workspace is called by its number, the lowest no open workspace holds.
     let fresh;
     await poll_until("the new workspace named by its number", async () => {
@@ -208,6 +210,129 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     expect(pinned.active && !pinned.hidden && !sent.highlighted, `pinned ${JSON.stringify(pinned)}, sent ${JSON.stringify(sent)}, spare ${spare}`);
     await in_background(`browser.tabs.update(${pinned.id}, { pinned: false })`);
     await clear_notices();
+  });
+
+  await run_case("tw is no key, and wm asks for a workspace and sends the current tab alone, which the window leaves in view of the rest", async () => {
+    await press_keys("w2");
+    await settle_focus();
+    await open_page("page", "p58_stay", { new_tab: true });
+    await open_page("page", "p58_go", { new_tab: true });
+    // The w of tw starts a sequence of its own, as after any first key that nothing follows.
+    await press_keys("tw");
+    await settle_focus();
+    const after_tw = await wait_cmdline(() => true, "the line state after tw");
+    await press_keys("-k", "Escape");
+    expect(!after_tw.open && (await read_tab("p58_go")).hidden === false, `tw opened a line or sent the tab: ${JSON.stringify(after_tw)}`);
+    await wait_cmdline((line) => !line.open, "no line");
+    const { active: shown } = await read_window();
+    await press_keys("wm");
+    await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open");
+    await type_in_line("1", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("#1"), what: "the row of workspace 1" });
+    await press_keys("-k", "Return");
+    await poll_until("the tab to hide in workspace 1", async () => {
+      const now = await read_window();
+      return tab_with(now, "p58_go")?.hidden === true && tab_with(now, "p58_go").workspace === now.ids["1"] && tab_with(now, "p58_stay")?.hidden === false && now.active === shown;
+    });
+    await settle_focus();
+  });
+
+  await run_case("wm with a typed new name starts a workspace with the tab, and Escape sends nothing", async () => {
+    await open_page("page", "p58_fresh", { new_tab: true });
+    await press_keys("wm");
+    await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open");
+    await close_cmdline();
+    await settle_focus();
+    expect((await read_tab("p58_fresh")).hidden === false, "Escape sent the tab");
+    await press_keys("wm");
+    await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open");
+    await type_in_line("p58 new one");
+    await press_keys("-k", "Return");
+    await poll_until("the tab to hide in the new workspace", async () => {
+      const now = await read_window();
+      return now.ids["p58 new one"] !== undefined && tab_with(now, "p58_fresh")?.workspace === now.ids["p58 new one"] && tab_with(now, "p58_fresh").hidden;
+    });
+    await settle_focus();
+  });
+
+  await run_case("tgw sends the tab's group to a workspace and keeps a group of one tab a group", async () => {
+    await open_page("page", "p58_group", { new_tab: true });
+    const group = await in_background(`browser.tabs.group({ tabIds: [${(await read_tab("p58_group")).id}] })`);
+    await press_keys("tgw");
+    await wait_cmdline((line) => line.open && line.value === "tabgroup.workspace ", "the group's send picker to open");
+    await type_in_line("1", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("#1"), what: "the row of workspace 1" });
+    await press_keys("-k", "Return");
+    await poll_until("the group to hide in workspace 1", async () => {
+      const now = await read_window();
+      return tab_with(now, "p58_group")?.hidden === true && tab_with(now, "p58_group").workspace === now.ids["1"];
+    });
+    expect((await read_tab("p58_group")).group === group, `the tab left its group: ${JSON.stringify(await read_tab("p58_group"))}`);
+    await settle_focus();
+  });
+
+  const badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
+  const selected = () => in_background(`browser.tabs.query({ currentWindow: true, highlighted: true }).then((tabs) => tabs.map((tab) => tab.url.replace(/.*id=/, "")))`);
+  const range_of_two = async (first, second) => {
+    await open_page("page", first, { new_tab: true });
+    await open_page("page", second, { new_tab: true });
+    await press_keys("gv");
+    await poll_until("the range mode", async () => (await badge()) === "TAB VISUAL");
+    await press_keys("k");
+    await poll_until("a range of two tabs", async () => (await selected()).length === 2);
+  };
+
+  await run_case("wm in a tab range ends the range, Escape keeps the tabs selected, and a wm on them sends both once", async () => {
+    await range_of_two("p58_r1", "p58_r2");
+    await press_keys("wm");
+    await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open over the range");
+    expect((await selected()).join() === "p58_r1,p58_r2", `the line took the selection: ${await selected()}`);
+    const records = await in_background(`browser.storage.session.get(null).then((all) => Object.keys(all).filter((key) => key.startsWith("desertfox_tab_visual")).length)`);
+    expect(records === 0, `${records} range records are left`);
+    await close_cmdline();
+    await poll_until("normal mode", async () => (await badge()) === "NORMAL");
+    expect((await selected()).join() === "p58_r1,p58_r2", `Escape cleared the selection: ${await selected()}`);
+    await settle_focus();
+    await press_keys("wm");
+    await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open on the kept tabs");
+    await type_in_line("1", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("#1"), what: "the row of workspace 1" });
+    await press_keys("-k", "Return");
+    await poll_until("both tabs to hide in workspace 1", async () => {
+      const now = await read_window();
+      return ["p58_r1", "p58_r2"].every((tag) => tab_with(now, tag)?.hidden === true && tab_with(now, tag).workspace === now.ids["1"]);
+    });
+    expect((await read_window()).tabs.filter((tab) => /p58_r[12]/.test(tab.url)).length === 2, "a tab was lost or doubled");
+    await settle_focus();
+  });
+
+  await run_case("wn in a tab range asks for a name with no list and sends the tabs to the new workspace, and an empty line makes an unnamed one", async () => {
+    for (const [name, first, second] of [["read later", "p58_n1", "p58_n2"], ["", "p58_n3", "p58_n4"]]) {
+      await range_of_two(first, second);
+      const { names: before, active } = await read_window();
+      await press_keys("wn");
+      const line = await wait_cmdline((now) => now.open && now.ready && now.value === "tab.act --workspace-new ", "the name prompt to open");
+      expect(line.row_texts.length === 0, `the name prompt lists ${JSON.stringify(line.row_texts)}`);
+      if (name !== "") await type_in_line(name);
+      await press_keys("-k", "Return");
+      await poll_until("both tabs to hide in the new workspace", async () => {
+        const now = await read_window();
+        const fresh = now.names.filter((each) => !before.includes(each));
+        return fresh.length === 1 && (name === "" ? /^\d+$/.test(fresh[0]) : fresh[0] === name) && now.active === active && [first, second].every((tag) => tab_with(now, tag)?.hidden === true && tab_with(now, tag).workspace === now.ids[fresh[0]]);
+      });
+      await settle_focus();
+    }
+  });
+
+  await run_case("the w group of a tab range lists wn and wm only", async () => {
+    await range_of_two("p58_g1", "p58_g2");
+    const panel = () => in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.textContent ?? ""`);
+    await press_keys("w");
+    await poll_until("the range's w panel", async () => /New workspace with the tabs/.test(await panel()), { timeout_ms: 5000 });
+    const text = await panel();
+    expect(/Move the tabs to a workspace/.test(text) && !/Close workspace|Rename workspace|Open workspace|Workspace 1/.test(text), `the panel reads ${text}`);
+    await press_keys("-k", "Escape");
+    await press_keys("-k", "Escape");
+    await poll_until("normal mode", async () => (await badge()) === "NORMAL");
+    await in_background(`browser.tabs.query({ currentWindow: true }).then((tabs) => browser.tabs.remove(tabs.filter((tab) => /p58_g[12]/.test(tab.url)).map((tab) => tab.id)))`);
+    await settle_focus();
   });
 
   // The numbers of the workspaces and the one the window shows, by name.

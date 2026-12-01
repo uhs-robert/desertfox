@@ -26,7 +26,7 @@ function make(tabs: VisualTab[], collapsed: number[] = [], record?: RangeRecord,
 }
 
 const five = (active = 3) => [1, 2, 3, 4, 5].map((id) => tab(id, { active: id === active }));
-const run = (handler: ReturnType<typeof make>["handler"], action: "start" | "start_marked" | "down" | "up" | "first" | "last" | "end", count = 1) => handler.run(1, { action, count });
+const run = (handler: ReturnType<typeof make>["handler"], action: "start" | "start_marked" | "down" | "up" | "first" | "last" | "end" | "keep", count = 1) => handler.run(1, { action, count });
 
 test("the visible order skips hidden tabs and tabs of a collapsed group, but keeps the active tab", () => {
   const tabs = [tab(1), tab(2, { hidden: true }), tab(3, { group_id: 9 }), tab(4, { group_id: 9, active: true }), tab(5)];
@@ -293,4 +293,70 @@ test("start_marked with no marks is a plain start, and moves typed faster than t
   const { handler, selected } = make(five().map((one) => ({ ...one, highlighted: one.id === 1 })));
   await Promise.all([run(handler, "start_marked"), run(handler, "down"), run(handler, "down"), run(handler, "up")]);
   assert.deepEqual(selected(), [1, 3, 4]);
+});
+
+const ended = (error: unknown) => error instanceof RuntimeRefusal && /The tab range has ended/.test(error.message);
+
+test("keep ends the range and leaves its tabs and marks selected, so the ends and moves that come late change nothing", async () => {
+  const tabs = five().map((one) => (one.id === 1 ? { ...one, highlighted: true } : one));
+  const { handler, record, selected, log } = make(tabs);
+  await run(handler, "start_marked");
+  await run(handler, "down");
+  await run(handler, "keep");
+  assert.equal(record(), undefined);
+  log.length = 0;
+  // The mode's exit, a focus move out of the strip and a late motion.
+  await handler.run(1, { action: "end" }, { tab_id: 3 });
+  await run(handler, "end");
+  await run(handler, "down");
+  assert.deepEqual([log, selected()], [[], [1, 3, 4]]);
+});
+
+test("keep waits for the move typed before it", async () => {
+  const { handler, record, selected } = make(five());
+  await Promise.all([run(handler, "start"), run(handler, "down", 2), run(handler, "keep")]);
+  assert.deepEqual([record(), selected()], [undefined, [3, 4, 5]]);
+});
+
+test("keep refuses with no range, after another route ended it, and twice, and touches no tab", async () => {
+  const { handler, log, selected } = make(five());
+  await assert.rejects(run(handler, "keep"), ended);
+  await run(handler, "start");
+  await run(handler, "down");
+  await run(handler, "end");
+  log.length = 0;
+  await assert.rejects(run(handler, "keep"), ended);
+  await run(handler, "start");
+  await run(handler, "keep");
+  await assert.rejects(run(handler, "keep"), ended);
+  assert.deepEqual([log, selected()], [[], [3]]);
+});
+
+test("a late keep of another tab, or of a range whose anchor is not the active tab, leaves the range alone", async () => {
+  const other = make(five(), [], { anchor: 3, cursor: 4 });
+  await assert.rejects(other.handler.run(1, { action: "keep" }, { tab_id: 1 }), ended);
+  assert.deepEqual(other.record(), { anchor: 3, cursor: 4 });
+  const stale = make(five(4), [], { anchor: 3, cursor: 5 });
+  await assert.rejects(run(stale.handler, "keep"), ended);
+  assert.deepEqual(stale.record(), { anchor: 3, cursor: 5 });
+});
+
+test("a keep settles its own run, so the line it opened can act while the run still waits on it", async () => {
+  const { handler } = make(five(), [], { anchor: 3, cursor: 4 }, 5000);
+  const noted_run = handler.note_run(3);
+  handler.answered(noted_run, new Promise(() => undefined));
+  await handler.run(1, { action: "keep" }, { tab_id: 3, noted_run });
+  const started_ms = Date.now();
+  await handler.idle(3);
+  assert.ok(Date.now() - started_ms < 1000, "the action waited on its own run");
+});
+
+test("a new range after a keep starts from the kept selection in the strip and from the active tab alone on a page", async () => {
+  const tabs = five().map((one) => (one.id === 4 ? { ...one, highlighted: true } : one));
+  const kept = make(tabs);
+  await run(kept.handler, "start_marked");
+  assert.deepEqual(kept.record(), { anchor: 3, cursor: 3, marks: [4] });
+  await run(kept.handler, "keep");
+  await run(kept.handler, "start");
+  assert.deepEqual([kept.record(), kept.selected()], [{ anchor: 3, cursor: 3 }, [3]]);
 });

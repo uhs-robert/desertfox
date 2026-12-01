@@ -101,7 +101,7 @@ import {
 import { DEFAULT_SETTINGS, DEFAULT_TOAST_ERROR_MS, DEFAULT_TOAST_MS } from "../shared/default_settings.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
 import { keymap_while_recording } from "../shared/macro_stop_key.ts";
-import { address_trees_of_keymap, HINT_LINE_WORD, MODE_COMMAND_ID, native_allowed_by, native_leaf, page_hint_action_of, plain_leaf, range_run_of, scope_tree_of } from "../shared/browser_module_scope.ts";
+import { address_trees_of_keymap, HINT_LINE_WORD, MODE_COMMAND_ID, native_allowed_by, native_leaf, page_hint_action_of, range_run_of, scope_tree_of } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { grab_rows_of } from "./browser_module_grab_keys.ts";
@@ -204,7 +204,8 @@ export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args
       return;
     }
     const run = range_run_of(keymap, "tab_visual", keys);
-    if (!run || !plain_leaf(node) || !node.steps.every(({ invocation }) => check_args(invocation.id, invocation.args))) return;
+    // The prompted step's args are checked once the line has its text.
+    if (!run || node?.kind !== "leaf" || !node.steps.every(({ invocation }) => invocation === run.line || check_args(invocation.id, invocation.args))) return;
     const reopens = node.steps.some(({ invocation }) => invocation.id === "tab.act" && invocation.args?.["action"] === "reopen");
     (reopens ? container_rows : rows).push({ keys, kind: run.kind });
   };

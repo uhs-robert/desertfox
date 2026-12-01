@@ -7,6 +7,7 @@ import type { CommandContext } from "../../src/shared/command.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { parse_command_line } from "../../src/shared/registry/command_line.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
+import { print_command } from "../../src/shared/registry/print_command.ts";
 import "../../src/background/command_modules.ts";
 
 const ctx = { tab_id: 3, window_id: 5 } as CommandContext;
@@ -44,7 +45,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     },
     copy: async (_ctx, ids, format) => void log.push(`copy ${ids.join(",")} ${format}`),
     attach: async (_ctx, ids) => void log.push(`attach ${ids.join(",")}`),
-    send_to_workspace: async (_ctx, ids, name, follow) => void log.push(`send ${ids.join(",")} to ${name}${follow ? " and follow" : ""}`),
+    send_to_workspace: async (_ctx, ids, name, { follow, starts }) => void log.push(`send ${ids.join(",")} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}`),
     bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
     show_another_workspace: async (id) => (log.push(`show another in ${id}`), has_other_workspace),
   };
@@ -213,12 +214,31 @@ test("workspace sends the visible selected tabs by name, and follow goes with it
   await assert.rejects(make(strip(4).map((one) => (one.id === 2 ? { ...one, hidden: true } : one)), [2]).run(ctx, { action: "workspace", workspace: "mail" }), refused(/No tabs selected/));
 });
 
+test("workspace_new sends the visible selected tabs to a new workspace, with no name too", async () => {
+  const { run, log } = make(strip(4).map((one) => (one.id === 2 ? { ...one, hidden: true } : one)), [2, 3, 4]);
+  await run(ctx, { action: "workspace_new", workspace: "" });
+  await run(ctx, { action: "workspace_new", workspace: "read later", follow: true });
+  assert.deepEqual(log, ["send 3,4 to new ", "send 3,4 to new read later and follow"]);
+  const command = registry.get("tab.act")!;
+  const typed = (line: string) => {
+    const parsed = parse_command_line(registry, line);
+    const checked = parsed.kind === "invocation" ? check_args(command, parsed.invocation.args ?? {}) : undefined;
+    return checked?.ok ? checked.args["workspace"] : undefined;
+  };
+  assert.deepEqual([typed("tab.act --workspace-new"), typed("tab.act --workspace-new read later"), typed("tab.act --workspace-new -- -x"), typed("tab.act --workspace")], ["", "read later", undefined, undefined]);
+});
+
+test("the prompts of wm and wn open with the name left to type", () => {
+  for (const [action, text] of [["workspace", "tab.act --workspace "], ["workspace_new", "tab.act --workspace-new "]]) assert.equal(print_command(registry.get("tab.act")!, { action }, { open_param: "workspace" }), text);
+});
+
 test("the typed workspace action takes a name of several words, needs one, and takes no flag of the other actions", () => {
   const command = registry.get("tab.act")!;
   assert.deepEqual(parse_command_line(registry, "tab.act --workspace --follow read later"), { kind: "invocation", invocation: { id: "tab.act", args: { action: "workspace", follow: true, workspace: "read later" } } });
   assert.equal(check_args(command, { action: "workspace" }).ok, false);
   assert.equal(check_args(command, { action: "workspace", workspace: " -x" }).ok, false);
   assert.equal(check_args(command, { action: "workspace", workspace: "mail", follow: true }).ok, true);
+  assert.equal(check_args(command, { action: "workspace_new", workspace: "mail", follow: true }).ok, true);
   assert.equal(check_args(command, { action: "workspace", workspace: "mail", force: true }).ok, false);
   assert.equal(check_args(command, { action: "pin", workspace: "mail" }).ok, false);
   assert.equal(check_args(command, { action: "pin", follow: true }).ok, false);

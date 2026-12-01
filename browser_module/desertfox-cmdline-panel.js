@@ -5,7 +5,7 @@
 // so no other copy of the page can act as the panel.
 // Over DevTools it opens for the tab the toolbox inspects, in the browser window of a docked toolbox or of a toolbox in a tab, anchored to the tab's whole browser container. A toolbox in a tab names the tab in its address, which the core reads (`tab_of_toolbox_address`).
 // From a DevTools window of its own it opens over the inspected tab's page, in that tab's browser window, and the focus goes back to the DevTools window when the line closes.
-// The strip find line (`strip: 1`) opens the same way over the tab in front, and Escape or Enter gives the focus back to the strip item that had it.
+// A line of the vertical tab strip, its find or the line of a tab range (`strip: 1`), opens the same way over the tab in front, and Escape or Enter gives the focus back to the strip item that had it.
 // The tab comes from DevToolsShim's public calls, by the window that has the focus, so the request still names nothing but the tab.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process.
 
@@ -104,7 +104,7 @@
       panel.style.setProperty("--panel-box-shadow-margin", "0px", "important");
     }
 
-    // `from_strip` is the strip find line: the focus goes back to the strip item that had it, as it does to a DevTools element.
+    // `from_strip` is a line of the strip, its find or the line of a tab range: the focus goes back to the strip item that had it, as it does to a DevTools element.
     function open(win, extension, devtools, devtools_window, from_strip = false) {
       const doc = win.document;
       const popup_set = doc.getElementById("mainPopupSet");

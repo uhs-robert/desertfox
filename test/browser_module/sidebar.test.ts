@@ -3200,6 +3200,26 @@ test("a two-key tab row with marks takes the sidebar's held g", async () => {
   assert.deepEqual(runs(), [{ keys: "v" }, { keys: "g a" }]);
 });
 
+test("the first key of a two-key tab row with marks shows as the range's pending key until its second key, a key off the row or a focus move", async () => {
+  const ends: [string, (env: ReturnType<typeof marks_setup>) => unknown][] = [
+    ["wm", (env) => env.press("m")],
+    ["Escape", (env) => env.press("Escape")],
+    ["a tab switch", (env) => env.strip_events.fire("TabSelect", key_event("TabSelect"))],
+    ["a focus move", (env) => env.focus(env.page)],
+  ];
+  for (const [why, end] of ends) {
+    const env = marks_setup({ written: range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS.filter(({ keys }) => keys[0] !== "w"), { keys: ["w", "m"], kind: "act" }] }) });
+    env.at("t1", "t3");
+    env.press("Space");
+    assert.ok(env.press("w").prevented);
+    assert.deepEqual(pending_of(env), { keys: ["w"], source: "range" }, why);
+    await end(env);
+    assert.equal(pending_of(env), null, why);
+    await settle();
+    assert.deepEqual(env.runs(), why === "wm" ? [{ keys: "v" }, { keys: "w m" }] : [], why);
+  }
+});
+
 test("with no mark row in the table the tab keys keep their old meaning even with a selection", async () => {
   const env = marks_setup({ written: range_state() });
   env.at("t1", "t3");
