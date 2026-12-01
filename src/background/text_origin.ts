@@ -20,10 +20,12 @@ export function is_other_addon_page(address: string | undefined, own_base: strin
 
 // The origin of a message by what the browser says of its sender, never by the message. Undefined for a sender with no tab.
 // A frame also counts by its tab's page, because text crosses frames: the command line is DesertFox's own frame in the page, and a frame that holds the hint keys copies for the page around it.
+// A negative frame id is a panel or popup of another add-on (`surfaces.ts`), so neither its address nor its tab can say otherwise.
 // The top frame counts by its own address only: its tab can show the next page by the time the message is read.
 export function text_origin_of(sender: TextSender, own_base: string): TextOrigin | undefined {
   if (!sender.tab) return undefined;
-  const from_addon = is_other_addon_page(sender.url, own_base) || (sender.frameId !== 0 && is_other_addon_page(sender.tab.url, own_base));
+  const is_surface = (sender.frameId ?? 0) < 0;
+  const from_addon = is_surface || is_other_addon_page(sender.url, own_base) || (sender.frameId !== 0 && is_other_addon_page(sender.tab.url, own_base));
   return { is_private: sender.tab.incognito, from_addon };
 }
 

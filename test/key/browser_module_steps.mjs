@@ -168,7 +168,17 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     await poll_until("the launcher to hide", () => chrome(`(async () => ${W}.SidebarController.launcherVisible === false)()`));
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; w.focus(); w.gBrowser.selectedBrowser.focus(); })()`);
   };
-  return { turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
+  // Runs `body` with the module blind to the state's devtools rows, as with an extension that sends none, so the pushed table runs. The extension writes the rows back on any sync, so the read is cut and not the state.
+  async function without_devtools_rows(body) {
+    await chrome(`(async () => { const core = Services.desertfox_browser_module; const read = core.keymap_mode_rows; Services.desertfox_key_test_rows = read; core.keymap_mode_rows = (win, mode) => (mode === "devtools" ? undefined : read(win, mode)); })()`);
+    try {
+      await body();
+    } finally {
+      await chrome(`(async () => { Services.desertfox_browser_module.keymap_mode_rows = Services.desertfox_key_test_rows; delete Services.desertfox_key_test_rows; })()`);
+    }
+  }
+
+  return { without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.

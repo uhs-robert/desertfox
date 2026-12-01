@@ -93,3 +93,43 @@ test("the background hands the editor's results to send_editor_done", async () =
   const { readFileSync } = await import("node:fs");
   assert.match(readFileSync(new URL("../../src/background/main.ts", import.meta.url), "utf8"), /send_done: send_editor_done,/);
 });
+
+test("a negative frame goes to its surface alone, over a live tab, a locked tab and no tab, and never to the tab", async () => {
+  const tabs = (globalThis as unknown as { browser: { tabs: Record<string, unknown> } }).browser.tabs;
+  const injected: unknown[] = [];
+  tabs.executeScript = async (...args: unknown[]) => void injected.push(args);
+  tabs.get = async (tab_id: number) => void injected.push(["tabs.get", tab_id]);
+  const route = { is_locked_tab: async () => true, send_to_locked_tab: async () => assert.fail("the locked page") };
+  const to_surface: unknown[][] = [];
+  const live = { on: true };
+  reach_locked_tabs({
+    ...route,
+    send_to_surface: async (frame_id, message) => {
+      to_surface.push([frame_id, message]);
+      if (!live.on) throw new Error("the page went away");
+      return "from the surface";
+    },
+    is_live_surface: async () => live.on,
+  });
+  const { make_router_deps } = await import("../../src/background/browser_deps.ts");
+  const deps = make_router_deps(async () => ({}) as never, {} as never);
+  sent.length = 0;
+  for (const tab_id of [1, 7, 9]) {
+    assert.equal(await send_to_tab(tab_id, { type: "get_selection" }, -44), "from the surface");
+    assert.equal(await has_content_script(tab_id, -44), true);
+    assert.equal(await deps.ask_selection(tab_id, -44), "from the surface");
+  }
+  assert.ok(to_surface.every(([frame_id]) => frame_id === -44));
+  live.on = false;
+  for (const tab_id of [1, 7, 9]) {
+    await assert.rejects(send_to_tab(tab_id, { type: "ping" }, -44), /went away/);
+    assert.equal(await has_content_script(tab_id, -44), false);
+    assert.equal(await deps.ask_selection(tab_id, -44), undefined, "no bundle load and no read of the tab by the module");
+  }
+  // Before the module is wired, and over the one frame id below the panel's that names no surface.
+  reach_locked_tabs(route as never);
+  await assert.rejects(send_to_tab(1, { type: "ping" }, -44));
+  assert.equal(await has_content_script(1, -44), false);
+  await assert.rejects(send_to_tab(1, { type: "ping" }, -2));
+  assert.deepEqual([sent, injected], [[], []]);
+});

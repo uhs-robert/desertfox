@@ -10,6 +10,7 @@ import { window_chord_problem } from "../keys/window_chord.ts";
 import { WINDOW_COMMAND_ID } from "../window_table.ts";
 import { captured_key_param, find_param, source_text, without_param } from "../registry/params.ts";
 import { check_args, create_registry, DefineError, type Registry } from "../registry/index.ts";
+import { devtools_key_problem } from "../keys/compiler.ts";
 import { COUNT_MODES } from "../keys/matcher.ts";
 import type { BoundInvocation, Prompt } from "../invocation.ts";
 import type { Modifier } from "../keymap.ts";
@@ -296,6 +297,9 @@ export function check_config(merged: MergedData, registry: Registry, problems: s
       const error = key_error(mode, sequence);
       if (error) problems.push(`${location}: ${error}`);
       if (binding === null) continue;
+      // The compiler skips such a key with the same words.
+      const own_key_problem = mode === "devtools" && !error ? devtools_key_problem(parse_sequence(sequence).tokens ?? []) : undefined;
+      if (own_key_problem !== undefined) warnings.push(`${location}: ${own_key_problem}`);
       const invocations = Array.isArray(binding) ? binding : [binding];
       if (mode === "window" && invocations.length > 1) problems.push(`${location}: a window key runs one command`);
       for (const invocation of invocations) {

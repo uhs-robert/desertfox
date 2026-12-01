@@ -568,8 +568,9 @@ export async function run_cases(context) {
       expect(copy_label !== null, "the web link got no copy label");
       await press_keys(...copy_label.split(""));
       await poll_until("the copy", async () => (await chrome(clipboard_text)) === href, { timeout_ms: 5000 });
-      // The register write follows the clipboard and the toast follows it. The case waits for the write, so nothing of the copy runs on into the next case's key probe.
       await poll_until("the unnamed register", async () => (await in_background(`browser.storage.session.get("desertfox_unnamed_register").then((all) => JSON.stringify(Object.values(all)).includes(${JSON.stringify(href)}))`)) === true, { timeout_ms: 5000 });
+      // The toast is the last step of the copy. At zoom 1.5 the clipboard and the register already hold this address from zoom 1, so only the toast, in this new tab, tells that the copy is done. A tab closed sooner turns the toast into a desktop notice, whose window keeps the next case's keys.
+      await poll_until("the Copied toast", async () => ((await bar_message()) ?? "").includes("Copied 1 link"), { timeout_ms: 5000 });
       await expect_ended(";yl on about:addons");
     });
   }
