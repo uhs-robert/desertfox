@@ -1,4 +1,4 @@
-// The module's `tab_close.ask` for `d` in the sidebar on the last shown tab of a window that hides others. Behavior: `docs/design/browser_module.md`, `sidebar.close_item`.
+// The module's `tab_close.ask` for `d` in the sidebar on the last shown or the last unpinned tab of a window that hides others. Behavior: `docs/design/browser_module.md`, `sidebar.close_item`.
 
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
