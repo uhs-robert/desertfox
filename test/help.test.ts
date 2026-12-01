@@ -302,12 +302,11 @@ test("the Keys and Commands pages list the popup mode: its section, its key rows
   assert.ok(rows.find((row) => row.id === "help.whichkey")?.keys.some((key) => key.mode === "popup"), "help.whichkey lost its popup key");
 });
 
-test("the Keys and Commands pages leave out the unlisted devtools mode: no section, no key row and no devtools command", () => {
-  assert.ok(!LISTED_KEYMAP_MODES.includes("devtools"));
+test("the Keys and Commands pages list the devtools mode: its section, its key rows and its commands", () => {
+  assert.ok(LISTED_KEYMAP_MODES.includes("devtools"));
   const commands = build_commands_file(builtin_registry).commands;
   const compiled = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => builtin_registry.get(id), enum_sources: {} }).compiled;
-  assert.ok(compiled.modes.devtools, "the keymap still binds the mode");
   const rows = build_help_model(commands, compiled, []).groups.flatMap((group) => group.commands);
-  assert.deepEqual(rows.filter((row) => row.id.startsWith("devtools.")), []);
-  assert.deepEqual(rows.flatMap((row) => row.keys).filter((key) => key.mode === "devtools"), []);
+  assert.deepEqual(rows.filter((row) => row.id.startsWith("devtools.")).map((row) => row.id).sort(), ["devtools.hints", "devtools.move", "devtools.search", "devtools.tool", "devtools.visual"]);
+  assert.equal(rows.flatMap((row) => row.keys).filter((key) => key.mode === "devtools").length, 18);
 });

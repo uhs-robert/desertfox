@@ -851,7 +851,7 @@
     }
 
     // Ends every sequence half typed in the window, so a key after the move starts anew. Returns whether a feature keeps the window's keys: a hint session, a mode.
-    const DEVTOOLS_MODE_OWNERS = ["devtools_once", "devtools_hints", "devtools_visual"];
+    const DEVTOOLS_MODE_OWNERS = ["devtools_once", "devtools_hints", "devtools_visual", "devtools_rows"];
     function ends_half_typed(win, event) {
       key_taker?.reset(win);
       let kept = false;

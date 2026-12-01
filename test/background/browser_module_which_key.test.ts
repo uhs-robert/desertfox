@@ -220,9 +220,10 @@ test("the default table stays small beside its cap", () => {
   const with_modes = full_table();
   assert.ok(with_modes.media && with_modes.keymap_modes?.popup && with_modes.keymap_modes.sidebar && with_modes.keymap_modes.visual_line, "the lists are not measured");
   assert.ok(with_modes.modes?.sidebar && with_modes.modes.range && with_modes.modes.devtools, "the sets are not measured");
+  assert.deepEqual(Object.keys(with_modes.keymap_modes!).sort(), [...WHICH_KEY_LIST_MODES].sort(), "every name, within the limit of a module with `m`");
   const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
-  // A user keymap's own rows keep at least 35% of the cap.
-  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.65, `${bytes} bytes`);
+  // A user keymap's own rows keep at least 30% of the cap.
+  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.70, `${bytes} bytes`);
 });
 
 test("which-key off sends only the root list, and the skip list and the border follow the settings", () => {
@@ -362,7 +363,7 @@ test("the state carries the table beside the tree, and a keymap change rewrites 
   // Nor `aa`, whose action waits for `hint_media_mode`.
   const pre_mode_check = (id: string, args: Record<string, unknown> | undefined) => (id === "media.act" && args?.["action"] === "enter" ? undefined : real_check(id, args));
   const pre_hello_tree = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, pre_mode_check, native_allowed_by(undefined));
-  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), devtools_table: DEVTOOLS_TREE_KEYS }));
+  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), devtools_table: DEVTOOLS_TREE_KEYS, keymap_modes: keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, [])! }));
   assert.ok(state()?.which_key?.modes?.sidebar?.["g"], "the state's table has no sidebar panels");
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();
@@ -803,5 +804,5 @@ test("the state's table follows the m and r of each new hello, and back", async 
   data.delete(BROWSER_MODULE_HELLO_STORAGE_KEY);
   await module.sync();
   const { keymap_modes, root } = state()!.which_key!;
-  assert.deepEqual([Object.keys(keymap_modes!), root!.rows.length], [["sidebar", "range"], 80], "the setting off and on forgets the limits");
+  assert.deepEqual([Object.keys(keymap_modes!), root!.rows.length], [["sidebar", "range", "devtools_rows"], 80], "the setting off and on forgets the limits");
 });

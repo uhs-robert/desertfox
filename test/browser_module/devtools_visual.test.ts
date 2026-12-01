@@ -5,7 +5,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, key_event } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
@@ -172,8 +172,9 @@ function make_document(url: string, toolbox_doc: unknown) {
   return doc;
 }
 
-function started({ table = TABLE as unknown, visual_table = protocol.DEVTOOLS_VISUAL_KEYS as unknown, private_window = false } = {}) {
-  const firefox = create_firefox();
+function started({ table = TABLE as unknown, visual_table = protocol.DEVTOOLS_VISUAL_KEYS as unknown, private_window = false, rows = undefined as unknown } = {}) {
+  // The commands feature lends the matcher that the rows of the devtools mode need.
+  const firefox = create_firefox(rows === undefined ? {} : { extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE) } });
   const copied: string[] = [];
   const flags: string[] = [];
   firefox.Components.classes["@mozilla.org/widget/clipboardhelper;1"] = { getService: () => ({ copyString: (text: string, _context: unknown, sensitivity: string) => void (copied.push(text), flags.push(sensitivity)) }) };
@@ -181,7 +182,7 @@ function started({ table = TABLE as unknown, visual_table = protocol.DEVTOOLS_VI
   const window = firefox.make_window({ private_window });
   window.load();
   window.add_tab();
-  firefox.write_state(STATE);
+  firefox.write_state(rows === undefined ? STATE : { ...STATE, keymap_modes: { devtools: rows } });
   const toolbox_doc = { defaultView: { frameElement: null, browsingContext: { isContent: false, embedderElement: { classList: { contains: (name: string) => name === "devtools-toolbox-iframe" }, ownerDocument: window.win.document } } } };
   const panel = (url: string) => make_document(url, toolbox_doc);
 
@@ -386,6 +387,21 @@ test("v in a field inside a code area types there: the Debugger's breakpoint con
   assert.equal(press("v", filter).prevented, false, "the filter box");
   assert.deepEqual([source.dispatched, condition.dispatched, response_source.dispatched], [[], [], []]);
   assert.ok(press("v", response_source).prevented, "the response editor itself still starts the mode");
+});
+
+test("with the devtools rows a one-key visual row starts the mode in a read-only code area and in no field, and a longer row starts none there", async () => {
+  const one_key = started({ rows: [{ keys: ["m"], op: "visual" }] });
+  await one_key.ready();
+  assert.equal(one_key.press("v", one_key.source).prevented, false, "the pushed v is off");
+  assert.ok(one_key.press("m", one_key.source).prevented);
+  assert.equal(one_key.source.dispatched.length, 3);
+  const longer = started({ rows: [{ keys: ["g", "v"], op: "visual" }] });
+  await longer.ready();
+  for (const key of ["g", "v"]) assert.equal(longer.press(key, longer.source).prevented, false, key);
+  assert.deepEqual(longer.source.dispatched, []);
+  const unbound = started({ rows: [] });
+  await unbound.ready();
+  assert.equal(unbound.press("v", unbound.source).prevented, false, "an unbound mode starts no visual mode, though the pushed table holds v");
 });
 
 test("y with CodeMirror's selection empty copies nothing, so the editor never copies its whole line", async () => {

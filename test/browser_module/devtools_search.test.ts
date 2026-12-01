@@ -5,7 +5,7 @@ import { test } from "node:test";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { Node } from "./chrome_dom.ts";
-import { create_firefox, key_event } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -112,13 +112,14 @@ function toolbox_in(win: { document: unknown }) {
   return { toolbox, inspector, box, next, prev, rules, markup, lines, select_line, webconsole, input, prompt, select_tool, show_popup };
 }
 
-function started({ table = TABLE as unknown } = {}) {
-  const firefox = create_firefox();
+function started({ table = TABLE as unknown, rows = undefined as unknown } = {}) {
+  // The commands feature lends the matcher that the rows of the devtools mode need.
+  const firefox = create_firefox(rows === undefined ? {} : { extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE) } });
   firefox.start_extension();
   const window = firefox.make_window();
   window.load();
   window.add_tab();
-  firefox.write_state(STATE);
+  firefox.write_state(rows === undefined ? STATE : { ...STATE, keymap_modes: { devtools: rows } });
   const dom = toolbox_in(window.win);
   let sent = 0;
   const push = (keys: unknown) => firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: `r${sent++}`, kind: "devtools.keys", args: { keys }, sent_at: Date.now() }]);
@@ -275,6 +276,15 @@ test("Escape in the box stays DevTools' while the suggestion popup shows, with a
   older.dom.inspector.focus_on(older.dom.box);
   assert.equal(older.press("/", older.dom.lines[0]!), false, "/ without the search rows");
   assert.equal(older.press("Escape", older.dom.box), false, "Escape without the search rows");
+});
+
+test("with the devtools rows, Escape in the box follows a search row of theirs and not the pushed table", async () => {
+  for (const [rows, taken] of [[[{ keys: ["m"], op: "search_focus" }], true], [[{ keys: ["j"], op: "down" }], false], [[], false]] as const) {
+    const { dom, press } = started({ rows });
+    await settle();
+    dom.inspector.focus_on(dom.box);
+    assert.equal(press("Escape", dom.box), taken, JSON.stringify(rows));
+  }
 });
 
 // ---- The console's double Escape.
