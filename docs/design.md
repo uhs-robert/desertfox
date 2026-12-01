@@ -24,7 +24,7 @@ This file holds the constraints, decisions, snippets, routing, the content scrip
 | Which-key, help, new tab, popup and external editor | [design/interfaces_pages.md](design/interfaces_pages.md) |
 | Tab sessions, groups, split view, live model, unload and reload | [design/interfaces_tabs.md](design/interfaces_tabs.md) |
 | The native host | [design/host.md](design/host.md) |
-| The browser module, the optional script for the pages a content script misses | [design/browser_module.md](design/browser_module.md) |
+| The browser module, the optional script for the pages a content script misses | [design/browser_module.md](design/browser_module.md), for users [browser-module.md](browser-module.md) |
 
 ## Constraints from Firefox
 
