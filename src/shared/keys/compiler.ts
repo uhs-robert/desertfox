@@ -182,7 +182,7 @@ function entries_for_mode(
   }
   const drops: Drop[] = [];
   drop_default_leaves_under_user_keys(by_normalized_sequence, removed, resolve, drops);
-  // Item and media mode take the variants with the rest of the hint group from normal mode (`mode_parents`).
+  // Item mode takes the variants with the rest of the hint group from normal mode (`mode_parents`). Media mode takes none, because its list names no variant.
   if (mode === "normal") {
     for (const variant of modifier_variants(keymap.modifiers ?? {}, by_normalized_sequence, removed, resolve, warnings)) {
       by_normalized_sequence.set(variant.tokens.join(""), variant);

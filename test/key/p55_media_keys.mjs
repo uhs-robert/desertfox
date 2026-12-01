@@ -317,8 +317,19 @@ export async function run_cases(context) {
     await watch_page_keys();
     await press_keys(";", "y", "d");
     await poll_until("d to reach the page", async () => (await page_keys()) === "d", { timeout_ms: 5000 });
-    await press_keys("3", ";", "y", "l");
-    await poll_until("15 s in, as the count waits for the l", async () => (await video("sound")).time >= 15, { timeout_ms: 5000 });
+    const seeks_to = async (what, time, ...keys) => {
+      await in_selected_page(`(win) => { win.document.getElementById("sound").currentTime = 0; return true; }`);
+      await poll_until("the start", async () => (await video("sound")).time === 0, { timeout_ms: 5000 });
+      await press_keys(...keys);
+      await poll_until(what, async () => (await video("sound")).time >= time, { timeout_ms: 5000 });
+      await sleep(300);
+      expect(Math.round((await video("sound")).time) === time, `${keys.join("")} went to ${(await video("sound")).time}`);
+    };
+    await seeks_to("5 s in, as the broken path drops the 3", 5, "3", ";", "y", "l");
+    await seeks_to("10 s in, as the 2 counts anew", 10, "3", ";", "y", "2", "l");
+    await seeks_to("15 s in, as the 3 counts anew", 15, "5", ";", "3", "l");
+    await press_keys("3", ";", "0");
+    await poll_until("the start again, as 0 is no digit of the dropped count", async () => (await video("sound")).time === 0, { timeout_ms: 5000 });
     await start_hints([";", "y", "m"], ";ym from the mode");
     await press_keys("-k", "Escape");
     await poll_until("the labels to go", async () => (await chrome(label_count)) === 0, { timeout_ms: 5000 });
