@@ -4,7 +4,7 @@ import type { CommandDef } from "../../src/shared/command.ts";
 import type { SiteRuleRow } from "../../src/shared/match_pattern.ts";
 import type { DefaultSiteRow } from "../../src/background/default_site_rows.ts";
 import type { BindingTable, SiteModeTable } from "../../src/shared/settings_table.ts";
-import type { BoundInvocation } from "../../src/shared/invocation.ts";
+import { is_choice_list, type BoundInvocation } from "../../src/shared/invocation.ts";
 import type { KeymapConfig } from "../../src/shared/keymap.ts";
 import { cell, code } from "./splice.ts";
 
@@ -31,7 +31,8 @@ const lower_first_step = (step: BoundInvocation, command: CommandDef | undefined
 
 // A step's own `intent` speaks for the whole bind and owns any guard wording.
 function describe(binding: BindingTable[string], registry: Lookup): string {
-  const steps = [binding].flat() as BoundInvocation[];
+  // A choice list reads as its first choice, which the row's own `intent` is expected to explain.
+  const steps = [is_choice_list(binding) ? binding[0] : binding].flat() as BoundInvocation[];
   const first = steps[0] as BoundInvocation;
   if (first.intent) return describe_step(first, registry.get(first.id));
   const text = steps.map((step, at) => (at === 0 ? describe_step : lower_first_step)(step, registry.get(step.id))).join(", then ");

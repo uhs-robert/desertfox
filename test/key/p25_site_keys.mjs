@@ -24,7 +24,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
         'site = "*://127.0.0.1/*?id=sheets_*"',
         'editable_remove = ["#waffle-rich-text-editor"]',
         "editable_remove_unsized = true",
-        `bind = { ${ARROWS}, gg = ${ctrl_key("Home", 36)}, G = { run = ["page.send_key --key=End --key_code=35 --ctrl --target=#waffle-rich-text-editor", "page.send_key --key=Home --key_code=36 --target=#waffle-rich-text-editor"], label = "Bottom of column A" } }`,
+        `bind = { ${ARROWS}, gg = ${ctrl_key("Home", 36)}, "a]" = ${ctrl_key("ArrowRight", 39)}, G = { run = ["page.send_key --key=End --key_code=35 --ctrl --target=#waffle-rich-text-editor", "page.send_key --key=Home --key_code=36 --target=#waffle-rich-text-editor"], label = "Bottom of column A" } }`,
         "",
       ].join("\n"),
     );
@@ -58,6 +58,14 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
       await expect_keys(`${before}${code},`);
     }
     expect((await in_active_tab("scrollY")) === 0, "a bound key also scrolled the page");
+  });
+
+  // The shipped youtube row binds its media keys behind a in the same column, so a twin key must run beside the a group.
+  await run_case("a key behind a sends its keydown to the element, with Ctrl held", async () => {
+    await open_page("controls", "sheets_twin", { new_tab: true });
+    await add_editor("sheets_twin");
+    await press_keys("a", "]");
+    await expect_keys("39c,");
   });
 
   await run_case("a page with no row keeps the plain keys", async () => {

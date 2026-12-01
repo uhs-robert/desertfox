@@ -25,7 +25,7 @@ export type SiteModeTable = Readonly<Record<string, { label: string; bind: Bindi
 
 export { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS };
 // The keymap modes a site row can bind keys in. `normal` is what the `bind` column writes in short form.
-export const SITE_KEYMAP_MODES = ["normal", "visual", "visual_line", "caret", "item"] as const;
+export const SITE_KEYMAP_MODES = ["normal", "visual", "visual_line", "caret", "item", "media"] as const;
 export type SiteKeymapMode = (typeof SITE_KEYMAP_MODES)[number];
 
 // One table of binds per keymap mode, in the same formats as `bind`.
@@ -91,7 +91,7 @@ export const SETTINGS_TABLE = {
   scroll_selector: { kind: "custom", schema: { type: "string" }, default: "", per_site: true },
   // Each column resolves on its own: the first row whose `site` matches the page and that sets the column decides it. `pass` and `only` form one column, the key rule.
   // `bind` merges key by key: for each key, the first matching row that binds it decides. It binds normal-mode keys and runs before `pass` and `only` prune the tree.
-  // `keymap.<mode>` is a table of binds for one keymap mode (`normal`, `visual`, `visual_line` or `caret`) and merges key by key per mode. `bind` is the short form of `keymap.normal`: a row may set both, but not the same key in both. A mode bind is skipped on a page that is off, and `pass` and `only` leave it alone. This is not a site mode: `modes.visual` is an overlay on normal mode, and `keymap.visual` binds keys in visual mode.
+  // `keymap.<mode>` is a table of binds for one keymap mode (`normal`, `visual`, `visual_line`, `caret`, `item` or `media`) and merges key by key per mode. `bind` is the short form of `keymap.normal`: a row may set both, but not the same key in both. A mode bind is skipped on a page that is off, and `pass` and `only` leave it alone. This is not a site mode: `modes.visual` is an overlay on normal mode, and `keymap.visual` binds keys in visual mode.
   // `modes.<name> = { label, bind }` is a site mode: a set of binds laid over normal mode while `mode.site <name>` has it on. The first row that has the mode decides it, whole. Escape, any key DesertFox does not cancel, a mousedown, any mode change and a keymap update end it.
   // `off = true` turns every normal-mode key off, and so does a row that sets nothing but `site`.
   // Settable, though `:set` has no typed form for a list of tables: the popup saves rows, and a saved edit of an unsettable setting is dropped when the edits load.

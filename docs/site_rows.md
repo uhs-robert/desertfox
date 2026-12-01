@@ -8,7 +8,7 @@ Generated from `src/background/default_site_rows.ts`. Do not edit between the ma
 
 <!-- BEGIN generated -->
 
-Shipped rows: 29 (`sheets`, `maps`, `google_images`, `google_videos`, `google_news`, `google_short_videos`, `google_shopping`, `ddg_images`, `ddg_videos`, `ddg_news`, `ddg`, `kagi_images`, `kagi`, `brave_images`, `brave`, `google`, `bing`, `hackernews`, `wikipedia`, `lobsters`, `archwiki`, `startpage`, `arxiv`, `stackoverflow`, `tildes`, `amazon`, `reddit_thread`, `reddit`, `drive`).
+Shipped rows: 30 (`sheets`, `maps`, `google_images`, `google_videos`, `google_news`, `google_short_videos`, `google_shopping`, `ddg_images`, `ddg_videos`, `ddg_news`, `ddg`, `kagi_images`, `kagi`, `brave_images`, `brave`, `google`, `bing`, `hackernews`, `wikipedia`, `lobsters`, `archwiki`, `startpage`, `arxiv`, `stackoverflow`, `tildes`, `amazon`, `reddit_thread`, `reddit`, `drive`, `youtube`).
 
 ### `sheets`
 
@@ -445,6 +445,26 @@ In item mode:
 | `<Enter>` | Open the selected file |
 
 - Item moves select the file with Drive's own arrow keys: j, k, h and l send the arrow. I and the section jumps send no arrow and keep the selected file. With no file selected, I focuses a file and selects none until j or k. gg and G send no arrow and keep the focus on the end file. In Drive, gg and G move Desert Fox's focus but not Drive's selection. Enter after gg or G opens the file Drive had selected, not the one Desert Fox boxed. While a dialog holds focus, or focus sits on a button, link or role=button inside a file, Enter goes to the page and presses that control. In a folder with one file, or one row of tiles, no arrow can move and the file stays unselected.
+
+### `youtube`
+
+Addresses: `https://www.youtube.com/*`
+
+| Key | What it does |
+| --- | --- |
+| `a]` | Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing |
+| `a[` | Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing |
+| `aM` | Open or close the miniplayer (YouTube's i) |
+| `a/` | Leave full screen when the page is in it, then focus the search box |
+
+In media mode:
+
+| Key | What it does |
+| --- | --- |
+| `]` | Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing |
+| `[` | Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing |
+| `M` | Open or close the miniplayer (YouTube's i) |
+| `/` | Leave full screen when the page is in it, then focus the search box |
 
 <!-- END generated -->
 

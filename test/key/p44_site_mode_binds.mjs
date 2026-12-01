@@ -1,4 +1,4 @@
-// Site mode binds: a site row's `keymap.<mode>` binds keys in caret and visual mode for the pages it matches. The row binds x to `mode insert`, so the INSERT badge shows that the bound key ran. A page the row does not match leaves x unbound in caret mode, and which-key lists x in visual mode only on the matching page.
+// Site mode binds: a site row's `keymap.<mode>` binds keys in caret, visual and media mode for the pages it matches. The row binds x to `mode insert` (in media mode to `media mute`, since `mode insert` does not run in media mode), so the badge or the video shows that the bound key ran. A page the row does not match leaves x unbound in caret mode, and which-key lists x in visual mode only on the matching page.
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,6 +12,8 @@ const ROW = [
   'x = "mode insert"',
   "[site_rules.keymap.caret]",
   'x = "mode insert"',
+  "[site_rules.keymap.media]",
+  'x = "media mute"',
   "",
 ].join("\n");
 
@@ -19,7 +21,7 @@ const ROW = [
 const CHORD = ["-M", "alt", "-M", "shift", "/", "-m", "shift", "-m", "alt"];
 
 export async function run_cases({ config_copy, load_config_dir, setup, run_case, open_page, press_keys, poll_until, wait_event, events, expect, sleep, badge_is, escape_to_normal }) {
-  await setup("load a config with keymap.visual and keymap.caret binds for the smb_hit pages", async () => {
+  await setup("load a config with keymap.visual, keymap.caret and keymap.media binds for the smb_hit pages", async () => {
     const config_dir = config_copy();
     appendFileSync(join(config_dir, "settings.toml"), ROW);
     await load_config_dir(config_dir);
@@ -79,5 +81,26 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await sleep(400);
     expect(badge_of("smb_miss_caret") === "CARET", `x changed the badge to ${badge_of("smb_miss_caret")}`);
     await escape_to_normal("smb_miss_caret");
+  });
+
+  await run_case("a media mode bind of a matching page runs, which-key lists it, and the same key on another page does nothing", async () => {
+    await open_page("media_mode", "smb_hit_media", { new_tab: true });
+    await press_keys("a", "a");
+    await poll_until("the MEDIA badge", async () => badge_of("smb_hit_media") === "MEDIA");
+    // Media mode opens its panel by itself, so the chord below runs with the panel already open and must draw it again.
+    await wait_event(0, (event) => event.type === "whichkey" && event.page_id === "smb_hit_media" && event.value !== "", "the panel the mode opens");
+    let mark = events.length;
+    await press_keys("x");
+    await wait_event(mark, (event) => event.page_id === "smb_hit_media" && event.type === "media_volumechange", "the volume change after x in media mode");
+    const hit_rows = await panel_rows("smb_hit_media");
+    await open_page("media_mode", "smb_miss_media", { new_tab: true });
+    await press_keys("a", "a");
+    await poll_until("the MEDIA badge", async () => badge_of("smb_miss_media") === "MEDIA");
+    mark = events.length;
+    await press_keys("x");
+    await sleep(400);
+    const miss_rows = await panel_rows("smb_miss_media");
+    expect(!events.slice(mark).some((event) => event.page_id === "smb_miss_media" && event.type === "media_volumechange"), "x muted the video on the other page");
+    expect(hit_rows === miss_rows + 1, `which-key listed ${hit_rows} rows on the matching page and ${miss_rows} on the other, expected one more`);
   });
 }
