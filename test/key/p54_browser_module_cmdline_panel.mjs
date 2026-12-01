@@ -289,6 +289,21 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  // Only a request that no page sent opens such an address, so this shows that the panel's line keeps its trust.
+  await run_case("the address of DesertFox's own help page typed in the panel opens it", async () => {
+    await prefs_with_tab_after();
+    const help_url = await chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").getURL("home.html"))()`);
+    await press_keys(":");
+    await panel.wait_open(":");
+    const line = `open ${help_url}`;
+    await press_keys(line);
+    await panel.line_holds(line);
+    await press_keys("-k", "Return");
+    await poll_until("the help page to show", async () => (await chrome(`(async () => ${W}.gBrowser.tabs.map((tab) => tab.linkedBrowser.currentURI.spec))()`)).some((spec) => spec.startsWith(help_url)), { timeout_ms: 8000 });
+    await closes("Enter");
+    await close_others();
+  });
+
   await run_case("when the module refuses the panel, : opens the address bar with df", async () => {
     await prefs_with_tab_after();
     // A stray element under the panel's id: the module refuses a second panel, as it would one it cannot open.

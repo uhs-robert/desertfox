@@ -116,8 +116,9 @@ export const content_handlers = (deps: ContentDeps) => {
           const from_addon = await line_is_from_addon(sender, asker);
           // The panel's line has no tab, and runs its command from the tab it was opened over.
           const panel_tab_id = sender.tab === undefined ? asker?.tab_id : undefined;
+          const from_recorded_panel = panel_tab_id !== undefined;
           // Enter ends the panel's line. Its command can open a new panel, which the record must not outlive.
-          if (panel_tab_id !== undefined) await deps.cmdline_panel.closed(sender);
+          if (from_recorded_panel) await deps.cmdline_panel.closed(sender);
           const tab_id = sender.tab?.id ?? panel_tab_id;
           await macro_replay.wait_unless_from(tab_id);
           // A line drawn in the top frame for a subframe's keys runs its command in that subframe, if that frame is still there.
@@ -137,10 +138,11 @@ export const content_handlers = (deps: ContentDeps) => {
             ...(request.from_hints === true && request.invocations.length === 1 && request.invocations[0]?.id === "open.url" ? { skip_repeat: true } : {}),
             ...(tab_id === undefined ? {} : { sender_tab_id: tab_id }),
             ...(frame_id === undefined ? {} : { frame_id }),
-            ...(!deps.is_own_page(sender) && { from_page: true }),
+            // The panel's page is web-accessible, so `is_own_page` refuses it, and its record stands for the trust.
+            ...(!deps.is_own_page(sender) && !from_recorded_panel && { from_page: true }),
             ...(from_addon && { from_addon }),
             ...(request.from_line === true && { from_line: true as const }),
-            ...(panel_tab_id !== undefined && { from_panel: true as const }),
+            ...(from_recorded_panel && { from_panel: true as const }),
             ...(noted_run !== undefined && { noted_run }),
           });
         });
