@@ -21,6 +21,7 @@ type Core = {
   define_window_op(op: string, run: (win: unknown, direction: string) => Result): void;
   on_window_key(fn: (win: unknown) => boolean): void;
   hold_keys(win: unknown, owner: string): boolean;
+  keys_held_by?(win: unknown): string | undefined;
   module_pending(win: unknown): { keys: string[] } | undefined;
   shut_down(): void;
 };
@@ -487,4 +488,40 @@ test("a hello's p is read as foreign input", () => {
   for (const [p, in_devtools] of [[0, false], [1, false], [2, true], [3, true]] as const) assert.equal(protocol.moves_in_devtools(protocol.status_of_hello(hello(p))), in_devtools, String(p));
   assert.equal(protocol.moves_in_devtools(protocol.status_of_hello({ ...hello(2), v: BROWSER_MODULE_PROTOCOL_VERSION + 1 })), false);
   assert.equal(protocol.moves_in_devtools(undefined), false);
+});
+
+test("with the devtools rows pushed, a window chord ends a held first key and the move runs", async () => {
+  const rows = [{ keys: ["g", "t"], op: "tool_next" }, { keys: ["g", "g"], op: "first" }];
+  const { window, own_win, core, press, moves } = started({ written: state({ keymap_modes: { devtools: rows } }) });
+  const devtools = window.devtools_document();
+  const target = devtools.element("div");
+  Object.assign(target, { addEventListener() {}, removeEventListener() {} });
+  Object.assign(target.ownerDocument.defaultView, { addEventListener() {}, removeEventListener() {} });
+  const at = { target, originalTarget: target };
+  await Promise.resolve();
+  press("g", { ...at, altKey: false });
+  assert.deepEqual([...core.module_pending(own_win)!.keys], ["g"], "the row walk holds the g");
+  assert.ok(is_spent(press("h", at)));
+  assert.deepEqual(moves, ["left"], "the chord ended the held key and ran");
+  assert.equal(core.module_pending(own_win), undefined);
+  assert.equal(core.keys_held_by?.(own_win), undefined, "nothing holds the window's keys any more");
+  assert.ok(is_spent(press("l", at)));
+  assert.deepEqual(moves, ["left", "right"]);
+});
+
+test("with the devtools rows pushed, a DevTools window's chord ends a held first key too", async () => {
+  const rows = [{ keys: ["g", "t"], op: "tool_next" }];
+  const { firefox, moves, core } = started({ written: state({ window_keys: [...ROWS, { key: "<C-g>", op: "pane.focus_toward", direction: "down" }], keymap_modes: { devtools: rows } }) });
+  const devtools = firefox.make_window({ devtools_window: true });
+  devtools.open();
+  const target = devtools.devtools_document().element("div");
+  Object.assign(target, { addEventListener() {}, removeEventListener() {} });
+  Object.assign(target.ownerDocument.defaultView, { addEventListener() {}, removeEventListener() {} });
+  const at = { target, originalTarget: target };
+  await Promise.resolve();
+  devtools.press(key_event("g", at));
+  assert.ok(is_spent(devtools.press(key_event("g", { ctrlKey: true, ...at }))), "with the g of gt held");
+  assert.deepEqual(moves, ["down"]);
+  assert.equal(core.keys_held_by?.(devtools.win), undefined);
+  assert.equal(devtools.press(key_event("t", at)).prevented, false, "the held g dropped");
 });

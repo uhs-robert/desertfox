@@ -521,7 +521,8 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     if (over_cap.length > 0) console.warn(`DesertFox: the which-key panels of the ${name} mode are over the limit of ${MAX_WHICH_KEY_MODE_PANELS} panels, so these deepest panels were left out: ${over_cap.join(", ")}`);
     const mode_root = table_panel_of(panel_after_prefix(branch, [], find_command, border));
     // The `devtools` rows have a name of their own, so a module that does not run them keeps drawing the pushed table's list under `devtools`.
-    if (mode_root || Object.keys(mode_panels).length > 0) keymap_modes[name === "devtools" ? DEVTOOLS_ROWS_LIST : name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
+    // With every key unbound the entry still goes out, so the module draws no list of keys that do not run.
+    if (mode_root || Object.keys(mode_panels).length > 0 || name === "devtools") keymap_modes[name === "devtools" ? DEVTOOLS_ROWS_LIST : name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
   }
   const mode_branches: Record<Exclude<WhichKeyModeSource, "devtools">, TreeBranch> = {
     // The sidebar lists its own rows, then the normal keys it also runs (;c and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there.

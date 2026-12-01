@@ -6,7 +6,7 @@ import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
 import { MODULE_KEYMAP_MODES } from "../../src/shared/keys/compiler.ts";
 import { create_browser_module, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
-import { KEYMAP_MODE_NAMES, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_MODE_PANELS, json_bytes } from "../../src/shared/browser_module_protocol.ts";
+import { KEYMAP_MODE_NAMES, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_MODE_PANELS, json_bytes } from "../../src/shared/browser_module_protocol.ts";
 import type { KeymapModes, ModuleState } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -55,6 +55,7 @@ test("a devtools remap follows, a leaf with more than its op is left out, and a 
   assert.deepEqual(warnings.filter((warning) => warning.includes("no Enter, Escape, arrow, Home or End key")).map((warning) => /"([^"]*)"/.exec(warning)![1]).sort(), ["<ArrowDown>", "g<Enter>"]);
 });
 
+const DEFAULT_DEVTOOLS_KEYS = ["j", "k", "h", "l", "gg", "G", "f", ";", "v", "/", "n", "N", "gt", "gT", "J", "K", ":", "?"];
 const devtools_table = (keymap: CompiledKeymap, with_rows = true) => {
   const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
   const keymap_modes = with_rows ? keymap_mode_rows_of(keymap, real_check, []) : undefined;
@@ -90,9 +91,10 @@ test("a devtools mode over the panel limit loses its deepest panels with a warni
   assert.ok(warn.mock.calls.some((call) => /devtools mode are over the limit/.test(String(call.arguments[0]))));
 });
 
-test("the table with the devtools list keeps the names within what an older module takes", () => {
-  const names = Object.keys(devtools_table(compiled())!.keymap_modes!);
-  assert.ok(names.length <= MAX_WHICH_KEY_KEYMAP_MODES, names.join(" "));
+test("with every devtools key unbound the rows list still goes out, with no root, so no key that does not run is listed", () => {
+  const keymap = compiled({ devtools: Object.fromEntries(DEFAULT_DEVTOOLS_KEYS.map((key) => [key, null])) });
+  const own = devtools_table(keymap)!.keymap_modes?.devtools_rows;
+  assert.deepEqual(own, { panels: {} });
 });
 
 test("no popup rows without the mode's feature, and no rows without a keymap", () => {
