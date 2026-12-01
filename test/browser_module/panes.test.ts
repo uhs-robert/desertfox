@@ -476,8 +476,9 @@ test("every pane op refuses with no focused browser window, and never reaches an
   for (const active of [null, { ...world.win, closed: true }, { ...world.win, document: { documentElement: { getAttribute: () => "devtools:toolbox" } } }]) {
     world.services.focus = { activeWindow: active };
     const is_devtools_window = ((active as { document?: { documentElement?: unknown } } | null)?.document?.documentElement as { getAttribute?: (name?: string) => string } | undefined)?.getAttribute?.("windowtype") === "devtools:toolbox";
-    // A DevTools window takes only pane.move, which moves its own toolbox.
-    for (const [kind, args] of requests.filter(([kind]) => kind !== "pane.move" || !is_devtools_window)) assert.deepEqual(await world.ask(kind, args), refused(is_devtools_window ? "This pane command needs a browser window" : "No Firefox window has the focus"), kind);
+    // A DevTools window takes pane.move, which moves its own toolbox, and the moves between its own panes.
+    const own_kinds = ["pane.move", "pane.focus_direction", "pane.focus_toward"];
+    for (const [kind, args] of requests.filter(([kind]) => !own_kinds.includes(kind) || !is_devtools_window)) assert.deepEqual(await world.ask(kind, args), refused(is_devtools_window ? "This pane command needs a browser window" : "No Firefox window has the focus"), kind);
   }
   // A resize has no border there either.
   assert.deepEqual(await world.ask("pane.resize_focused", { axis: "width", steps: 1 }), refused("DevTools is in its own window, which the window manager sizes"));

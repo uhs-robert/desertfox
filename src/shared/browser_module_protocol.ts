@@ -536,7 +536,7 @@ export const WHICH_KEY_BORDERS = ["square", "round", "chamfer"] as const satisfi
 export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number; p?: number };
 // Each feature after the flags above says itself in the hello as one bit of `b`, not as a flag of its own: an extension from before the cap went to 1024 bytes refuses a hello over 320 bytes, and the flags already fill most of that.
 // `k`: the most key rows that the module reads in its caret tables (`caret_keys`: caret, visual and visual_line), a whole number. It is no limit for the other tables. A hello without it, or with a value that is not a whole number of at least 1, says MAX_KEY_ROWS. A larger value reads as MAX_HELLO_KEY_ROWS, the most the extension ever sends, so the privileged side cannot raise a table cap past the extension's own.
-// `p`: the pane level, a whole number. A module that takes `window_keys` says 1, and a hello without it, or with a value that is not a whole number of at least 1, says 0. Only the key lists and the macro recorder read it, so they say what the chord does with this module. A larger value reads as MAX_PANE_LEVEL.
+// `p`: the pane level, a whole number. A module that takes `window_keys` says 1, one that takes them inside DevTools too says 2, and a hello without it, or with a value that is not a whole number of at least 1, says 0. Only the key lists and the macro recorder read it, so they say what the chord does with this module. A larger value reads as MAX_PANE_LEVEL.
 // `b` is lowercase hex, most significant digit first, and bit n is worth 2^n, so "29" holds bits 0, 3 and 5. The module writes no leading zero digit.
 // Adding a feature: append a name with the next free index to HELLO_FEATURE_BITS here and in the core's copy in desertfox-browser.js, describe it below, and read it with `has_hello_feature(hello, name)`. It gets no code in HELLO_FEATURES. An index is never moved or reused: a feature that goes away moves its index to RETIRED_HELLO_FEATURE_BITS, so a hello from an older module never reads as a newer feature.
 // `hint_mode_keys`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
@@ -621,6 +621,9 @@ const hello_pane_level_of = (value: unknown): number | undefined => (typeof valu
 
 // Whether the module takes the state's `window_keys`.
 export const module_takes_window_keys = (hello: Pick<ModuleHello, "p"> | undefined): boolean => (hello?.p ?? 0) >= 1;
+
+// Whether it also takes them in a DevTools window and moves between the panes inside DevTools.
+const module_moves_in_devtools = (hello: Pick<ModuleHello, "p">): boolean => (hello.p ?? 0) >= 2;
 
 // What the module takes for a tab id the state does not list.
 export const ABSENT_TAB: TabState = { mode: "normal", live: false };
@@ -1171,17 +1174,18 @@ export function validate_module_hello(value: unknown): Checked<ModuleHello> {
 }
 
 // What the settings page shows. `waiting`: no valid hello yet.
-// `takes_window_keys` says the module takes the keymap's `window` table, for the lists that show keys.
-export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number; takes_window_keys?: true } | { result: "invalid"; problem: string };
+// `takes_window_keys` says the module takes the keymap's `window` table, for the lists that show keys, and `moves_in_devtools` that it does so inside DevTools too.
+export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number; takes_window_keys?: true; moves_in_devtools?: true } | { result: "invalid"; problem: string };
 
 export const takes_window_keys = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.takes_window_keys === true;
+export const moves_in_devtools = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.moves_in_devtools === true;
 
 export function status_of_hello(hello: unknown): ModuleStatus {
   if (hello === undefined) return { result: "waiting" };
   const checked = validate_module_hello(hello);
   if (!checked.ok) return { result: "invalid", problem: checked.problem };
   const matched = checked.value.v === BROWSER_MODULE_PROTOCOL_VERSION;
-  return { result: matched ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v, ...(matched && module_takes_window_keys(checked.value) && { takes_window_keys: true as const }) };
+  return { result: matched ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v, ...(matched && module_takes_window_keys(checked.value) && { takes_window_keys: true as const }), ...(matched && module_moves_in_devtools(checked.value) && { moves_in_devtools: true as const }) };
 }
 
 // The two-way messages for later pieces. Either side may start a call. Each side owns one key and is its only writer: chrome writes the from-module list, the extension writes the from-extension list. A list holds at most MAX_MESSAGES messages and `message_list_bytes` of its kinds, newest last, and its writer rewrites it whole. A reader ignores a message it has already seen (by id) and any field it does not know, so a rewrite is safe and an older reader still parses a newer message.
