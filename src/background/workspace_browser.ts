@@ -9,7 +9,7 @@ import { session_age } from "./session_store.ts";
 import type { SessionStorage } from "./session_store.ts";
 import { create_write_queue } from "./store_turns.ts";
 import { read_recent_window_ids } from "./window_focus.ts";
-import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, leaving_groups, number_as_name, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_registry, registry_value, reorder_numbers, tabs_left_behind, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
+import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, leaving_groups, number_as_name, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_registry, registry_value, reorder_numbers, SMALLEST_SENT_GROUP, tabs_left_behind, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
 import type { MoveStep, ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceTab } from "./workspaces.ts";
 
 export type WorkspaceDeps = {
@@ -496,6 +496,11 @@ export function create_workspaces(deps: WorkspaceDeps) {
     return entry;
   }
 
+  // `starts`: always start a workspace, with the next free number as its name when `name` is empty, and refuse a name another one holds. `whole_group`: the tabs are a tab group, which stays one when it holds a single tab.
+  type SendOptions = { follow: boolean; starts: boolean; whole_group: boolean };
+
+  const smallest_group = (whole_group: boolean) => (whole_group ? 1 : SMALLEST_SENT_GROUP);
+
   function whole_splits(plan: SendPlan): SendPlan {
     if (plan.parts_split) throw new RuntimeRefusal("A tab of a split view cannot be sent without the other one. Select both tabs, or end the split view first");
     return plan;
@@ -512,12 +517,12 @@ export function create_workspaces(deps: WorkspaceDeps) {
   // Activating the tab to show comes before any tag, as Firefox cannot hide the active tab. A crash after it has sent nothing, and a crash
   // between two tags leaves every tab in one workspace or the other, which the next reconcile shows and hides.
   // Each id is read again here, inside the turn: a switch that ran first may have hidden the tabs, and a tab may be gone or pinned.
-  async function send_now(window_id: number, tab_ids: readonly number[], name: string, follow: boolean): Promise<Sent> {
+  async function send_now(window_id: number, tab_ids: readonly number[], name: string, { follow, starts, whole_group }: SendOptions): Promise<Sent> {
     const asked = new Set(tab_ids);
     const tabs = await tagged_tabs(window_id);
     const { found, pinned } = tabs_to_send(asked, tabs);
     const shown_before = await deps.read_active(window_id);
-    const known = await send_target(name, shown_before, tabs);
+    const known = starts ? undefined : await send_target(name, shown_before, tabs);
     const { send: movable } = whole_splits(plan_send(asked, known?.id ?? "", shown_before, tabs, await deps.places_of(window_id)));
     if (known && movable.length === 0) throw new RuntimeRefusal(found.length - pinned === 1 ? `The tab is already in workspace "${known.name}"` : `The tabs are already in workspace "${known.name}"`);
     // A dormant window that sends everything needs no first workspace: none of its tabs stays to be in it.
@@ -545,7 +550,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
       // Accepted: the gap is one call long, and this turn must not wait for the other window's queue, which can wait for this one.
       for (const tab_id of plan.send) await ignore_refusal(deps.write_tag(tab_id, target.id));
       const asked_to_send = new Set(plan.send);
-      const leaving_now = async () => leaving_groups(asked_to_send, asked, await tagged_tabs(window_id), await deps.places_of(window_id));
+      const leaving_now = async () => leaving_groups(asked_to_send, asked, await tagged_tabs(window_id), await deps.places_of(window_id), smallest_group(whole_group));
       // Read after the tags, because a tab can join or leave a group during the send. A refused call is made again without the tab that closed.
       for (let leaving = await leaving_now(); leaving.length > 0; ) {
         await ignore_refusal(deps.ungroup(leaving));
@@ -567,7 +572,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
   // Sends the tabs to a workspace that the window `to` hides, inside the turns of both windows, and the target hides them in the same turn.
   // The window stays on its workspace, or shows the one used last when every tab of it goes. A dormant window stays dormant.
-  async function send_away_now(window_id: number, to: number, target: WorkspaceEntry, tab_ids: readonly number[]): Promise<Sent> {
+  async function send_away_now(window_id: number, to: number, target: WorkspaceEntry, tab_ids: readonly number[], whole_group: boolean): Promise<Sent> {
     // A tab the user selected meanwhile may show another workspace. The reconcile makes each window follow it before anything is read.
     for (const each of [window_id, to]) await reconcile_now(each);
     const place = await locate(target.id, window_id);
@@ -605,7 +610,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
       // Read again, because a tab can join or leave a group while another one activates.
       const tabs = await tagged_tabs(window_id);
       const carried = tabs.filter((tab) => send.has(tab.id) && !tab.pinned);
-      const sent = await carry(new Map(carried.map((tab) => [tab.id, target.id])), plan_send_move(send, tabs, await deps.places_of(window_id)), to);
+      const sent = await carry(new Map(carried.map((tab) => [tab.id, target.id])), plan_send_move(send, tabs, await deps.places_of(window_id), smallest_group(whole_group)), to);
       await reconcile_now(to);
       await reconcile_now(window_id);
       if (sent === 0) throw new RuntimeRefusal(`Firefox moved no tab to "${target.name}"`);
@@ -898,20 +903,21 @@ export function create_workspaces(deps: WorkspaceDeps) {
     ...commands,
 
     // Moves tabs of the window into the named workspace, also one that another window hides, and a new one when no workspace has the name. The window stays on its workspace unless `follow` is set or the send takes its last tab.
-    send: async (ctx_window_id: number | undefined, tab_ids: readonly number[], name: string, { follow = false } = {}): Promise<Sent> => {
+    send: async (ctx_window_id: number | undefined, tab_ids: readonly number[], name: string, options: Partial<SendOptions> = {}): Promise<Sent> => {
+      const { follow = false, starts = false, whole_group = false } = options;
       const window_id = await ready_window(ctx_window_id);
       // Located inside this window's turn, so a send inside this window runs in the order it was asked for. A send to another window keeps
       // that order too when it can take the other turn from here: after a lower id, as `in_windows` does, or when nothing holds or waits for
       // it, so there is no wait to deadlock on. Else it leaves this turn and takes both in id order, and a command of this window asked for
       // meanwhile runs first.
       const in_turn = await in_window(window_id, async () => {
-        const entry = find_by_name(await read_entries(), name);
+        const entry = starts ? undefined : find_by_name(await read_entries(), name);
         const place = entry && (await locate(entry.id, window_id));
-        if (!place || place.window_id === window_id) return { sent: await send_now(window_id, tab_ids, name, follow) };
+        if (!place || place.window_id === window_id) return { sent: await send_now(window_id, tab_ids, name, { follow, starts, whole_group }) };
         if (place.shown) throw new RuntimeRefusal(`Workspace ${entry.name} is shown in another window`);
         if (follow) throw new RuntimeRefusal(`Workspace "${entry.name}" is in another window, and follow shows a workspace of this window only`);
         const to = place.window_id;
-        const send_away = () => send_away_now(window_id, to, entry, tab_ids);
+        const send_away = () => send_away_now(window_id, to, entry, tab_ids, whole_group);
         if (window_id < to || is_idle(to)) return { sent: await in_window(to, send_away) };
         return { to, send_away };
       });

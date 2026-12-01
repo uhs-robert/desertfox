@@ -1111,6 +1111,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (onces.has(win)) return undefined;
       const range = ranges.get(win);
       if (range?.pending !== undefined) return { source: "range", keys: [range.pending] };
+      if (record.mark_held !== undefined) return { source: "range", keys: [record.mark_held] };
       // The held keys of a binding such as `g x B` run longer than the sidebar's one held key, which they begin.
       const keys = record.hint_held.length > 0 && !record.hints_inert ? record.hint_held : record.pending === undefined ? [] : [record.pending];
       return keys.length > 0 ? { source: "sidebar", keys: [...keys] } : undefined;

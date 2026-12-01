@@ -73,7 +73,7 @@ export function create_session(deps: SessionDeps) {
   // The text and caret the list was ranked for. While a row is previewed, `text` differs from it.
   let saved: { text: string; caret: number } | undefined;
 
-  // The text a muted match refused. Enter on it does nothing, so a half name never starts a workspace or moves tabs. Any change of the text ends it.
+  // The text a muted match refused. Enter on it does nothing, so a half name never starts a workspace or moves tabs. Any change of the text ends it, except a history step: a recall of the same line stays refused.
   let refused_text: string | undefined;
 
   const replace_text = (next: string) => {
@@ -348,7 +348,8 @@ export function create_session(deps: SessionDeps) {
     if (!fresh && rows().length > 0) return step_selection(direction);
     const next = direction === "next" ? cursor.next() : cursor.prev(text);
     if (next !== undefined) {
-      replace_text(next);
+      text = next;
+      message = undefined;
       caret = next.length;
       completion = undefined;
     }

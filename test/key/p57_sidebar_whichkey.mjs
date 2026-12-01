@@ -1,4 +1,4 @@
-// The which-key panel the browser module draws for the sidebar's own prefixes: g in the history list (gg) and g and y in a tab range of the vertical strip.
+// The which-key panel the browser module draws for the sidebar's own prefixes: g in the history list (gg), g, y and w in a tab range of the vertical strip and w after Space marks.
 // The sidebar tells the core its held keys (`set_pending_keys`), and the panel lists that table's rows, not the normal Go group. Escape, a second key, a tab switch and closing the sidebar hide it.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -135,7 +135,7 @@ export async function run_cases(context) {
     await hide_sidebar();
   });
 
-  await run_case("in a tab range of the vertical strip, y and g show the range's own panels, and Escape and gg hide them", async () => {
+  await run_case("in a tab range of the vertical strip, y, g and w show the range's own panels, also w after Space marks, and Escape and gg hide them", async () => {
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
     on_teardown(async () => {
       await chrome(`(async () => ${W}.gBrowser.clearMultiSelectedTabs())()`);
@@ -162,6 +162,20 @@ export async function run_cases(context) {
     await press_keys("g", "-M", "alt", "?", "-m", "alt");
     await explain(poll_until("the range's list", async () => (await panel_now())?.rows.some((row) => row.endsWith("Extend to the next tab")) === true, { timeout_ms: 3000 }));
     await press_keys("-k", "Escape");
+    const send_rows = (now) => now.title === "+Workspaces" && now.rows.length === 2 && now.rows.some((row) => row.endsWith("New workspace with the tabs")) && now.rows.some((row) => row.endsWith("Move the tabs to a workspace"));
+    await fresh();
+    await shows("w", "the range's w panel", send_rows);
+    await press_keys("-k", "Escape");
+    await gone("Escape after w in the range");
+    await fresh();
+    await press_keys("-k", "Escape");
+    await explain(poll_until("Escape to end the range", () => chrome(`(async () => ${W}.gBrowser.multiSelectedTabsCount === 0)()`)));
+    await press_keys("j", "-k", "space");
+    await explain(poll_until("Space to mark the second tab", () => chrome(`(async () => ${W}.gBrowser.tabs[1].multiselected)()`)));
+    await shows("w", "the w panel after marks", send_rows);
+    // The first Escape clears the marks, as with no held key.
+    await press_keys("-k", "Escape");
+    await gone("Escape after w with marks");
     await turn_vertical_tabs_off();
   });
 }

@@ -63,6 +63,9 @@ const VISUAL_KEYS: ModeBindings = {
 const FOCUSED_LIST_ITEM = ":is([role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=listbox],[role=menu]):focus";
 const PICK_LIST: KeyBinding = [{ id: "hint.run", args: { filter: "lists" }, label: "Pick a list for item mode" }, { id: "page.item", args: { direction: "current" } }];
 
+// `wm` in normal mode and in the tab range.
+const SEND_LABEL = "Move the tabs to a workspace";
+
 const BASE_SECTIONS: KeymapConfig = {
   // `s//` and `S//`: search the current site with the built-in `site` engine. Only the shipped keymap may use the letter `/`: the build refuses it in a user file.
   site_keys: { "/": ["site"] },
@@ -275,6 +278,7 @@ const BASE_SECTIONS: KeymapConfig = {
     tge: { id: "tabgroup.expand" },
     tgt: { id: "tabgroup.toggle" },
     tgl: { id: "tabgroup.color", prompt: { param: "color" } },
+    tgw: { id: "tabgroup.workspace", prompt: { param: "workspace" } },
     tgj: { id: "tabgroup.next" },
     tgk: { id: "tabgroup.prev" },
 
@@ -299,10 +303,10 @@ const BASE_SECTIONS: KeymapConfig = {
     w7: { id: "workspace.slot", args: { slot: 7 }, label: "Workspace 7" },
     w8: { id: "workspace.slot", args: { slot: 8 }, label: "Workspace 8" },
     w9: { id: "workspace.slot", args: { slot: 9 }, label: "Workspace 9" },
-    wn: { id: "workspace.new" },
+    wn: { id: "workspace.new", prompt: { param: "name" } },
     wr: { id: "workspace.rename", prompt: { param: "name" } },
     wx: { id: "workspace.close" },
-    wm: { id: "workspace.move", prompt: { param: "name" } },
+    wm: { id: "tab.act", args: { action: "workspace" }, prompt: { param: "workspace" }, label: SEND_LABEL },
     "w<": { id: "workspace.shift", args: { direction: "earlier" }, label: "Move workspace earlier" },
     "w>": { id: "workspace.shift", args: { direction: "later" }, label: "Move workspace later" },
     ws: { id: "workspace.number", prompt: { param: "number" }, label: "Give the workspace a number" },
@@ -640,6 +644,8 @@ const ITEM_VISUAL_KEYS: ModeBindings = {
 const range_move = (action: "down" | "up" | "first" | "last", label: string) => ({ id: "tab.visual", args: { action }, label });
 const END_RANGE = { id: "mode.set", args: { mode: "normal" }, label: "End the range" };
 const range_act = (action: string, label: string, args: Record<string, unknown> = {}) => [{ id: "tab.act", args: { action, ...args }, label }, END_RANGE];
+// The line takes the focus, which ends the mode and would clear the range, so the range ends first and its tabs stay selected for `tab.act`.
+const range_send = (action: string, label: string) => [{ id: "tab.visual", args: { action: "keep" }, label }, END_RANGE, { id: "tab.act", args: { action }, prompt: { param: "workspace" } }];
 const TAB_VISUAL_KEYS: ModeBindings = {
   j: range_move("down", "Extend to the next tab"),
   k: range_move("up", "Extend to the previous tab"),
@@ -655,7 +661,11 @@ const TAB_VISUAL_KEYS: ModeBindings = {
   p: range_act("pin", "Toggle the pin of the tabs"),
   m: range_act("mute", "Toggle the mute of the tabs"),
   r: range_act("reload", "Reload the tabs"),
-  w: range_act("attach", "Move the tabs to another window"),
+  // Drops the whole `w` group of normal mode, whose other keys act on the window and not on the tabs.
+  w: null,
+  wn: range_send("workspace_new", "New workspace with the tabs"),
+  wm: range_send("workspace", SEND_LABEL),
+  W: range_act("attach", "Move the tabs to another window"),
   b: range_act("bookmark", "Bookmark the tabs"),
   "<Escape>": { id: "mode.escape" },
   "<C-[>": { id: "mode.escape" },

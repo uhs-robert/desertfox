@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_cmdline_panel, create_devtools_cmdline_handlers, PANEL_FRAME_ID } from "../../src/background/cmdline_panel.ts";
+import { create_cmdline_panel, create_devtools_cmdline_handlers, create_range_line, PANEL_FRAME_ID } from "../../src/background/cmdline_panel.ts";
 import type { CmdlinePanelDeps, PanelTab } from "../../src/background/cmdline_panel.ts";
 import { is_other_addon_page } from "../../src/background/text_origin.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
@@ -63,6 +63,22 @@ test("a strip find line asks the module to give the focus back to the strip, and
   assert.equal((store.get(CMDLINE_PANEL_STORAGE_KEY) as { mode: string }).mode, "strip_find");
   assert.equal(await panel.open(7, "", "find_forward"), true);
   assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7, strip: 1 }], ["cmdline_panel.open", { tab_id: 7 }]]);
+});
+
+test("a plain line of the strip asks for the focus back too, and keeps its normal mode", async () => {
+  const { panel, store, calls } = make({ answers: [opened_with(KEY)] });
+  assert.equal(await panel.open(7, "tab.act --workspace ", "normal", false, true), true);
+  const { mode, text } = store.get(CMDLINE_PANEL_STORAGE_KEY) as { mode: string; text: string };
+  assert.deepEqual([calls, mode, text], [[["cmdline_panel.open", { tab_id: 7, strip: 1 }]], "normal", "tab.act --workspace "]);
+});
+
+test("the line of a range row opens with the command typed in, and a panel that refuses or breaks gives one notice on the tab", async () => {
+  for (const [why, open] of [["opened", async () => true], ["refused", async () => false], ["broke", async () => Promise.reject(new Error("no module"))]] as [string, () => Promise<boolean>][]) {
+    const calls: unknown[] = [];
+    const line = create_range_line({ text_of: async ({ id }) => `${id} `, open: (tab_id, text) => (calls.push(["open", tab_id, text]), open()), refuse: async (tab_id, id, message) => void calls.push(["refuse", tab_id, id, message]) });
+    await line(7, { id: "tab.act", prompt: { param: "workspace" } });
+    assert.deepEqual(calls, [["open", 7, "tab.act "], ...(why === "opened" ? [] : [["refuse", 7, "tab.act", "The command line did not open"]])], why);
+  }
 });
 
 test("a refusal, a module with no handler or a bad answer records nothing and keeps the record before it, so the caller falls back to the address bar", async () => {

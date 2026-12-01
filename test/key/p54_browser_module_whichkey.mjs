@@ -95,14 +95,14 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("on about:preferences the w panel lists the reorder and previous-workspace keys with plain labels", async () => {
+  await run_case("on about:preferences the w panel lists the reorder, previous-workspace, new and move keys with plain labels", async () => {
     await home("wk_prefs_w");
     await open_tab("about:preferences");
     await ready("about:preferences");
     await press_keys("w");
     await poll_until("the w panel", async () => ((await panel_now())?.rows.length ?? 0) > 0, { timeout_ms: 3000 });
     const rows = (await panel_now()).rows.join("|");
-    for (const label of ["Move workspace earlier", "Move workspace later", "Give the workspace a number", "Switch to the previous workspace", "Workspace 1"]) expect(rows.includes(label), `the panel lacks ${label}: ${rows}`);
+    for (const label of ["Move workspace earlier", "Move workspace later", "Give the workspace a number", "Switch to the previous workspace", "New workspace", "Move the tabs to a workspace", "Workspace 1"]) expect(rows.includes(label), `the panel lacks ${label}: ${rows}`);
     await press_keys("-k", "Escape");
     await gone("Escape");
     await close_selected_tab();

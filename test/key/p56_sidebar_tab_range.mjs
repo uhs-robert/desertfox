@@ -1,6 +1,7 @@
-// The tab range in the vertical tab strip, with real keys: v makes the focused tab the active one and starts the range there. j, k and G extend it through the extension's range commands, an action key acts on the range and ends it, and Escape or a key off the range table ends it.
+// The tab range in the vertical tab strip, with real keys: v makes the focused tab the active one and starts the range there. j, k and G extend it through the extension's range commands, an action key acts on the range and ends it, and Escape or a key off the range table ends it. wm and wn end the range with its tabs selected and open the command line panel, which sends them to a workspace, also from Space marks.
 // Firefox's multiselection is the display. The strip keeps the focus throughout.
-import { module_steps } from "./browser_module_steps.mjs";
+import { module_steps, panel_steps } from "./browser_module_steps.mjs";
+import { evaluate_in_background } from "./rdp.mjs";
 
 export const areas = ["keys", "tabs"];
 
@@ -12,9 +13,11 @@ const HELPERS = `
 `;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown } = context;
+  const { rdp, extension_id, run_case, setup, expect, poll_until, press_keys, open_page, on_teardown } = context;
   const steps = module_steps(context);
   const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
+  const panel = panel_steps(context, steps);
+  const background = (code) => evaluate_in_background(rdp, extension_id, code);
 
   // The strip as indexes into gBrowser.tabs: the active tab, the selected ones, the one with the strip's focus, and what holds the window's focus.
   const strip = () =>
@@ -92,6 +95,101 @@ export async function run_cases(context) {
     const now = await strip();
     expect(/^tab/.test(now.window ?? ""), `Escape took the focus out of the strip: ${JSON.stringify(now)}`);
     await focus_moves(now.focused);
+  });
+
+  // The workspaces of the window's tabs by name, and whether each is hidden, in strip order.
+  const workspaces = () =>
+    background(`(async () => {
+      const tabs = await browser.tabs.query({ currentWindow: true });
+      const entries = (await browser.storage.local.get("desertfox_workspaces")).desertfox_workspaces?.workspaces ?? [];
+      const name_of = (tab) => entries.find((entry) => entry.id === tab.workspace)?.name ?? null;
+      const tagged = await Promise.all(tabs.map(async (tab) => ({ ...tab, workspace: await browser.sessions.getTabValue(tab.id, "workspace") })));
+      return tagged.map((tab) => ({ name: name_of(tab), hidden: tab.hidden }));
+    })()`);
+  const names_in_strip = async () => (await workspaces()).map(({ name, hidden }) => `${name ?? "-"}${hidden ? " hidden" : ""}`);
+  const expect_workspaces = (what, wanted) => explain(poll_until(what, async () => JSON.stringify(await names_in_strip()) === JSON.stringify(wanted), { timeout_ms: 5000 }).catch(async (error) => { throw new Error(`${error.message}: ${JSON.stringify(await names_in_strip())}`); }));
+  // Every tab loose and shown in a window with no workspace.
+  const no_workspaces = async () => {
+    await background(`(async () => {
+      const tabs = await browser.tabs.query({});
+      const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
+      if (hidden.length > 0) await browser.tabs.show(hidden);
+      for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
+      for (const window of await browser.windows.getAll()) for (const value of ["workspace_active", "workspace_previous"]) await browser.sessions.removeWindowValue(window.id, value);
+      await browser.storage.local.remove("desertfox_workspaces");
+      await browser.storage.session.remove(["desertfox_workspace_seen", "desertfox_workspace_moving"]);
+    })()`);
+  };
+  on_teardown(no_workspaces);
+
+  await run_case("wm in the strip's range opens the line over the kept tabs: Escape sends nothing and gives the strip its focus, w m on them again and Enter sends both once", async () => {
+    await no_workspaces();
+    await fresh();
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([0, 1], "j to extend the range");
+    await press_keys("wm");
+    await panel.wait_open("wm in the range");
+    expect((await panel.line_text()) === "tab.act --workspace ", `the line holds ${await panel.line_text()}`);
+    await expect_selected([0, 1], "the tabs to stay selected under the line");
+    await press_keys("-k", "Escape");
+    await explain(poll_until("Escape to close the line and give the strip its focus", async () => (await panel.state()).state !== "open" && /^tab/.test((await strip()).window ?? "")));
+    await expect_selected([0, 1], "Escape to leave the tabs selected");
+    expect((await names_in_strip()).every((name) => name === "-"), `Escape sent something: ${await names_in_strip()}`);
+    await press_keys("wm");
+    await panel.wait_open("wm on the kept tabs");
+    await press_keys("strip new");
+    await panel.line_holds("tab.act --workspace strip new");
+    await press_keys("-k", "Return");
+    await expect_workspaces("both tabs to hide in the new workspace", ["strip new hidden", "strip new hidden", "1", "1", "1"]);
+  });
+
+  await run_case("wn after Space marks asks for a name and sends the active tab and the marks, and an empty line makes an unnamed workspace", async () => {
+    await no_workspaces();
+    await fresh();
+    await focus_moves(0);
+    await press_keys("j");
+    await explain(poll_until("j to reach the third tab", async () => (await strip()).focused === 2));
+    await press_keys("-k", "space");
+    await expect_selected([0, 2], "Space to mark the third tab");
+    await press_keys("wn");
+    await panel.wait_open("wn after marks");
+    expect((await panel.line_text()) === "tab.act --workspace-new ", `the line holds ${await panel.line_text()}`);
+    await press_keys("-k", "Return");
+    await expect_workspaces("the two marked tabs to hide in an unnamed workspace", ["2 hidden", "1", "2 hidden", "1", "1"]);
+  });
+
+  await run_case("a tab switch while the line of wm is open closes it, clears the selection and sends nothing", async () => {
+    await no_workspaces();
+    await fresh();
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([0, 1], "j to extend the range");
+    await press_keys("wm");
+    await panel.wait_open("wm before a tab switch");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[3]; })()`);
+    await explain(poll_until("the line to close", async () => (await panel.state()).state !== "open"));
+    await expect_selected([3], "the selection to go with the tab switch");
+    expect((await names_in_strip()).every((name) => name === "-"), `the tab switch sent something: ${await names_in_strip()}`);
+  });
+
+  await run_case("a selected tab that closes while the line of wm is open is left out, and the rest goes", async () => {
+    await no_workspaces();
+    await fresh();
+    await press_keys("v");
+    await press_keys("jj");
+    await expect_selected([0, 1, 2], "jj to extend the range");
+    await press_keys("wm");
+    await panel.wait_open("wm before a tab closes");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.tabs[1]); })()`);
+    await explain(poll_until("the tab to close", async () => (await strip()).count === 4));
+    await press_keys("rest");
+    await panel.line_holds("tab.act --workspace rest");
+    await press_keys("-k", "Return");
+    await expect_workspaces("the two tabs left to hide", ["rest hidden", "rest hidden", "1", "1"]);
+    await no_workspaces();
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+    await explain(poll_until("five tabs again", async () => (await strip()).count === 5));
   });
 
   await run_case("a key off the range table ends the range, and d closes the range", async () => {
