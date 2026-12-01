@@ -59,7 +59,7 @@
       const excluded_host = core.content_pages?.()?.excluded_host;
       return typeof excluded_host !== "function" || excluded_host(host);
     }
-    // Every address the document goes by, because an error page, the source view and the PDF viewer each keep the account page's address in another one of them. A sandboxed document has a null principal whose precursor is the site.
+    // More than the document's own address, because an error page and the PDF viewer each keep the account page's address in another one of these. A sandboxed document has a null principal whose precursor is the site.
     function is_sensitive(browser, global) {
       const principal = global.documentPrincipal;
       const addresses = [global.documentURI?.spec, browser.currentURI?.spec, principal.spec, principal.precursorPrincipal?.spec].map((address) => String(address ?? ""));
@@ -78,8 +78,7 @@
       const browser = tab.linkedBrowser;
       const global = browser.browsingContext?.currentWindowGlobal;
       const inner = browser.innerWindowID;
-      // The principal checked is the one of the document read.
-      if (!global || global.innerWindowId !== inner) return refuse("The page is still changing");
+      if (!global) return refuse("The page is still changing");
       if (is_protected(global.documentPrincipal)) return refuse("Firefox protects this page");
       if (is_sensitive(browser, global)) return refuse("DesertFox takes no full-page screenshot of this page");
       return { ok: true, browser, inner };
