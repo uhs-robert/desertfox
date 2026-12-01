@@ -10,7 +10,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const EXTENSION_ID = "desertfox@uhs-robert";
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line, in_background } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line, in_background, take_shot } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
   const { chrome, close_private_windows, open_tab, focus_page, home, close_selected_tab, in_selected_page } = steps;
@@ -60,6 +60,35 @@ export async function run_cases(context) {
     await poll_until("Enter to switch the tab", async () => (await steps.switch_count()) === 1, { timeout_ms: 5000 });
     await closes("Enter");
     expect((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`)) === "about:robots", "tab.next went elsewhere");
+    await close_others();
+  });
+
+  // Firefox draws its own frame (border, padding, corners, shadow) on the panel's content part unless the module clears it, and it shows as a second frame behind the page's. Set DESERTFOX_SHOT_DIR to save a shot.
+  await run_case("the panel shows no frame of Firefox's own: its content part has no border, padding, corners or shadow and the page fills it", async () => {
+    await prefs_with_tab_after();
+    await press_keys(":");
+    await panel.wait_open(":");
+    const frame = await chrome(`(async () => {
+      const w = ${W};
+      const panel = w.document.getElementById("desertfox-cmdline-panel");
+      const content = panel.shadowRoot?.querySelector('[part="content"]');
+      if (!content) return null;
+      const style = w.getComputedStyle(content);
+      const box = content.getBoundingClientRect();
+      const inner = panel.querySelector("browser").getBoundingClientRect();
+      const page = w.gBrowser.selectedBrowser;
+      const line = panel.querySelector("browser");
+      // Screen coordinates, since the panel is a window of its own: the line stands exactly under the page's width and bottom.
+      const aligned = [line.screenX - page.screenX, line.screenX + line.getBoundingClientRect().width - (page.screenX + page.getBoundingClientRect().width), line.screenY + line.getBoundingClientRect().height - (page.screenY + page.getBoundingClientRect().height)].map(Math.round);
+      return { aligned, border: style.borderTopStyle + " " + style.borderTopWidth, padding: style.paddingTop + " " + style.paddingLeft, radius: style.borderTopLeftRadius, shadow: style.boxShadow, inset: [inner.left - box.left, inner.top - box.top, box.right - inner.right, box.bottom - inner.bottom].map(Math.round) };
+    })()`);
+    if (process.env.DESERTFOX_SHOT_DIR) {
+      await sleep(1000);
+      await take_shot(`${process.env.DESERTFOX_SHOT_DIR}/cmdline_panel_frame.png`);
+    }
+    expect(frame !== null, "the panel has no content part");
+    expect(frame.border.startsWith("none") && frame.padding === "0px 0px" && frame.radius === "0px" && frame.shadow === "none" && frame.inset.every((each) => each === 0) && frame.aligned.every((each) => Math.abs(each) <= 1), `the panel keeps a frame of Firefox's: ${JSON.stringify(frame)}`);
+    await escape_until_closed();
     await close_others();
   });
 
@@ -150,7 +179,7 @@ export async function run_cases(context) {
         const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
         if (hidden.length > 0) await browser.tabs.show(hidden);
         for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
-        for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+        for (const window of await browser.windows.getAll()) for (const value of ["workspace_active", "workspace_previous"]) await browser.sessions.removeWindowValue(window.id, value);
         await browser.storage.local.remove("desertfox_workspaces");
         await browser.storage.session.remove("desertfox_workspace_seen");
       })()`),
@@ -164,6 +193,12 @@ export async function run_cases(context) {
     await focus_page();
     await press_keys("w1");
     await poll_until("w1 to show workspace 1 from about:preferences", async () => (await shown_workspace()) === "1", { timeout_ms: 8000 });
+    await press_keys("wl");
+    await poll_until("wl to go back to workspace b from about:preferences", async () => (await shown_workspace()) === "b", { timeout_ms: 8000 });
+    await press_keys("ws");
+    await panel.wait_open("ws");
+    await poll_until("the line to start with workspace.number", async () => (await panel.line_text())?.startsWith("workspace.number ") === true);
+    await escape_until_closed();
     await close_others();
   });
 

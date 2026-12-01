@@ -6,7 +6,7 @@ import type { MergedConfig } from "../shared/config.ts";
 import { engine_of_page } from "../shared/engines/index.ts";
 import type { PageInfo } from "../shared/engines/index.ts";
 import { DEFAULT_CONTAINER_NAME, DEFAULT_COOKIE_STORE_ID } from "../shared/container_store.ts";
-import type { ContainerStore, Refusal, BackgroundToContent, TabAnswer, ToastKind } from "../shared/messages/index.ts";
+import type { ContainerStore, Refusal, BackgroundToContent, EditorDone, TabAnswer, ToastKind } from "../shared/messages/index.ts";
 import type { EnumSources } from "../shared/registry/check_args.ts";
 import { is_dynamic_values } from "../shared/registry/params.ts";
 import { registry } from "../shared/registry/builtin.ts";
@@ -28,6 +28,7 @@ import type { RouterDeps } from "./router.ts";
 import { ask_page_bundle, ask_selection, cleaned_module_selection } from "./selection_ask.ts";
 import type { SelectionAskDeps } from "./selection_ask.ts";
 import { browser_jump_store } from "./jump_store.ts";
+import { in_browser_is_other_addon_page } from "./text_origin.ts";
 import type { SnippetDeps } from "./snippets.ts";
 import { ignore_refusal, refused_as } from "../shared/swallow.ts";
 
@@ -71,6 +72,9 @@ export async function send_to_tab<R extends BackgroundToContent>(tab_id: number,
     throw error;
   }
 }
+
+// The external editor's result. A field on another add-on's tab page has no content script to take it, so the send goes through `send_to_tab` and its fallback to the module.
+export const send_editor_done = (tab_id: number, frame_id: number, message: EditorDone): Promise<unknown> => send_to_tab(tab_id, message, frame_id);
 
 // A warning, info or success toast on the command's tab, with the notification fallback a refusal has. `desktop_fallback: false` drops the toast instead where neither the page nor the bar can show it.
 export async function show_toast_on_tab(ctx: { tab_id?: number | undefined; frame_id?: number | undefined }, id: string, message: string, kind: ToastKind, { desktop_fallback = true } = {}): Promise<void> {
@@ -170,7 +174,7 @@ export function create_enum_sources(search_engines: () => Promise<string[]>, con
 }
 
 // `open_panel`: the command line in a panel over a tab with no content script (`cmdline_panel.ts`). Only the background's own router opens one.
-export function make_router_deps(get_config: () => Promise<MergedConfig>, repeat_memory: RepeatMemory, open_panel: (tab_id: number, text: string) => Promise<boolean> = async () => false): RouterDeps {
+export function make_router_deps(get_config: () => Promise<MergedConfig>, repeat_memory: RepeatMemory, open_panel: (tab_id: number, text: string, from_addon?: boolean) => Promise<boolean> = async () => false): RouterDeps {
   const channels = { send_to_tab, show_in_bar, notify };
   return {
     get_command: (command_id) => registry.get(command_id),
@@ -191,6 +195,7 @@ export function make_router_deps(get_config: () => Promise<MergedConfig>, repeat
     },
     record_jump: (window_id, is_private, entry) => browser_jump_store.push(window_id, is_private, entry),
     runs_with_empty: async (command_id, args, param, context) => runs_with_empty(await get_config(), command_id, args, param, await page_of(context.tab_id)),
+    is_other_addon_page: in_browser_is_other_addon_page,
     read_clipboard: () => navigator.clipboard.readText(),
     bookmark_title: async (url) => (url === undefined ? undefined : title_for_address(await browser.bookmarks.search({ url }), url)),
     search_query: async (url) => (url === undefined ? undefined : engine_of_page((await get_config()).search_engines, url)?.query),

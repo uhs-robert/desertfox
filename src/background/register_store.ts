@@ -1,16 +1,21 @@
 // The registers: named places that hold text or a recorded list of invocations. The background owns them and every tab reaches them by message, so no page keeps a copy that could
 // go stale. A normal window keeps its registers in `storage.local`. A private window keeps its own in `storage.session`, apart from the normal ones, and loses them with its last window.
+// Text from a page of another add-on reaches no register on disk. A normal window keeps it in `storage.session`, where it hides the register's value on disk until Firefox closes. It never fills the unnamed register.
 
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import type { Outcome, RegisterItem, RegisterRead, RegisterRequest, RegisterWrite, RegisterYank } from "../shared/messages/content.ts";
-import { BLACK_HOLE_REGISTER, CLIPBOARD_REGISTER, register_kind, SEARCH_DIRECTION_REGISTER, SEARCH_QUERY_REGISTER, storage_name, UNNAMED_REGISTER } from "../shared/register_names.ts";
+import { BLACK_HOLE_REGISTER, CLIPBOARD_REGISTER, register_kind, SEARCH_DIRECTION_REGISTER, SEARCH_QUERY_REGISTER, storage_name, UNNAMED_REFUSES_ADDON_TEXT, UNNAMED_REGISTER } from "../shared/register_names.ts";
 import { create_write_queue } from "./store_turns.ts";
-import { REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
+import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { refused_as, warn_and_go } from "../shared/swallow.ts";
+import { text_origin_of } from "./text_origin.ts";
+import type { TextOrigin } from "./text_origin.ts";
 
 export type RegisterValue = string | BoundInvocation[];
+
+export type StoredMacro = { steps: BoundInvocation[]; from_addon: boolean };
 
 export type RegisterArea = Pick<typeof browser.storage.local, "get" | "set" | "remove">;
 
@@ -36,18 +41,34 @@ export function describe_value(value: RegisterValue): string {
 }
 
 export function create_register_store(deps: RegisterStoreDeps) {
-  const area_of = (is_private: boolean) => (is_private ? deps.session() : deps.local());
-  const key_of = (name: string, is_private: boolean) => (is_private ? REGISTER_PRIVATE_STORAGE_PREFIX : REGISTER_STORAGE_PREFIX) + storage_name(name);
 
   const refuse_unknown = (name: string): never => {
     throw new RuntimeRefusal(`No register named ${name}`);
   };
 
-  async function read_stored(name: string, is_private: boolean): Promise<RegisterValue | undefined> {
-    const key = key_of(name, is_private);
-    const stored = (await area_of(is_private).get(key))[key];
-    return is_register_value(stored) ? stored : undefined;
+  // The values of these registers under one prefix of one area, by name. A name with no value has no entry.
+  async function values_in(area: RegisterArea, prefix: string, names: readonly string[]): Promise<Map<string, RegisterValue>> {
+    const stored = await area.get(names.map((name) => prefix + storage_name(name)));
+    return new Map(names.flatMap((name) => {
+      const value: unknown = stored[prefix + storage_name(name)];
+      return is_register_value(value) ? [[name, value] as const] : [];
+    }));
   }
+  const values_in_memory = (names: readonly string[]) => values_in(deps.session(), REGISTER_MEMORY_STORAGE_PREFIX, names);
+
+  // `hides_disk`: the value is in memory because it came from another add-on's page.
+  async function stored_values(names: readonly string[], is_private: boolean): Promise<Map<string, { value: RegisterValue; hides_disk: boolean }>> {
+    if (is_private) return new Map([...(await values_in(deps.session(), REGISTER_PRIVATE_STORAGE_PREFIX, names))].map(([name, value]) => [name, { value, hides_disk: false }]));
+    // Memory first, not at once: a write from a web page sets the disk and then drops the value in memory, so the reverse order could miss both.
+    const in_memory = await values_in_memory(names);
+    const on_disk = await values_in(deps.local(), REGISTER_STORAGE_PREFIX, names);
+    return new Map(names.flatMap((name) => {
+      const value = in_memory.get(name) ?? on_disk.get(name);
+      return value === undefined ? [] : [[name, { value, hides_disk: in_memory.has(name) }] as const];
+    }));
+  }
+
+  const read_stored = async (name: string, is_private: boolean) => (await stored_values([name], is_private)).get(name)?.value;
 
   const in_turn = create_write_queue();
 
@@ -59,15 +80,21 @@ export function create_register_store(deps: RegisterStoreDeps) {
     return read_stored(name, is_private);
   }
 
-  // The named register first, so a refused one leaves the unnamed register as it was.
-  async function yank_now(name: string, text: string, is_private: boolean): Promise<void> {
-    if (name === BLACK_HOLE_REGISTER) return;
-    // The content script wrote the clipboard already.
-    if (name !== "" && name !== UNNAMED_REGISTER && name !== CLIPBOARD_REGISTER) await write_now(name, text, is_private);
-    await write_now(UNNAMED_REGISTER, text, is_private);
+  // What a play reads. `from_addon` goes with each step it runs, so a recorder keeps the step off the disk too.
+  async function read_macro(name: string, is_private: boolean): Promise<StoredMacro | undefined> {
+    const held = (await stored_values([name], is_private)).get(name);
+    return held && typeof held.value !== "string" ? { steps: held.value, from_addon: held.hides_disk } : undefined;
   }
 
-  async function write_now(name: string, value: RegisterValue, is_private: boolean): Promise<void> {
+  // The named register first, so a refused one leaves the unnamed register as it was.
+  async function yank_now(name: string, text: string, origin: TextOrigin): Promise<void> {
+    if (name === BLACK_HOLE_REGISTER) return;
+    // The content script wrote the clipboard already.
+    if (name !== "" && name !== UNNAMED_REGISTER && name !== CLIPBOARD_REGISTER) await write_now(name, text, origin);
+    if (!origin.from_addon) await write_now(UNNAMED_REGISTER, text, origin);
+  }
+
+  async function write_now(name: string, value: RegisterValue, { is_private, from_addon }: TextOrigin): Promise<void> {
     const kind = register_kind(name);
     if (kind === undefined) return refuse_unknown(name);
     if (kind === "black_hole") return;
@@ -75,6 +102,7 @@ export function create_register_store(deps: RegisterStoreDeps) {
       if (typeof value !== "string") throw new RuntimeRefusal("The clipboard register holds text only");
       return deps.clipboard.write(value);
     }
+    if (from_addon && kind === "unnamed") throw new RuntimeRefusal(UNNAMED_REFUSES_ADDON_TEXT);
     let kept = value;
     if (kind === "append") {
       const before = await read_stored(name, is_private);
@@ -82,38 +110,34 @@ export function create_register_store(deps: RegisterStoreDeps) {
       if (typeof before === "string") kept = before + (value as string);
       else if (before !== undefined) kept = [...before, ...(value as BoundInvocation[])];
     }
-    await area_of(is_private).set({ [key_of(name, is_private)]: kept });
+    const register = storage_name(name);
+    if (is_private) return deps.session().set({ [REGISTER_PRIVATE_STORAGE_PREFIX + register]: kept });
+    const held_in_memory = (await values_in_memory([name])).has(name);
+    // What an append joins stays where it was, so a web page's text that joins another add-on's goes to memory with it.
+    if (from_addon || (kind === "append" && held_in_memory)) return deps.session().set({ [REGISTER_MEMORY_STORAGE_PREFIX + register]: kept });
+    await deps.local().set({ [REGISTER_STORAGE_PREFIX + register]: kept });
+    if (held_in_memory) await deps.session().remove(REGISTER_MEMORY_STORAGE_PREFIX + register);
   }
 
   // Every name listed and offered for completion, with a short preview. `+` shows the clipboard and `_` never has a value, so it is left out.
   async function items(is_private: boolean): Promise<RegisterItem[]> {
-    const area = area_of(is_private);
-    const keys = LISTED_ORDER.map((name) => key_of(name, is_private));
-    const stored = await area.get(keys);
-    const rows: RegisterItem[] = LISTED_ORDER.flatMap((name, index) => {
-      const value = stored[keys[index] as string];
-      return is_register_value(value) ? [{ name, description: describe_value(value) }] : [];
-    });
+    const rows: RegisterItem[] = [...(await stored_values(LISTED_ORDER, is_private))].map(([name, { value }]) => ({ name, description: describe_value(value) }));
     const clipboard = await refused_as(deps.clipboard.read(), "");
     return clipboard === "" ? rows : [...rows, { name: CLIPBOARD_REGISTER, description: describe_value(clipboard) }];
   }
 
   // The letters that hold a macro, for which-key under the macro keys. A text register is not listed.
   async function macro_items(is_private: boolean): Promise<RegisterItem[]> {
-    const letters = [..."abcdefghijklmnopqrstuvwxyz"];
-    const keys = letters.map((name) => key_of(name, is_private));
-    const stored = await area_of(is_private).get(keys);
-    return letters.flatMap((name, index) => {
-      const value = stored[keys[index] as string];
-      return Array.isArray(value) && is_register_value(value) ? [{ name, description: describe_value(value) }] : [];
-    });
+    const stored = await stored_values([..."abcdefghijklmnopqrstuvwxyz"], is_private);
+    return [...stored].flatMap(([name, { value }]) => (typeof value === "string" ? [] : [{ name, description: describe_value(value) }]));
   }
 
   return {
     read,
+    read_macro,
     macro_items,
-    write: (name: string, value: RegisterValue, is_private: boolean) => in_turn(() => write_now(name, value, is_private)),
-    yank: (name: string, text: string, is_private: boolean) => in_turn(() => yank_now(name, text, is_private)),
+    write: (name: string, value: RegisterValue, origin: TextOrigin) => in_turn(() => write_now(name, value, origin)),
+    yank: (name: string, text: string, origin: TextOrigin) => in_turn(() => yank_now(name, text, origin)),
     items,
     // Drops every private register unless a private window is open. The window check runs in the queue, so a write from a window that just opened is never deleted.
     clear_private_without_window: (has_private_window: () => Promise<boolean>) =>
@@ -138,14 +162,16 @@ export const browser_register_store = create_register_store({
 // Whether the window a command runs in is private, which picks the area its registers live in.
 export const is_private_context = async (ctx: CommandContext): Promise<boolean> => ctx.window_id !== undefined && (await browser.windows.get(ctx.window_id)).incognito;
 
-// A register message from a content script. The page's privacy is the sender tab's, never the message's. Only a tab sends these.
-export function answer_register_request(store: RegisterStore, request: RegisterRead, tab: { incognito: boolean } | undefined): Promise<RegisterValue | undefined>;
-export function answer_register_request(store: RegisterStore, request: RegisterWrite | RegisterYank, tab: { incognito: boolean } | undefined): Promise<Outcome | undefined>;
-export async function answer_register_request(store: RegisterStore, request: RegisterRequest, tab: { incognito: boolean } | undefined): Promise<RegisterValue | undefined | { ok: boolean; message?: string }> {
-  if (!tab || typeof request.name !== "string") return undefined;
-  if (request.type === "register_read") return store.read(request.name, tab.incognito).catch(warn_and_go("register_store.read"));
+// A register message from a content script. The page's privacy and whether it is another add-on's are the sender's, never the message's. Only a tab sends these.
+type RegisterSender = Parameters<typeof text_origin_of>[0];
+export function answer_register_request(store: RegisterStore, request: RegisterRead, sender: RegisterSender, own_base: string): Promise<RegisterValue | undefined>;
+export function answer_register_request(store: RegisterStore, request: RegisterWrite | RegisterYank, sender: RegisterSender, own_base: string): Promise<Outcome | undefined>;
+export async function answer_register_request(store: RegisterStore, request: RegisterRequest, sender: RegisterSender, own_base: string): Promise<RegisterValue | undefined | { ok: boolean; message?: string }> {
+  const origin = text_origin_of(sender, own_base);
+  if (!origin || typeof request.name !== "string") return undefined;
+  if (request.type === "register_read") return store.read(request.name, origin.is_private).catch(warn_and_go("register_store.read"));
   if (typeof request.text !== "string") return { ok: false, message: "A register write needs text" };
-  const writing = request.type === "register_yank" ? store.yank(request.name, request.text, tab.incognito) : store.write(request.name, request.text, tab.incognito);
+  const writing = request.type === "register_yank" ? store.yank(request.name, request.text, origin) : store.write(request.name, request.text, origin);
   return writing.then(
     () => ({ ok: true }),
     (error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : String(error) }),

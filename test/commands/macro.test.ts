@@ -10,6 +10,7 @@ import type { CommandContext } from "../../src/shared/command.ts";
 import { apply_count } from "../../src/background/count.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
+import { NORMAL } from "../support/text_origins.ts";
 
 const CTX: CommandContext = { tab_id: 1, window_id: 1, frame_id: 0, mode: "normal" };
 
@@ -24,7 +25,7 @@ function make(replay?: MacroReplay) {
   const recorder = create_macro_recorder({ session: () => area, tell_tabs: async () => undefined });
   const toasts: string[] = [];
   const handlers = make_macro_handlers({ recorder, store, is_private: async () => false, toast: async (_ctx, _kind, message) => void toasts.push(message), replay: () => replay });
-  const press = (id: string) => recorder.record([{ id }], { ok: true }, { is_private: false });
+  const press = (id: string) => recorder.record([{ id }], { ok: true }, { is_private: false, from_addon: false });
   return { handlers, store, recorder, toasts, press };
 }
 
@@ -40,7 +41,7 @@ test("a recording stores its steps in the register on stop", async () => {
 
 test("an uppercase register adds to the macro, and a lowercase one replaces it", async () => {
   const { handlers, store, press } = make();
-  await store.write("a", [{ id: "tab.next" }], false);
+  await store.write("a", [{ id: "tab.next" }], NORMAL);
   await handlers.record(CTX, { reg: "A" });
   await press("tab.prev");
   await handlers.stop(CTX);
@@ -53,7 +54,7 @@ test("an uppercase register adds to the macro, and a lowercase one replaces it",
 
 test("an empty recording clears the register, as q a q does in vim", async () => {
   const { handlers, store } = make();
-  await store.write("a", [{ id: "tab.next" }], false);
+  await store.write("a", [{ id: "tab.next" }], NORMAL);
   await handlers.record(CTX, { reg: "a" });
   await handlers.stop(CTX);
   assert.deepEqual(await store.read("a", false), []);
@@ -61,7 +62,7 @@ test("an empty recording clears the register, as q a q does in vim", async () =>
 
 test("appending to a text register refuses before the recording starts", async () => {
   const { handlers, store, recorder } = make();
-  await store.write("a", "text", false);
+  await store.write("a", "text", NORMAL);
   await assert.rejects(handlers.record(CTX, { reg: "A" }), /holds text/);
   assert.equal(await recorder.register_of(false), undefined);
 });
@@ -88,7 +89,7 @@ test("the macro commands stay out of the dot slot", () => {
 function make_replay(steps: Record<string, (() => Promise<RunResponse>) | undefined>) {
   const played: string[] = [];
   const replay = create_macro_replay({
-    read_macro: async (register) => (register === "a" ? Object.keys(steps).map((id) => ({ id })) : undefined),
+    read_macro: async (register) => (register === "a" ? { steps: Object.keys(steps).map((id) => ({ id })), from_addon: false } : undefined),
     run_step: async (step) => (played.push(step.id), (await steps[step.id]?.()) ?? { ok: true }),
     active_tab_id: async () => 1,
     is_loading: async () => false,

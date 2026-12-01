@@ -112,8 +112,8 @@ function chrome_window(firefox: ReturnType<typeof create_firefox>, { buttons = 3
   return { session_listeners, id, win, nav, tab_list, vertical_tabs, tabs_bar, rows, panel, downloads_panel, view, press, layers, labels, fire_timers, timers, window_root, document_element, focus, finish_load };
 }
 
-function started({ pref = true as boolean | null, private_access = false, buttons = 3, private_window = false, more_state = {} as Record<string, unknown> } = {}) {
-  const firefox = create_firefox({ pref, extra_files: { [FILE]: source_of(FILE) } });
+function started({ core_patch = (source: string) => source, pref = true as boolean | null, private_access = false, buttons = 3, private_window = false, more_state = {} as Record<string, unknown> } = {}) {
+  const firefox = create_firefox({ pref, extra_files: { [FILE]: source_of(FILE) }, patch_source: (name, source) => (name === "desertfox-browser.js" ? core_patch(source) : source) });
   const extension = firefox.start_extension({ private_access });
   Object.assign(extension, { baseURI: { resolve: (path: string) => `moz-extension://uuid/${path}` } });
   firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, ...more_state });
@@ -622,7 +622,7 @@ function window_with_bar(value: string, { buttons = 1, shown = true } = {}) {
   return { run, chrome: run.chrome as unknown as ReturnType<typeof plain_chrome_window> & { bar: Node; actions: Node[]; link: Node; close: Node; reload: Node } };
 }
 
-// The extension's own start, as gB typed in the page sends it. `typed: false` has no key of the user's behind it.
+// The extension's own start, as ;c typed in the page sends it. `typed: false` has no key of the user's behind it.
 async function bar_collect(run: ReturnType<typeof window_with_bar>["run"], { typed = true } = {}) {
   if (typed) run.type_binding();
   const id = run.send("chrome_hints.collect", { session: 1, window_id: run.chrome.id, colors: "" });
@@ -904,13 +904,13 @@ test("a panel that opens with its name field focused gets no session until the u
 // ---- The results of the address bar and the search bar: the popup walk calls the starts chrome hints lend.
 
 type UrlbarStarts = { start_urlbar(args: object): boolean; start_urlbar_page(args: object): boolean };
-const URLBAR_PAGE_STATE = { v: 1, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [["g", "B"]], page_hints: true, tree: { children: {}, hint_keys: ["f", "F"] } };
+const URLBAR_PAGE_STATE = { v: 1, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [[";", "c"]], page_hints: true, tree: { children: {}, hint_keys: ["f", "F"] } };
 
 function results_run(options: Parameters<typeof browser_with_results>[1] = {}, state: unknown = URLBAR_PAGE_STATE) {
   const run = started_run((firefox) => browser_with_results(firefox, options), { state });
   const chrome = run.chrome as unknown as ReturnType<typeof browser_with_results>;
   const lent = () => (run.firefox.Services.desertfox_browser_module as { page_hints(): UrlbarStarts }).page_hints();
-  const start = (patch: Partial<FakeEvent> = {}, keys = "g B") => lent().start_urlbar({ window: chrome.win, event: key_event("B", patch), keys });
+  const start = (patch: Partial<FakeEvent> = {}, keys = "; c") => lent().start_urlbar({ window: chrome.win, event: key_event("c", patch), keys });
   const rows = (session: number) => run.pushes("chrome_hints.targets").filter((args) => args.session === session).flatMap((args) => JSON.parse(args.targets as string) as number[][]);
   const row_of = (session: number, element: Node) => rows(session).find(([, left, top]) => left === element.box.left && top === element.box.top);
   // Labels the targets a, b, c in order and types the label of `element` once the labels have shown a while.
@@ -926,7 +926,7 @@ function results_run(options: Parameters<typeof browser_with_results>[1] = {}, s
   return { ...run, chrome, lent, start, rows, row_of, pick };
 }
 
-test("gB from the results the user moved into labels each row part and one-off inside the view, and a row pick is Firefox's own left mouse pick", async () => {
+test(";c from the results the user moved into labels each row part and one-off inside the view, and a row pick is Firefox's own left mouse pick", async () => {
   const run = results_run();
   const { chrome } = run;
   assert.equal(run.start(), true);
@@ -994,7 +994,7 @@ test("a collect after the user left the results refuses, a pick of a row that sh
   }
 });
 
-test("a page hint key in the results: follow labels what gB does, a link action labels only the rows with a web address and opens it, and other actions refuse", async () => {
+test("a page hint key in the results: follow labels what ;c does, a link action labels only the rows with a web address and opens it, and other actions refuse", async () => {
   const follow = results_run();
   assert.equal(follow.lent().start_urlbar_page({ window: follow.chrome.win, event: key_event("f"), keys: "f", count: 0 }), true);
   const want = follow.pushes("page_hints.want")[0]!;
@@ -1063,4 +1063,19 @@ test("the new search bar's results take the same starts", async () => {
   assert.equal(run.start(), true);
   assert.equal((await run.collect_here(5))?.ok, true);
   assert.equal(run.rows(5).length, 10);
+});
+
+test("a window key in a hint session moves nothing and ends the session, as every chord does", async () => {
+  // The core never attaches this stand-in window, so its listener goes there by hand, ahead of the hints' own as in Firefox.
+  const core_patch = (source: string) => source.replace("        listen_window_keys(win);\n", "        listen_window_keys([...Services.wm.getEnumerator(null)][0]);\n");
+  const { chrome, collect, draw, target_ids, held, firefox, pushes } = started({ core_patch, more_state: { window_keys: [{ key: "<A-h>", op: "pane.focus_toward", direction: "left" }] } });
+  const moves: string[] = [];
+  (firefox.Services.desertfox_browser_module as { define_window_op(op: string, run: (win: unknown, direction: string) => unknown): void }).define_window_op("pane.focus_toward", (_win, direction) => (moves.push(direction), { ok: true }));
+  const chord = () => chrome.press("h", { altKey: true });
+  await collect(1);
+  await draw(1, 1, target_ids().map((id, index) => [id, "asdfg"[index]!]));
+  assert.ok(chord().prevented);
+  assert.deepEqual([moves, pushes("chrome_hints.key"), pushes("chrome_hints.end"), held()], [[], [], [{ session: 1 }], undefined]);
+  chord();
+  assert.deepEqual(moves, ["left"]);
 });

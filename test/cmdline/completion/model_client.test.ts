@@ -135,7 +135,8 @@ test("group items cover the line's window only, labeled by title with the id on 
   const { client } = make({ line_window_id: 10 });
   assert.equal(client.group_items(), undefined);
   const group = (id: number, window_id: number, title: string, collapsed = false) => ({ id, window_id, title, color: "blue", collapsed });
-  client.receive({ type: "snapshot", rev: 0, tabs: [], groups: [group(1, 10, "Work"), group(2, 10, "Play", true), group(3, 10, "Play"), group(4, 10, ""), group(5, 11, "Other")] });
+  const tabs = [1, 2, 3, 4, 5].map((id) => row(id, id === 5 ? 11 : 10, id, { group_id: id }));
+  client.receive({ type: "snapshot", rev: 0, tabs, groups: [group(1, 10, "Work"), group(2, 10, "Play", true), group(3, 10, "Play"), group(4, 10, ""), group(5, 11, "Other")] });
   assert.deepEqual(client.group_items(), [
     { name: "Work", description: "" },
     { name: "Play #2", description: "collapsed" },
@@ -144,10 +145,25 @@ test("group items cover the line's window only, labeled by title with the id on 
   ]);
 });
 
+test("group items leave out a group whose tabs are all hidden, and label the rest without a suffix from the hidden twin", () => {
+  const { client } = make({ line_window_id: 10 });
+  const group = (id: number, title: string) => ({ id, window_id: 10, title, color: "blue", collapsed: false });
+  const tabs = [row(1, 10, 0, { group_id: 1 }), row(2, 10, 1, { group_id: 2, hidden: true }), row(3, 10, 2, { group_id: 3, hidden: true }), row(4, 10, 3, { group_id: 3 }), row(5, 10, 4, { group_id: 4, hidden: true })];
+  client.receive({ type: "snapshot", rev: 0, tabs, groups: [group(1, "Work"), group(2, "Work"), group(3, "Span"), group(4, "Gone")] });
+  assert.deepEqual(client.group_items()?.map((item) => item.name), ["Work", "Span"]);
+});
+
+test("a window with no hidden tab lists every group that has a tab", () => {
+  const { client } = make({ line_window_id: 10 });
+  const group = (id: number, title: string) => ({ id, window_id: 10, title, color: "blue", collapsed: false });
+  client.receive({ type: "snapshot", rev: 0, tabs: [row(1, 10, 0, { group_id: 1 }), row(2, 10, 1, { group_id: 2 })], groups: [group(1, "A"), group(2, "B")] });
+  assert.deepEqual(client.group_items()?.map((item) => item.name), ["A", "B"]);
+});
+
 test("a patch adds, changes and drops groups, and a group change alone reports a change", () => {
   const { client, changes } = make({ line_window_id: 10 });
   const group = (id: number, title: string) => ({ id, window_id: 10, title, color: "blue", collapsed: false });
-  client.receive({ type: "snapshot", rev: 0, tabs: [], groups: [group(1, "Work")] });
+  client.receive({ type: "snapshot", rev: 0, tabs: [row(1, 10, 0, { group_id: 1 }), row(2, 10, 1, { group_id: 2 })], groups: [group(1, "Work")] });
   client.group_items();
   const before = changes();
   client.receive({ type: "patch", rev: 1, upserts: [], removed: [], groups: [group(1, "Job"), group(2, "Play")] });

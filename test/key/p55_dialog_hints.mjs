@@ -1,8 +1,8 @@
-// Hints where no content script hears a key (browser_module/desertfox-chrome-hints.js): gB typed in the Library, in Page Info, in a tab's confirm prompt and in a settings sub-dialog labels the controls there, and a label picks.
-// Also: the module recognises gB from the binding the extension lists, the labels' letters never reach the popup walk, the prompt's field keeps its letters, and a dialog that closes mid-session takes the labels and the hold away.
+// Hints where no content script hears a key (browser_module/desertfox-chrome-hints.js): ;c typed in the Library, in Page Info, in a tab's confirm prompt and in a settings sub-dialog labels the controls there, and a label picks.
+// Also: the module recognises ;c from the binding the extension lists, the labels' letters never reach the popup walk, the prompt's field keeps its letters, and a dialog that closes mid-session takes the labels and the hold away.
 import { module_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["hints", "toolbar"];
+export const areas = ["hints", "toolbar", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const LIBRARY = `Services.wm.getMostRecentWindow("Places:Organizer")`;
@@ -56,7 +56,7 @@ export async function run_cases(context) {
   const tab_case = case_closing(close_selected_tab);
 
   async function start_hints(win, what) {
-    await press_keys("g", "B");
+    await press_keys(";", "c");
     await poll_until(`${what}: the labels to show`, async () => (await chrome(labels_in(win))).length > 0, { timeout_ms: 5000 });
     // A pick in a prompt counts only keys typed once the labels have shown a while, as a user's first key does.
     await sleep(450);
@@ -74,10 +74,10 @@ export async function run_cases(context) {
 
   await setup("turn the module on", async () => {
     await steps.turn_on_module();
-    await poll_until("the state to list the gB binding", async () => JSON.stringify((await session_value("desertfox_browser_module_state"))?.chrome_hint_keys) === JSON.stringify([["g", "B"]]), { timeout_ms: 5000 });
+    await poll_until("the state to list the ;c binding", async () => JSON.stringify((await session_value("desertfox_browser_module_state"))?.chrome_hint_keys) === JSON.stringify([[";", "c"]]), { timeout_ms: 5000 });
   });
 
-  await window_case("in the Library gB labels its buttons and menus but no download row, j goes to the labels and not to the tree, and a pick opens Organize", async () => {
+  await window_case("in the Library ;c labels its buttons and menus but no download row, j goes to the labels and not to the tree, and a pick opens Organize", async () => {
     await home("dh_library");
     await chrome(`(async () => { ${W}.PlacesCommandHook.showPlacesOrganizer("AllBookmarks"); })()`);
     await poll_until("the Library to load and take the focus", () => chrome(`(async () => { const w = ${LIBRARY}; return !!w?.document.getElementById("placesList")?.view && Services.focus.activeWindow === w; })()`), { timeout_ms: 8000 });
@@ -102,7 +102,7 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
   });
 
-  await window_case("in Page Info gB labels the section tabs, and a pick shows the Security section", async () => {
+  await window_case("in Page Info ;c labels the section tabs, and a pick shows the Security section", async () => {
     await home("dh_page_info");
     await chrome(`(async () => { ${W}.BrowserCommands.pageInfo(); })()`);
     const section = () => chrome(`(async () => ${PAGE_INFO}?.document.getElementById("viewGroup").selectedItem?.id ?? null)()`);
@@ -123,7 +123,7 @@ export async function run_cases(context) {
   const page_title = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.contentTitle)()`);
   const prompt_open = () => chrome(`(async () => { const w = ${W}; const box = w.gBrowser.getTabDialogBox(w.gBrowser.selectedBrowser); return box.getContentDialogManager()._dialogs.length > 0; })()`);
 
-  await tab_case("in a tab's confirm prompt gB labels OK and Cancel at their place, and a pick of Cancel answers false", async () => {
+  await tab_case("in a tab's confirm prompt ;c labels OK and Cancel at their place, and a pick of Cancel answers false", async () => {
     await home("dh_confirm");
     await open_tab(confirm_page("confirm"));
     await poll_until("the confirm prompt to open", prompt_open, { timeout_ms: 5000 });
@@ -139,16 +139,16 @@ export async function run_cases(context) {
     await expect_ended(W, "a pick in the prompt");
   });
 
-  await tab_case("gB typed in a prompt's field types there and starts nothing", async () => {
+  await tab_case(";c typed in a prompt's field types there and starts nothing", async () => {
     await home("dh_prompt");
     await open_tab(confirm_page("prompt"));
     await poll_until("the prompt to open", prompt_open, { timeout_ms: 5000 });
     await sleep(400);
-    await press_keys("g", "B");
+    await press_keys(";", "c");
     await sleep(600);
-    expect((await chrome(layer_count(W))) === 0, "gB in the prompt's field showed labels");
+    expect((await chrome(layer_count(W))) === 0, ";c in the prompt's field showed labels");
     await press_keys("-k", "Return");
-    await poll_until("the page to read the typed text", async () => (await page_title()) === "gB", { timeout_ms: 5000 });
+    await poll_until("the page to read the typed text", async () => (await page_title()) === ";c", { timeout_ms: 5000 });
   });
 
   // Chrome code in the print dialog's document: `code` gets { doc, deep }. Null while the dialog has not loaded.
@@ -162,7 +162,7 @@ export async function run_cases(context) {
       return (${code})({ doc, deep: (selector) => find(doc, selector) });
     })()`);
 
-  await tab_case("the print dialog opened with Ctrl+P has the printer select focused, and gB typed there labels its controls and a Cancel pick closes it", async () => {
+  await tab_case("the print dialog opened with Ctrl+P has the printer select focused, and ;c typed there labels its controls and a Cancel pick closes it", async () => {
     await home("dh_print");
     await press_keys("-M", "ctrl", "p", "-m", "ctrl");
     await poll_until("the print preview to settle", async () => (await in_print(`({ deep }) => !!deep("#printer-picker")`)) === true, { timeout_ms: 10000 });
@@ -174,13 +174,13 @@ export async function run_cases(context) {
     const labels = await start_hints(W, "the print dialog");
     const cancel = label_of(labels, (target) => target === "cancel-button");
     expect(cancel !== undefined, `no label on Cancel: ${labels.map((label) => label.target).join(", ")}`);
-    expect((await in_print(`({ doc }) => doc.activeElement?.id`)) === "printer-picker", "gB moved the printer select's focus or typed into it");
+    expect((await in_print(`({ doc }) => doc.activeElement?.id`)) === "printer-picker", ";c moved the printer select's focus or typed into it");
     await press_keys(...cancel.split(""));
     await poll_until("the Cancel pick to close the dialog", async () => (await in_print(`() => true`)) === null, { timeout_ms: 5000 });
     await expect_ended(W, "a pick in the print dialog");
   });
 
-  await tab_case("in a settings sub-dialog gB labels its buttons, closing the dialog mid-session ends it, and a pick of Cancel closes the dialog", async () => {
+  await tab_case("in a settings sub-dialog ;c labels its buttons, closing the dialog mid-session ends it, and a pick of Cancel closes the dialog", async () => {
     await home("dh_subdialog");
     await open_tab("about:preferences");
     await poll_until("about:preferences to load", () => in_selected_page(`(win) => win.document.readyState === "complete" && !!win.gSubDialog`));

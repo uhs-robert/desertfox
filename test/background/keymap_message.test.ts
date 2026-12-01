@@ -316,16 +316,16 @@ test("a move is refused when the old key changed since the row was shown", async
 test("a browser chord moves when every slot is taken, because the old chord is freed first", async () => {
   const browser: Record<string, string> = {};
   // With the shipped browser chords, these fill the ten slots.
-  for (const key of "abcdef".slice(0, FREE_SLOTS)) browser[`<A-${key}>`] = "tab.next";
+  for (const key of "bcdefg".slice(0, FREE_SLOTS)) browser[`<A-${key}>`] = "tab.next";
   const stored = { edits: { browser } as KeymapEdits };
   const messages = messages_over(config_with({}), stored);
   const added = await messages.check({ type: "check_binding", mode: "browser", keys: "<A-z>", text: "tab.next" });
   assert.equal(added.ok && added.saves, false, "an eleventh chord must be refused");
-  const moved_check = await messages.check({ type: "check_binding", mode: "browser", keys: "<A-z>", text: "tab.next", move_from: "<A-a>" });
+  const moved_check = await messages.check({ type: "check_binding", mode: "browser", keys: "<A-z>", text: "tab.next", move_from: "<A-b>" });
   assert.equal(moved_check.ok && moved_check.saves, true, JSON.stringify(moved_check));
-  const moved = await messages.change({ type: "change_keymap", mode: "browser", keys: "<A-z>", action: "set", text: "tab.next", move_from: "<A-a>", move_from_text: "tab.next" });
+  const moved = await messages.change({ type: "change_keymap", mode: "browser", keys: "<A-z>", action: "set", text: "tab.next", move_from: "<A-b>", move_from_text: "tab.next" });
   assert.equal(moved.ok, true, JSON.stringify(moved));
-  assert.equal(stored.edits.browser?.["<A-a>"], undefined);
+  assert.equal(stored.edits.browser?.["<A-b>"], undefined);
   assert.equal(stored.edits.browser?.["<A-z>"], "tab.next");
 });
 
@@ -333,7 +333,7 @@ const browser_chords = (keys: string): KeymapEdits => ({ browser: Object.fromEnt
 
 test("two tabs saving the last free slot at once: one binds, the other is refused and nothing drops", async () => {
   // `<A-,>` is a default chord, so it plans before every edit: only the stored slot map keeps the first save's chord on the last slot. Unbinding it frees a slot, and the edits leave one free.
-  const before: KeymapEdits = { browser: { "<A-,>": "", ...browser_chords("abcdef".slice(0, FREE_SLOTS)).browser } };
+  const before: KeymapEdits = { browser: { "<A-,>": "", ...browser_chords("bcdefg".slice(0, FREE_SLOTS)).browser } };
   const stored = { edits: before };
   const messages = messages_over(config_with({}), stored);
   const answers = await Promise.all([
@@ -349,12 +349,12 @@ test("two tabs saving the last free slot at once: one binds, the other is refuse
 
 test("a move at full slots still lands when another tab takes the last free slot first", async () => {
   // One slot left free.
-  const stored = { edits: browser_chords("abcde".slice(0, FREE_SLOTS - 1)) };
+  const stored = { edits: browser_chords("bcdef".slice(0, FREE_SLOTS - 1)) };
   const messages = messages_over(config_with({}), stored);
   const [added, moved] = await Promise.all([
     messages.change({ type: "change_keymap", mode: "browser", keys: "<A-y>", action: "set", text: "tab.next" }),
-    messages.change({ type: "change_keymap", mode: "browser", keys: "<A-z>", action: "set", text: "tab.next", move_from: "<A-a>", move_from_text: "tab.next" }),
+    messages.change({ type: "change_keymap", mode: "browser", keys: "<A-z>", action: "set", text: "tab.next", move_from: "<A-b>", move_from_text: "tab.next" }),
   ]);
   assert.equal(added.ok && moved.ok, true, JSON.stringify([added, moved]));
-  assert.deepEqual(Object.keys(stored.edits.browser ?? {}).sort(), [...[..."bcde".slice(0, FREE_SLOTS - 2)].map((key) => `<A-${key}>`), "<A-y>", "<A-z>"]);
+  assert.deepEqual(Object.keys(stored.edits.browser ?? {}).sort(), [...[..."cdef".slice(0, FREE_SLOTS - 2)].map((key) => `<A-${key}>`), "<A-y>", "<A-z>"]);
 });

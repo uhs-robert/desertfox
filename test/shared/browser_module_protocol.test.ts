@@ -9,6 +9,8 @@ import {
   MODULE_MEDIA_ACTIONS,
   BROWSER_MODULE_PROTOCOL_VERSION as V,
   MAX_NOTICE_COUNT,
+  MODULE_COMMAND_ARGS,
+  ROOT_LIST_COMMAND_ID,
   MODULE_NOTICES,
   MEDIA_REFUSAL_NOTICES,
   notice_refusal,
@@ -34,6 +36,8 @@ import {
   MAX_DEVTOOLS_KEY_ROWS,
   check_module_args,
   EXTENSION_TO_MODULE_KINDS,
+  MAX_ZOOM_TIMES,
+  ZOOM_STEPS,
   MAX_HELLO_BYTES,
   HELLO_FEATURES,
   HELLO_FEATURE_BITS,
@@ -217,8 +221,8 @@ test("the hint.browser bindings are optional, and a bad list is left out without
   };
   const without = validate_module_state(base);
   assert.ok(without.ok && without.value.chrome_hint_keys === undefined);
-  assert.deepEqual(keys_of([["g", "B"], ["<C-b>"]]), [["g", "B"], ["<C-b>"]]);
-  for (const bad of ["gB", [[]], [["g", "B", "x", "y", "z"]], [["g"], ["g", "B"]], [["a"], ["b"], ["c"], ["d"], ["e"]], [["g b"]]]) assert.equal(keys_of(bad), undefined, JSON.stringify(bad));
+  assert.deepEqual(keys_of([[";", "c"], ["<C-b>"]]), [[";", "c"], ["<C-b>"]]);
+  for (const bad of [";c", [[]], [["g", "B", "x", "y", "z"]], [["g"], ["g", "B"]], [["a"], ["b"], ["c"], ["d"], ["e"]], [["g b"]]]) assert.equal(keys_of(bad), undefined, JSON.stringify(bad));
 });
 
 const KINDS = { push: { args: { n: "int" as const }, reply: false }, ask: { args: { axis: "axis" as const }, reply: true } };
@@ -226,7 +230,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.focus_region", "pane.focus_direction", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "macro.replay_step", "macro.mode_replay_step"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -574,13 +578,20 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
   assert.equal(ask({ tab_id: 3.5 }), false);
 });
 
+test("the root list's row, written as a literal, is the root list command", () => {
+  assert.ok(Object.hasOwn(MODULE_COMMAND_ARGS, ROOT_LIST_COMMAND_ID));
+  assert.equal(ROOT_LIST_COMMAND_ID, "help.whichkey");
+});
+
 test("a notice is a small push of a listed id and a capped count, so no page text fits", () => {
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count", ns: "notice_counts" }, reply: false, max_bytes: 256 });
   const show = (args: unknown) => validate_message({ v: V, id: "n1", kind: "notice.show", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS);
-  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused"]);
+  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous"]);
   assert.deepEqual([MODULE_NOTICES.grab_dropped.text(), MODULE_NOTICES.grab_ignored.text()], ["Grab dropped", "This page ignores a synthetic drag"]);
   // The grab mode's notices are the web grab's words (src/content/grab/main.ts).
   assert.deepEqual([MODULE_NOTICES.grab_keys.text(), MODULE_NOTICES.grab_step.text(12), MODULE_NOTICES.grab_step.text(undefined), MODULE_NOTICES.grab_step_range.text()], ["Grab: h j k l move, [ ] step, Enter drops, Escape cancels", "Grab step 12 px", undefined, "A range input keeps its own step"]);
+  // The words of a web page with no such link (src/content/next_page/main.ts).
+  assert.deepEqual([MODULE_NOTICES.page_no_next.text(), MODULE_NOTICES.page_no_previous.text()], ["No next page link", "No previous page link"]);
   for (const notice of MODULE_NOTICE_IDS) assert.ok(show({ tab_id: 3, notice, n: 1 }).ok, notice);
   assert.ok(show({ tab_id: 3, notice: "copied_chars" }).ok, "the count is optional");
   for (const n of [0, 1, MAX_NOTICE_COUNT]) assert.ok(show({ tab_id: 3, notice: "copied_chars", n }).ok, String(n));
@@ -1059,4 +1070,15 @@ test("the media refusals are the media notices of the warning kind", () => {
   assert.equal(refusal_text_of(notice_refusal("media_no_video")), "No video on this page");
   assert.equal(refusal_text_of("notice:nothing"), "notice:nothing", "an unknown id stays as it came");
   assert.equal(refusal_text_of("No mark a"), "No mark a");
+});
+
+test("zoom.apply takes a step of the list and a whole number of 1 to MAX_ZOOM_TIMES, and nothing else crosses", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "z1", kind: "zoom.apply", args: { tab_id: 4, step: "in", times: 1, ...args } }, EXTENSION_TO_MODULE_KINDS);
+  for (const step of ZOOM_STEPS) assert.ok(ask({ step, times: MAX_ZOOM_TIMES }).ok, step);
+  for (const step of ["PDFJS:ZoomIn", "In", "", 1, null, undefined, ["in"]]) assert.equal(ask({ step }).ok, false, JSON.stringify(step));
+  for (const times of [0, -1, 1.5, MAX_ZOOM_TIMES + 1, Infinity, "1", null, undefined]) assert.equal(ask({ times }).ok, false, String(times));
+  for (const tab_id of [1.5, "4", null, undefined]) assert.equal(ask({ tab_id }).ok, false, String(tab_id));
+  const checked = ask({ level: 3, message: "PDFJS:Save" });
+  assert.ok(checked.ok);
+  assert.deepEqual((checked.value as { args: unknown }).args, { tab_id: 4, step: "in", times: 1 });
 });

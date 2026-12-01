@@ -187,7 +187,7 @@ function replay_world(macro: BoundInvocation[]) {
     read_tab: async () => ({ url: "about:preferences", incognito: false }),
     recording_in: async (is_private) => (await recorder.register_of(is_private)) !== undefined,
     published_address_trees: async () => [],
-    record: (steps, is_private) => recorder.record_page(steps, { ok: true }, { is_private }),
+    record: (steps, tab) => recorder.record_page(steps, { ok: true }, { is_private: tab.incognito, from_addon: false }),
     now: () => 0,
   }).step;
   const run_module = create_module_replay_step({
@@ -216,7 +216,7 @@ function replay_world(macro: BoundInvocation[]) {
     return { ok: true };
   };
   const deps: MacroReplayDeps = {
-    read_macro: async (register) => (register === "a" ? macro : undefined),
+    read_macro: async (register) => (register === "a" ? { steps: macro, from_addon: false } : undefined),
     run_step: async (step, place) => (await run_module(step, place)) ?? router(step, place),
     active_tab_id: async () => active,
     is_loading: async () => false,
@@ -521,7 +521,7 @@ test("with k 64 a caret key past row 32 records through mode_step and replays th
       read_tab: async () => ({ url: "about:preferences", incognito: false }),
       recording_in: async (is_private) => (await recorder.register_of(is_private)) !== undefined,
       published_address_trees: async () => [],
-      record: (steps, is_private) => recorder.record_page(steps, { ok: true }, { is_private }),
+      record: (steps, tab) => recorder.record_page(steps, { ok: true }, { is_private: tab.incognito, from_addon: false }),
       now: () => 0,
     });
     await recorder.start("a", false);

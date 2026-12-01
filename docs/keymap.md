@@ -16,7 +16,7 @@ The `caret`, `visual` and `cmdline` rows bind placeholder commands that refuse u
 
 The Locked pages column of the normal table marks the keys that also work on pages DesertFox cannot reach, such as about:addons, when the browser module is installed. A key that prompts there opens the address bar with `df ` and the command typed in. The column comes from the same derivation as the module's key tree (`src/shared/browser_module_scope.ts`). It covers pages with no page code. With `browser_module_pages` on, the PDF viewer and Reader View run DesertFox's own page code, so the keys of the tables work there, not only the marked ones, except the routes `LOCKED_PAGE_ROUTES` refuses (see [Page code on locked pages](design/browser_module.md#page-code-on-locked-pages)). While it is off, a hint key there shows a notice once per page that names the setting. On about:preferences, about:addons, about:downloads and about:config the module labels the page itself for a plain click (`f`), a new or background tab (`F`) and a link copy (`;yl`) (see [Hints on Firefox's own pages](design/browser_module.md#hints-on-firefoxs-own-pages)). With a module that has the hover, double click and download actions, `;h`, `;2` and `;d` variants such as `;hb`, `;2b` and `;dl` work on those pages too: a hover runs at once, and a double click or a download marks the element and waits for your Enter. With a module that has the text copy actions, `;yt`, `;yh` and `;yc` copy a box's text, its markup or its CSS selector there, up to 64 KB, and `;yi` copies a loaded picture, up to 8 MB (on a start page or a restricted site, not one from another site unless the site allows it by CORS). The module copies it to the clipboard itself, so these yanks skip registers on those pages (on the PDF viewer and Reader View the page code runs them and fills the registers). With a module that has the frame hints, `;ff`, `;hf` and `;yf` focus, hover and copy the address of a frame there, and `gF` and `;fF` take the focus back to the page. With a module that has `hint_inspect`, `;of` opens the inspector on a frame there. `;u` (hint a CSS selector) does not work on locked pages. On other about: pages a hint key shows a notice that hints do not run there. Find (`/`, `?`, `*`, `#`, `n`, `N`) works there through Firefox's own Finder, which differs from the page's find: the text is typed in the command line panel and searched on Enter, it is plain text with no regular expression and no smart case, a toast shows the place (`3/12`), `*` and `#` read the selected text of a parent-process about: page only, and a private tab is refused (see [Find on locked pages](design/browser_module.md#find-on-locked-pages)).
 
-With the browser module installed, `gB` labels the controls of Firefox itself (toolbars, tabs, menus, permission prompts, the downloads panel, dialogs, the Library and Page Info), and `j`, `k`, `h` and `l` walk open menus and panels as the arrow keys do. Only `gB` has a row below, because the walk letters are fixed. A hint pick that grants something, such as Allow on a permission prompt or opening a download, marks the control and waits for you to press Enter. A script cannot press it for you. See [the browser module design](design/browser_module.md#popup-walk).
+With the browser module installed, `;c` labels the controls of Firefox itself (toolbars, tabs, menus, permission prompts, the downloads panel, dialogs, the Library and Page Info), and `j`, `k`, `h` and `l` walk open menus and panels as the arrow keys do. Only `;c` has a row below, because the walk letters are fixed. A hint pick that grants something, such as Allow on a permission prompt or opening a download, marks the control and waits for you to press Enter. A script cannot press it for you. See [the browser module design](design/browser_module.md#popup-walk).
 
 `<A-o>` in the `browser` table is the one-shot normal prefix (`mode.normal_once`). It works in every mode a web page has, a field and ignore mode included: the next whole key sequence, count and multi-key keys included, runs as a normal-mode command, and the which-key panel lists the normal keys at once. The frame then goes back to its mode, and a command that opens a mode (`v`, `f`, `:`) goes back when that mode ends, focusing the field again. In hint mode it ends the session first, and in the command line it closes the line and drops its text. Escape or `<A-o>` again drops it. A localized Firefox can give one of its menus the access key O. That menu can then take Alt+O where DesertFox does not catch the key first, such as about: pages and the address bar. Rebind the prefix in the `browser` table then.
 
@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 5)
+bound: 607 (normal 308, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -56,8 +56,8 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `gv` | `tab.visual --start ; tab.visual_enter` | Select a range of tabs |  |
 | `gh` | `page.home` | Home page | yes |
 | `gH` | `page.home --tab` | Home page | yes |
-| `]]` | `page.follow --next` | Next page |  |
-| `[[` | `page.follow --prev` | Previous page |  |
+| `]]` | `page.follow --next` | Next page | yes |
+| `[[` | `page.follow --prev` | Previous page | yes |
 | `]i` | `page.focus_field --next` | Next form control | yes |
 | `[i` | `page.focus_field --prev` | Previous form control | yes |
 | `]h` | `page.heading --next` | Next heading | yes |
@@ -97,13 +97,15 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `eN` | `pane.split --next` | Split view | yes |
 | `eu` | `pane.unsplit` | Unsplit | yes |
 | `ex` | `pane.close_both` | Close both panes | yes |
-| `e<` | `pane.resize --narrow` | Resize pane | yes |
-| `e>` | `pane.resize` | Resize pane | yes |
+| `e<` | `pane.resize --narrow` | Shrink pane | yes |
+| `e>` | `pane.resize` | Grow pane | yes |
+| `e-` | `pane.resize --shorter` | Shrink pane height | yes |
+| `e+` | `pane.resize --taller` | Grow pane height | yes |
 | `e=` | `pane.equalize` | Equal panes | yes |
 | `eh` | `pane.focus_side left` | Focus left | yes |
 | `el` | `pane.focus_side right` | Focus right | yes |
 | `ej` | `pane.focus_side down` | Focus down | yes |
-| `ek` | `pane.focus page` | Focus page | yes |
+| `ek` | `pane.focus_side up` | Focus up | yes |
 | `ee` | `pane.focus sidebar` | Focus sidebar | yes |
 | `eD` | `pane.focus devtools` | Focus DevTools | yes |
 | `eH` | `pane.move left` | Move left | yes |
@@ -117,7 +119,6 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `Ee` | `pane.focus sidebar` | Focus sidebar | yes |
 | `Ex` | `sidebar_panel.close` | Close the panel | yes |
 | `gF` | `frame.exit` | Focus top page | yes |
-| `gB` | `hint.browser` | Hint browser buttons | yes |
 | `g0` | `tab.goto 1` | First tab | yes |
 | `g$` | `tab.goto -1` | Last tab | yes |
 | `T` | `tab` (prompts) | Switch tab | yes |
@@ -131,7 +132,6 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `gx0` | `tab.close --all-before` | Close tabs before this one | yes |
 | `gx$` | `tab.close --all-after` | Close tabs after this one | yes |
 | `u` | `tab.undo_close` | Reopen closed tab | yes |
-| `<A-p>` | `tab.pin` | Toggle pin | yes |
 | `<A-m>` | `tab.mute` | Toggle mute | yes |
 | `am` | `tab.mute` | Toggle mute | yes |
 | `aa` | `media enter` | Start media mode | yes |
@@ -153,8 +153,7 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `td` | `tab.duplicate` | Duplicate tab | yes |
 | `tm` | `tab.move` (prompts) | Move tab | yes |
 | `tM` | `cmdline.open --text='tab.move --offset='` | Move tab by an offset | yes |
-| `tn` | `tab.next` | Next tab | yes |
-| `tp` | `tab.prev` | Previous tab | yes |
+| `tp` | `tab.pin` | Toggle pin | yes |
 | `ta` | `tab.goto_audible` | Go to audible tab | yes |
 | `t0` | `tab.goto 1` | First tab | yes |
 | `t$` | `tab.goto -1` | Last tab | yes |
@@ -198,6 +197,11 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `wn` | `workspace.new` | New workspace | yes |
 | `wr` | `workspace.rename` (prompts) | Rename workspace | yes |
 | `wx` | `workspace.close` | Close workspace | yes |
+| `wm` | `workspace.move` (prompts) | Move workspace here | yes |
+| `w<` | `workspace.shift --earlier` | Move workspace earlier | yes |
+| `w>` | `workspace.shift --later` | Move workspace later | yes |
+| `ws` | `workspace.number` (prompts) | Give the workspace a number | yes |
+| `wl` | `workspace.last` | Switch to the previous workspace | yes |
 | `U` | `window.undo_close` | Reopen closed window | yes |
 | `yy` | `copy` | Copy URL | yes |
 | `yc` | `copy --canonical` | Copy URL | yes |
@@ -223,6 +227,8 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `P` | `paste --tab` | Open clipboard | yes |
 | `pr` | `page.print` | Print | yes |
 | `ps` | `page.save_pdf` | Save as PDF | yes |
+| `pc` | `screenshot` | Screenshot | yes |
+| `pC` | `screenshot --page` | Screenshot full page | yes |
 | `ba` | `bookmark.add` (prompts) | Add bookmark, edit URL | yes |
 | `bA` | `bookmark.add` (prompts) | Add bookmark, pick folder | yes |
 | `be` | `bookmark.edit_url` (prompts) | Edit bookmark address | yes |
@@ -249,9 +255,6 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `zz` | `scroll.align` | Align focus | yes |
 | `zb` | `scroll.align --bottom` | Align focus | yes |
 | `<S-Escape>` | `mode ignore` | Set mode | yes |
-| `<S-Insert>` | `mode ignore` | Set mode | yes |
-| `<AC-Escape>` | `mode ignore` | Set mode | yes |
-| ``<AC-`>`` | `mode ignore` | Set mode | yes |
 | `<Escape>` | `mode.escape` | Escape |  |
 | `<C-[>` | `mode.escape` | Escape |  |
 | `<C-v>` | `mode.pass_next` | Pass next key | yes |
@@ -260,7 +263,6 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `,h` | `help` | Help | yes |
 | `,s` | `help settings` | Settings page | yes |
 | `,t` | `toggle` (prompts) | Toggle a setting | yes |
-| `,i` | `mode ignore` | Set mode | yes |
 | `,,` | `anything` (prompts) | Find anything | yes |
 | `,b` | `page.blur` | Blur | yes |
 | `,e` | `pane.focus sidebar` | Focus the sidebar | yes |
@@ -301,6 +303,7 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `;a` | `hint --every` | Click every element |  |
 | `;t` | `hint --prose` | Click text |  |
 | `;s` | `hint --grab-swipe --swipeable` | Swipe a carousel or slider with the keys |  |
+| `;S` | `hint --screenshot --blocks` | Screenshot an element |  |
 | `;i` | `hint --inputs` | Click input |  |
 | `;l` | `hint --links` | Click link |  |
 | `;I` | `hint --images` | Open image in new tab |  |
@@ -321,6 +324,7 @@ bound: 599 (normal 304, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `;fs` | `hint --focus --scrollable` | Focus scroll box |  |
 | `;fe` | `page.focus_input` | Main input | yes |
 | `;fh` | `hint --focus --headings` | Focus heading |  |
+| `;c` | `hint.browser` | Hint browser buttons | yes |
 | `;m` | `hint --media` | Play or pause media |  |
 | `;M` | `hint --enter-media --media` | Start media mode at a video |  |
 | `;gg` | `hint --grab --draggable` | Grab an element and drop it on a target |  |
@@ -559,6 +563,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `<S-Tab>` | `hint.key shift_tab` | Previous match, or turn overlapping labels back |
 | `<Enter>` | `hint.key enter` | Pick the active match |
 | `<Space>` | `hint.key space` | Rapid on or off (in label mode) |
+| `r` | `hint.key reload` | Read the page again (in label mode) |
 
 ### cmdline
 
@@ -753,7 +758,17 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `<A-j>` | `tab.next` | Next tab |
 | `<A-k>` | `tab.prev` | Previous tab |
 | `<A-,>` | `browser.focus_page` | Focus page |
-| `<A-l>` | `mode.site --toggle arrow` | Arrow mode |
 | `<A-o>` | `mode.normal_once` | One normal command |
+
+### window
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `<A-h>` | `pane.focus_side left` | Focus left |
+| `<A-j>` | `pane.focus_side down` | Focus down |
+| `<A-k>` | `pane.focus_side up` | Focus up |
+| `<A-l>` | `pane.focus_side right` | Focus right |
+
+These keys need the browser module. It takes them in the whole Firefox window, text fields, the address bar, the sidebar and DevTools included, docked or in its own window, ahead of every other key on the same chord. Without a module that takes them, the same chord in the browser table runs. A page in ignore mode keeps them. Pass-next and a site's off and only rules do not stop them on web pages. A key you bind on one of these chords in another table, a site row that passes the chord and an unbind in `[browser]` take the default row away everywhere. On `<A-j>` and `<A-k>` the default chord of the browser table still beats a normal, insert or site row key and a pass on a page. A row of your own in `[window]` wins over every other table, and an empty text unbinds one.
 
 <!-- END generated -->

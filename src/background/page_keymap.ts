@@ -91,8 +91,15 @@ export type JoinMode = "insert" | "media" | "item";
 export const join_mode = async (first_ask: boolean, insert_held: () => Promise<boolean>, media_held: () => Promise<boolean>, item_held: () => Promise<boolean>): Promise<JoinMode | undefined> =>
   !first_ask ? undefined : (await insert_held()) ? "insert" : (await media_held()) ? "media" : (await item_held()) ? "item" : undefined;
 
+// No page runs the window table, and each frame holds its own copy of the reply.
+function without_window_table(keymap: CompiledKeymap | undefined): CompiledKeymap | undefined {
+  if (!keymap?.modes.window) return keymap;
+  const { window: _, ...modes } = keymap.modes;
+  return { ...keymap, modes };
+}
+
 export async function page_keymap_for(storage: KeymapStorage, addresses: readonly (string | undefined)[], recording?: string, join?: () => Promise<JoinMode | undefined>, bar = false): Promise<PageKeymap | undefined> {
-  const trimmed = trimmed_keymap_of(current_keymap(await stored_keymap(storage)), addresses);
+  const trimmed = trimmed_keymap_of(without_window_table(current_keymap(await stored_keymap(storage))), addresses);
   const joined = trimmed && !trimmed.all_off ? await join?.() : undefined;
   return with_page_state(trimmed, { recording, join: joined, bar });
 }
@@ -106,10 +113,10 @@ export const read_keymap_reply = async (storage: KeymapStorage, addresses: reado
 // The setting values of a site row that the page resolver reads: `frame_site_values_for` is asked for these names only.
 const SHIM_SITE_VALUES: readonly string[] = [...PAGE_REPLY_SITE_SETTINGS, ...ITEM_SELECT_SITE_SETTINGS];
 
-// The stored keymap as the locked page snapshot holds it, less what the shim never reads: each row's `origin`, `name`, `site` (the site rules view reads them), its setting values outside `SHIM_SITE_VALUES`, and the top-level `item_navigator`. The rows then no longer fit `SiteRule`, which is why the shim reads them only through `page_keymap_of`.
+// The stored keymap as the locked page snapshot holds it, less what the shim never reads: the window table, each row's `origin`, `name`, `site` (the site rules view reads them), its setting values outside `SHIM_SITE_VALUES`, and the top-level `item_navigator`. The rows then no longer fit `SiteRule`, which is why the shim reads them only through `page_keymap_of`.
 export function keymap_snapshot_of(keymap: CompiledKeymap | undefined): CompiledKeymap | undefined {
   if (keymap === undefined) return undefined;
-  const { item_navigator: _, ...rest } = keymap;
+  const { item_navigator: _, ...rest } = without_window_table(keymap)!;
   const site_rules = keymap.site_rules?.map(({ origin: _origin, name: _name, site: _site, values, ...row }: Record<string, unknown> & { values?: Readonly<Record<string, unknown>> }) => ({
     ...row,
     ...(values && { values: Object.fromEntries(Object.entries(values).filter(([name]) => SHIM_SITE_VALUES.includes(name))) }),

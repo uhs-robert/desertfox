@@ -324,13 +324,12 @@ export function start_server() {
       const slow = id.includes("_slow") ? '<img src="/slow_pixel?ms=2500">' : "";
       return response.end(page(`${url.pathname.slice(1)} ${id}`, field + slow + frame + section_cards + cards, "<script>addEventListener('focusin', (event) => send('focused', { id: event.target.id }))</script>"));
     }
-    if (url.pathname === "/hn_thread" || url.pathname === "/hn_front") {
-      // A stand-in for Hacker News. The thread is a story row and seven comments (k0 to k6) as `tr.athing.comtr` with the depth in `td.ind[indent]`: k0 holds k1 (which holds k2) and k3, k4 holds k5, k6 stands alone. Clicking an `a.togg` folds like the site: the row gets `coll`, the rows below it that are deeper get `noshow`, and each click is recorded in the `clicks` data attribute of the root element. The front page has story rows only, and is wide so that a sideways key shows.
+    if (url.pathname === "/hn_thread") {
+      // A stand-in for Hacker News. The thread is a story row and seven comments (k0 to k6) as `tr.athing.comtr` with the depth in `td.ind[indent]`: k0 holds k1 (which holds k2) and k3, k4 holds k5, k6 stands alone. Clicking an `a.togg` folds like the site: the row gets `coll`, the rows below it that are deeper get `noshow`, and each click is recorded in the `clicks` data attribute of the root element.
       const depths = [0, 1, 2, 1, 0, 1, 0];
       const story = '<tr class="athing" id="story"><td><span class="titleline"><a href="#story_link">The story</a></span></td></tr>';
       const comment = (depth, index) => `<tr class="athing comtr" id="k${index}"><td><table><tbody><tr><td class="ind" indent="${depth}"><img src="s.gif" height="1" width="${depth * 40}"></td><td><span class="comhead"><a class="togg clicky" href="javascript:void(0)">[-]</a></span><div class="comment" style="height:40px">comment k${index}</div></td></tr></tbody></table></td></tr>`;
-      const rows = url.pathname === "/hn_thread" ? story + depths.map(comment).join("") : story + Array.from({ length: 3 }, (_, index) => `<tr class="athing" id="s${index}"><td><span class="titleline"><a href="#s${index}_link">Story ${index}</a></span></td></tr>`).join("");
-      const wide = url.pathname === "/hn_front" ? '<div style="width:3000px;height:1px"></div>' : "";
+      const rows = story + depths.map(comment).join("");
       const script = `<style>.noshow { display: none }</style><script>
         document.documentElement.dataset.clicks = "";
         const depth_of = (row) => Number(row.querySelector("td.ind").getAttribute("indent"));
@@ -351,7 +350,7 @@ export function start_server() {
           document.documentElement.dataset.clicks += row.id + ",";
         });
       </script>`;
-      return response.end(page(`${url.pathname.slice(1)} ${id}`, `<table><tbody>${rows}</tbody></table>${wide}${tall_filler}`, script));
+      return response.end(page(`${url.pathname.slice(1)} ${id}`, `<table><tbody>${rows}</tbody></table>${tall_filler}`, script));
     }
     if (url.pathname === "/reddit_thread") {
       // A stand-in for a Reddit thread: `shreddit-comment[depth] > details > summary` with the replies nested in `div#comment-children`. The summary ids are k0 to k6: k0 holds k1 (which holds k2) and k3, k4 holds k5, k6 stands alone. The native `details` folds on a click of its summary. Closed replies keep their boxes, as on the site, and only `checkVisibility()` tells. k4 starts folded. Each click is recorded in the `clicks` data attribute of the root element.
@@ -423,38 +422,6 @@ export function start_server() {
         if (location.search.includes("autofocus")) addEventListener("load", () => inner.getElementById("inner").focus());
       </script>`;
       return response.end(page(`closed_field ${id}`, build));
-    }
-    if (url.pathname === "/arrow_widgets") {
-      // Every widget the arrow mode drives, plus a script listbox and a text field. The page records in data attributes what its own scripts saw: `keys` the arrow keydowns of the listbox, `escapes` every Escape keydown anywhere, `changes` the change events of the native controls.
-      const widgets = '<select id="sel"><option>a</option><option disabled>b</option><option>c</option></select><input id="rng" type="range" min="0" max="10" value="5"><input type="radio" name="g" id="r1" checked><input type="radio" name="g" id="r2"><div id="list" tabindex="0" role="listbox">list</div><input id="field" type="text"><div id="shadow_host"></div>';
-      const script = `<script>
-        const arrow_root = document.documentElement;
-        arrow_root.dataset.keys = ""; arrow_root.dataset.escapes = "0"; arrow_root.dataset.changes = "";
-        addEventListener("keydown", (event) => { if (event.key === "Escape") arrow_root.dataset.escapes = String(Number(arrow_root.dataset.escapes) + 1); }, true);
-        document.getElementById("list").addEventListener("keydown", (event) => { if (event.key.startsWith("Arrow")) arrow_root.dataset.keys += event.key + ","; });
-        arrow_root.dataset.clicks = "";
-        for (const id of ["r1", "r2"]) document.getElementById(id).addEventListener("click", () => (arrow_root.dataset.clicks += id + ","));
-        document.getElementById("shadow_host").attachShadow({ mode: "open" }).innerHTML = '<select id="inner_sel"><option>x</option><option>y</option></select>';
-        for (const id of ["sel", "rng", "r1", "r2"]) document.getElementById(id).addEventListener("change", () => (arrow_root.dataset.changes += id + ","));
-      </script>`;
-      return response.end(page(`arrow_widgets ${id}`, widgets + tall_filler + script));
-    }
-    if (url.pathname === "/dropdown_widgets") {
-      // A menu whose items take the focus. Its script moves the focus on a keydown ArrowDown or ArrowUp, and `active` in a data attribute names the item it landed on.
-      const widgets = '<div id="menu" role="menu"><div id="m1" role="menuitem" tabindex="0">first</div><div id="m2" role="menuitem" tabindex="-1">second</div><div id="m3" role="menuitem" tabindex="-1">third</div></div>';
-      const script = `<script>
-        const dropdown_root = document.documentElement;
-        dropdown_root.dataset.active = "";
-        document.getElementById("menu").addEventListener("keydown", (event) => {
-          const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-          if (!step) return;
-          const items = [...document.querySelectorAll("#menu [role=menuitem]")];
-          const next = items[Math.max(0, Math.min(items.length - 1, items.indexOf(document.activeElement) + step))];
-          next.focus();
-          dropdown_root.dataset.active = next.id;
-        });
-      </script>`;
-      return response.end(page(`dropdown_widgets ${id}`, widgets + tall_filler + script));
     }
     if (url.pathname === "/framed") {
       const frame = '<iframe id="inner" src="/page?id=inner" style="width:300px;height:200px"></iframe>';
@@ -540,11 +507,6 @@ export function start_server() {
       return response.end(page(`body_editor_frame ${id}`, frame + focus_body));
     }
     if (url.pathname === "/body_editor") return response.end(page(`body_editor ${id}`, `${tall_filler}<script>${url.searchParams.get("turn_on")}</script>`));
-    if (url.pathname === "/cell_editor_early") {
-      // The Sheets editor focused while the document is still parsing, so the content script has no rules yet.
-      const build = `<script>const box = document.createElement("div"); box.style.cssText = "position:absolute;top:-10000px;left:0"; const editor = document.createElement("div"); editor.id = "waffle-rich-text-editor"; editor.contentEditable = "true"; box.append(editor); document.documentElement.append(box); editor.focus();</script>`;
-      return response.end(page(`cell_editor_early ${id}`, "", build));
-    }
     if (url.pathname === "/cell_editor" || url.pathname === "/grid") {
       // /grid is the same page that also records, in `data-grid`, the key code of each arrow keydown the editor gets, with an s after it when Shift was held, so a test sees what a site mode sent.
       // A stand-in for the Google Sheets cell editor: one contenteditable that holds the focus from load on. While a cell is only selected it is parked off screen, empty and with no width.
@@ -586,11 +548,6 @@ export function start_server() {
     }
     // Answers after `ms`, so a page that embeds it stays in its load that long.
     if (url.pathname === "/slow_pixel") return void setTimeout(() => response.end(), Number(url.searchParams.get("ms")));
-    if (url.pathname === "/replaces_address") {
-      // Changes its own address while it still loads, as Google Docs does. Firefox reports that to the extension like the start of a new page.
-      const script = `<script>setTimeout(() => history.replaceState(null, "", location.href + "&replaced=1"), 300)</script>`;
-      return response.end(page(`replaces_address ${id}`, '<img src="/slow_pixel?ms=2500">' + tall_filler, script));
-    }
     if (url.pathname === "/hints") {
       const covered = '<div style="position:relative;width:200px"><a href="/page?id=hint_covered">covered</a><div style="position:absolute;inset:0;background:#fff"></div></div>';
       const links = `<a href="/page?id=hint_hidden" style="display:none">hidden</a>${covered}<p><a href="/page?id=hint_one">one</a></p><p><a href="/page?id=hint_two">two</a></p>`;
@@ -801,16 +758,6 @@ shadow.getElementById("panel").addEventListener("scroll", () => send("panel_scro
       const body = `<h2 id="intro">Intro</h2>${dropped}${filler}<div id="below" role="heading" aria-level="2">Below the fold</div>${filler}<h3 id="last">Last</h3>${filler}`;
       return response.end(page(`headings ${id}`, body));
     }
-    if (url.pathname === "/headings_field") {
-      // In page order the rows are the title, Intro and Below. The field sits between Intro and Below, far enough from both that each one scrolls on its own.
-      const filler = '<div style="height:1500px;background:linear-gradient(#fff,#ccc)"></div>';
-      return response.end(page(`headings_field ${id}`, `<h2 id="intro">Intro</h2>${filler}<input id="field">${filler}<h2 id="below">Below</h2>${filler}`));
-    }
-    if (url.pathname === "/headings_end") {
-      // Headings b, c and d sit in the last 260px, so the page cannot scroll them to the top of the view. In page order: title, a, b, c, d.
-      const gap = '<div style="height:60px"></div>';
-      return response.end(page(`headings_end ${id}`, `<h2 id="a">A</h2><div style="height:3000px"></div><h2 id="b">B</h2>${gap}<h2 id="c">C</h2>${gap}<h2 id="d">D</h2>${gap}`));
-    }
     if (url.pathname === "/article") {
       // In block order: the title, p1, p2, the h2 "sec", p3. The banner, nav and footer paragraphs are page chrome and get no stop. The filler lets p3 reach the top.
       const text = (name) => `<p id="${name}" style="min-height:700px;margin:0">Paragraph ${name} holds enough running text to be a stop for the brace keys.</p>`;
@@ -939,11 +886,6 @@ shadow.getElementById("panel").addEventListener("scroll", () => send("panel_scro
       const tick = `<script>let ticks = 0; setInterval(() => { document.getElementById("clock").textContent = String(++ticks); }, 50);</script>`;
       return response.end(page(`caret_ticking ${id}`, `<p>alpha beta gamma</p><p>delta epsilon</p><p>clock <span id="clock">0</span></p>${tick}`));
     }
-    if (url.pathname === "/caret_emptied") {
-      // Once the test arms it, the page removes all its text as soon as a new caret cell shows, and reports emptied. A cell fires no event, so the armed page polls in message tasks, which run before the session's next storage read answers.
-      const empty = `<script>new MutationObserver(() => { if (document.body.dataset.empty !== "armed") return; const armed_cell = caret_cell(); const channel = new MessageChannel(); channel.port1.onmessage = () => { if (caret_cell() === armed_cell) return channel.port2.postMessage(0); document.body.dataset.empty = "done"; document.querySelectorAll("h1, p").forEach((node) => node.remove()); send("emptied"); }; channel.port2.postMessage(0); }).observe(document.body, { attributes: true, attributeFilter: ["data-empty"] });</script>`;
-      return response.end(page(`caret_emptied ${id}`, `<p>foo one</p><p>foo two</p>${empty}`));
-    }
     if (url.pathname === "/caret_nav_frame") {
       // A same-origin frame that the test navigates to new text under an open session.
       const frame = `<iframe id="nav" srcdoc="<p>first inner</p>" style="width:300px;height:60px"></iframe>`;
@@ -991,26 +933,9 @@ shadow.getElementById("panel").addEventListener("scroll", () => send("panel_scro
       const inner = "<body style='margin:0'><div style='height:150px'></div><p style='margin:0'>marker low</p><div style='height:1500px'></div></body>";
       return response.end(page(`find_frame_visible ${id}`, `<iframe id="frame" srcdoc="${inner}" style="width:400px;height:200px;display:block"></iframe>`));
     }
-    if (url.pathname === "/find_big") {
-      // Three hundred thousand matches of "e" in one text node, and one "ex" at the end: a scan for "e" takes many slices.
-      return response.end(page(`find_big ${id}`, `<p id="big" style="word-break:break-all">${"e ".repeat(Number(/_(\d+)$/.exec(id)?.[1] ?? 300000))}ex</p>`));
-    }
     if (url.pathname === "/find_words") {
       // The title in the h1 is the first word on the page, and "find_words" is in three more places. "quick" is a word once, then the start of "quickly" and a word again.
       return response.end(page(`find_words ${id}`, '<p>find_words aa</p><p>find_words bb</p><p>find_words cc</p><p>quick fox</p><p>quickly now</p><p>a quick one</p><input id="paste_target">'));
-    }
-    if (url.pathname === "/find_case") {
-      return response.end(page(`find_case ${id}`, "<p>zeta one</p><p>Zeta two</p><p>zeta three</p>"));
-    }
-    if (url.pathname === "/find_astral") {
-      // A word that starts with a letter outside the basic plane: MATHEMATICAL SCRIPT CAPITAL A, two UTF-16 units.
-      return response.end(page(`find_astral ${id}`, "<p>x \u{1D49C}bc y</p><p>\u{1D49C}bc again</p><p>bc</p>"));
-    }
-    if (url.pathname === "/find_huge") {
-      // Five million characters in five thousand paragraphs, past the 4 million that a search reads. The only "needle" is in the first paragraph.
-      const filler = "lorem ".repeat(166) + "lore";
-      const paragraphs = Array.from({ length: 5000 }, (_, index) => `<p>${index === 0 ? "needle " : ""}${filler}</p>`).join("");
-      return response.end(page(`find_huge ${id}`, paragraphs));
     }
     if (url.pathname === "/caret_ft") {
       // Forty rows of 100 pixels, each with one "x" and no other: a screen holds a few, and the rest lie below it.

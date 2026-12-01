@@ -134,7 +134,7 @@ async function labelled(run: Run, session: number) {
   };
 }
 
-// The extension's own start, as gB typed in the page sends it. The module hears gB on its way to the page. `typed: false` is a start no key of the user's asked for.
+// The extension's own start, as ;c typed in the page sends it. The module hears ;c on its way to the page. `typed: false` is a start no key of the user's asked for.
 async function collect(run: Run, session: number, { typed = true } = {}) {
   if (typed) run.type_binding();
   const id = run.send("chrome_hints.collect", { session, window_id: run.chrome.id, colors: "" });
@@ -146,7 +146,7 @@ const all_layers = (root: Node): Node[] => [root, ...root.descendants()].filter(
 const marked = (window: Window) => all_layers(window.root).some((host) => host.shadow!.descendants().some((node) => node.className === "desertfox-confirm"));
 const held = (run: Run) => run.held();
 
-// The doorhanger run, picked on `target` from a session the page's gB started, the mark showing.
+// The doorhanger run, picked on `target` from a session the page's ;c started, the mark showing.
 async function doorhanger_pick(target: (chrome: ReturnType<typeof browser_with_doorhanger>) => Node, options: Parameters<typeof doorhanger>[0] = {}) {
   const run = started((firefox) => browser_with_doorhanger(firefox, options));
   const chrome = run.chrome as unknown as ReturnType<typeof browser_with_doorhanger>;
@@ -260,81 +260,81 @@ test("a collect with no key from the user labels no doorhanger, so a compromised
   expect_refused(await doorhanger_collect(() => undefined), "a collect with no key");
 });
 
-test("a synthetic gB does not count as the user's key", async () => {
-  expect_refused(await doorhanger_collect((chrome) => [chrome.press("g", { isTrusted: false }), chrome.press("B", { isTrusted: false })]), "a synthetic gB");
+test("a synthetic ;c does not count as the user's key", async () => {
+  expect_refused(await doorhanger_collect((chrome) => [chrome.press(";", { isTrusted: false }), chrome.press("c", { isTrusted: false })]), "a synthetic ;c");
 });
 
-test("a held-down B does not count, nor a key of no binding", async () => {
-  expect_refused(await doorhanger_collect((chrome) => [chrome.press("g"), chrome.press("B", { repeat: true })]), "a held-down B");
-  expect_refused(await doorhanger_collect((chrome) => [chrome.press("g"), chrome.press("b")]), "a key of no binding");
+test("a held-down c does not count, nor a key of no binding", async () => {
+  expect_refused(await doorhanger_collect((chrome) => [chrome.press(";"), chrome.press("c", { repeat: true })]), "a held-down c");
+  expect_refused(await doorhanger_collect((chrome) => [chrome.press(";"), chrome.press("b")]), "a key of no binding");
 });
 
-test("a lone B does not count: it is a binding of its own, and only the whole gB is the hint key", async () => {
-  expect_refused(await doorhanger_collect((chrome) => chrome.press("B")), "a lone B");
-  expect_refused(await doorhanger_collect((chrome) => [chrome.press("g"), chrome.press("x"), chrome.press("B")]), "g, another key, then B");
+test("a lone c does not count: only the whole ;c is the hint key", async () => {
+  expect_refused(await doorhanger_collect((chrome) => chrome.press("c")), "a lone c");
+  expect_refused(await doorhanger_collect((chrome) => [chrome.press(";"), chrome.press("x"), chrome.press("c")]), ";, another key, then c");
   expect_refused(
     await doorhanger_collect((chrome) => {
-      chrome.press("g");
+      chrome.press(";");
       chrome.clock.now += 3001;
-      chrome.press("B");
+      chrome.press("c");
     }),
-    "g, then B long after",
+    ";, then c long after",
   );
 });
 
-test("gB typed in a text field does not count, and gB typed outside one does", async () => {
+test(";c typed in a text field does not count, and ;c typed outside one does", async () => {
   expect_refused(
     await doorhanger_collect((chrome, run) => {
       chrome.win.windowUtils.IMEStatus = IME_ENABLED;
       run.type_binding();
       chrome.win.windowUtils.IMEStatus = 0;
     }),
-    "gB in a field",
+    ";c in a field",
   );
   expect_refused(
     await doorhanger_collect((chrome) => {
       chrome.win.windowUtils.IMEStatus = IME_ENABLED;
-      chrome.press("g");
+      chrome.press(";");
       chrome.win.windowUtils.IMEStatus = 0;
-      chrome.press("B");
+      chrome.press("c");
     }),
-    "g in a field, then B outside it",
+    "; in a field, then c outside it",
   );
   expect_refused(
     await doorhanger_collect((chrome) => {
-      chrome.press("g");
+      chrome.press(";");
       // B typed in a field, then the focus back in the page before the collect.
       chrome.win.windowUtils.IMEStatus = IME_ENABLED;
-      chrome.press("B");
+      chrome.press("c");
       chrome.win.windowUtils.IMEStatus = 0;
     }),
-    "g, then B in a field",
+    ";, then c in a field",
   );
   const outside = await doorhanger_collect((_chrome, run) => run.type_binding());
-  assert.equal(outside.reply?.ok, true, "gB outside a field did not start");
+  assert.equal(outside.reply?.ok, true, ";c outside a field did not start");
 });
 
-test("a gB more than a second old does not count, and one just before does", async () => {
+test("a ;c more than a second old does not count, and one just before does", async () => {
   const stale = await doorhanger_collect((chrome, run) => {
     run.type_binding();
     chrome.clock.now += 1001;
   });
-  expect_refused(stale, "a gB more than a second old");
+  expect_refused(stale, "a ;c more than a second old");
   const fresh = await doorhanger_collect((chrome, run) => {
     run.type_binding();
     chrome.clock.now += 900;
   });
-  assert.equal(fresh.reply?.ok, true, "a gB just before did not start");
+  assert.equal(fresh.reply?.ok, true, "a ;c just before did not start");
 });
 
-test("one gB starts one session on a doorhanger: a second collect needs another key", async () => {
+test("one ;c starts one session on a doorhanger: a second collect needs another key", async () => {
   const { run, chrome, reply } = await doorhanger_collect((_chrome, run) => run.type_binding());
   assert.equal(reply?.ok, true);
   run.send("chrome_hints.clear", { session: 5 });
   await settle();
   assert.equal((await collect(run, 6, { typed: false }))?.error, "Type the hint key to label the prompt");
   assert.equal(chrome.layers().length + all_layers(chrome.prompt).length, 0);
-  assert.equal((await collect(run, 7))?.ok, true, "a second gB did not start");
+  assert.equal((await collect(run, 7))?.ok, true, "a second ;c did not start");
 });
 
 test("a collect with no key during a confirm labels nothing and leaves the mark", async () => {
@@ -466,7 +466,7 @@ test("Firefox's own delay holds: an Enter before it ends does nothing and keeps 
   assert.equal(chrome.allow.clicks, 1);
 });
 
-// A doorhanger session by the page's gB (`collect`) or by gB typed in the prompt (`collect_here`, whose start keeps the keys typed meanwhile). `type_label` types the label of `name` at `when`: before the first draw, or `after_ms` after it.
+// A doorhanger session by the page's ;c (`collect`) or by ;c typed in the prompt (`collect_here`, whose start keeps the keys typed meanwhile). `type_label` types the label of `name` at `when`: before the first draw, or `after_ms` after it.
 async function doorhanger_keys(via: "collect" | "collect_here", name: "block" | "close", when: "before" | number) {
   const run = started((firefox) => {
     const window = browser_with_doorhanger(firefox, { shown_at: 4900 });
@@ -486,7 +486,7 @@ async function doorhanger_keys(via: "collect" | "collect_here", name: "block" | 
   if (via === "collect") assert.equal((await collect(run, 5))?.ok, true);
   else {
     run.type_binding();
-    assert.equal(run.tokens().length, 1, "gB in the doorhanger was not taken");
+    assert.equal(run.tokens().length, 1, ";c in the doorhanger was not taken");
   }
   const target = chrome[name];
   const typed_label = () => {
@@ -511,7 +511,7 @@ async function doorhanger_keys(via: "collect" | "collect_here", name: "block" | 
   return { reply: await run.pick(5, id), target };
 }
 
-test("keys typed before the labels show cannot pick Block or Not now on a doorhanger, whether the page's gB or one typed in the prompt started it", async () => {
+test("keys typed before the labels show cannot pick Block or Not now on a doorhanger, whether the page's ;c or one typed in the prompt started it", async () => {
   for (const via of ["collect", "collect_here"] as const) {
     for (const name of ["block", "close"] as const) {
       const { reply, target } = await doorhanger_keys(via, name, "before");
@@ -607,7 +607,7 @@ test("the mark goes inside the shown prompt, never as the panel's first child, w
   assert.equal(all_layers(chrome.prompt).length, 1);
 });
 
-test("gB typed with the focus in the doorhanger starts there through the token", async () => {
+test(";c typed with the focus in the doorhanger starts there through the token", async () => {
   const run = started((firefox) => {
     const window = browser_with_doorhanger(firefox);
     // The focused button sits in the moz-button's shadow root.
@@ -620,12 +620,12 @@ test("gB typed with the focus in the doorhanger starts there through the token",
     return window;
   });
   run.type_binding();
-  assert.equal(run.tokens().length, 1, "gB in the doorhanger was not taken");
+  assert.equal(run.tokens().length, 1, ";c in the doorhanger was not taken");
   assert.equal((await run.collect_here(5))?.ok, true);
   assert.equal(run.target_rows().length, 5);
 });
 
-test("the downloads panel: gB in it labels the rows, a row pick opens its file only after Enter through Firefox's own click on its main area, a blocked row opens its view at once, and Allow download waits for Enter", async () => {
+test("the downloads panel: ;c in it labels the rows, a row pick opens its file only after Enter through Firefox's own click on its main area, a blocked row opens its view at once, and Allow download waits for Enter", async () => {
   const run = started(browser_with_downloads);
   const chrome = run.chrome as unknown as ReturnType<typeof browser_with_downloads>;
   run.type_binding();
@@ -1073,7 +1073,7 @@ async function results_pick(element_of: (chrome: ReturnType<typeof browser_with_
   const run = started((firefox) => browser_with_results(firefox));
   const chrome = run.chrome as unknown as ReturnType<typeof browser_with_results>;
   const lent = (run.firefox.Services.desertfox_browser_module as { page_hints(): { start_urlbar(args: object): boolean } }).page_hints();
-  assert.equal(lent.start_urlbar({ window: chrome.win, event: { isTrusted: true, key: "B" }, keys: "g B" }), true);
+  assert.equal(lent.start_urlbar({ window: chrome.win, event: { isTrusted: true, key: "c" }, keys: "; c" }), true);
   assert.equal((await run.collect_here(5))?.ok, true);
   const reply = await (await labelled(run, 5))(element_of(chrome));
   return { run, chrome, reply };
@@ -1109,7 +1109,7 @@ test("in the address bar's results a data: row and a row with no payload wait, a
     const chrome = run.chrome as unknown as ReturnType<typeof browser_with_results>;
     (chrome.script_main.parentNode as unknown as { result: unknown }).result = result;
     const lent = (run.firefox.Services.desertfox_browser_module as { page_hints(): { start_urlbar(args: object): boolean } }).page_hints();
-    lent.start_urlbar({ window: chrome.win, event: { isTrusted: true, key: "B" }, keys: "g B" });
+    lent.start_urlbar({ window: chrome.win, event: { isTrusted: true, key: "c" }, keys: "; c" });
     await run.collect_here(5);
     const reply = await (await labelled(run, 5))(chrome.script_main);
     const what = JSON.stringify(result);

@@ -6,7 +6,8 @@ export type SettingCompletion = {
   name: SettingName;
   settable: boolean;
   is_toggle: boolean;
-  is_list: boolean;
+  // Left out when false, which keeps the generated copy small.
+  is_list?: true;
   expectation: string;
   // Words the command line offers after the name. Theme names and the new tab page are stored as of generation.
   values: readonly string[];
@@ -17,7 +18,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "which_key_delay_ms",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a number of milliseconds, 0 or more",
     "values": []
   },
@@ -25,7 +25,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "toast_ms",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number of milliseconds, from 500 to 30000",
     "values": []
   },
@@ -33,7 +32,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "toast_error_ms",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number of milliseconds, from 500 to 30000",
     "values": []
   },
@@ -41,7 +39,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "grab_step_px",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "3, 6, 12, 24, 48, 96 or 192",
     "values": [
       "3",
@@ -57,7 +54,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "which_key_repeat",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -68,7 +64,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "which_key_border",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "\"square\", \"round\" or \"chamfer\"",
     "values": [
       "square",
@@ -88,7 +83,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "hint_letters",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a string of 2 or more distinct letters, without /",
     "values": []
   },
@@ -96,7 +90,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "hint_key_line",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -123,7 +116,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "blur_on_load",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -134,7 +126,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "focus_on_load",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a CSS selector, or empty for none",
     "values": []
   },
@@ -158,7 +149,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "editable_remove_unsized",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -169,7 +159,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "escape_to_page",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -180,7 +169,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "scroll_selector",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a CSS selector, or empty for none",
     "values": []
   },
@@ -188,7 +176,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "site_rules",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a list of tables with \"site\", an optional \"off\" of true or false, an optional \"pass\" of key sequences, an optional \"only\" of key sequences, an optional \"bind\" of keys to commands, an optional \"keymap\" of binds per mode, an optional \"modes\" of modes that each have a label plus a bind and any per-site setting",
     "values": []
   },
@@ -197,11 +184,10 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "settable": true,
     "is_toggle": false,
     "is_list": true,
-    "expectation": "a list of \"sheets\", \"maps\", \"arrow\", \"google_images\", \"google_videos\", \"google_news\", \"google_short_videos\", \"google_shopping\", \"ddg_images\", \"ddg_videos\", \"ddg_news\", \"ddg\", \"kagi_images\", \"kagi\", \"brave_images\", \"brave\", \"google\", \"bing\", \"hackernews\", \"wikipedia\", \"lobsters\", \"archwiki\", \"startpage\", \"arxiv\", \"stackoverflow\", \"tildes\", \"amazon\", \"reddit_thread\", \"reddit\" and \"drive\" with no repeat",
+    "expectation": "a list of \"sheets\", \"maps\", \"google_images\", \"google_videos\", \"google_news\", \"google_short_videos\", \"google_shopping\", \"ddg_images\", \"ddg_videos\", \"ddg_news\", \"ddg\", \"kagi_images\", \"kagi\", \"brave_images\", \"brave\", \"google\", \"bing\", \"hackernews\", \"wikipedia\", \"lobsters\", \"archwiki\", \"startpage\", \"arxiv\", \"stackoverflow\", \"tildes\", \"amazon\", \"reddit_thread\", \"reddit\" and \"drive\" with no repeat",
     "values": [
       "sheets",
       "maps",
-      "arrow",
       "google_images",
       "google_videos",
       "google_news",
@@ -259,7 +245,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "strip_tracking",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -270,7 +255,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "zoom",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a number, from 0.3 to 5",
     "values": []
   },
@@ -278,7 +262,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "media_quality",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "\"off\", \"auto\", \"max\", \"min\", 144, 240, 360, 480, 720, 1080, 1440, 2160 or 4320",
     "values": [
       "off",
@@ -300,7 +283,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "editor_ext",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a file extension of up to 10 letters or digits, without a dot, or empty for none",
     "values": []
   },
@@ -308,7 +290,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "layout_fallback",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -319,7 +300,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "mode_indicator",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "\"always\", \"not_normal\" or \"off\"",
     "values": [
       "always",
@@ -331,7 +311,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "theme",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a theme name",
     "values": [
       "desktop",
@@ -370,7 +349,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "light_intensity",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number from 1 to 5",
     "values": [
       "1",
@@ -384,7 +362,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "font_family",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "up to 8 font names separated by commas, at most 200 characters, or empty for none",
     "values": []
   },
@@ -392,7 +369,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "font_family_mono",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "up to 8 font names separated by commas, at most 200 characters, or empty for none",
     "values": []
   },
@@ -400,7 +376,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "font_scale",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number of percent, from 50 to 300",
     "values": []
   },
@@ -408,7 +383,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "search_prefixes",
     "settable": false,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "{\"here\": \"...\", \"tab\": \"...\"} with non-empty strings",
     "values": []
   },
@@ -416,7 +390,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "container_prefixes",
     "settable": false,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "{\"reopen\": \"...\", \"tab\": \"...\"} with non-empty strings",
     "values": []
   },
@@ -424,7 +397,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "home_page",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a non-empty URL string",
     "values": []
   },
@@ -432,7 +404,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "default_engine",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "the name of a search engine",
     "values": []
   },
@@ -440,7 +411,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "new_tab_page",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "\"desertfox\" or an http or https URL",
     "values": [
       "desertfox"
@@ -450,7 +420,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "bridge",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -461,7 +430,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "bridge_share_tabs",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -472,7 +440,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "host_auto_update",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -483,7 +450,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "browser_module",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -494,7 +460,16 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "browser_module_pages",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
+    "expectation": "true or false",
+    "values": [
+      "true",
+      "false"
+    ]
+  },
+  {
+    "name": "browser_module_addons",
+    "settable": true,
+    "is_toggle": true,
     "expectation": "true or false",
     "values": [
       "true",
@@ -505,7 +480,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "completion_all_windows",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -516,7 +490,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "item_navigator",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "\"shipped\", true or false",
     "values": [
       "shipped",
@@ -528,7 +501,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "item_hover",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -539,7 +511,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "item_select",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "\"off\" or \"arrows\"",
     "values": [
       "off",
@@ -550,7 +521,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "cmdline_prompt",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a string of 1 to 8 characters on one line",
     "values": [
       "caret",
@@ -584,7 +554,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "browser_bar",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -627,7 +596,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "browser_bar_border",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "\"none\", \"auto\", \"square\", \"round\" or \"chamfer\"",
     "values": [
       "none",
@@ -641,7 +609,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "browser_bar_mode_style",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "\"text\" or \"badge\"",
     "values": [
       "text",
@@ -652,7 +619,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "browser_focus_edge",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -663,7 +629,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "history_completion_max",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number, 0 or more",
     "values": []
   },
@@ -671,7 +636,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "history_list_max",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number, 0 or more",
     "values": []
   },
@@ -679,7 +643,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_clock",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "true, false, \"analog\" or \"digital\"",
     "values": [
       "true",
@@ -692,7 +655,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_date",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -703,7 +665,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_clock_format",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "12 or 24",
     "values": [
       "12",
@@ -714,7 +675,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_bookmarks",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -725,7 +685,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_bookmarks_max",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number, 0 or more",
     "values": []
   },
@@ -733,7 +692,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_recent_tabs",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -744,7 +702,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_recent_tabs_max",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number, 0 or more",
     "values": []
   },
@@ -752,7 +709,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_closed_tabs",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -763,7 +719,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_closed_tabs_max",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number, 0 or more",
     "values": []
   },
@@ -771,7 +726,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_top_sites",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -782,7 +736,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_top_sites_max",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a whole number, 0 or more",
     "values": []
   },
@@ -790,7 +743,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_command_hint",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -801,7 +753,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_weather",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -812,7 +763,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_weather_city",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a city name",
     "values": []
   },
@@ -820,7 +770,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_weather_units",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "\"auto\", \"metric\" or \"imperial\"",
     "values": [
       "auto",
@@ -832,7 +781,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_ip_info",
     "settable": true,
     "is_toggle": true,
-    "is_list": false,
     "expectation": "true or false",
     "values": [
       "true",
@@ -843,7 +791,6 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "newtab_links",
     "settable": true,
     "is_toggle": false,
-    "is_list": false,
     "expectation": "a list of tables with \"label\", an http or https \"url\" and an optional \"group\"",
     "values": []
   }

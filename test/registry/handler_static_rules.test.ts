@@ -23,7 +23,7 @@ const VALID_SETTING_TEXT: Record<string, string> = { which_key_delay_ms: "500", 
 const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // The stub's toggleReaderMode rejects, as Firefox does for a tab that is no article.
   // The stub window has one tab, so a close range holds every tab.
-  "tab.act": [/holds every tab in the window/],
+  "tab.act": [/holds every shown tab in the window/],
   "page.reader": [/cannot show this page in Reader View/],
   "help.key": [/has no normal-mode binding/],
   // The stub has no browser module, and only the module opens the shortcuts view or replaces a tab.
@@ -97,6 +97,8 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "bookmark.open_folder": [/no folder matches/],
   "bookmark.rename": [/no bookmark matches/, /No bookmark for this page/],
   "bookmark.edit_url": [/no bookmark matches/, /No bookmark for this page/],
+  // The stub captures no image.
+  "page.screenshot": [/Could not capture the page/],
   "page.home": [/set home_page in settings.toml/],
   "open.url": [/No container named/],
   "open.search": [/No search engine named/],
@@ -106,11 +108,16 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "session.rename": [/No session named/],
   // The stub keeps no sessions window value, so even a new finds no workspace in the window after its write.
   "workspace.new": [/has no workspaces/],
-  "workspace.switch": [/has no workspaces/],
+  // A switch or move looks the name up first, and the stub registry holds none.
+  "workspace.switch": [/No workspace named/],
+  "workspace.move": [/No workspace named/],
   "workspace.rename": [/has no workspaces/],
   "workspace.close": [/has no workspaces/],
   "workspace.open": [/has no workspaces/],
-  "workspace.slot": [/No workspace in slot/],
+  "workspace.slot": [/No workspace with number/],
+  "workspace.last": [/has no workspaces/],
+  "workspace.shift": [/has no workspaces/],
+  "workspace.number": [/has no workspaces/],
   "command.repeat": [/Nothing to repeat/],
   "url.increment": [/has no number/],
   "register.list": [/is empty/],
@@ -257,7 +264,7 @@ test("no background handler refuses args the schema accepts", async () => {
 // src/ instead: a plain `new Error` is allowed only where it is not a refusal a handler gives. Each entry says why. A
 // plain throw that a handler gives belongs to RuntimeRefusal.
 const PLAIN_ERRORS: Record<string, { count: number; why: string }> = {
-  "src/background/browser_module_rpc.ts": { count: 16, why: "a refused page call or a failed push on a locked page, turned into an error answer or a rejected tabs.sendMessage stand-in, not a command handler" },
+  "src/background/browser_module_rpc.ts": { count: 17, why: "a refused page call or a failed push on a locked page, turned into an error answer or a rejected tabs.sendMessage stand-in, not a command handler" },
   "src/background/browser_module_page_keys.ts": { count: 3, why: "a refused register.read request from the browser module, turned into the module's error reply, not a command handler" },
   "src/background/browser_module_positions.ts": { count: 4, why: "a refused page_position request from the browser module (a bad field, a gone tab), turned into the module's error reply, not a command handler. The rate cap and a store refusal are RuntimeRefusal, whose text the reply carries" },
   "src/background/browser_module_run.ts": { count: 5, why: "a refused run or tab range request from the browser module, turned into the module's error reply, not a command handler" },

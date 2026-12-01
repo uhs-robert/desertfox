@@ -274,7 +274,7 @@ test("in a walking panel gg types Home, a g with another key after it is left al
   assert.equal(browser.press("g").prevented, false, "g was taken with nothing to walk");
   const app_menu = popup("panel", "appMenu-popup", {}, true);
   browser.show(app_menu);
-  assert.equal(browser.press("g").prevented, false, "the first g was taken from the page under a panel, where it may start the page's gB");
+  assert.equal(browser.press("g").prevented, false, "the first g was taken from the page under a panel, where the page keeps its own g keys");
   assert.ok(browser.press("g").prevented, "gg did not walk the panel");
   run_timers();
   browser.press("g");
@@ -488,7 +488,7 @@ test("a window already open at start is attached once, even when its open notice
   const walk = setup();
   // The browser window was open when the feature started, so the enumerator gave it.
   const before = walk.browser.root.count();
-  assert.equal(before, 1);
+  assert.equal(before, 2, "the walk's listener and the core's window key listener");
   walk.notify_open(walk.browser.win);
   assert.equal(walk.browser.root.count(), before);
   walk.browser.show(popup("menupopup"));
@@ -580,7 +580,7 @@ test("a walk that fails to start logs one line and leaves the core and its keys 
   assert.equal(core.status().active, true);
   browser.focus(tab.browser as Node);
   browser.show(popup("menupopup"));
-  assert.equal(browser.root.count(), 0, "the failed walk left a listener");
+  assert.equal(browser.root.count(), 1, "the failed walk left a listener beside the core's window key listener");
   assert.ok(browser.press("J").prevented, "the core stopped taking its keys");
 });
 
@@ -741,7 +741,7 @@ test("a select popup walks whatever its ignorekeys says, except true, in the wal
 
 // ---- Hint keys in the results: the walk matches the `hint.browser` binding and the page hint keys, and calls the starts chrome hints lend.
 
-const HINT_STATE = { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [["g", "B"]] };
+const HINT_STATE = { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [[";", "c"]] };
 
 // Lends starts as chrome hints do, with a matcher of the same rules for one-letter keys, and records each start. `refuse` makes each start answer false. `results` false lends an older entry with no results starts.
 function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results = true, in_place = true } = {}) {
@@ -761,24 +761,24 @@ function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results =
 }
 const inserted = (bar: { inputField: { editor: { inserted: string[] } } }) => bar.inputField.editor.inserted;
 
-test("after Tab or Down, gB and a page hint key in the results start chrome hints over them, and none of their letters reach the field", () => {
+test("after Tab or Down, ;c and a page hint key in the results start chrome hints over them, and none of their letters reach the field", () => {
   for (const key of ["Tab", "ArrowDown"]) {
     const walk = setup({ state: HINT_STATE });
     const starts = lend_starts(walk);
     const { bar } = address_bar(walk);
     tab_into(walk, bar, key);
-    const g = walk.browser.press("g");
-    assert.ok(g.prevented && g.stopped, `g reached the field after ${key}`);
-    const b = walk.browser.press("B");
-    assert.ok(b.prevented && b.stopped, `B reached the field after ${key}`);
+    const semicolon = walk.browser.press(";");
+    assert.ok(semicolon.prevented && semicolon.stopped, `; reached the field after ${key}`);
+    const c = walk.browser.press("c");
+    assert.ok(c.prevented && c.stopped, `c reached the field after ${key}`);
     tab_into(walk, bar, key);
     assert.ok(walk.browser.press("f").prevented, `f reached the field after ${key}`);
-    assert.deepEqual(starts, ["browser g B", "page f"]);
+    assert.deepEqual(starts, ["browser ; c", "page f"]);
     assert.deepEqual(inserted(bar), []);
   }
 });
 
-test("in the Library and Page Info gg types Home and gB starts chrome hints through the lent start, and any other key drops the held g", () => {
+test("in the Library and Page Info gg types Home and ;c starts chrome hints through the lent start, and any other key drops the held ;", () => {
   for (const type of ["Places:Organizer", "Browser:page-info"]) {
     const walk = setup({ state: HINT_STATE });
     const starts = lend_starts(walk);
@@ -791,12 +791,12 @@ test("in the Library and Page Info gg types Home and gB starts chrome hints thro
     }
     walk.run_timers();
     assert.deepEqual(walk.typed.map(({ key }) => key), ["Home"], `${type}: gg did not type Home`);
-    window.press("g");
-    const b = window.press("B", { shiftKey: true });
-    assert.ok(b.prevented && b.stopped, `${type}: B was left to the tree`);
-    assert.deepEqual(starts, ["place g B"]);
-    window.press("g");
-    assert.ok(window.press("j").prevented, `${type}: j did not walk after a dropped g`);
+    window.press(";");
+    const c = window.press("c");
+    assert.ok(c.prevented && c.stopped, `${type}: c was left to the tree`);
+    assert.deepEqual(starts, ["place ; c"]);
+    window.press(";");
+    assert.ok(window.press("j").prevented, `${type}: j did not walk after a dropped ;`);
     walk.run_timers();
     assert.deepEqual(walk.typed.map(({ key }) => key), ["Home", "ArrowDown"]);
     window.press("g");
@@ -807,13 +807,29 @@ test("in the Library and Page Info gg types Home and gB starts chrome hints thro
   }
 });
 
-test("with chrome hints lent but no hint place under the focus (a panel open, the focus in the page), gg types Home and gB is left to the page", () => {
+test("in the Library a user binding on g still starts chrome hints and gg still types Home", () => {
+  const walk = setup({ state: { ...HINT_STATE, chrome_hint_keys: [["g", "B"]] } });
+  const starts = lend_starts(walk);
+  const library = walk.open("Places:Organizer");
+  library.finish_load();
+  library.focus({ localName: "tree", id: "tree" });
+  library.press("g");
+  library.press("g");
+  walk.run_timers();
+  assert.deepEqual(walk.typed.map(({ key }) => key), ["Home"]);
+  library.press("g");
+  assert.ok(library.press("B", { shiftKey: true }).prevented);
+  assert.deepEqual(starts, ["place g B"]);
+});
+
+test("with chrome hints lent but no hint place under the focus (a panel open, the focus in the page), gg types Home and ;c is left to the page", () => {
   const walk = setup({ state: HINT_STATE });
   const starts = lend_starts(walk, { in_place: false });
   walk.browser.focus(walk.tab.browser as Node);
   walk.browser.show(popup("panel", "appMenu-popup", {}, true));
   assert.equal(walk.browser.press("g").prevented, false, "the first g was taken where chrome hints cannot start");
-  assert.equal(walk.browser.press("B", { shiftKey: true }).prevented, false, "B was taken");
+  assert.equal(walk.browser.press(";").prevented, false, "the first ; was taken where chrome hints cannot start");
+  assert.equal(walk.browser.press("c").prevented, false, "c was taken");
   walk.browser.press("g");
   assert.ok(walk.browser.press("g").prevented, "gg did not walk the panel");
   walk.run_timers();
@@ -837,7 +853,7 @@ test("before the user moved into the results the hint keys are text, and so they
   const typing = setup({ state: HINT_STATE });
   const starts = lend_starts(typing);
   const { bar } = address_bar(typing);
-  for (const key of ["g", "B", "f"]) assert.equal(typing.browser.press(key).prevented, false, `${key} was taken while the user typed`);
+  for (const key of [";", "c", "f"]) assert.equal(typing.browser.press(key).prevented, false, `${key} was taken while the user typed`);
   tab_into(typing, bar);
   typing.browser.press("x");
   assert.equal(typing.browser.press("f").prevented, false, "f was taken after an edit");
@@ -848,26 +864,26 @@ test("before the user moved into the results the hint keys are text, and so they
   const held_bar = address_bar(holding).bar;
   (holding.firefox.Services.desertfox_browser_module as { hold_keys(win: unknown, owner: string): boolean }).hold_keys(holding.browser.win, "chrome_hints");
   tab_into(holding, held_bar);
-  assert.equal(holding.browser.press("g").prevented, false, "g was taken while chrome hints held the window");
+  assert.equal(holding.browser.press(";").prevented, false, "; was taken while chrome hints held the window");
 
   const older = setup({ state: HINT_STATE });
   lend_starts(older, { results: false });
   const older_bar = address_bar(older).bar;
   tab_into(older, older_bar);
-  assert.equal(older.browser.press("g").prevented, false, "g was taken with no results start to call");
+  assert.equal(older.browser.press(";").prevented, false, "; was taken with no results start to call");
 
   const composing = setup({ state: HINT_STATE });
   lend_starts(composing);
   const composing_bar = address_bar(composing).bar;
   tab_into(composing, composing_bar);
-  assert.equal(composing.browser.press("g", { isComposing: true }).prevented, false, "a composing g was taken");
+  assert.equal(composing.browser.press(";", { isComposing: true }).prevented, false, "a composing ; was taken");
 });
 
-test("a held g goes back into the field ahead of a key off the binding, Escape, j, a pause or a click in the field, a click elsewhere drops it, and a refused start types its keys back", () => {
+test("a held ; goes back into the field ahead of a key off the binding, Escape, j, a pause or a click in the field, a click elsewhere drops it, and a refused start types its keys back", () => {
   const leaves: [string, (walk: ReturnType<typeof setup>) => void, boolean][] = [
     ["x", (walk) => walk.browser.press("x"), false],
     ["Escape", (walk) => walk.browser.press("Escape"), false],
-    ["Ctrl+B", (walk) => walk.browser.press("B", { ctrlKey: true }), false],
+    ["Ctrl+C", (walk) => walk.browser.press("c", { ctrlKey: true }), false],
     ["j", (walk) => walk.browser.press("j"), false],
     ["a pause", (walk) => walk.run_timers(), true],
     ["a click in the field", (walk) => walk.browser.own.fire("mousedown", key_event("mousedown", { target: (walk.browser.win as unknown as { gURLBar: { inputField: unknown } }).gURLBar.inputField })), true],
@@ -877,13 +893,13 @@ test("a held g goes back into the field ahead of a key off the binding, Escape, 
     const starts = lend_starts(walk);
     const { bar, selections } = address_bar(walk);
     tab_into(walk, bar);
-    walk.browser.press("g");
+    walk.browser.press(";");
     walk.browser.press("Shift");
-    assert.deepEqual(inserted(bar), [], `${what}: a Shift gave the g back`);
+    assert.deepEqual(inserted(bar), [], `${what}: a Shift gave the ; back`);
     leave(walk);
-    assert.deepEqual(inserted(bar), ["g"], `${what}: the g was lost`);
+    assert.deepEqual(inserted(bar), [";"], `${what}: the ; was lost`);
     walk.run_timers();
-    assert.deepEqual(inserted(bar), ["g"], `${what}: the g went back twice`);
+    assert.deepEqual(inserted(bar), [";"], `${what}: the ; went back twice`);
     assert.deepEqual(starts, [], what);
     assert.deepEqual(selections, [], `${what}: a key after the given back g walked the results`);
   }
@@ -892,20 +908,20 @@ test("a held g goes back into the field ahead of a key off the binding, Escape, 
     const starts = lend_starts(walk);
     const { bar } = address_bar(walk);
     tab_into(walk, bar);
-    walk.browser.press("g");
+    walk.browser.press(";");
     walk.browser.own.fire("mousedown", key_event("mousedown", { target, originalTarget: target }));
     walk.run_timers();
     walk.browser.press("x");
-    assert.deepEqual(inserted(bar), [], "a click in the view or the page gave the g back");
+    assert.deepEqual(inserted(bar), [], "a click in the view or the page gave the ; back");
     assert.deepEqual(starts, []);
   }
   const refused = setup({ state: HINT_STATE });
   lend_starts(refused, { refuse: true });
   const { bar } = address_bar(refused);
   tab_into(refused, bar);
-  refused.browser.press("g");
-  assert.ok(refused.browser.press("B").prevented);
-  assert.deepEqual(inserted(bar), ["gB"]);
+  refused.browser.press(";");
+  assert.ok(refused.browser.press("c").prevented);
+  assert.deepEqual(inserted(bar), [";c"]);
 });
 
 // ---- The popup rows of the state, walked by the matcher the commands feature lends.
@@ -1010,19 +1026,20 @@ test("with no popup rows, a bad table or no lent matcher the fixed keys walk and
   assert.equal(unbound.browser.press("j").prevented, false, "j walked with every popup key unbound");
 });
 
-test("in a hint place with remapped rows gB still starts chrome hints, gg and a new zz row walk, and the held g shows the popup panel", () => {
-  const walk = setup({ state: rows_state([...REMAPPED_ROWS, row("z z", "last")], { chrome_hint_keys: [["g", "B"]] }), lend_matcher: true });
+test("in a hint place with remapped rows ;c still starts chrome hints, gg and a new zz row walk, and the held g shows the popup panel", () => {
+  const walk = setup({ state: rows_state([...REMAPPED_ROWS, row("z z", "last")], { chrome_hint_keys: [[";", "c"]] }), lend_matcher: true });
   const starts = lend_starts(walk);
   const library = walk.open("Places:Organizer");
   library.finish_load();
   library.focus({ localName: "tree", id: "tree" });
+  library.press(";");
+  const c = library.press("c");
+  assert.ok(c.prevented && c.stopped, "c was left to the tree");
+  assert.deepEqual(starts, ["place ; c"]);
+  assert.equal(pending_keys(walk, library.win), null);
   library.press("g");
   assert.deepEqual(pending_keys(walk, library.win), { keys: ["g"], source: "keymap:popup" });
-  const b = library.press("B", { shiftKey: true });
-  assert.ok(b.prevented && b.stopped, "B was left to the tree");
-  assert.deepEqual(starts, ["place g B"]);
-  assert.equal(pending_keys(walk, library.win), null);
-  for (const key of ["g", "g", "z", "z", "J"]) assert.ok(library.press(key, { shiftKey: key === "J" }).prevented, `${key} was left to the tree`);
+  for (const key of ["g", "z", "z", "J"]) assert.ok(library.press(key, { shiftKey: key === "J" }).prevented, `${key} was left to the tree`);
   assert.equal(library.press("j").prevented, false, "j walked with no row for it");
   walk.run_timers();
   assert.deepEqual(walk.typed.map(({ key }) => key), ["Home", "End", "ArrowDown"]);
@@ -1053,7 +1070,7 @@ test("a key another feature holds the window for never reaches the popup matcher
 });
 
 test("in a hint place a walk key before g keeps the popup g panel, and a panel that closes drops its held g", () => {
-  const walk = setup({ state: rows_state(REMAPPED_ROWS, { chrome_hint_keys: [["g", "B"]] }), lend_matcher: true });
+  const walk = setup({ state: rows_state(REMAPPED_ROWS, { chrome_hint_keys: [[";", "c"]] }), lend_matcher: true });
   lend_starts(walk);
   const library = walk.open("Places:Organizer");
   library.finish_load();

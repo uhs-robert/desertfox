@@ -13,8 +13,8 @@ import { cleaned_line } from "./selection_ask.ts";
 // The panel is no frame of the tab. The line it opens marks this id as the tab's opener, so the opener checks of the in-page line admit the panel's page and no frame of the tab.
 export const PANEL_FRAME_ID = -1;
 
-// `url` is the panel page's own address, with the key the module made for it, so only that page is admitted. `opened` is set once the page took its data.
-type PanelRecord = { tab_id: number; window_id: number; incognito: boolean; mode: string; text: string; url: string; opened: boolean };
+// `url` is the panel page's own address, with the key the module made for it, so only that page is admitted. `from_addon` says `text` came from a page of another add-on: the caller says so, or the tab showed one when the panel was asked for. `opened` is set once the page took its data.
+type PanelRecord = { tab_id: number; window_id: number; incognito: boolean; mode: string; text: string; url: string; opened: boolean; from_addon?: true };
 
 export type PanelTab = { tab_id: number; window_id: number; incognito: boolean; url?: string | undefined; index?: number | undefined };
 
@@ -26,6 +26,7 @@ export type CmdlinePanelDeps = {
   // The address of `cmdline.html`. The module loads it with `?panel=` and its key.
   page_url: string;
   get_tab: (tab_id: number) => Promise<PanelTab | undefined>;
+  is_other_addon_page: (address: string | undefined) => boolean;
   call: (kind: string, args: ModuleArgs) => Promise<CallResult>;
   // The command line service's data for a line of this tab, after a ticket it issues and redeems itself.
   open_line: (tab: PanelTab, frame_id: number, mode: string) => Promise<CmdlineOpened | undefined>;
@@ -84,7 +85,7 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
 
   return {
     // Asks the module, then records the panel it opened. False when the module refused or did not answer, so the caller falls back to the address bar. A refusal leaves the record as it was.
-    open: (tab_id: number, text: string, mode = "normal"): Promise<boolean> =>
+    open: (tab_id: number, text: string, mode = "normal", from_addon = false): Promise<boolean> =>
       in_turn(async () => {
         const tab = await deps.get_tab(tab_id);
         if (!tab) return false;
@@ -92,7 +93,7 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
         const answer = await deps.call("cmdline_panel.open", mode === STRIP_FIND_MODE ? { tab_id, strip: 1 } : { tab_id });
         const reply = answer.ok ? panel_reply_of(answer.value) : undefined;
         if (!reply) return false;
-        await write({ tab_id, window_id: tab.window_id, incognito: tab.incognito, mode, text: text + reply.typed, url: `${deps.page_url}?panel=${reply.key}`, opened: false });
+        await write({ tab_id, window_id: tab.window_id, incognito: tab.incognito, mode, text: text + reply.typed, url: `${deps.page_url}?panel=${reply.key}`, opened: false, ...((from_addon || deps.is_other_addon_page(tab.url)) && { from_addon: true as const }) });
         return true;
       }),
     // The answer to `open_panel_cmdline`: once per recorded panel, and only while its tab is still in the window it was recorded in.
@@ -110,10 +111,10 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
       return opened && { ...opened, text: record.text, mode: record.mode };
     },
     // Who asks: a frame of a tab, or the panel page for the tab it was opened over. Undefined for anyone else.
-    asker_of: async (sender: PanelSender): Promise<Asker | undefined> => {
+    asker_of: async (sender: PanelSender): Promise<(Asker & { from_addon?: true }) | undefined> => {
       if (sender.tab) return frame_asker_of(sender);
       const record = await read();
-      return record?.opened && is_panel_page(sender, record) ? { tab_id: record.tab_id, frame_id: PANEL_FRAME_ID, window_id: record.window_id, incognito: record.incognito } : undefined;
+      return record?.opened && is_panel_page(sender, record) ? { tab_id: record.tab_id, frame_id: PANEL_FRAME_ID, window_id: record.window_id, incognito: record.incognito, ...(record.from_addon && { from_addon: true as const }) } : undefined;
     },
     // The panel page ended its line (Enter or Escape).
     closed: (sender: PanelSender): Promise<void> => forget_if((record) => is_panel_page(sender, record)),

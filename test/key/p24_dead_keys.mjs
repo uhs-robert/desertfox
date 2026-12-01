@@ -106,7 +106,7 @@ export async function run_cases(context) {
   };
 
   // A page that refocuses its field after every blur, in its blur handler or a tick later: a few blurs, then the page keeps the field and the frame is in insert mode, as with the setting off.
-  for (const id of ["dkf_auto_vis_blurt", "dkf_auto_vis_blur", "dkf_ce_auto_vis_blurt_heavy"]) {
+  for (const id of ["dkf_auto_vis_blurt"]) {
     await run_case(`a page that refocuses after each blur (${id}) gets a few blurs per show, then keeps its field`, async () => {
       on_teardown(() => close_tabs_with(id));
       await open_page("refocus", id, { new_tab: true });

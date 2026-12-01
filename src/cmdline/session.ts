@@ -73,9 +73,13 @@ export function create_session(deps: SessionDeps) {
   // The text and caret the list was ranked for. While a row is previewed, `text` differs from it.
   let saved: { text: string; caret: number } | undefined;
 
+  // The text a muted match refused. Enter on it does nothing, so a half name never starts a workspace or moves tabs. Any change of the text ends it.
+  let refused_text: string | undefined;
+
   const replace_text = (next: string) => {
     text = next;
     message = undefined;
+    refused_text = undefined;
   };
 
   // The container prompt ranks the containers by name. Any other line ranks as the page's completer does.
@@ -147,6 +151,10 @@ export function create_session(deps: SessionDeps) {
 
   const submit = (where?: unknown): Effect => {
     if (picking) return choose_container();
+    if (refused_text === text) {
+      message = NOT_PICKABLE;
+      return { kind: "render" };
+    }
     if (deps.search) return text === "" ? { kind: "close" } : { kind: "find_commit" };
     const line = text.replace(/^[\s:]+/, "").trim();
     if (line === "") return { kind: "close" };
@@ -173,26 +181,52 @@ export function create_session(deps: SessionDeps) {
     return { kind: "submit", invocation, text: line };
   };
 
-  // Tab and Shift-Tab wrap around. A single match goes into the line at once, and then the list ranks the new text.
+  const NOT_PICKABLE = "shown in another window";
+  const refuse_muted = () => {
+    message = NOT_PICKABLE;
+    refused_text = text;
+  };
+
+  // The next row that is not muted, `step` rows at a time from `start`. Tab wraps and makes at most one lap, so a list of muted rows selects
+  // nothing and ends. Up and Down stop at the ends.
+  const next_pickable = (start: number, step: 1 | -1, wrap: boolean): number | undefined => {
+    const count = rows().length;
+    for (let hop = 1; hop <= count; hop += 1) {
+      const index = wrap ? (((start + step * hop) % count) + count) % count : start + step * hop;
+      if (index < 0 || index >= count) return undefined;
+      if (!rows()[index]!.muted) return index;
+    }
+    return undefined;
+  };
+
+  // Tab and Shift-Tab wrap around and step over muted rows. A single match goes into the line at once, and then the list ranks the new text.
   const cycle = (step: 1 | -1): Effect => {
     fresh = false;
     cursor_after_close = undefined;
     if (!completion) refresh();
     list_shown = true;
-    const count = completion?.rows.length ?? 0;
-    if (count === 1 && selected < 0) {
+    const count = rows().length;
+    const target = next_pickable(selected < 0 ? (step === 1 ? -1 : count) : selected, step, true);
+    if (target === undefined) {
+      if (count > 0) refuse_muted();
+    } else if (count === 1 && selected < 0) {
       preview(0);
       accept();
-    } else if (count > 0) preview(selected < 0 ? (step === 1 ? 0 : count - 1) : (selected + step + count) % count);
+    } else preview(target);
     return { kind: "render" };
   };
 
-  // Up and Down stop at the ends. They never leave the list for the history.
+  // Up and Down stop at the ends and step over muted rows. They never leave the list for the history. At the end the highlighted row is
+  // previewed again, which is how the finder's first row (highlighted, not selected) takes the line.
   const step_selection = (direction: unknown): Effect => {
     cursor_after_close = undefined;
     const count = rows().length;
     const at = highlighted();
-    preview(direction === "next" ? Math.min(at + 1, count - 1) : at < 0 ? count - 1 : Math.max(at - 1, 0));
+    const forward = direction === "next";
+    const target = next_pickable(forward || at >= 0 ? at : count, forward ? 1 : -1, false);
+    if (target !== undefined) preview(target);
+    else if (at >= 0 && !rows()[at]?.muted) preview(at);
+    else if (count > 0 && rows().every((row) => row.muted)) refuse_muted();
     return { kind: "render" };
   };
 
@@ -406,6 +440,10 @@ export function create_session(deps: SessionDeps) {
     // `index` counts from the first ranked row, not the first drawn one.
     pick: (index: number) => {
       if (!completion?.rows[index] || !list_shown) return;
+      if (completion.rows[index].muted) {
+        message = NOT_PICKABLE;
+        return;
+      }
       // A container row stays selected, so Enter reads its store id and not its name, which can repeat.
       if (picking) return preview(index);
       fresh = false;

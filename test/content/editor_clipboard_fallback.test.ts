@@ -123,7 +123,7 @@ await import("../../src/content/editor/main.ts");
 const run = async (): Promise<void> => handlers.get("text.edit_external")!({});
 const opened = () => sent.filter((message) => message.type === "editor_open").at(-1) as { token: string; text: string };
 const done = (text: string, token = opened().token) => listener!({ type: "editor_done", token, text });
-const yanked = () => sent.filter((message) => message.type === "register_yank");
+const yanked = () => sent.filter((message) => message.type === "register_write");
 const reset = () => ((sent.length = 0), (toasts.length = 0), (exec_log = []), (answer = { ok: true }), (clipboard.text = "saved by the user"), (clipboard.reads_fail = false), (clipboard.writes = []), (clipboard.refuses = undefined), (clipboard.on_write = undefined), (clipboard_at_open = ""));
 const editor = (doc: string) => {
   const field = Object.assign(new FakeHTMLElement(), { doc });
@@ -213,7 +213,7 @@ test("a page copy handler that throws still gets the clipboard restored, at the 
   await done("final");
   assert.equal(field.doc, "draft");
   assert.equal(clipboard.text, "saved by the user");
-  assert.deepEqual(yanked().at(-1), { type: "register_yank", name: "", text: "final" });
+  assert.deepEqual(yanked().at(-1), { type: "register_write", name: '"', text: "final" });
 });
 
 test("a refusal from the background still leaves the clipboard restored and waits for nothing", async () => {
@@ -232,7 +232,7 @@ test("an editor whose text changed meanwhile keeps it, and the result goes to th
   await done("final");
   assert.equal(field.doc, "draft, then typed");
   assert.deepEqual(exec_log, ["copy", "copy"]);
-  assert.deepEqual(yanked().at(-1), { type: "register_yank", name: "", text: "final" });
+  assert.deepEqual(yanked().at(-1), { type: "register_write", name: '"', text: "final" });
   assert.match(toasts.at(-1) ?? "", /field changed.*unnamed register/);
   assert.equal(clipboard.text, "saved by the user");
 });
@@ -295,7 +295,7 @@ test("a paste the editor sees but drops (a read-only editor) is read back, and t
   field.read_only = true;
   await done("final");
   assert.equal(field.doc, "draft");
-  assert.deepEqual(yanked().at(-1), { type: "register_yank", name: "", text: "final" });
+  assert.deepEqual(yanked().at(-1), { type: "register_write", name: '"', text: "final" });
   assert.match(toasts.at(-1) ?? "", /did not take the edited text/);
   assert.equal(clipboard.text, "saved by the user");
 });
@@ -403,7 +403,7 @@ test("an empty result that a read-only editor of only whitespace drops is not ta
   field.read_only = true;
   await done("");
   assert.equal(field.doc, "   ");
-  assert.deepEqual(yanked().at(-1), { type: "register_yank", name: "", text: "" });
+  assert.deepEqual(yanked().at(-1), { type: "register_write", name: '"', text: "" });
   assert.match(toasts.at(-1) ?? "", /did not take the edited text/);
 });
 

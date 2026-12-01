@@ -24,7 +24,7 @@ This file holds the constraints, decisions, snippets, routing, the content scrip
 | Which-key, help, new tab, popup and external editor | [design/interfaces_pages.md](design/interfaces_pages.md) |
 | Tab sessions, groups, split view, live model, unload and reload | [design/interfaces_tabs.md](design/interfaces_tabs.md) |
 | The native host | [design/host.md](design/host.md) |
-| The browser module, the optional script for the pages a content script misses | [design/browser_module.md](design/browser_module.md) |
+| The browser module, the optional script for the pages a content script misses | [design/browser_module.md](design/browser_module.md), for users [browser-module.md](browser-module.md) |
 
 ## Constraints from Firefox
 
@@ -183,7 +183,7 @@ Two channels exist, stable and beta. The `update_url` in the installed build's m
 | Config through managed storage vs the native host | The native host. Managed storage is removed | A helper program to install and an optional permission. An edit applies with one key and no restart, so temp edits and modes stay. |
 | Command line in an iframe vs a shadow root | iframe | Focus handling is harder. Isolation and direct API access are better. |
 | Content script in all frames vs the top frame | All frames. A subframe starts its script on its first focus | Hints and keys work inside an embed after `;ff` or a click. The line, which-key and toasts still draw in the top frame, where the user looks. Ad frames the user never enters stay inert, with one idle focus listener each. `hint --all-frames` is the exception: the hints bundle starts each such frame through its loaded flag, so the frame can report and draw labels. |
-| Plain `J/K` only vs plus chords | Plus `Alt+J/K` | Two keys for one command. The chord is the only way to switch tabs from about: pages, the PDF viewer or the address bar. |
+| Plain `J/K` only vs plus chords | Plus `Alt+J/K` | Two keys for one command. Without the browser module the chord is the only way to switch tabs from about: pages, the PDF viewer or the address bar. With it the chords move the pane focus, and `J` and `K` switch tabs on those pages. |
 
 ## Risks
 

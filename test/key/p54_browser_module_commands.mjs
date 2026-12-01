@@ -108,13 +108,13 @@ export async function run_cases(context) {
       await close_others();
     });
 
-    await run_case(`on ${page}: gt, tn and 5J switch tabs, and << moves the tab`, async () => {
+    await run_case(`on ${page}: gt, ]t and 5J switch tabs, and << moves the tab`, async () => {
       await two_tabs("switch");
       const here = await selected_index();
       await switches_one(`gt on ${page}`, ["gt"]);
       await select_index(here);
       await focus_page();
-      await switches_one(`tn on ${page}`, ["tn"]);
+      await switches_one(`]t on ${page}`, ["]t"]);
       await select_index(here);
       await focus_page();
       await steps.watch_switches();
@@ -137,7 +137,7 @@ export async function run_cases(context) {
       on_teardown(() => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) for (const tab of w.gBrowser.tabs) w.FullZoom.reset(tab.linkedBrowser); })()`));
       await press_keys("zi");
       if (url === pdf_url) {
-        // The browser's zoom does not reach the PDF viewer's own scale, so the case checks only that the module sent zi on, and reads what became of it.
+        // The browser's zoom does not reach the PDF viewer's own scale, so the case checks only that the module sent zi on, and reads what became of it. p54_browser_module_zoom checks the scale.
         const sent = async () => ((await session_value("desertfox_browser_module_from_module")) ?? []).find((message) => message.kind === "run" && message.args.keys === "z i");
         await poll_until("the module to send zi", async () => !!(await sent()));
         const id = (await sent()).id;

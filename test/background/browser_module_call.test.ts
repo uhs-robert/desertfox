@@ -169,8 +169,16 @@ test("the pane kinds take their args and refuse junk and oversize args", () => {
   assert.ok(request("pane.resize", { steps: 3 }).ok);
   assert.ok(request("pane.resize", { steps: -MAX_RESIZE_STEPS }).ok);
   for (const steps of [0, 1.5, MAX_RESIZE_STEPS + 1, -21, 1e9, Number.NaN, Infinity, "3", null, undefined]) assert.equal(request("pane.resize", { steps }).ok, false, String(steps));
+  for (const axis of ["width", "height"]) {
+    assert.ok(request("pane.resize_focused", { axis, steps: MAX_RESIZE_STEPS }).ok, axis);
+    for (const steps of [0, 1.5, -MAX_RESIZE_STEPS - 1, Infinity, "3", null, undefined]) assert.equal(request("pane.resize_focused", { axis, steps }).ok, false, String(steps));
+  }
+  for (const axis of ["Width", "x", "", "x".repeat(5000), 1, null, undefined, ["width"]]) assert.equal(request("pane.resize_focused", { axis, steps: 1 }).ok, false, String(axis));
   for (const region of ["sidebar", "page", "split", "devtools"]) assert.ok(request("pane.focus_region", { region }).ok, region);
   for (const region of ["Sidebar", "", "x".repeat(5000), 1, null, undefined, "chrome://browser"]) assert.equal(request("pane.focus_region", { region }).ok, false, String(region));
+  for (const direction of ["left", "right", "up", "down"]) assert.ok(request("pane.focus_toward", { direction }).ok, direction);
+  for (const direction of ["Up", "", "back", "x".repeat(5000), 1, null, undefined, ["up"]]) assert.equal(request("pane.focus_toward", { direction }).ok, false, String(direction));
+  assert.equal(request("pane.focus_direction", { direction: "up" }).ok, false, "an older module has no up");
   assert.equal(request("pane.eval", { code: "1" }).ok, false);
 });
 

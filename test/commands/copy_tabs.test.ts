@@ -32,7 +32,7 @@ test("the window scope copies this window's web tabs as markdown, stripped, and 
   const { run, log } = make(TABS);
   await run(CTX, { scope: "window", format: "markdown" });
   assert.deepEqual(log.clipboard, ["- [A (x)](https://a.com/?k=1)\n- [B](https://b.com/)"]);
-  assert.deepEqual(log.yanks, [["", log.clipboard[0], false]]);
+  assert.deepEqual(log.yanks, [["", log.clipboard[0], { is_private: false, from_addon: false }]]);
   assert.deepEqual(log.toasts, ["Copied 2 tabs, skipped 1 non-web tab"]);
 });
 
@@ -69,7 +69,7 @@ test("the black hole copies nothing, and a private window fills the private regi
   assert.deepEqual([hole.log.clipboard, hole.log.yanks, hole.log.toasts], [[], [], []]);
   const priv = make(TABS, { is_private: async () => true });
   await priv.run(CTX, { scope: "window", format: "markdown" });
-  assert.equal((priv.log.yanks[0] as unknown[])[2], true);
+  assert.deepEqual((priv.log.yanks[0] as unknown[])[2], { is_private: true, from_addon: false });
 });
 
 test("the schema takes the flags and refuses an unknown format", () => {

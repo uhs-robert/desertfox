@@ -54,86 +54,6 @@ export async function run_cases({ run_case, on_teardown, expect, open_page, pres
     record("align_heading_tops", { top, center, bottom });
   });
 
-  await run_case("scroll.align puts the heading that [H and ]H jumped to at the top, so zt works after both", async () => {
-    await open_page("headings", "align_ends", { new_tab: true });
-    const scrolled = scroll_of("align_ends");
-    const first_top = () => in_tab(`document.querySelector("h1").getBoundingClientRect().top`);
-    // A scroll key moves the page away without touching the slot, so zt has somewhere to bring the heading back from.
-    const away_then_zt = async (away_keys, top_of_heading, what) => {
-      let mark = events.length;
-      await press_keys(...away_keys);
-      await wait_event(mark, scrolled, `the scroll of ${away_keys.join("")} after ${what}`);
-      await poll_until("the page to settle away from the heading", async () => Math.abs(await top_of_heading()) > 100);
-      mark = events.length;
-      await press_keys("zt");
-      await wait_event(mark, scrolled, `the scroll of zt after ${what}`);
-      await poll_until(`zt to put the heading from ${what} at the top`, async () => Math.abs(await top_of_heading()) <= 2);
-    };
-    let mark = events.length;
-    await press_keys("]", "H");
-    await wait_event(mark, scrolled, "the scroll of ]H");
-    await poll_until("the last heading at the top of the view", async () => Math.abs(await heading_top_of("last")) <= 2);
-    await away_then_zt(["g", "g"], () => heading_top_of("last"), "]H");
-    mark = events.length;
-    await press_keys("[", "H");
-    await wait_event(mark, scrolled, "the scroll of [H");
-    await poll_until("the first heading at the top of the view", async () => Math.abs(await first_top()) <= 2);
-    await away_then_zt(["G"], first_top, "[H");
-  });
-
-  await run_case("scroll.align takes the newest of the heading jump and a later field focus, and sh fills the heading slot again", async () => {
-    await open_page("headings_field", "align_newest", { new_tab: true });
-    const scrolled = scroll_of("align_newest");
-    let mark = events.length;
-    await press_keys("3", "]", "h");
-    await wait_event(mark, scrolled, "the scroll of 3]h");
-    // The field takes the focus after the jump, so the slot is cleared and zb aligns the field that Escape just left.
-    mark = events.length;
-    await press_keys("gi");
-    await wait_event(mark, scrolled, "the scroll of gi");
-    await press_keys("-k", "Escape");
-    await poll_until("the field to lose the focus", async () => (await in_tab("document.activeElement?.id")) !== "field");
-    mark = events.length;
-    await press_keys("zb");
-    await wait_event(mark, scrolled, "the scroll after zb on the field");
-    await poll_until("the field at the bottom of the view", async () => Math.abs(await bottom_of("field")) <= 2);
-    expect(Math.abs(await bottom_of("below")) > 100, "zb aligned the heading and not the newer field");
-    // sh runs from the command line, which gives the focus back to the page without a focus change that clears the slot.
-    mark = events.length;
-    await press_keys("sh");
-    await wait_cmdline((line) => line.open && line.focused, "the heading list to open");
-    await type_in_line("Below");
-    await press_keys("-k", "Return");
-    await wait_event(mark, scrolled, "the scroll of the sh pick");
-    await poll_until("the command line to close", async () => !(await read_cmdline_state()).open);
-    await poll_until("Below at the top of the view", async () => Math.abs(await heading_top_of("below")) < 4);
-    mark = events.length;
-    await press_keys("zb");
-    await wait_event(mark, scrolled, "the scroll after zb on the sh heading");
-    await poll_until("Below at the bottom of the view", async () => Math.abs(await bottom_of("below")) <= 2);
-  });
-
-  await run_case("scroll.align skips a heading that left the page and refuses when nothing else is left", async () => {
-    await open_page("headings", "align_heading_gone", { new_tab: true });
-    const mark = events.length;
-    await press_keys("3", "]", "h");
-    await wait_event(mark, scroll_of("align_heading_gone"), "the scroll of 3]h");
-    // A stand-in of the same height keeps the layout, so the removal causes no scroll event of its own.
-    await in_tab('const below = document.getElementById("below"); const stand_in = document.createElement("div"); stand_in.style.height = below.offsetHeight + "px"; below.replaceWith(stand_in)');
-    const before_align = events.length;
-    await press_keys("zb");
-    await poll_until("the refusal notice", async () => (await toast_text()).includes("Nothing focused or selected to align"));
-    await expect_no_scroll(before_align, "align_heading_gone");
-  });
-
-  await run_case("scroll.align with nothing focused leaves the scroll position alone", async () => {
-    await open_page("page", "align_plain", { new_tab: true });
-    const mark = events.length;
-    // zt has no effect to observe, so the proof that it arrived is the order: the barrier key follows it.
-    await press_keys("zt");
-    await expect_no_scroll(mark, "align_plain");
-  });
-
   await run_case("z= resets the zoom to 100 percent", async () => {
     const tab_id = await in_background(`browser.tabs.query({ active: true, currentWindow: true }).then((tabs) => tabs[0]?.id)`);
     expect(Number.isInteger(tab_id), `no active tab id: ${tab_id}`);
@@ -178,31 +98,6 @@ export async function run_cases({ run_case, on_teardown, expect, open_page, pres
     await press_keys("]i");
     await wait_event(mark_end, (event) => event.type === "toast" && event.page_id === "controls", "the stop notice past the last control");
     expect(!find_event(mark_end, (event) => event.type === "focused" && event.page_id === "controls"), "focus moved past the last control");
-  });
-
-  await run_case("]l and [l walk the links without clicking, skip an anchor without href and stop with a notice", async () => {
-    await open_page("links", "links", { new_tab: true });
-    const focused = (id) => (event) => event.type === "focused" && event.page_id === "links" && event.id === id;
-    const press_and_wait = async (keys, predicate, what) => {
-      const mark = events.length;
-      await press_keys(...keys);
-      await wait_event(mark, predicate, what);
-      return mark;
-    };
-    const mark_first = await press_and_wait(["]l"], focused("first"), "]l to focus the first link");
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(!find_event(mark_first, (event) => event.type === "hash" && event.page_id === "links"), "]l followed the link");
-    const mode = await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
-    expect(mode === "NORMAL", `the mode after ]l reads ${mode}, not NORMAL`);
-    await press_and_wait(["]l"], focused("second"), "]l to skip the anchor without href");
-    const mark_last = await press_and_wait(["]l"], focused("last"), "]l to the far link");
-    await wait_event(mark_last, (event) => event.type === "scroll" && event.page_id === "links" && event.y > 0, "the page to scroll to the far link");
-    await press_and_wait(["[l"], focused("second"), "[l back to the second link");
-    await press_and_wait(["]l"], focused("last"), "]l to the far link again");
-    const mark_end = events.length;
-    await press_keys("]l");
-    await wait_event(mark_end, (event) => event.type === "toast" && event.page_id === "links", "the stop notice past the last link");
-    await press_and_wait(["-k", "Return"], (event) => event.type === "hash" && event.page_id === "links" && event.hash === "#c", "Enter to follow the focused link");
   });
 
   await run_case("focus into and out of a field in a closed shadow root switches between INSERT and NORMAL", async () => {

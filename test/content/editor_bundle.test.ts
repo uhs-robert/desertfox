@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { UNNAMED_REFUSES_ADDON_TEXT } from "../../src/shared/register_names.ts";
 
 class FakeHTMLElement {
   tagName = "INPUT";
+  localName = "input";
   type = "text";
   isContentEditable = false;
   isConnected = true;
@@ -69,7 +71,7 @@ let selected: FakeEditableDiv | undefined;
 globals.window = { desertfox_host: { register_handler_: (id: string, handler: Handler) => handlers.set(id, handler), show_toast_: (message: string) => toasts.push(message) } };
 globals.browser = {
   runtime: {
-    sendMessage: async (message: Record<string, unknown>) => (sent.push(message), message.type === "editor_open" ? answer : register_answer),
+    sendMessage: async (message: Record<string, unknown>) => (sent.push(message), message.type === "editor_open" ? answer : typeof register_answer === "function" ? register_answer(message) : register_answer),
     onMessage: { addListener: (fn: typeof listener) => (listener = fn) },
   },
 };
@@ -85,7 +87,7 @@ const done = (text?: string, token = opened().token) => listener!({ type: "edito
 const reset = () => ((sent.length = 0), (toasts.length = 0), (typed = []), (answer = { ok: true }), (register_answer = { ok: true }), (accepts = true), (selected = undefined));
 const input = (value: string) => Object.assign(new FakeHTMLInputElement(), { value });
 const div = (innerText: string) => Object.assign(new FakeEditableDiv(), { innerText });
-const yanked = () => sent.filter((message) => message.type === "register_yank");
+const yanked = () => sent.filter((message) => message.type === "register_write");
 
 test("a field with text is sent with its text, the insert flag and the ext", async () => {
   reset();
@@ -189,7 +191,7 @@ test("a field that changed meanwhile keeps its text, the result goes to the regi
   field.value = "draft, then typed";
   await done("final");
   assert.equal(field.value, "draft, then typed");
-  assert.deepEqual(yanked().at(-1), { type: "register_yank", name: "", text: "final" });
+  assert.deepEqual(yanked().at(-1), { type: "register_write", name: '"', text: "final" });
   assert.match(toasts[0] ?? "", /field changed.*unnamed register/);
 });
 
@@ -223,9 +225,21 @@ test("a write the field refuses goes to the register with its own message, not t
   await run();
   accepts = false;
   await done("final");
-  assert.deepEqual(yanked().at(-1), { type: "register_yank", name: "", text: "final" });
+  assert.deepEqual(yanked().at(-1), { type: "register_write", name: '"', text: "final" });
   assert.match(toasts[0] ?? "", /did not take the edited text.*unnamed register/);
   assert.doesNotMatch(toasts[0] ?? "", /changed/);
+});
+
+test("text the register refuses goes to the clipboard, and the toast says so", async () => {
+  reset();
+  const field = input("draft");
+  focus(field);
+  await run();
+  field.value = "other";
+  register_answer = (message: Record<string, unknown>) => (message.name === "+" ? { ok: true } : { ok: false, message: UNNAMED_REFUSES_ADDON_TEXT });
+  await done("final");
+  assert.deepEqual(sent.filter((message) => message.type === "register_write").map(({ name, text }) => [name, text]), [['"', "final"], ["+", "final"]]);
+  assert.match(toasts[0] ?? "", /field changed.*is in the clipboard$/);
 });
 
 test("a register that did not take the text is said, and the toast does not claim it did", async () => {
@@ -236,8 +250,20 @@ test("a register that did not take the text is said, and the toast does not clai
   field.value = "other";
   register_answer = { ok: false, message: "storage full" };
   await done("final");
-  assert.match(toasts[0] ?? "", /5 characters.*could not be saved.*storage full/);
+  assert.match(toasts[0] ?? "", /5 characters.*could not be saved to a register: storage full/);
   assert.doesNotMatch(toasts[0] ?? "", /is in the unnamed register/);
+  assert.equal(sent.filter((message) => message.type === "register_write" && message.name === "+").length, 0, "a web page's text does not reach the clipboard");
+});
+
+test("a clipboard that did not take the text of another add-on's page is said", async () => {
+  reset();
+  const field = input("draft");
+  focus(field);
+  await run();
+  field.value = "other";
+  register_answer = (message: Record<string, unknown>) => ({ ok: false, message: message.name === "+" ? "no clipboard" : UNNAMED_REFUSES_ADDON_TEXT });
+  await done("final");
+  assert.match(toasts[0] ?? "", /5 characters.*could not be saved: no clipboard/);
 });
 
 test("a result that arrives before the answer to the open still finds its edit", async () => {
@@ -262,7 +288,7 @@ test("a field that sanitizes the value counts as refusing it: the result goes to
   await done("line one\nline two");
   assert.deepEqual(field.events, []);
   assert.equal(field.value, "draft", "the field is put back to the text it had");
-  assert.deepEqual(yanked().at(-1), { type: "register_yank", name: "", text: "line one\nline two" });
+  assert.deepEqual(yanked().at(-1), { type: "register_write", name: '"', text: "line one\nline two" });
   assert.match(toasts[0] ?? "", /did not take the edited text/);
 });
 
@@ -275,7 +301,7 @@ test("a page handler that puts its own value back during input or change makes t
     field.event_handler = (type) => type === event_type && (field.value = "draft");
     await done("final");
     assert.equal(field.value, "draft", `the page keeps the value it set during ${event_type}`);
-    assert.deepEqual(yanked().at(-1), { type: "register_yank", name: "", text: "final" });
+    assert.deepEqual(yanked().at(-1), { type: "register_write", name: '"', text: "final" });
     assert.match(toasts[0] ?? "", /did not take the edited text/);
   }
 });

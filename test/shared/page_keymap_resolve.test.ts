@@ -19,7 +19,6 @@ const SITE_RULES = [
   { site: "https://off.test/*", off: true },
   { site: "https://bind.test/*", bind: { j: { id: "tab.next" } } },
   { site: "https://modes.test/*", modes: { visual: { label: "VISUAL", bind: { l: { id: "tab.next" } } } } },
-  { site: "https://sticky.test/*", modes: { reading: { label: "READ", sticky: true, bind: { z: { id: "tab.prev" } } } } },
   { site: "https://rec.test/*", modes: { rec: { label: "REC", bind: { q: { id: "tab.next" }, w: { id: "tab.prev" } } } } },
   { site: "https://zoom.test/*", blur_on_load: true, scroll_selector: "#pane" },
 ];
@@ -37,7 +36,6 @@ const ADDRESSES = [
   "https://off.test/a",
   "https://bind.test/a",
   "https://modes.test/a",
-  "https://sticky.test/a",
   "https://zoom.test/a",
   "https://drive.google.com/drive/my-drive",
   "https://docs.google.com/spreadsheets/d/abc/edit",

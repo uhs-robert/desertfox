@@ -1,5 +1,5 @@
 // The grab feature's frame script, in each tab's process. tools/build_browser_module.ts bundles it with the web grab's drag, source test and drop target guess into text that browser_module/sources/grab.js loads.
-// It lends four functions to the content hints frame script (desertfox-content-hints.js), which holds the hint session and its elements: the frame scripts of a tab share one global, and a page reaches none of it.
+// It lends four functions to the content hints frame script (desertfox-content-hints.js), which holds the hint session and its elements. The frame scripts of every tab of one process share one global, which a page reaches none of, so the lent routes are filed there under the tab's own message manager and each tab reads only its own.
 // `hold` is the pick of `;Gg`: it presses the element and keeps the drag here, for the grab mode in chrome to move, drop or put back with its `op` messages. Only chrome's message manager sends those, and only for the user's own keys.
 
 import { abort, nudge, press, release, scale_step } from "../../src/content/grab/drag.ts";
@@ -88,5 +88,6 @@ addMessageListener(MESSAGE_PREFIX + "op", ({ data }) => {
   else if (data.op === "drop") end_move("drop");
 });
 
-// A later load of the module defines it again, so it stays configurable. The property is configurable, and only privileged code can redefine it, which a page cannot reach.
-Object.defineProperty(globalThis, "desertfox_grab_routes", { value: Object.freeze({ draggable: (element) => is_draggable(element), drop_targets, drag, hold }), configurable: true });
+// A tab that loads this script again files fresh routes under the same key. A tab with no docShell or no message manager files none, so a pick there fails closed. That includes parent-process tabs such as about:support, where chrome side hints serve the page and nothing reads these routes. Only privileged code reaches the global, which a page cannot.
+const this_tab = typeof docShell === "undefined" ? undefined : docShell?.messageManager;
+if (this_tab) (globalThis.desertfox_grab_routes ??= new WeakMap()).set(this_tab, Object.freeze({ draggable: (element) => is_draggable(element), drop_targets, drag, hold }));

@@ -10,14 +10,11 @@ export function follow_windows(windows: Window[], reposition: () => void): () =>
       reposition();
     });
   };
+  // The window of a removed frame is a dead object, and a removeEventListener on it throws. An abort does not touch it.
+  const stop = new AbortController();
   for (const win of windows) {
-    win.addEventListener("scroll", on_change, { capture: true, passive: true });
-    win.addEventListener("resize", on_change, { passive: true });
+    win.addEventListener("scroll", on_change, { capture: true, passive: true, signal: stop.signal });
+    win.addEventListener("resize", on_change, { passive: true, signal: stop.signal });
   }
-  return () => {
-    for (const win of windows) {
-      win.removeEventListener("scroll", on_change, true);
-      win.removeEventListener("resize", on_change);
-    }
-  };
+  return () => stop.abort();
 }

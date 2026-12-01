@@ -10,7 +10,8 @@ import { ROLES } from "../shared/theme/roles.ts";
 import type { Role } from "../shared/theme/roles.ts";
 import { token_name } from "../shared/theme/tokens.ts";
 import type { KeymapMode } from "../shared/keymap.ts";
-import { KEYMAP_MODES, UNLISTED_KEYMAP_MODES } from "../shared/keymap.ts";
+import { UNLISTED_KEYMAP_MODES } from "../shared/keymap.ts";
+import { KEYMAP_TABLES } from "../shared/window_table.ts";
 import type { Prompt } from "../shared/invocation.ts";
 import { LIVE_KEY, token_label } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeNode } from "../shared/prefix_tree.ts";
@@ -92,7 +93,7 @@ export type HelpModel = {
 };
 
 // The modes the Keys page and the per-command key lists show. A command that runs only in the other modes leaves the Commands page too.
-export const LISTED_KEYMAP_MODES: readonly KeymapMode[] = KEYMAP_MODES.filter((mode) => !UNLISTED_KEYMAP_MODES.includes(mode));
+export const LISTED_KEYMAP_MODES: readonly KeymapMode[] = KEYMAP_TABLES.filter((mode) => !UNLISTED_KEYMAP_MODES.includes(mode));
 
 function param_row(param: ParamDef, subject: ParamDef | undefined, positional: readonly ParamDef[]): ParamRow {
   let values = "";

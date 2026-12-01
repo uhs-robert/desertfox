@@ -111,6 +111,7 @@ function tab(options: Options = {}, { remote_type = "privilegedmozilla" } = {}) 
   const context = vm.createContext({
     TextEncoder,
     TextDecoder,
+    docShell: { messageManager: {} },
     content: page.content,
     Services: { prefs: firefox.Services.prefs, appinfo: { remoteType: remote_type } },
     Components: { interfaces: {} },

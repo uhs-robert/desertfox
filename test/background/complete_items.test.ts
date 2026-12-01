@@ -13,8 +13,8 @@ import type { DiscardDeps } from "../../src/background/tab_discard.ts";
 import type { FolderNode, WindowLike } from "../../src/background/complete_items.ts";
 import type { BookmarkNode, ContainerMarks, LineScope, TabLike } from "../../src/shared/completion/tab_rows.ts";
 
-type TabActions = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab">;
-const NO_ACTIONS: TabActions = { set_muted: async () => {}, set_pinned: async () => {}, remove: async () => {}, open_tab: async () => {} };
+type TabActions = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab" | "join_group">;
+const NO_ACTIONS: TabActions = { set_muted: async () => {}, set_pinned: async () => {}, remove: async () => {}, open_tab: async () => 0, join_group: async () => {} };
 
 const tab = (id: number, index: number, window_id: number, incognito: boolean, title = `Tab ${id}`): TabLike => ({ id, index, windowId: window_id, title, url: `https://site${id}.test/`, incognito });
 const NORMAL_LINE: LineScope & { tab_id: number; frame_id: number } = { tab_id: 1, frame_id: 3, window_id: 10, incognito: false };
@@ -84,7 +84,9 @@ function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNod
     },
     quality_levels: async (tab_id) => (tab_id === NORMAL_LINE.tab_id ? [{ name: "max", description: "The highest level" }] : []),
     quickmarks: async (is_private) => (is_private ? [{ name: "p", description: "private.test" }] : [{ name: "g", description: "github.com" }]),
-    workspaces: async (window_id) => (window_id === 10 ? [{ name: "work", description: "slot 1" }] : []),
+    workspaces: async (window_id) => (window_id === 10 ? [{ name: "work", description: "number 1" }] : []),
+    here_workspaces: async (window_id) => (window_id === 10 ? [{ name: "here", description: "1 tab" }] : []),
+    send_workspaces: async (window_id) => (window_id === 10 ? [{ name: "mail", description: "number 2" }] : []),
     saved_quickmarks: async (is_private) => (is_private ? [{ name: "p", description: "private.test" }] : [{ name: "s", description: "saved.test" }]),
     all_bookmarks: async () => {
       if (fail) throw new Error("no bookmarks");
@@ -191,6 +193,8 @@ test("a tab that navigates or closes while the lookup runs gets nothing", async 
     quickmarks: async () => [],
     saved_quickmarks: async () => [],
     workspaces: async () => [],
+    here_workspaces: async () => [],
+    send_workspaces: async () => [],
     folders: async () => [],
     bookmark_view: async () => {
       opened.delete(1);
@@ -483,7 +487,7 @@ function fake_tab_actions(existing: Set<number>) {
     log.push(`${name} ${ids.join(",")}${rest.length ? ` ${rest.join(",")}` : ""}`);
     if (ids.some((id) => !existing.has(id))) throw new Error("Invalid tab ID");
   };
-  const actions: TabActions = { set_muted: act("mute"), set_pinned: act("pin"), remove: async (ids) => void (await act("close")(ids)), open_tab: async (open) => void log.push(`open ${open.url} ${open.cookie_store_id} ${open.active}`) };
+  const actions: TabActions = { set_muted: act("mute"), set_pinned: act("pin"), remove: async (ids) => void (await act("close")(ids)), open_tab: async (open) => (log.push(`open ${open.url} ${open.cookie_store_id} ${open.active}`), 100), join_group: async (id, group) => void log.push(`join ${id} ${group}`) };
   return { actions, log };
 }
 
@@ -612,6 +616,14 @@ test("tab_rows_action reopens with no note when every tab moves, into the defaul
   assert.deepEqual(fake.log, ["open https://site2.test/ firefox-default false", "close 2", "open https://site3.test/ firefox-default false", "close 3"]);
 });
 
+test("tab_rows_action reopens a grouped tab back into its group before the old tab closes", async () => {
+  const fake = fake_tab_actions(new Set([2]));
+  const read_tab = async (id: number) => (id === 2 ? { ...(await in_store(id, undefined)), groupId: 7 } : undefined);
+  const { service } = make({ read_tab, tab_actions: fake.actions, containers: WORK });
+  assert.deepEqual(await service.tab_rows_action("reopen", [2], NORMAL_LINE, "firefox-container-1"), {});
+  assert.deepEqual(fake.log, ["open https://site2.test/ firefox-container-1 false", "join 100 7", "close 2"]);
+});
+
 test("tab_rows_action goes on past a tab that fails to reopen and counts the rest", async () => {
   const log: string[] = [];
   const actions: TabActions = {
@@ -619,6 +631,7 @@ test("tab_rows_action goes on past a tab that fails to reopen and counts the res
     open_tab: async (open) => {
       if (open.url.includes("site3")) throw new Error("privileged page");
       log.push(`open ${open.url} ${open.active}`);
+      return 100;
     },
     remove: async (ids) => void log.push(`close ${ids.join(",")}`),
   };
@@ -924,8 +937,12 @@ test("the heading list comes from the browser module for the command line panel 
 
 test("the workspaces list is the line's window's, and a private line gets none", async () => {
   const { service } = make();
-  assert.deepEqual(await service.answer("workspaces", NORMAL_LINE), { items: [{ name: "work", description: "slot 1" }] });
+  assert.deepEqual(await service.answer("workspaces", NORMAL_LINE), { items: [{ name: "work", description: "number 1" }] });
   assert.deepEqual(await service.answer("workspaces", PRIVATE_LINE), { items: [] });
+  assert.deepEqual(await service.answer("here_workspaces", NORMAL_LINE), { items: [{ name: "here", description: "1 tab" }] });
+  assert.deepEqual(await service.answer("here_workspaces", PRIVATE_LINE), { items: [] });
+  assert.deepEqual(await service.answer("send_workspaces", NORMAL_LINE), { items: [{ name: "mail", description: "number 2" }] });
+  assert.deepEqual(await service.answer("send_workspaces", PRIVATE_LINE), { items: [] });
 });
 
 test("the number counts the tabs the window shows, and a hidden tab is not listed", () => {

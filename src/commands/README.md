@@ -48,8 +48,9 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `register_param.ts`: the `register` param that the yank commands and `open.clipboard` share.
 - `reload_clear.ts`: the clear scopes of `reload --clear` (`site` and `all`).
 - `scroll.ts`: the `scroll.*` commands: lines, pixels, pages, to and align.
+- `screenshot.ts`: `page.screenshot`, over `src/background/capture_actions.ts`.
 - `session.ts`: `session.save`, `session.open`, `session.delete` and `session.rename`, over a `SessionDeps` object.
-- `workspace.ts`: `workspace.new`, `workspace.switch` and `workspace.rename`, over `browser_workspaces` in `src/background/workspace_browser.ts`.
+- `workspace.ts`: the `workspace.*` commands (new, switch, slot, last, shift, number, rename, open, move, close), over `browser_workspaces` in `src/background/workspace_browser.ts`.
 - `settings.ts`: `set`, `toggle` and `unset` (ids `settings.set`, `settings.toggle`, `settings.unset`), over the planners in `src/shared/settings_plan.ts`.
 - `tab.ts`: the `tab.*` commands: next, prev, undo_close, move, duplicate, detach, goto, alternate, pin, mute and more.
 - `tab_visual.ts`, `tab_act.ts`: `tab.visual` moves the tab range of `gv`, `tab.act` acts on the selected tabs (`close`, `pin`, `mute`, `reload`, `copy`, `group`, `attach`, `bookmark`).
@@ -60,7 +61,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `url.ts`: `url.parent`, `url.root` and `url.increment`.
 - `visual.ts`: `visual.act`, `visual.object` and `visual.open`. The code sits in a bundle.
 - `window.ts`: `window.new`, `window.close`, `window.undo_close` and `tab.attach`.
-- `zoom.ts`: `zoom.by` and `zoom.set`.
+- `zoom.ts`: `zoom.by` and `zoom.set`. Open it for the steps they become on the PDF viewer and its refusals.
 
 To add a command: pick the module of its group, or add one. Call `define` with the id, label, intent and params. Import the module in `src/background/command_modules.ts`, which the
 commands.json build tool reads too. Put browser access in `run` and keep URL math in a pure function with a test. A command that only opens a URL is better as an engine in the user's config,

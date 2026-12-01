@@ -60,7 +60,7 @@ export const SETTINGS_BOXES: SettingsBox[] = [
     box_class: BOX_CLASS.site_keys,
     mount: (box, c) => mount_site_keys(box, { send: c.send, read_rules: async () => effective_settings((await load_effective_config()).config.settings).site_rules }, c.route.site_keys, c.key_capture, c.on_changed),
   },
-  { box_class: BOX_CLASS.keys, mount: (box, c) => ({ stop: mount_keys(box, { send: c.send, names: c.command_names }, c.key_capture, c.on_changed) }) },
+  { box_class: BOX_CLASS.keys, mount: (box, c) => ({ stop: mount_keys(box, { send: c.send, names: c.command_names }, c.key_capture, c.on_changed, read_module_status) }) },
   { box_class: BOX_CLASS.engines, mount: (box, c) => ({ stop: mount_engines(box, { send: c.send }, c.on_changed) }) },
   { box_class: BOX_CLASS.aliases, mount: (box, c) => ({ stop: mount_pairs(box, ALIASES_KIND, { send: c.send }, c.on_changed, touches_settings) }) },
   {

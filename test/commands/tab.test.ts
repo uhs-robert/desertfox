@@ -47,7 +47,8 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}) {
     duplicate: async (id) => void log.push(`dup ${id}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
     detach_to_new_window: async (id) => void log.push(`detach ${id}`),
-    open_tab: async (open) => void log.push(`open ${open.url} ${open.index} ${open.cookie_store_id} ${open.pinned}`),
+    open_tab: async (open) => (log.push(`open ${open.url} ${open.index} ${open.cookie_store_id} ${open.pinned}`), 900),
+    join_group: async (id, group) => void log.push(`join ${id} ${group}`),
     restore_last_closed_tab: async () => {
       log.push("restore");
       return true;
@@ -59,6 +60,7 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}) {
     last_used_tab_of: async () => undefined,
     discard: {} as TabDeps["discard"],
     toast: async () => {},
+    show_another_workspace: async (id) => (log.push(`show another in ${id}`), true),
   };
   return { handlers: make_tab_handlers(deps), log, deps };
 }
@@ -153,6 +155,45 @@ test("tab.close all_before and all_after leave hidden tabs open", async () => {
   await handlers.close(ctx_at(102), { side: "all_before" });
   await handlers.close(ctx_at(102), { side: "all_after" });
   assert.deepEqual(log, ["remove 100", "remove 104"]);
+});
+
+test("tab.close on the last shown tab shows another workspace first, so the window stays open", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{ hidden: true, active: false }, {}, { hidden: true, active: false }]));
+  await handlers.close(ctx_at(101), { side: "none" });
+  assert.deepEqual(log, ["show another in 1", "remove 101"]);
+});
+
+test("tab.close with side=site that takes every shown tab shows another workspace first, and a close that leaves a shown tab does not", async () => {
+  const same = "https://same.test/";
+  const { handlers, log } = make_fake(make_tabs(3, [{ url: same, active: false }, { url: same }, { hidden: true, active: false }]));
+  await handlers.close(ctx_at(101), { side: "site" });
+  assert.deepEqual(log, ["show another in 1", "remove 100,101"]);
+  const kept = make_fake(make_tabs(3, [{ active: false }, {}, { hidden: true, active: false }]));
+  await kept.handlers.close(ctx_at(101), { side: "none" });
+  assert.deepEqual(kept.log, ["activate 100", "remove 101"]);
+});
+
+test("a close that ends the workspace answers cancelled, which ends a count, and another close does not", async () => {
+  const last = make_fake(make_tabs(2, [{ hidden: true, active: false }]));
+  assert.deepEqual(await last.handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
+  const kept = make_fake(make_tabs(2));
+  assert.equal(await kept.handlers.close(ctx_at(100), { side: "none" }), undefined);
+  // Only another add-on's hidden tab: no workspace took over, so Firefox closes the window.
+  const alone = make_fake(make_tabs(2, [{ hidden: true, active: false }]));
+  alone.deps.show_another_workspace = async () => false;
+  assert.equal(await alone.handlers.close(ctx_at(101), { side: "none" }), undefined);
+});
+
+test("closing the last unpinned shown tab ends the workspace and a count, although a pinned tab stays shown", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{ pinned: true, active: false }, {}, { hidden: true, active: false }]));
+  assert.deepEqual(await handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
+  assert.deepEqual(log, ["activate 100", "show another in 1", "remove 101"]);
+});
+
+test("tab.close of the only tab, with no hidden tab, shows nothing and closes", async () => {
+  const { handlers, log } = make_fake(make_tabs(1));
+  await handlers.close(ctx_at(100), { side: "none" });
+  assert.deepEqual(log, ["remove 100"]);
 });
 
 const move_args = (over: Partial<{ tab: string; offset: number }> = {}) => ({ tab: "", offset: 0, ...over });
@@ -317,6 +358,12 @@ test("reopen_in_container opens at the same index, then closes the old tab", asy
   const { handlers, log } = make_fake(make_tabs(3), { Family: "container-1" });
   await handlers.reopen_in_container(ctx_at(101), { container: "Family" });
   assert.deepEqual(log, ["open https://site1.test/ 1 container-1 false", "remove 101"]);
+});
+
+test("reopen_in_container rejoins the group of its tab before the old tab closes", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{}, { group_id: 5 }]), { Family: "container-1" });
+  await handlers.reopen_in_container(ctx_at(101), { container: "Family" });
+  assert.deepEqual(log, ["open https://site1.test/ 1 container-1 false", "join 900 5", "remove 101"]);
 });
 
 test("reopen_in_container default means no container", async () => {

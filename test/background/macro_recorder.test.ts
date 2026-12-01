@@ -17,7 +17,7 @@ function make() {
 }
 
 const step = (id: string, extra: Partial<BoundInvocation> = {}): BoundInvocation => ({ id, ...extra });
-const NORMAL = { is_private: false };
+const NORMAL = { is_private: false, from_addon: false };
 
 test("nothing is stored while no macro records", async () => {
   const { recorder, values } = make();
@@ -69,8 +69,8 @@ test("the macro keys never enter the macro, and macro.play does", async () => {
 test("a prompted request and an address a hint pick opened are not kept", async () => {
   const { recorder } = make();
   await recorder.start("a", false);
-  await recorder.record([step("tab.switch")], { ok: true }, { is_private: false, prompted: true });
-  await recorder.record([step("open.url", { args: { url: "https://x.test/" } })], { ok: true }, { is_private: false, skip_repeat: true });
+  await recorder.record([step("tab.switch")], { ok: true }, { is_private: false, from_addon: false, prompted: true });
+  await recorder.record([step("open.url", { args: { url: "https://x.test/" } })], { ok: true }, { is_private: false, from_addon: false, skip_repeat: true });
   assert.deepEqual((await recorder.stop(false)).steps, []);
 });
 
@@ -78,7 +78,7 @@ test("hint.run is kept from the pick message only, so a pick is one step", async
   const { recorder } = make();
   await recorder.start("a", false);
   const pick = [step("hint.run", { args: { action: "tab" } })];
-  await recorder.record(pick, { ok: true }, { is_private: false, from_pick: true });
+  await recorder.record(pick, { ok: true }, { is_private: false, from_addon: false, from_pick: true });
   await recorder.record(pick, { ok: true }, NORMAL);
   await recorder.record([step("hint.run", { args: { action: "tab" } }), step("tab.next")], { ok: true }, NORMAL);
   assert.deepEqual((await recorder.stop(false)).steps.map((kept) => kept.id), ["hint.run", "tab.next"]);
@@ -112,7 +112,7 @@ test("a private recording and a normal one are apart", async () => {
   await recorder.start("p", true);
   await recorder.record([step("tab.next")], { ok: true }, NORMAL);
   assert.equal(await recorder.register_of(false), undefined);
-  await recorder.record([step("tab.prev")], { ok: true }, { is_private: true });
+  await recorder.record([step("tab.prev")], { ok: true }, { is_private: true, from_addon: false });
   assert.deepEqual(values.get(MACRO_RECORDING_PRIVATE_STORAGE_KEY), { register: "p", steps: [{ id: "tab.prev" }] });
 });
 

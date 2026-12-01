@@ -2,7 +2,7 @@
 // The model sends a snapshot, then patches numbered one more each. A patch that skips a number means a missed one, so the client asks for a new snapshot and ignores patches until it lands.
 
 import { visible_places } from "../tab_visible.ts";
-import { group_labels } from "../group_name.ts";
+import { group_labels, groups_with_shown_tab } from "../group_name.ts";
 import type { SessionItem, TabItem, GroupRow, TabModelMessage, TabRow } from "../messages/index.ts";
 
 export type ModelClientDeps = {
@@ -56,10 +56,11 @@ export function create_model_client(deps: ModelClientDeps) {
       .map((row) => item_of(row, places.get(row)!));
   };
 
-  // The groups of the line's window, named as `group_labels` names them. Undefined until the first snapshot.
+  // The groups of the line's window that hold a shown tab, named as `group_labels` names them over that list. Undefined until the first snapshot.
   const read_group_items = (): SessionItem[] | undefined => {
     if (rev < 0) return undefined;
-    const mine = [...groups.values()].filter((group) => group.window_id === deps.line_window_id).sort((a, b) => a.id - b.id);
+    const in_window = [...groups.values()].filter((group) => group.window_id === deps.line_window_id);
+    const mine = groups_with_shown_tab(in_window, [...rows.values()].filter((row) => row.window_id === deps.line_window_id)).sort((a, b) => a.id - b.id);
     const labels = group_labels(mine);
     return mine.map((group) => ({ name: labels.get(group.id)!, description: group.collapsed ? "collapsed" : "" }));
   };

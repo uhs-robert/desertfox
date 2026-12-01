@@ -3,7 +3,10 @@ import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tr
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { build_config_status, load_effective_config } from "../shared/config/config_load.ts";
 import { default_engine_names } from "../shared/config.ts";
-import { WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { BROWSER_MODULE_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { takes_window_keys } from "../shared/browser_module_protocol.ts";
+import type { ModuleStatus } from "../shared/browser_module_protocol.ts";
+import { shown_keymap } from "../shared/window_table.ts";
 import { follow_theme, follow_user_css } from "../shared/theme/apply.ts";
 import { follow_settings } from "../shared/storage_watch.ts";
 import type { Block } from "./blocks.ts";
@@ -25,7 +28,7 @@ import { FILES_SOURCE_STORAGE_KEY, HOST_START_PENDING_STORAGE_KEY } from "../sha
 import { create_host_start_session } from "./host_start_model.ts";
 import { parse_route } from "../shared/page/help_route.ts";
 import type { PageId, Route } from "../shared/page/help_route.ts";
-import { refused_as } from "../shared/swallow.ts";
+import { refused_as, warn_and_go } from "../shared/swallow.ts";
 import { listen_for_bundle_requests } from "../shared/page_bundle_tag.ts";
 
 declare const browser: MessagingBrowser;
@@ -143,14 +146,20 @@ type Inputs = { model_: HelpModel; guide: Block[]; engines: string[] };
 let current: Inputs | undefined;
 let loaded_guide: Block[] | undefined;
 
+const read_module_status = async (): Promise<ModuleStatus | undefined> => (await browser.storage.session.get(BROWSER_MODULE_STATUS_STORAGE_KEY))[BROWSER_MODULE_STATUS_STORAGE_KEY] as ModuleStatus | undefined;
+// Whether the keys the pages show are those of a module that takes the window table.
+let window_keys_taken = false;
+
 // Reads everything the pages show. The settings change the Home rows and the engines, so every draw reads them again.
 async function load_inputs(): Promise<Inputs> {
   const commands_file = await load_commands_file();
   const stored = await browser.storage.local.get([COMPILED_KEYMAP_STORAGE_KEY, WARNINGS_STORAGE_KEY]);
   const { config, source, edits, config_settings } = await load_effective_config();
+  window_keys_taken = takes_window_keys(await read_module_status());
+  const keymap = current_keymap(stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined);
   const model = build_help_model(
     commands_file.commands,
-    current_keymap(stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined),
+    keymap && shown_keymap(keymap, window_keys_taken),
     (stored[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? [],
     { search_engines: Object.keys(config.search_engines) },
     config.search_engines,
@@ -192,4 +201,9 @@ follow_theme(":root, .desertfox-help");
 const open_user_css_hold = create_user_css_gate(follow_user_css());
 const boxes = create_settings_boxes({ send: (message) => browser.runtime.sendMessage(message), on_changed: browser.storage.onChanged as never, key_capture, command_names, files_session, host_start_session, open_hold: open_user_css_hold });
 follow_settings(draw);
+// A module that comes or goes changes which keys run. The status is written again on each hello, so only a change of that draws.
+browser.storage.onChanged.addListener((changes, area) => {
+  const change = area === "session" ? changes[BROWSER_MODULE_STATUS_STORAGE_KEY] : undefined;
+  if (change && current && takes_window_keys(change.newValue as ModuleStatus | undefined) !== window_keys_taken) void draw(false).catch(warn_and_go("help.window_keys"));
+});
 mount_grant_panel(open_user_css_hold());

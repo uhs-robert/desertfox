@@ -7,6 +7,8 @@ import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { command_meta } from "../../src/shared/registry/index.ts";
+import { is_other_addon_page } from "../../src/background/text_origin.ts";
+import { NORMAL, PRIVATE } from "../support/text_origins.ts";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
 // The frame id of the line's own iframe.
@@ -37,6 +39,7 @@ function make({ slow_set = false, stuck_ticket = "" } = {}) {
     storage,
     tickets,
     new_ticket: () => `ticket-${++issued}`,
+    is_other_addon_page: (address) => is_other_addon_page(address, "moz-extension://own/"),
     sources: async () => ({ search_engines: ["arch"], containers: [] }),
     container_stores: async () => [{ name: "default", cookie_store_id: "firefox-default" }],
     page_config: async () => ({ commands: [{ id: "my.snippet", label: "Mine", intent: "page" }], help_ids: ["tab.next"], command_aliases: { g: "open.search" }, theme_names: [], font_names: ["Fira Code"], prompt: ">> ", all_windows: false, statusbar_widgets: ["url", "tabs"] }),
@@ -66,17 +69,17 @@ test("the keys column is the one for the mode the line opened from, and a mode n
 
 test("history keeps order, oldest first", async () => {
   const { service, open } = make();
-  for (const text of ["a", "b", "c"]) await service.record(text, false);
+  for (const text of ["a", "b", "c"]) await service.record(text, NORMAL);
   assert.deepEqual((await open()).history, ["a", "b", "c"]);
 });
 
 test("clearing the history waits for the pending writes and empties the list", async () => {
   const { service, open } = make({ slow_set: true });
-  await service.record("a", false);
-  void service.record("b", false);
+  await service.record("a", NORMAL);
+  void service.record("b", NORMAL);
   await service.clear_history();
   assert.deepEqual((await open()).history, []);
-  await service.record("c", false);
+  await service.record("c", NORMAL);
   assert.deepEqual((await open()).history, ["c"]);
 });
 
@@ -88,7 +91,7 @@ test("a line offers the containers, and a private line offers none", async () =>
 
 test("history keeps the last 100 and drops the oldest", async () => {
   const { service, open } = make();
-  for (let index = 0; index < HISTORY_LIMIT + 5; index++) await service.record(`cmd ${index}`, false);
+  for (let index = 0; index < HISTORY_LIMIT + 5; index++) await service.record(`cmd ${index}`, NORMAL);
   const { history } = await open();
   assert.equal(history.length, HISTORY_LIMIT);
   assert.equal(history[0], "cmd 5");
@@ -97,8 +100,8 @@ test("history keeps the last 100 and drops the oldest", async () => {
 
 test("nothing from a private window is stored", async () => {
   const { service, open } = make();
-  await service.record("secret", true);
-  await service.record("open", false);
+  await service.record("secret", PRIVATE);
+  await service.record("open", NORMAL);
   assert.deepEqual((await open()).history, ["open"]);
 });
 
@@ -108,7 +111,7 @@ test("a repeated command moves to the newest place", () => {
 
 test("records sent without waiting all land, in order", async () => {
   const { service, open } = make();
-  await Promise.all(["a", "b", "c", "d"].map((text) => service.record(text, false)));
+  await Promise.all(["a", "b", "c", "d"].map((text) => service.record(text, NORMAL)));
   assert.deepEqual((await open()).history, ["a", "b", "c", "d"]);
 });
 
@@ -119,7 +122,7 @@ test("opening returns the lists that bare words read from", async () => {
 
 test("a line reopened before the last record is written still shows it", async () => {
   const { service, open } = make({ slow_set: true });
-  void service.record("scroll down", false);
+  void service.record("scroll down", NORMAL);
   assert.deepEqual((await open()).history, ["scroll down"]);
 });
 
@@ -138,7 +141,7 @@ test("the page learns its tab's window and the all-windows setting", async () =>
 
 test("a copy of the page that the host did not open gets nothing", async () => {
   const { service } = make();
-  await service.record("open https://private.example", false);
+  await service.record("open https://private.example", NORMAL);
   // A site that embeds its own copy picks the frame name, so the page sends whatever ticket the site chose.
   assert.equal(await service.open("ticket-1", 7, LINE_FRAME, 10), undefined);
   assert.equal(await service.open("", 7, LINE_FRAME, 10), undefined);
@@ -262,4 +265,21 @@ test("the keys column of a line from item or media mode lists the keys those mod
   assert.equal(item["tab.close"], undefined, "tab.close runs in normal mode only");
   assert.ok(line_key_text(compiled, commands, "media")["cmdline.open"]?.split(" ").includes(":"));
   assert.deepEqual(line_key_text(undefined, commands, "item"), {});
+});
+
+test("a line of another add-on's page is known by its frame until the next line opens, also after the tab navigated", async () => {
+  const { service } = make();
+  const open_on = async (frame_id: number, url: string) => service.open(await service.issue_ticket(7), 7, frame_id, 10, { url });
+  await open_on(LINE_FRAME, "moz-extension://vault/list.html");
+  await service.forget_opener_on_navigation(7, { status: "loading" });
+  assert.equal(await service.opened_on_addon_page(7, LINE_FRAME), true);
+  assert.equal(await service.opened_on_addon_page(8, LINE_FRAME), false);
+  assert.equal(await service.opened_on_addon_page(7, undefined), false);
+  await open_on(LINE_FRAME + 1, "https://example.org/");
+  assert.equal(await service.opened_on_addon_page(7, LINE_FRAME + 1), false);
+  await open_on(LINE_FRAME + 2, "moz-extension://own/help.html");
+  assert.equal(await service.opened_on_addon_page(7, LINE_FRAME + 2), false, "DesertFox's own page");
+  await open_on(LINE_FRAME + 3, "moz-extension://vault/list.html");
+  await service.forget_opener(7);
+  assert.equal(await service.opened_on_addon_page(7, LINE_FRAME + 3), false, "the tab closed");
 });

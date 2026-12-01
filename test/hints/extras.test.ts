@@ -89,6 +89,12 @@ async function peek(answer: Outcome | Promise<Outcome>): Promise<Outcome | undef
 // A text pick waits this long, so the rest of the typed word is dropped (PICK_GRACE_MS in main.ts is 300).
 const after_grace = () => new Promise((resolve) => setTimeout(resolve, 350));
 
+// A rapid pick reads the page a second time this long after it (LATE_READ_MS in main.ts is 250).
+const after_late_read = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 280));
+  await settle();
+};
+
 const settle = async () => {
   for (let turn = 0; turn < 6; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
@@ -98,10 +104,14 @@ class FakeHtmlInputElement extends FakeHtmlElement {}
 
 let import_count = 0;
 
+// The pages share one set of globals, so a run that a test leaves open would act on the page of a later test when one of its timers fires.
+let end_page_before = () => {};
+
 // Builds a page of links with the given texts and loads the hints bundle against it.
 // `unfocused` is a subframe the user never entered: its content script waits for the first focus, so the host is not there yet.
 // `in_readable_frame` is a frame its parent can read (same origin or about:blank), whose `frameElement` is not null.
 async function page_with(texts: string[], settings: Record<string, unknown> = {}, { unfocused = false, in_readable_frame = false } = {}) {
+  end_page_before();
   let window_focuses = 0;
   let parked_frame = false;
   const document_root = new FakeNode();
@@ -115,6 +125,11 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
   const modes: string[] = [];
   const held_key_batches: string[][] = [];
   let intersecting = true;
+  const links_out_of_view = new Set<unknown>();
+  let visibility_answers: (() => void)[] | undefined;
+  const navigation = new EventTarget();
+  let list_regions: () => unknown[] = () => [];
+  let list_fills = 0;
   const handlers = new Map<string, (args: Record<string, unknown>) => unknown>();
   let sink: { on_token_: (token: string, physical?: string | null) => string; exit: () => void } | undefined;
   let mode = "normal";
@@ -144,13 +159,14 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
 
   const win = {
     location: { href: "https://page.test/" },
+    navigation,
+    performance,
     frameElement: in_readable_frame ? {} : null,
     focus: () => void window_focuses++,
     innerWidth: 800,
     innerHeight: 600,
     getComputedStyle: () => ({ visibility: "visible" }),
-    addEventListener: (type: string) => void active_listeners.add(type),
-    removeEventListener: (type: string) => void active_listeners.delete(type),
+    addEventListener: (type: string, _handler: unknown, options?: AddEventListenerOptions) => (active_listeners.add(type), options?.signal?.addEventListener("abort", () => active_listeners.delete(type))),
     desertfox_host: {
       register_sink_: (_mode: string, registered: typeof sink) => void (sink = registered),
       register_handler_: (id: string, handler: (args: Record<string, unknown>) => unknown) => void handlers.set(id, handler),
@@ -168,6 +184,10 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
       // The caret bundle's `caret.mode` sets the caret mode it is asked for.
       run_command_: async (id: string, _name: string, args: Record<string, unknown>) => {
         if (id === "caret.mode") win.desertfox_host.set_mode_(args.mode as string);
+        if (id === "item.lists" && args.take) {
+          list_fills++;
+          (args.take as (regions: unknown[]) => void)(list_regions());
+        }
         if (id === "cmdline.open") {
           lines.push(args.text as string);
           win.desertfox_host.set_mode_("cmdline");
@@ -222,6 +242,7 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
     return node;
   };
   links.push(...texts.map(make_link));
+  end_page_before = () => set_mode("normal");
   const globals = globalThis as Record<string, unknown>;
   if (unfocused) {
     const frame = win as Record<string, unknown>;
@@ -247,7 +268,11 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
     targets: unknown[] = [];
     // One callback with every target, as the browser delivers the first observation.
     observe = (target: unknown) => {
-      if (this.targets.push(target) === 1) queueMicrotask(() => this.callback(this.targets.map((each) => ({ isIntersecting: intersecting, target: each }))));
+      if (this.targets.push(target) === 1) queueMicrotask(() => {
+        const answer = () => this.callback(this.targets.map((each) => ({ isIntersecting: intersecting && !links_out_of_view.has(each), target: each })));
+        if (visibility_answers) visibility_answers.push(answer);
+        else answer();
+      });
     };
     disconnect = () => {};
   };
@@ -288,12 +313,38 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
     close_line: (outcome: Outcome = { ok: true }) => close_line(outcome),
     // The next build finds no candidate in view.
     hide_all: () => void (intersecting = false),
+    show_all: () => void (intersecting = true),
+    hide_link: (link: Link) => void links_out_of_view.add(link),
+    show_link: (link: Link) => void links_out_of_view.delete(link),
+    // An element the page brings up later, at the end or before the link at `at`. Each has a row of its own.
+    add_link: (text: string, at = links.length): Link => {
+      const link = make_link(text);
+      link.rect_top = 400 + 10 * links.length;
+      links.splice(at, 0, link);
+      return link;
+    },
+    // Visibility reads wait from here on, until the returned call answers them.
+    hold_visibility: () => {
+      const held: (() => void)[] = (visibility_answers = []);
+      return () => {
+        visibility_answers = undefined;
+        for (const answer of held.splice(0)) answer();
+      };
+    },
+    // The page commits a new address in this document.
+    push_address: () => void navigation.dispatchEvent(Object.assign(new Event("currententrychange"), { navigationType: "push" })),
+    // As `page_hidden_` of the real host: the sink exits and the mode is normal.
+    hide_page: () => set_mode("normal"),
+    set_lists: (regions: () => unknown[]) => void (list_regions = regions),
+    list_fills: () => list_fills,
     // The next opened link answers when this promise settles.
     refuse_clipboard: () => Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: () => Promise.reject(new Error("denied")) } }, configurable: true }),
     hold_sends: (held: (message: unknown) => Promise<unknown>) => void (sends_held = held),
     // The top frame has heard that a frame of another site was parked.
     park_frame: () => void (parked_frame = true),
     mode: () => mode,
+    // Firefox throws on any use of the window of a removed frame. Only this call is faked, so the rest of the page still works.
+    lose_window: () => void Object.defineProperty(win, "removeEventListener", { get: () => { throw new TypeError("can't access dead object"); } }),
     active_listeners,
     // What the handler answers: an Outcome now, or a promise that stays pending while hints wait for the user.
     run: (args: Record<string, unknown>) => handlers.get("hint.run")!({ action: "here", filter: "links", rapid: false, ...args }) as Outcome | Promise<Outcome>,
@@ -353,6 +404,9 @@ test("rapid delete: the deleted element loses its label and the last pick ends h
   page.type(page.labels()[0]!.toLowerCase());
   await settle();
   assert.equal(page.links.length, 0);
+  assert.equal(page.mode(), "hint", "the run waits for the late read");
+  assert.deepEqual(page.messages(), []);
+  await after_late_read();
   assert.equal(page.mode(), "normal");
   assert.equal(page.labels().length, 0);
   assert.deepEqual(page.messages(), ["No hints on this page"]);
@@ -393,6 +447,18 @@ test("Escape ends rapid mode: no labels, no listeners, keys pass again", async (
   assert.equal(page.host_count(), 0);
   assert.equal(page.active_listeners.size, 0);
   assert.equal(page.type("a"), "pass");
+});
+
+test("Escape takes the labels away when the window of a labeled frame is gone", async () => {
+  const page = await page_with(["one", "two"]);
+  page.run({});
+  await settle();
+  assert.equal(page.labels().length, 2);
+  page.lose_window();
+  assert.doesNotThrow(() => page.escape());
+  assert.equal(page.labels().length, 0);
+  assert.equal(page.host_count(), 0);
+  assert.equal(page.active_listeners.size, 0);
 });
 
 test("Escape while a rapid rebuild is pending leaves no labels or listeners behind", async () => {
@@ -1012,7 +1078,7 @@ test("a pick whose action throws answers failed, and one whose open reply is los
   assert.deepEqual(await cancelled, { ok: true, cancelled: true });
 });
 
-test("rapid delete: a key typed in the last rebuild gap runs in normal mode", async () => {
+test("rapid delete: the keys typed since the last pick are dropped when the page stays empty", async () => {
   const page = await page_with(["one", "two"]);
   page.run({ action: "delete", rapid: true });
   await settle();
@@ -1021,8 +1087,11 @@ test("rapid delete: a key typed in the last rebuild gap runs in normal mode", as
   page.type(page.labels()[0]!.toLowerCase());
   assert.equal(page.type("j"), "handled");
   await settle();
+  assert.equal(page.type("k"), "handled", "a key in the wait for the late read is held");
+  assert.deepEqual(page.held_key_batches, []);
+  await after_late_read();
   assert.equal(page.mode(), "normal");
-  assert.deepEqual(page.held_key_batches, [["j"]]);
+  assert.deepEqual(page.held_key_batches, []);
 });
 
 test("a first build with nothing in view hands the keys typed meanwhile back", async () => {
@@ -1391,13 +1460,48 @@ test("across frames rapid starts a new session after each pick, and the keys and
   await settle();
   page.type("d");
   await settle();
-  assert.deepEqual(types_sent(page), ["hint_frames_start", "hint_frames_typed", "hint_frames_pick", "hint_frames_start"]);
+  assert.deepEqual(types_sent(page), ["hint_frames_start", "hint_frames_typed", "hint_frames_pick", "hint_frames_end", "hint_frames_start"]);
   assert.equal(page.mode(), "hint");
   page.type("d");
   await settle();
-  assert.deepEqual(page.sent.slice(4, 6), [{ type: "hint_frames_typed", session_id: "s2", typed: "d" }, { type: "hint_frames_pick", session_id: "s2", label: "d" }]);
+  assert.deepEqual(page.sent.slice(5, 7), [{ type: "hint_frames_typed", session_id: "s2", typed: "d" }, { type: "hint_frames_pick", session_id: "s2", label: "d" }]);
   page.escape();
   assert.deepEqual(page.sent.at(-1), { type: "hint_frames_end", session_id: "s3" });
+});
+
+test("across frames Escape between the drop of the labels and the next start still ends the old session after a rapid pick", async () => {
+  const page = await page_with(["one", "two"]);
+  let starts = 0;
+  page.answer_start(() => ({ ok: true, session_id: `s${++starts}`, labels: ["a", "s", "d"], own_labels: ["a", "s"] }));
+  void page.run({ action: "background", rapid: true, frames: "all_frames" });
+  await settle();
+  const release = page.hold_visibility();
+  page.type("d");
+  await settle();
+  page.escape();
+  release();
+  await settle();
+  assert.equal(starts, 1);
+  assert.equal(page.sent.filter((message) => (message as { type: string }).type === "hint_frames_end").length, 1);
+  assert.deepEqual(page.sent.at(-1), { type: "hint_frames_end", session_id: "s1" });
+  assert.equal(page.mode(), "normal");
+});
+
+test("across frames Escape between the drop of the labels and the next start still ends the old session after r", async () => {
+  const page = await page_with(["one"]);
+  let starts = 0;
+  page.answer_start(() => ({ ok: true, session_id: `s${++starts}`, labels: ["a", "s"], own_labels: ["a"] }));
+  void page.run({ frames: "all_frames" });
+  await settle();
+  const release = page.hold_visibility();
+  page.type("r");
+  await settle();
+  page.escape();
+  release();
+  await settle();
+  assert.equal(starts, 1);
+  assert.deepEqual(page.sent.at(-1), { type: "hint_frames_end", session_id: "s1" });
+  assert.equal(page.mode(), "normal");
 });
 
 test("across frames a frame with no hints of its own still asks the other frames, and picks theirs", async () => {
@@ -1948,7 +2052,7 @@ test("Space on a mode action shows the refusal, keeps hint mode and the labels, 
   const page = await page_with(["one", "two"]);
   page.run({ action: "visual" });
   await settle();
-  assert.equal(page.nodes_with_class("desertfox-hint-keys")[0]!.textContent, "/: type text \u00b7 Tab: turn labels");
+  assert.equal(page.nodes_with_class("desertfox-hint-keys")[0]!.textContent, "/: type text \u00b7 Tab: turn labels \u00b7 r: reload");
   assert.equal(page.type("<Space>"), "handled");
   assert.deepEqual(page.messages(), ["This hint action does not repeat"]);
   assert.equal(page.mode(), "hint");
@@ -1995,7 +2099,7 @@ test("a pick that leaves nothing to label after Space-set rapid ends hint mode w
   await settle();
   page.type("<Space>");
   page.type(page.labels()[0]!.toLowerCase());
-  await settle();
+  await after_late_read();
   assert.equal(page.mode(), "normal");
   assert.deepEqual(page.messages(), ["No hints on this page"]);
 });
@@ -2074,4 +2178,602 @@ test("a copy list started in rapid mode keeps collecting after Space turns rapid
   page.type(page.labels()[2]!.toLowerCase());
   await settle();
   assert.equal(page.copied.at(-1), "https://example.com/one\nhttps://example.com/two\nhttps://example.com/three");
+});
+
+// Which element each label sits on, by the row the label is drawn at. Every link has a row of its own.
+const rows = (page: Awaited<ReturnType<typeof page_with>>) => page.links.forEach((link, index) => (link.rect_top = 10 + 20 * index));
+const label_map = (page: Awaited<ReturnType<typeof page_with>>): Record<string, string> =>
+  Object.fromEntries(page.nodes_with_class("desertfox-hint").map((node) => [page.labels_of(node), page.links.find((link) => `${link.rect_top}px` === node.style.top)?.textContent ?? "gone"]));
+const label_nodes = (page: Awaited<ReturnType<typeof page_with>>) => page.nodes_with_class("desertfox-hint");
+
+// A rapid run that has just picked its first label, so the late read is ahead.
+async function page_after_rapid_pick(texts: string[], settings: Record<string, unknown> = {}, args: Record<string, unknown> = {}) {
+  const page = await page_with(texts, settings);
+  rows(page);
+  void page.run({ action: "background", rapid: true, ...args });
+  await settle();
+  page.type(page.labels()[0]!);
+  await settle();
+  assert.equal(page.mode(), "hint");
+  return page;
+}
+
+// The same, stopped inside the late read: the timer fired and the visibility answer is held.
+async function page_in_late_read(texts: string[], change: (page: Awaited<ReturnType<typeof page_with>>) => void) {
+  const page = await page_after_rapid_pick(texts);
+  change(page);
+  const answer = page.hold_visibility();
+  await after_late_read();
+  return { page, answer };
+}
+
+const ten_links = ["l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9"];
+
+test("late read: an element that comes after a rapid pick gets a label, and the others keep theirs", async () => {
+  const page = await page_after_rapid_pick(["one", "two"]);
+  page.add_link("late", 0);
+  assert.equal(page.labels().length, 2);
+  await after_late_read();
+  assert.deepEqual(label_map(page), { a: "one", s: "two", d: "late" });
+  assert.equal(page.host_count(), 1);
+  assert.equal(page.active_listeners.size, 2);
+  page.type("d");
+  await settle();
+  assert.deepEqual(opened(page).slice(-1), ["https://example.com/late"]);
+  assert.equal(page.mode(), "hint");
+});
+
+test("late read: the same set leaves every label node as it is, also in another order", async () => {
+  for (const change of [() => {}, (links: Link[]) => void links.reverse()]) {
+    const page = await page_after_rapid_pick(["one", "two", "three"]);
+    const before = label_nodes(page);
+    const drawn = page.timings.length;
+    change(page.links);
+    await after_late_read();
+    assert.deepEqual(label_nodes(page).map((node, index) => node === before[index]), [true, true, true]);
+    assert.equal(page.timings.length, drawn);
+  }
+});
+
+test("late read: an element that was there and shows only now gets a label, and one that hides loses its label", async () => {
+  const page = await page_with(["one", "two", "menu"]);
+  rows(page);
+  page.hide_link(page.links[2]!);
+  void page.run({ action: "background", rapid: true });
+  await settle();
+  page.type("a");
+  await settle();
+  assert.equal(page.labels().length, 2);
+  page.show_link(page.links[2]!);
+  page.hide_link(page.links[0]!);
+  await after_late_read();
+  assert.deepEqual(label_map(page), { s: "two", d: "menu" });
+});
+
+test("late read: no old label goes to a new element, so a key for a label that is gone picks nothing", async () => {
+  const page = await page_after_rapid_pick(["one", "two", "three"]);
+  page.links[1]!.remove();
+  page.add_link("new", 0);
+  await after_late_read();
+  assert.deepEqual(label_map(page), { a: "one", d: "three", f: "new" });
+  page.type("s");
+  await settle();
+  assert.equal(opened(page).length, 1);
+  page.type("d");
+  await settle();
+  assert.deepEqual(opened(page).slice(-1), ["https://example.com/three"]);
+});
+
+test("late read: a label the larger set splits picks nothing by itself, and the rest keep theirs", async () => {
+  const page = await page_after_rapid_pick(ten_links.slice(0, 9));
+  const before = label_map(page);
+  page.add_link("late", 0);
+  await after_late_read();
+  const after = label_map(page);
+  for (const label of Object.keys(before).slice(1)) assert.equal(after[label], before[label], label);
+  assert.equal(after.a, undefined);
+  assert.deepEqual(Object.entries(after).filter(([label]) => label.length === 2).map(([, text]) => text).sort(), ["l0", "late"]);
+  page.type("a");
+  await settle();
+  assert.equal(opened(page).length, 1);
+});
+
+test("late read: a smaller set gives no shorter label that an old one starts with", async () => {
+  const page = await page_after_rapid_pick(ten_links);
+  const before = label_map(page);
+  assert.equal(before.aa, "l8");
+  page.links[0]!.remove();
+  await after_late_read();
+  const after = label_map(page);
+  assert.equal(Object.keys(after).length, 9);
+  for (const [label, text] of Object.entries(after)) assert.equal(text, before[label]);
+  page.type("a");
+  page.type("a");
+  await settle();
+  assert.deepEqual(opened(page).slice(-1), ["https://example.com/l8"]);
+});
+
+test("late read: a key typed since the labels were drawn cancels it", async () => {
+  for (const keys of [["a"], ["<Space>"], ["<Tab>"], ["<S-Tab>"], ["/"], ["<C-d>"], ["x"], ["a", "<Backspace>"]]) {
+    const page = await page_after_rapid_pick(ten_links);
+    const before = label_nodes(page);
+    page.add_link("late");
+    for (const key of keys) page.type(key);
+    const texts = before.map((node) => node.style.display);
+    await after_late_read();
+    assert.deepEqual(label_nodes(page).map((node) => before.includes(node)), before.map(() => true), keys.join(" "));
+    assert.deepEqual(before.map((node) => node.style.display), texts);
+    assert.equal(page.mode(), "hint");
+  }
+});
+
+test("late read: a key typed while it waits for the visibility answer cancels it, and the label typed is the one shown", async () => {
+  const { page, answer } = await page_in_late_read(ten_links, (opening) => void opening.add_link("late", 0));
+  const before = label_map(page);
+  assert.equal(page.type("a"), "handled");
+  answer();
+  await settle();
+  assert.equal(label_nodes(page).length, 10, "the labels were not drawn again under a half-typed label");
+  page.type("s");
+  await settle();
+  assert.deepEqual(opened(page).slice(-1), [`https://example.com/${before.as}`]);
+});
+
+test("late read: a pick while it waits for the visibility answer wins, and one set of labels shows", async () => {
+  const { page, answer } = await page_in_late_read(["one", "two"], (opening) => void opening.add_link("late", 0));
+  page.type("s");
+  answer();
+  await settle();
+  assert.deepEqual(opened(page).slice(-1), ["https://example.com/two"]);
+  assert.deepEqual(label_map(page), { a: "late", s: "one", d: "two" });
+  assert.equal(page.host_count(), 1);
+  const drawn = page.timings.length;
+  await after_late_read();
+  assert.equal(page.timings.length, drawn, "the late read of the second pick found the same set");
+});
+
+test("late read: two of them in flight draw once, the newer one", async () => {
+  const { page, answer } = await page_in_late_read(["one", "two"], (opening) => void opening.add_link("late", 0));
+  page.type("s");
+  await settle();
+  // The round of the second pick waits for its own visibility answer behind the late read of the first.
+  const drawn = page.timings.length;
+  page.add_link("later");
+  answer();
+  await settle();
+  assert.equal(page.timings.length, drawn + 1);
+  assert.equal(label_nodes(page).length, 3);
+  await after_late_read();
+  assert.equal(page.timings.length, drawn + 2, "only the late read of the second pick draws");
+  assert.equal(label_nodes(page).length, 4);
+  assert.equal(page.host_count(), 1);
+});
+
+test("late read: Escape, a new address, a hidden page or a new run leaves no redraw, before the timer and inside the read", async () => {
+  type Page = Awaited<ReturnType<typeof page_with>>;
+  const ends: Record<string, (page: Page) => void> = { escape: (page) => page.escape(), push: (page) => page.push_address(), hide: (page) => page.hide_page(), run: (page) => void page.run({ action: "background" }) };
+  for (const [name, end] of Object.entries(ends)) {
+    const { page: inside, answer } = await page_in_late_read(["one", "two"], (opening) => void opening.add_link("late", 0));
+    end(inside);
+    answer();
+    await after_late_read();
+    assert.equal(inside.mode(), name === "run" ? "hint" : "normal", name);
+    assert.equal(label_nodes(inside).length, name === "run" ? 3 : 0, name);
+    assert.equal(inside.active_listeners.size, name === "run" ? 2 : 0, name);
+    const waiting = await page_after_rapid_pick(["one", "two"]);
+    waiting.add_link("late", 0);
+    end(waiting);
+    await after_late_read();
+    assert.equal(waiting.mode(), name === "run" ? "hint" : "normal", name);
+    assert.equal(label_nodes(waiting).length, name === "run" ? 3 : 0, name);
+    assert.deepEqual(waiting.messages(), [], name);
+  }
+});
+
+test("late read: one read per pick, and none without a rapid pick", async () => {
+  const page = await page_after_rapid_pick(["one"]);
+  page.add_link("late");
+  await after_late_read();
+  assert.equal(label_nodes(page).length, 2);
+  page.add_link("later");
+  await after_late_read();
+  assert.equal(label_nodes(page).length, 2);
+  const single = await page_with(["one"]);
+  void single.run({});
+  await settle();
+  single.add_link("late");
+  await after_late_read();
+  assert.equal(label_nodes(single).length, 1);
+});
+
+test("late read: a set that became empty ends hint mode with the notice", async () => {
+  const page = await page_after_rapid_pick(["one", "two"]);
+  page.hide_all();
+  await after_late_read();
+  assert.equal(page.mode(), "normal");
+  assert.deepEqual(page.messages(), ["No hints on this page"]);
+});
+
+// A rapid click that empties the page, so the run waits for the late read with no labels up.
+async function page_in_empty_wait(args: Record<string, unknown> = {}, across?: unknown[]) {
+  const page = await page_with(["one"]);
+  rows(page);
+  if (across) page.answer_start(() => across.shift());
+  void page.run({ action: "delete", rapid: true, ...args });
+  await settle();
+  page.type("a");
+  await settle();
+  assert.equal(page.mode(), "hint");
+  assert.equal(label_nodes(page).length, 0);
+  return page;
+}
+
+test("empty wait: the page that fills again gets labels, and the keys held since the pick type them", async () => {
+  const page = await page_in_empty_wait();
+  assert.equal(page.type("s"), "handled");
+  page.add_link("new one");
+  page.add_link("new two");
+  page.add_link("new three");
+  await after_late_read();
+  assert.equal(page.mode(), "hint");
+  assert.deepEqual(page.links.map((link) => link.textContent), ["new one", "new three"], "the held s picked the second label");
+  assert.equal(label_nodes(page).length, 2);
+  assert.deepEqual(page.messages(), []);
+});
+
+test("empty wait: a page that stays empty drops every held key, so a reload or a label letter never runs in normal mode", async () => {
+  for (const keys of [["r", "r"], ["R"], ["d"], ["/", "d", "<Enter>"]]) {
+    const page = await page_in_empty_wait();
+    for (const key of keys) assert.equal(page.type(key), "handled");
+    await after_late_read();
+    assert.equal(page.mode(), "normal", keys.join(" "));
+    assert.deepEqual(page.messages(), ["No hints on this page"]);
+    assert.deepEqual(page.held_key_batches, [], keys.join(" "));
+  }
+});
+
+test("empty wait: the pick that follows it hands its keys on as any pick does", async () => {
+  const page = await page_in_empty_wait();
+  for (const key of ["<Space>", "a", "j"]) page.type(key);
+  page.add_link("new");
+  await after_late_read();
+  assert.equal(page.mode(), "normal", "the held Space turned rapid off, so the pick ended the run");
+  assert.deepEqual(page.links, []);
+  assert.deepEqual(page.held_key_batches, [["j"]]);
+});
+
+test("empty wait across frames: a page that stays empty, or a run that another frame ends, drops every held key", async () => {
+  const empty = (id: string) => ({ ok: true, session_id: id, labels: [], own_labels: [] });
+  for (const second of [empty("s3"), { ok: false, reason: "ended" }]) {
+    const page = await page_in_empty_wait({ frames: "all_frames" }, [{ ok: true, session_id: "s1", labels: ["a"], own_labels: ["a"] }, empty("s2")]);
+    let answer!: (start: unknown) => void;
+    page.answer_start(() => new Promise((resolve) => (answer = resolve)));
+    for (const key of ["r", "r"]) page.type(key);
+    await after_late_read();
+    assert.equal(page.mode(), "hint", "the second read waits for the frames");
+    for (const key of ["R", "d"]) assert.equal(page.type(key), "handled");
+    answer(second);
+    await settle();
+    assert.equal(page.mode(), "normal");
+    assert.deepEqual(page.held_key_batches, []);
+  }
+});
+
+test("late read across frames: a read that finds nothing to label drops the keys typed while the frames answer", async () => {
+  const labels = (id: string) => ({ ok: true, session_id: id, labels: ["a"], own_labels: ["a"] });
+  const page = await page_with(["one"]);
+  rows(page);
+  page.answer_start(() => labels("s1"));
+  void page.run({ action: "background", rapid: true, frames: "all_frames" });
+  await settle();
+  page.answer_start(() => labels("s2"));
+  page.type("a");
+  await settle();
+  assert.equal(label_nodes(page).length, 1);
+  let answer!: (start: unknown) => void;
+  page.answer_start(() => new Promise((resolve) => (answer = resolve)));
+  page.hide_all();
+  await after_late_read();
+  assert.equal(label_nodes(page).length, 0, "the labels went and the frames have not answered");
+  for (const key of ["r", "r"]) assert.equal(page.type(key), "handled");
+  answer({ ok: true, session_id: "s3", labels: [], own_labels: [] });
+  await settle();
+  assert.equal(page.mode(), "normal");
+  assert.deepEqual(page.held_key_batches, []);
+});
+
+test("empty wait across frames: Escape while the second read waits for the frames ends at once and hands no key on", async () => {
+  const page = await page_in_empty_wait({ frames: "all_frames" }, [{ ok: true, session_id: "s1", labels: ["a"], own_labels: ["a"] }, { ok: true, session_id: "s2", labels: [], own_labels: [] }]);
+  let answer!: (start: unknown) => void;
+  page.answer_start(() => new Promise((resolve) => (answer = resolve)));
+  await after_late_read();
+  page.type("d");
+  page.escape();
+  assert.equal(page.mode(), "normal");
+  answer({ ok: true, session_id: "s3", labels: [], own_labels: [] });
+  await settle();
+  assert.deepEqual(page.held_key_batches, []);
+  assert.deepEqual(page.messages(), []);
+});
+
+test("empty wait: a session ended inside it draws nothing, shows nothing and hands no key on", async () => {
+  type Page = Awaited<ReturnType<typeof page_with>>;
+  const ends: ((page: Page) => void)[] = [(page) => page.escape(), (page) => page.push_address(), (page) => page.hide_page()];
+  for (const end of ends) {
+    const page = await page_in_empty_wait();
+    page.type("j");
+    end(page);
+    assert.equal(page.mode(), "normal");
+    assert.equal(page.type("j"), "pass");
+    page.add_link("new");
+    await after_late_read();
+    assert.equal(page.mode(), "normal");
+    assert.equal(label_nodes(page).length, 0);
+    assert.deepEqual(page.messages(), []);
+    assert.deepEqual(page.held_key_batches, []);
+  }
+});
+
+test("empty wait: a new run inside it owns the labels, and the old wait draws nothing", async () => {
+  const page = await page_in_empty_wait();
+  page.type("j");
+  page.add_link("new");
+  void page.run({ action: "background" });
+  await settle();
+  assert.equal(label_nodes(page).length, 1);
+  const drawn = page.timings.length;
+  await after_late_read();
+  assert.equal(page.timings.length, drawn);
+  assert.equal(label_nodes(page).length, 1);
+  assert.equal(page.host_count(), 1);
+});
+
+test("empty wait: r typed inside it reloads the labels that come, and runs behind them in order", async () => {
+  const page = await page_in_empty_wait();
+  page.type("r");
+  page.type("a");
+  page.add_link("new one");
+  page.add_link("new two");
+  await after_late_read();
+  assert.deepEqual(page.links.map((link) => link.textContent), ["new two"]);
+});
+
+test("empty wait across frames: an end of its session ends the run, and the old id does not end the one after it", async () => {
+  const start = (id: string, count: number) => ({ ok: true, session_id: id, labels: ["a", "s"].slice(0, count), own_labels: ["a", "s"].slice(0, count) });
+  const ended = await page_in_empty_wait({ frames: "all_frames" }, [start("s1", 1), start("s2", 0), start("s3", 0)]);
+  ended.deliver({ type: "hint_frames_end", session_id: "s2" });
+  assert.equal(ended.mode(), "normal");
+  await after_late_read();
+  assert.deepEqual(types_sent(ended).filter((type) => type === "hint_frames_start").length, 2);
+  const filled = await page_in_empty_wait({ frames: "all_frames" }, [start("s1", 1), start("s2", 0)]);
+  filled.add_link("new");
+  // The background ends the session it replaces before it answers the new start.
+  filled.answer_start(() => (filled.deliver({ type: "hint_frames_end", session_id: "s2" }), start("s3", 1)));
+  await after_late_read();
+  assert.equal(filled.mode(), "hint");
+  assert.equal(label_nodes(filled).length, 1);
+});
+
+const starts_of = (page: { sent: unknown[] }) => types_sent(page).filter((type) => type === "hint_frames_start").length;
+
+async function across_after_rapid_pick(readable = false) {
+  const page = await page_with(["one", "two"], {}, { in_readable_frame: readable });
+  rows(page);
+  let starts = 0;
+  page.answer_start(() => ({ ok: true, session_id: `s${++starts}`, labels: ["a", "s", "d", "f"], own_labels: readable ? [] : ["a", "s", "d"].slice(0, page.links.length) }));
+  void page.run({ action: "background", rapid: true, frames: "all_frames" });
+  await settle();
+  page.type("f");
+  await settle();
+  assert.equal(starts_of(page), 2);
+  return page;
+}
+
+test("late read across frames: the same set starts no new session, a changed one starts one, and the end of the old one does not end hint mode", async () => {
+  for (const readable of [false, true]) {
+    const same = await across_after_rapid_pick(readable);
+    await after_late_read();
+    assert.equal(starts_of(same), 2);
+    const page = await across_after_rapid_pick(readable);
+    page.add_link("late");
+    await after_late_read();
+    assert.equal(starts_of(page), 3);
+    page.deliver({ type: "hint_frames_end", session_id: "s2" });
+    assert.equal(page.mode(), "hint");
+    assert.equal(label_nodes(page).length, readable ? 0 : 3);
+    page.escape();
+    assert.deepEqual(page.sent.at(-1), { type: "hint_frames_end", session_id: "s3" });
+  }
+});
+
+test("late read across frames: a run that another frame starts while the read waits ends this one", async () => {
+  const page = await across_after_rapid_pick();
+  page.add_link("late");
+  const answer = page.hold_visibility();
+  await after_late_read();
+  page.deliver({ type: "hint_frames_end", session_id: "s2" });
+  assert.equal(page.mode(), "normal");
+  answer();
+  await settle();
+  assert.equal(starts_of(page), 2);
+  assert.equal(label_nodes(page).length, 0);
+});
+
+test("late read across frames: Escape while the new session is asked for leaves no labels and ends that session", async () => {
+  const page = await across_after_rapid_pick();
+  page.add_link("late");
+  let answer!: (start: unknown) => void;
+  page.answer_start(() => new Promise((resolve) => (answer = resolve)));
+  await after_late_read();
+  assert.equal(label_nodes(page).length, 0);
+  page.escape();
+  answer({ ok: true, session_id: "s3", labels: ["a", "s", "d"], own_labels: ["a", "s", "d"] });
+  await settle();
+  assert.equal(label_nodes(page).length, 0);
+  assert.deepEqual(page.sent.at(-1), { type: "hint_frames_end", session_id: "s3" });
+});
+
+test("late read: an element whose frame goes while the read waits gets no label", async () => {
+  const { page, answer } = await page_in_late_read(["one", "two"], (opening) => {
+    opening.add_link("late");
+    opening.add_link("in a frame");
+  });
+  page.hide_link(page.links[3]!);
+  page.links[3]!.remove();
+  answer();
+  await settle();
+  assert.deepEqual(label_map(page), { a: "one", s: "two", d: "late" });
+});
+
+test("r reads the page again in page order, in a run of one pick and in rapid mode, and plans no late read", async () => {
+  const page = await page_with(["one", "two"]);
+  rows(page);
+  void page.run({ action: "background" });
+  await settle();
+  page.add_link("late", 0);
+  assert.equal(page.type("r"), "handled");
+  await settle();
+  assert.deepEqual(label_map(page), { a: "late", s: "one", d: "two" });
+  page.add_link("later");
+  await after_late_read();
+  assert.equal(label_nodes(page).length, 3);
+  page.type("a");
+  await settle();
+  assert.equal(page.mode(), "normal", "a run of one pick stays one");
+  assert.deepEqual(opened(page), ["https://example.com/late"]);
+
+  const rapid = await page_after_rapid_pick(["one", "two"]);
+  rapid.add_link("late", 0);
+  rapid.type("R");
+  await settle();
+  const drawn = rapid.timings.length;
+  assert.deepEqual(label_map(rapid), { a: "late", s: "one", d: "two" });
+  await after_late_read();
+  assert.equal(rapid.timings.length, drawn, "the late read of the pick ended with the r");
+  rapid.type("a");
+  await settle();
+  assert.equal(rapid.mode(), "hint");
+});
+
+test("r while the late read waits for its answer draws once", async () => {
+  const { page, answer } = await page_in_late_read(["one", "two"], (opening) => void opening.add_link("late", 0));
+  const drawn = page.timings.length;
+  page.type("r");
+  answer();
+  await settle();
+  assert.equal(page.timings.length, drawn + 1);
+  assert.deepEqual(label_map(page), { a: "late", s: "one", d: "two" });
+  assert.equal(page.host_count(), 1);
+});
+
+test("keys typed behind r wait for its labels, and Escape behind it leaves none", async () => {
+  const page = await page_with(["one", "two"]);
+  void page.run({ action: "background" });
+  await settle();
+  page.type("r");
+  page.type("s");
+  await settle();
+  assert.deepEqual(opened(page), ["https://example.com/two"]);
+  const left = await page_with(["one", "two"]);
+  void left.run({});
+  await settle();
+  left.type("r");
+  left.escape();
+  await settle();
+  assert.equal(label_nodes(left).length, 0);
+  assert.equal(left.active_listeners.size, 0);
+});
+
+test("r typed while the first labels are found runs on them", async () => {
+  const page = await page_with(["one", "two"]);
+  void page.run({});
+  assert.equal(page.type("r"), "handled");
+  await settle();
+  assert.equal(label_nodes(page).length, 2);
+  assert.equal(page.mode(), "hint");
+});
+
+test("r with nothing left to label ends hint mode with one notice, and the answer carries it when nothing was picked", async () => {
+  const page = await page_with(["one"]);
+  const outcome = page.run({});
+  await settle();
+  page.hide_all();
+  page.type("r");
+  await settle();
+  assert.equal(page.mode(), "normal");
+  assert.deepEqual(await outcome, { ok: false, message: "No hints on this page" });
+  assert.deepEqual(page.messages(), [], "the caller shows the notice");
+});
+
+test("r that finds nothing to label drops the keys typed behind it", async () => {
+  const page = await page_with(["one", "two"]);
+  void page.run({ action: "background" });
+  await settle();
+  page.hide_all();
+  for (const key of ["r", "r"]) assert.equal(page.type(key), "handled");
+  await settle();
+  assert.equal(page.mode(), "normal");
+  assert.deepEqual(page.held_key_batches, []);
+});
+
+test("r keeps the collected copy list", async () => {
+  const page = await page_with(["one", "two"]);
+  void page.run({ action: "copy", rapid: true });
+  await settle();
+  page.type("a");
+  await settle();
+  page.type("r");
+  await settle();
+  page.type("s");
+  await settle();
+  assert.equal(page.copied.at(-1), "https://example.com/one\nhttps://example.com/two");
+});
+
+test("r across frames starts a new session, and the end of the old one does not end hint mode", async () => {
+  const page = await page_with(["one"]);
+  let starts = 0;
+  page.answer_start(() => ({ ok: true, session_id: `s${++starts}`, labels: ["a", "s"], own_labels: ["a"] }));
+  void page.run({ frames: "all_frames" });
+  await settle();
+  page.type("r");
+  page.deliver({ type: "hint_frames_end", session_id: "s1" });
+  await settle();
+  assert.equal(starts, 2);
+  assert.equal(page.mode(), "hint");
+  assert.equal(label_nodes(page).length, 1);
+});
+
+test("r in a list pick finds the lists again", async () => {
+  const page = await page_with(["one", "two"]);
+  for (const link of page.links) Object.assign(link, { contains: () => true, getRootNode: () => ({ elementFromPoint: () => link }) });
+  Object.assign(globalThis, { innerWidth: 800, innerHeight: 600 });
+  page.set_lists(() => page.links.map((link) => ({ items: [link], links: new Map() })));
+  void page.run({ filter: "lists", action: "enter_item" });
+  await settle();
+  assert.equal(label_nodes(page).length, 2);
+  const fills = page.list_fills();
+  page.links[0]!.remove();
+  page.type("r");
+  await settle();
+  assert.equal(page.list_fills(), fills + 1);
+});
+
+test("r is a letter like the others when hint_letters holds it, and the key line does not offer the reload", async () => {
+  const page = await page_with(["one", "two"], { hint_letters: "ars" });
+  rows(page);
+  void page.run({ action: "background", rapid: true });
+  await settle();
+  assert.deepEqual(page.nodes_with_class("desertfox-hint-keys").map((node) => node.textContent), [label_key_line({ rapid: "on", reloads_: false })]);
+  const before = label_nodes(page);
+  page.links.pop();
+  page.type("a");
+  await settle();
+  assert.equal(opened(page).length, 1);
+  // One target is left and it is labeled "a", so no label starts with r. It still does not reload.
+  const left = label_nodes(page);
+  page.add_link("late");
+  page.type("r");
+  await settle();
+  assert.deepEqual(label_nodes(page), left);
+  assert.notDeepEqual(before, left);
 });

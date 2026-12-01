@@ -48,7 +48,7 @@ export type ParamDefault = ParamValue | ContextSource | readonly (DefaultArm | P
 
 // Value lists filled at run time from the user's config or from Firefox. `tabs`, `bookmarks`, `history`, `windows`, `headings`, `sessions`, `registers`, `folders`, `marks`, `quickmarks`, `saved_quickmarks` and `groups` go on a string param and
 // only feed the completion list. The page asks the background for the first three (`complete_items`) and the host script for the headings, nobody checks a typed value against them.
-export type DynamicValues = { from: "search_engines" | "containers" | "tabs" | "bookmarks" | "history" | "open" | "windows" | "headings" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "anything" | "groups" | "workspaces" };
+export type DynamicValues = { from: "search_engines" | "containers" | "tabs" | "bookmarks" | "history" | "open" | "windows" | "headings" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "anything" | "groups" | "workspaces" | "here_workspaces" | "send_workspaces" };
 
 export type ParamDef = {
   name: string;
@@ -132,7 +132,7 @@ export type ArgsOf<Ps extends readonly ParamDef[]> = string extends Ps[number]["
   ? CheckedArgs
   : { [P in Ps[number] as MaybeAbsent<P> extends true ? never : P["name"]]: ParamValueType<P> } & { [P in Ps[number] as MaybeAbsent<P> extends true ? P["name"] : never]?: ParamValueType<P> };
 
-// A content command may answer with an Outcome, or a promise of one that stays pending while it waits on the user. A background command returns nothing.
+// A content command may answer with an Outcome, or a promise of one that stays pending while it waits on the user. A background command returns nothing, or a cancelled Outcome to end its count.
 export type CommandRun = (ctx: CommandContext, args: CheckedArgs) => Promise<void | Outcome> | void | Outcome;
 
 type CommandCommon = {

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_router, JUMP_READ_TIMEOUT_MS } from "../../src/background/router.ts";
 import { make_fake } from "./fakes.ts";
+import "../../src/background/command_modules.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
 
 test("a background command runs with checked args and the count rule", async () => {
   const seen: unknown[] = [];
@@ -126,6 +129,21 @@ test("a prompt with an empty selection prefills empty, and a count is dropped", 
   assert.deepEqual(log, ["cmdline 7 0 go "]);
 });
 
+test("a line's text is another add-on's by the request, whatever the tab shows by now, or by the tab the text was read in", async () => {
+  const opened: unknown[] = [];
+  const line = async (request_from_addon: boolean, url: string) => {
+    const { deps } = make_fake({ "open.url": { label: "Open", intent: "x", name: "open", params: [{ name: "url", type: "string" }], runs_in: "background", run: () => undefined } }, {
+      open_cmdline: async (_tab_id, _frame_id, _text, from_addon) => void opened.push(from_addon),
+      get_tab: async (tab_id) => ({ tab_id, window_id: 1, url }),
+    });
+    await create_router(deps).run({ invocations: [{ id: "open.url", prompt: { param: "url" } }], mode: "normal", may_prompt: true, sender_tab_id: 7, ...(request_from_addon && { from_addon: true }) });
+  };
+  await line(true, "https://example.org/");
+  await line(false, "moz-extension://vault/list.html");
+  await line(false, "https://example.org/");
+  assert.deepEqual(opened, [true, true, false]);
+});
+
 test("opening the line on a tab with no content script refuses", async () => {
   const { deps, log } = make_fake(
     { "open.url": { label: "Open", intent: "x", name: "open", params: [{ name: "url", type: "string" }], runs_in: "background", run: () => assert.fail() } },
@@ -201,6 +219,16 @@ test("a throwing handler refuses with its message", async () => {
   });
   await create_router(deps).run({ invocations: [{ id: "a.b" }], mode: "normal", may_prompt: true });
   assert.deepEqual(log, ["refuse 7 boom"]);
+});
+
+test("a background run that answers cancelled ends its count, and the steps after it still run", async () => {
+  const ran: string[] = [];
+  const { deps } = make_fake({
+    "tab.close": { label: "Close", intent: "x", runs_in: "background", count: "repeat", run: () => (ran.push("close"), ran.length === 2 ? { ok: true, cancelled: true } : undefined) },
+    "tab.next": { label: "Next", intent: "x", runs_in: "background", run: () => void ran.push("next") },
+  });
+  assert.deepEqual(await create_router(deps).run({ invocations: [{ id: "tab.close", count: 5 }, { id: "tab.next" }], mode: "normal" }), { ok: true });
+  assert.deepEqual(ran, ["close", "close", "next"]);
 });
 
 test("the active tab is read again for each repeat and each invocation", async () => {
@@ -955,6 +983,16 @@ test("a command that jumps records the place it left, after it ran", async () =>
   assert.equal(fake.log[0], "read");
   assert.ok(fake.log[1]!.startsWith("send 7"));
   assert.equal(fake.log[2], 'record 1 false {"url":"https://example.org/","x":3,"y":420}');
+});
+
+test("the result row ends gg and G run page.item to an end, which records the place it left, and a step does not", async () => {
+  const bind = DEFAULT_SITE_ROWS.find((entry) => entry.name === "google")!.row.keymap!.item! as Record<string, { id: string; args: { direction: string } }>;
+  assert.deepEqual([bind["gg"]!.id, bind["gg"]!.args.direction, bind["G"]!.id, bind["G"]!.args.direction], ["page.item", "first", "page.item", "last"]);
+  for (const [direction, recorded] of [["first", 1], ["last", 1], ["down", 0]] as const) {
+    const fake = make_jumps({ get_command: (id) => registry.get(id) });
+    await create_router(fake.deps).run({ invocations: [{ id: "page.item", args: { selector: "li", direction } }], mode: "normal", sender_tab_id: 7 });
+    assert.equal(fake.log.filter((line) => line.startsWith("record")).length, recorded, direction);
+  }
 });
 
 test("the offset read finishes before the command runs, so the command cannot move the view first", async () => {

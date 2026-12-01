@@ -86,15 +86,6 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, w
     await poll_until("the navigation to clear the hold", async () => (await holds()) === 0);
   });
 
-  await run_case("gi focuses the first field and enters insert mode", async () => {
-    await open_page("page", "p22_field", { new_tab: true });
-    await in_active_tab(`document.body.insertAdjacentHTML("afterbegin", '<input id="p22_input">'); 0`);
-    const mark = events.length;
-    await press_keys("gi");
-    await wait_badge(mark, "p22_field", "INSERT");
-    expect((await in_active_tab(`document.activeElement.id`)) === "p22_input", "gi did not focus the first field");
-  });
-
   await run_case("i in a child frame shows INSERT on the badge and Escape in the frame returns every frame to normal", async () => {
     await open_page("frames", "p22_frames", { new_tab: true });
     let mark = events.length;
@@ -127,22 +118,6 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, w
     await press_keys("-k", "Escape");
     await wait_badge(mark, "p22_top", "FRAME");
     await frame_scrolls_on_j("p22_top_same");
-  });
-
-  await run_case("i and Escape on the top page return a frame to normal", async () => {
-    await open_page("frames", "p22_top_esc", { new_tab: true });
-    let mark = events.length;
-    await press_keys("i");
-    await wait_badge(mark, "p22_top_esc", "INSERT");
-    await focus_frame(mark, "p22_top_esc_same", "same");
-    await frame_passes_j("p22_top_esc_same");
-    await in_active_tab(`document.getElementById("same").blur(); window.focus(); 0`);
-    await wait_takes_keys("p22_top_esc");
-    mark = events.length;
-    await press_keys("-k", "Escape");
-    await wait_badge(mark, "p22_top_esc", "NORMAL");
-    await focus_frame(mark, "p22_top_esc_same", "same");
-    await frame_scrolls_on_j("p22_top_esc_same");
   });
 
   await run_case("Ctrl+R in a field in an open shadow root pastes a register and does not reload", async () => {

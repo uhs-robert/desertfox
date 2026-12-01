@@ -1,21 +1,26 @@
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
-import { find_group } from "../shared/group_name.ts";
+import { find_group, groups_with_shown_tab } from "../shared/group_name.ts";
 import { browser_group_deps, group_tabs, set_group, ungroup_tabs } from "../background/tab_actions.ts";
 import type { GroupDeps, GroupTabInfo } from "../background/tab_actions.ts";
 import { require_tab_id } from "./open_target.ts";
 import { nearest_tab } from "./tab.ts";
+import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
+import { browser_workspaces } from "../background/workspace_browser.ts";
 
 export type GroupInfo = { id: number; title: string; collapsed: boolean };
 
-export type GroupedTab = { id: number; index: number; group_id: number; active: boolean };
+// `hidden`: another workspace's tab.
+export type GroupedTab = { id: number; index: number; group_id: number; active: boolean; hidden: boolean };
 
 export type TabGroupDeps = GroupDeps & {
   groups_in_window: (window_id: number) => Promise<GroupInfo[]>;
   tabs_in_window: (window_id: number) => Promise<GroupedTab[]>;
   activate: (tab_id: number) => Promise<void>;
   remove: (tab_ids: number[]) => Promise<void>;
+  // Shows the workspace used last before a close of every shown tab, so the window stays open. False when the window has no other workspace.
+  show_another_workspace: (window_id: number, closing: readonly number[]) => Promise<boolean>;
 };
 
 // The colors Firefox offers for a tab group, as `tabGroups.Color` lists them.
@@ -82,7 +87,8 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
       }
       const [info] = await deps.tab_infos([tab_id]);
       if (!info) throw new RuntimeRefusal("the active tab is gone");
-      const match = find_group(await deps.groups_in_window(info.window_id), text);
+      const joinable = groups_with_shown_tab(await deps.groups_in_window(info.window_id), await deps.tabs_in_window(info.window_id));
+      const match = find_group(joinable, text);
       if (match.kind === "ambiguous") throw new RuntimeRefusal(`several groups are titled "${text}", name one with its id, for example "${text} #${match.ids[0]}"`);
       if (match.kind === "found") {
         if (info.group_id !== match.id) await group_tabs(deps, [tab_id], { group_id: match.id });
@@ -97,17 +103,24 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
     close: async (ctx: CommandContext) => {
       const { group, groups, info } = await group_and_tab_of_current(ctx);
       const tabs = await deps.tabs_in_window(info.window_id);
-      const members = tabs.filter((tab) => tab.group_id === group.id);
+      // A hidden member is another workspace's tab, which a close never takes.
+      const members = tabs.filter((tab) => tab.group_id === group.id && counts_as_visible(tab));
       const current = members.find((tab) => tab.id === info.id);
       if (!current) throw new RuntimeRefusal("the tab left its group");
-      if (members.length === tabs.length) throw new RuntimeRefusal("the group holds every tab in the window, use Wc to close the window");
+      const member_ids = members.map((tab) => tab.id);
+      // A group of every shown tab ends the shown workspace, and the window shows the one used last. Firefox would close the window.
+      if (closes_every_shown_tab(tabs, member_ids)) {
+        if (!(await deps.show_another_workspace(info.window_id, member_ids))) throw new RuntimeRefusal("the group holds every shown tab in the window, use Wc to close the window");
+        await deps.remove(member_ids);
+        return;
+      }
       // Focus moves first, as in tab.close, so Firefox does not pick its own tab after the close. Only an active tab in the group needs it.
       // A tab in a collapsed group is a poor target (see go_to_group), so it counts only when no other tab is outside.
       const collapsed_ids = new Set(groups.filter((candidate) => candidate.collapsed).map((candidate) => candidate.id));
-      const outside_group = (tab: GroupedTab) => tab.group_id !== group.id;
+      const outside_group = (tab: GroupedTab) => tab.group_id !== group.id && !tab.hidden;
       const outside = nearest_tab(tabs, current.index, (tab) => outside_group(tab) && !collapsed_ids.has(tab.group_id)) ?? nearest_tab(tabs, current.index, outside_group);
       if (outside && members.some((tab) => tab.active)) await deps.activate(outside.id);
-      await deps.remove(members.map((tab) => tab.id));
+      await deps.remove(member_ids);
     },
     name: async (ctx: CommandContext, args: { title: string }) => {
       const group = await group_of_current(ctx);
@@ -127,9 +140,10 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
 
 export const browser_tab_group_deps: TabGroupDeps = {
   ...browser_group_deps,
-  tabs_in_window: async (window_id) => (await browser.tabs.query({ windowId: window_id })).map((tab) => ({ id: tab.id!, index: tab.index, group_id: tab.groupId ?? -1, active: tab.active })),
+  tabs_in_window: async (window_id) => (await browser.tabs.query({ windowId: window_id })).map((tab) => ({ id: tab.id!, index: tab.index, group_id: tab.groupId ?? -1, active: tab.active, hidden: tab.hidden ?? false })),
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
   remove: (tab_ids) => browser.tabs.remove(tab_ids),
+  show_another_workspace: (window_id, closing) => browser_workspaces.show_another(window_id, closing),
   groups_in_window: async (window_id) => (await browser.tabGroups.query({ windowId: window_id })).map((group) => ({ id: group.id, title: group.title ?? "", collapsed: group.collapsed })),
 };
 
@@ -137,8 +151,8 @@ const handlers = make_tab_group_handlers(browser_tab_group_deps);
 
 define("tabgroup.add", {
   label: "Add tab to group",
-  intent: "Put the tab in a tab group. Name an existing group of this window to join it, or a new title to start a group with that title. With no name it starts an untitled group. Pinned tabs cannot join a group. When several groups share a title, name one with its id suffix, as the completion shows.",
-  params: [{ name: "group", type: "string", rest: true, main: true, optional: true, values: { from: "groups" }, description: "Join this group, or start a group with this title." }],
+  intent: "Put the tab in a tab group. Name an existing group of this workspace to join it, or a new title to start a group with that title. A group that has no tab in this workspace is not listed, and its name starts a new group. A window without workspaces lists all its groups. With no name it starts an untitled group. Pinned tabs cannot join a group. When several groups share a title, name one with its id suffix, as the completion shows.",
+  params: [{ name: "group", type: "string", rest: true, main: true, optional: true, values: { from: "groups" }, description: "Join a group here, or start one with this title." }],
   bridge: false,
   runs_in: "background",
   run: (ctx, args) => handlers.add(ctx, args),
@@ -154,7 +168,7 @@ define("tabgroup.remove", {
 
 define("tabgroup.close", {
   label: "Close tab group",
-  intent: "Close the tab group and every tab in it. Focus first moves to the nearest tab outside the group. It refuses when the group holds every tab in the window.",
+  intent: "Close the tab group and every shown tab in it. Focus first moves to the nearest tab outside the group. When the group holds every shown tab, the window shows the workspace used last first, and the command refuses when there is none.",
   bridge: false,
   runs_in: "background",
   run: (ctx) => handlers.close(ctx),

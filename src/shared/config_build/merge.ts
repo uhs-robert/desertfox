@@ -6,11 +6,12 @@
 import type { SearchEngine, Settings } from "../config.ts";
 import { nodes_of_file, resolve_engines } from "../engines/index.ts";
 import type { EngineNode } from "../engines/index.ts";
-import { KEYMAP_MODES, type KeymapConfig } from "../keymap.ts";
+import type { KeymapConfig } from "../keymap.ts";
+import { KEYMAP_TABLES } from "../window_table.ts";
 import type { SiteRuleRow } from "../match_pattern.ts";
 import { MAX_QUICKMARK_URL_CHARS, QUICKMARK_KEY } from "../quickmark_names.ts";
 import { is_plain_object } from "./errors.ts";
-import { is_setting_name, SETTING_NAMES, SETTING_SPECS } from "../settings_schema.ts";
+import { is_setting_name, SETTING_NAMES, SETTING_SPECS, without_retired_values } from "../settings_schema.ts";
 import type { DataLayer } from "./source_files.ts";
 
 // Where each merged entry came from, so a later check can name the file and key.
@@ -55,10 +56,10 @@ function merge_keymap(layers: DataLayer[], origins: Origins, problems: string[])
 
   for (const layer of layers) {
     for (const [section, value] of Object.entries(layer.data)) {
-      const is_mode = (KEYMAP_MODES as readonly string[]).includes(section);
+      const is_mode = (KEYMAP_TABLES as readonly string[]).includes(section);
       if (!is_mode && !generator_sections.includes(section)) {
         problems.push(
-          `${layer.file}: unknown keymap section "${section}" (known: ${[...KEYMAP_MODES, ...generator_sections].join(", ")})`,
+          `${layer.file}: unknown keymap section "${section}" (known: ${[...KEYMAP_TABLES, ...generator_sections].join(", ")})`,
         );
         continue;
       }
@@ -161,7 +162,7 @@ function merge_quickmarks(layers: DataLayer[], origins: Origins, problems: strin
 // The popup's recheck reads the files through this too, so it judges the list the build produces.
 export function site_rule_rows(layers: readonly DataLayer[]): { file: string; row: SiteRuleRow }[] {
   return layers.flatMap((layer) => {
-    const rows = layer.data.site_rules;
+    const rows = without_retired_values(layer.data).site_rules;
     return SETTING_SPECS.site_rules.check(rows) ? (rows as SiteRuleRow[]).map((row) => ({ file: layer.file, row })) : [];
   });
 }
@@ -177,7 +178,7 @@ function merge_settings(layers: DataLayer[], origins: Origins, problems: string[
 }
 
 function merge_setting_layers(layers: DataLayer[], origins: Origins, problems: string[]): Partial<Settings> {
-  return merge_map_layers(layers, "settings", origins, (value, where, name) => {
+  return merge_map_layers(layers.map((layer) => ({ ...layer, data: without_retired_values(layer.data) })), "settings", origins, (value, where, name) => {
     if (!is_setting_name(name)) {
       problems.push(`${where}: unknown setting (known: ${SETTING_NAMES.join(", ")})`);
       return false;

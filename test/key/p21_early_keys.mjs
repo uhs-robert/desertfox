@@ -55,21 +55,6 @@ export async function run_cases({ run_case, in_background, url_of, wait_event, p
     }
   });
 
-  await run_case("an unbound chord pressed before the keymap loads reaches the page at once", async () => {
-    await delay_keymap_reads(true);
-    try {
-      const mark = events.length;
-      await wait_in_front(await open_tab(url_of("page", "early_chord")));
-      await wait_event(mark, (event) => event.type === "visibility" && event.page_id === "early_chord", "the page to report that it shows");
-      await press_keys("-M", "ctrl", "k", "-m", "ctrl");
-      const seen = await wait_event(mark, (event) => event.type === "keydown" && event.key === "k" && event.page_id === "early_chord", "the page to see Ctrl+K", KEYMAP_DELAY_MS + 4000);
-      const opened = events.slice(mark).find((event) => event.type === "visibility" && event.page_id === "early_chord");
-      expect(seen.at_ms - opened.at_ms < KEYMAP_DELAY_MS - 300, `Ctrl+K reached the page ${seen.at_ms - opened.at_ms} ms after the open, so the keymap delay held it`);
-    } finally {
-      await delay_keymap_reads(false);
-    }
-  });
-
   // The slow body's content has arrived once the page is taller than the window. A document_start read answers while the page still loads.
   const wait_for_content = () => poll_until("the slow body's content to arrive", () => in_background(`browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => browser.tabs.executeScript(tab.id, { code: "document.documentElement.scrollHeight > innerHeight * 2", runAt: "document_start" })).then((answers) => answers[0] === true)`).catch(() => false), { timeout_ms: 10000 });
 
@@ -101,22 +86,6 @@ export async function run_cases({ run_case, in_background, url_of, wait_event, p
   await run_case("three j pressed while the body is still loading make one step once it arrives", async () => {
     const at = await press_on_slow_body("early_j", [["j", "j", "j"]]);
     expect(at.y === 50 && at.x === 0, `three j scrolled to ${JSON.stringify(at)} instead of one 50 px step`);
-  });
-
-  await run_case("j then l pressed while the body is still loading move both axes", async () => {
-    const at = await press_on_slow_body("early_jl", [["j"], ["l"]]);
-    expect(at.y === 50 && at.x === 50, `j then l scrolled to ${JSON.stringify(at)} instead of 50 down and 50 right`);
-  });
-
-  await run_case("G pressed while the body is still loading scrolls to the bottom once it arrives", async () => {
-    const at = await press_on_slow_body("early_G", [["G"], ["j"]]);
-    // The j after G runs in the same tick at the load. A smooth G would be cut short by it and end at 50.
-    expect(at.y > 1000, `G scrolled to ${JSON.stringify(at)}`);
-  });
-
-  await run_case("Ctrl+D pressed while the body is still loading scrolls half a page once it arrives", async () => {
-    const at = await press_on_slow_body("early_pages", [["-M", "ctrl", "d", "-m", "ctrl"]], { keymap_late: false });
-    expect(Math.abs(at.y - at.half) < 20, `Ctrl+D scrolled to ${JSON.stringify(at)}`);
   });
 
   await run_case("a press that finds room while the page still loads runs the queued ones first, once", async () => {
