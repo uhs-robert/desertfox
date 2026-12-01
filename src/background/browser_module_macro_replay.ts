@@ -1,4 +1,4 @@
-// The browser module's end of a macro replay on a locked page: a step that runs in the page code (a scroll, a mark, a page key) goes to the module as `macro.replay_step`, and a key of one of the module's own modes (the media mode's `m`) as `macro.mode_replay_step` (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
+// The browser module's end of a macro replay on a locked page: a step that runs in the page code (a scroll, a mark, a page key) goes to the module as `macro.replay_step`, and a key of one of the module's own modes (a caret move) as `macro.mode_replay_step` (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
 // The request names keys, never a command: the extension finds a key path of its own keymap for the page whose native leaf runs the step, or a row of a mode's table that does, and the module runs only a native leaf of its own tree or a row of its own table at those keys.
 
 import type { AddressTree, MacroMode, ModuleArgs, ModuleHello } from "../shared/browser_module_protocol.ts";
@@ -31,9 +31,13 @@ const args_text = (args: Record<string, unknown> | undefined): string | undefine
 // The shortest key path of the normal tree whose leaf the module runs itself and whose one step is `step`, its count aside. A capture leaf (`m` then a letter) takes the step's typed key as its last token, unless a binding of its own sits at that key. Undefined when no key of the page runs the step natively.
 export function native_keys_of(keymap: CompiledKeymap | undefined, step: BoundInvocation, check_args: CheckCommandArgs, allowed: NativeAllowed): string[] | undefined {
   const root = current_keymap(keymap)?.modes.normal;
-  const wanted = check_args(step.id, step.args);
-  if (!root || !wanted) return undefined;
-  const wanted_text = args_text(wanted);
+  // A percent seek fails the check without its count, which a step holds apart, so it compares as it stands.
+  const normalized = (args: Record<string, unknown> | undefined) => {
+    const checked = check_args(step.id, args);
+    return args_text(checked ?? (step.id === "media.act" && args?.["value"] === "percent" ? args : undefined));
+  };
+  const wanted_text = normalized(step.args);
+  if (!root || wanted_text === undefined) return undefined;
   let level: { node: TreeNode; path: string[]; parent?: TreeBranch }[] = [{ node: root, path: [] }];
   for (let depth = 0; depth <= MAX_SEQUENCE_KEYS && level.length > 0; depth++) {
     const next: typeof level = [];
@@ -48,9 +52,9 @@ export function native_keys_of(keymap: CompiledKeymap | undefined, step: BoundIn
       const { capture } = first;
       const typed = capture === undefined ? undefined : step.args?.[capture];
       if (capture === undefined) {
-        if (args_text(check_args(step.id, first.invocation.args)) === wanted_text) return path;
+        if (normalized(first.invocation.args) === wanted_text) return path;
         // The module's matcher takes a binding of its own over the capture key, so `m t` runs `mt` where one is bound.
-      } else if (typeof typed === "string" && path.at(-1) === ANY_KEY && !Object.hasOwn(parent?.children ?? {}, typed) && args_text(check_args(step.id, { ...first.invocation.args, [capture]: typed })) === wanted_text) {
+      } else if (typeof typed === "string" && path.at(-1) === ANY_KEY && !Object.hasOwn(parent?.children ?? {}, typed) && normalized({ ...first.invocation.args, [capture]: typed }) === wanted_text) {
         return [...path.slice(0, -1), typed];
       }
     }

@@ -1,4 +1,4 @@
-// DesertFox browser module, the media feature: the one-shot media keys (`ap`, `as`, `al`, `av`, `aP`, `af` and the rest) and the media mode (`aa`, `;M`) on locked pages, on the top frame of the selected tab. See docs/design/browser_module.md, "Media on locked pages".
+// DesertFox browser module, the media feature: the one-shot media keys (`ap`, `a>`, `al`, `ak`, `aP`, `aF` and the rest) and the media mode (`aa`, `;M`) on locked pages, on the top frame of the selected tab. See docs/design/browser_module.md, "Media on locked pages".
 // tools/build_browser_module.ts bundles this file into browser_module/desertfox-media.js, with its frame script (sources/media_frame.js) as text. The frame script holds the extension's own scan, chooser and player code, so the media keys act here as they do on a web page.
 // A key runs the native `media.act`. Reader View runs DesertFox's page code, which cannot reach the video, so the extension asks for the same act there through `media.apply`.
 // While a macro records, each row the mode runs and its Escape go to the core's `macro_report`, and a replay runs a row of the mode through `define_mode_replay`.
