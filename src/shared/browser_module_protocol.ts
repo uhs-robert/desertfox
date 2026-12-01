@@ -429,7 +429,7 @@ export const GRAB_KEY_OPS = ["left", "down", "up", "right", "finer", "coarser", 
 export type GrabKeyOp = (typeof GRAB_KEY_OPS)[number];
 export type GrabKeyRow = { key: string; op: GrabKeyOp };
 export const MAX_GRAB_KEY_ROWS = 32;
-// Keys no table takes: the arrow keys, alone or with Shift, are Firefox's own caret moves on these pages, and Escape always ends the mode.
+// Keys no table takes: the arrow keys, alone or with Shift, are Firefox's own caret moves on these pages, and the module always runs Escape itself (a visual mode goes to caret mode, caret mode ends, a waiting find only loses the wait).
 export const is_reserved_caret_key = (token: string): boolean => /^(?:<(?:S-)?Arrow(?:Left|Right|Up|Down)>|<Escape>)$/.test(token);
 // The command whose bindings the module takes with the focus in Firefox's own dialogs, windows and panels, where no content script hears a key. It starts the hints over that place.
 export const CHROME_HINT_COMMAND_ID = "hint.browser";
