@@ -1,5 +1,5 @@
 // The window keys (the core's `window_keys`) with real presses: Alt+H, J, K and L move the pane focus from a page, a text field, the address bar, an about: page, the PDF viewer, the sidebar, the strip and docked DevTools, and no Help menu, menu bar or tab switch comes with them.
-// The print dialog spends the chord, ignore mode keeps it, and with the module off Alt+J switches tabs as before.
+// In the print dialog the chord moves between its settings and its preview. Ignore mode keeps it, and with the module off Alt+J switches tabs as before.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -155,17 +155,47 @@ export async function run_cases(context) {
     await moves("k", "page", "from the console's input");
   });
 
-  await run_case("over the print dialog Alt+H opens no Help menu and moves nothing", async () => {
+  await run_case("over the print dialog Alt+H and Alt+L move between the settings and the preview, from a text field too, and open no Help menu", async () => {
     await home("wk_print");
     on_case_end(() => chrome(`(async () => { const w = ${W}; const box = w.gBrowser.getTabDialogBox(w.gBrowser.selectedBrowser); for (const dialog of [...(box.getTabDialogManager?.()._dialogs ?? [])]) try { dialog.close(); } catch (_) {} })()`));
-    const in_dialog = () => chrome(`(async () => ${W}.document.activeElement?.classList?.contains("dialogFrame") === true)()`);
-    await chrome(`(async () => { const w = ${W}; w.focus(); w.PrintUtils.startPrintWindow(w.gBrowser.selectedBrowser.browsingContext); })()`);
-    await poll_until("the print dialog to take the focus", in_dialog, { timeout_ms: 10000 });
-    for (const key of ["h", "j", "l"]) {
+    // The id of the settings' focused control, "preview", "none" in the settings or null outside the dialog.
+    const at = () =>
+      chrome(`(async () => {
+        const focused = ${W}.document.activeElement;
+        if (focused?.classList?.contains("printPreviewBrowser")) return "preview";
+        if (focused?.contentDocument?.documentURI !== "chrome://global/content/print.html") return null;
+        let inner = focused.contentDocument.activeElement;
+        while (inner?.openOrClosedShadowRoot?.activeElement) inner = inner.openOrClosedShadowRoot.activeElement;
+        return inner?.id || "none";
+      })()`);
+    const lands = async (key, where, what) => {
       await press_keys(...ALT(key));
-      await quiet(`Alt+${key} in the print dialog`);
-      expect(await in_dialog(), `Alt+${key} moved the focus out of the print dialog`);
-    }
+      await poll_until(`Alt+${key} ${what} to land on ${where}`, async () => (await at()) === where, { timeout_ms: 5000 });
+      await quiet(`Alt+${key} ${what}`);
+      expect((await at()) === where, `Alt+${key} ${what} did not stay on ${where}: ${await at()}`);
+    };
+    await chrome(`(async () => { const w = ${W}; w.focus(); w.PrintUtils.startPrintWindow(w.gBrowser.selectedBrowser.browsingContext); })()`);
+    await poll_until("the printer drop-down to take the focus", async () => (await at()) === "printer-picker", { timeout_ms: 10000 });
+    await poll_until("the preview to render", () => chrome(`(async () => !!${W}.document.querySelector(".printPreviewBrowser[sheet-count]") && !${W}.document.querySelector(".previewStack[rendering]"))()`), { timeout_ms: 10000 });
+    await lands("h", "preview", "in the settings");
+    await lands("l", "printer-picker", "in the preview");
+    const in_settings = (code) =>
+      chrome(`(async () => {
+        const doc = ${W}.document.activeElement.contentDocument;
+        const find = (root, selector) => root.querySelector(selector) ?? [...root.querySelectorAll("*")].map((e) => e.openOrClosedShadowRoot && find(e.openOrClosedShadowRoot, selector)).find(Boolean) ?? null;
+        const deep = (selector) => find(doc, selector);
+        return (${code})(deep);
+      })()`);
+    await in_settings(`(deep) => { deep("#more-settings").open = true; deep("#percent-scale-choice").click(); return true; }`);
+    // Firefox enables the field only after the new setting is stored, not in the click itself.
+    await poll_until("the scale field to be enabled", () => in_settings(`(deep) => !deep("#percent-scale").disabled`), { timeout_ms: 5000 });
+    await in_settings(`(deep) => { deep("#percent-scale").focus(); return true; }`);
+    await poll_until("the scale field to take the focus", async () => (await at()) === "percent-scale", { timeout_ms: 5000 });
+    for (const key of ["l", "j", "k"]) await lands(key, "percent-scale", "with nothing on that side");
+    await lands("h", "preview", "in the scale field");
+    await press_keys("e", "l");
+    await poll_until("el in the preview to land on the field left last", async () => (await at()) === "percent-scale", { timeout_ms: 5000 });
+    await lands("h", "preview", "in the scale field again");
   });
 
   await run_case("ignore mode keeps Alt+H for the page, so Firefox's Help menu opens, and leaving it gives the chord back", async () => {

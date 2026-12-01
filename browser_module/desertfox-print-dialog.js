@@ -3,6 +3,7 @@
 // The scroll commands scroll the dialog, never the tab under it: the settings pane here in the parent, and the preview through the scroll frame script of desertfox-tabs-scroll.js. `]]` and `[[` (`page.follow`) move Firefox's own paginator of the preview. Every other leaf runs as on a page.
 // It never types a key. An arrow key would change a focused drop-down or radio, and Enter would print. Enter always goes on to Firefox, so Print stays behind the user's own Enter.
 // The `hint.browser` bindings and the page hint keys are leaves of the same walk, so the `g` of `gg` and of `gB` never splits between two listeners. A whole one calls the start chrome hints lend (`start_print`, `start_print_page`).
+// Its settings and its preview are two panes of the pane graph (desertfox-panes.js), which this file lends to the core while the dialog is open.
 // A text field keeps its keys. Escape, or a key the insert table binds to `mode.escape`, leaves the field first, and the next Escape closes the dialog as Firefox does.
 
 (function desertfox_browser_module_print_dialog(scope) {
@@ -81,6 +82,51 @@
       if (settings_frame(win, focused.ownerDocument)) return { kind: "settings", doc: focused.ownerDocument, focused };
       const doc = preview_settings(win, focused);
       return doc ? { kind: "preview", doc, focused, preview: focused } : undefined;
+    }
+
+    // ---- The dialog's panes.
+
+    // The preview holds one browser per version of the page, and its stack names the one it shows.
+    function shown_preview(win, frame) {
+      const root = [...(frame.parentElement?.children ?? [])].find((child) => child.localName === "print-preview");
+      const stack = [...(root?.children ?? [])].find((child) => child.classList.contains("previewStack"));
+      const shown = stack?.getAttribute("previewtype");
+      const browser = [...(stack?.children ?? [])].find((child) => child.localName === "browser" && child.getAttribute("previewtype") === shown);
+      return browser && preview_settings(win, browser) === frame.contentDocument ? { root, browser } : undefined;
+    }
+
+    // The panes of the print dialog that shows over `browser`, the settings first, or undefined. Firefox shows only the first dialog of a tab, so one that waits behind a login prompt is none.
+    function print_panes(win, browser) {
+      if (browser?.hasAttribute?.("tabDialogShowing") !== true) return undefined;
+      const dialog = browser.tabDialogBox?.getTabDialogManager?.()?.dialogs?.[0];
+      const frame = dialog?._frame;
+      if (!frame || dialog._isClosing === true || settings_frame(win, frame.contentDocument) !== frame) return undefined;
+      const preview = shown_preview(win, frame);
+      return [{ root: frame, focus: () => focus_settings(win, frame) }, ...(preview ? [{ root: preview.root, focus: () => focus_preview(win, preview.browser) }] : [])];
+    }
+
+    // The control of a settings document that had the focus last. Firefox forgets it once the focus goes to the preview or the window around the dialog.
+    const last_controls = new WeakMap();
+    function note_control(win) {
+      const focused = core.focused_element(win);
+      const doc = focused?.ownerDocument;
+      if (settings_frame(win, doc) && focused !== doc.body && focused !== doc.documentElement) last_controls.set(doc, focused);
+    }
+
+    // A control that went hidden or disabled does not take the focus. Before the settings have loaded the drop-down does not either, and the frame alone does.
+    function focus_settings(win, frame) {
+      const doc = frame.contentDocument;
+      for (const control of [last_controls.get(doc), doc?.getElementById("printer-picker")]) {
+        control?.focus({ focusVisible: true });
+        if (control && core.focused_element(win) === control) return true;
+      }
+      frame.focus();
+      return settings_frame(win, core.focused_element(win)?.ownerDocument) === frame;
+    }
+
+    function focus_preview(win, browser) {
+      browser.focus();
+      return core.focused_element(win) === browser;
     }
 
     // A drop-down's list opens as a menupopup of the browser window, and the popup walk walks it with j and k.
@@ -330,13 +376,22 @@
           core.log_once(`a key was left alone after an error in the print dialog keys: ${error}`);
         }
       };
+      const focus_moved = () => {
+        try {
+          note_control(win);
+        } catch (error) {
+          core.log_once(`the print dialog's focused control was not noted: ${error}`);
+        }
+      };
       const unload = () => detach(win);
       const root = win.windowRoot;
       root.addEventListener("keydown", keydown, true);
+      root.addEventListener("focusin", focus_moved, true);
       win.addEventListener("unload", unload, { once: true });
       attached.set(win, () => {
         end(win);
         root.removeEventListener("keydown", keydown, true);
+        root.removeEventListener("focusin", focus_moved, true);
         win.removeEventListener("unload", unload);
       });
     }
@@ -393,11 +448,8 @@
 
     try {
       core.on_shut_down(stop_all);
-      // The dialog is no pane, so a window key is spent there and moves nothing.
-      core.on_window_key?.((win) => {
-        end(win);
-        return place_of(win) !== undefined;
-      });
+      core.on_window_key?.(end);
+      core.share_print_panes?.(print_panes);
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(null)) attach_when_loaded(win);
     } catch (error) {

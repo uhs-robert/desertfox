@@ -100,6 +100,8 @@
 //   page_hints_wanted(win)     In the sandbox: whether the state says the extension answers a page hint start, and false whenever may_act(win) is false.
 //   share_content_pages(route)  In the sandbox: the content hints feature lends its route to pages in a content process, route = { labels(browser), refuses(browser), collect(win, browser, action), links(browser, scope), excluded_host(host), web_address(text) }, so chrome hints and the locked page rule reach them. The first one stays.
 //   content_pages()            In the sandbox: that route, or undefined while no feature lent one.
+//   share_print_panes(panes)   In the sandbox: the print dialog feature lends panes(win, browser), the panes of the print dialog that shows over a tab's browser as [{ root, focus() }], the settings first, or undefined with none. focus says whether the pane took the focus. The first one stays.
+//   print_panes(win, browser)  In the sandbox: those panes, or undefined with no print dialog there or while no feature lent them.
 //   share_grab(grab)           In the sandbox: the grab feature lends its drag, grab = { drag(source, target), hold(win, browser, element), hold_remote(win, browser, inner) }, so chrome hints drop on a page of this process and hand a `;Gg` pick to the grab mode.
 //                              `drag` gives a promise of whether the page took the drop. `hold` presses an element of this process, `hold_remote` takes over the element a tab's frame script pressed, and each answers { ok, error? }. The first one stays.
 //   grab()                     In the sandbox: that drag, or undefined while no feature lent one.
@@ -804,10 +806,19 @@
       }
     }
 
-    // A prompt of Firefox (a login, an alert, the print dialog) keeps the focus until it is answered, so no chord moves the focus behind one. A tab's prompts mark its browser, and a sidebar's own prompt holds the focus.
+    // A prompt of Firefox (a login, an alert) keeps the focus until it is answered, so no chord moves the focus behind one. A tab's prompts mark its browser, and a sidebar's own prompt holds the focus.
+    // The print dialog over the selected tab is no such prompt: its settings and its preview are panes.
     function prompt_has_keys(win, target) {
-      if (win.gDialogBox?.isOpen === true || win.gBrowser.selectedBrowser?.hasAttribute?.("tabDialogShowing") === true) return true;
-      return [...nodes_around(target)].some((node) => node.ownerDocument === win.document && node.closest?.(".dialogFrame"));
+      const browser = win.gBrowser.selectedBrowser;
+      if (win.gDialogBox?.isOpen === true || (browser?.hasAttribute?.("tabDialogShowing") === true && !print_panes_of(win, browser))) return true;
+      return !in_print_dialog(win, target) && [...nodes_around(target)].some((node) => node.ownerDocument === win.document && node.closest?.(".dialogFrame"));
+    }
+
+    const print_panes_of = (win, browser) => (typeof print_panes === "function" ? print_panes(win, browser) : undefined);
+
+    function in_print_dialog(win, target) {
+      const roots = (print_panes_of(win, win.gBrowser.selectedBrowser) ?? []).map(({ root }) => root);
+      return [...nodes_around(target)].some((node) => roots.some((root) => root === node || root.contains?.(node)));
     }
 
     // An open menu or walking panel takes the window's keys wherever the focus is. Any other panel (the module's command line, an add-on's popup) has them while it holds the focus.
@@ -821,7 +832,7 @@
       return false;
     }
 
-    // Ends every sequence half typed in the window, so a key after the move starts anew. Returns whether a feature keeps the window's keys: a hint session, a mode, the print dialog.
+    // Ends every sequence half typed in the window, so a key after the move starts anew. Returns whether a feature keeps the window's keys: a hint session, a mode.
     const DEVTOOLS_MODE_OWNERS = ["devtools_once", "devtools_hints", "devtools_visual"];
     function ends_half_typed(win, event) {
       key_taker?.reset(win);
@@ -852,7 +863,9 @@
       if (!run) return;
       const target = event.originalTarget ?? event.target;
       const page = page_of(win, event.target);
-      if (page && page_keeps_keys(win, state, page)) return;
+      // The tab's modes hold in the print dialog over it too.
+      const page_at_key = page ?? (in_print_dialog(win, target) ? { browser: win.gBrowser.selectedBrowser } : null);
+      if (page_at_key && page_keeps_keys(win, state, page_at_key)) return;
       if (event.repeat || key_taker?.holds_line?.(win) === true || key_taker?.replays?.(win) === true || popup_has_keys(win, target) || ends_half_typed(win, event) || prompt_has_keys(win, target)) return event.preventDefault();
       if (toolbox_place(win, target) !== undefined) {
         event.preventDefault();
@@ -1567,6 +1580,7 @@
     let hint_drawing;
     let locked_page_rule;
     let page_hints;
+    let print_panes;
     // Panels with no multi-view that the popup walk still takes the keys of.
     const WALKING_PANEL_IDS = new Set(["downloadsPanel", "sidebar-tools-overflow"]);
     // A permission prompt (`#notification-popup`) never walks: with the focus in the page, an arrow key goes to the page.
@@ -1893,6 +1907,11 @@
         else page_hints = Object.freeze({ ...entry });
       },
       page_hints: () => page_hints,
+      share_print_panes(panes) {
+        if (print_panes) log_once("two feature files share the print dialog's panes, the first one stays");
+        else if (typeof panes === "function") print_panes = panes;
+      },
+      print_panes: print_panes_of,
       page_hints_wanted: (win) => !!win && state_for(win)?.page_hints === true,
       share_content_pages(route) {
         if (content_pages) log_once("two feature files share a content page route, the first one stays");
