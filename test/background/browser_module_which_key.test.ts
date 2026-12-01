@@ -777,11 +777,15 @@ test("the state's table follows the m and r of each new hello, and back", async 
   assert.deepEqual(await say({ ...base, m: 16 }), [true, 80], "m alone");
   assert.deepEqual(await say({ ...base, m: 16, r: 96 }), [true, 96], "r alone");
   assert.deepEqual(await say({ ...base, m: 5 }), [false, 80], "a module that went back");
+  // A limit below and one above the default, so a forgotten reset shows in both.
+  assert.deepEqual(await say({ ...base, m: 1, r: 96 }), [false, 96]);
+  assert.deepEqual(Object.keys(state()!.which_key!.keymap_modes!), ["sidebar"]);
   config.on = false;
   await module.sync();
   assert.equal(state(), undefined);
   config.on = true;
   data.delete(BROWSER_MODULE_HELLO_STORAGE_KEY);
   await module.sync();
-  assert.equal(state()!.which_key!.root!.rows.length, 80, "the setting off and on forgets the limits");
+  const { keymap_modes, root } = state()!.which_key!;
+  assert.deepEqual([Object.keys(keymap_modes!), root!.rows.length], [["sidebar", "range"], 80], "the setting off and on forgets the limits");
 });

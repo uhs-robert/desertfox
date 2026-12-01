@@ -6,7 +6,7 @@ import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
 import { MODULE_KEYMAP_MODES } from "../../src/shared/keys/compiler.ts";
 import { create_browser_module, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
-import { KEYMAP_MODE_NAMES, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, json_bytes } from "../../src/shared/browser_module_protocol.ts";
+import { KEYMAP_MODE_NAMES, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_MODE_PANELS, json_bytes } from "../../src/shared/browser_module_protocol.ts";
 import type { KeymapModes, ModuleState } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -119,6 +119,19 @@ test("the popup rows and panels go only to a module whose hello says popup_keyma
   await say_hello([HELLO_FEATURE_BITS.visual_mode, HELLO_FEATURE_BITS.popup_keymap]);
   assert.deepEqual(pairs(state().keymap_modes), DEFAULT_POPUP);
   assert.ok(state().which_key?.keymap_modes?.popup?.root);
+});
+
+test("a popup mode with 17 prefixes keeps 16 panels, and the other lists and the panel sets stay", (t) => {
+  t.mock.method(console, "warn", () => undefined);
+  const prefixes = Object.fromEntries(Array.from({ length: MAX_WHICH_KEY_MODE_PANELS }, (_, index) => [`<F${index + 1}>j`, { id: "popup.move", args: { direction: "down" } }]));
+  // With the default `g` these are 17 prefixes.
+  const keymap = compiled({ popup: prefixes });
+  const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
+  const keymap_modes = keymap_mode_rows_of(keymap, real_check, ["popup"])!;
+  assert.equal(new Set(keymap_modes.popup!.filter((row) => row.keys.length > 1).map((row) => row.keys[0])).size, MAX_WHICH_KEY_MODE_PANELS + 1);
+  const table = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [{ keys: ["g", "g"], id: "sidebar.first" }], chrome_hint_keys: [], tab_range_keys: [], keymap_modes })!;
+  assert.equal(Object.keys(table.keymap_modes?.popup?.panels ?? {}).length, MAX_WHICH_KEY_MODE_PANELS);
+  assert.ok(table.keymap_modes?.popup?.root && table.keymap_modes.sidebar?.root && table.modes?.sidebar);
 });
 
 test("the popup g panel and root list leave out the hint.browser bindings, which run only in hint places", () => {
