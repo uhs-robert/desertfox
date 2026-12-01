@@ -25,7 +25,7 @@ export type SiteModeTable = Readonly<Record<string, { label: string; bind: Bindi
 
 export { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS };
 // The keymap modes a site row can bind keys in. `normal` is what the `bind` column writes in short form.
-export const SITE_KEYMAP_MODES = ["normal", "visual", "visual_line", "caret", "item"] as const;
+export const SITE_KEYMAP_MODES = ["normal", "visual", "visual_line", "caret", "item", "media"] as const;
 export type SiteKeymapMode = (typeof SITE_KEYMAP_MODES)[number];
 
 // One table of binds per keymap mode, in the same formats as `bind`.
