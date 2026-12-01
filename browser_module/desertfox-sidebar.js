@@ -1061,6 +1061,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (!start_keys) return false;
       // The sidebar's own held key (g of gg and gt) is a range prefix only when the range table opens a group with it. Its pair is the sidebar's when the sidebar's table binds it (gg), and runs as without marks when normal mode binds it (gt).
       const sidebar_first = record.pending !== undefined && core.tab_range_row(win, [record.pending])?.prefix ? record.pending : undefined;
+      // The repeat of the sidebar's held first key keeps it held, so a held g does not complete gg.
+      if (event.repeat && token === sidebar_first) return true;
       const first = record.pending ?? held;
       const pair = first === undefined ? undefined : core.tab_range_row(win, [first, token]);
       const stray = pair?.kind !== "act" && (held !== undefined || (sidebar_first !== undefined && !core.sidebar_row(win, [sidebar_first, token]) && (fall_missing || tree_node_at(win, [sidebar_first, token]) === undefined)));

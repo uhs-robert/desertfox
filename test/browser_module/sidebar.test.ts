@@ -3311,6 +3311,21 @@ test("with marks the auto-repeat of a held first key or of a spent key does noth
   assert.deepEqual(env.kinds(), ["tab_range.start", "tab_range.key"], "a fresh d does not act");
 });
 
+test("with marks the auto-repeat of the sidebar's held g keeps it held, d is then spent, and a second g press still makes gg", async () => {
+  const env = marks_setup({ written: range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }] }) });
+  env.at("t1", "t3");
+  env.press("Space");
+  env.press("g");
+  for (let again = 0; again < 3; again++) assert.ok(env.press("g", { repeat: true }).prevented);
+  env.press("d");
+  await settle();
+  assert.deepEqual([env.kinds(), env.removed], [[], []], "a held g then d acted on the marks");
+  env.press("g");
+  assert.ok(env.press("g").prevented);
+  await settle();
+  assert.deepEqual([env.kinds(), pending_of(env)], [[], null], "gg did not stay the sidebar's");
+});
+
 test("with marks gp and gr run as without marks and act on no marked tab", async () => {
   const tree = { children: { g: { children: { p: "forward", r: "forward" } } } };
   const written = range_state({ tree, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS, { keys: ["r"], kind: "act" }] });
