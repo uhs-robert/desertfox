@@ -1055,6 +1055,17 @@ test("ee while a panel is on its way waits for it and opens no other", async () 
   assert.deepEqual(replies(world), [true, true]);
 });
 
+test("ee with the focus in the sidebar while a panel is on its way waits for it, and the page never takes the focus", async () => {
+  const world = pane_world();
+  world.focus_on("panel_header");
+  const lands = slow_toggle(world);
+  await start_toggle(world, "history");
+  await start_ask(world, "pane.focus_region", { region: "sidebar" });
+  await land_all(lands);
+  assert.deepEqual(world.calls, ["toggle sidebar viewHistorySidebar", "focus sidebar"]);
+  assert.deepEqual(replies(world), [true, true]);
+});
+
 test("a request that a newer one replaces, or that the module's end cuts off, takes its listeners away and moves no focus", async () => {
   const world = pane_world();
   const lands = slow_toggle(world);

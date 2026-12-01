@@ -709,6 +709,9 @@
     function toggle_sidebar_focus() {
       const where = focused_window();
       if (where.problem) return refuse(where.problem);
+      // A panel on its way decides where the focus ends, from the sidebar as from the page.
+      const on_its_way = request_on_its_way(where.win);
+      if (on_its_way && on_its_way.wanted !== "") return on_its_way.answer;
       return in_sidebar(where.win, element_in_window(where.win, core.focused_element?.(where.win))) ? focus_page() : focus_sidebar();
     }
 
