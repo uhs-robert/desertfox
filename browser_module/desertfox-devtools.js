@@ -761,7 +761,7 @@
   // ---- Hints over DevTools.
   // The key flow: the hint key sends an ask with a fresh token, the extension answers with a collect that hands the token back, and this file starts a session.
   // From the hint key until the first labels show, every letter in that window is dropped, so a fast `fh` never hides a node in the markup view.
-  // The label checks, the assembly of a draw and the layer are chrome hints' own (`core.hint_drawing`). This file holds its own session, targets and picks.
+  // The label checks, the assembly of a draw, the layer, the target numbers and the reload on `r` are chrome hints' own (`core.hint_drawing`). This file holds its own session, targets and picks.
   function define_hints(core) {
     const HOST_CLASS = "desertfox-devtools-hints";
     const KEY_OWNER = "devtools_hints";
@@ -813,8 +813,6 @@
     };
     const fresh_token = () => 1 + Math.floor(Math.random() * 0x7ffffffe);
 
-    // Target ids count up for the life of the process, so an id from an older session never names a target of a newer one.
-    let next_target_id = 1;
     let asking = null;
     let session = null;
 
@@ -864,7 +862,10 @@
       if (holder === session && session.drawn_gen > 0) {
         session.seq++;
         if (token === "<Enter>") session.enter_since_draw = true;
-        send("chrome_hints.key", { session: session.tag, seq: session.seq, key: event.key, token });
+        session.drawing.note_reload_key(session, token);
+        session.drawing.drop_reading(session);
+        // Read 0 is named too, unlike in chrome hints: it tells the extension that this session reloads, which the hello's `hint_reload` does not say of DevTools.
+        send("chrome_hints.key", { session: session.tag, seq: session.seq, key: event.key, token, ...(session.reread && { read: session.read }) });
         if ((token === "<Tab>" || token === "<S-Tab>") && session.query === undefined) session.drawing.rotate_labels([...session.layers.values()], token === "<S-Tab>");
       }
       return true;
@@ -938,22 +939,37 @@
       if (!enabled_by_pref()) return { ok: false, error: "The browser module is off" };
       if (Date.now() - asked.made_at > ASK_MS) return { ok: false, error: STALE_ASK };
       const win = asked.win;
-      if (win.closed) return { ok: false, error: "The window is gone" };
-      if (Services.focus.activeWindow !== win) return { ok: false, error: "The window is not in front" };
-      if (!core.may_act(win)) return { ok: false, error: "DesertFox cannot run in this window" };
+      const problem = window_problem(win);
+      if (problem) return { ok: false, error: problem };
       const drawing = core.hint_drawing();
       if (!drawing) return { ok: false, error: "Chrome hints are not loaded" };
       const toolbox = toolbox_of(core.focused_element(win));
       if (!toolbox) return { ok: false, error: "The focus left DevTools" };
-      const found = shown_documents(toolbox).flatMap(document_targets).slice(0, drawing.MAX_TARGETS);
+      const found = found_in(toolbox, drawing);
       if (found.length === 0) return { ok: false, error: "Nothing to hint here" };
       if (!start_session(tag, win, toolbox, found, colors, drawing)) return { ok: false, error: "Another feature holds the window's keys" };
-      const parts = drawing.target_parts(session.targets);
-      parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows) }));
-      const texts = drawing.text_parts(session.targets);
-      texts.forEach((rows, part) => send("chrome_hints.texts", { session: tag, part, parts: texts.length, texts: JSON.stringify(rows) }));
+      drawing.send_targets(session, session.targets);
       return { ok: true };
     }
+
+    function window_problem(win) {
+      if (win.closed) return "The window is gone";
+      if (Services.focus.activeWindow !== win) return "The window is not in front";
+      if (!core.may_act(win)) return "DesertFox cannot run in this window";
+      return undefined;
+    }
+
+    const found_in = (toolbox, drawing) => shown_documents(toolbox).flatMap(document_targets).slice(0, drawing.MAX_TARGETS);
+
+    // The toolbox again as the start collected it. It is gone once the focus is in another one or outside DevTools, as after a move of the toolbox to another window.
+    function found_again({ win, toolbox, drawing }) {
+      const problem = window_problem(win);
+      if (problem) return { problem };
+      if (toolbox_of(core.focused_element(win)) !== toolbox) return { problem: "The focus left DevTools", gone: true };
+      return { found: found_in(toolbox, drawing) };
+    }
+
+    const reload = (args) => (session ? session.drawing.reload_session(session, args, { found_again, targets_of_read, end: () => end_session(true) }) : { ok: true, value: "none" });
 
     // ---- The session.
 
@@ -968,17 +984,16 @@
     // `toolbox` is the toolbox document, whose layer holds the key line and the typed text. Text mode runs only with an extension that runs hint mode keys, so only then do targets have texts.
     function start_session(tag, win, toolbox, found, colors, drawing) {
       end_session(true);
-      session = { tag, win, toolbox, drawing, targets: new Map(), layers: new Map(), theme: drawing.theme_text(colors) + drawing.label_rules + COMPACT_LABELS + ACTIVE_LABEL, undo: [], seq: 0, drawn_gen: 0, pending: undefined, query: undefined, enter_since_draw: false };
+      session = { tag, win, toolbox, drawing, targets: new Map(), layers: new Map(), theme: drawing.theme_text(colors) + drawing.label_rules + COMPACT_LABELS + ACTIVE_LABEL, undo: [], seq: 0, drawn_gen: 0, pending: undefined, query: undefined, enter_since_draw: false, picker_keys: core.hint_mode_keys(win) !== undefined, reread: core.hint_reload_wanted?.(win) === true, watched: new Set(), ...drawing.first_read() };
       if (!hold(session, win, KEY_OWNER)) {
         session = null;
         return false;
       }
-      const text_mode = core.hint_mode_keys(win) !== undefined;
-      for (const target of found) session.targets.set(next_target_id++, { ...target, text: text_mode && target.text ? drawing.text_of(target.element, target.pick === "focus") : undefined });
+      const owner = session;
+      session.undo.push(() => drawing.drop_reading(owner));
+      session.targets = targets_of_read(session, found);
       const end_told = () => end_session(true);
       for (const type of ["mousedown", "deactivate", "resize", "unload"]) listen(session, win, type, end_told);
-      // A panel that reloads or closes takes its targets with it.
-      for (const doc of new Set(found.map(({ element }) => element.ownerDocument))) listen(session, doc.defaultView, "pagehide", end_told);
       const timer = win.setTimeout(() => session?.drawn_gen === 0 && end_session(true), FIRST_DRAW_MS);
       session.undo.push(() => win.clearTimeout(timer));
       const { layers } = session;
@@ -986,16 +1001,31 @@
       return true;
     }
 
+    // The targets of a read by id. A panel that reloads or closes takes its targets with it, so each of their documents ends the session when it hides.
+    function targets_of_read(owner, found) {
+      for (const doc of new Set(found.map(({ element }) => element.ownerDocument))) {
+        if (owner.watched.has(doc)) continue;
+        owner.watched.add(doc);
+        listen(owner, doc.defaultView, "pagehide", () => end_session(true));
+      }
+      return owner.drawing.targets_by_id(owner, found.map((target) => ({ ...target, text: owner.picker_keys && target.text ? owner.drawing.text_of(target.element, target.pick === "focus") : undefined })));
+    }
+
     // ---- Draw.
 
     function draw(args) {
       if (!session || session.tag !== args.session) return { ok: true };
-      const rows_drawn = session.drawing.whole_draw(session, args);
+      const { drawing, reading } = session;
+      const swaps = drawing.draw_swaps(session, args);
+      if (swaps === undefined) return { ok: true };
+      const rows_drawn = drawing.whole_draw(session, args, swaps ? reading.targets : session.targets);
       if (!rows_drawn) return { ok: true };
       if (rows_drawn.length === 0) {
         end_session(true);
         return { ok: true };
       }
+      if (swaps) drawing.show_read(session, reading);
+      if (swaps || session.drawn_gen === 0) session.all_labels = rows_drawn.map(([, label]) => label);
       session.drawn_gen = args.gen;
       session.query = args.query;
       session.enter_since_draw = false;
@@ -1004,9 +1034,9 @@
     }
 
     // Each label goes in the layer of its target's own document, since DevTools has its own zoom. Each box is read now, and a pick checks against it.
-    function show_labels(rows, typed_length, { query, active, key_line }) {
+    function show_labels(rows, typed_length, { query, active, key_line, reload }) {
       const toolbox_layer = layer_for(session.toolbox);
-      const by_layer = new Map([[toolbox_layer, session.drawing.status_nodes(session.toolbox, false, { query, key_line })]]);
+      const by_layer = new Map([[toolbox_layer, session.drawing.status_nodes(session.toolbox, false, { query, key_line, reload: reload === 1 && session.reread })]]);
       for (const [id, text] of rows) {
         const target = session.targets.get(id);
         const doc = target.element.ownerDocument;
@@ -1089,6 +1119,7 @@
     core.register_kind("devtools_hints.draw", draw);
     core.register_kind("devtools_hints.pick", pick);
     core.register_kind("devtools_hints.clear", clear);
+    core.register_kind("devtools_hints.reload", reload);
     // Said last, so the extension sends the hint key only to a module that can answer it.
     core.set_hello_flag("devtools_hints", true);
 

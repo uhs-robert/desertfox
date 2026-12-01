@@ -2,7 +2,7 @@
 // Also what it leaves to DevTools: every other key, Escape (the split console), the console input, and every key with the setting browser_module off.
 // And the one-shot <A-o> and the pane group e on the shared key walk in docked DevTools: the root list and the e panel show, keys run from the page's tree, a field types nothing.
 // And g in docked DevTools shows the which-key panel of gg, gt and gT, which t closes.
-// And hints in DevTools: f or ; labels the tool tabs and the markup lines, a label picks, Escape ends them, docked and in a DevTools window, with a module that does not say devtools_hints and with a lost ask.
+// And hints in DevTools: f or ; labels the tool tabs and the markup lines, a label picks, Escape ends them, r labels a line that came, docked and in a DevTools window, with a module that does not say devtools_hints and with a lost ask.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ALT } from "./harness.mjs";
@@ -482,7 +482,49 @@ export async function run_cases(context) {
     await poll_until("j to move the selection on from the picked node", async () => (await markup_state())[0] !== "p", { timeout_ms: 3000 });
   });
 
-  await run_case("hints in a DevTools window of its own: f labels the tool tabs and a label opens its tool", async () => {
+  // Puts a node above the section, waits for its markup line, and checks that r alone labels it and that the label selects it.
+  async function r_labels_a_late_line(what) {
+    const late_label = async () => (await labels_now()).find(({ target }) => target.includes("late"))?.text;
+    await start_hints(what);
+    const key_line = await chrome(`(async () => { ${TOOLBOX} for (const host of tb.doc.querySelectorAll(".${HINT_HOST}")) { const node = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-keys"); if (node) return node.textContent; } return null; })()`);
+    expect(/r: reload$/.test(key_line ?? ""), `${what}: the key line reads ${key_line}`);
+    await in_selected_page(`(win) => { const late = win.document.createElement("em"); late.textContent = "late"; win.document.querySelector("main").prepend(late); return true; }`);
+    await poll_until(`${what}: the late markup line`, () => chrome(`(async () => { ${TOOLBOX} return [...tb.getPanel("inspector").markup.doc.querySelectorAll(".tag-line")].some((line) => line.textContent.includes("late")); })()`), { timeout_ms: 5000 });
+    await press_keys("r", "r");
+    await poll_until(`${what}: two r to read twice`, async () => (await session_value("desertfox_chrome_hints"))?.read === 2, { timeout_ms: 4000 });
+    await poll_until(`${what}: the late line's label`, late_label, { timeout_ms: 4000 });
+    await press_keys(await late_label());
+    await poll_until(`${what}: the label to select the late node`, async () => (await markup_state())[0] === "em", { timeout_ms: 4000 });
+    await expect_no_layer(`${what}: after the pick`);
+  }
+
+  await run_case("docked hints: r labels a markup line that came, r typed as text reads nothing, and Escape after r ends them", async () => {
+    await home("bm_dt_hints_reload");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    await r_labels_a_late_line("docked r");
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("text mode r");
+    await press_keys("/");
+    await poll_until("the typed text box to show", async () => (await query_text()) === "text: ", { timeout_ms: 4000 });
+    await press_keys("r");
+    await poll_until("r to be typed as text", async () => (await query_text()) === "text: r", { timeout_ms: 4000 });
+    await sleep(NO_EFFECT_MS);
+    expect((await session_value("desertfox_chrome_hints"))?.read === undefined, "r typed as text read DevTools again");
+    await press_keys("-k", "Escape");
+    await expect_no_layer("Escape in text mode");
+    await focus_in_devtools();
+    await start_hints("Escape after r");
+    await press_keys("r", "-k", "Escape");
+    await expect_no_layer("Escape after r");
+    await sleep(NO_EFFECT_MS);
+    expect((await layers()) === 0, "the read of an ended session drew labels");
+  });
+
+  await run_case("hints in a DevTools window of its own: f labels the tool tabs, r labels a line that came, and a label opens its tool", async () => {
     await home("bm_dt_hints_window");
     await open_tab(TREE_PAGE);
     await show_tool("inspector");
@@ -492,6 +534,9 @@ export async function run_cases(context) {
     await poll_until("the DevTools window to get the module", async () => (await module_status()).windows === windows_before + 1, { timeout_ms: 10000 });
     await poll_until("the Inspector in the DevTools window", () => chrome(`(async () => { ${TOOLBOX} return tb.hostType === "window" && !!tb.getPanel("inspector")?.markup; })()`), { timeout_ms: 10000 });
     await chrome(`(async () => { ${TOOLBOX} tb.win.top.focus(); })()`);
+    await markup_on_section();
+    await focus_in_devtools();
+    await r_labels_a_late_line("r in a DevTools window");
     await markup_on_section();
     await focus_in_devtools();
     const labels = await start_hints("DevTools window");

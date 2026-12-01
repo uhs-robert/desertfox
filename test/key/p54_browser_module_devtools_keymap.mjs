@@ -1,7 +1,7 @@
 // The browser module's devtools keymap mode, with the private Firefox: the keymap's `devtools` rows run in DevTools.
 // gg and G, one case per list that the module has a row for: the Debugger sources and call stack, the Network rows and messages, the Accessibility, Memory and DOM trees and the Console output. A list whose case fails loses its row.
 // gg in the markup view, and what G leaves alone there and both in Storage.
-// The 1 s rule of a held g, docked and in a DevTools window of its own, Escape after g, a remap and an unbind, the g panel and the ? list with a remap, and the pushed table of an extension that sends no rows.
+// The 1 s rule of a held g, docked and in a DevTools window of its own, Escape after g, a remap and an unbind, a row on r around the hints' own r, the g panel and the ? list with a remap, and the pushed table of an extension that sends no rows.
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -361,6 +361,35 @@ export async function run_cases(context) {
       await home("bm_dtk_remap_end");
       await load_config_dir(config_dir);
       await poll_until("the devtools rows to hold j again", () => has_row("j"), { timeout_ms: 8000 });
+    }
+  });
+
+  await run_case("with r bound to down in the devtools mode, r reads the hints again while they show and moves before and after", async () => {
+    await home("bm_dtk_r");
+    const dir = config_copy();
+    writeFileSync(join(dir, "keymap.d", "90-devtools.toml"), '[devtools]\nr = "devtools.move --direction=down"\n');
+    const hints = () => session_value("desertfox_chrome_hints");
+    try {
+      await load_config_dir(dir);
+      await poll_until("the devtools rows to hold r", () => has_row("r"), { timeout_ms: 8000 });
+      await open_network("r");
+      await press_keys("r");
+      await wait_for("r selects the next row", selected_request, 1);
+      await press_keys("f");
+      await poll_until("the labels", async () => (await hints())?.labels !== undefined, { timeout_ms: 5000 });
+      await sleep(NO_EFFECT_MS);
+      await press_keys("r");
+      await poll_until("r to read again", async () => (await hints())?.read === 1, { timeout_ms: 4000 });
+      expect((await selected_request()) === 1, "the r of the hints moved the selection");
+      await press_keys("-k", "Escape");
+      await poll_until("the hints to end", async () => (await hints()) === null, { timeout_ms: 3000 });
+      await press_keys("r");
+      await wait_for("r selects the next row after the hints", selected_request, 2);
+    } finally {
+      await chrome(`(async () => { ${DT} for (const toolbox of gDevTools.getToolboxes()) await toolbox.destroy(); })()`);
+      await home("bm_dtk_r_end");
+      await load_config_dir(config_dir);
+      await poll_until("the devtools rows without r", async () => (await has_row("j")) && !(await has_row("r")), { timeout_ms: 8000 });
     }
   });
 
