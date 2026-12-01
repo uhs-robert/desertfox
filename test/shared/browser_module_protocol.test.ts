@@ -1069,11 +1069,19 @@ test("page_hints.start_line names a tab and nothing else, and only the extension
 test("the media mode table keeps its rows and pass keys, skips a row it does not know, and is refused whole when a row hides another or a pass key is a row's", () => {
   const rows = [{ keys: ["l"], action: "seek", value: "up" }, { keys: ["a", "p"], action: "play_pause" }, { keys: ["<Escape>"], action: "leave" }];
   assert.deepEqual(media_keys_of({ rows, pass: [";", ":"] }), { rows, pass: [";", ":"] });
+  const paths = ["; M", "; y m", "z b c d e f g h"];
+  assert.deepEqual(media_keys_of({ rows, pass: paths }), { rows, pass: paths }, "paths of one to eight keys");
   assert.deepEqual(media_keys_of({ rows: [...rows, { keys: ["i"], action: "future" }, { keys: ["Q"], action: "seek", value: "+30" }], pass: [] }), { rows, pass: [] }, "a newer action or a number value is skipped");
   for (const bad of [
     { rows: [{ keys: ["a"], action: "mute" }, { keys: ["a", "p"], action: "play_pause" }], pass: [] },
     { rows, pass: ["a"] },
     { rows, pass: ["l"] },
+    { rows, pass: ["a q"] },
+    { rows, pass: [";", "; M"] },
+    { rows, pass: ["; y", "; y m"] },
+    { rows, pass: ["z b c d e f g h i"] },
+    { rows, pass: [";  m"] },
+    { rows, pass: ["; "] },
     { rows: [{ keys: ["a", "b", "c"], action: "mute" }], pass: [] },
     { rows: [{ keys: ["x y"], action: "mute" }], pass: [] },
     { rows: Array.from({ length: 65 }, (_, index) => ({ keys: [`<A-${index}>`], action: "mute" })), pass: [] },

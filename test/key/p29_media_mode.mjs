@@ -122,6 +122,25 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, e
     await expect_absent(start, id, (event) => event.type === "media_fullscreen", "entering the mode fullscreened the video");
   });
 
+  await run_case("in the mode t, s, W and a reach the page, and ;m, a broken ;l and : act", async () => {
+    const id = "p29_site_keys";
+    await open_media_page(id);
+    await in_active_tab('document.documentElement.dataset.seen = ""; window.addEventListener("keydown", (event) => { if (!event.repeat && event.key !== "Shift") document.documentElement.dataset.seen += event.key; }); 0');
+    await press_keys("t", "M", "s", "W", "a", "a", "[", "v");
+    await poll_until("the page to get the keys", async () => (await in_active_tab("document.documentElement.dataset.seen")) === "tMsWaa[v");
+    const mark = events.length;
+    await press_keys(";", "l");
+    await wait_event(mark, media(id, "seeked", "big", (event) => Math.round(event.time) === 5), "l to seek, since ;l is not in the mode");
+    await press_keys(";m");
+    await poll_until("the hint labels", async () => (await hint_label_count()) === 2);
+    await press_keys("-k", "Escape");
+    await poll_until("the labels gone", async () => (await hint_label_count()) === 0);
+    await j_is_media(id, 0.95);
+    await press_keys(":");
+    await wait_cmdline((line) => line.open, "the line to open");
+    await press_keys("-k", "Escape");
+  });
+
   await run_case(";M pins the hinted video, the keys act on it until the mode ends, and a new start drops the pin", async () => {
     const id = "p29_pin";
     await open_page("media_mode", id, { new_tab: true });

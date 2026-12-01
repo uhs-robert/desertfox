@@ -71,6 +71,29 @@ test("a blocked key stays out, and a blocked prefix drops its whole group", () =
   assert.deepEqual(resolved_visual(visual_link({ blocked: [["J", "J"], ["q"]] })), resolved_visual(visual_link()));
 });
 
+test("a link with a key list takes only those paths, each with everything under it, and still drops a key whose command does not run in the mode", () => {
+  const only = (paths: string[][]) => resolved_visual(visual_link({ only: paths }), branch({}));
+  const listed = only([["f"], [";", "y"], ["x"]]);
+  assert.deepEqual(Object.keys(listed.children).sort(), [";", "f"], "x is listed, but its command does not run here");
+  assert.deepEqual(Object.keys((listed.children[";"] as TreeBranch).children), ["y"]);
+  assert.equal((listed.children[";"] as TreeBranch).label, "Hints");
+  assert.deepEqual((listed.children["f"] as TreeLeaf).steps, [LEAVE, step("hint.run")]);
+  // A group at a path comes whole.
+  assert.deepEqual(only([["g"]]).children["g"], resolved_visual(visual_link(), branch({})).children["g"]);
+  // A parent leaf shorter than a path, and a path the parent lacks, give nothing.
+  assert.deepEqual(Object.keys(only([["J", "J"], ["q"], ["f"]]).children), ["f"]);
+});
+
+test("a link with a key list keeps the child's own keys, and a block takes a listed key away", () => {
+  const visual = resolved_visual(visual_link({ only: [["f"], [";", "y"], [";", "o"], ["g", "t"]], blocked: [["f"], [";", "o"]] }));
+  assert.equal(visual.children["f"], undefined);
+  assert.deepEqual(Object.keys((visual.children[";"] as TreeBranch).children), ["y"]);
+  assert.deepEqual(Object.keys((visual.children["g"] as TreeBranch).children).sort(), ["g", "t"]);
+  assert.ok(visual.children["v"], "an own key");
+  // An empty list takes nothing, unlike no list.
+  assert.deepEqual(resolved_visual(visual_link({ only: [] })), own_tree);
+});
+
 test("a child with no own keys gets the parent's, and a mode with no link keeps its tree", () => {
   const visual = resolved_visual(visual_link(), undefined);
   assert.deepEqual((visual.children["J"] as TreeLeaf).steps, [LEAVE, step("tab.next")]);
