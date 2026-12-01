@@ -146,7 +146,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `find_worker.ts`, `regex_scan.ts`: the Worker of each regex page search (its own `find_worker.js` build entry) and the pure scan it runs.
 - `image_actions.ts`: answers `image_action` from the `hints` bundle.
 - `capture_actions.ts`: the screenshot core: rect check, clamp, capture, copy or save. Start here for a new capture command.
-- `capture_browser.ts`: the Firefox calls behind `capture_actions.ts`, the ask for the full page's rect, and the `screenshot` picks of the `hints` bundle (`image_action`).
+- `capture_browser.ts`: the Firefox calls behind `capture_actions.ts`, the read of the full page's rect, and the `screenshot` picks of the `hints` bundle (`image_action`).
 - `browser_deps.ts`: the only file that wires the router to Firefox calls.
 - `tab_visual.ts`: the tab range record, strip order and the Firefox selection behind `tab.visual`, over `TabVisualDeps`.
 - `tab_split.ts`: `focus_other_pane` and `swap_panes` (`tab.split_other`, `tab.split_swap`) over `TabSplitDeps`; a swap moves the partner onto the tab's place.

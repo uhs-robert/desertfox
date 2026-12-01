@@ -231,7 +231,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -828,6 +828,14 @@ test("selection.read takes a tab id only and answers with text, so no address or
   assert.equal(read({ tab_id: "4" }).ok, false);
   assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS["selection.read"]!.args), ["tab_id"]);
   assert.equal(EXTENSION_TO_MODULE_KINDS["selection.read"]!.reply, true);
+});
+
+test("page_box.read takes whole numbers only, so no address or selector crosses, and a module keeps the two box args it must refuse", () => {
+  const read = (args: Record<string, unknown>) => validate_message({ v: V, id: "b1", kind: "page_box.read", args }, EXTENSION_TO_MODULE_KINDS);
+  assert.deepEqual(read({ tab_id: 4, selector: "body", url: "https://example.com/" }), { ok: true, value: { v: V, id: "b1", kind: "page_box.read", args: { tab_id: 4 } } });
+  assert.deepEqual(read({ tab_id: 4, session: 2, id: 3 }), { ok: true, value: { v: V, id: "b1", kind: "page_box.read", args: { tab_id: 4, session: 2, id: 3 } } });
+  for (const bad of [{}, { tab_id: "4" }, { tab_id: 1.5 }, { tab_id: 4, session: "2" }, { tab_id: 4, id: null }]) assert.equal(read(bad).ok, false, JSON.stringify(bad));
+  assert.ok(reply_fits({ v: V, reply_to: "b1", ok: true, value: JSON.stringify([-17895699.99, -17895699.99, 17895699.99, 17895699.99]) }, EXTENSION_TO_MODULE_KINDS["page_box.read"]!));
 });
 
 test("the hello's f keeps the known codes once each, skips unknown ones and drops a value that is not short lowercase codes", () => {

@@ -665,6 +665,22 @@ Firefox 161, the key-test copy, offline (key piece `test/key/p55_content_hints.m
 - The parent's `preventDefault` on a keydown in the browser window keeps the key from the remote page: the page saw no Enter that confirmed a mark.
 - Read from the default prefs, not measured: `browser.tabs.remote.separatedMozillaDomains` lists addons.mozilla.org and accounts.firefox.com, and `browser.tabs.remote.separatePrivilegedMozillaWebContentProcess` is true, so those hosts load in the `privilegedmozilla` process.
 
+## Captures of pages with no content script (page-capture-kind)
+
+Question: what does `tabs.captureTab` give an add-on on Firefox's own pages, and can chrome code read their size?
+
+Setup: Firefox 161, the key-test copy, offline, with the window of a key-test shard (a page view of 1878 x 953 px). A rect of 1000 x 16 px, a rect of the whole page and a capture with no rect, per page.
+
+Results:
+- A real image for each rect: about:robots, about:cache, about:license, about:mozilla and about:logo (parent process), about:logins, about:home, about:newtab, about:privatebrowsing and about:protections (`privilegedabout`), about:neterror, about:blank and a restricted host. Each has a content principal of its own address, or a null principal for about:blank.
+- One px for a rect, and a blurred 300 px wide image with no rect: about:preferences, about:addons, about:config and about:support, which have the system principal.
+- A rect below the fold draws in the parent process too (about:robots with a grown page, about:license to 8000 px), at 100 and 150 percent zoom. A capture with no rect there has the height of the window (1038 px), and the part past the tab is transparent black.
+- `browser.contentWindow` is there only for the parent-process pages. A frame script answers on every one of these pages, the parent-process ones included, with `windowGlobalChild.innerWindowId` equal to the tab's `innerWindowID`.
+- `webNavigation.getFrame` gives a `documentId` for the top frame of every one of these pages.
+- https://accounts.firefox.com on a closed port shows about:neterror in the `privilegedmozilla` process. The document's address and principal are about:neterror, and only the tab's address names the host.
+
+Not answered: the real accounts.firefox.com and addons.mozilla.org.
+
 ## Keys in DevTools (devtools-keys)
 
 Question: can chrome code give the DevTools trees j, k, h and l, docked and in a DevTools window, and which keys does DevTools already use?

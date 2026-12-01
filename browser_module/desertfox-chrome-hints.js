@@ -1357,7 +1357,7 @@
     // `keyed`: a key of the user's began the session, so a pick may mark a control that grants.
     // `page`: the page of Firefox's own the targets are on, and the session's action there.
     // `urlbar`: the bar whose results the targets are in.
-    // `reread`: collects the targets again, or undefined once their place is gone. A session without it never reads again.
+    // `reread`: collects the targets again, or gives undefined once their place is gone. On a page in a content process it is async, takes the read that shows and gives { found } or { problem, gone }. A session without it never reads again.
     function start_session(tag, win, found, theme, { panel, frame_win, page, urlbar, early_keys = [], keyed = false, reread } = {}) {
       // A start's and a confirm's ends release the same hold a session takes, so they end first.
       end_start();
@@ -1673,7 +1673,13 @@
         core.keep_picked_links(tag, []);
         // A grab sends no text of the page, so its targets take none for text mode.
         const targets = GRAB_ACTIONS.includes(action) ? collected.targets.map((target) => ({ ...target, silent: true })) : collected.targets;
-        return open_session(tag, win, targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, early_keys: asked.early_keys, keyed: true });
+        const reread = async (shows) => {
+          const again = changed() ? undefined : await collected.remote.collect_again(win, shows);
+          const problem = changed();
+          if (problem) return { problem, gone: true };
+          return again.error === undefined ? { found: again.targets } : { problem: again.error, gone: again.unanswered !== true };
+        };
+        return open_session(tag, win, targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, ...(!GRAB_ACTIONS.includes(action) && { reread }), early_keys: asked.early_keys, keyed: true });
       } catch (error) {
         collected.remote.clear();
         throw error;
@@ -1710,8 +1716,8 @@
     // As the late read of a page's hints: what a pick brings up after a short delay gets a label.
     const LATE_READ_MS = 250;
 
-    // What names a target across reads: its element, or for a tree row its node, whose index moves.
-    const target_key = (target) => target.element ?? target.tree_row?.identity;
+    // What names a target across reads: its element, or for a tree row its node, whose index moves, or the id the frame script keeps for an element of its page.
+    const target_key = (target) => target.element ?? target.tree_row?.identity ?? target.remote_id;
 
     // The targets of a new read by id. A target the session already holds keeps its id. Two tree rows can show one address, so a key can hold several ids.
     function targets_of_read(owner, found) {
@@ -1720,16 +1726,29 @@
       return new Map(found.map((target) => [known.get(target_key(target))?.shift() ?? next_target_id++, session_target(owner, target)]));
     }
 
-    // Reads the session's place again as its start did: { found }, or { problem }. `gone` says the place itself is no longer there.
-    function found_again(owner) {
-      const { win } = owner;
-      if (!enabled_by_pref() || !core.may_act(win) || Services.focus.activeWindow !== win) return { problem: "DesertFox cannot run in this window" };
-      const problem = start_problem(win, owner.look.urlbar);
+    function window_problem({ win, look }) {
+      if (!enabled_by_pref() || !core.may_act(win) || Services.focus.activeWindow !== win) return "DesertFox cannot run in this window";
+      return start_problem(win, look.urlbar);
+    }
+
+    // Reads the session's place again as its start did: { found }, or { problem }. `gone` says the place itself is no longer there. Undefined when a key, a newer read or the session's end dropped the read while a page in a content process answered.
+    async function found_again(owner) {
+      const problem = window_problem(owner);
       if (problem) return { problem };
+      if (owner.page?.remote) return found_in_page(owner);
       const found = owner.reread();
       if (found === undefined) return { problem: "The place the hints labelled is gone", gone: true };
       // A start with no key of the user's labels no control that grants (`collect`), and so does its reload.
-      return { found: (owner.keyed ? found : found.filter(({ element }) => !element || !grants(win, element))).slice(0, MAX_TARGETS) };
+      return { found: (owner.keyed ? found : found.filter(({ element }) => !element || !grants(owner.win, element))).slice(0, MAX_TARGETS) };
+    }
+
+    async function found_in_page(owner) {
+      const [{ remote_read: shows }] = owner.targets.values();
+      const read = await until_dropped(owner, (done, failed) => void owner.reread(shows).then(done, failed));
+      if (read === undefined || read.gone) return read;
+      // The window can have changed while the page answered.
+      const problem = window_problem(owner);
+      return problem ? { problem } : read;
     }
 
     function send_read(owner, read, targets, renames) {
@@ -1746,17 +1765,15 @@
       owner.read_dropped = undefined;
     }
 
-    // Resolves true after `ms`, or false at once when a key, a newer read or the session's end drops it first.
-    function wait_to_read(owner, ms) {
+    // What `begin` hands to its `done`, or undefined once a key, a newer read or the session's end drops it first.
+    function until_dropped(owner, begin) {
       drop_reading(owner);
-      return new Promise((resolve) => {
-        owner.read_dropped = () => resolve(false);
-        owner.read_timer = owner.win.setTimeout(() => {
-          owner.read_dropped = undefined;
-          resolve(true);
-        }, ms);
+      return new Promise((resolve, reject) => {
+        owner.read_dropped = () => resolve(undefined);
+        begin(resolve, reject);
       });
     }
+    const wait_to_read = (owner, ms) => until_dropped(owner, (done) => (owner.read_timer = owner.win.setTimeout(() => done(true), ms)));
 
     // Each `r` of the user's allows one reload, and only soon after it. The module follows the typed label itself (`spelling`), so an `r` in a label or in text is no such key, whatever the extension draws. Any other key takes back the ones before it.
     const RELOAD_KEY_MS = 2000;
@@ -1786,7 +1803,9 @@
       const wait = owner.reloaded_at + RELOAD_GAP_MS - time_now(owner.win);
       if (wait > 0 && !(await wait_to_read(owner, wait))) return READ_NONE;
       owner.reloaded_at = time_now(owner.win);
-      const { found, problem, gone } = found_again(owner);
+      const again = await found_again(owner);
+      if (!again) return READ_NONE;
+      const { found, problem, gone } = again;
       if (problem && !gone) return { ok: false, error: problem };
       if (problem || found.length === 0) {
         end_session(true);
@@ -1796,14 +1815,18 @@
       return { ok: true, value: "sent" };
     }
 
-    // The labels stay up meanwhile, and they stay as they are when the read finds the same targets, finds none or cannot run.
+    // The labels stay up meanwhile, and they stay as they are when the read finds the same targets (for a page in a content process, at the same places, since only a read moves its labels), finds none or cannot run now.
     async function read_late(owner) {
-      if (!owner.reread || !owner.page?.doc || owner.page.sidebar) return;
+      if (!owner.reread || owner.page.sidebar || !(owner.page.doc || owner.page.remote)) return;
       if (!(await wait_to_read(owner, LATE_READ_MS)) || session !== owner) return;
       try {
-        const { found = [] } = found_again(owner);
+        const again = await found_again(owner);
+        if (!again) return;
+        const { found = [], gone } = again;
+        // Each later pick there would be refused.
+        if (gone) return end_session(true);
         const targets = targets_of_read(owner, found);
-        const same = targets.size === owner.targets.size && [...targets.keys()].every((id) => owner.targets.has(id));
+        const same = targets.size === owner.targets.size && [...targets].every(([id, { box }]) => owner.targets.has(id) && !(owner.page.remote && box_moved(owner.targets.get(id).box, box)));
         if (found.length > 0 && !same) send_read(owner, owner.last_read + 1, targets, false);
       } catch (error) {
         core.log_once(`a late read of the hints failed: ${error}`);
@@ -2263,7 +2286,7 @@
       const remote = state === READY && !asked.target.element ? take_remote(asked.page) : undefined;
       end_confirm();
       if (remote) {
-        void remote.pick(asked.target.remote_id, true).then((picked) => (picked.ok ? asked.then?.(picked) : core.log_once(`a confirmed pick in a page did not run: ${picked.error}`)));
+        void remote.pick(asked.target.remote_id, true, asked.target.remote_read).then((picked) => (picked.ok ? asked.then?.(picked) : core.log_once(`a confirmed pick in a page did not run: ${picked.error}`)));
         remote.clear();
       } else if (state === READY && asked.target.element) {
         if (asked.then) asked.then();
@@ -2487,7 +2510,7 @@
         remote.clear();
         return { ok: false, error: "Another feature holds the window's keys" };
       }
-      const reply = remote.pick(target.remote_id, false);
+      const reply = remote.pick(target.remote_id, false, target.remote_read);
       if (page.rapid !== true) remote.clear();
       const picked = await reply;
       if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };

@@ -2506,12 +2506,12 @@ test("a ;Gg pick in the older of two tabs of one process presses through its own
 // ---- Item mode (`I`) on a restricted host: chrome hints label the lists the item feature's frame script finds, and a press that waits takes this file's own Enter.
 
 // A page with one ARIA listbox of three options, and the parts of a browser window item mode listens on.
-function item_run({ options: page_options = {} as Options, files = [ITEM_FILE] } = {}) {
+function item_run({ options: page_options = {} as Options, files = [ITEM_FILE], more_state = {} as Record<string, unknown> } = {}) {
   const list = el("div", 20, 20, { box: box(20, 20, 300, 90) }, { role: "listbox" });
   const rows = [0, 1, 2].map((index) => el("div", 20, 20 + 30 * index, { box: box(20, 20 + 30 * index, 300, 30) }, { role: "option" }));
   list.append(...rows);
   list.query["[role=option]"] = rows;
-  const run = start_on(page_options, (root) => root.append(list), { files });
+  const run = start_on(page_options, (root) => root.append(list), { files, more_state });
   const own_query = run.chrome.page.querySelectorAll;
   Object.assign(run.chrome.page, { activeElement: null, querySelectorAll: (selector: string) => (selector === "[role=listbox]" ? [list] : own_query(selector)) });
   const idle = { addEventListener() {}, removeEventListener() {} };
@@ -2582,4 +2582,633 @@ test("an item press on a restricted host marks the box and waits: a key a script
   assert.deepEqual(calls, [[0, true]], "an Enter on another document confirmed");
   const elsewhere = item_run({ options: { about: "about:home" } });
   assert.equal(elsewhere.core.page_hints().press_content(elsewhere.run.chrome.win, elsewhere.run.chrome.browser, box(0, 0), remote), false, "a start page took an item press");
+});
+
+// ---- A second read of a session's targets, as in page_hints.test.ts, with the page's answer a message away.
+
+const RELOAD_STATE = { hint_reload: true, hint_mode_keys: [] };
+const WEB = "https://addons.mozilla.org/";
+
+// A session of two web links, drawn as "a" and "b". `add` puts one more link on the page.
+async function link_session({ action = "background", more = { filter: "links", rapid: 1 } as Record<string, unknown>, state = RELOAD_STATE as Record<string, unknown> } = {}) {
+  const [one, two] = [link(`${WEB}one`, 20, 20), link(`${WEB}two`, 200, 20)];
+  const run = start_on({}, (root) => root.append(one, two), { more_state: state });
+  const { labels } = await labelled(run, 5, action, more);
+  const add = (name: string, left: number) => {
+    const node = Object.assign(link(`${WEB}${name}`, left, 20), { ownerDocument: run.chrome.page });
+    run.chrome.page_root.append(node);
+    return node;
+  };
+  const ids = () => [...labels.keys()] as [number, number];
+  const id_at = (read: number, element: Node) => run.read_rows(5, read).find(([, left]) => left === element.box.left)?.[0];
+  let gen = 1;
+  const draw_again = (rows: [number, string][], fields: Record<string, unknown> = {}) => run.draw(5, rows, ++gen, fields);
+  const shown = () => run.label_nodes().map((node) => node.textContent);
+  const opened = () => run.chrome.opened.map(({ address }) => address);
+  const asked_again = () => run.child.received().filter((message) => message.name === `${PREFIX}recollect`).map((message) => message.data);
+  const value = (id: string) => (plain(run.reply(id) ?? null) as { ok?: boolean; value?: string; error?: string } | null) ?? undefined;
+  // The user's `r` and the extension's answer to it. `reload` sends the request and lets it reach the content process, whose answer waits for `flush`.
+  const reload = async (read: number, session = 5) => {
+    run.chrome.press("r");
+    const id = run.send("chrome_hints.reload", { session, read });
+    await settle();
+    await settle();
+    return id;
+  };
+  const ask = async (read: number) => {
+    const id = await reload(read);
+    await run.flush();
+    return value(id);
+  };
+  const rapid_pick = async (label: string, id: number) => {
+    run.chrome.clock.now += SEEN_MS;
+    run.chrome.press(label);
+    const picked = await run.pick(5, id);
+    await draw_again([...labels]);
+    return picked;
+  };
+  const wait_late = async (ms = 250) => {
+    run.chrome.pass_time(ms);
+    await run.flush();
+  };
+  // What a busy or dead content process leaves: the request's own time runs out.
+  const no_answer = async () => {
+    await run.flush();
+    run.firefox.run_timers();
+    await run.flush();
+  };
+  return { ...run, one, two, labels, ids, add, id_at, draw_again, shown, opened, asked_again, value, reload, ask, rapid_pick, wait_late, no_answer };
+}
+type LinkRun = Awaited<ReturnType<typeof link_session>>;
+
+const ended_with = (run: LinkRun, what: string) => {
+  assert.equal(run.page_layers().length, 0, what);
+  assert.equal(run.held(), undefined, what);
+  assert.deepEqual(run.pushes("chrome_hints.end"), [{ session: 5 }], what);
+};
+const stays = (run: LinkRun, what: string) => {
+  assert.deepEqual(run.shown(), ["a", "b"], what);
+  assert.equal(run.held(), "chrome_hints", what);
+  assert.deepEqual(run.pushes("chrome_hints.end"), [], what);
+};
+
+test("on a restricted host r collects the page again: an element that stays keeps its id, a new one gets a new id, and a pick by the new label runs in the frame script", async () => {
+  const run = await link_session();
+  const [first, second] = run.ids();
+  run.chrome.page_root.children.splice(0, 1);
+  const three = run.add("three", 400);
+  assert.equal((await run.ask(1))?.value, "sent");
+  const request = run.asked_again()[0]!;
+  assert.deepEqual(Object.keys(request).sort(), ["inner", "req", "session"], "the request carries more than numbers");
+  assert.ok(Object.values(request).every((field) => typeof field === "number"));
+  assert.equal(run.id_at(1, run.two), second);
+  const added = run.id_at(1, three)!;
+  assert.ok(added !== first && run.read_rows(5, 1).length === 2);
+  assert.deepEqual(run.shown(), ["a", "b"], "the labels changed before the draw of the read");
+  await run.draw_again([[second, "s"], [added, "d"]], { read: 1 });
+  assert.deepEqual(run.shown(), ["s", "d"]);
+  run.chrome.clock.now += SEEN_MS;
+  run.chrome.press("d");
+  assert.equal((await run.pick(5, added))?.ok, true);
+  assert.deepEqual(run.opened(), [`${WEB}three`]);
+  assert.equal((await run.pick(5, first))?.error, "No such hint");
+
+  // The next read names the one that shows.
+  run.chrome.clock.now += 250;
+  await run.draw_again([[second, "s"], [added, "d"]], { read: 1 });
+  assert.equal((await run.ask(2))?.value, "sent");
+  assert.equal(run.asked_again()[1]!.shows, request.req);
+  assert.equal(run.id_at(2, three), added);
+});
+
+test("a read's texts come with it, and the key line offers the reload on a restricted host", async () => {
+  const run = await link_session();
+  Object.assign(run.add("three", 400), { innerText: "Third link" });
+  await run.draw_again([...run.labels], { key_line: 1, reload: 1 });
+  assert.match(run.page_layers()[0]!.shadow!.descendants().find((node) => node.className === "desertfox-hint-keys")!.textContent, /r: reload$/);
+  await run.ask(1);
+  assert.deepEqual(run.pushes("chrome_hints.texts").filter((args) => args.read === 1).flatMap((args) => (JSON.parse(args.texts as string) as [number, string][]).map(([, text]) => text)), ["Third link"]);
+});
+
+test("each read checks a pick against its own boxes: an element that moved between two reads is picked by the new label and refused by the old one", async () => {
+  const moved_between = async () => {
+    const run = await link_session();
+    run.one.box = box(20, 300);
+    assert.equal((await run.ask(1))?.value, "sent");
+    return run;
+  };
+  const by_new = await moved_between();
+  const [first, second] = by_new.ids();
+  await by_new.draw_again([[second, "s"], [first, "d"]], { read: 1 });
+  assert.deepEqual(by_new.label_nodes().map((node) => node.style.top), ["100px", "380px"]);
+  by_new.chrome.clock.now += SEEN_MS;
+  by_new.chrome.press("d");
+  assert.equal((await by_new.pick(5, first))?.ok, true);
+
+  // A key typed before the draw drops the read, so the old label still names the old place.
+  const by_old = await moved_between();
+  by_old.chrome.press("a");
+  assert.equal((await by_old.pick(5, first))?.error, "The hint's target moved");
+  assert.deepEqual(by_old.opened(), []);
+  by_old.one.box = box(20, 20);
+  by_old.chrome.clock.now += SEEN_MS;
+  by_old.chrome.press("a");
+  assert.equal((await by_old.pick(5, first))?.ok, true, "the old read is gone from the frame script");
+});
+
+test("a grant that r labels again still waits for the user's Enter, and the Enter runs it on the box of that read", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build, { more_state: RELOAD_STATE });
+  await labelled(run, 5);
+  parts.rating.box = box(400, 300);
+  run.chrome.press("r");
+  const id = run.send("chrome_hints.reload", { session: 5, read: 1 });
+  await run.flush();
+  assert.equal((plain(run.reply(id)) as { value?: string }).value, "sent");
+  const rows = run.read_rows(5, 1);
+  await run.draw(5, rows.map(([row_id], index) => [row_id!, "sdfghj"[index]!]), 2, { read: 1 });
+  run.chrome.clock.now += SEEN_MS;
+  const at = rows.findIndex(([, left, top]) => left === 400 && top === 300 + AREA.top);
+  run.chrome.press("sdfghj"[at]!);
+  assert.equal((await run.pick(5, rows[at]![0]!))?.ok, true);
+  assert.ok(run.marked());
+  assert.equal(parts.rating.clicks, 0, "a button acted with no Enter after a reload");
+  run.chrome.clock.now += DWELL_MS;
+  run.chrome.press("Enter");
+  await run.flush();
+  assert.equal(parts.rating.clicks, 1);
+});
+
+test("a key typed while the page answers drops the read, and its late answer neither shows nor holds back a newer read's end", async () => {
+  const run = await link_session();
+  run.add("three", 400);
+  const id = await run.reload(1);
+  run.chrome.press("z");
+  await settle();
+  assert.equal(run.value(id)?.value, "none");
+  await run.flush();
+  assert.deepEqual(run.read_rows(5, 1), []);
+
+  // The answer to the first comes while the second waits out the gap, and a key then drops the second.
+  const two = await link_session();
+  two.add("three", 400);
+  await two.reload(1);
+  const second = await two.reload(2);
+  await two.flush();
+  assert.deepEqual(two.read_rows(5, 1), [], "the answer to a dropped read showed");
+  two.chrome.press("z");
+  await settle();
+  assert.equal(two.value(second)?.value, "none");
+  await two.wait_late();
+  assert.deepEqual(two.read_rows(5, 2), []);
+});
+
+test("a pick while the page answers drops the read, and the pick resolves by the labels that show", async () => {
+  const run = await link_session();
+  run.add("three", 400);
+  run.chrome.press("a");
+  const picked = run.send("chrome_hints.pick", { session: 5, id: run.ids()[0] });
+  await run.flush();
+  assert.equal(run.reply(picked)?.ok, true);
+  run.chrome.pass_time(250);
+  // The late read is on its way, and the user picks the next link.
+  run.chrome.clock.now += SEEN_MS;
+  await run.draw_again([...run.labels]);
+  assert.equal(run.asked_again().length, 1);
+  run.chrome.press("b");
+  assert.equal((await run.pick(5, run.ids()[1]))?.ok, true);
+  assert.deepEqual(run.read_rows(5, 1), []);
+  assert.deepEqual(run.opened(), [`${WEB}one`, `${WEB}two`]);
+});
+
+test("a page that never answers keeps the labels and says so, and an answer that comes after that shows nothing", async () => {
+  const run = await link_session();
+  run.add("three", 400);
+  const hung: Sent[] = [];
+  run.child.tamper.with = (message) => void hung.push(message);
+  const id = await run.reload(1);
+  await run.no_answer();
+  assert.equal(run.value(id)?.error, "The page did not answer");
+  stays(run, "no answer");
+  run.child.tamper.with = undefined;
+  for (const { name, data } of hung) run.firefox.emit_message(name, run.chrome.browser, data);
+  await run.flush();
+  assert.deepEqual(run.read_rows(5, 1), [], "a late answer showed");
+  run.chrome.clock.now += 250;
+  assert.equal((await run.ask(2))?.value, "sent", "r reads nothing after a page that did not answer");
+});
+
+test("a process that goes while the page answers ends the session", async () => {
+  // Firefox says the tab moved to another process, or only the document's id tells.
+  const told = await link_session();
+  told.child.kill();
+  const id = await told.reload(1);
+  told.chrome.browser.fire("DidChangeBrowserRemoteness");
+  await settle();
+  assert.equal(told.value(id)?.value, "none");
+  ended_with(told, "a process swap");
+
+  const silent = await link_session();
+  silent.child.kill();
+  const asked = await silent.reload(1);
+  Object.assign(silent.chrome.browser, { innerWindowID: null });
+  await silent.no_answer();
+  assert.equal(silent.value(asked)?.error, "The page changed");
+  ended_with(silent, "a crash");
+});
+
+const LEAVES: [string, (run: LinkRun) => void, string][] = [
+  ["a navigation", (run) => Object.assign(run.chrome.browser, { innerWindowID: 11 }), "The page changed"],
+  ["a route change of the page", (run) => Object.assign(run.chrome.content, { location: { href: `${WEB}elsewhere` } }), "The page changed"],
+  ["a hidden page", (run) => Object.assign(run.chrome.page, { visibilityState: "hidden" }), "The page changed"],
+  ["another document in the frame script", (run) => Object.assign(run.chrome.content, { windowGlobalChild: { innerWindowId: 11 } }), "The page changed"],
+  ["another tab in front", (run) => Object.assign(run.chrome.tabs, { selectedBrowser: {} }), "The page changed"],
+  ["a host taken off the list", (run) => run.firefox.set_named_pref(RESTRICTED_PREF, "support.mozilla.org"), "The page changed"],
+  ["a login form", (run) => run.chrome.page_root.append(Object.assign(el("input", 20, 300, { type: "password" }), { ownerDocument: run.chrome.page })), "Hints do not run on this page"],
+];
+
+test("a page that left before the request, or between the request and the answer, ends the session and says why", async () => {
+  for (const [what, leave, error] of LEAVES) {
+    for (const early of [true, false]) {
+      const run = await link_session();
+      const at = `${what}, ${early ? "before" : "after"} the request`;
+      if (early) leave(run);
+      const id = await run.reload(1);
+      if (!early) leave(run);
+      await run.no_answer();
+      assert.equal(run.value(id)?.error, error, at);
+      ended_with(run, at);
+      assert.deepEqual(run.read_rows(5, 1), [], at);
+      await run.flush();
+      assert.equal(run.child.listening(), 0, `${at}: the frame script kept its session`);
+    }
+  }
+});
+
+test("a page that left is not asked again", async () => {
+  for (const [what, leave] of LEAVES.filter(([name]) => ["a navigation", "another tab in front", "a host taken off the list"].includes(name))) {
+    const run = await link_session();
+    leave(run);
+    await run.reload(1);
+    assert.deepEqual(run.asked_again(), [], what);
+  }
+});
+
+test("a menu that opens or a window that leaves the front while the page answers keeps the labels, and r with nothing left to label ends the session", async () => {
+  const menu = await link_session();
+  const id = await menu.reload(1);
+  menu.chrome.root.append(new Node("menupopup", { state: "open" } as never));
+  await menu.flush();
+  assert.equal(menu.value(id)?.error, "Close the menu first");
+  stays(menu, "a menu");
+  assert.deepEqual(menu.read_rows(5, 1), []);
+
+  const gone = await link_session();
+  const left = await gone.reload(1);
+  gone.chrome.root.append(new Node("menupopup", { state: "open" } as never));
+  Object.assign(gone.chrome.browser, { innerWindowID: 11 });
+  await gone.no_answer();
+  assert.equal(gone.value(left)?.error, "The page changed");
+  ended_with(gone, "a page that went under a menu");
+
+  const before = await link_session();
+  before.chrome.root.append(new Node("menupopup", { state: "open" } as never));
+  assert.equal((await before.ask(1))?.error, "Close the menu first");
+  assert.deepEqual(before.asked_again(), [], "the page was asked with a menu open");
+
+  const empty = await link_session();
+  empty.chrome.page_root.children.splice(0);
+  assert.equal((await empty.ask(1))?.error, "Nothing to hint here");
+  ended_with(empty, "nothing left");
+});
+
+test("the end of a session takes the read on its way with it: a click, Escape, a tab switch and a clear", async () => {
+  const ends: Record<string, (run: LinkRun) => void> = {
+    click: (run) => void run.chrome.win.fire("mousedown"),
+    escape: (run) => void run.chrome.press("Escape"),
+    tab: (run) => void run.chrome.win.fire("TabSelect"),
+    clear: (run) => void run.send("chrome_hints.clear", { session: 5 }),
+    page: (run) => run.child.fire("scroll"),
+  };
+  for (const [name, end] of Object.entries(ends)) {
+    // With the request sent, and with the late read's timer running.
+    for (const late of [false, true]) {
+      const run = await link_session();
+      run.add("three", 400);
+      if (late) await run.rapid_pick("a", run.ids()[0]);
+      else await run.reload(1);
+      end(run);
+      await run.flush();
+      assert.equal(run.held(), undefined, name);
+      assert.equal(run.chrome.timers.filter((timer) => timer.live).length, 0, `${name} left a timer`);
+      await run.wait_late();
+      assert.deepEqual(run.read_rows(5, 1), [], name);
+      assert.equal(run.child.listening(), 0, name);
+    }
+  }
+});
+
+test("the answer to the session before never reaches the next one", async () => {
+  const run = await link_session();
+  run.add("three", 400);
+  // The content process answers it only once the next session is open.
+  const kept: Sent[] = [];
+  run.child.tamper.with = (message) => void kept.push(message);
+  await run.reload(1);
+  await run.flush();
+  run.child.tamper.with = undefined;
+  assert.equal(kept.length, 1);
+  assert.equal(run.hint_key(), true);
+  assert.equal((await run.collect(6, "background", undefined, { filter: "links", rapid: 1 }))?.ok, true);
+  for (const { name, data } of kept) run.firefox.emit_message(name, run.chrome.browser, data);
+  await run.flush();
+  assert.deepEqual([...run.read_rows(5, 1), ...run.read_rows(6, 1)], []);
+  assert.equal(run.held(), "chrome_hints");
+  // Nor does the frame script collect for it.
+  const before = run.asked_again()[0]!;
+  run.child.ask("recollect", { req: 9000, inner: 10, session: before.session });
+  assert.deepEqual(run.child.sent.at(-1)!.data, { req: 9000, inner: 10, error: "changed" });
+});
+
+test("a forged answer to r is refused as one to a collect is: another document or request, too big, over 400 rows, a bad or repeated row, a bad scale, an error text of its own", async () => {
+  type Data = Record<string, unknown> & { rows: number[][] };
+  const forged: [string, (data: Data) => Record<string, unknown>, string][] = [
+    ["over 400 rows", (data) => ({ ...data, rows: Array.from({ length: 401 }, (_, index) => [index + 1, 10, 10, 20, 20, 0]) }), "The page changed"],
+    ["a repeated id", (data) => ({ ...data, rows: [data.rows[0], data.rows[0]] }), "The page changed"],
+    ["an id that is no whole number", (data) => ({ ...data, rows: [[1.5, 10, 10, 20, 20, 0]] }), "The page changed"],
+    ["a side over the viewport", (data) => ({ ...data, rows: [[1, 0, 0, 5000, 20, 0]] }), "The page changed"],
+    ["an unknown flag", (data) => ({ ...data, rows: [[1, 10, 10, 20, 20, 8]] }), "The page changed"],
+    ["no rows", ({ req, inner }) => ({ req, inner }), "The page changed"],
+    ["a scale of its own", (data) => ({ ...data, dpr: 1e9 }), "The page changed"],
+    ["an error text", ({ req, inner }) => ({ req, inner, error: "<b>the page says</b>" }), "The page changed"],
+    ["an error named as a method", ({ req, inner }) => ({ req, inner, error: "constructor" }), "The page changed"],
+    ["rows all over the toolbars", (data) => ({ ...data, rows: [[1, 10, -60, 20, 30, 0]] }), "Nothing to hint here"],
+  ];
+  for (const [what, forge, error] of forged) {
+    const run = await link_session();
+    run.child.tamper.with = (message) => (message.name === `${PREFIX}targets` ? { name: message.name, data: forge(message.data as Data) } : message);
+    assert.equal((await run.ask(1))?.error, error, what);
+    assert.deepEqual(run.read_rows(5, 1), [], what);
+    ended_with(run, what);
+  }
+  const unheard: [string, (data: Data) => Record<string, unknown>][] = [
+    ["too big", (data) => ({ ...data, padding: "x".repeat(70000) })],
+    ["another document", (data) => ({ ...data, inner: 11 })],
+    ["another request", (data) => ({ ...data, req: (data.req as number) + 1 })],
+  ];
+  for (const [what, forge] of unheard) {
+    const run = await link_session();
+    run.child.tamper.with = (message) => (message.name === `${PREFIX}targets` ? { name: message.name, data: forge(message.data as Data) } : message);
+    const id = await run.reload(1);
+    await run.no_answer();
+    assert.equal(run.value(id)?.error, "The page did not answer", what);
+    stays(run, what);
+  }
+});
+
+test("a forged late read gives no label that showed to another id, and texts it forges are cleaned again", async () => {
+  const run = await link_session();
+  await run.rapid_pick("a", run.ids()[0]);
+  run.child.tamper.with = (message) => (message.name === `${PREFIX}targets` ? { name: message.name, data: { ...message.data, rows: [[7777, 400, 20, 40, 20, 4]], texts: ["a\u0007b‮"] } } : message);
+  await run.wait_late();
+  const [[added]] = run.read_rows(5, 1) as [[number]];
+  assert.ok(!run.ids().includes(added), "an id the page made up took a target's id");
+  assert.equal(added === 7777, false, "the page's own id reached the extension");
+  await run.draw_again([[added, "a"]], { read: 1 });
+  assert.deepEqual(run.shown(), ["a", "b"]);
+  const texts = run.pushes("chrome_hints.texts").filter((args) => args.read === 1);
+  assert.doesNotMatch(String(texts[0]!.texts), /\\u0007|‮/);
+});
+
+test("a rapid pick on a restricted host reads the page once more after 250 ms and sends only a set that changed", async () => {
+  const same = await link_session();
+  await same.rapid_pick("a", same.ids()[0]);
+  await same.wait_late();
+  assert.equal(same.asked_again().length, 1);
+  assert.deepEqual(same.read_rows(5, 1), [], "a read with the same targets was sent");
+  stays(same, "the same targets");
+
+  const run = await link_session();
+  assert.equal((await run.rapid_pick("a", run.ids()[0]))?.ok, true);
+  const three = run.add("three", 400);
+  await run.wait_late(249);
+  assert.deepEqual(run.asked_again(), [], "the late read came early");
+  await run.wait_late(1);
+  const added = run.id_at(1, three)!;
+  assert.deepEqual(run.read_rows(5, 1).map(([id]) => id), [...run.ids(), added]);
+  await run.draw_again([[run.ids()[0], "a"], [run.ids()[1], "b"], [added, "c"]], { read: 1 });
+  run.chrome.clock.now += SEEN_MS - 250;
+  run.chrome.press("c");
+  assert.equal((await run.pick(5, added))?.ok, true, "a late read put a new wait on the keys");
+  assert.deepEqual(run.opened(), [`${WEB}one`, `${WEB}three`]);
+  await run.wait_late();
+  assert.deepEqual(run.read_rows(5, 2), []);
+});
+
+test("a late read gives a link the page rewrote in place, or a frame with another address, a new id, so its old label picks nothing there", async () => {
+  const run = await link_session();
+  await run.rapid_pick("a", run.ids()[0]);
+  Object.assign(run.two, { href: `${WEB}other` });
+  run.two.setAttribute("href", `${WEB}other`);
+  run.add("three", 400);
+  await run.wait_late();
+  const rewritten = run.id_at(1, run.two)!;
+  assert.ok(!run.ids().includes(rewritten), "the rewritten link kept the id of the old one");
+  assert.ok(run.read_rows(5, 1).some(([id]) => id === run.ids()[0]), "a link that stayed lost its id");
+  await run.draw_again([[run.ids()[0], "a"], [rewritten, "c"]], { read: 1 });
+  run.chrome.clock.now += SEEN_MS - 250;
+  run.chrome.press("b");
+  assert.equal((await run.pick(5, rewritten))?.ok, false);
+  assert.deepEqual(run.opened(), [`${WEB}one`]);
+
+  const embed = frame_of(20, 20, "https://embed.test/player");
+  const frames = start_on({}, (root) => root.append(embed), { more_state: RELOAD_STATE });
+  const { pick } = await labelled(frames, 5, "yank", { filter: "frames", rapid: 1 });
+  const id = frames.id_of(5, embed);
+  await pick(embed);
+  embed.src = "https://elsewhere.test/";
+  frames.chrome.pass_time(250);
+  await frames.flush();
+  const [row] = frames.read_rows(5, 1);
+  assert.ok(row && row[0] !== id, "a frame with another address kept its id");
+});
+
+test("a late read that finds the same links moved sends their new boxes, and one that moved by a pixel or two sends nothing", async () => {
+  const late = async (left: number) => {
+    const run = await link_session();
+    await run.rapid_pick("a", run.ids()[0]);
+    run.two.box = box(left, 20);
+    await run.wait_late();
+    return run;
+  };
+  const moved = await late(300);
+  assert.deepEqual(moved.read_rows(5, 1).map(([id]) => id), moved.ids());
+  await moved.draw_again([...moved.labels], { read: 1 });
+  assert.deepEqual(moved.label_nodes().map((node) => node.style.left), ["20px", "300px"]);
+  moved.chrome.clock.now += SEEN_MS - 250;
+  moved.chrome.press("b");
+  assert.equal((await moved.pick(5, moved.ids()[1]))?.ok, true, "a target that moved is not picked");
+  assert.deepEqual(moved.opened(), [`${WEB}one`, `${WEB}two`]);
+  assert.deepEqual((await late(202)).read_rows(5, 1), []);
+});
+
+test("a late read that finds nothing, gets no answer or meets a menu keeps the labels, and one that finds the page gone ends the session", async () => {
+  const late = async (change: (run: LinkRun) => void) => {
+    const run = await link_session();
+    await run.rapid_pick("a", run.ids()[0]);
+    change(run);
+    run.chrome.pass_time(250);
+    await run.no_answer();
+    return run;
+  };
+  stays(await late((run) => void run.chrome.page_root.children.splice(0)), "nothing found");
+  stays(await late((run) => run.child.kill()), "no answer");
+  stays(await late((run) => void run.chrome.root.append(new Node("menupopup", { state: "open" } as never))), "a menu");
+  for (const [what, leave] of LEAVES) ended_with(await late(leave), what);
+});
+
+test("a key while the late read is on its way drops it", async () => {
+  const run = await link_session();
+  await run.rapid_pick("a", run.ids()[0]);
+  run.add("three", 400);
+  run.chrome.pass_time(250);
+  await settle();
+  assert.equal(run.asked_again().length, 1);
+  run.chrome.press("z");
+  await run.flush();
+  assert.deepEqual(run.read_rows(5, 1), []);
+  stays(run, "a key");
+});
+
+test("an answer the module cannot place fails the reload with the labels left, and a late read of it does nothing", async () => {
+  const broken = (run: LinkRun) =>
+    Object.assign(run.chrome.browser, {
+      getBoundingClientRect: () => {
+        throw new Error("a dead browser");
+      },
+    });
+  const run = await link_session();
+  broken(run);
+  assert.equal((await run.ask(1))?.ok, false);
+  stays(run, "r");
+  const late = await link_session();
+  await late.rapid_pick("a", late.ids()[0]);
+  broken(late);
+  await late.wait_late();
+  stays(late, "a late read");
+});
+
+test("with an extension that takes no second read the content route asks for none", async () => {
+  const run = await link_session({ state: { hint_mode_keys: [] } });
+  assert.equal((await run.ask(1))?.value, "none");
+  await run.rapid_pick("a", run.ids()[0]);
+  await run.wait_late();
+  assert.deepEqual(run.asked_again(), []);
+});
+
+test("both passes of a grab and an item list on a restricted host never read again", async () => {
+  const none = async (run: Run, session: number, what: string) => {
+    run.chrome.press("r");
+    const id = run.send("chrome_hints.reload", { session, read: 1 });
+    await run.flush();
+    assert.equal((plain(run.reply(id)) as { value?: string }).value, "none", what);
+    assert.deepEqual(run.child.received().filter((message) => message.name === `${PREFIX}recollect`), [], what);
+  };
+  const board = grab_board();
+  const grab = start_on({}, board.build, { more_state: RELOAD_STATE });
+  grab.child.lend(board.routes);
+  const { pick } = await labelled(grab, 5, "grab", { filter: "draggable" });
+  await none(grab, 5, "the source pass");
+  const token = Number(((await pick(board.cards[0]!)) as { value?: string }).value);
+  assert.equal((await grab.collect(6, "grab", token, { filter: "drop" }))?.ok, true);
+  await grab.label_all(6);
+  await none(grab, 6, "the target pass");
+
+  const { run: items } = item_run({ more_state: RELOAD_STATE });
+  items.hint_key("I");
+  assert.equal((await items.collect(5, "item", undefined, { filter: "lists" }))?.ok, true);
+  await none(items, 5, "an item list");
+});
+
+test("a start page, an error page and about:logins read again, and no password field of about:logins gets a label", async () => {
+  const read_again = async (options: Options, build: (root: Node) => void, change: (run: Run) => void) => {
+    const run = start_on(options, build, { more_state: RELOAD_STATE });
+    run.hint_key();
+    assert.equal((await run.collect(5))?.ok, true, String(options.about));
+    await run.label_all(5);
+    change(run);
+    run.chrome.press("r");
+    const id = run.send("chrome_hints.reload", { session: 5, read: 1 });
+    await run.flush();
+    assert.equal((plain(run.reply(id)) as { value?: string }).value, "sent", String(options.about));
+    return run;
+  };
+  const start = await read_again({ about: "about:home" }, (root) => root.append(link(`${WEB}one`, 20, 20)), (run) => run.chrome.page_root.append(Object.assign(link(`${WEB}two`, 200, 20), { ownerDocument: run.chrome.page })));
+  assert.deepEqual(start.read_rows(5, 1).map(([, left]) => left), [20, 200]);
+
+  const error = await read_again(error_options(), (root) => root.append(el("button", 20, 20)), () => undefined);
+  assert.equal(error.read_rows(5, 1).length, 1);
+
+  const { password, build } = logins_page({});
+  const logins = await read_again(LOGINS, build, () => Object.assign(password, { type: "text" }));
+  assert.ok(logins.read_rows(5, 1).length > 0);
+  assert.ok(!logins.read_rows(5, 1).some(([, left, top]) => left === password.box.left && top === password.box.top + AREA.top), "a revealed password got a label");
+  assert.equal(JSON.stringify(logins.child.sent).includes(SECRET), false);
+});
+
+test("the frame script answers a recollect only for its own open session, as it was collected", () => {
+  const open = () => {
+    const run = start_on({}, listing().build);
+    run.child.ask("collect", { req: 3, inner: 10, kind: "restricted", action: "background", filter: "links", rapid: true });
+    return run;
+  };
+  const last = (run: Run) => run.child.sent.at(-1)!.data;
+  const refused: [string, Record<string, unknown>][] = [["another session", { session: 4 }], ["no session", {}], ["another document", { session: 3, inner: 11 }]];
+  for (const [what, fields] of refused) {
+    const run = open();
+    run.child.ask("recollect", { req: 5, inner: 10, ...fields });
+    assert.equal(last(run).error, "changed", what);
+    assert.ok(run.child.listening() > 0, `${what} ended the session`);
+  }
+  const replaced = open();
+  Object.assign(replaced.chrome.content, { windowGlobalChild: { innerWindowId: 11 } });
+  replaced.child.ask("recollect", { req: 5, inner: 11, session: 3 });
+  assert.equal(last(replaced).error, "changed", "a session of the document before");
+  const closed = start_on({}, listing().build);
+  closed.child.ask("recollect", { req: 5, inner: 10, session: 3 });
+  assert.equal(last(closed).error, "changed");
+  const off = open();
+  off.firefox.set_pref(false);
+  off.child.ask("recollect", { req: 5, inner: 10, session: 3 });
+  assert.equal(last(off).error, "changed", "the module is off");
+  const bad = open();
+  const sent = bad.child.sent.length;
+  for (const req of ["5", undefined, NaN]) bad.child.ask("recollect", { req, inner: 10, session: 3 });
+  assert.equal(bad.child.sent.length, sent, "a request with no number was answered");
+
+  // The request names no action or filter, and one that does changes nothing.
+  const run = open();
+  const first = last(run).rows as number[][];
+  const timers = [...run.child.timers.keys()];
+  run.child.ask("recollect", { req: 5, inner: 10, session: 3, action: "follow", filter: "every", kind: "logins" });
+  assert.deepEqual(last(run).rows, first);
+  assert.equal(run.child.timers.size, 1);
+  assert.notDeepEqual([...run.child.timers.keys()], timers, "the idle time did not start over");
+
+  // It keeps the read that shows and the new one, so a page read again and again holds no pile of elements.
+  run.child.ask("recollect", { req: 6, inner: 10, session: 3 });
+  const pick = (req: number, read?: number) => {
+    run.child.ask("pick", { req, inner: 10, session: 3, id: first[0]![0], confirmed: false, ...(read !== undefined && { read }) });
+    return last(run).ok === true;
+  };
+  assert.deepEqual([pick(10), pick(11, 5), pick(12, 6)], [true, false, true]);
+  run.child.ask("recollect", { req: 7, inner: 10, session: 3, shows: 6 });
+  assert.deepEqual([pick(13), pick(14, 6), pick(15, 7)], [false, true, true]);
+  // An element that breaks the read leaves an answer, and the labels that show.
+  run.chrome.page.querySelectorAll = () => {
+    throw new Error("broken");
+  };
+  run.child.ask("recollect", { req: 8, inner: 10, session: 3, shows: 7 });
+  assert.equal(last(run).error, "changed");
+  assert.equal(pick(16, 7), true);
 });

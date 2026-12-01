@@ -2718,6 +2718,16 @@ test("a rapid pick reads the page once more after 250 ms and sends only a set th
   assert.deepEqual(run.read_rows(5, 2), []);
 });
 
+test("a late read that finds another page shown ends the session", async () => {
+  const run = await link_session();
+  await run.rapid_pick("a", run.ids()[0]);
+  run.chrome.browser.innerWindowID = 11;
+  await run.wait_late();
+  assert.equal(run.page_layers().length, 0);
+  assert.equal(run.held(), undefined);
+  assert.deepEqual(run.pushes("chrome_hints.end"), [{ session: 5 }]);
+});
+
 test("a key, or the pick of the next label, before the late read drops it, and the pick resolves", async () => {
   const key = await link_session();
   await key.rapid_pick("a", key.ids()[0]);

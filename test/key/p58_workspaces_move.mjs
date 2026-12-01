@@ -282,6 +282,33 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await settle_focus({ tab_id: (await background(`browser.tabs.query({ active: true, windowId: ${main_id} }).then(([tab]) => tab.id)`)) });
   });
 
+  await run_case("Wc into a window with only a pinned tab keeps that tab selected, opens one tab there without selecting it and moves the workspace hidden", async () => {
+    const pinned = await open_window("p58b_pin");
+    await background(`browser.tabs.update(${pinned.tab_id}, { pinned: true })`);
+    const tag = "p58b_wcpin";
+    const closing = await window_with_hidden_workspace(tag);
+    await settle_focus({ keys_page_id: `${tag}_shown` });
+    await press_keys("Wc");
+    await poll_until("the window to close", async () => !(await window_open(closing.window_id)), { timeout_ms: 8000 });
+    const moved = (await tabs_with(tag)).filter((tab) => !tab.url.includes("_shown"));
+    expect(
+      moved.length === 3 && moved.every((tab) => tab.window_id === pinned.window_id && tab.hidden && tab.workspace === closing.workspace),
+      `the moved tabs are not whole and hidden in the pinned window: ${JSON.stringify(moved)}`,
+    );
+    const shown = await shown_in(pinned.window_id);
+    expect(shown !== null && shown !== closing.workspace, `the pinned window shows ${shown}`);
+    const in_view = await background(`(async () => {
+      const tabs = (await browser.tabs.query({ windowId: ${pinned.window_id} })).filter((tab) => !tab.hidden);
+      return Promise.all(tabs.map(async (tab) => ({ id: tab.id, active: tab.active, pinned: tab.pinned, workspace: (await browser.sessions.getTabValue(tab.id, "workspace")) ?? null })));
+    })()`);
+    expect(
+      in_view.length === 2 && in_view[0].id === pinned.tab_id && in_view[0].active && in_view[0].pinned && !in_view[1].active && in_view[1].workspace === shown,
+      `the window does not show its pinned tab and one new tab: ${JSON.stringify(in_view)}`,
+    );
+    await background(`browser.windows.remove(${pinned.window_id})`);
+    await settle_focus({ tab_id: (await background(`browser.tabs.query({ active: true, windowId: ${main_id} }).then(([tab]) => tab.id)`)) });
+  });
+
   // Every shown tab closes: the window stays open and shows its hidden workspace, whose own tabs all come back.
   const last_tab_case = (name, tag, press) =>
     run_case(name, async () => {
