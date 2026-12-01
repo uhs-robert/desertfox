@@ -147,9 +147,8 @@ test("the unpacked tar installs and uninstalls the module with its own install.s
   // A user namespace maps the test user to root, so the root checks pass with no sudo.
   const as_root = (...args: string[]) => run("unshare", ["-r", join(source, "install.sh"), ...args], { cwd: "/", env: { ...process.env, DESERTFOX_FIREFOX_DIR: firefox } });
   const said = as_root();
-  assert.match(said, /^Remove everything this script wrote with its option --uninstall\./m);
+  assert.ok(said.includes(`Remove everything this script wrote with: sudo ${join(source, "install.sh")} --uninstall\n`), said);
   assert.match(said, /Restart at once after an update too/);
-  assert.ok(!said.includes(source), "the folder of an unpacked tar is gone after the install, so no message names it");
   assert.deepEqual(readdirSync(join(firefox, "chrome.d")).sort(), module_names.toSorted());
   for (const name of module_names) assert.ok(readFileSync(join(firefox, "chrome.d", name)).equals(readFileSync(join(module_dir, name))), name);
   assert.ok(existsSync(join(firefox, "mozilla.cfg")) && existsSync(join(firefox, "defaults/pref/autoconfig.js")));

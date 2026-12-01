@@ -13,6 +13,7 @@ pref_dir="$firefox_dir/defaults/pref"
 cfg_path="$firefox_dir/mozilla.cfg"
 autoconfig_path="$pref_dir/autoconfig.js"
 source_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+script_path="$source_dir/$(basename "${BASH_SOURCE[0]}")"
 # Every module file, the core and each feature. test/key/firefox_copy.mjs installs the same set.
 module_name='^desertfox-[a-z0-9-]+\.js$'
 loader_marker='// desertfox-loader v1'
@@ -242,7 +243,7 @@ done < <(installed_names)
 [ "$loader_plan" != none ] || put_file "$source_dir/loader/autoconfig.js" "$autoconfig_path"
 
 echo "browser module installed in $drop_in_dir."
-echo "Remove everything this script wrote with its option --uninstall. The page of :browser-module.install in DesertFox shows how."
+echo "Remove everything this script wrote with: sudo $script_path --uninstall"
 [ "$loader_plan" = no ] || echo "Remove only the loader by hand, in this order: sudo rm $autoconfig_path $cfg_path"
 echo "Set desertfox.browser_module.enabled to true in about:config, turn on the setting browser_module in DesertFox, then restart Firefox. Restart at once after an update too: until then, new windows can mix old and new module files."
 echo "It needs DesertFox 1.0.3, or a beta after 1.0.2.88. An older DesertFox shows the hello as too large in its browser module setting."
