@@ -60,7 +60,9 @@ export type ChromeHintSession = {
   // The parts of a read that has not come whole yet.
   incoming?: { read: number; parts: number; targets: Record<string, TargetRow[]> };
   // What showed before the last read, until a key says the module shows that read. A key typed at the old labels, or after a lost draw, brings them back.
-  before?: { read: number; labels: LabelRow[]; tokens: string[] };
+  before?: { read: number; labels: LabelRow[]; tokens: string[]; texts?: TextRow[]; texts_read?: number };
+  // Every label of the reads since the start or the last `r`, for `keep_labels`.
+  shown_labels?: string[];
   // The read the whole `texts` are of.
   texts_read?: number;
   // The last key handled and the last draw sent.
@@ -217,6 +219,10 @@ function follow_shown_read(session: ChromeHintSession, shown: unknown): boolean 
   session.read = before.read;
   session.labels = before.labels;
   session.tokens = before.tokens;
+  delete session.texts;
+  delete session.texts_read;
+  if (before.texts) session.texts = before.texts;
+  if (before.texts_read !== undefined) session.texts_read = before.texts_read;
   return true;
 }
 
@@ -345,14 +351,14 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     delete session.asked_read;
     const ids = ordered.map(([id]) => id);
     const letters = await deps.letters();
-    const labels = asked ? make_labels(ids.length, letters) : keep_labels(new Map(session.labels), ids, letters);
-    session.before = { read: session.read ?? 0, labels: session.labels!, tokens: session.tokens };
+    const shown = asked ? [] : (session.shown_labels ?? session.labels!.map(([, label]) => label));
+    const labels = asked ? make_labels(ids.length, letters) : keep_labels(new Map(session.labels), ids, letters, shown);
+    session.before = { read: session.read ?? 0, labels: session.labels!, tokens: session.tokens, ...(session.texts && { texts: session.texts }), ...(session.texts_read !== undefined && { texts_read: session.texts_read }) };
+    session.shown_labels = [...new Set([...shown, ...labels])];
     session.labels = ids.map((id, index) => [id, labels[index]!]);
     session.read = read;
     session.tokens = [];
     // The texts of the read come after its targets. Until then the targets that stay keep theirs.
-    const known = new Set([...ids, ...session.before.labels.map(([id]) => id)]);
-    if (session.texts) session.texts = session.texts.filter(([id]) => known.has(id));
     delete session.text_parts;
     delete session.texts_in;
     if (letters.includes("r")) delete session.reloads;
@@ -404,9 +410,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         const all = Array.from({ length: session.text_parts }, (_, part) => texts_in[String(part)]);
         if (all.some((part) => part === undefined)) session.texts_in = texts_in;
         else {
-          // The texts of the read before stay for the targets that are gone, in case a key brings its labels back.
-          const shown = new Set(session.labels?.map(([id]) => id));
-          session.texts = [...(all.flat() as TextRow[]), ...(session.texts ?? []).filter(([id]) => !shown.has(id))];
+          session.texts = all.flat() as TextRow[];
           if (session.read) session.texts_read = session.read;
           delete session.texts_in;
         }
@@ -419,7 +423,12 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         session.seq = args.seq as number;
         delete session.asked_read;
         delete session.incoming;
-        if (!follow_shown_read(session, args.read)) return void (await write(session));
+        if (!follow_shown_read(session, args.read)) {
+          // No later key could be read either, and the session would hold the window's keys.
+          await drop();
+          await deps.push(kind_of(session, "clear"), { session: session.session });
+          return;
+        }
         const token = token_of_key(args);
         // A session stored by a build before hint mode keys has no `tokens`.
         const step = token === undefined ? undefined : key_step(session.labels, texts_by_label(session), session.tokens ?? [], token);

@@ -19,12 +19,17 @@ export function make_labels(count: number, letters: readonly string[]): string[]
   return labels.slice(0, count);
 }
 
-// A key that `old` labels keeps its label. The set has room for the keys of both, so no old label goes to another key and none ends early on a shorter label. An old label that the larger set splits is only the start of longer ones.
-export function keep_labels<K>(old: ReadonlyMap<K, string>, keys: readonly K[], letters: readonly string[]): string[] {
+// A key that `old` labels keeps its label. The set has room for the keys of both, so no old label goes to another key. An old label that the larger set splits is only the start of longer ones.
+// `shown` holds each label of an earlier read too. A label that starts one of them would end it early for a user who types it, so it is split.
+export function keep_labels<K>(old: ReadonlyMap<K, string>, keys: readonly K[], letters: readonly string[], shown: Iterable<string> = old.values()): string[] {
   const pool = make_labels(old.size + keys.filter((key) => !old.has(key)).length, letters);
+  const starts = new Set([...shown].flatMap((label) => [...label].map((_, end) => [...label].slice(0, end).join(""))));
+  // The array grows as it is walked, so a split label is checked too.
+  for (const label of pool) if (starts.has(label)) pool.push(...letters.map((letter) => label + letter));
   const taken = new Set(old.values());
-  const free = pool.filter((label) => !taken.has(label));
-  const still_a_label = new Set(pool);
+  const whole = pool.filter((label) => !starts.has(label));
+  const free = whole.filter((label) => !taken.has(label));
+  const still_a_label = new Set(whole);
   return keys.map((key) => {
     const kept = old.get(key);
     return kept !== undefined && still_a_label.has(kept) ? kept : free.shift()!;
