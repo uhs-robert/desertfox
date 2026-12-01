@@ -6,7 +6,7 @@ This file is the privacy policy of the DesertFox add-on. The same text is the pr
 
 ## What stays on your device
 
-DesertFox keeps its settings, keymap, quickmarks, macros, registers, command history and closed-tab list in Firefox storage on your device. It reads your tabs, history, bookmarks, cookies, downloads and clipboard only to run a command you typed or a key you pressed. The add-on sends none of that to a server. The one exception is the optional desktop link described below, which hands tab titles and addresses to programs on your own computer.
+DesertFox keeps its settings, keymap, quickmarks, macros, named registers, the last search, command history and closed-tab list in Firefox storage on your device. It reads your tabs, history, bookmarks, cookies, downloads and clipboard only to run a command you typed or a key you pressed. The unnamed register, which holds your last yank, stays in session storage, which is in memory, so it is gone when Firefox closes or DesertFox is updated or restarted. The add-on sends none of that to a server. The one exception is the optional desktop link described below, which hands tab titles and addresses to programs on your own computer.
 
 The screenshot keys copy an image of the page, or of an element you pick, to the clipboard or save it in your downloads folder, and the image never leaves your device.
 

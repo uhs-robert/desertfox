@@ -519,7 +519,7 @@ export async function run_cases(context) {
       await press_keys(...copy_label.split(""));
       await poll_until("the copy", async () => (await chrome(clipboard_text)) === href, { timeout_ms: 5000 });
       // The register write follows the clipboard and the toast follows it. The case waits for the write, so nothing of the copy runs on into the next case's key probe.
-      await poll_until("the unnamed register", async () => (await in_background(`browser.storage.local.get(null).then((all) => Object.entries(all).some(([key, value]) => key.startsWith("desertfox_register_") && JSON.stringify(value).includes(${JSON.stringify(href)})))`)) === true, { timeout_ms: 5000 });
+      await poll_until("the unnamed register", async () => (await in_background(`browser.storage.session.get("desertfox_unnamed_register").then((all) => JSON.stringify(Object.values(all)).includes(${JSON.stringify(href)}))`)) === true, { timeout_ms: 5000 });
       await expect_ended(";yl on about:addons");
     });
   }

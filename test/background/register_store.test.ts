@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { answer_register_request, create_register_store, describe_value } from "../../src/background/register_store.ts";
 import { wire_private_cleanup } from "../../src/background/store_turns.ts";
 import type { RegisterArea } from "../../src/background/register_store.ts";
-import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX } from "../../src/shared/config/storage_keys.ts";
+import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { BoundInvocation } from "../../src/shared/invocation.ts";
 import { ADDON, NORMAL, PRIVATE } from "../support/text_origins.ts";
 
@@ -99,14 +99,63 @@ test("a clipboard the browser refuses fails the read and leaves the list without
   assert.deepEqual(await store.items(false), [{ name: "a", description: "x" }]);
 });
 
-test("the unnamed register and the search registers store like a named one", async () => {
-  const { store } = make_browser();
-  await store.write('"', "yanked", NORMAL);
+test("the search registers store like a named one, on disk", async () => {
+  const { store, local } = make_browser();
   await store.write("/", "needle", NORMAL);
   await store.write("/:direction", "back", NORMAL);
-  assert.equal(await store.read('"', false), "yanked");
   assert.equal(await store.read("/", false), "needle");
   assert.equal(await store.read("/:direction", false), "back");
+  assert.deepEqual([...local.values.keys()].sort(), [`${REGISTER_STORAGE_PREFIX}/`, `${REGISTER_STORAGE_PREFIX}/:direction`]);
+});
+
+test("the unnamed register lives in memory only: never on disk, gone with the session, and a web write or yank keeps it", async () => {
+  const browser = make_browser();
+  await browser.store.write('"', "written", NORMAL);
+  await browser.store.yank("a", "yanked", NORMAL);
+  assert.equal(await browser.store.read('"', false), "yanked");
+  assert.deepEqual([...browser.local.values.keys()], [`${REGISTER_STORAGE_PREFIX}a`]);
+  assert.equal(browser.session.values.get(UNNAMED_REGISTER_STORAGE_KEY), "yanked");
+  assert.equal(await create_register_store(browser.deps).read('"', false), "yanked", "a background that restarts alone keeps it");
+  assert.deepEqual((await browser.store.items(false)).map((row) => row.name), ['"', "a"]);
+  browser.session.values.clear();
+  assert.equal(await create_register_store(browser.deps).read('"', false), undefined, "a restart of Firefox drops it");
+  assert.equal(await create_register_store(browser.deps).read("a", false), "yanked");
+});
+
+test("a web write that drops another register's memory value leaves the unnamed value", async () => {
+  const browser = make_browser();
+  await browser.store.yank("a", "entry", ADDON);
+  await browser.store.yank("", "web", NORMAL);
+  await browser.store.write("a", "web a", NORMAL);
+  assert.equal(await browser.store.read('"', false), "web");
+  assert.equal(await browser.store.read("a", false), "web a");
+});
+
+test("a yank and a write that race leave the unnamed register with the last one sent", async () => {
+  const browser = make_browser();
+  await Promise.all([browser.store.yank("a", "first", NORMAL), browser.store.write('"', "second", NORMAL), browser.store.write("a", "third", NORMAL)]);
+  assert.equal(await browser.store.read('"', false), "second");
+  assert.equal(await browser.store.read("a", false), "third");
+});
+
+test("the start-time removal drops the old disk yank, is safe to repeat, and an early yank keeps its value", async () => {
+  const browser = make_browser();
+  browser.local.values.set(`${REGISTER_STORAGE_PREFIX}"`, "old yank");
+  browser.local.values.set(`${REGISTER_STORAGE_PREFIX}a`, "named");
+  assert.equal(await browser.store.read('"', false), undefined, "the old disk value is never read");
+  await Promise.all([browser.store.yank("", "early", NORMAL), browser.store.drop_unnamed_from_disk(), browser.store.drop_unnamed_from_disk()]);
+  await browser.store.drop_unnamed_from_disk();
+  assert.equal(await browser.store.read('"', false), "early");
+  assert.deepEqual([...browser.local.values.keys()], [`${REGISTER_STORAGE_PREFIX}a`]);
+});
+
+test("a private yank leaves the normal unnamed register alone", async () => {
+  const browser = make_browser();
+  await browser.store.yank("", "normal", NORMAL);
+  await browser.store.yank("", "private", PRIVATE);
+  assert.equal(await browser.store.read('"', false), "normal");
+  assert.equal(await browser.store.read('"', true), "private");
+  assert.equal(browser.session.values.get(`${REGISTER_PRIVATE_STORAGE_PREFIX}"`), "private");
 });
 
 test("a name that is not a register refuses on read and write", async () => {
