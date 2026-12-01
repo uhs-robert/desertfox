@@ -197,7 +197,7 @@
     const LOCATION_CHANGE_SAME_DOCUMENT = 1;
     function start_mode(win, browser, tab, inner) {
       leave(win);
-      const record = { win, browser, tab, inner, typed: { count: 0, held: void 0 }, undo: [] };
+      const record = { win, browser, tab, inner, typed: { count: 0, held: void 0, spent_space: false }, undo: [] };
       modes.set(win, record);
       core2.enter_mode?.(win, MODE_OWNER, () => leave(win));
       const end = () => leave(win);
@@ -270,6 +270,8 @@
       }
       const typed = record.typed;
       const held = typed.held;
+      if (typed.spent_space && event.repeat && token === "<Space>") return true;
+      typed.spent_space = false;
       if (core2.normal_once_keys?.(win).includes(token)) {
         drop_held(typed);
         return false;
@@ -287,7 +289,7 @@
       if (held && table.prefixes.has(path)) return hold(path, [...held.events, event]);
       if (row_after_held === void 0) {
         drop_held(typed);
-        if (held && token === "<Space>") return true;
+        if (held && token === "<Space>") return typed.spent_space = true;
         if (/^[1-9]$/.test(token) || token === "0" && typed.count > 0) {
           typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
           return true;

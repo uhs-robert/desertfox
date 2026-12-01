@@ -249,7 +249,7 @@ function define(core) {
   const LOCATION_CHANGE_SAME_DOCUMENT = 1;
   function start_mode(win, browser, tab, inner) {
     leave(win);
-    const record = { win, browser, tab, inner, typed: { count: 0, held: undefined }, undo: [] };
+    const record = { win, browser, tab, inner, typed: { count: 0, held: undefined, spent_space: false }, undo: [] };
     modes.set(win, record);
     // Another feature's mode of the window (caret or visual) ends here, and a later one ends this.
     core.enter_mode?.(win, MODE_OWNER, () => leave(win));
@@ -339,6 +339,9 @@ function define(core) {
     }
     const typed = record.typed;
     const held = typed.held;
+    // The repeats of a Space spent after held keys are spent too, until another key or a new press.
+    if (typed.spent_space && event.repeat && token === "<Space>") return true;
+    typed.spent_space = false;
     // The one-shot normal chord arms the commands feature's walk, as it does in the web page's mode.
     if (core.normal_once_keys?.(win).includes(token)) {
       drop_held(typed);
@@ -358,7 +361,7 @@ function define(core) {
     if (row_after_held === undefined) {
       drop_held(typed);
       // On a web page this Space opens a hold of the group. The claim has no hold, and the mode's own Space must not play the video in its place.
-      if (held && token === "<Space>") return true;
+      if (held && token === "<Space>") return (typed.spent_space = true);
       if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
         return true;

@@ -315,6 +315,16 @@ test("a Space after held keys does nothing but end them, and the next Space play
     prevented_of(w, " ");
     assert.deepEqual(w.asked().slice(before).map((sent) => plain(sent.data).action), ["play_pause"], `${held}: the mode's own Space`);
   }
+  // Held down, it repeats, and only a new press is the mode's own Space, whose own repeats run as before.
+  const down = world();
+  await down.enter();
+  const at_start = down.asked().length;
+  prevented_of(down, "x ");
+  for (let press = 0; press < 3; press++) assert.equal(down.type(" ", { repeat: true }).prevented, true, "the page sees no repeat");
+  assert.equal(down.asked().length, at_start);
+  prevented_of(down, " ");
+  down.type(" ", { repeat: true });
+  assert.equal(down.asked().length, at_start + 2);
   // A Space that the table binds after the held key still runs its row or path.
   const bound = world({ table: { rows: [{ keys: ["a", "<Space>"], action: "mute" }], pass: ["x <Space>"] } });
   await bound.enter();
