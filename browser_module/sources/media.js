@@ -134,6 +134,8 @@ function define(core) {
   // A skip needs a site player that offers one, and no page here has one, so it says so as a web page without one does.
   function act(browser, { action, value, times }, options) {
     if (times !== undefined && !COUNTED_VALUES.includes(value)) return Promise.resolve({ notice: "media_count_refused" });
+    // A percent has nothing to go to without its count, and the web page refuses it as `missing <times>`.
+    if (action === "seek" && value === "percent" && times === undefined) return Promise.resolve({ notice: "media_count_refused" });
     if (action === "skip") return Promise.resolve({ notice: value === "previous" ? "media_no_previous" : "media_no_next" });
     if (action === "quality") return Promise.resolve({ notice: "media_no_quality" });
     return ask_frame_script(browser, { action, value, times, gesture: options.gesture, reader_only: options.reader_only }).then((result) => notice_of(action, result));

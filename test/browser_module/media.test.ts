@@ -122,6 +122,17 @@ test("a count on a media key with no step word is refused as the web page refuse
   assert.deepEqual(notices(), [{ tab_id: 1, notice: "media_count_refused" }]);
 });
 
+test("a one-shot percent seek with no count is refused and asks nothing, and with a count it asks", async () => {
+  const { key, asked, notices } = world();
+  key({ action: "seek", value: "percent" });
+  await turns();
+  assert.equal(asked().length, 0);
+  assert.deepEqual(notices(), [{ tab_id: 1, notice: "media_count_refused" }]);
+  key({ action: "seek", value: "percent", times: 50 });
+  await turns();
+  assert.equal(asked().length, 1);
+});
+
 test("a reply from another browser or document, or of a shape the frame script never sends, is no answer", async () => {
   const forged: ((each: World, sent: Sent) => void)[] = [
     (each, sent) => each.answer(sent, { result: { acted: 1, state: shown_state } }, each.b.browser),
