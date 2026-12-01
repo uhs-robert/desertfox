@@ -1052,11 +1052,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // An extension with no mark row clears a selection at its range start, so the keys act on the marks only when it sends one.
       const start_keys = marks.length > 0 && core.sidebar_keys_for(win, MARK) ? core.sidebar_keys_for(win, VISUAL) : undefined;
       if (!start_keys) return false;
-      // The sidebar's own held key (g of gg) counts as a range prefix only when the range table opens a group with it.
+      // The sidebar's own held key (g of gg and gt) is a range prefix only when the range table opens a group with it. Its pair is the sidebar's when the sidebar's table binds it (gg), and runs as without marks when normal mode binds it (gt).
       const sidebar_first = record.pending !== undefined && core.tab_range_row(win, [record.pending])?.prefix ? record.pending : undefined;
       const first = record.pending ?? held;
       const pair = first === undefined ? undefined : core.tab_range_row(win, [first, token]);
-      const stray = pair?.kind !== "act" && (held !== undefined || (sidebar_first !== undefined && !core.sidebar_row(win, [sidebar_first, token])));
+      const stray = pair?.kind !== "act" && (held !== undefined || (sidebar_first !== undefined && !core.sidebar_row(win, [sidebar_first, token]) && (fall_missing || tree_node_at(win, [sidebar_first, token]) === undefined)));
       if (stray) {
         drop_held(record);
         return true;

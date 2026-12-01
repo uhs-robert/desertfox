@@ -3274,6 +3274,23 @@ test("with marks a key after the first key of a two-key row that the row does no
   assert.deepEqual(env.kinds(), [], "gg started a range");
 });
 
+test("with marks a pair that normal mode binds runs as without marks: gt and 3gt reach the walk, and gd stays spent", async () => {
+  const written = range_state({ tree: ONCE_TREE, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }] });
+  const env = marks_setup({ written });
+  const runs = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: unknown }[]).filter((message) => message.kind === "run").map((message) => message.args);
+  env.at("t1", "t3");
+  env.press("Space");
+  env.press("g");
+  assert.ok(env.press("t").prevented);
+  assert.deepEqual(runs(), [{ keys: "g t", count: 0 }]);
+  press_all(env.press, "3gt");
+  assert.deepEqual(runs().at(-1), { keys: "g t", count: 3 });
+  env.press("g");
+  env.press("d");
+  await settle();
+  assert.deepEqual([runs().length, env.kinds(), env.removed], [2, [], []], "gd acted");
+});
+
 test("the first key of a two-key tab row with marks shows as the range's pending key until its second key, a key off the row or a focus move", async () => {
   const ends: [string, (env: ReturnType<typeof marks_setup>) => unknown][] = [
     ["wm", (env) => env.press("m")],

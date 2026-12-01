@@ -12,6 +12,7 @@ import {
 import type { KeyEventLike } from "../src/shared/keys/index.ts";
 import type { CompiledKeymap, KeymapConfig, TreeLeaf } from "../src/shared/index.ts";
 import { capture_branch } from "../src/shared/prefix_tree.ts";
+import { with_resolved_modes } from "../src/shared/keys/mode_parents.ts";
 import { default_layer_of, merge_keymaps } from "../src/background/keymap_merge.ts";
 
 const tokens_of = (sequence: string) => parse_sequence(sequence).tokens;
@@ -449,12 +450,26 @@ test("matcher: in a tab range a key a group does not bind is spent, not retried 
   assert.equal(leaf_id(matcher.feed("tab_visual", "y")), "pending");
 });
 
-test("matcher: other modes keep the retry of a key a group does not bind", () => {
+test("matcher: in a tab range a normal leaf still runs behind the leave step, and a stray key after its prefix is spent", async () => {
+  await import("../src/background/command_modules.ts");
+  const { compile_config } = await import("../src/background/compile.ts");
+  const { empty_config } = await import("../src/shared/config/config_load.ts");
+  const { DEFAULT_KEYMAP } = await import("../src/shared/keys/default_keymap.ts");
+  const { registry } = await import("../src/shared/registry/builtin.ts");
+  const { compiled } = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: [], containers: [] } });
+  const matcher = create_matcher(with_resolved_modes(compiled));
+  matcher.feed("tab_visual", "g");
+  const leaf = matcher.feed("tab_visual", "t");
+  assert.ok(leaf.kind_ === "match" && leaf.leaf.steps.some((step) => step.leave), "gt is no leaf behind the leave step");
+  matcher.feed("tab_visual", "w");
+  assert.deepEqual(matcher.feed("tab_visual", "d"), { kind_: "no_match", ended_: true });
+});
+
+test("matcher: normal mode keeps the retry of a key a group does not bind", () => {
   const matcher = matcher_for(RANGE_KEYMAP);
   matcher.feed("normal", "z");
   assert.equal(leaf_id(matcher.feed("normal", "J")), "tab.next");
-  matcher.feed("tab_visual", "z");
-  assert.equal(leaf_id(matcher.feed("tab_visual", "d")), "tab.close", "a count or no prefix is no stray key, and a normal leaf group still matches");
+  assert.equal(leaf_id(matcher.feed("tab_visual", "d")), "tab.close", "no prefix is typed, so a first key runs");
 });
 
 test("matcher: a user Space child wins over the hold", () => {
