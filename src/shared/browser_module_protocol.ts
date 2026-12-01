@@ -398,7 +398,7 @@ export type ItemKeyRow = { keys: string[]; op: ItemKeyOp };
 export type ItemKeys = Partial<Record<ItemKeyMode, ItemKeyRow[]>>;
 // The keymap modes the module matches on a surface of its own, one closed op list per mode. The module maps each op to an action of its own table, so a row never names a key to type or an element to act on. Rows may be chords and run up to MAX_SEQUENCE_KEYS tokens, the depth the shared matcher walks in the tree.
 // `popup` walks Firefox's menus and panels: the moves are the arrow keys and Home and End there, `activate` is Enter, `close` closes the menu and `which_key` shows the mode's root list. A row that binds `<Enter>` to `activate` or `<Escape>` to `close` leaves the key to Firefox, whose own Enter and Escape do that and more (Escape closes one submenu level).
-// `devtools` is for the DevTools lists and trees: the moves go to another row, `collapse` and `expand` fold one, and the other ops are the actions of the pushed DevTools table (DEVTOOLS_ACTIONS) by a name each. No surface reads its rows yet.
+// `devtools` is for the DevTools lists and trees: the moves go to another row, `collapse` and `expand` fold one, and the other ops are the actions of the pushed DevTools table (DEVTOOLS_ACTIONS) by a name each. A module that does not know the mode runs the pushed table.
 export const KEYMAP_MODE_OPS = {
   popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"],
   devtools: ["down", "up", "collapse", "expand", "first", "last", "hints", "visual", "search_focus", "search_next", "search_prev", "tool_next", "tool_prev", "tab_next", "tab_prev", "cmdline", "which_key"],
@@ -519,13 +519,15 @@ export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"] as const;
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 // `keymap_modes` holds each keymap mode's panels, apart from `modes` so a mode may share a set's name: `root`, which `show_root_list(win, "keymap:<name>")` draws, and the prefix panels keyed by path, which a feature picks with the source `keymap:<name>` of `set_pending_keys`. An older module ignores the field.
-// `WHICH_KEY_ROOT_MODES` are the modes that hold a root list there, with no panels of their own. Their rows come from their own tables, not from `keymap_modes` rows. `devtools` is a keymap mode too, and its list still comes from the pushed DevTools table. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
+// `WHICH_KEY_ROOT_MODES` are the modes that hold a root list there, with no panels of their own. Their rows come from their own tables, not from `keymap_modes` rows. `devtools` is a keymap mode too, and its list comes from the pushed DevTools table, for a module that does not run the rows. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
 // A module refuses a whole table with more than MAX_WHICH_KEY_KEYMAP_MODES names.
 export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools"] as const;
 export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
+// The list of the state's `devtools` rows, the eighth and last name that an older module accepts. It reads a name it does not know whole and never draws it, so only a module that runs the rows draws it, in place of the pushed table's `devtools` list. A ninth name makes an older module refuse the whole table.
+export const DEVTOOLS_ROWS_LIST = "devtools_rows";
 export const MAX_WHICH_KEY_KEYMAP_MODES = 8;
 export type WhichKeyModePanels = { root?: WhichKeyTablePanel; panels: Record<string, WhichKeyTablePanel> };
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode, WhichKeyModePanels>> };
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST, WhichKeyModePanels>> };
 // The default table is about 26 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 256;
@@ -1058,7 +1060,8 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (value.keymap_modes !== undefined) {
     if (!is_record(value.keymap_modes)) return undefined;
     keymap_modes = {};
-    for (const name of [...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES]) {
+    const names: (KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST)[] = [...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES, DEVTOOLS_ROWS_LIST];
+    for (const name of names) {
       const given = value.keymap_modes[name];
       if (given === undefined) continue;
       const mode_panels = is_record(given) ? which_key_panels_of(given.panels, MAX_WHICH_KEY_MODE_PANELS) : undefined;

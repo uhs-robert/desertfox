@@ -16,7 +16,7 @@ The `caret`, `visual` and `cmdline` rows bind placeholder commands that refuse u
 
 The Locked pages column of the normal table marks the keys that also work on pages DesertFox cannot reach, such as about:addons, when the browser module is installed. A key that prompts there opens the address bar with `df ` and the command typed in. The column comes from the same derivation as the module's key tree (`src/shared/browser_module_scope.ts`). It covers pages with no page code. With `browser_module_pages` on, the PDF viewer and Reader View run DesertFox's own page code, so the keys of the tables work there, not only the marked ones, except the routes `LOCKED_PAGE_ROUTES` refuses (see [Page code on locked pages](design/browser_module.md#page-code-on-locked-pages)). While it is off, a hint key there shows a notice once per page that names the setting. On about:preferences, about:addons, about:downloads and about:config the module labels the page itself for a plain click (`f`), a new or background tab (`F`) and a link copy (`;yl`) (see [Hints on Firefox's own pages](design/browser_module.md#hints-on-firefoxs-own-pages)). With a module that has the hover, double click and download actions, `;h`, `;2` and `;d` variants such as `;hb`, `;2b` and `;dl` work on those pages too: a hover runs at once, and a double click or a download marks the element and waits for your Enter. With a module that has the text copy actions, `;yt`, `;yh` and `;yc` copy a box's text, its markup or its CSS selector there, up to 64 KB, and `;yi` copies a loaded picture, up to 8 MB (on a start page or a restricted site, not one from another site unless the site allows it by CORS). The module copies it to the clipboard itself, so these yanks skip registers on those pages (on the PDF viewer and Reader View the page code runs them and fills the registers). With a module that has the frame hints, `;ff`, `;hf` and `;yf` focus, hover and copy the address of a frame there, and `gF` and `;fF` take the focus back to the page. With a module that has `hint_inspect`, `;of` opens the inspector on a frame there. `;u` (hint a CSS selector) does not work on locked pages. On other about: pages a hint key shows a notice that hints do not run there. Find (`/`, `?`, `*`, `#`, `n`, `N`) works there through Firefox's own Finder, which differs from the page's find: the text is typed in the command line panel and searched on Enter, it is plain text with no regular expression and no smart case, a toast shows the place (`3/12`), `*` and `#` read the selected text of a parent-process about: page only, and a private tab is refused (see [Find on locked pages](design/browser_module.md#find-on-locked-pages)).
 
-With the browser module installed, `;c` labels the controls of Firefox itself (toolbars, tabs, menus, permission prompts, the downloads panel, dialogs, the Library and Page Info), and `j`, `k`, `h` and `l` walk open menus and panels as the arrow keys do. Only `;c` has a row below, because the walk letters are fixed. A hint pick that grants something, such as Allow on a permission prompt or opening a download, marks the control and waits for you to press Enter. A script cannot press it for you. See [the browser module design](design/browser_module.md#popup-walk).
+With the browser module installed, `gB` labels the controls of Firefox itself (toolbars, tabs, menus, permission prompts, the downloads panel, dialogs, the Library and Page Info), and `j`, `k`, `h` and `l` walk open menus and panels as the arrow keys do. Only `gB` has a row below, because the walk letters are fixed. A hint pick that grants something, such as Allow on a permission prompt or opening a download, marks the control and waits for you to press Enter. A script cannot press it for you. See [the browser module design](design/browser_module.md#popup-walk).
 
 `<A-o>` in the `browser` table is the one-shot normal prefix (`mode.normal_once`). It works in every mode a web page has, a field and ignore mode included: the next whole key sequence, count and multi-key keys included, runs as a normal-mode command, and the which-key panel lists the normal keys at once. The frame then goes back to its mode, and a command that opens a mode (`v`, `f`, `:`) goes back when that mode ends, focusing the field again. In hint mode it ends the session first, and in the command line it closes the line and drops its text. Escape or `<A-o>` again drops it. A localized Firefox can give one of its menus the access key O. That menu can then take Alt+O where DesertFox does not catch the key first, such as about: pages and the address bar. Rebind the prefix in the `browser` table then.
 
@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 603 (normal 302, media 26, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 621 (normal 302, media 26, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -544,6 +544,29 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `G` | `popup_move last` | Last item |
 | `<Enter>` | `popup_activate` | Activate the item |
 | `<Escape>` | `popup_close` | Close the menu |
+| `?` | `help.whichkey` | Show the keys |
+
+### devtools
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `j` | `devtools_move down` | Next row |
+| `k` | `devtools_move up` | Previous row |
+| `h` | `devtools_move collapse` | Collapse the row |
+| `l` | `devtools_move expand` | Expand the row |
+| `gg` | `devtools_move first` | First row |
+| `G` | `devtools_move last` | Last row |
+| `f` | `devtools_hints` | Hints |
+| `;` | `devtools_hints` | Hints |
+| `v` | `devtools_visual` | Start visual mode |
+| `/` | `devtools_search focus` | Search the Inspector |
+| `n` | `devtools_search next` | Next match |
+| `N` | `devtools_search prev` | Previous match |
+| `gt` | `devtools_tool next` | Next tool |
+| `gT` | `devtools_tool prev` | Previous tool |
+| `J` | `tab.next` | Next tab |
+| `K` | `tab.prev` | Previous tab |
+| `:` | `cmdline.open` | Command line |
 | `?` | `help.whichkey` | Show the keys |
 
 ### hint

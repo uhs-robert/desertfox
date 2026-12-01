@@ -140,6 +140,7 @@
     const MAX_WHICH_KEY_MODE_PANELS = 16;
     const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
     const MAX_KEYMAP_MODES = 8;
+    const DEVTOOLS_ROWS_LIST = "devtools_rows";
     const KEYMAP_MODE_NAME = /^[a-z][a-z_]{0,23}$/;
     const MAX_WHICH_KEY_ROWS = 80;
     const MAX_WHICH_KEY_TITLE_PARTS = 8;
@@ -229,6 +230,11 @@
         if (!set || given.root !== void 0 && !mode_root) return void 0;
         keymap_panels.set(name, set);
         if (mode_root) keymap_roots.set(name, mode_root);
+      }
+      if (keymap_panels.has(DEVTOOLS_ROWS_LIST)) {
+        keymap_panels.set("devtools", keymap_panels.get(DEVTOOLS_ROWS_LIST));
+        keymap_roots.delete("devtools");
+        if (keymap_roots.has(DEVTOOLS_ROWS_LIST)) keymap_roots.set("devtools", keymap_roots.get(DEVTOOLS_ROWS_LIST));
       }
       const media = value.media === void 0 ? void 0 : read_panel(value.media);
       if (value.media !== void 0 && !media) return void 0;

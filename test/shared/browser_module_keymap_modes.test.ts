@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, KEYMAP_MODE_FEATURES, KEYMAP_MODE_NAMES, KEYMAP_MODE_OPS, MAX_SEQUENCE_KEYS, MAX_WHICH_KEY_KEYMAP_MODES, WHICH_KEY_ROOT_MODES, keymap_modes_of, validate_module_state, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, DEVTOOLS_ROWS_LIST, KEYMAP_MODE_FEATURES, KEYMAP_MODE_NAMES, KEYMAP_MODE_OPS, MAX_SEQUENCE_KEYS, MAX_WHICH_KEY_KEYMAP_MODES, WHICH_KEY_ROOT_MODES, keymap_modes_of, validate_module_state, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { rows_matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
 import { BAD_POPUP_TABLES } from "../support/keymap_mode_rows.ts";
@@ -63,7 +63,7 @@ test("the which-key table keeps the root list of each other mode, a bad one fail
   const keymap_modes = Object.fromEntries(WHICH_KEY_ROOT_MODES.map((name) => [name, { root, panels: {} }]));
   assert.deepEqual(which_key_table_of({ ...table, keymap_modes })?.keymap_modes, keymap_modes);
   assert.equal(which_key_table_of({ ...table, keymap_modes: { ...keymap_modes, sidebar: { root: { ...root, rows: [] }, panels: {} } } }), undefined);
-  assert.ok(new Set([...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES]).size <= MAX_WHICH_KEY_KEYMAP_MODES);
+  assert.ok(new Set([...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES, DEVTOOLS_ROWS_LIST]).size <= MAX_WHICH_KEY_KEYMAP_MODES);
 });
 
 test("the rows walk in the shared matcher: a sequence waits, a match gives its op, a stray key matches nothing, and digits are plain keys", () => {

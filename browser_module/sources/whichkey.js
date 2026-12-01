@@ -43,6 +43,7 @@ function start(win, core, undo) {
   const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
   // Keymap mode panels are read by any mode name, so a mode added later draws with no change here. The cap and the name rule bound what a state can make this file hold.
   const MAX_KEYMAP_MODES = 8;
+  const DEVTOOLS_ROWS_LIST = "devtools_rows";
   const KEYMAP_MODE_NAME = /^[a-z][a-z_]{0,23}$/;
   const MAX_WHICH_KEY_ROWS = 80;
   const MAX_WHICH_KEY_TITLE_PARTS = 8;
@@ -144,6 +145,12 @@ function start(win, core, undo) {
       if (!set || (given.root !== undefined && !mode_root)) return undefined;
       keymap_panels.set(name, set);
       if (mode_root) keymap_roots.set(name, mode_root);
+    }
+    // The extension sends the lists of the DevTools rows under a name of their own, which an older module never draws. Here they replace the pushed table's lists under `devtools`, the source that the row walk reports.
+    if (keymap_panels.has(DEVTOOLS_ROWS_LIST)) {
+      keymap_panels.set("devtools", keymap_panels.get(DEVTOOLS_ROWS_LIST));
+      keymap_roots.delete("devtools");
+      if (keymap_roots.has(DEVTOOLS_ROWS_LIST)) keymap_roots.set("devtools", keymap_roots.get(DEVTOOLS_ROWS_LIST));
     }
     const media = value.media === undefined ? undefined : read_panel(value.media);
     if (value.media !== undefined && !media) return undefined;

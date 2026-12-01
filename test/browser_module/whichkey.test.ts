@@ -658,6 +658,7 @@ test("the feature's copy of the names and limits equals src/shared", () => {
   assert.deepEqual(JSON.parse(/const WHICH_KEY_BORDERS = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_BORDERS);
   assert.equal(constant("MAX_WHICH_KEY_MODE_PANELS"), String(protocol.MAX_WHICH_KEY_MODE_PANELS));
   assert.equal(constant("MAX_KEYMAP_MODES"), String(protocol.MAX_WHICH_KEY_KEYMAP_MODES));
+  assert.match(source, new RegExp(`const DEVTOOLS_ROWS_LIST = "${protocol.DEVTOOLS_ROWS_LIST}";`));
   assert.deepEqual(JSON.parse(/const WHICH_KEY_MODE_SOURCES = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_MODE_SOURCES);
   assert.deepEqual(JSON.parse(/const PENDING_SOURCES = (\[[^\]]*\]);/.exec(source_of("desertfox-browser.js"))![1]!), [...protocol.WHICH_KEY_MODE_SOURCES, ...protocol.KEYMAP_MODE_NAMES.map((name) => `keymap:${name}`)], "the core's list of sources");
   const roles = JSON.parse(/const THEME_ROLES = (\[[^\]]*\]);/.exec(source)![1]!) as string[];
@@ -840,6 +841,25 @@ test("a keymap mode's half-typed keys show its own panel, and show_root_list wit
 });
 
 const rows_of_root = () => TABLE.root!.rows.map((row) => `${row.keys}➜${row.command}`);
+
+test("the lists of the devtools rows replace the pushed table's lists for the source keymap:devtools, and a table without them keeps the pushed lists", () => {
+  const pushed = { root: { title: ["devtools"], rows: [{ keys: "x", command: "Pushed root" }] }, panels: { g: { title: ["+g"], rows: [{ keys: "q", command: "Pushed g" }] } } };
+  const own = { root: { title: ["devtools"], rows: [{ keys: "y", command: "Row root" }] }, panels: { g: { title: ["+g"], rows: [{ keys: "g", command: "First row" }] } } };
+  const show = (core: unknown, win: unknown, which: string) => (core as { show_root_list(win: unknown, which: string): void }).show_root_list(win, which);
+  const drawn = (keymap_modes: Record<string, unknown>) => {
+    const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, keymap_modes } }) });
+    const win = window_of(window);
+    core.set_pending_keys(win, "keymap:devtools", ["g"]);
+    window.run_timers();
+    const panel = shown()?.rows;
+    core.set_pending_keys(win, "keymap:devtools", undefined);
+    show(core, win, "keymap:devtools");
+    return { panel, root: shown()?.rows };
+  };
+  assert.deepEqual(drawn({ devtools: pushed, devtools_rows: own }), { panel: ["g➜First row"], root: ["y➜Row root"] });
+  assert.deepEqual(drawn({ devtools: pushed }), { panel: ["q➜Pushed g"], root: ["x➜Pushed root"] });
+  assert.deepEqual(drawn({ devtools: pushed, devtools_rows: { panels: own.panels } }), { panel: ["g➜First row"], root: undefined }, "a rows list with no root leaves the pushed root out");
+});
 
 test("a keymap mode named devtools keeps its panels and root list apart from the devtools set and the root list", () => {
   const devtools_root = { title: ["devtools"], rows: [{ keys: "x", command: "Mode root" }] };
