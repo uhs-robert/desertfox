@@ -68,7 +68,8 @@ export async function run_cases(context) {
 
   await setup("turn the module on, with the which-key table in its state", async () => {
     await steps.turn_on_module();
-    await poll_until("the state to hold the which-key table", async () => !!(await session_value(STATE_KEY))?.which_key?.panels?.g);
+    // The state from before the module's hello already holds a g panel, without the V row the hello adds. Wait for that row, or the count read below is one short.
+    await poll_until("the state to hold the which-key table after the hello", async () => (await session_value(STATE_KEY))?.which_key?.panels?.g?.rows.some((row) => row.keys === "V"));
     g_rows = (await session_value(STATE_KEY)).which_key.panels.g.rows.length;
     const status = await steps.module_status();
     expect(status.features.includes("desertfox-commands.js"), `the module loaded ${status.features.join(", ")}`);
