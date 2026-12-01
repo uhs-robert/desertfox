@@ -26,7 +26,7 @@ Then turn on both switches and restart Firefox:
 1. In `about:config`, set `desertfox.browser_module.enabled` to true. Create it as a Boolean if it does not exist. Unset means off. This is the kill switch.
 2. In DesertFox, turn on the setting `browser_module` on the settings page or with `:set browser_module true`. It is off by default. It is a consent setting, so a config import cannot turn it on.
 
-The module does nothing until both are on. `browser_module_pages` is on by default and works once `browser_module` is on. It is a consent setting too, so a config import cannot turn it on.
+The module does nothing until both are on. `browser_module_pages` and `browser_module_addons` are on by default and work once `browser_module` is on. They are consent settings too, so a config import cannot turn any of the three on.
 
 While the pref `desertfox.browser_module.enabled` is on, the module also accepts Firefox's hidden-tabs notice (Keep Tabs Hidden) for DesertFox only, so the workspace keys open no notice. That choice stays in Firefox when you turn the pref off.
 
@@ -65,12 +65,13 @@ On a locked page (an `about:` page, the PDF viewer, Reader View, `view-source:`,
 - Hints on locked pages, and `;c`, which labels the controls of Firefox itself: toolbars, tabs, menus, permission prompts, the downloads panel, dialogs, the Library, Page Info, address bar results and sidebar rows. A hint that grants something only marks the control, and you type Enter yourself.
 - Page code in the PDF viewer, Reader View (also `gr`), `view-source:`, the JSON viewer and `blob:` pages, with `browser_module_pages`. Hints, caret and visual mode and item mode work there. In the PDF viewer, DesertFox keys override the viewer's own keys, such as `j` and `k`. `<S-Escape>` turns on ignore mode for the tab, and the viewer gets its own keys back.
 - Zoom in the PDF viewer: `zi`, `zo`, `zm`, `zr` and `z=`. The viewer zooms in its own steps, and `z=` returns to its automatic fit. `zI`, `zO` and a given level are refused there. Run `install.sh` again after an update, or the zoom keys show a notice.
+- Page code on the tab page of another add-on, with `browser_module_addons`. Hints, scrolling, caret mode, find and the command line work there as on a web page, a password manager's page included. A sidebar panel, a toolbar popup and an options page inside `about:addons` get none, and neither does a privileged add-on. Run `install.sh` again after an update that brings this setting.
 - Caret and visual mode, and item mode, on locked `about:` pages and restricted hosts.
 - Sidebar keys: walk rows, counts, hints and which-key for prefixes. In the vertical tab strip, find, mark, move, container keys and ranges. On the Customize page of the sidebar, `j`, `k`, `gg` and `G` move between its controls.
-- Workspaces: the module moves the hidden workspaces of a window into another window when you close the window by other means, such as Firefox's own close button.
+- Workspaces: the module hides the strip label of a tab group whose tabs are all hidden. It also moves the hidden workspaces of a window into another window when you close the window by other means, such as Firefox's own close button.
 - DevTools: `j`, `k`, `h` and `l` in trees, hints, visual mode with `y` to copy, the command line and focus on a bottom-docked DevTools.
 - Menus, panels, select lists, the Library, Page Info, Picture-in-Picture and the print dialog walk with `j`, `k`, `h`, `l`, `G`, `gg` and Enter.
-- Panes (splits): split, unsplit, close both, resize, equal widths and move the focus between the sidebar, page, other pane and DevTools.
+- Panes (splits): split, unsplit, close both, grow or shrink the pane with the focus (`e<`, `e>`, `e-` and `e+`), equal widths and move the focus between the sidebar, page, other pane, DevTools and the panes inside DevTools. `<A-h>`, `<A-j>`, `<A-k>` and `<A-l>` move the focus the same way from anywhere in the window, text fields and the address bar included. In the print dialog the settings and the preview are two panes, and `]]` and `[[` move one sheet of the preview.
 - A status bar in the Firefox window, and a colored edge on the focused region.
 
 ## Settings
@@ -81,6 +82,7 @@ The settings page and `:set` show the full help text of each one.
 | ------------------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `browser_module`         | `false`                          | Lets DesertFox share state with the module and lets the module take keys on locked pages.                                    |
 | `browser_module_pages`   | `true`                           | Needs `browser_module`. Runs DesertFox page code in the PDF viewer, Reader View, view-source, JSON viewer and `blob:` pages. |
+| `browser_module_addons`  | `true`                           | Needs `browser_module` and `browser_module_pages`. Runs DesertFox page code on the tab page of another add-on.               |
 | `browser_bar`            | `true`                           | The status bar in the Firefox window. Needs the module.                                                                      |
 | `browser_bar_left`       | `["mode","pending","recording"]` | Items at the left. Choices: mode, pending, recording, container, scroll, tabs, url.                                          |
 | `browser_bar_right`      | `["container","scroll","tabs"]`  | Items at the right. Same choices. The url is off by default.                                                                 |
@@ -94,7 +96,7 @@ Other settings, such as the font, item mode and `focus_on_load`, work without th
 
 Work from the lightest step to the heaviest. Stop at the first one that fixes the problem.
 
-1. Turn the features off in DesertFox. Turn off `browser_module`, `browser_module_pages` and `browser_bar`. This works while the extension works.
+1. Turn the features off in DesertFox. Turn off `browser_module`, `browser_module_pages`, `browser_module_addons` and `browser_bar`. This works while the extension works.
 2. Turn off the kill switch. If Firefox starts, set `desertfox.browser_module.enabled` to false in `about:config` and restart. If Firefox does not start, add this line to `user.js` in your profile folder:
 
    ```
@@ -110,12 +112,14 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
    ```
 
    Use your Firefox install folder if it is not `/usr/lib/firefox`. This leaves other files in `chrome.d` alone.
+
 4. Remove the loader. Do this only if the loader itself is the problem, and only if the script wrote it. Another tool may need those files. Delete `defaults/pref/autoconfig.js` in the Firefox install folder first, then `mozilla.cfg`, in that order. Never delete `mozilla.cfg` alone: Firefox refuses to start when `autoconfig.js` names a `mozilla.cfg` that is missing.
 
 ## Known gaps
 
-- The Browser Toolbox and the sidebar of another add-on get no keys.
-- Hints run only on a fixed list of `about:` pages, such as `about:preferences`, `about:addons`, `about:config` and `about:downloads`. Every other `about:` page shows "Hints do not run on this page". Examples are `about:memory`, `about:crashes`, `about:profiling`, `about:protections`, `about:logins` and `about:certificate`.
+- The Browser Toolbox gets no keys. The sidebar panel, toolbar popup and options page of another add-on get none of DesertFox's page code.
+- Hints run only on a fixed list of `about:` pages. It covers most pages, such as `about:preferences`, `about:addons`, `about:config`, `about:downloads`, `about:memory`, `about:logins` and `about:cache`. A page that is not on the list shows "Hints do not run on this page". These are pages whose buttons restore a session, delete a profile, restart Firefox or crash a process, pages that only show text, such as `about:license`, `about:compat` (an add-on page), and pages that a later Firefox adds.
+- Where you want arrow keys on a control, an OS-level tool such as `keyd` can turn a held Tab into an arrow-key modifier, for example so that Tab with `h`, `j`, `k` and `l` sends the arrow keys.
 - The loader does not check who owns the module files. Install them with `install.sh`, which sets root as the owner.
 - If the status bar fails to draw, every bar stays off until you restart Firefox.
 - Panes are verified only on Firefox 161.
