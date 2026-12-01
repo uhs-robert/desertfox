@@ -26,7 +26,7 @@ function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] 
     activate: async (id) => void log.push(`activate ${id}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
     send_to_workspace: async (to, ids, name, { follow, whole_group }) => void log.push(`send ${ids.join(",")} of ${to.window_id} to ${name}${whole_group ? " as a group" : ""}${follow ? " and follow" : ""}`),
-    before_close: create_last_tab({ tabs_of: async () => window_tabs.map((one) => ({ ...one, pinned: pinned_ids.includes(one.id) })), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace) }).before_close,
+    before_close: create_last_tab({ tabs_of: async () => window_tabs.map((one) => ({ ...one, pinned: pinned_ids.includes(one.id) })), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
   };
   return { handlers: make_tab_group_handlers(deps), log, deps };
 }

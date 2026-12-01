@@ -22,6 +22,7 @@ function make(windows: Record<number, FakeTab[]>, { has_other = true, switch_fai
       for (const each of windows[window_id]!) each.hidden = closing.includes(each.id);
       return true;
     },
+    close_ended: async () => undefined,
   });
   // Removes the tabs as Firefox does, which closes the window with its last shown tab.
   const remove = (window_id: number, ids: number[]) => async (outcome: CloseOutcome) => {
@@ -148,6 +149,27 @@ test("a repeat of a close under way leaves it counted", async () => {
   assert.equal(await close(1, [2]), "ends_workspace");
 });
 
+test("the end of a close is told once with the ids it closed, when they are free again, and its failure never reaches the caller", async () => {
+  const ended: string[] = [];
+  const last_tab = create_last_tab({
+    tabs_of: async () => [tab(1, { active: true }), tab(2)],
+    show_another: async () => true,
+    close_ended: async (tab_ids) => {
+      ended.push(`${tab_ids.join(",")} closing ${tab_ids.some(last_tab.is_closing)}`);
+      throw new Error("the window is gone");
+    },
+  });
+  assert.equal(await last_tab.before_close(1, [1, 2], async () => "closed"), "closed");
+  await assert.rejects(last_tab.before_close(1, [1], () => Promise.reject(new Error("Invalid tab ID"))), /Invalid tab ID/);
+  const other = held_close();
+  const waiting = last_tab.before_close(1, [1], other.run);
+  await last_tab.before_close(1, [1, 2], async () => undefined);
+  await last_tab.before_close(1, [1], async () => undefined);
+  assert.deepEqual(ended, ["1,2 closing false", "1 closing false", "2 closing false"], "the repeat of 1 ended nothing");
+  other.resolve();
+  await waiting;
+});
+
 // The read answers with the tabs of before the other close ended, as a reply that Firefox wrote first does.
 test("a close that ends during the read of the tabs still counts", async () => {
   const tabs = [tab(1, { active: true }), tab(2), hidden(3)];
@@ -156,6 +178,7 @@ test("a close that ends during the read of the tabs still counts", async () => {
   const { before_close } = create_last_tab({
     tabs_of: () => new Promise((resolve) => reads.push(() => resolve(structuredClone(tabs)))),
     show_another: async (_window_id, closing) => (asked.push(closing.toSorted().join(",")), true),
+    close_ended: async () => undefined,
   });
   const other = held_close();
   const first = before_close(1, [2], other.run);
@@ -182,6 +205,7 @@ test("a close of a hidden tab that begins during the read of the tabs counts, so
       return tabs;
     },
     show_another: async (_window_id, closing) => (asked.push(closing.toSorted().join(",")), true),
+    close_ended: async () => undefined,
   });
   const last_shown = before_close(1, [1], async (outcome) => outcome);
   const other = held_close();

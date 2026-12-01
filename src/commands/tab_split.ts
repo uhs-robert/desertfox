@@ -1,7 +1,7 @@
 import { define } from "../shared/registry/builtin.ts";
 import { browser_last_tab } from "../background/last_tab.ts";
 import { browser_tab_split_deps, focus_other_pane, pair_of, swap_panes } from "../background/tab_split.ts";
-import { browser_module_call, KIND_UNKNOWN, module_is_matched, read_module_hello } from "../background/browser_module_call.ts";
+import { browser_module_call, KIND_UNKNOWN, module_is_matched, NEEDS_MODULE, read_module_hello } from "../background/browser_module_call.ts";
 import type { ModuleArgs, PANE_RESIZE_AXES } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { has_hello_feature, MAX_RESIZE_STEPS, PANE_FOCUS_DIRECTIONS, PANE_MOVE_DIRECTIONS, PANE_REGIONS } from "../shared/browser_module_protocol.ts";
@@ -60,13 +60,10 @@ define("pane.close_both", {
   bridge: false,
   runs_in: "background",
   run: async (ctx) => {
-    const close_in_module = () => pane_call("pane.close_both");
-    // With no module the call refuses, so no workspace may switch before it.
-    if (!(await module_is_matched())) return close_in_module();
+    if (!(await module_is_matched())) throw new RuntimeRefusal(NEEDS_MODULE);
     const { current, other } = await pair_of(browser_tab_split_deps, require_tab_id(ctx));
-    const pair = [current.id, other.id];
-    // The module closes both tabs of the selected split view. A switch of the workspace leaves the pair unselected, and a pane whose close is under way must not close twice.
-    await browser_last_tab.before_close(current.window_id, pair, (outcome, fresh_ids) => (outcome === "ends_workspace" || fresh_ids.length < pair.length ? browser.tabs.remove(fresh_ids) : close_in_module()));
+    // Not the module's own close: it answers while a page still asks whether to leave, and the rule needs to know when the close has ended.
+    await browser_last_tab.before_close(current.window_id, [current.id, other.id], (_outcome, fresh_ids) => browser.tabs.remove(fresh_ids));
   },
 });
 
