@@ -81,8 +81,8 @@ export async function read_page_rect(ports: PageRectPorts, tab: CaptureTab): Pro
     if (read.error === NEEDS_MODULE) return { rect: undefined };
     throw new RuntimeRefusal(KIND_UNKNOWN.includes(read.error) ? `${NO_PAGE_SIZE}. Update the browser module` : read.error);
   }
-  // A reload keeps the address and an address change keeps the document, so both count.
-  const page_stands = async (): Promise<boolean> => (await ports.url_of(tab.id)) === tab.url && (await ports.document_of(tab.id)) === document_id;
+  // A reload keeps the address and an address change keeps the document, so both count. Two unknown ids say nothing.
+  const page_stands = async (): Promise<boolean> => document_id !== undefined && (await ports.url_of(tab.id)) === tab.url && (await ports.document_of(tab.id)) === document_id;
   return { rect: parse_page_box(read.value), page_stands };
 }
 

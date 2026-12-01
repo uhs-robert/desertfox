@@ -12,7 +12,7 @@ const PREFIX = "desertfox-browser-module:page-box-";
 type Reply = { ok: boolean; error?: string; value?: string };
 type Core = { shut_down(): void; share_content_pages(route: unknown): void };
 type Principal = { isSystemPrincipal: boolean; isContentPrincipal?: boolean; addonId?: string | null; spec: string; precursorPrincipal?: Principal | null };
-type Page = { principal: Principal | null; uri?: string; tab_uri?: string; inner?: number; global_inner?: number; content_window?: unknown; remote?: boolean };
+type Page = { principal: Principal | null; uri?: string; tab_uri?: string; inner?: number; content_window?: unknown; remote?: boolean };
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const content = (spec: string, more: Partial<Principal> = {}): Principal => ({ isSystemPrincipal: false, isContentPrincipal: true, addonId: null, spec, ...more });
@@ -56,8 +56,8 @@ function world({ private_window = false, private_access = false, hosts = true } 
   if (hosts) core.share_content_pages({ labels: () => undefined, refuses: () => false, excluded_host: (host: string) => ACCOUNT_HOST.test(host) });
   const tracker = (window.win as unknown as { ChromeUtils: { importESModule(url: string): { ExtensionParent: { apiManager: { global: { tabTracker: { getId(tab: unknown): number } } } } } } }).ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent.apiManager.global.tabTracker;
   const ids = { a: tracker.getId(a.tab), b: tracker.getId(b.tab) };
-  const show = (tab: { browser: unknown }, { principal, uri = principal?.spec ?? "", tab_uri = uri, inner = 10, global_inner = inner, content_window = null, remote = true }: Page) =>
-    Object.assign(tab.browser as object, { currentURI: { spec: tab_uri, scheme: tab_uri.split(":")[0] }, contentWindow: content_window, isRemoteBrowser: remote, innerWindowID: inner, browsingContext: { currentWindowGlobal: { documentPrincipal: principal, documentURI: { spec: uri }, innerWindowId: global_inner } } });
+  const show = (tab: { browser: unknown }, { principal, uri = principal?.spec ?? "", tab_uri = uri, inner = 10, content_window = null, remote = true }: Page) =>
+    Object.assign(tab.browser as object, { currentURI: { spec: tab_uri, scheme: tab_uri.split(":")[0] }, contentWindow: content_window, isRemoteBrowser: remote, innerWindowID: inner, browsingContext: { currentWindowGlobal: { documentPrincipal: principal, documentURI: { spec: uri } } } });
   const show_parent = (tab: { browser: unknown }, content_window: unknown = page_window(), principal = content("about:robots")) => show(tab, { principal, remote: false, content_window });
   const show_web = (tab: { browser: unknown }, spec = "https://addons.mozilla.org/", inner = 10) => show(tab, { principal: content(spec), inner });
   let next_id = 0;
@@ -211,9 +211,9 @@ test("a host that only looks like an account host is read, and with no host list
   assert.equal((await bare.ask({ tab_id: bare.ids.a })).ok, true);
 });
 
-test("a tab whose shown document is not the one its principal belongs to is not read", async () => {
-  const { a, ids, ask, show } = world();
-  show(a, { principal: content("https://addons.mozilla.org/"), inner: 11, global_inner: 10 });
+test("a tab with no document is not read", async () => {
+  const { a, ids, ask, show_web } = world();
+  Object.assign(show_web(a), { browsingContext: { currentWindowGlobal: null } });
   assert.deepEqual(await ask({ tab_id: ids.a }), refused(REFUSED.changing));
 });
 

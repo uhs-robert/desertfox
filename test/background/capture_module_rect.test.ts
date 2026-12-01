@@ -124,3 +124,10 @@ test("a navigation before the rect is asked counts too, since the key was for th
   await refused(world.run(), /The page changed/);
   assert.equal(world.log.copied, 0);
 });
+
+test("a tab whose document has no id gets no image, because a reload there goes unseen", async () => {
+  const world = fake();
+  world.state.document = undefined;
+  await refused(world.run(), /The page changed/);
+  assert.equal(world.log.copied, 0);
+});

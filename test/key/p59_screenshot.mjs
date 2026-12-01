@@ -324,6 +324,9 @@ export async function run_cases(context) {
     same(image.colors, band_colors, "the bands");
   }
   await run_case("pC on about:robots, in the parent process, copies the part below the fold too, zoomed or not", async () => {
+    await home("shot_robots_full");
+    await open_tab("about:robots");
+    await focus_page();
     await lay_bands();
     await expect_bands("pC on about:robots");
     on_teardown(() => in_background(`browser.tabs.query({ url: "about:robots" }).then((tabs) => Promise.all(tabs.map((tab) => browser.tabs.setZoom(tab.id, 1))))`));
