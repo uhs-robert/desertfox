@@ -59,6 +59,11 @@ function groups_list(group_names: Record<string, string>): string {
 
 const NOT_MODES = ["group_names", "search_keys", "container_keys", "site_keys", "modifiers", "mode_parents"];
 
+const listed = (keys: readonly string[]): string => {
+  const codes = keys.map(code);
+  return codes.length > 1 ? `${codes.slice(0, -1).join(", ")} and ${codes.at(-1)}` : codes.join("");
+};
+
 // One line for the keys a child mode takes from its parent: listing them would repeat the parent's table.
 function parent_line(mode: KeymapMode, keymap: KeymapConfig): string {
   const link = keymap.mode_parents?.[mode];
@@ -66,9 +71,9 @@ function parent_line(mode: KeymapMode, keymap: KeymapConfig): string {
   const runs = link.leave ? `switches to ${link.parent} mode first and then runs as there` : `runs as in ${link.parent} mode`;
   // After a leave step a key runs in the parent mode, where the compile already checked it, so only a link without one filters.
   const filter = link.leave ? "" : ` A key of ${link.parent} mode comes here only when each command of the key runs in ${mode} mode.`;
-  const unbound = Object.entries(keymap[mode] ?? {}).flatMap(([key, binding]) => (binding === null ? [code(key)] : []));
-  const listed = unbound.length > 1 ? `${unbound.slice(0, -1).join(", ")} and ${unbound.at(-1)}` : unbound[0];
-  const blocks = listed ? ` This mode unbinds ${listed}.` : "";
+  const unbound = Object.entries(keymap[mode] ?? {}).flatMap(([key, binding]) => (binding === null ? [key] : []));
+  const blocks = unbound.length > 0 ? ` This mode unbinds ${listed(unbound)}.` : "";
+  if (link.only) return `\n\nOf ${link.parent} mode, only ${listed(link.only)} also work here: each ${runs}.${filter}${blocks}`;
   return `\n\nEvery key of ${link.parent} mode that this table does not bind also works here: it ${runs}.${filter}${blocks}`;
 }
 

@@ -1,6 +1,6 @@
 // The one-shot media keys on locked pages (browser_module/desertfox-media.js): on a restricted host (a test host that network.dns.localDomains points at this piece's server) ap plays a video with sound, which Firefox allows only from user input, and as, aV, al, aP, af, ]v, ;m and ;ym act on the page's media.
 // Reader View runs DesertFox's page code, which cannot reach the video, so ap there goes through the module too.
-// The media mode (aa, ;M) runs on the restricted host from the module's key claim: its keys act, a hint key from the mode keeps it, a line key such as tM reaches the normal walk, and Escape, a tab switch, a load and the last video leaving the page end it with nothing left claimed.
+// The media mode (aa, ;M) runs on the restricted host from the module's key claim: its keys act, a hint key from the mode keeps it, the normal keys outside its list reach the page, and Escape, a tab switch, a load and the last video leaving the page end it with nothing left claimed.
 // A macro records the mode's keys there (`macro.mode_step`) and replays them in the mode (`macro.mode_replay_step`).
 import { createServer } from "node:http";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
@@ -252,10 +252,6 @@ export async function run_cases(context) {
     await sleep(300);
     await press_keys("-k", "space");
     await poll_until("the video to pause", async () => (await video("sound")).paused === true, { timeout_ms: 5000 });
-    // A second aa keeps the mode.
-    await press_keys("a", "a");
-    await sleep(300);
-    expect(await media_marked(), "a second aa ended the mode");
     await press_keys("-k", "Escape");
     await mode_gone("Escape");
     const before = (await video("sound")).time;
@@ -300,12 +296,45 @@ export async function run_cases(context) {
     expect(await media_marked(), "the mode went on");
   });
 
-  await tab_case("tM in the media mode opens the command line panel with tab.move --offset= typed in, as it does out of the mode", async () => {
+  // Each keydown the page sees, with its auto-repeats left out.
+  const watch_page_keys = () => in_selected_page(`(win) => { const root = win.document.documentElement; root.dataset.seen = ""; win.addEventListener("keydown", (event) => { if (!event.repeat && event.key !== "Shift") root.dataset.seen += event.key; }); return true; }`);
+  const page_keys = () => in_selected_page(`(win) => win.document.documentElement.dataset.seen`);
+
+  await tab_case("in the media mode a, s, t, W and [ reach the page and run nothing, and : opens the line", async () => {
     await open_media();
     await enter_media();
-    await press_keys("t", "M");
-    await panel.wait_open("tM in the media mode");
-    await poll_until("the line to start with tab.move --offset=", async () => (await panel.line_text())?.startsWith("tab.move --offset=") === true);
+    await watch_page_keys();
+    await press_keys("t", "M", "s", "W", "a", "a", "[", "v");
+    await poll_until("the page to get the keys", async () => (await page_keys()) === "tMsWaa[v", { timeout_ms: 5000 });
+    expect(await media_marked(), "the mode ended");
+    await press_keys(":");
+    await panel.wait_open(": in the media mode");
+  });
+
+  await tab_case("a held ; and the keys of a path never reach the page, ;ym labels the media, and a key that breaks the path runs its own", async () => {
+    await open_media();
+    await enter_media();
+    await watch_page_keys();
+    await press_keys(";", "y", "d");
+    await poll_until("d to reach the page", async () => (await page_keys()) === "d", { timeout_ms: 5000 });
+    await press_keys("3", ";", "y", "l");
+    await poll_until("15 s in, as the count waits for the l", async () => (await video("sound")).time >= 15, { timeout_ms: 5000 });
+    await start_hints([";", "y", "m"], ";ym from the mode");
+    await press_keys("-k", "Escape");
+    await poll_until("the labels to go", async () => (await chrome(label_count)) === 0, { timeout_ms: 5000 });
+    expect(await media_marked(), "the mode ended");
+    expect((await page_keys()) === "d", "the page saw a key of a path");
+  });
+
+  await tab_case("a half-typed ; is gone once the focus went to the address bar and back, so m mutes", async () => {
+    await open_media();
+    await enter_media();
+    await press_keys(";");
+    await chrome(`(async () => { ${W}.gURLBar.focus(); })()`);
+    await focus_page();
+    await press_keys("m");
+    await poll_until("muted", async () => (await video("sound")).muted === true, { timeout_ms: 5000 });
+    expect((await chrome(label_count)) === 0, ";m ran");
   });
 
   await tab_case("aa on a page with no video says so and starts nothing", async () => {

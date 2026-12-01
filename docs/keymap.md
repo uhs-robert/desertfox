@@ -410,7 +410,7 @@ Which-key group names:
 | `r` | `media loop` | Toggle loop |
 | `i` | `media info` | Show the time, speed, quality and volume |
 
-Every key of normal mode that this table does not bind also works here: it runs as in normal mode. A key of normal mode comes here only when each command of the key runs in media mode. This mode unbinds `aa`.
+Of normal mode, only `f`, `:`, `A`, `;M`, `;m` and `;ym` also work here: each runs as in normal mode. A key of normal mode comes here only when each command of the key runs in media mode.
 
 ### item
 

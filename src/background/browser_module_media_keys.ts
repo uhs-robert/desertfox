@@ -1,7 +1,7 @@
 // The media mode's keys on a locked page, for the state's `media_keys` (see docs/design/browser_module.md, "Media on locked pages"). The module runs the mode from this table, so a remap in the keymap's `media` mode reaches it.
 
 import type { MediaKeyAction, MediaKeyRow, MediaKeyValue, MediaKeys, ScopeTree, ScopeNode } from "../shared/browser_module_protocol.ts";
-import { MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MAX_SIDEBAR_KEY_TOKENS, MEDIA_KEY_ACTIONS, MODULE_MEDIA_VALUES, media_keys_of } from "../shared/browser_module_protocol.ts";
+import { MAX_MEDIA_KEY_ROWS, MAX_SIDEBAR_KEY_TOKENS, MEDIA_KEY_ACTIONS, MODULE_MEDIA_VALUES, media_keys_of } from "../shared/browser_module_protocol.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { resolve_mode_parents } from "../shared/keys/mode_parents.ts";
 import { current_keymap } from "../shared/prefix_tree.ts";
@@ -43,23 +43,15 @@ const scope_paths = (node: ScopeNode, keys: string[], into: string[]): string[] 
   return into;
 };
 
-// What the media mode leaves to the module's normal walk. A first key whose group mostly runs in the web page's media mode passes whole: the hints (`;`, `f`) and the line keys (`:`, `A`). The walk takes the whole group under it, so a key of the group that the web mode leaves out (`;fF`, `;fe`) runs here as well. Any other key that the web mode runs as a two-key path (`sh`, `tM`, `Wh`) passes as that exact path, so the rest of its group (`Wc`, `td`) stays the page's. A first key of the mode's own section or of a row stays the mode's.
-function pass_keys_of(tree: ScopeTree | undefined, media: TreeNode, own: ReadonlySet<string>): string[] {
+// The full key paths the media mode leaves to the module's normal walk: the keys of the web page's media mode that the walk runs on a locked page. No path covers a whole group, so a key the web mode leaves out (`;fF`) stays the page's. A first key of the mode's own section or of a row stays the mode's. The list is never cut: past `MAX_MEDIA_PASS_KEYS` `media_keys_of` refuses the table, and `aa` on a locked page then starts no mode and says "The player refused".
+function pass_paths_of(tree: ScopeTree | undefined, media: TreeNode, own: ReadonlySet<string>): string[] {
   if (!tree || media.kind !== "branch") return [];
   const media_paths = new Set(leaf_paths(media, [], []));
-  const walked = new Map<string, string[]>();
-  for (const [token, child] of Object.entries(tree.children)) walked.set(token, scope_paths(child, [token], []));
-  for (const path of tree.hint_keys ?? []) {
-    const first = path.split(" ")[0]!;
-    walked.set(first, [...(walked.get(first) ?? []), path]);
-  }
-  const free = [...walked].filter(([token]) => !own.has(token));
-  const groups = free.filter(([, paths]) => 2 * paths.filter((path) => media_paths.has(path)).length > paths.length).map(([token]) => token);
-  const exact = free.filter(([token]) => !groups.includes(token)).flatMap(([, paths]) => paths.filter((path) => path.split(" ").length === 2 && media_paths.has(path)));
-  return [...groups.sort(), ...exact.sort()].slice(0, MAX_MEDIA_PASS_KEYS);
+  const walked = scope_paths(tree, [], [...(tree.hint_keys ?? [])]);
+  return [...new Set(walked)].filter((path) => media_paths.has(path) && !own.has(path.split(" ")[0]!)).sort();
 }
 
-// The rows of the keymap's `media` mode with its parent's keys resolved in, in key order, and the first keys left to the normal walk. Undefined with no current keymap or no media mode, so the module starts no media mode.
+// The rows of the keymap's `media` mode with its parent's keys resolved in, in key order, and the key paths left to the normal walk. Undefined with no current keymap, no media mode or a table past its limits, so the module starts no media mode.
 export function media_rows_of(keymap: CompiledKeymap | undefined, tree: ScopeTree | undefined, check_args: CheckCommandArgs, which_key = false, info = false): MediaKeys | undefined {
   const current = current_keymap(keymap);
   const media = current && resolve_mode_parents(current.modes, current.mode_parents).media;
@@ -76,5 +68,5 @@ export function media_rows_of(keymap: CompiledKeymap | undefined, tree: ScopeTre
   walk(media, []);
   const sorted = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_MEDIA_KEY_ROWS);
   const own = new Set([...Object.keys(current.modes.media?.children ?? {}), ...sorted.map((row) => row.keys[0]!)]);
-  return media_keys_of({ rows: sorted, pass: pass_keys_of(tree, media, own) });
+  return media_keys_of({ rows: sorted, pass: pass_paths_of(tree, media, own) });
 }

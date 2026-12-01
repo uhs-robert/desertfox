@@ -173,10 +173,13 @@ function define(core) {
   const MEDIA_REFUSAL_NOTICES = ["media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "media_no_captions", "media_no_quality"];
   const NOTICE_REFUSAL_PREFIX = "notice:";
   const MAX_KEY_TOKENS = 2;
+  const MAX_SEQUENCE_KEYS = 8;
   const MAX_COUNT = 999999;
   const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
-  const is_token = (key) => typeof key === "string" && KEY_TOKEN.test(key);
-  const is_pass_path = (path) => typeof path === "string" && path.split(" ").length <= 2 && path.split(" ").every(is_token);
+  // The length is checked apart because KEY_TOKEN counts code points and the protocol counts UTF-16 units.
+  const is_token = (key) => typeof key === "string" && key.length <= 24 && KEY_TOKEN.test(key);
+  const is_pass_path = (path) => typeof path === "string" && path.split(" ").length <= MAX_SEQUENCE_KEYS && path.split(" ").every(is_token);
+  const proper_prefixes_of = (path) => path.split(" ").slice(0, -1).map((_, index, tokens) => tokens.slice(0, index + 1).join(" "));
 
   // media_keys_of in the protocol: the table came from the extension, so it is checked again here. A bad table is undefined, and then no mode starts. A row with an action or value this file does not know is skipped.
   function table_of(value) {
@@ -194,14 +197,16 @@ function define(core) {
       rows.set(joined, { action: row.action, value: row.value });
     }
     const pass = new Set(value.pass);
-    // The first keys of the exact pass paths are prefixes the claim holds, as it holds `a`, so none may be a row, a row prefix or a whole group.
-    const pass_prefixes = new Set([...pass].filter((path) => path.includes(" ")).map((path) => path.split(" ")[0]));
-    if ([...pass].some((path) => rows.has(path) || prefixes.has(path) || (path.includes(" ") && (rows.has(path.split(" ")[0]) || prefixes.has(path.split(" ")[0]))) || pass_prefixes.has(path))) return undefined;
-    return { rows, prefixes, pass, pass_prefixes };
+    const pass_prefixes = new Set([...pass].flatMap(proper_prefixes_of));
+    const is_row_start = (first) => rows.has(first) || prefixes.has(first);
+    // One pass path that begins another would hide it, and a first key belongs to the rows or to the pass paths.
+    if ([...pass].some((path) => pass_prefixes.has(path) || is_row_start(path.split(" ")[0]))) return undefined;
+    // `prefixes` are the half-typed keys the claim holds.
+    return { rows, pass, prefixes: new Set([...prefixes, ...pass_prefixes]) };
   }
 
   let table;
-  // Per window, the tab in the mode: { win, browser, tab, inner, typed, undo }. A count and a half-typed prefix sit on the record, so they end with the mode.
+  // Per window, the tab in the mode: { win, browser, tab, inner, typed, undo }. A count and the half-typed keys sit on the record, so they end with the mode.
   const modes = new Map();
 
   // Every step runs, so the claim and the badge go even when one throws.
@@ -238,12 +243,16 @@ function define(core) {
   const LOCATION_CHANGE_SAME_DOCUMENT = 1;
   function start_mode(win, browser, tab, inner) {
     leave(win);
-    const record = { win, browser, tab, inner, typed: { count: 0, prefix: undefined }, undo: [] };
+    const record = { win, browser, tab, inner, typed: { count: 0, held: undefined }, undo: [] };
     modes.set(win, record);
     // Another feature's mode of the window (caret or visual) ends here, and a later one ends this.
     core.enter_mode?.(win, MODE_OWNER, () => leave(win));
     const end = () => leave(win);
     listen(record, win, "unload", end);
+    // The claim sees no key typed elsewhere, so half-typed keys would wait there and run a path when the user comes back.
+    const drop_held = () => void (record.typed.held = undefined);
+    listen(record, win, "deactivate", drop_held);
+    listen(record, win, "focusin", drop_held);
     // Firefox also fires TabSelect for the tab that stays selected (measured in the visual feature), so only a switch to another tab counts.
     listen(record, win.gBrowser.tabContainer, "TabSelect", () => {
       if (win.gBrowser.selectedTab !== record.tab) end();
@@ -297,20 +306,19 @@ function define(core) {
     );
   }
 
-  // An exact pass path (`sh`, `tM`, `Wh`): the claim held its first key, so the normal walk gets both keys here and runs the leaf. The walk ends at once, as the one-shot's does after a leaf.
-  function walk_path(win, first_event, event) {
+  // A pass path of several keys (`;m`, `;ym`): the claim held the keys before the last, so a normal walk gets all of them here and runs the leaf. The walk ends at once, as the one-shot's does after a leaf.
+  function walk_path(win, events) {
     const walk = typeof core.key_walk === "function" && core.key_walk(win, { hint_leaves: true, root_list: false, return_focus_to: core.focused_element?.(win) });
     if (!walk) return true;
     try {
-      walk.feed(first_event);
-      walk.feed(event);
+      for (const event of events) walk.feed(event);
     } finally {
       walk.end();
     }
     return true;
   }
 
-  // A digit from 1 to 9, and a 0 after one, is a count. A prefix and then a key that ends no row drops the prefix, and the key counts on its own. A first key of `pass` and the one-shot normal chord go on to the normal walk, and so does an exact two-key path of `pass`, which the claim holds and then feeds to a walk of its own, and every other key to the page, as on a web page.
+  // A digit from 1 to 9, and a 0 after one, is a count. The claim holds a key while the keys typed can still become a row or a path of `pass`. A key that breaks them drops the held keys and counts on its own, as on a web page. A path of `pass` and the one-shot normal chord go to the normal walk, and every other key to the page. The commands of the paths take no count, so a count typed before one is dropped, as on a web page.
   function claim_key({ window: win, browser, token, event }) {
     const record = modes.get(win);
     if (!record || record.browser !== browser) return false;
@@ -325,32 +333,37 @@ function define(core) {
       if (leave_keys !== undefined) core.macro_report?.(win, browser, MODE_OWNER, leave_keys.split(" "), 0, event);
       return true;
     }
+    const typed = record.typed;
+    const held = typed.held;
+    typed.held = undefined;
     // The one-shot normal chord arms the commands feature's walk, as it does in the web page's mode.
     if (core.normal_once_keys?.(win).includes(token)) return false;
-    const typed = record.typed;
-    const prefix = typed.prefix;
-    typed.prefix = undefined;
-    const after_prefix = prefix === undefined ? undefined : table.rows.get(`${prefix} ${token}`);
-    if (after_prefix === undefined && prefix !== undefined && table.pass.has(`${prefix} ${token}`)) return walk_path(win, typed.prefix_event, event);
-    if (after_prefix === undefined) {
+    const hold = (path, events) => {
+      typed.held = { path, events };
+      return true;
+    };
+    const path = held && `${held.path} ${token}`;
+    const row_after_held = held && table.rows.get(path);
+    if (held && table.pass.has(path)) {
+      typed.count = 0;
+      return walk_path(win, [...held.events, event]);
+    }
+    if (held && table.prefixes.has(path)) return hold(path, [...held.events, event]);
+    if (row_after_held === undefined) {
       if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
         return true;
       }
-      if (table.prefixes.has(token) || table.pass_prefixes.has(token)) {
-        typed.prefix = token;
-        typed.prefix_event = event;
-        return true;
-      }
+      if (table.prefixes.has(token)) return hold(token, [event]);
     }
     const count = typed.count;
     typed.count = 0;
-    const row = after_prefix ?? table.rows.get(token);
+    const row = row_after_held ?? table.rows.get(token);
     if (row === undefined) return table.pass.has(token) ? false : "page";
     if (row.action === "leave") leave(win);
     else if (row.action === "which_key") return core.show_root_list(win, "media") === true ? true : "page";
     else void run_row(record, row, count);
-    core.macro_report?.(win, browser, MODE_OWNER, after_prefix === undefined ? [token] : [prefix, token], count, event);
+    core.macro_report?.(win, browser, MODE_OWNER, row_after_held === undefined ? [token] : path.split(" "), count, event);
     return true;
   }
 
