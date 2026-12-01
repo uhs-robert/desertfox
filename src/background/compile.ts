@@ -22,9 +22,8 @@ import type { StoredTheme } from "../shared/theme/apply.ts";
 import { parse_font_family } from "../shared/theme/font_family.ts";
 import type { Registry } from "../shared/registry/index.ts";
 import { make_entry_resolver, site_bind_resolver } from "../shared/config_build/resolve_binding.ts";
-import { compile_keymap, keeps_empty_root } from "../shared/keys/compiler.ts";
+import { compile_keymap, devtools_key_problem, keeps_empty_root } from "../shared/keys/compiler.ts";
 import { COUNT_MODES } from "../shared/keys/matcher.ts";
-import { is_chord } from "../shared/keys/token.ts";
 import { default_rows_left_on } from "./default_site_rows.ts";
 import type { DefaultSiteRow } from "./default_site_rows.ts";
 import { without_hover } from "./item_hover.ts";
@@ -273,8 +272,9 @@ function keep_node(node: TreeNode, path: string[], mode: string, input: CompileI
     check_branch(node, path, mode, input, warnings);
     return Object.keys(node.children).length > 0;
   }
-  if (mode === "devtools" && path.some(is_chord)) {
-    warnings.push(`devtools: skipped "${path.join("")}": the devtools mode takes no key with Ctrl, Alt or Meta`);
+  const own_key_problem = mode === "devtools" ? devtools_key_problem(path) : undefined;
+  if (own_key_problem !== undefined) {
+    warnings.push(`devtools: skipped "${path.join("")}": ${own_key_problem}`);
     return false;
   }
   for (const step of node.steps) {

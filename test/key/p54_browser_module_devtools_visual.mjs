@@ -230,7 +230,7 @@ export async function run_cases(context) {
     expect(text === "alpha", `the copy is ${JSON.stringify(text)}, not the first word`);
   });
 
-  await run_case("a module whose hello does not say devtools_visual gets no v row, so v stays DevTools' and the tree keys stay", async () => {
+  await run_case("with no devtools rows, a module whose hello does not say devtools_visual gets no v row, so v stays DevTools' and the tree keys stay", async () => {
     await home("bm_dv_flag");
     const HELLO_KEY = "desertfox_browser_module_hello";
     const own_hello = await session_value(HELLO_KEY);
@@ -245,9 +245,11 @@ export async function run_cases(context) {
       // DevTools gets v: the module took no key, so the rule view's own document sees it.
       await chrome(`(async () => { ${TOOLBOX} ${INSPECTOR} const seen = (Services.desertfox_key_test_keys = []); const listener = (event) => seen.push(event.key); doc.addEventListener("keydown", listener); Services.desertfox_key_test_keys_off = () => doc.removeEventListener("keydown", listener); })()`);
       on_teardown(() => chrome(`(async () => { Services.desertfox_key_test_keys_off?.(); delete Services.desertfox_key_test_keys_off; delete Services.desertfox_key_test_keys; })()`));
-      await press_keys("v", "w", "w");
-      await poll_until("v to reach the rule view", () => chrome(`(async () => Services.desertfox_key_test_keys.includes("v"))()`), { timeout_ms: 3000 });
-      await sleep(NO_EFFECT_MS);
+      await steps.without_devtools_rows(async () => {
+        await press_keys("v", "w", "w");
+        await poll_until("v to reach the rule view", () => chrome(`(async () => Services.desertfox_key_test_keys.includes("v"))()`), { timeout_ms: 3000 });
+        await sleep(NO_EFFECT_MS);
+      });
       const selection = await selection_of(INSPECTOR, "#ruleview-container");
       expect(selection.text === "", `v started the mode with no v row: ${JSON.stringify(selection)}`);
     } finally {

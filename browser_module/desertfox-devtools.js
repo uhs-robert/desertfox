@@ -1,13 +1,13 @@
 // DesertFox browser module, the DevTools feature: tree keys, hints, visual mode, the Inspector search keys and the console's double Escape in docked DevTools, in DevTools windows and in a toolbox opened as a tab. See docs/design/browser_module.md.
-// The extension pushes the key table (`devtools.keys`), a one-character key and a fixed action per row. Each tree action becomes an arrow key on the focused DevTools element, so a DevTools tree (the Inspector markup, the Debugger sources, Storage, Network rows) moves, expands and collapses as its own arrows make it.
+// The keys come from the state's rows of the keymap mode `devtools` (`keymap_mode_rows`), matched by the matcher the commands feature lends (`keymap_modes`). A row names only an op, and this file maps each op to a fixed action. With no rows, as from an older extension, it runs the table the extension pushes (`devtools.keys`), a one-character key and a fixed action per row, plus `gg` and `G`. Each tree action becomes an arrow key on the focused DevTools element, so a DevTools tree (the Inspector markup, the Debugger sources, Storage, Network rows) moves, expands and collapses as its own arrows make it.
 // The `hints.start` action asks the extension for hints (`devtools_hints.ask`). The hints work as chrome hints do: this file collects targets from a fixed table and sends only ids and boxes, the extension makes the labels and names the pick, and this file draws them and runs one fixed action per target.
 // The `visual.start` action starts visual mode in the focused text area. Its keys come in a second table (`devtools.visual_keys`), each a fixed op that moves the end of the selection or copies it. The copy stays in this process.
-// The `tool.prefix` action holds a `g` for a second key of this file's own: `t` and `T` send the toolbox's Ctrl+] and Ctrl+[ chords, so DevTools selects its next and previous tool. While the `g` waits, the which-key panel lists `t` and `T` (the `devtools` panel set of the state's `which_key.modes`). A DevTools window of its own runs no which-key file, so it shows no panel there. The `tab.` actions run the module's own tab switch, so J and K switch browser tabs from DevTools.
+// The `tool.` actions send the toolbox's Ctrl+] and Ctrl+[ chords, so DevTools selects its next and previous tool. Without rows the pushed table's `tool.prefix` holds a `g` for a second key of this file's own: `t`, `T` or `g`. While that `g` waits, the which-key panel lists `t` and `T` (the `devtools` panel set of the state's `which_key.modes`). With rows the matcher reports the half-typed keys itself, and the which-key file draws the lists of the rows (`which_key.keymap_modes.devtools_rows`) for the source `keymap:devtools`. A DevTools window of its own runs no which-key file, so it shows no panel there. The `tab.` actions run the module's own tab switch, so J and K switch browser tabs from DevTools.
 // The `cmdline.open` action (`:`) asks the extension for the command line panel (`devtools_cmdline.ask`) over the tab that the toolbox inspects. The panel file draws it.
 // `<A-o>` and the pane group key, docked or in a toolbox tab, run one sequence of the page's tree on the commands feature's walk (`core.key_walk`), in a field too for `<A-o>`.
 // The `search.` actions focus the Inspector's search box and press its match buttons. Escape in that box and a double Escape in the console input are fixed keys of this file, as Escape in the hints and the mode is.
 // No DesertFox page code runs in DevTools: every DevTools document has the system principal, so code there runs as the browser. This file reads no DevTools internals either, only the focused element, the elements of its fixed table and DevToolsShim's public toolbox lookups.
-// The core decides that the focus is in DevTools and that the module may act. This file passes a key it has no row for, a key with a modifier, a key typed in an editable field (the console input, the markup view's inline editors) and a key for a frame of another process, so DevTools keeps those.
+// The core decides that the focus is in DevTools and that the module may act. This file passes a key it has no row for, a key with a modifier (Shift aside), a key typed in an editable field (the console input, the markup view's inline editors) and a key for a frame of another process, so DevTools keeps those.
 
 (function desertfox_browser_module_devtools(scope) {
   "use strict";
@@ -38,6 +38,8 @@
   };
   // A suggestion popup that shows, in the toolbox document, for the Inspector's search box and the console input. While it shows, Escape is DevTools': it hides the popup and keeps the text.
   const OPEN_POPUP = ".tooltip-visible .devtools-autocomplete-popup";
+  // A held first key lasts this long. DesertFox's own sequences have no timer, but a first key held across a pause in a toolbox the user left would run a late `t` as a tool switch.
+  const PREFIX_MS = 1000;
   const point_of = (box, area) => (area ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : { x: box.left + Math.min(box.width / 2, 8), y: box.top + box.height / 2 });
   // In the sandbox an error goes on to the core's `adopt`, which turns the module off for the session.
   define(core);
@@ -61,6 +63,16 @@
   function listen(owner, target, type, handler) {
     target.addEventListener(type, handler, true);
     owner.undo.push(() => target.removeEventListener(type, handler, true));
+  }
+  // Ends a held first key when the user pauses or leaves the element it was typed in.
+  function end_when_left(owner, win, target, end) {
+    const timer = win.setTimeout(end, PREFIX_MS);
+    owner.undo.push(() => win.clearTimeout(timer));
+    listen(owner, target, "blur", end);
+    listen(owner, target.ownerDocument.defaultView, "pagehide", end);
+    listen(owner, win, "mousedown", end);
+    // A closed window may fire no pagehide before it goes, so its half-typed key would stay until the next key of DevTools.
+    listen(owner, win, "unload", end);
   }
   // The popup walk and the sidebar leave a held window's keys alone, so a DevTools context menu cannot take the hints' or the mode's letters. False while another feature holds the window.
   function hold(owner, win, key_owner) {
@@ -105,9 +117,37 @@
     };
     const HINTS_START = "hints.start";
     const VISUAL_START = "visual.start";
+    const LIST_ENDS = {
+      "list.first": { key: "Home", keyCode: 36 },
+      "list.last": { key: "End", keyCode: 35 },
+    };
+    // The lists that get `gg` and `G`, one row each, by the address of their document and a selector of the list that holds the key's target (the whole document with none). A list with no row gets neither key.
+    // They type Home and End, which the list takes itself. A `scroll` row scrolls the element that the selector names instead, as it has no rows to select.
+    // `ends` are the ends a row reaches, both without it. The markup view takes no End. Storage takes neither key, so it has no row.
+    const END_LISTS = [
+      { url: "chrome://devtools/content/debugger/index.html", list: ".sources-list" },
+      { url: "chrome://devtools/content/debugger/index.html", list: ".top-frames-list" },
+      { url: "chrome://devtools/content/netmonitor/index.html", list: ".requests-list-row-group" },
+      { url: "chrome://devtools/content/netmonitor/index.html", list: ".message-list-body" },
+      { url: "chrome://devtools/content/accessibility/index.html", list: ".treeTable" },
+      { url: "chrome://devtools/content/memory/index.xhtml", list: ".tree" },
+      { url: "chrome://devtools/content/dom/index.html", list: ".treeTable" },
+      { url: "chrome://devtools/content/inspector/markup/markup.html", ends: ["list.first"] },
+      { url: "chrome://devtools/content/webconsole/index.html", scroll: ".webconsole-output" },
+    ];
+    // What each op of the devtools rows (KEYMAP_MODE_OPS) runs, in the names of the pushed table's actions where it has one.
+    const ACTION_OF_OP = {
+      down: "tree.down", up: "tree.up", collapse: "tree.collapse", expand: "tree.expand", first: "list.first", last: "list.last",
+      hints: HINTS_START, visual: VISUAL_START, search_focus: "search.focus", search_next: "search.next", search_prev: "search.prev",
+      tool_next: "tool.next", tool_prev: "tool.prev", tab_next: "tab.next", tab_prev: "tab.prev", cmdline: "cmdline.open", which_key: "which_key",
+    };
+    // Keys no row takes, because DevTools' own lists, trees and fields act on them.
+    const TOKENS_LEFT_TO_DEVTOOLS = new Set(["Enter", "Escape", ...[...Object.values(ARROWS), ...Object.values(LIST_ENDS)].map(({ key }) => key)].map((key) => `<${key}>`));
     const MODULE_STATE_KEY = "desertfox_browser_module_state";
     // Empty until the extension pushes a table, so a module with an older extension takes no key in DevTools.
     let actions = new Map();
+    // True while this file dispatches a key into DevTools. Chrome makes it, so it comes back to the core's listener as a trusted key, and it ends no held key.
+    let typing = false;
     const in_editable = (node) =>
       !!node?.localName && (node.isContentEditable || node.localName === "input" || node.localName === "textarea" || node.localName === "select" || !!node.closest?.(".CodeMirror, .cm-editor"));
     // A key in a frame of another process, such as an extension's DevTools panel, targets the frame element, so the field it types into is out of sight.
@@ -116,7 +156,8 @@
     const visual = define_visual(core, in_editable);
     const search = define_search(core);
     const prefix_hold = define_prefix_hold(core);
-    const tools = define_tool_keys(core, prefix_hold);
+    const row_walk = define_row_walk(core);
+    const tools = define_tool_keys(core, type_in);
     const cmdline = define_cmdline(core);
     const pane_keys = define_pane_keys(core, prefix_hold);
     const once_walk = define_once_walk(core, in_editable);
@@ -129,6 +170,7 @@
       search.forget();
       console_escape.forget();
       prefix_hold.forget();
+      row_walk.forget();
       once_walk.end();
     });
     // The pref has its own observer in each feature. The consent setting and the toolbar switch reach the module only through the state, and then no key comes to end the hints or the mode.
@@ -137,8 +179,33 @@
       hints.end();
       visual.end();
       prefix_hold.forget();
+      row_walk.forget();
       once_walk.end();
     });
+
+    function type_in(target, init) {
+      const view = target.ownerDocument.defaultView;
+      typing = true;
+      try {
+        target.dispatchEvent(new view.KeyboardEvent("keydown", { bubbles: true, cancelable: true, composed: true, ...init }));
+      } finally {
+        typing = false;
+      }
+      return true;
+    }
+
+    // True when the target's list has a way to that end. Elsewhere the key goes on.
+    function go_to_end(action, target) {
+      const doc = target.ownerDocument;
+      const entry = END_LISTS.find(({ url, list, ends }) => String(doc.documentURI).startsWith(url) && (list === undefined || !!target.closest?.(list)) && (ends === undefined || ends.includes(action)));
+      if (!entry) return false;
+      const { key, keyCode } = LIST_ENDS[action];
+      if (entry.scroll === undefined) return type_in(target, { key, code: key, keyCode });
+      const box = doc.querySelector(entry.scroll);
+      if (!box) return false;
+      box.scrollTop = action === "list.first" ? 0 : box.scrollHeight;
+      return true;
+    }
 
     // The core checked the rows against the protocol. A push may come twice, and the newest table wins.
     core.register_kind("devtools.keys", ({ keys }) => {
@@ -153,52 +220,143 @@
       return typeof keys === "object" && keys !== null && typeof token === "string" && Object.hasOwn(keys, token) && keys[token]?.native === "help.whichkey" && core.show_root_list?.(win, "keymap:devtools") === true;
     }
 
-    core.claim_devtools_keys(({ window: win, event, token }) => {
-      const taken_by_once = once_walk.answer_key(win, event, token);
-      if (taken_by_once !== undefined) return taken_by_once;
-      const taken_by_hints = hints.answer_key(win, event, token);
-      if (taken_by_hints !== undefined) return taken_by_hints;
-      const taken_by_visual = visual.answer_key(win, event, token);
-      if (taken_by_visual !== undefined) return taken_by_visual;
-      const target = event.originalTarget ?? event.target;
-      // Every key ends a held prefix. The one that completes it runs the second key's action.
-      const taken_by_prefix = prefix_hold.take(win, event, token);
-      if (taken_by_prefix !== undefined) return taken_by_prefix;
-      // Escape is no row, since a row is one character. Any pushed table turns on the console's double Escape, and the search rows turn on the search box's Escape. Both run before the field check, as both start in a field.
-      if (console_escape.answer_key(event, target, actions.size > 0)) return true;
-      if (search.answer_escape(event, target, [...actions.values()].some((action) => search.ACTIONS.has(action)))) return true;
-      // The one-shot chord arms in a field too, as on a page. Not on a frame of another process, where the field it would read is out of sight.
-      const armed = is_frame(target) ? undefined : once_walk.arm(win, event, token, target);
-      if (armed !== undefined) return armed;
-      if (!in_editable(target) && !is_frame(target) && shows_key_list(win, token)) {
-        event.preventDefault();
-        return false;
-      }
-      if (event.ctrlKey || event.altKey || event.metaKey) return false;
-      const action = actions.get(token);
-      // A group key has no row unless the keymap moved the group onto a table key, and then the row wins. A pushed table is the sign of a DesertFox that answers the forwarded keys.
-      // With a tab browser the group starts a one-shot walk inside it. Without one, or with no walk to be had, it keeps the prefix hold.
-      if (!action) return pane_keys.groups(win).includes(token) && actions.size > 0 && !in_editable(target) && !is_frame(target) && (once_walk.start(win, target, token) || pane_keys.start(win, target, token));
-      // Before the field check: a code area of the mode's own table is an editor that DevTools keeps read-only. The mode refuses every other field.
-      if (action === VISUAL_START) return visual.start(win, target);
-      if (in_editable(target) || is_frame(target)) return false;
+    // Without rows: a pushed table gets `G`, and a `g` for `gg`, beside its own rows. A pane group on one of those keys keeps it.
+    function pushed_action(win, token) {
+      const pushed = actions.get(token);
+      if (pushed || actions.size === 0 || pane_keys.groups(win).includes(token)) return pushed;
+      return token === "G" ? "list.last" : token === "g" ? "list.prefix" : undefined;
+    }
+    // Escape closes the which-key panel of the held g and goes no further, as it does for the e group, so DevTools opens no split console.
+    // `tool.prefix` is the pushed row, which an extension before the tool keys does not send. Then `g` holds for `gg` only.
+    function hold_g(action, win, target) {
+      const second_keys = { g: "list.first", ...(action === "tool.prefix" && { t: "tool.next", T: "tool.prev" }) };
+      const on_second = (token) => {
+        if (token === "<Escape>") return true;
+        return Object.hasOwn(second_keys, token) && run(second_keys[token], win, target) ? true : undefined;
+      };
+      return prefix_hold.start(win, target, on_second, action === "tool.prefix" ? ["g"] : undefined);
+    }
+
+    // The target is no field or frame here: the claim checked that before it called this. True when the key is taken.
+    function run(action, win, target, repeat = false) {
       if (action === HINTS_START) return hints.ask(win);
+      if (action === "which_key") return core.show_root_list?.(win, "keymap:devtools") === true;
+      if (action === "tool.prefix" || action === "list.prefix") return hold_g(action, win, target);
+      if (Object.hasOwn(LIST_ENDS, action)) return go_to_end(action, target);
       if (search.ACTIONS.has(action)) return search.run(action, target);
-      if (tools.ACTIONS.has(action)) return tools.start(action, win, target);
+      if (tools.runs(action)) return tools.run(action, win, target);
       if (cmdline.ACTIONS.has(action)) return cmdline.start(win, target);
       // Chrome code makes this arrow, so Gecko marks it trusted, and it reaches the core's listener again. No row takes an arrow there, so it moves the tree once.
       const { key, keyCode } = ARROWS[action];
-      const view = target.ownerDocument.defaultView;
-      target.dispatchEvent(new view.KeyboardEvent("keydown", { key, code: key, keyCode, bubbles: true, cancelable: true, composed: true, repeat: event.repeat }));
-      return true;
+      return type_in(target, { key, code: key, keyCode, repeat });
+    }
+
+    core.claim_devtools_keys(({ window: win, event, token }) => {
+      if (typing) return false;
+      const target = event.originalTarget ?? event.target;
+      row_walk.end_elsewhere(win, target);
+      // Every key ends a held prefix of the pushed table. The one that completes it runs the second key's action.
+      const taken = once_walk.answer_key(win, event, token) ?? hints.answer_key(win, event, token) ?? visual.answer_key(win, event, token) ?? prefix_hold.take(win, event, token);
+      if (taken !== undefined) return taken;
+      const rows = row_walk.rows(win);
+      const in_field = in_editable(target) || is_frame(target);
+      const chord = event.ctrlKey || event.altKey || event.metaKey;
+      const feeds = rows !== undefined && !chord && !in_field && token !== null && !TOKENS_LEFT_TO_DEVTOOLS.has(token);
+      // A key the matcher never sees ends a held first key. Escape ends it and goes no further, so DevTools opens no split console.
+      if (!feeds && row_walk.forget() && token === "<Escape>") return true;
+      // Escape is no row. Any pushed table turns on the console's double Escape, and the search rows turn on the search box's Escape. Both run before the field check, as both start in a field.
+      if (console_escape.answer_key(event, target, actions.size > 0)) return true;
+      const bound_actions = rows ? rows.map(({ op }) => ACTION_OF_OP[op]) : [...actions.values()];
+      if (search.answer_escape(event, target, bound_actions.some((action) => search.ACTIONS.has(action)))) return true;
+      // The one-shot chord arms in a field too, as on a page. Not on a frame of another process, where the field it would read is out of sight.
+      const armed = is_frame(target) ? undefined : once_walk.arm(win, event, token, target);
+      if (armed !== undefined) return armed;
+      if (!in_field && shows_key_list(win, token)) {
+        event.preventDefault();
+        return false;
+      }
+      if (chord) return false;
+      // Before the field check: a code area of the mode's own table is an editor that DevTools keeps read-only. The mode refuses every other field. A row of two or more keys starts no mode in a field, where its first key is text.
+      const row_starts_visual = in_field && !TOKENS_LEFT_TO_DEVTOOLS.has(token) && rows?.some(({ keys, op }) => op === "visual" && keys.length === 1 && keys[0] === token) === true;
+      const visual_key = rows ? row_starts_visual : actions.get(token) === VISUAL_START;
+      if (visual_key) return visual.start(win, target);
+      if (in_field) return false;
+      const step = feeds ? row_walk.feed(win, target, event, token) : undefined;
+      if (step?.pending) return true;
+      const action = rows ? step && ACTION_OF_OP[step.op] : pushed_action(win, token);
+      // Hints and visual mode hold the window's keys themselves, which an open Space hold would refuse them.
+      if (action === HINTS_START || action === VISUAL_START) row_walk.forget();
+      if (action === VISUAL_START) return visual.start(win, target);
+      if (action) return run(action, win, target, event.repeat);
+      // A group key has no row unless the keymap binds one on it, and then the row wins. A pushed table is the sign of a DesertFox that answers the forwarded keys.
+      // With a tab browser the group starts a one-shot walk inside it. Without one, or with no walk to be had, it keeps the prefix hold.
+      return pane_keys.groups(win).includes(token) && actions.size > 0 && (once_walk.start(win, target, token) || pane_keys.start(win, target, token));
     });
+  }
+
+  // ---- The keys of the state's `devtools` rows.
+  // The lent matcher holds the typed keys of a longer row and has no timer, so this ends them: on a pause, a blur of the element, a click, a page hide, a key in another element or window, a new hello and the module going off.
+  function define_row_walk(core) {
+    const MODE = "devtools";
+    const SOURCE = `keymap:${MODE}`;
+    const KEY_OWNER = "devtools_rows";
+    let held = null;
+
+    const lent_matcher = () => {
+      const matcher = core.keymap_modes?.();
+      return typeof matcher?.feed === "function" && typeof matcher.reset === "function" ? matcher : undefined;
+    };
+    // Undefined with no rows or no matcher: the pushed table runs then. A keymap that unbinds the whole mode gives an empty list, which runs no key.
+    const rows = (win) => (lent_matcher() ? core.keymap_mode_rows?.(win, MODE) : undefined);
+
+    function release() {
+      const ended = held;
+      held = null;
+      if (ended) undo_all(ended);
+      return ended;
+    }
+    // True when a key was held.
+    function forget() {
+      const ended = release();
+      if (ended) lent_matcher()?.reset(ended.win, MODE);
+      return ended !== null;
+    }
+    function end_elsewhere(win, target) {
+      if (held && (held.win !== win || held.target !== target)) forget();
+    }
+
+    // As the lent matcher answers: { op } for a row the key ends, { pending: true } for a key that waits for more, else undefined.
+    function feed(win, target, event, token) {
+      const was_held = release() !== null;
+      const step = lent_matcher().feed(win, MODE, event);
+      // A row that ran inside a Space hold leaves its group open.
+      if (step?.pending || core.module_pending?.(win)?.source === SOURCE) {
+        held = { win, target, undo: [] };
+        end_when_left(held, win, target, forget);
+        // The core drops the pending keys before a key outside a page, unless a feature holds the window.
+        if (!hold(held, win, KEY_OWNER)) {
+          forget();
+          return step?.op ? step : undefined;
+        }
+      }
+      // The matcher answers the Space that ends a Space hold as a key of no row.
+      return step ?? (was_held && token === "<Space>" ? { pending: true } : undefined);
+    }
+
+    const on_pref = () => enabled_by_pref() || forget();
+    Services.prefs.addObserver(ENABLED_PREF, on_pref);
+    core.on_shut_down(() => {
+      forget();
+      Services.prefs.removeObserver(ENABLED_PREF, on_pref);
+    });
+
+    return { rows, feed, forget, end_elsewhere };
   }
 
   // ---- A prefix key held for its second key.
   // A table row is one character, so a two-key chord such as `gt` is a row for the prefix and a fixed set of second keys in the feature's own code. This holds the prefix: the next key goes to the handler the feature gave, which takes it or lets it go on. Every key ends the hold.
-  // The hold ends on any key, a blur of the target, a click, a page hide, a new hello, the pref going off and a timer. DesertFox's own sequences have no timer, but a hold across a pause in a toolbox the user left would run a late `t` as a tool switch.
+  // The hold ends on any key, a blur of the target, a click, a page hide, a new hello, the pref going off and a timer.
   function define_prefix_hold(core) {
-    const HOLD_MS = 1000;
     let held = null;
 
     function forget() {
@@ -213,13 +371,8 @@
     // `pending_keys` are the typed keys the which-key panel of the "devtools" set lists the second keys of, for as long as the hold lasts. A DevTools window of its own runs no which-key file, so it draws nothing there.
     function start(win, target, on_second, pending_keys) {
       forget();
-      const view = target.ownerDocument.defaultView;
       held = { win, target, on_second, pending_keys, undo: [] };
-      const timer = win.setTimeout(forget, HOLD_MS);
-      held.undo.push(() => win.clearTimeout(timer));
-      listen(held, target, "blur", forget);
-      listen(held, view, "pagehide", forget);
-      listen(held, win, "mousedown", forget);
+      end_when_left(held, win, target, forget);
       if (pending_keys) core.set_pending_keys(win, "devtools", pending_keys, { held: true });
       return true;
     }
@@ -351,27 +504,17 @@
   // ---- The tool keys and the tab keys.
   // `gt` and `gT` send the toolbox's own next and previous tool chords (Ctrl+] and Ctrl+[) to the focused element, so DevTools runs its own tool switch, overflowed tabs and wrap-around included. This file reads no toolbox object. Linux chords: on macOS the toolbox uses Cmd+[ and Cmd+], which are also Firefox's Back and Forward.
   // `J` and `K` run the module's tab commands. A DevTools window has no tab browser, so they act on the newest browser window.
-  function define_tool_keys(core, prefix_hold) {
+  function define_tool_keys(core, type_in) {
+    // The actions the pushed table may name. Its `g` row (`tool.prefix`) runs the chords through a second key.
     const ACTIONS = new Set(["tool.prefix", "tab.next", "tab.prev"]);
     const CHORDS = {
       "tool.next": { key: "]", code: "BracketRight", keyCode: 221 },
       "tool.prev": { key: "[", code: "BracketLeft", keyCode: 219 },
     };
-    const AFTER_G = new Map([
-      ["t", "tool.next"],
-      ["T", "tool.prev"],
-    ]);
-    // Trusted, since chrome code made it, and the core's listener sees it again. The claim passes every Ctrl chord, so it goes on to the toolbox.
-    function send_chord(second, target) {
-      const view = target.ownerDocument.defaultView;
-      target.dispatchEvent(new view.KeyboardEvent("keydown", { ...CHORDS[second], ctrlKey: true, bubbles: true, cancelable: true, composed: true }));
-      return true;
-    }
+    const runs = (action) => Object.hasOwn(CHORDS, action) || action === "tab.next" || action === "tab.prev";
 
-    // Escape closes the which-key panel of the held g and goes no further, as it does for the e group, so DevTools opens no split console.
-    // The target is no field or frame here: the claim checked that before it called this.
-    function start(action, win, target) {
-      if (action === "tool.prefix") return prefix_hold.start(win, target, (token) => (AFTER_G.has(token) ? send_chord(AFTER_G.get(token), target) : token === "<Escape>" || undefined), ["g"]);
+    function run(action, win, target) {
+      if (Object.hasOwn(CHORDS, action)) return type_in(target, { ...CHORDS[action], ctrlKey: true });
       const browser_window = win.gBrowser ? win : Services.wm.getMostRecentWindow("navigator:browser");
       return !!browser_window?.gBrowser && core.may_act(browser_window) && core.run_command(action, {}, { window: browser_window });
     }
@@ -379,7 +522,7 @@
     // Said last, so the extension sends these rows only to a module that runs them.
     core.set_hello_flag("devtools_tools", true);
 
-    return { ACTIONS, start };
+    return { ACTIONS, runs, run };
   }
 
   // ---- The command line key.
