@@ -1,6 +1,6 @@
 import { define } from "../shared/registry/builtin.ts";
 import { browser_tab_split_deps, focus_other_pane, swap_panes } from "../background/tab_split.ts";
-import { browser_module_call, read_module_hello } from "../background/browser_module_call.ts";
+import { browser_module_call, KIND_UNKNOWN, read_module_hello } from "../background/browser_module_call.ts";
 import type { ModuleArgs, PANE_RESIZE_AXES } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { has_hello_feature, MAX_RESIZE_STEPS, PANE_FOCUS_DIRECTIONS, PANE_MOVE_DIRECTIONS, PANE_REGIONS } from "../shared/browser_module_protocol.ts";
@@ -26,9 +26,6 @@ async function pane_call(kind: string, args: ModuleArgs = {}): Promise<void> {
   const result = await browser_module_call.call(kind, args);
   if (!result.ok) throw new RuntimeRefusal(result.error);
 }
-
-// The fixed words of a core that does not list the kind, or lists it with no pane file that answers it.
-const KIND_UNKNOWN: readonly string[] = ["the kind is not on the allow list", "no handler for this kind"];
 
 // `in_old_module` is what a module from before the kind can do instead.
 async function pane_call_or(kind: string, args: ModuleArgs, in_old_module: () => Promise<void>): Promise<void> {

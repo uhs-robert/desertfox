@@ -832,6 +832,20 @@ Status: built for parent-process about: pages, for restricted hosts, start pages
 - The extension treats the reply as foreign input and checks it again (`parse_page_links`): a text over the byte cap, not JSON or not a list is refused whole, and a bad entry is skipped. The addresses are only formatted, copied and stored. Nothing opens or loads one.
 - After that the path is the web page's: tracking parameters go (the page's own site setting), the first link to a stripped address wins, the list stops at 500, and `format_link_list` writes Markdown, Org or plain lines. The clipboard and the registers fill as for any yank, and a private tab keeps its registers apart. The toast is "Copied N links" and an empty list refuses with "No links on this page".
 
+## Full-page screenshots on locked pages
+
+Status: built. The module side is `desertfox-page-box.js`. The extension side is `read_page_rect` in `src/background/capture_browser.ts` and `src/shared/browser_module_page_box.ts`.
+
+`pC` needs the size of the page, which a page with no DesertFox page code cannot give (about:robots, a restricted host, a start page, an error page). The extension asks the module only after no page code answered. The image is the extension's own (`tabs.captureTab`), so no page becomes capturable that Firefox protects, and no pixel crosses the channel.
+
+- The request is `page_box.read { tab_id }`. The reply value is JSON text of four numbers, the rect of the page in CSS px of the top document, with the origin at its top left. No text, address or selector crosses. Both sides check it: exactly four finite numbers of at most 17,895,700 either way, with a width and a height above zero. The extension then clamps it to Firefox's image limits as for any page. A page that gives a wrong size gets a wrong crop of itself.
+- The kind also knows `session` and `id`, which name the box of a hint target. This module reads no such box and refuses a request with either, so it never gives the whole page in its place.
+- The module refuses a tab that is gone or not selected, a window `may_act` refuses, a page with the system principal or an add-on's, the pages below, and a document that is not the one its principal belongs to. It checks all of it again after the frame script answered, and that the document is the same one.
+- `pC` is refused on about:logins (and its import report) and on the account and Sync hosts (the `excluded_host` list of content hints), by any address the document goes by: its own, the tab's, its principal's and that of its precursor. That covers the source view, a blob:, a PDF and an error page of such a site. `pc` copies the visible part there.
+- A parent-process page is read through its window in the parent. Any other page is read by a small frame script (`page_box_frame_script`), only for the document the request names and only while the pref is on. Its reply counts from the browser asked, for the document asked about and still shown, within 1 s.
+- The extension compares the tab's address and the document's id before and after the capture with those from before the read. On a change it refuses and drops the image.
+- The hello has no flag for the kind. A module without it refuses it, and the notice says to update the browser module. With no module the notice is the one from before.
+
 ## Page code on locked pages
 
 Status: built. It works only with `browser_module` on, which is off by default. The module side is `desertfox-locked-pages.js`. The extension side is `src/content/locked_shim.ts` and `src/background/browser_module_rpc.ts`. The kinds and snapshots are in `src/shared/browser_module_protocol.ts`. What Firefox does there is measured in [firefox-behavior.md](../firefox-behavior.md#locked-pages-locked-page-modes).

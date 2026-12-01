@@ -26,7 +26,7 @@ const drawn = (width: number, height: number): ArrayBuffer => {
 function fake({ scale = 1, is_protected = false, page_rect = undefined as unknown, capture_answer = undefined as string | undefined, capture_throws = false, throw_on_capture = undefined as number | undefined, url = "https://example.com/a", set_fails = false, save_fails = false, zoom = 1, view = undefined as { width: number; height: number } | undefined } = {}) {
   const log = { rects: [] as (PageRect | undefined)[], copied: [] as ArrayBuffer[], saved: [] as [string, boolean][], page_asks: 0, steps: [] as string[] };
   const deps: CaptureDeps = {
-    page_rect: async () => ((log.page_asks += 1), page_rect),
+    page_rect: async () => ((log.page_asks += 1), { rect: page_rect }),
     capture: async (_tab_id, rect) => {
       log.steps.push("capture");
       if (log.steps.filter((step) => step === "capture").length === throw_on_capture) throw new Error("tab closed");

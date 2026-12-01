@@ -1,5 +1,5 @@
 // The screenshot keys: pc (the visible page), pC (the full page) and ;S (one picked element), read back as pixels from the clipboard and from the saved file, zoomed and in a private window too.
-// With the browser module on: pages with no content script, and a page Firefox protects, which must leave the clipboard alone.
+// With the browser module on: pages with no content script, where the module reads the size for pC, the pages pC refuses, and a page Firefox protects, which must leave the clipboard alone.
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,6 +12,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const [RED, BLUE, GREEN] = ["255,0,0", "0,0,255", "0,128,0"];
 const BANDS = [["red", 1500], ["blue", 4000], ["green", 500]];
 const BANDS_HEIGHT = 6000;
+const RESTRICTED_HOST = "restricted.desertfox.test";
 const bands_page = (style = "") => `<!doctype html><title>bands</title><style>html { scrollbar-width: none } body { margin: 0; ${style} }</style>${BANDS.map(([color, height]) => `<div style="height:${height}px;background:${color}"></div>`).join("")}`;
 const PAGES = {
   "/bands": bands_page(),
@@ -311,12 +312,65 @@ export async function run_cases(context) {
     expect(image.colors_seen.length > 1, "the image is blank");
   });
 
-  await run_case("pC on a page with no DesertFox code says it has no page size, and copies nothing", async () => {
+  // Bands laid over the whole page, so a page of Firefox's own has a known color at each height.
+  const lay_bands = () => in_selected_page(`(win) => { const { document } = win; ${JSON.stringify(BANDS)}.reduce((top, [color, height]) => { const band = document.createElement("div"); band.style.cssText = "position:absolute;left:0;width:100%;z-index:9;top:" + top + "px;height:" + height + "px;background:" + color; document.documentElement.append(band); return top + height; }, 0); return true; }`);
+  async function expect_bands(what) {
+    const view = await page_view();
     await clear_clipboard();
     await press_keys("pC");
-    await poll_until("the notice", async () => /full size of this page/.test((await bar_message()) ?? ""), { timeout_ms: 8000 });
-    expect((await clipboard_text()) === "before", "the clipboard changed");
+    const image = await copied(what, band_points);
+    near(image.width, view.page_width * view.scale, "the width");
+    near(image.height, BANDS_HEIGHT * view.scale, "the height");
+    same(image.colors, band_colors, "the bands");
+  }
+  await run_case("pC on about:robots, in the parent process, copies the part below the fold too, zoomed or not", async () => {
+    await lay_bands();
+    await expect_bands("pC on about:robots");
+    on_teardown(() => in_background(`browser.tabs.query({ url: "about:robots" }).then((tabs) => Promise.all(tabs.map((tab) => browser.tabs.setZoom(tab.id, 1))))`));
+    const before = await page_view();
+    await in_background(`browser.tabs.setZoom(1.5)`);
+    await poll_until("the zoom to apply", async () => Math.abs((await page_view()).scale - before.scale * 1.5) < 0.02);
+    await expect_bands("pC on the zoomed about:robots");
+    await in_background(`browser.tabs.setZoom(1)`);
   });
+
+  await run_case("pC on a restricted host copies the full page from a scrolled view, and on a right-to-left page the part off the side", async () => {
+    await home("shot_restricted");
+    const prefs = ["extensions.webextensions.restrictedDomains", "network.dns.localDomains", "dom.security.https_first"];
+    on_teardown(() => chrome(`(async () => { for (const name of ${JSON.stringify(prefs)}) Services.prefs.clearUserPref(name); })()`));
+    await chrome(`(async () => { const { prefs } = Services; prefs.setStringPref("${prefs[0]}", prefs.getStringPref("${prefs[0]}", "") + ",${RESTRICTED_HOST}"); prefs.setStringPref("${prefs[1]}", "${RESTRICTED_HOST}"); prefs.setBoolPref("${prefs[2]}", false); })()`);
+    const restricted = `http://${RESTRICTED_HOST}:${server.address().port}`;
+    await open_tab(`${restricted}/bands`, { loaded: (spec) => spec.startsWith(restricted) });
+    await focus_page();
+    expect((await in_selected_page(`(win) => win.document.documentElement.hasAttribute("data-desertfox-tree-read-ms")`)) === false, "DesertFox's content script runs on the restricted host");
+    await in_selected_page(`(win) => (win.scrollTo(0, 2000), true)`);
+    await expect_bands("pC on the restricted host");
+    expect((await in_selected_page(`(win) => win.scrollY`)) === 2000, "the page scrolled");
+    await open_tab(`${restricted}/rtl`, { loaded: (spec) => spec === `${restricted}/rtl` });
+    await focus_page();
+    await clear_clipboard();
+    await press_keys("pC");
+    same((await copied("pC", [[0.01, 0.1], [0.49, 0.1], [0.51, 0.1], [0.99, 0.1]])).colors, [BLUE, BLUE, RED, RED], "the right-to-left page");
+  });
+
+  for (const [name, url] of [["the saved logins", "about:logins"], ["an address of an account host", "https://accounts.firefox.com:1/"]]) {
+    await run_case(`pC on ${name} is refused and copies nothing, and pc works`, async () => {
+      await home(`shot_${name.replace(/\W+/g, "_")}`);
+      await open_tab(url, { loaded: (spec) => spec === url });
+      // about:logins focuses its search box after its first draw, in a shadow root that focus_page does not reach.
+      if (url === "about:logins") {
+        await sleep(500);
+        await press_keys("-k", "Escape");
+      }
+      await focus_page();
+      await clear_clipboard();
+      await press_keys("pC");
+      await poll_until("the notice", async () => /no full-page screenshot of this page/.test((await bar_message()) ?? ""), { timeout_ms: 8000 });
+      expect((await clipboard_text()) === "before", "the clipboard changed");
+      await press_keys("pc");
+      await copied("pc");
+    });
+  }
 
   for (const [name, url] of [["Reader View", `about:reader?url=${encodeURIComponent(`${origin}/article`)}`], ["view-source:", `view-source:${origin}/article`]]) {
     await run_case(`pc and pC on ${name} copy the page`, async () => {
