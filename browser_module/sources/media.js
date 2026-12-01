@@ -357,6 +357,8 @@ function define(core) {
     if (held && table.prefixes.has(path)) return hold(path, [...held.events, event]);
     if (row_after_held === undefined) {
       drop_held(typed);
+      // On a web page this Space opens a hold of the group. The claim has no hold, and the mode's own Space must not play the video in its place.
+      if (held && token === "<Space>") return true;
       if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
         return true;
