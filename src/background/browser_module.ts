@@ -334,7 +334,7 @@ export function normal_once_keys_of_keymap(keymap: CompiledKeymap | undefined): 
 }
 
 // The commands that move the focus on purpose. A leaf with one of them leaves the focus where it went, so the sidebar's one-shot prefix does not pull it back.
-export const FOCUS_COMMAND_IDS: readonly string[] = ["pane.focus", "pane.focus_side", "browser.focus_page"];
+export const FOCUS_COMMAND_IDS: readonly string[] = ["pane.focus", "pane.focus_side", "browser.focus_page", "sidebar_panel.toggle", "sidebar_panel.close"];
 
 // The key paths of the scope tree's forward leaves that run a focus command, found on the compiled normal tree.
 export function focus_keys_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree): string[] {

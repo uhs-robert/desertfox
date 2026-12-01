@@ -56,6 +56,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `tab.ts`: the `tab.*` commands: next, prev, undo_close, move, duplicate, detach, goto, alternate, pin, mute and more.
 - `tab_visual.ts`, `tab_act.ts`: `tab.visual` moves the tab range of `gv`, `tab.act` acts on the selected tabs (`close`, `pin`, `mute`, `reload`, `copy`, `group`, `attach`, `bookmark`).
 - `tab_group.ts`: the `tabgroup.*` commands on the tab's native tab group, over `TabGroupDeps`.
+- `sidebar_panel.ts`: `sidebar_panel.toggle` and `sidebar_panel.close`, the calls that open, focus and close a panel of Firefox's sidebar.
 - `tab_split.ts`: `tab.split_other`, `tab.split_swap` and the `pane.*` calls to the browser module.
 - `text.ts`: `text.insert`, `register.paste` and `text.edit_external`. The code sits in the `text` and `editor` bundles.
 - `url.ts`: `url.parent`, `url.root` and `url.increment`.

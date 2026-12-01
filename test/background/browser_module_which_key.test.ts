@@ -53,13 +53,29 @@ test("the default table has a panel for every branch of the locked-page tree and
 });
 
 test("the table's root panel lists the first keys of the scope tree, as the page's manual list does", () => {
-  const table = table_of()!;
+  const table = full_table();
   const page = panel_after_prefix(DEFAULT_KEYMAP_COMPILED.modes.normal, [], find_command);
   assert.deepEqual(table.root!.title, ["keys"]);
-  assert.deepEqual(table.root!.rows.map((row) => row.keys).sort(), Object.keys(SHOWN_TREE.children).filter((token) => token !== "").sort());
+  // `item_mode`, the last flag, adds the first key `I`.
+  const shown_tree = tree_with_hint_keys(DEFAULT_TREE, DEFAULT_KEYMAP_COMPILED, true, true, true, true, true, true, true, true, true, true, true, true);
+  const first_keys = Object.keys(shown_tree.children).filter((token) => token !== "");
+  assert.ok(first_keys.includes("I"));
+  const listed = table.root!.rows.map((row) => row.keys);
+  assert.deepEqual(listed.filter((keys) => !first_keys.includes(keys)), []);
+  assert.equal(listed.length, Math.min(first_keys.length, MAX_WHICH_KEY_ROWS));
+  // More first keys than the module takes leave out plain keys only, and every group stays.
+  const groups = branch_paths(shown_tree).filter((path) => first_keys.includes(path));
+  assert.deepEqual(groups.filter((token) => !listed.includes(token)), []);
   const page_labels = new Map(page.rows.map((row) => [row.keys, row.command]));
   for (const row of table.root!.rows) assert.equal(row.command, page_labels.get(row.keys), row.keys);
   assert.deepEqual(which_key_table_of(table), table);
+});
+
+test("the root list keeps the E group and <S-Escape>, the only key that leaves ignore mode, with and without the optional tables", () => {
+  for (const table of [table_of()!, full_table()]) {
+    const listed = table.root!.rows.map((row) => row.keys);
+    assert.ok(listed.includes("E") && listed.includes("<S-Escape>"));
+  }
 });
 
 test("the table's hint panel lists the hint mode keys whole, as content hint mode's manual list does", () => {
@@ -269,7 +285,7 @@ test("a module without which_key_256 gets at most 64 panels and one with it gets
   t.mock.method(console, "warn", () => undefined);
   const wide = keymap_with_groups(200);
   const bit_14 = (1 << HELLO_FEATURE_BITS.which_key_256).toString(16);
-  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true, f: "v" }, 64], [{ v: 1, module_version: "1", which_key_root: true, b: bit_14 }, 238]] as const) {
+  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true, f: "v" }, 64], [{ v: 1, module_version: "1", which_key_root: true, b: bit_14 }, 239]] as const) {
     const { module, config, state } = setup({ hello });
     config.keymap = wide;
     await module.sync();

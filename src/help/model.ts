@@ -275,6 +275,7 @@ const GROUP_TITLES: Record<string, string> = {
   session: "Sessions",
   settings: "Settings",
   sidebar: "Browser sidebar",
+  sidebar_panel: "Sidebar panels",
   tab: "Tabs",
   tabgroup: "Tab groups",
   text: "Text fields",

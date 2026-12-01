@@ -2212,6 +2212,41 @@ test("a mode key after a prefix that fell through ends the walk and goes on to F
   assert.deepEqual([held(), runs()], [undefined, []]);
 });
 
+const CHAT_URL = "chrome://browser/content/genai/chat.html";
+
+test("in the AI chat's start page a key falls through and no row of the sidebar table runs", () => {
+  const { panel_doc, focus, press, advanced, typed, run_timers, held, page } = fall_setup({ panel_url: CHAT_URL });
+  focus(make_node(panel_doc, "body"));
+  for (const key of ["Enter", "d", "/", "Escape", "5", " ", "Tab"]) assert.equal(press(key).prevented, false, `${key} was taken`);
+  assert.ok(press("J").prevented);
+  assert.deepEqual(advanced, [1]);
+  run_timers();
+  assert.deepEqual([typed, held(), page.focused], [[], undefined, 0]);
+});
+
+test("the AI chat's start page shows the normal key list, since the sidebar's rows do not run there", () => {
+  const env = fall_setup({ panel_url: CHAT_URL, written: state({ tree: LIST_TREE }) });
+  const lists = watch_lists(env);
+  env.focus(make_node(env.panel_doc, "body"));
+  env.press("?", { altKey: true });
+  assert.ok(env.press(",").prevented);
+  env.press("?");
+  assert.deepEqual(lists.filter((list) => list !== false), ["normal", "normal"]);
+});
+
+test("the chat takes no key with a provider chosen, with the focus in a provider's page, or in a field", () => {
+  const chosen = fall_setup({ panel_url: CHAT_URL });
+  (chosen.firefox.Services.prefs as { setStringPref(name: string, value: string): void }).setStringPref("browser.ml.chat.provider", "https://chat.example");
+  chosen.focus(make_node(chosen.panel_doc, "body"));
+  assert.equal(chosen.press("J").prevented, false, "with a provider");
+  for (const [localName, more] of [["browser", { isRemoteBrowser: true }], ["input", { type: "text" }]] as const) {
+    const env = fall_setup({ panel_url: CHAT_URL });
+    env.focus(make_node(env.panel_doc, localName, more));
+    assert.equal(env.press("J").prevented, false, localName);
+    assert.deepEqual(env.advanced, [], localName);
+  }
+});
+
 test("nothing falls through from the search box, while another feature holds the keys, with the module off or with an older core", () => {
   const field = fall_setup();
   field.focus(make_node(field.panel_doc, "input", { type: "search" }));
@@ -3247,6 +3282,74 @@ test("with no marks d still closes the focused tab, and the module says the stri
   assert.deepEqual(env.removed, [env.by_name("t3")]);
   const hello = env.firefox.hello() as { b?: string } | undefined;
   assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-6) ?? "0", 16) & 0x1) !== 0, "bit 20 is missing from the hello");
+});
+
+// The list focus the sidebar feature lends the pane feature, with the window in front.
+function list_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = setup(options);
+  (env.firefox.Services as Record<string, unknown>).focus = { activeWindow: env.win };
+  const core = env.firefox.Services.desertfox_browser_module as { sidebar_lists(): { focus(win: unknown): boolean; drop(win: unknown): void } };
+  const body = make_node(env.panel_doc, "body");
+  const box = make_node(env.panel_doc, "input", { type: "search", blur: () => env.focus(body) });
+  env.focus(box);
+  const turn = () => env.timers.splice(0).forEach((run) => run());
+  return { ...env, box, body, turn, lists: core.sidebar_lists() };
+}
+
+test("the list focus moves from the search box to the list at once", () => {
+  const { win, panel_doc, lists, timers } = list_setup();
+  const row = panel_row(panel_doc);
+  assert.equal(lists.focus(win), true);
+  assert.equal(panel_doc.activeElement, row);
+  assert.equal(timers.length, 0);
+});
+
+test("with no list yet the search box lets go at once, and the list takes the focus when it renders", () => {
+  const { win, panel_doc, lists, body, turn } = list_setup();
+  assert.equal(lists.focus(win), true);
+  assert.equal(panel_doc.activeElement, body);
+  turn();
+  const row = panel_row(panel_doc);
+  turn();
+  assert.equal(panel_doc.activeElement, row);
+});
+
+test("a panel that stays empty stops the wait and keeps the focus out of the search box", () => {
+  const { win, panel_doc, lists, body, run_timers, timers } = list_setup();
+  lists.focus(win);
+  run_timers();
+  assert.equal(timers.length, 0);
+  assert.equal(panel_doc.activeElement, body);
+});
+
+test("the wait for a list ends when the focus goes to the page or the search box, the window goes, or it is dropped", () => {
+  const ends: [string, (env: ReturnType<typeof list_setup>) => unknown][] = [
+    ["page", (env) => env.focus(env.page)],
+    ["search box", (env) => env.focus(env.box)],
+    ["another window", (env) => ((env.firefox.Services as Record<string, unknown>).focus = { activeWindow: null })],
+    ["closed window", (env) => (env.win.closed = true)],
+    ["panel gone", (env) => (env.panel_doc.documentURI = "about:blank")],
+    ["drop", (env) => env.lists.drop(env.win)],
+    ["unload", (env) => env.own.fire("unload", key_event("unload"))],
+  ];
+  for (const [what, end] of ends) {
+    const env = list_setup();
+    env.lists.focus(env.win);
+    end(env);
+    const row = panel_row(env.panel_doc);
+    env.run_timers();
+    assert.equal(row.focused, 0, what);
+    assert.equal(env.timers.length, 0, what);
+  }
+});
+
+test("the list focus leaves Customize and a panel outside the table alone", () => {
+  for (const panel_url of [CUSTOMIZE_URL, "chrome://browser/content/webext-panels.xhtml", "chrome://browser/content/genai/chat.html"]) {
+    const { win, panel_doc, box, lists } = list_setup({ panel_url });
+    panel_row(panel_doc);
+    assert.equal(lists.focus(win), false, panel_url);
+    assert.equal(panel_doc.activeElement, box, panel_url);
+  }
 });
 
 // ---- The window keys (the core's `window_keys`), whose listener comes before the sidebar's own.
