@@ -628,7 +628,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
     // A copy of CARET_KEY_OPS and CARET_KEY_MODES in src/shared/browser_module_protocol.ts. MAX_CARET_KEY_ROWS equals MAX_HELLO_KEY_ROWS there and CARET_KEY_ROWS in desertfox-browser.js, which says it in the hello as k. test/browser_module/visual.test.ts and core.test.ts keep them equal.
-    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"];
+    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key"];
     const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
     const MAX_CARET_KEY_ROWS = 64;
     const MAX_KEY_TOKENS = 2;
@@ -781,7 +781,9 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const count = Math.max(1, typed_count);
       typed.count = 0;
       const op = after_prefix ?? table.ops.get(token);
-      if (op === undefined || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op))) return cancels_in_reading_mode(token);
+      // With no list to draw, the key goes on as an unbound one.
+      if (op === "which_key" && core.show_root_list?.(win, `keymap:${record.mode}`) === true) return true;
+      if (op === undefined || op === "which_key" || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op))) return cancels_in_reading_mode(token);
       if (FIND_CHAR_OPS.has(op)) {
         typed.pending = { op, keys: after_prefix === undefined ? [token] : [prefix, token], count: typed_count, event };
         return true;
@@ -978,7 +980,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         const find_op = row.length > 1 ? table.ops.get(row.slice(0, -1).join(" ")) : undefined;
         const char = FIND_CHAR_OPS.has(find_op) ? captured_char_of(row.at(-1)) : undefined;
         const op = char === undefined ? table.ops.get(keys) : find_op;
-        if (op === undefined || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) || (FIND_CHAR_OPS.has(op) && char === undefined)) return { ok: false, error: "The keys do not run here" };
+        if (op === undefined || op === "which_key" || (record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) || (FIND_CHAR_OPS.has(op) && char === undefined)) return { ok: false, error: "The keys do not run here" };
         try {
           run_op(record, op, Math.min(MAX_COUNT, Math.max(1, count)), char);
         } catch (error) {

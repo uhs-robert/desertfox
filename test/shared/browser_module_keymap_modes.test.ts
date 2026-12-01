@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, KEYMAP_MODE_FEATURES, KEYMAP_MODE_NAMES, KEYMAP_MODE_OPS, MAX_SEQUENCE_KEYS, MAX_WHICH_KEY_KEYMAP_MODES, WHICH_KEY_ROOT_MODES, keymap_modes_of, validate_module_state, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, KEYMAP_MODE_FEATURES, KEYMAP_MODE_NAMES, KEYMAP_MODE_OPS, MAX_SEQUENCE_KEYS, LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, WHICH_KEY_LIST_MODES, MAX_WHICH_KEY_KEYMAP_MODES, WHICH_KEY_ROOT_MODES, keymap_modes_of, validate_module_state, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { rows_matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
 import { BAD_POPUP_TABLES } from "../support/keymap_mode_rows.ts";
@@ -57,13 +57,15 @@ test("the which-key table keeps a mode's root and panels, and a bad one fails th
   assert.equal(Object.getPrototypeOf(hostile?.keymap_modes?.popup?.panels), Object.prototype);
 });
 
-test("the which-key table keeps the root list of each other mode, a bad one fails the table, and all the names fit what an older module takes", () => {
+test("the which-key table keeps the root list of each other mode, a bad one fails the table, and the names past the first eight are the ones an older module never asks for", () => {
   const root = { title: ["keys"], rows: [{ keys: "j", command: "Next row" }] };
   const table = { delay_ms: 0, border: "square", panels: {} };
   const keymap_modes = Object.fromEntries(WHICH_KEY_ROOT_MODES.map((name) => [name, { root, panels: {} }]));
   assert.deepEqual(which_key_table_of({ ...table, keymap_modes })?.keymap_modes, keymap_modes);
   assert.equal(which_key_table_of({ ...table, keymap_modes: { ...keymap_modes, sidebar: { root: { ...root, rows: [] }, panels: {} } } }), undefined);
-  assert.ok(new Set([...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES]).size <= MAX_WHICH_KEY_KEYMAP_MODES);
+  assert.deepEqual([...WHICH_KEY_LIST_MODES].sort(), [...new Set([...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES])].sort());
+  assert.ok(WHICH_KEY_LIST_MODES.length <= MAX_WHICH_KEY_KEYMAP_MODES);
+  for (const name of ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools"] as const) assert.ok(WHICH_KEY_LIST_MODES.indexOf(name) < LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, name);
 });
 
 test("the rows walk in the shared matcher: a sequence waits, a match gives its op, a stray key matches nothing, and digits are plain keys", () => {

@@ -652,7 +652,7 @@ test("the feature's copy of the names and limits equals src/shared", () => {
   // The source, as the bundle prints a number its own way.
   const source = source_of("sources/whichkey.js");
   const constant = (name: string) => new RegExp(`const ${name} = (\\d+);`).exec(source)?.[1];
-  for (const name of ["MAX_WHICH_KEY_BYTES", "MAX_WHICH_KEY_PANELS", "MAX_WHICH_KEY_ROWS", "MAX_WHICH_KEY_TITLE_PARTS", "MAX_WHICH_KEY_LABEL_CHARS", "MAX_WHICH_KEY_SKIP", "MAX_WHICH_KEY_DELAY_MS", "MAX_KEY_CHARS", "MAX_SEQUENCE_KEYS"] as const) assert.equal(constant(name), String(protocol[name]), name);
+  for (const name of ["MAX_WHICH_KEY_BYTES", "MAX_WHICH_KEY_PANELS", "MAX_WHICH_KEY_ROWS", "MAX_WHICH_KEY_ROOT_ROWS", "MAX_WHICH_KEY_TITLE_PARTS", "MAX_WHICH_KEY_LABEL_CHARS", "MAX_WHICH_KEY_SKIP", "MAX_WHICH_KEY_DELAY_MS", "MAX_KEY_CHARS", "MAX_SEQUENCE_KEYS"] as const) assert.equal(constant(name), String(protocol[name]), name);
   assert.equal(new RegExp(`const PROTOCOL_VERSION = (\\d+);`).exec(source)?.[1], String(BROWSER_MODULE_PROTOCOL_VERSION));
   assert.match(source, new RegExp(`const STATE_STORAGE_KEY = "${protocol.BROWSER_MODULE_STATE_STORAGE_KEY}";`));
   assert.deepEqual(JSON.parse(/const WHICH_KEY_BORDERS = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_BORDERS);
@@ -855,4 +855,66 @@ test("a keymap mode named devtools keeps its panels and root list apart from the
   core.hide_root_list(win);
   show("devtools");
   assert.deepEqual(shown()?.rows, rows_of_root(), "the keymap mode took the plain root list");
+});
+
+const many_rows = (count: number) => ({ title: ["many"], rows: Array.from({ length: count }, (_, index) => ({ keys: `k${index}`, command: `c${index}` })) });
+const show_list = (core: Core, window: { win: { context?: unknown } }, which?: string) => (core.show_root_list as (win: unknown, which?: string) => boolean | undefined)(window_of(window), which);
+
+test("the hello says how many mode names and first-key rows this file reads, and a failed start says neither", () => {
+  const limits = ({ firefox }: ReturnType<typeof started>) => protocol.module_which_key_limits(firefox.hello() as protocol.ModuleHello);
+  assert.deepEqual(limits(started()), { modes: protocol.MAX_WHICH_KEY_KEYMAP_MODES, root_rows: protocol.MAX_WHICH_KEY_ROOT_ROWS });
+  assert.deepEqual(limits(started({ fail_progress: true })), { modes: protocol.LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, root_rows: protocol.MAX_WHICH_KEY_ROWS });
+});
+
+test("this file on a core with no set_hello_limit still starts and says its flags", () => {
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [WHICH_KEY_FILE]: `delete Services.desertfox_browser_module.set_hello_limit;\n${source_of(WHICH_KEY_FILE)}` } });
+  firefox.start_extension();
+  make_chrome_window(firefox);
+  const hello = firefox.hello() as protocol.ModuleHello;
+  assert.equal(hello.which_key_root, true);
+  assert.deepEqual([hello.m, hello.r], [undefined, undefined]);
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("a table over the name limit keeps its first 16 lists and every other panel", async () => {
+  const letters = [..."abcdefghijklmnopqrst"];
+  const keymap_modes = Object.fromEntries(letters.map((letter) => [`mode_${letter}`, { root: { title: ["keys"], rows: [{ keys: letter, command: "x" }] }, panels: {} }]));
+  const { core, window, shown, type } = started({ written: state({ which_key: { ...TABLE, keymap_modes } }) });
+  const list_of = (letter: string) => (show_list(core, window, `keymap:mode_${letter}`), shown()?.rows);
+  for (const letter of ["a", "p"]) {
+    assert.deepEqual(list_of(letter), [`${letter}➜x`]);
+    core.hide_root_list(window_of(window));
+  }
+  assert.equal(list_of("q"), undefined, "the 17th name is dropped");
+  await Promise.resolve();
+  type("g");
+  window.run_timers();
+  assert.deepEqual(shown()?.rows, rows_of("g"));
+});
+
+test("a list over its row limit keeps its first rows: 96 of the root, 80 of any other", () => {
+  const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, root: many_rows(97), hint: many_rows(81), media: many_rows(81), keymap_modes: { caret: { root: many_rows(81), panels: {} } }, panels: { ...TABLE.panels, g: many_rows(81) } } }) });
+  for (const [which, kept] of [[undefined, 96], ["hint", 80], ["media", 80], ["keymap:caret", 80]] as const) {
+    show_list(core, window, which);
+    assert.deepEqual([shown()?.rows.length, shown()?.rows.at(-1)], [kept, `k${kept - 1}➜c${kept - 1}`], which ?? "root");
+    core.hide_root_list(window_of(window));
+  }
+});
+
+test("a bad row past the limit is never read, a bad one inside it still leaves the table out", () => {
+  const bad = { keys: "", command: "x" };
+  for (const [at, drawn] of [[96, true], [95, false]] as const) {
+    const root = many_rows(97);
+    root.rows[at] = bad;
+    const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, root } }) });
+    show_list(core, window);
+    assert.equal(shown() !== undefined, drawn, String(at));
+  }
+});
+
+test("a table over the byte cap is left out whole, however long its lists are", () => {
+  const root = { title: ["keys"], rows: Array.from({ length: 5000 }, () => ({ keys: "a", command: "x".repeat(20) })) };
+  const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, root } }) });
+  show_list(core, window);
+  assert.equal(shown(), undefined);
 });

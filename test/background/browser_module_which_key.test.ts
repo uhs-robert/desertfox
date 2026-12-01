@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
-import { chrome_hint_keys_of_keymap, create_browser_module, sidebar_page_hint_keys_of, sidebar_rows_of, tab_range_rows_of, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
+import { caret_rows_of, chrome_hint_keys_of_keymap, create_browser_module, rows_within_limit, sidebar_page_hint_keys_of, sidebar_rows_of, tab_range_rows_of, tree_with_hint_keys, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { grab_rows_of } from "../../src/background/browser_module_grab_keys.ts";
 import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
 import { item_rows_of } from "../../src/background/browser_module_item_keys.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_CMDLINE_KEY, DEVTOOLS_FLAGGED_KEYS, DEVTOOLS_TOOL_SECOND_KEYS, DEVTOOLS_TREE_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, KEYMAP_MODE_NAMES, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_CMDLINE_KEY, DEVTOOLS_FLAGGED_KEYS, DEVTOOLS_TOOL_SECOND_KEYS, DEVTOOLS_TREE_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, KEYMAP_MODE_NAMES, LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_ROOT_ROWS, MAX_WHICH_KEY_ROWS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, WHICH_KEY_LIST_MODES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import type { ModuleState, ScopeTree, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
+import type { ModuleState, ScopeTree, WhichKeyLimits, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { resolve_mode_parents } from "../../src/shared/keys/mode_parents.ts";
 import { keymap_while_recording } from "../../src/shared/macro_stop_key.ts";
 import { address_trees_of_keymap, locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
@@ -139,13 +139,16 @@ test("a panel shows the page panel's rows for the same keys: the label, the grou
 });
 
 // The rows of every mode with a root list of its own.
-const all_mode_rows_of = (keymap = DEFAULT_KEYMAP_COMPILED) => ({ ...mode_rows_of(keymap), item_keys: item_rows_of(keymap, real_check, true)!, grab_keys: grab_rows_of(keymap, real_check)!, devtools_table: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ keys }) => keys), DEVTOOLS_CMDLINE_KEY] });
+const all_mode_rows_of = (keymap = DEFAULT_KEYMAP_COMPILED) => ({ ...mode_rows_of(keymap), item_keys: item_rows_of(keymap, real_check, true)!, grab_keys: grab_rows_of(keymap, real_check)!, caret_keys: caret_rows_of(keymap, real_check, { k: 64 })!, devtools_table: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ keys }) => keys), DEVTOOLS_CMDLINE_KEY] });
+
+const ALL_LIMITS: WhichKeyLimits = { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS };
 
 // The table a module with every hello feature gets.
-const full_table = () => {
-  const keymap_modes = keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, KEYMAP_MODE_NAMES)!;
-  const mode_rows = { ...all_mode_rows_of(), sidebar_keys: sidebar_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, true, true), keymap_modes };
-  return which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, true, mode_rows, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true)!;
+const full_table = (keymap = DEFAULT_KEYMAP_COMPILED, limits = ALL_LIMITS) => {
+  const keymap_modes = keymap_mode_rows_of(keymap, real_check, KEYMAP_MODE_NAMES)!;
+  const tree = scope_tree_of(keymap, LOCKED, real_check);
+  const mode_rows = { ...all_mode_rows_of(keymap), sidebar_keys: sidebar_rows_of(keymap, real_check, true, true), keymap_modes };
+  return which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, mode_rows, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, limits)!;
 };
 
 test("each mode of the module with keys of its own has a root list of those keys, with which-key off too", () => {
@@ -199,11 +202,11 @@ test("a new hello with another DevTools feature of as many rows rebuilds the Dev
 
 test("the default table stays small beside its cap", () => {
   const with_modes = full_table();
-  assert.ok(with_modes.media && with_modes.keymap_modes?.popup && with_modes.keymap_modes.sidebar, "the lists are not measured");
+  assert.ok(with_modes.media && with_modes.keymap_modes?.popup && with_modes.keymap_modes.sidebar && with_modes.keymap_modes.visual_line, "the lists are not measured");
   assert.ok(with_modes.modes?.sidebar && with_modes.modes.range && with_modes.modes.devtools, "the sets are not measured");
   const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
-  // A user keymap's own rows keep at least 45% of the cap.
-  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.55, `${bytes} bytes`);
+  // A user keymap's own rows keep at least 35% of the cap.
+  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.65, `${bytes} bytes`);
 });
 
 test("which-key off sends only the root list, and the skip list and the border follow the settings", () => {
@@ -299,7 +302,7 @@ test("panels of real density over the byte limit trim deepest first and the tabl
   for (const kept of ["g", ";", "z", "e", "s"]) assert.ok(paths.includes(kept), kept);
   assert.ok(table.modes?.devtools?.g, "the DevTools panel stays");
   assert.ok(new TextEncoder().encode(JSON.stringify(table)).length <= MAX_WHICH_KEY_BYTES);
-  assert.ok(warn.mock.calls.some((call) => /bytes, so these deepest panels were left out/.test(String(call.arguments[0]))));
+  assert.ok(warn.mock.calls.some((call) => /bytes, so these were left out/.test(String(call.arguments[0]))));
 });
 
 // The state the background writes, with the default keymap and the locked-page commands.
@@ -560,13 +563,15 @@ test("the validator keeps the known panel sets, drops an unknown source and refu
   assert.equal(which_key_table_of({ ...table, modes: { range: many } }), undefined);
 });
 
-test("panel sets over their limit are left out, and the locked-page panels and the root list stay", () => {
+test("a panel set over its limit loses its deepest panels, and the other sets, the lists and the panels stay", (t) => {
+  t.mock.method(console, "warn", () => undefined);
   const sidebar = Object.fromEntries(Array.from({ length: MAX_WHICH_KEY_MODE_PANELS + 1 }, (_, index) => [`<F${index + 1}>j`, { id: "sidebar.down", label: "Next row" }]));
   const keymap = compiled({ ...empty_config(), keymap: { sidebar } as never });
   const rows = mode_rows_of(keymap);
   assert.ok(rows.sidebar_keys.length > MAX_WHICH_KEY_MODE_PANELS, "the keymap did not make enough prefixes");
   const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, false, false, false, rows)!;
-  assert.equal(table.modes, undefined);
+  assert.equal(Object.keys(table.modes!.sidebar!).length, MAX_WHICH_KEY_MODE_PANELS);
+  assert.ok(table.modes!.range && table.keymap_modes?.sidebar?.root);
   assert.ok(table.root && Object.keys(table.panels).length > 0);
 });
 
@@ -640,4 +645,143 @@ test("a site bind under the record key leaves the stop key on the about: tree an
   const recording = address_trees_of_keymap(site, LOCKED, real_check, undefined, true);
   assert.equal(recording[0]!.tree.children["q"], "forward");
   assert.equal(scope_tree_of(keymap_while_recording(site, true), LOCKED, real_check).children["q"], "forward");
+});
+
+// ---- The limits of the module: the names of `keymap_modes` (`m`) and the rows of the first-key list (`r`).
+
+// `count` plain keys and `groups` groups bound on top of the default ones, all keys the module runs.
+const with_first_keys = (count: number, groups = 0): CompiledKeymap => {
+  const leaf = DEFAULT_KEYMAP_COMPILED.modes.normal!.children["J"]!;
+  const plain = Object.fromEntries(Array.from({ length: count }, (_, index) => [`<F${index + 20}>`, leaf]));
+  const grouped = Object.fromEntries(Array.from({ length: groups }, (_, index) => [`<C-F${index + 20}>`, { kind: "branch" as const, children: { a: leaf } }]));
+  const normal = { ...DEFAULT_KEYMAP_COMPILED.modes.normal!, children: { ...DEFAULT_KEYMAP_COMPILED.modes.normal!.children, ...plain, ...grouped } };
+  return { ...DEFAULT_KEYMAP_COMPILED, modes: { ...DEFAULT_KEYMAP_COMPILED.modes, normal } } as CompiledKeymap;
+};
+
+test("rows_within_limit drops the last plain keys before any group, and a list that fits stays as it is", () => {
+  const rows = [{ keys: "a" }, { keys: "b" }, { keys: "g", more: true }, { keys: "z", more: true }];
+  assert.deepEqual(rows_within_limit(rows, 4), rows);
+  assert.deepEqual(rows_within_limit(rows, 3).map((row) => row.keys), ["a", "g", "z"]);
+  assert.deepEqual(rows_within_limit(rows, 1).map((row) => row.keys), ["g"], "groups alone over the limit keep the first");
+});
+
+test("the root list holds 80 rows for a module without r and 96 with it, and the groups stay", () => {
+  const default_rows = full_table().root!.rows;
+  const keymap = with_first_keys(40, 2);
+  for (const [limits, kept] of [[undefined, MAX_WHICH_KEY_ROWS], [{ modes: 8, root_rows: 80 }, MAX_WHICH_KEY_ROWS], [ALL_LIMITS, MAX_WHICH_KEY_ROOT_ROWS]] as const) {
+    const rows = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, true, true, true, undefined, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, limits)!.root!.rows;
+    assert.equal(rows.length, kept);
+    const groups = rows.filter((row) => row.more).map((row) => row.keys);
+    for (const { keys } of default_rows.filter((row) => row.more)) assert.ok(groups.includes(keys), keys);
+    assert.ok(groups.includes("<C-F20>") && groups.includes("<C-F21>"));
+  }
+  const few = with_first_keys(MAX_WHICH_KEY_ROWS + 1 - default_rows.length);
+  assert.equal(full_table(few).root!.rows.length, 81, "81 first keys lose no line with r");
+  assert.equal(full_table(few, module_limits({})).root!.rows.length, 80);
+});
+
+const module_limits = (hello: { m?: number; r?: number }): WhichKeyLimits => ({ modes: hello.m ?? 8, root_rows: hello.r ?? 80 });
+
+test("a module without m gets at most eight lists, the ones it draws among them, and one with m gets all in the fixed order", () => {
+  const all = full_table();
+  assert.deepEqual(Object.keys(all.keymap_modes!), WHICH_KEY_LIST_MODES);
+  const older = full_table(DEFAULT_KEYMAP_COMPILED, module_limits({}));
+  assert.deepEqual(Object.keys(older.keymap_modes!), WHICH_KEY_LIST_MODES.slice(0, LEGACY_MAX_WHICH_KEY_KEYMAP_MODES));
+  for (const name of ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools"] as const) assert.deepEqual(older.keymap_modes![name], all.keymap_modes![name], name);
+  assert.equal(Object.keys(full_table(DEFAULT_KEYMAP_COMPILED, { modes: 3, root_rows: 80 }).keymap_modes!).length, 3);
+  for (const table of [all, older]) assert.deepEqual(which_key_table_of(table), table);
+});
+
+test("each caret mode's list holds the keys the module runs there, the list key and Escape, with the web page's labels", () => {
+  const table = full_table();
+  for (const mode of ["caret", "visual", "visual_line"] as const) {
+    const rows = table.keymap_modes![mode]!.root!.rows;
+    const keys = rows.map((row) => row.keys);
+    const sent = caret_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, { k: 64 })![mode]!;
+    assert.deepEqual([...keys].sort(), [...new Set([...sent.map((row) => row.keys[0]!), "<Escape>"])].sort(), mode);
+    assert.ok(keys.includes("<A-?>"));
+    for (const key of ["/", "n", "N", "*", "#", "<C-[>", "<ArrowDown>"]) assert.ok(!keys.includes(key), `${mode} lists ${key}`);
+    const web = new Map(panel_after_prefix(DEFAULT_KEYMAP_COMPILED.modes[mode], [], find_command).rows.map((row) => [row.keys, row]));
+    for (const row of rows) assert.deepEqual([row.command, row.more === true], [web.get(row.keys)?.command, web.get(row.keys)?.more === true], `${mode} ${row.keys}`);
+    assert.deepEqual(table.keymap_modes![mode]!.panels, {});
+  }
+});
+
+test("a caret list follows a remap, leaves out a visual-only key in caret mode and an unbound Escape, and stays with no list key", () => {
+  const keymap = compiled({ ...empty_config(), keymap: { caret: { j: "", x: { id: "caret.move", args: { unit: "line" } }, o: { id: "visual.act", args: { action: "swap" } }, "<A-?>": "", "<Escape>": "" } } as never });
+  const keys = full_table(keymap).keymap_modes!.caret!.root!.rows.map((row) => row.keys);
+  assert.ok(keys.includes("x") && keys.includes("k"));
+  for (const gone of ["j", "o", "<A-?>", "<Escape>"]) assert.ok(!keys.includes(gone), gone);
+});
+
+test("over the byte cap the lists past the eighth go before any prefix panel, and the other lists only after the last panel", (t) => {
+  t.mock.method(console, "warn", () => undefined);
+  const bytes = (table: WhichKeyTable) => new TextEncoder().encode(JSON.stringify(table)).length;
+  // Groups under a first key of their own, one panel each.
+  const grown = (groups: number, rows: number): CompiledKeymap => {
+    const leaf = { ...DEFAULT_KEYMAP_COMPILED.modes.normal!.children["J"]!, label: "x".repeat(60) };
+    const children = Object.fromEntries(Array.from({ length: groups }, (_, index) => [`x${index}`, { kind: "branch" as const, children: Object.fromEntries(Array.from({ length: rows }, (_, row) => [`k${row}`, leaf])) }]));
+    const normal = { ...DEFAULT_KEYMAP_COMPILED.modes.normal!, children: { ...DEFAULT_KEYMAP_COMPILED.modes.normal!.children, "<F20>": { kind: "branch" as const, children } } };
+    return { ...DEFAULT_KEYMAP_COMPILED, modes: { ...DEFAULT_KEYMAP_COMPILED.modes, normal } } as CompiledKeymap;
+  };
+  const default_panels = Object.keys(full_table().panels).length;
+  let saw_lists_go = false;
+  let saw_panels_go = false;
+  for (let groups = 1; groups <= 60; groups++) {
+    const table = full_table(grown(groups, 5));
+    assert.ok(bytes(table) <= MAX_WHICH_KEY_BYTES, `${groups} groups`);
+    assert.ok(table.root && table.modes?.sidebar, `${groups} groups`);
+    const lists = Object.keys(table.keymap_modes!);
+    assert.deepEqual(lists, WHICH_KEY_LIST_MODES.slice(0, lists.length), "the lists go from the end");
+    const lost_panels = Object.keys(table.panels).length < default_panels + 1 + groups;
+    if (lists.length < WHICH_KEY_LIST_MODES.length) saw_lists_go = true;
+    if (lost_panels) {
+      saw_panels_go = true;
+      assert.equal(lists.length, LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, `${groups} groups lost a panel and kept a list past the eighth`);
+    } else assert.ok(lists.length >= LEGACY_MAX_WHICH_KEY_KEYMAP_MODES);
+  }
+  assert.ok(saw_lists_go && saw_panels_go, "the keymaps did not reach the cap");
+});
+
+test("with no panel left to drop, the lists go one by one and the root list stays", (t) => {
+  const warn = t.mock.method(console, "warn", () => undefined);
+  // Wide labels: a list of 80 rows comes to about 17 KB, and the byte cap holds two and a half of them.
+  const wide = "\u6f22".repeat(60);
+  const tree_children = Object.fromEntries(Array.from({ length: 80 }, (_, index) => [`k${index}`, { ...DEFAULT_KEYMAP_COMPILED.modes.normal!.children["J"]!, label: wide }]));
+  const modes = { ...DEFAULT_KEYMAP_COMPILED.modes, normal: { kind: "branch" as const, children: tree_children }, item: { kind: "branch" as const, children: tree_children }, item_visual: { kind: "branch" as const, children: tree_children }, caret: { kind: "branch" as const, children: tree_children } };
+  const keymap = { ...DEFAULT_KEYMAP_COMPILED, modes } as CompiledKeymap;
+  const keys = Object.keys(tree_children).map((key) => ({ keys: [key], op: "down" as const }));
+  const mode_rows = { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], item_keys: { item: keys, item_visual: keys }, caret_keys: { caret: keys.map(({ keys: tokens }) => ({ keys: tokens, op: "line_down" as const })) } };
+  const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, true, true, true, mode_rows, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, false, ALL_LIMITS)!;
+  assert.equal(table.root!.rows.length, 80);
+  assert.deepEqual(Object.keys(table.keymap_modes!), ["item"], "item_visual and caret went, item stayed");
+  assert.ok(warn.mock.calls.some((call) => /the caret list, the item_visual list/.test(String(call.arguments[0]))), String(warn.mock.calls[0]?.arguments[0]));
+});
+
+test("the state's table follows the m and r of each new hello, and back", async () => {
+  const base = { v: 1, module_version: "1", which_key_root: true, b: (2 ** HELLO_FEATURE_BITS.caret_keys).toString(16), k: 64 };
+  const { module, config, state, data, timers } = setup({ hello: base });
+  config.keymap = with_first_keys(40);
+  const say = async (hello: Record<string, unknown>) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
+    config.now += HELLO_MIN_INTERVAL_MS + 1;
+    module.read_hello();
+    timers.splice(0).forEach((run) => run());
+    for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
+    const table = state()!.which_key!;
+    return [Object.keys(table.keymap_modes!).includes("visual_line"), table.root!.rows.length];
+  };
+  await module.sync();
+  // Without `item_mode` and the other features the caret modes sit inside the first eight names, so `m` 5 is what cuts them.
+  assert.deepEqual(await say({ ...base, m: 5 }), [false, 80]);
+  assert.deepEqual(await say({ ...base, m: 16 }), [true, 80], "m alone");
+  assert.deepEqual(await say({ ...base, m: 16, r: 96 }), [true, 96], "r alone");
+  assert.deepEqual(await say({ ...base, m: 5 }), [false, 80], "a module that went back");
+  config.on = false;
+  await module.sync();
+  assert.equal(state(), undefined);
+  config.on = true;
+  data.delete(BROWSER_MODULE_HELLO_STORAGE_KEY);
+  await module.sync();
+  assert.equal(state()!.which_key!.root!.rows.length, 80, "the setting off and on forgets the limits");
 });

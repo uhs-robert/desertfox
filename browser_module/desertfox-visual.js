@@ -882,7 +882,7 @@
       const KEYS_PAST_READING_MODES = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)>$/;
       const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
       const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
-      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"];
+      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key"];
       const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
       const MAX_CARET_KEY_ROWS = 64;
       const MAX_KEY_TOKENS = 2;
@@ -1008,7 +1008,8 @@
         const count = Math.max(1, typed_count);
         typed.count = 0;
         const op = after_prefix ?? table.ops.get(token);
-        if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) return cancels_in_reading_mode(token);
+        if (op === "which_key" && core2.show_root_list?.(win, `keymap:${record.mode}`) === true) return true;
+        if (op === void 0 || op === "which_key" || record.mode === "caret" && VISUAL_ONLY_OPS.has(op)) return cancels_in_reading_mode(token);
         if (FIND_CHAR_OPS.has(op)) {
           typed.pending = { op, keys: after_prefix === void 0 ? [token] : [prefix, token], count: typed_count, event };
           return true;
@@ -1175,7 +1176,7 @@
           const find_op = row.length > 1 ? table.ops.get(row.slice(0, -1).join(" ")) : void 0;
           const char = FIND_CHAR_OPS.has(find_op) ? captured_char_of(row.at(-1)) : void 0;
           const op = char === void 0 ? table.ops.get(keys) : find_op;
-          if (op === void 0 || record.mode === "caret" && VISUAL_ONLY_OPS.has(op) || FIND_CHAR_OPS.has(op) && char === void 0) return { ok: false, error: "The keys do not run here" };
+          if (op === void 0 || op === "which_key" || record.mode === "caret" && VISUAL_ONLY_OPS.has(op) || FIND_CHAR_OPS.has(op) && char === void 0) return { ok: false, error: "The keys do not run here" };
           try {
             run_op(record, op, Math.min(MAX_COUNT, Math.max(1, count)), char);
           } catch (error) {

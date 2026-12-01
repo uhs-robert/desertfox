@@ -492,6 +492,14 @@ test("item mode's real rows record the presses and Escape, and replay only the m
   assert.deepEqual(mode_keys_of(DEFAULT, { id: "page.item", args: { direction: "down", hover: true } }, real_check, rows).map(({ mode }) => mode).includes("item"), true);
 });
 
+test("the list key of a caret mode is no record row and no replay row", () => {
+  const rows = macro_mode_rows(DEFAULT, real_check, undefined, { v: 1, module_version: "1", k: 64 });
+  for (const mode of ["caret", "visual", "visual_line"] as const) {
+    const keys = [...rows[mode]!.record, ...rows[mode]!.replay].map((each) => each.join(" "));
+    assert.ok(keys.includes("j") && !keys.includes("<A-?>"), mode);
+  }
+});
+
 test("the caret mode record rows follow the row limit of the module's hello, 32 without k and 64 with it", () => {
   const unbound = Object.fromEntries(Object.keys(DEFAULT_KEYMAP.caret!).map((key) => [key, ""]));
   const many = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`<F${index + 1}>`, { id: "caret.move", args: { unit: "line" } }]));
