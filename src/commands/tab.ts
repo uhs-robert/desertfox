@@ -423,7 +423,7 @@ define("tab.next", {
   bridge: true,
   runs_in: "background",
   count: "repeat",
-  modes: ["normal", "item"],
+  modes: ["normal", "item", "devtools"],
   run: (ctx) => handlers.next(ctx),
 });
 
@@ -433,7 +433,7 @@ define("tab.prev", {
   bridge: true,
   runs_in: "background",
   count: "repeat",
-  modes: ["normal", "item"],
+  modes: ["normal", "item", "devtools"],
   run: (ctx) => handlers.prev(ctx),
 });
 

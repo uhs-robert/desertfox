@@ -444,6 +444,11 @@ const DEVTOOLS_ACTION_LABELS: Record<Exclude<DevtoolsAction, "tool.prefix">, str
 // The rows the module takes in DevTools: those past the tree keys go only to a module whose hello names their feature, since an older module refuses a table with an action it does not know.
 const devtools_table_for = (hello: ModuleHello | undefined): DevtoolsKeyRow[] => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys }) => (hello?.[flag] === true ? keys : [])), ...(has_hello_feature(hello, "devtools_cmdline") ? [DEVTOOLS_CMDLINE_KEY] : [])];
 
+const says_keymap_mode = (hello: ModuleHello, name: KeymapModeName): boolean => {
+  const feature = KEYMAP_MODE_FEATURES[name];
+  return feature !== undefined && has_hello_feature(hello, feature);
+};
+
 const node_at = (node: TreeNode | undefined, keys: string[]): TreeNode | undefined => keys.reduce<TreeNode | undefined>((at, token) => (at?.kind === "branch" && Object.hasOwn(at.children, token) ? at.children[token] : undefined), node);
 
 // One branch of the compiled leaves on `paths`, each read from the mode tree that binds it, so a panel lists only the rows a table holds. A group takes its label from the first of `label_trees` with a labeled branch on its path.
@@ -506,6 +511,8 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   // Each keymap mode lists only the rows it sends, so a leaf the module does not run there stays off its panels. Its root list stays with a delay of 0, as the tree's does.
   const keymap_modes: NonNullable<WhichKeyTable["keymap_modes"]> = {};
   for (const [name, rows] of Object.entries(mode_rows?.keymap_modes ?? {}) as [KeymapModeName, { keys: string[] }[]][]) {
+    // Its list comes from the pushed DevTools table below, as no module reads the rows yet.
+    if (name === "devtools") continue;
     const branch = branch_of_rows(rows.map(({ keys }) => ({ keys, tree: modes_tree?.[name] })), [modes_tree?.[name]]);
     const mode_panels: Record<string, WhichKeyTablePanel> = {};
     if (delay_ms > 0) add_panels(mode_panels, branch, branch, []);
@@ -733,7 +740,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_media_info = false;
   // The same for `item_mode`: the `I` pick, `mode.item` and the item key tables.
   let hello_item_mode = false;
-  // The keymap modes whose feature that hello says (KEYMAP_MODE_FEATURES), so each gets its rows and panels.
+  // The keymap modes whose feature that hello says (KEYMAP_MODE_FEATURES), so each gets its rows and panels. A mode with no feature needs no hello.
   let hello_keymap_modes: readonly KeymapModeName[] = [];
   // The same for `item_keys_2`: the tree keys of item mode get a dead row.
   let hello_item_keys_2 = false;
@@ -981,7 +988,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const had_item_mode = hello_item_mode;
     hello_item_mode = checked_hello.ok && has_hello_feature(checked_hello.value, "item_mode");
     const had_keymap_modes = hello_keymap_modes.join(" ");
-    hello_keymap_modes = checked_hello.ok ? KEYMAP_MODE_NAMES.filter((name) => has_hello_feature(checked_hello.value, KEYMAP_MODE_FEATURES[name])) : [];
+    hello_keymap_modes = checked_hello.ok ? KEYMAP_MODE_NAMES.filter((name) => says_keymap_mode(checked_hello.value, name)) : [];
     const had_item_keys_2 = hello_item_keys_2;
     hello_item_keys_2 = checked_hello.ok && has_hello_feature(checked_hello.value, "item_keys_2");
     const had_devtools_table = hello_devtools_table;

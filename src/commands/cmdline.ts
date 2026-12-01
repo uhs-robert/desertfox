@@ -10,7 +10,7 @@ define("cmdline.open", {
   runs_in: "content",
   repeatable: false,
   bundle: "cmdline",
-  modes: ["normal", "media", "item"],
+  modes: ["normal", "media", "item", "devtools"],
 });
 
 define("cmdline.next_completion", {

@@ -225,7 +225,7 @@
     const MAX_WINDOW_KEYS = 16;
     // The pane level the hello says as `p` while a feature runs the window keys: 2 takes them in a DevTools window too and moves between the panes inside DevTools.
     const PANE_LEVEL = 2;
-    const KEYMAP_MODE_OPS = { popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"] };
+    const KEYMAP_MODE_OPS = { popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"], devtools: ["down", "up", "collapse", "expand", "first", "last", "hints", "visual", "search_focus", "search_next", "search_prev", "tool_next", "tool_prev", "tab_next", "tab_prev", "cmdline", "which_key"] };
     const EXTENSION_TO_MODULE_KINDS = {
       page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       "pane.split_new_tab": { args: {}, reply: true, max_bytes: 256 },
@@ -1286,7 +1286,7 @@
     // Per window, the walk handle of the one-shot normal prefix (`key_walk` with `once`) that waits for its command. Only that handle clears it, so a walk that ended late leaves a newer walk's mark alone, and a closed window is not held.
     let once_walks = new WeakMap();
     // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group. Then `keymap:` and each keymap mode's name, whose panels sit apart in `which_key.keymap_modes`, so a mode may share a name with a set.
-    const PENDING_SOURCES = ["sidebar", "range", "devtools", "keymap:popup"];
+    const PENDING_SOURCES = ["sidebar", "range", "devtools", "keymap:popup", "keymap:devtools"];
     // Per window, the keys a feature set with set_pending_keys and the tab selected then.
     let outside_pending = new WeakMap();
     // A taker reset ends every walk of the window (all windows without one), and the walk's own end is not called then.

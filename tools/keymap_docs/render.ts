@@ -7,7 +7,7 @@ import { UNLISTED_KEYMAP_MODES } from "../../src/shared/keymap.ts";
 import { print_command } from "../../src/shared/registry/print_command.ts";
 import { cell, code } from "./splice.ts";
 
-const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "hint", "cmdline", "caret", "visual", "visual_line", "insert", "ignore", "browser", "window"];
+const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "devtools", "hint", "cmdline", "caret", "visual", "visual_line", "insert", "ignore", "browser", "window"];
 
 type Lookup = { get(id: string): CommandDef | undefined };
 
