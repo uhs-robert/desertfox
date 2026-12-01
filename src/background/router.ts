@@ -12,6 +12,7 @@ import type { RepeatMemory } from "./repeat_memory.ts";
 import { create_step_recorder, type RecordStep } from "./record_step.ts";
 import { place_in_tab, type JumpEntry } from "../shared/jump_names.ts";
 import { ignore_refusal, keep_chain, refused_as, warn_and_go } from "../shared/swallow.ts";
+import { is_surface_frame, refused_in_surface, surface_refusal } from "./surfaces.ts";
 
 export type ActiveTab = { tab_id: number; window_id: number; url: string | undefined; incognito?: boolean };
 
@@ -147,7 +148,8 @@ export function create_router(deps: RouterDeps): Router {
     const tab_id = active?.tab_id ?? request.sender_tab_id;
     // The sender frame exists only in the sender tab. Another tab gets its top frame.
     const same_tab = tab_id !== undefined && tab_id === request.sender_tab_id;
-    const frame_id = same_tab ? (request.frame_id ?? 0) : 0;
+    // A surface is in no tab, so it stays the target whatever tab the window shows by now.
+    const frame_id = same_tab || is_surface_frame(request.frame_id) ? (request.frame_id ?? 0) : 0;
     const context: CommandContext = { tab_id, window_id: active?.window_id, frame_id, mode: request.mode, ...(request.from_page && { from_page: true }), ...(request.from_line && { from_line: true }), ...(request.noted_run !== undefined && { noted_run: request.noted_run }) };
     return { active, context, sender_gone: pinned && sender === undefined };
   }
@@ -157,13 +159,17 @@ export function create_router(deps: RouterDeps): Router {
     if (await deps.is_disabled()) return { ok: false, refusal: { id: "desertfox.off", message: "DesertFox is off" } };
     // Read before any step: window.new, window.close and tab.attach change which tab is active.
     const first_started_ms = performance.now();
-    const pages: Pages = { from_addon: request.from_addon === true };
+    const in_surface = is_surface_frame(request.frame_id);
+    const pages: Pages = { from_addon: request.from_addon === true || in_surface };
     const first_now = await read_now(request, true, pages);
     const is_private = first_now.active?.incognito === true;
     const held_repeat = request.repeat === true;
+    // Neither `.` nor a macro keeps what a key did in a surface, also when it failed.
+    const skip_repeat = request.skip_repeat === true || in_surface;
+    const unrecorded = in_surface && { skip_repeat };
     const prompted = new Set<BoundInvocation>();
     const fail_at = async (index: number, message: string): Promise<RunResponse> => {
-      await record_step(request.invocations, { ok: false, message, failed_step: index }, { is_private, from_addon: pages.from_addon, held_repeat });
+      await record_step(request.invocations, { ok: false, message, failed_step: index }, { is_private, from_addon: pages.from_addon, held_repeat, ...unrecorded });
       const refusal: Refusal = { id: request.invocations[index]!.id, message };
       const { active, context, sender_gone } = await read_now(request, index === 0, pages);
       // A sender that closed mid-command falls back to the active tab. Do not show a private refusal in a normal window, or the reverse.
@@ -173,21 +179,23 @@ export function create_router(deps: RouterDeps): Router {
     };
     // Over every step before the first runs, so a sequence never runs half.
     for (const [index, invocation] of request.invocations.entries()) {
-      const over = over_repeat_limit(deps.get_command(invocation.id), invocation, request.may_prompt);
+      const command = deps.get_command(invocation.id);
+      if (in_surface && command && refused_in_surface(command)) return fail_at(index, surface_refusal(command.label));
+      const over = over_repeat_limit(command, invocation, request.may_prompt);
       if (over) return fail_at(index, over);
     }
     for (const [index, invocation] of request.invocations.entries()) {
       const outcome = await run_one(invocation, request, pages, prompted, index === 0 ? { now: first_now, started_ms: first_started_ms } : undefined).catch((error: unknown) => refuse(error instanceof Error ? error.message : String(error)));
       // The user left a waiting step: the rest of the sequence does not run, and nothing is repeated.
       if (outcome.ok && outcome.cancelled) {
-        await record_step(request.invocations, { ...outcome, failed_step: index }, { is_private, from_addon: pages.from_addon, held_repeat });
+        await record_step(request.invocations, { ...outcome, failed_step: index }, { is_private, from_addon: pages.from_addon, held_repeat, ...unrecorded });
         return { ok: true, cancelled: true };
       }
       if (outcome.ok) continue;
       return fail_at(index, outcome.message);
     }
     // Before the reply, so a `.` typed next finds the slot written.
-    await record_step(request.invocations, done, { is_private, from_addon: pages.from_addon, prompted: prompted.size > 0, skip_repeat: request.skip_repeat === true, held_repeat });
+    await record_step(request.invocations, done, { is_private, from_addon: pages.from_addon, prompted: prompted.size > 0, skip_repeat, held_repeat });
     return { ok: true };
   }
 
@@ -287,7 +295,8 @@ export function create_router(deps: RouterDeps): Router {
       return outcome_of_reply(await deps.send_to_tab(tab_id, { type: "run_in_content", invocations, ...(request.instant && { repeat: true as const }) }, frame_id));
     } catch {
       if (await refused_as(request.lost_reply_is_done?.() ?? Promise.resolve(false), false)) return done;
-      const served = times === 1 ? await refused_as(deps.run_without_page?.(command.id, args, tab_id, request.from_panel === true) ?? Promise.resolve(undefined), undefined) : undefined;
+      // The stand-in acts on the tab.
+      const served = times === 1 && !is_surface_frame(frame_id) ? await refused_as(deps.run_without_page?.(command.id, args, tab_id, request.from_panel === true) ?? Promise.resolve(undefined), undefined) : undefined;
       if (served !== undefined) return served;
       return refuse(needs_message(command, NO_PAGE, request));
     }
@@ -304,6 +313,8 @@ export function create_router(deps: RouterDeps): Router {
     pages: Pages,
     prefill?: ContextSource,
   ): Promise<Outcome> {
+    // The line would open over the tab, with the panel's text typed in.
+    if (is_surface_frame(context.frame_id)) return refuse(surface_refusal(command.label));
     const typed: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(args)) {
       typed[name] = is_context_source(value) ? await refused_as(read_chain(value, context, active), undefined) : value;

@@ -274,13 +274,13 @@ test("no background handler refuses args the schema accepts", async () => {
 // src/ instead: a plain `new Error` is allowed only where it is not a refusal a handler gives. Each entry says why. A
 // plain throw that a handler gives belongs to RuntimeRefusal.
 const PLAIN_ERRORS: Record<string, { count: number; why: string }> = {
-  "src/background/browser_module_rpc.ts": { count: 17, why: "a refused page call or a failed push on a locked page, turned into an error answer or a rejected tabs.sendMessage stand-in, not a command handler" },
+  "src/background/browser_module_rpc.ts": { count: 20, why: "a refused page call or a failed push on a locked page or to a panel or popup of another add-on, turned into an error answer or a rejected tabs.sendMessage stand-in, not a command handler" },
   "src/background/browser_module_page_keys.ts": { count: 3, why: "a refused register.read request from the browser module, turned into the module's error reply, not a command handler" },
   "src/background/browser_module_positions.ts": { count: 4, why: "a refused page_position request from the browser module (a bad field, a gone tab), turned into the module's error reply, not a command handler. The rate cap and a store refusal are RuntimeRefusal, whose text the reply carries" },
   "src/background/browser_module_run.ts": { count: 5, why: "a refused run or tab range request from the browser module, turned into the module's error reply, not a command handler" },
   "src/background/chrome_hints.ts": { count: 3, why: "a refused or superseded hint start from the browser module, turned into the module's error reply so it gives the keys back, not a command handler" },
   "src/content/locked_shim.ts": { count: 11, why: "the extension API stand-in on a locked page, rejecting as runtime.sendMessage and storage.local.get reject, not a command handler" },
-  "src/background/browser_deps.ts": { count: 1, why: "the page's refusal to add a bundle tag, turned into the could-not-load refusal by the bundle loader, not a command handler" },
+  "src/background/browser_deps.ts": { count: 2, why: "the page's refusal to add a bundle tag, turned into the could-not-load refusal by the bundle loader, and a rejected tabs.sendMessage stand-in for a panel or popup while no module is wired, not a command handler" },
   "src/background/favicon_saver.ts": { count: 1, why: "a redrawn icon that is too large, turned into a skipped save by the saver, not a command handler" },
   "src/background/rank_index.ts": { count: 1, why: "a question to the background that failed, which the history cache turns into a fill to try again, not a command handler" },
   "src/background/native_client.ts": { count: 1, why: "a write of a path the host's kind table has no row for: a caller bug, never a state of the folder" },

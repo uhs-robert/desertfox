@@ -1252,9 +1252,11 @@ export const CHROME_HINT_MAX_PARTS = 32;
 export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   // A message of the page for the background. `document_id` names one attach of the page code (the module counts them), so a call from a document that a load left is refused, and a page that Back restores from the cache attaches again under a new id. A page waits on its first calls while it starts, so they may be older than the default.
   // `addon` is 1 for a document of another add-on, as chrome read it at the attach. A module that leaves it out runs no page code there.
-  page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
+  // `surface` is set for a sidebar panel (`surface_kind` 1) or popup (2) of another add-on: the `browserId` of its `<browser>`. `tab_id` is then the tab its window shows, `address` the add-on's origin with a slash and no path, and `surface_private` 1 for a private window, else 0. Chrome reads all of them, the page none.
+  page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int", surface: "optional_int", surface_kind: "optional_int", surface_private: "optional_int", address: "optional_text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
   // Chrome's word that the page code of `document_id` ended: its document hid or went away. A late one only ends a lock that already ended, so it keeps a long age.
-  page_gone: { args: { tab_id: "int", document_id: "int" }, reply: false, max_bytes: PAGE_GONE_BYTES, max_age_ms: PAGE_GONE_MAX_AGE_MS },
+  // With `surface`, `tab_id` is -1.
+  page_gone: { args: { tab_id: "int", document_id: "int", surface: "optional_int" }, reply: false, max_bytes: PAGE_GONE_BYTES, max_age_ms: PAGE_GONE_MAX_AGE_MS },
   // A forward leaf of the tree matched: `keys` holds the tokens of its path, joined by one space, and `count` the typed count or 0 for none. `repeat` is 1 for the repeat of a held key, which the router records as one press (`repeat` on its request); an older module sends none. The background matches the keys again against its own tree and runs the binding in the active tab. Chrome names no tab.
   run: { args: { keys: "text", count: "int", repeat: "optional_int" }, reply: true, max_bytes: RUN_BYTES },
   // One part of a session's targets: `targets` is a list of [id, left, top, width, height] in CSS pixels.
@@ -1301,7 +1303,8 @@ export const HELD_KEYS_TAKE_KIND = "held_keys.take";
 export const MAX_HELD_KEY_CHARS = 32;
 export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // A message of the background for the page, in place of `tabs.sendMessage`. `document_id` is the attach the tab's lock names, and the module refuses the push when another document holds the tab, so a push sent before a reload never reaches the next document. It is optional, so an older extension that sends none still reaches the tab's page.
-  page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
+  // With `surface`, `tab_id` is -1 and `document_id` is set, so a module that does not know the arg finds no tab.
+  page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text", surface: "optional_int" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
   // The pane calls change the window, so each expects a reply: the module answers with its refusal text when it cannot do the call. A resize step is 5 percent of the area around the pane. Each message is tiny, so one limit covers all.
   "pane.split_new_tab": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.split_next_tab": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
@@ -1534,8 +1537,9 @@ export type PageAnswer = { value?: unknown; error?: string };
 
 // Read-only data the in-page DesertFox needs whole, too big for a message: one key per part, written by the extension and rewritten when the part changes. The module reads each once and again on `storage.onChanged`, and never on a key press.
 // A snapshot is `{ v, value? }`. Every field but `v` is optional, and a reader ignores fields it does not know.
+// `surfaces`, on the config part alone, names the kinds of surface the module may attach to. Absent means none, so a newer module attaches nothing under an older extension. Only the module reads it: `validate_snapshot` drops it.
 export type SnapshotPart = "keymap" | "config" | "theme" | "which_key";
-export type Snapshot = { v: number; value?: unknown };
+export type Snapshot = { v: number; value?: unknown; surfaces?: readonly string[] };
 // No part goes past this, whatever its own cap.
 export const MAX_SNAPSHOT_BYTES = 512 * 1024;
 

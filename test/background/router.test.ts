@@ -1202,3 +1202,86 @@ test("a step with an arg read from a context source runs with from_source set, a
   await router.run({ invocations: [{ id: "page.name", args: { name: "typed" } }], mode: "normal" });
   assert.deepEqual(seen, [true, undefined]);
 });
+
+// Keys pressed in a sidebar panel or popup of another add-on. Its frame id is negative, and tab 7 is the tab its window shows.
+const SURFACE_FRAME = -44;
+const in_surface = { mode: "normal" as const, sender_tab_id: 7, frame_id: SURFACE_FRAME, from_page: true as const, from_addon: true as const, skip_repeat: true };
+const SCROLL = { label: "Scroll", intent: "x", runs_in: "content", count: "repeat" } as const;
+const surface_fake = (commands: Parameters<typeof make_fake>[0], overrides: Parameters<typeof make_fake>[1] = {}) => {
+  const sends: [number, number | undefined][] = [];
+  const refusals: [string, number | undefined][] = [];
+  const fake = make_fake(commands, {
+    send_to_tab: async (tab_id, _message, frame_id) => void sends.push([tab_id, frame_id]),
+    show_refusal: async (_tab_id, refusal, frame_id) => void refusals.push([refusal.message, frame_id]),
+    run_without_page: async () => assert.fail("a command of the panel ran on the tab"),
+    open_cmdline: async () => assert.fail("a line opened"),
+    ...overrides,
+  });
+  return { ...fake, sends, refusals, run: (request: Partial<Parameters<ReturnType<typeof create_router>["run"]>[0]>) => create_router(fake.deps).run({ ...in_surface, invocations: [], ...request }) };
+};
+
+test("a content step of a panel's key stays in the panel after a tab switch, over repeats and for a held key", async () => {
+  let shown = 7;
+  const tabs: unknown[] = [];
+  const { run, sends } = surface_fake(
+    { "tab.next": { label: "Next", intent: "x", runs_in: "background", run: (ctx) => void (tabs.push(ctx.tab_id), (shown = 8)) }, "scroll.lines": SCROLL },
+    { active_tab: async () => ({ tab_id: shown, window_id: 1, url: "https://example.org/" }) },
+  );
+  assert.deepEqual(await run({ invocations: [{ id: "tab.next" }, { id: "scroll.lines", count: 2 }] }), { ok: true });
+  assert.deepEqual(tabs, [7], "a tab command acts on the tab the window shows");
+  assert.deepEqual(await run({ invocations: [{ id: "scroll.lines" }], repeat: true }), { ok: true });
+  assert.ok(sends.length === 2 && sends.every(([, frame_id]) => frame_id === SURFACE_FRAME), JSON.stringify(sends));
+});
+
+test("a content step whose panel is gone is refused, and nothing stands in for it on the tab", async () => {
+  const stood_in: unknown[] = [];
+  const { run, refusals } = surface_fake({ "scroll.lines": SCROLL }, { send_to_tab: async () => Promise.reject(new Error("the page went away")), run_without_page: async (id, _args, tab_id) => (stood_in.push([id, tab_id]), { ok: true }) });
+  assert.equal((await run({ invocations: [{ id: "scroll.lines" }] })).ok, false);
+  assert.deepEqual(stood_in, []);
+  assert.deepEqual(refusals.map(([, frame_id]) => frame_id), [SURFACE_FRAME]);
+});
+
+test("a command that asks for a value is refused in a panel before any line opens, for a prompt and for an empty selection", async () => {
+  const go = { label: "Go", intent: "x", name: "go", params: [{ name: "q", type: "string", main: true, default: { from: "selection" } }], runs_in: "background", run: () => assert.fail() } as const;
+  const { run, refusals } = surface_fake({ "open.go": go }, { ask_selection: async () => "", read_clipboard: async () => assert.fail("a source was read") });
+  await run({ invocations: [{ id: "open.go", prompt: { param: "q", prefill: { from: "clipboard" } } }], may_prompt: true });
+  await run({ invocations: [{ id: "open.go" }], may_prompt: true });
+  assert.deepEqual(refusals, Array.from({ length: 2 }, () => ["Go does not work in another add-on's panel or popup", SURFACE_FRAME]));
+});
+
+const REFUSED_IN_A_SURFACE = ["macro.record", "macro.stop", "macro.play", "command.repeat", "media.act", "page.screenshot", "mode.insert", "mark.add", "mark.jump", "mark.step", "page.jump", "text.edit_external", "frame.exit"];
+
+test("each command that would act on the tab or keep the panel's text is refused in a panel, and no step before it runs", async () => {
+  for (const id of REFUSED_IN_A_SURFACE) {
+    const command = registry.get(id)!;
+    const { run, refusals, sends } = surface_fake({
+      "tab.next": { label: "Next", intent: "x", runs_in: "background", run: () => assert.fail("a step ran") },
+      [id]: command.runs_in === "background" ? { label: command.label, intent: "x", runs_in: "background", run: () => assert.fail(id) } : { label: command.label, intent: "x", runs_in: "content" },
+    });
+    assert.equal((await run({ invocations: [{ id: "tab.next" }, { id }] })).ok, false, id);
+    assert.deepEqual(refusals, [[`${command.label} does not work in another add-on's panel or popup`, SURFACE_FRAME]]);
+    assert.deepEqual(sends, []);
+  }
+});
+
+test("print and save as PDF run on the selected tab from a panel", async () => {
+  for (const id of ["page.print", "page.save_pdf"]) {
+    const ran: unknown[] = [];
+    const { run } = surface_fake({ [id]: { label: id, intent: "x", runs_in: "background", run: (ctx) => void ran.push(ctx.tab_id) } });
+    assert.deepEqual(await run({ invocations: [{ id }] }), { ok: true });
+    assert.deepEqual(ran, [7]);
+  }
+});
+
+test("no recorder takes a step of a panel, whether the request ends, fails or is cancelled", async () => {
+  for (const result of [undefined, { ok: false as const, message: "no" }, { ok: true as const, cancelled: true as const }]) {
+    const origins: unknown[] = [];
+    const { run } = surface_fake(
+      { "open.search": { label: "Search", intent: "x", runs_in: "background", run: () => undefined }, "scroll.lines": SCROLL },
+      { send_to_tab: async () => result, record_step: async (_steps, _outcome, origin) => void origins.push([origin.skip_repeat, origin.from_addon]) },
+    );
+    // Without the caller's own flags, so the frame alone decides.
+    await run({ invocations: [{ id: "open.search" }, { id: "scroll.lines" }], skip_repeat: false, from_addon: undefined as never });
+    assert.deepEqual(origins, [[true, true]], JSON.stringify(result));
+  }
+});

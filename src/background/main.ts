@@ -336,6 +336,7 @@ browser.windows.onFocusChanged.addListener((window_id) => {
 browser.windows.onRemoved.addListener((window_id) => {
   void last_used_tabs.window_removed(window_id);
   void tab_visual.forget_window(window_id).catch(warn_and_go("tab_visual.forget_window"));
+  void browser_module_rpc.window_removed(window_id).catch(warn_and_go("browser_module_rpc.window_removed"));
 });
 
 void wire_workspace_events(browser, browser_workspaces);
