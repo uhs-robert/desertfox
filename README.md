@@ -78,7 +78,7 @@ The host also installs a `desertfox` shell command. See [The desertfox shell com
 Firefox blocks extensions on its own pages, so a key like `J` does nothing on the settings page, a PDF or addons.mozilla.org. The browser module lifts that limit and takes your keys into Firefox itself:
 
 - Move through locked pages. Tab, scroll, search and most other keys work on `about:` pages, in the PDF viewer, in Reader View and on addons.mozilla.org. Tab and scroll keys also work on a tab that has not started loading.
-- Press any Firefox button from the keyboard. `;c` labels the toolbars, tabs, menus, dialogs and the downloads panel.
+- Press the Firefox buttons that `;c` labels from the keyboard. It labels the toolbars, tabs, menus, dialogs and the downloads panel.
 - Walk Firefox's own lists with `j` and `k`: the sidebar, vertical tabs, DevTools trees, menus, the Library and the print dialog.
 - Work in splits. Open, close and resize them, and move the focus between the page, the sidebar, the other pane and DevTools.
 - Get a Vim-like status bar in place of the mode badge, and a colored edge on the focused region, like an active pane.

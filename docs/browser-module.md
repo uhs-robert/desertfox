@@ -6,10 +6,10 @@ This page is the user guide: install, uninstall, what it unlocks, its settings a
 
 ## What you need
 
-- Linux and a Firefox install folder that root can write to. The default is `/usr/lib/firefox`. Set `DESERTFOX_FIREFOX_DIR` to use another folder.
+- Linux and a Firefox install folder that root can write to. The default is `/usr/lib/firefox`. Set `DESERTFOX_FIREFOX_DIR` to use another folder (see Install).
 - DesertFox 1.0.3, or a beta after 1.0.2.88.
 - A loader, which is the part that makes Firefox run the module files. If Firefox has none, `install.sh` adds one. See "What the script sets up" below.
-- The Firefox install folder, `defaults/pref` and `chrome.d` must be real folders, owned by root and not writable by group or others. The script refuses any other folder, and the loader runs nothing from a `chrome.d` that anyone else can write.
+- The Firefox install folder, `defaults/pref` and `chrome.d` must be real folders, owned by root and not writable by group or others. The script refuses any other folder, and the loader that `install.sh` adds runs nothing from a `chrome.d` that anyone else can write. Check that for any other loader.
 
 ## Install
 
@@ -19,6 +19,12 @@ From a checkout of the repository, run:
 sudo browser_module/install.sh
 ```
 
+For another folder, name the variable after `sudo`, because `sudo` can drop the one from your shell:
+
+```
+sudo DESERTFOX_FIREFOX_DIR=/path/to/firefox browser_module/install.sh
+```
+
 Run it again, and restart Firefox, after every pull that changes `browser_module/`. The script copies each `desertfox-*.js` file into `chrome.d` and removes installed ones that the checkout no longer has.
 
 Then turn on both switches and restart Firefox:
@@ -26,7 +32,7 @@ Then turn on both switches and restart Firefox:
 1. In `about:config`, set `desertfox.browser_module.enabled` to true. Create it as a Boolean if it does not exist. Unset means off. This is the kill switch.
 2. In DesertFox, turn on the setting `browser_module` on the settings page or with `:set browser_module true`. It is off by default. It is a consent setting, so a config import cannot turn it on.
 
-The module does nothing until both are on. `browser_module_pages` and `browser_module_addons` are on by default and work once `browser_module` is on. They are consent settings too, so a config import cannot turn any of the three on.
+The module takes no keys until both are on. `browser_module_pages` and `browser_module_addons` are on by default and work once `browser_module` is on. They are consent settings too, so a config import cannot turn any of the three on.
 
 While the pref `desertfox.browser_module.enabled` is on, the module also accepts Firefox's hidden-tabs notice (Keep Tabs Hidden) for DesertFox only, so the workspace keys open no notice. That choice stays in Firefox when you turn the pref off.
 
@@ -42,7 +48,7 @@ A Firefox update that replaces the install folder drops the loader and the modul
 
 ### When the script stops
 
-The script checks everything before it writes. When it stops, it changes nothing and says why. Three cases need you:
+The script checks everything before it writes. When a check fails, it changes nothing and says why. If a write fails, fix the cause and run the same command again. Three cases need you:
 
 - Another tool owns `mozilla.cfg` or sets `general.config` prefs. The script adds no loader of its own then. It installs only the module files when that loader already reads `chrome.d`. Otherwise it stops. Make that loader read `chrome.d`, or run again with `--no-loader` and set it up yourself.
 - `chrome.d` already holds `*.js` files that the script did not write. Nothing runs them today, and the new loader would run them in every window. The script lists them and stops. Read each file. If you trust them all, run again with `--run-existing`. Otherwise move them out, or use `--no-loader`.
@@ -108,7 +114,7 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
 3. Remove the module files. Safe mode does not turn off AutoConfig, so only removing files helps. Run `sudo browser_module/install.sh --uninstall` from the checkout, or delete them by hand. The script also removes the loader when it can (step 4):
 
    ```
-   sudo rm -f /usr/lib/firefox/chrome.d/desertfox-*.js
+   sudo sh -c 'rm -f /usr/lib/firefox/chrome.d/desertfox-*.js'
    ```
 
    Use your Firefox install folder if it is not `/usr/lib/firefox`. This leaves other files in `chrome.d` alone.
