@@ -40,6 +40,6 @@ Entries:
 - `shown.ts`: `is_shown`, the visibility rule for `page.item`, `page.click` and `when_present`.
 - `pointer_events.ts`: pointer and mouse events of a real mouse, shared by hover picks.
 - `user_left.ts`: `watch_user_left` marks the user as gone, read by load waits.
-- `player_box.ts`: the element that goes fullscreen for a media element. Pure.
+- `player_box.ts`: the element that goes fullscreen for a media element, and for `F` the player that holds the site's fullscreen button. Pure.
 - `badge_hosts.ts`, `shadow.ts`: badge host marking for cleanup, closed shadow root access.
 - `item/`, `item_act/`, `tab_visual/`, `tree/`, `whichkey/`: bundle folders with their own README.
