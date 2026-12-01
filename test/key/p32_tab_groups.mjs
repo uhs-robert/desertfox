@@ -56,6 +56,11 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
 
   // The teardown shows the hidden tabs and drops the workspace values, since the window outlives the piece.
   on_teardown(async () => {
+    await evaluate_in_chrome(rdp, `(async () => {
+      const { ExtensionSettingsStore } = ChromeUtils.importESModule("resource://gre/modules/ExtensionSettingsStore.sys.mjs");
+      await ExtensionSettingsStore.initialize();
+      ExtensionSettingsStore.removeSetting("${extension_id}", "tabHideNotification", "${extension_id}");
+    })()`);
     await in_background(`(async () => {
       const tabs = await browser.tabs.query({});
       const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
@@ -72,15 +77,14 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
     const first_ws_tab = (await active()).id;
     await run_line(":tabgroup.add Alpha");
     await poll_until("the tab to join Alpha", async () => (await background(`browser.tabGroups.query({ title: "Alpha" })`)).length === 1);
+    // Firefox asks once about hidden tabs, and its panel takes the focus until answered. The stored choice makes it open no panel.
+    await evaluate_in_chrome(rdp, `(async () => {
+      const { ExtensionSettingsStore } = ChromeUtils.importESModule("resource://gre/modules/ExtensionSettingsStore.sys.mjs");
+      await ExtensionSettingsStore.initialize();
+      await ExtensionSettingsStore.addSetting("${extension_id}", "tabHideNotification", "${extension_id}", true, () => false);
+    })()`);
     await run_line(":workspace.new other");
-    // Firefox asks once about hidden tabs, and its panel takes the focus until answered. An earlier piece can have answered already, so the wait is for the hidden first tab and the panel is answered only when it is open.
-    await poll_until("the first workspace's tab to hide", async () => {
-      await evaluate_in_chrome(rdp, `(() => {
-        const panel = Services.wm.getMostRecentWindow("navigator:browser").document.getElementById("extension-notification-panel");
-        if (panel?.state === "open") panel.querySelector("popupnotification:not([hidden])").button.click();
-      })()`);
-      return (await background(`browser.tabs.get(${first_ws_tab})`)).hidden === true;
-    });
+    await poll_until("the first workspace's tab to hide", async () => (await background(`browser.tabs.get(${first_ws_tab})`)).hidden === true);
     await open_page("page", "p32_ws_other", { new_tab: true });
     await settle_focus();
     await press_keys("tga");
