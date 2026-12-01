@@ -25,6 +25,7 @@ function make({ switch_fails = false, remove = async (_tab_id: number): Promise<
       log.push(`show another in ${window_id} for ${closing.join(",")}`);
       return true;
     },
+    close_ended: async () => undefined,
   });
   const handlers = create_tab_close_handlers({
     read_tab: async (tab_id) => open.get(tab_id),

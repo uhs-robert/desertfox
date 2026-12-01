@@ -248,12 +248,12 @@
       return !tab.closing && others.length > 0 && others.every((each) => each.hidden) && !PrivateBrowsingUtils.isBrowserPrivate(tab.linkedBrowser);
     }
 
-    // `keys_win` is the window the key was typed in, and `tab_win` the one that holds the tab.
-    // Never `removeTabs`, which animates: the extension counts a tab that closes with an animation as shown, and a `d` on the last one in that moment would take the window.
-    // `on_ended` runs once the extension has answered that it closes the tab.
-    function close_tab(keys_win, tab_win, tab, keys, on_ended = () => undefined) {
-      const close_natively = () => tab_win.gBrowser.removeTab(tab);
-      if (!close_takes_hidden_tabs(tab_win, tab)) return close_natively();
+    // Tabs the extension was asked to close. One whose page asks whether to leave stays open with other tabs shown, and Firefox answers a second native close by closing it without the user's answer.
+    const asked_tabs = new WeakSet();
+
+    // `keys` are the row's keys, typed in `keys_win`, which can be another window than the tab's `tab_win`. `on_ended` runs once the extension has answered that it closes the tab.
+    function close_tab({ keys_win, tab_win, tab, keys, close_natively, on_ended = () => undefined }) {
+      if (!asked_tabs.has(tab) && !close_takes_hidden_tabs(tab_win, tab)) return close_natively();
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(tab);
       const sent = core.send("tab_close.ask", { tab_id }, (reply) => {
         if (reply.ok) return on_ended();
@@ -261,6 +261,7 @@
         else if (tab.isConnected && !tab.closing) close_natively();
       });
       if (!sent.ok) core.log_once(`the close of a last tab was not sent: ${sent.problem}`);
+      asked_tabs.add(tab);
       records.get(keys_win).close_spent = keys.at(-1);
     }
 
@@ -274,7 +275,8 @@
     function strip_close(win, _place, keys) {
       const where = strip_items(win);
       if (!where || !is_tab(where.current) || !has_function(win.gBrowser, "removeTab")) return false;
-      close_tab(win, win, where.current, keys, () => keep_focus_in_strip(win));
+      const tab = where.current;
+      close_tab({ keys_win: win, tab_win: win, tab, keys, close_natively: () => win.gBrowser.removeTab(tab), on_ended: () => keep_focus_in_strip(win) });
       return true;
     }
 
@@ -529,7 +531,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     }
 
     // The panel lists the tabs of every window. Found through the windows, as desertfox-page-links.js does: `tab.ownerGlobal` hides `gBrowser` from the sandbox on some versions and is undefined on others.
-    const window_of = (tab) => [...Services.wm.getEnumerator(BROWSER)].find((each) => !each.closed && has_function(each.gBrowser, "removeTab") && each.gBrowser.getTabForBrowser(tab.linkedBrowser) === tab);
+    const window_of = (tab) => [...Services.wm.getEnumerator(BROWSER)].find((each) => !each.closed && has_function(each.gBrowser, "removeTabs") && each.gBrowser.getTabForBrowser(tab.linkedBrowser) === tab);
 
     // An open tabs row holds its tab as `tabElement`.
     function panel_close(win, place, keys) {
@@ -538,7 +540,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const tab = row?.tabElement;
       const tab_win = tab && window_of(tab);
       if (!tab_win) return false;
-      close_tab(win, tab_win, tab, keys);
+      // `removeTabs` saves the group of a group's only tab. Without the animation, because the extension counts a tab that closes with one as shown, and a `d` on the last one in that moment would take the window.
+      close_tab({ keys_win: win, tab_win, tab, keys, close_natively: () => tab_win.gBrowser.removeTabs([tab], { animate: false }) });
       return true;
     }
 

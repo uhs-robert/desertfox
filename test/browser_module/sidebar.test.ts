@@ -142,6 +142,8 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
   group.labelElement = label;
   strip_tabs[1]!.group = group;
   const removed: unknown[] = [];
+  // The removed tabs whose group Firefox saves when it holds no other tab.
+  const group_saving: unknown[] = [];
   // Each tab's browser container, where Firefox docks the tab's DevTools.
   const containers = new Map<unknown, FakeNode>();
   const container_of = (each_tab: { browser: unknown }) => {
@@ -178,7 +180,11 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
   Object.assign(win.gBrowser, {
     tabContainer: tab_container,
     removeTab: (each: unknown) => removed.push(each),
-    removeTabs: () => assert.fail("removeTabs animates, and the extension counts a tab that closes that way as shown"),
+    removeTabs: (list: unknown[], options?: { animate?: boolean }) => {
+      assert.equal(options?.animate, false, "the extension counts a tab that closes with an animation as shown");
+      removed.push(...list);
+      group_saving.push(...list);
+    },
     getBrowserContainer: (each: unknown) => containers.get(each),
   });
   firefox.Services.wm = { getEnumerator: () => [win] };
@@ -208,7 +214,7 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
   const run_timers = () => {
     while (timers.length > 0) timers.splice(0).forEach((run) => run());
   };
-  return { firefox, win, fake, main_doc, panel_doc, page, tab, container_of, strip_tabs, label, group, tab_container, strip_events, removed, all_tabs_panel, typed, timers, run_timers, focus, press, root, own, watchers };
+  return { firefox, win, fake, main_doc, panel_doc, page, tab, container_of, strip_tabs, label, group, tab_container, strip_events, removed, group_saving, all_tabs_panel, typed, timers, run_timers, focus, press, root, own, watchers };
 }
 
 // A tab that the window's tabbrowser knows, so a panel row's close finds its window.
@@ -449,7 +455,7 @@ test("d closes the open tabs row's tab, and is left alone in history and bookmar
   const cell = make_node(open_tabs.panel_doc, "button", { parentElement: row });
   open_tabs.focus(cell);
   assert.ok(open_tabs.press("d").prevented);
-  assert.deepEqual(open_tabs.removed, [row_tab]);
+  assert.deepEqual([open_tabs.removed, open_tabs.group_saving], [[row_tab], [row_tab]], "the close does not save the group of its only tab");
   for (const panel_url of [HISTORY_URL, BOOKMARKS_URL]) {
     const { panel_doc, focus, press, removed, typed, run_timers } = setup({ panel_url });
     focus(panel_row(panel_doc, { tabElement: row_tab }));
@@ -3212,6 +3218,20 @@ test("a fresh d while the ask has no reply asks again, and another fresh key end
   assert.deepEqual(removed, []);
 });
 
+for (const panel of [false, true]) {
+  test(`a fresh d on ${panel ? "the row of " : ""}a tab that was asked for asks again while another tab shows, and never closes it natively`, async () => {
+    const { press, a, c, asked_ids, removed, answer, firefox } = close_setup({ panel });
+    press("d");
+    await answer({ ok: true });
+    // The page asks whether to leave, so its tab stays open beside the other workspace.
+    Object.assign(a, { hidden: false });
+    press("d");
+    assert.deepEqual([removed, asked_ids()], [[], [{ tab_id: firefox.tab_id_of(c) }, { tab_id: firefox.tab_id_of(c) }]]);
+    await answer({ ok: false, error: "the request failed" });
+    assert.deepEqual(removed, []);
+  });
+}
+
 test("a two-key close row drops the repeats of its last key alone", () => {
   const { press, asked_ids } = close_setup({ written: state({ sidebar_keys: [...SIDEBAR_KEYS.filter(({ id }) => id !== "sidebar.close_item"), { keys: ["x", "d"], id: "sidebar.close_item" }] }) });
   press("x");
@@ -3226,7 +3246,7 @@ test("a two-key close row drops the repeats of its last key alone", () => {
 // A second window in the process, whose tabbrowser holds `tabs`.
 function other_window(env: ReturnType<typeof setup>, tabs: Partial<FakeTabOf>[]) {
   const removed: unknown[] = [];
-  const gBrowser: Record<string, unknown> = { removeTab: (each: unknown) => removed.push(each) };
+  const gBrowser: Record<string, unknown> = { removeTabs: (list: unknown[]) => removed.push(...list) };
   const held = tabs.map((more) => tab_in(gBrowser, more));
   gBrowser["tabs"] = held;
   env.firefox.Services.wm = { getEnumerator: () => [env.win, { closed: false, gBrowser }] };

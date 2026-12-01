@@ -5,14 +5,17 @@ import { evaluate_in_background } from "./rdp.mjs";
 export const areas = ["keys", "tabs"];
 
 export async function run_cases(context) {
-  const { rdp, extension_id, run_case, setup, poll_until, press_keys, open_page, settle_focus, run_line, events, wait_event, url_of, on_teardown } = context;
+  const { rdp, extension_id, run_case, setup, expect, poll_until, press_keys, barrier, open_page, settle_focus, run_line, events, wait_event, url_of, on_teardown } = context;
   const steps = module_steps(context);
   const { chrome } = steps;
   // Not `in_background`, which turns a script error into undefined.
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
 
-  const close_other_windows = (main_id) =>
-    background(`(async () => {
+  let main_id;
+  // With no main window read, every window looks like another one, and closing them all ends Firefox for the pieces behind this one.
+  const close_other_windows = async () => {
+    if (main_id === undefined) return;
+    await background(`(async () => {
       for (const win of await browser.windows.getAll()) {
         if (win.id === ${main_id}) continue;
         const hidden = (await browser.tabs.query({ windowId: win.id })).filter((tab) => tab.hidden).map((tab) => tab.id);
@@ -20,9 +23,9 @@ export async function run_cases(context) {
         await browser.windows.remove(win.id);
       }
     })()`);
-  let main_id;
+  };
   on_teardown(async () => {
-    await close_other_windows(main_id);
+    await close_other_windows();
     await background(`(async () => {
       for (const tab of await browser.tabs.query({})) await browser.sessions.removeTabValue(tab.id, "workspace");
       for (const win of await browser.windows.getAll()) for (const value of ["workspace_active", "workspace_previous", "workspace_left_at"]) await browser.sessions.removeWindowValue(win.id, value);
@@ -113,7 +116,7 @@ export async function run_cases(context) {
       try {
         await body();
       } finally {
-        await close_other_windows(main_id);
+        await close_other_windows();
         await steps.turn_vertical_tabs_off();
         await settle_focus();
       }
@@ -144,6 +147,29 @@ export async function run_cases(context) {
     await focus_row(window_id, "p56lt_p2");
     await press_keys("d");
     await reaches(window_id, "p56lt_p1 active");
+  });
+
+  await last_tab_case("a fresh d on a tab whose page asks whether to leave leaves the question open, and Leave then keeps the window", async () => {
+    const window_id = await window_with_workspaces(["p56lt_q1"], ["p56lt_q2"]);
+    // A page asks only when it has a handler of its own and a printable key was pressed in it.
+    const script = `const added = document.createElement("script"); added.textContent = "addEventListener('beforeunload', (event) => event.preventDefault())"; document.documentElement.append(added); true`;
+    const tab_id = await background(`browser.tabs.query({ windowId: ${window_id}, active: true }).then((tabs) => tabs[0].id)`);
+    await background(`browser.tabs.executeScript(${tab_id}, { code: ${JSON.stringify(script)} }).then(() => true)`);
+    await press_keys("g", "-k", "Escape");
+    await barrier("p56lt_q2");
+    const in_question = (code) => in_window(window_id, `const dialog = [...win.document.querySelectorAll("browser.dialogFrame")].map((frame) => frame.contentDocument?.getElementById("commonDialog")).find((each) => each?.getButton); if (!dialog) return false; ${code}`);
+    await focus_strip(window_id);
+    await press_keys("d");
+    await poll_until("the question", () => in_question("return true;"));
+    await reaches(window_id, "p56lt_q1, p56lt_q2 active");
+    await in_window(window_id, `win.gBrowser.selectedTab.focus();`);
+    const asks = async () => ((await steps.session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "tab_close.ask").length;
+    const before = await asks();
+    await press_keys("d");
+    await poll_until("the fresh d to ask again", async () => (await asks()) === before + 1);
+    expect(await in_question("return true;"), "the fresh d closed the question");
+    expect(await in_question(`win.setTimeout(() => dialog.getButton("accept").click(), 0); return true;`), "the question was gone before its answer");
+    await reaches(window_id, "p56lt_q1 active");
   });
 
   // The harness keyboard has no auto-repeat, so a text input processor holds the key: trusted key events, the first one fresh and the rest repeats.
