@@ -43,9 +43,9 @@ export function send_notice({ name, started, sent, pinned, already_there, first,
   return `Sent ${tab_count(sent)} to ${started ? "new workspace" : "workspace"} ${name}${skipped && `, skipped ${skipped}`}${others}`;
 }
 
-// The steps of `tab.act --workspace`. The toast goes to the tab the window shows now, because the asking tab can be hidden by then.
-export async function send_tabs_to_workspace(ctx: CommandContext, tab_ids: number[], name: string, follow: boolean): Promise<void> {
-  const result = await browser_workspaces.send(ctx.window_id, tab_ids, normalize_session_name(name), { follow });
+// The steps of every send of tabs to a workspace. The toast goes to the tab the window shows now, because the asking tab can be hidden by then.
+export async function send_tabs_to_workspace(ctx: CommandContext, tab_ids: number[], name: string, options: Parameters<typeof browser_workspaces.send>[3]): Promise<void> {
+  const result = await browser_workspaces.send(ctx.window_id, tab_ids, normalize_session_name(name), options);
   const notice = send_notice(result, result.first === undefined || ctx.window_id === undefined ? undefined : await key_of_workspace(ctx.window_id, result.first));
   if (notice === undefined || ctx.window_id === undefined) return;
   const [shown] = await browser.tabs.query({ windowId: ctx.window_id, active: true });
@@ -73,7 +73,7 @@ define("workspace.switch", {
 
 define("workspace.move", {
   label: "Move workspace here",
-  intent: "Bring a workspace another window hides here and show it. Its tabs keep their history, and a tab group moves whole when all its tabs belong to the workspace. A workspace that another window shows is refused and not moved. Private windows have no workspaces.",
+  intent: "Bring a workspace another window hides here and show it. It has no default key, because workspace.open does this too. Its tabs keep their history, and a tab group moves whole when all its tabs belong to the workspace. A workspace that another window shows is refused and not moved. Private windows have no workspaces.",
   params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" }, description: "Move the workspace of this name." }],
   bridge: false,
   runs_in: "background",

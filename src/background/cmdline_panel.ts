@@ -5,7 +5,8 @@ import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { STRIP_FIND_MODE } from "../shared/find_line.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import type { CmdlineOpened, PanelCmdlineOpened } from "../shared/messages/content.ts";
-import { keep_chain } from "../shared/swallow.ts";
+import type { BoundInvocation } from "../shared/invocation.ts";
+import { keep_chain, warn_and_go } from "../shared/swallow.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import type { Asker } from "./complete_items.ts";
 import { cleaned_line } from "./selection_ask.ts";
@@ -85,12 +86,12 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
 
   return {
     // Asks the module, then records the panel it opened. False when the module refused or did not answer, so the caller falls back to the address bar. A refusal leaves the record as it was.
-    open: (tab_id: number, text: string, mode = "normal", from_addon = false): Promise<boolean> =>
+    open: (tab_id: number, text: string, mode = "normal", from_addon = false, from_strip = mode === STRIP_FIND_MODE): Promise<boolean> =>
       in_turn(async () => {
         const tab = await deps.get_tab(tab_id);
         if (!tab) return false;
-        // The strip find line asks the module to give the focus back to the strip, not to the page.
-        const answer = await deps.call("cmdline_panel.open", mode === STRIP_FIND_MODE ? { tab_id, strip: 1 } : { tab_id });
+        // A line of the strip asks the module to give the focus back to the strip, not to the page.
+        const answer = await deps.call("cmdline_panel.open", from_strip ? { tab_id, strip: 1 } : { tab_id });
         const reply = answer.ok ? panel_reply_of(answer.value) : undefined;
         if (!reply) return false;
         await write({ tab_id, window_id: tab.window_id, incognito: tab.incognito, mode, text: text + reply.typed, url: `${deps.page_url}?panel=${reply.key}`, opened: false, ...((from_addon || deps.is_other_addon_page(tab.url)) && { from_addon: true as const }) });
@@ -145,3 +146,17 @@ export function create_devtools_cmdline_handlers(deps: DevtoolsCmdlineDeps) {
     },
   };
 }
+
+export type RangeLineDeps = {
+  text_of: (invocation: BoundInvocation) => Promise<string>;
+  open: (tab_id: number, text: string) => Promise<boolean>;
+  refuse: (tab_id: number, command_id: string, message: string) => Promise<unknown>;
+};
+
+// The line of a prompted row of the strip's tab range. Always the panel: the in-page line would open under a focus that stays in the strip.
+export const create_range_line =
+  (deps: RangeLineDeps) =>
+  async (tab_id: number, invocation: BoundInvocation): Promise<void> => {
+    const opened = await deps.open(tab_id, await deps.text_of(invocation)).catch(warn_and_go("range_line", false));
+    if (!opened) await deps.refuse(tab_id, invocation.id, "The command line did not open");
+  };

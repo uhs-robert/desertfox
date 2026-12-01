@@ -59,7 +59,10 @@ test("normal mode: the window group is on W and the workspace group on w, with n
 test("normal mode: ww is the workspace picker, w1 to w9 are slots, and wn, wr and wx are the other workspace keys", () => {
   assert.equal(leaf_at("normal", ["w", "w"]).steps[0]!.invocation.id, "workspace.open");
   for (let slot = 1; slot <= 9; slot += 1) assert.deepEqual(leaf_at("normal", ["w", String(slot)]).steps[0]!.invocation, { id: "workspace.slot", args: { slot } });
-  assert.equal(leaf_at("normal", ["w", "n"]).steps[0]!.invocation.id, "workspace.new");
+  assert.deepEqual(leaf_at("normal", ["w", "n"]).steps[0]!.invocation, { id: "workspace.new", prompt: { param: "name" } });
+  assert.deepEqual(leaf_at("normal", ["w", "m"]).steps.map(({ invocation: { id, args, prompt } }) => [id, args?.["action"], prompt]), [["tab.act", "workspace", { param: "workspace" }]]);
+  assert.deepEqual(leaf_at("normal", ["t", "g", "w"]).steps[0]!.invocation, { id: "tabgroup.workspace", prompt: { param: "workspace" } });
+  assert.equal((compiled.compiled.modes["normal"]!.children["t"] as TreeBranch).children["w"], undefined, "tw is bound");
   assert.equal(leaf_at("normal", ["w", "r"]).steps[0]!.invocation.id, "workspace.rename");
   assert.equal(leaf_at("normal", ["w", "x"]).steps[0]!.invocation.id, "workspace.close");
 });

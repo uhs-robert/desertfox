@@ -36,10 +36,10 @@ export async function run_cases(context) {
     await wait_event(mark, (event) => event.type === "whichkey" && event.page_id === "wk" && event.value === "", "the panel to close");
   });
 
-  await run_case("w then a pause lists the reorder and previous-workspace keys", async () => {
+  await run_case("w then a pause lists the reorder, previous-workspace, new and move keys", async () => {
     await press_keys("w");
     const text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.textContent ?? ""`);
-    await poll_until("the w panel rows", async () => { const shown = await text(); return ["Move workspace earlier", "Move workspace later", "Give the workspace a number", "Switch to the previous workspace"].every((label) => shown.includes(label)); }, { timeout_ms: 5000 });
+    await poll_until("the w panel rows", async () => { const shown = await text(); return ["Move workspace earlier", "Move workspace later", "Give the workspace a number", "Switch to the previous workspace", "New workspace", "Move the tabs to a workspace"].every((label) => shown.includes(label)); }, { timeout_ms: 5000 });
     await press_keys("-k", "Escape");
   });
 

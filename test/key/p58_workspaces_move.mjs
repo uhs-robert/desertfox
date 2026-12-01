@@ -1,5 +1,5 @@
-// Key test cases of moving workspaces between windows: wm brings a hidden workspace of another window with its history, values and
-// tab group, a key for a workspace another window shows is refused, Wc moves the hidden workspaces out first, where they arrive hidden, and
+// Key test cases of moving workspaces between windows: ww brings a hidden workspace of another window with its history, values and
+// tab group, wm sends the current tab to a hidden one of another window and steps over the one shown there, a key for a workspace another window shows is refused, Wc moves the hidden workspaces out first, where they arrive hidden, and
 // a close of every shown tab (dd, gv with d and D, tgD) shows the window's other workspace and keeps the window. run.mjs calls run_cases with its helpers.
 
 import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
@@ -115,11 +115,11 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
   });
 
   let side;
-  await run_case("wm in a dormant window brings another window's hidden workspace with its history, values and group, and shows it", async () => {
+  await run_case("ww in a dormant window brings another window's hidden workspace with its history, values and group, and shows it", async () => {
     side = await window_with_hidden_workspace("p58b_mv");
     await settle_focus({ tab_id: home_tab_id });
-    await press_keys("wm");
-    await wait_cmdline((line) => line.open && line.value.startsWith("workspace.move"), "the move prompt to open");
+    await press_keys("ww");
+    await wait_cmdline((line) => line.open && line.value.startsWith("workspace.open"), "the picker to open");
     await type_in_line(side.name, { until: (line) => line.row_texts.some((row) => row.includes("in another window")), what: "the other window's workspace in the list" });
     await press_keys("-k", "Return");
     await poll_until("the three tabs to arrive shown in the main window", async () => {
@@ -215,6 +215,43 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await open_page("page", "p58b_side_page", { new_tab: true });
     await back_and_forth(side.window_id, main_id, settle_active(side.window_id));
     await settle_active(main_id)();
+  });
+
+  await run_case("wm sends the current tab to a workspace another window hides, steps over the one shown there, and no window takes the focus", async () => {
+    const hidden = await background(`(async () => {
+      const entries = (await browser.storage.local.get("desertfox_workspaces")).desertfox_workspaces.workspaces;
+      return entries.find((entry) => entry.name === "p58b_mv_shown");
+    })()`);
+    expect((await shown_in(side.window_id)) !== hidden.id, "the case needs p58b_mv_shown hidden in the side window");
+    await open_page("page", "p58b_sent", { new_tab: true });
+    await settle_focus();
+    await background(`globalThis.p58_focus_calls = []`);
+    await press_keys("wm");
+    const line = await wait_cmdline((now) => now.open && now.value === "tab.act --workspace " && now.row_texts.some((row) => row.includes("p58b_mv_shown")), "the send picker to list the other window's workspaces");
+    const muted_at = line.row_texts.findIndex((row) => row.includes("p58b_side"));
+    expect(muted_at === line.row_texts.length - 1 && line.row_texts[muted_at].includes("shown in another window"), `the shown one is not the last row: ${JSON.stringify(line.row_texts)}`);
+    for (let press = 0; press < line.row_texts.length; press++) {
+      await press_keys("-k", "Tab");
+      const now = await wait_cmdline((after) => after.open && after.value !== "tab.act --workspace ", "Tab to preview a row");
+      expect(!now.value.includes("p58b_side"), `Tab took the workspace another window shows: ${now.value}`);
+    }
+    await press_keys("-k", "Escape");
+    await wait_cmdline((now) => !now.open || !now.list_open, "Escape to close the list");
+    await press_keys("-k", "Escape");
+    await wait_cmdline((now) => !now.open, "the line to close");
+    await settle_focus();
+    await press_keys("wm");
+    await wait_cmdline((now) => now.open && now.value === "tab.act --workspace ", "the send picker");
+    await type_in_line("p58b_mv_shown", { until: (now) => now.row_texts.length === 1, what: "the row of the hidden workspace" });
+    await press_keys("-k", "Return");
+    await poll_until("the tab to arrive hidden in the side window", async () => {
+      const sent = await tabs_with("p58b_sent");
+      return sent.length === 1 && sent[0].window_id === side.window_id && sent[0].hidden && sent[0].workspace === hidden.id;
+    });
+    await poll_until("the toast of a send to another window", async () => /Sent 1 tab to p58b_mv_shown in another window/.test(await toast_text()));
+    const calls = await background(`globalThis.p58_focus_calls`);
+    expect(!calls.some((call) => call.focused), `a focus request: ${JSON.stringify(calls)}`);
+    await settle_focus();
   });
 
   // The main window shows a workspace of its own by now, so the moved tabs must arrive hidden there and stay so.

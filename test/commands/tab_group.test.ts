@@ -23,6 +23,7 @@ function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] 
     tabs_in_window: async () => window_tabs,
     activate: async (id) => void log.push(`activate ${id}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
+    send_to_workspace: async (to, ids, name, { follow, whole_group }) => void log.push(`send ${ids.join(",")} of ${to.window_id} to ${name}${whole_group ? " as a group" : ""}${follow ? " and follow" : ""}`),
     show_another_workspace: async (id) => (log.push(`show another in ${id}`), has_other_workspace),
   };
   return { handlers: make_tab_group_handlers(deps), log };
@@ -269,4 +270,20 @@ test("close refuses when the tab left its group between the queries", async () =
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], [{ id: 1, index: 0, group_id: -1, active: true, hidden: false }, { id: 2, index: 1, group_id: -1, active: false, hidden: false }]);
   await assert.rejects(handlers.close(ctx), refused(/left its group/));
   assert.deepEqual(log, []);
+});
+
+test("workspace sends the shown tabs of the group as a group, and refuses a tab that is in none or left it", async () => {
+  const groups = [{ id: 7, title: "Work", collapsed: false }];
+  const two = make(tab({ group_id: 7 }), groups, [shown(1, 7), shown(2, 7), hidden(3, 7), shown(4, -1)]);
+  await two.handlers.send(ctx, { workspace: "mail", follow: false });
+  await two.handlers.send(ctx, { workspace: "mail", follow: true });
+  assert.deepEqual(two.log, ["send 1,2 of 5 to mail as a group", "send 1,2 of 5 to mail as a group and follow"]);
+  const alone = make(tab({ group_id: 7 }), groups, [shown(1, 7), shown(4, -1)]);
+  await alone.handlers.send(ctx, { workspace: "mail", follow: false });
+  assert.deepEqual(alone.log, ["send 1 of 5 to mail as a group"]);
+  const moved = make(tab({ group_id: 7, window_id: 6 }), groups, [shown(1, 7)]);
+  await moved.handlers.send(ctx, { workspace: "mail", follow: false });
+  assert.deepEqual(moved.log, ["send 1 of 6 to mail as a group"], "the tab's own window counts");
+  await assert.rejects(make(tab(), groups).handlers.send(ctx, { workspace: "mail", follow: false }), refused(/in no group/));
+  await assert.rejects(make(tab({ group_id: 7 }), groups, [shown(1, -1), shown(2, 7)]).handlers.send(ctx, { workspace: "mail", follow: false }), refused(/left its group/));
 });

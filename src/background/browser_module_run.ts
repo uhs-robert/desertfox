@@ -5,6 +5,7 @@ import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { counted_steps, keymap_for_page, line_text_of, prompts_or_opens_find, range_run_of, resolve_run } from "../shared/browser_module_scope.ts";
 import type { RangeTree } from "../shared/browser_module_scope.ts";
 import type { AddressTree } from "../shared/browser_module_protocol.ts";
+import type { BoundInvocation } from "../shared/invocation.ts";
 import type { Outcome, Refusal, RunResponse } from "../shared/messages/index.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import type { RouteRequest } from "./router.ts";
@@ -78,6 +79,8 @@ export function create_module_run(deps: ModuleRunDeps) {
 export type TabRangeRunDeps = Pick<ModuleRunDeps, "read_keymap" | "run"> & {
   // The active tab when its window has a range anchored at that tab, else undefined (`tab_visual.range_anchor`).
   range_anchor: () => Promise<number | undefined>;
+  // Opens the command line for a row that ends in a prompt, and shows the notice when it cannot. The answer comes once the line is open, not once it closes.
+  open_line: (tab_id: number, invocation: BoundInvocation) => Promise<void>;
 };
 
 // What a range key's reply says, as its `value`: the range goes on, or it is over and the module drops its own.
@@ -93,6 +96,10 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
   let queue: Promise<unknown> = Promise.resolve();
   // The runs past their wait that have not finished. The queue has moved on from them, so a later move or action would overlap one.
   let late_runs = 0;
+  // Keys typed after `wn` and before its line has the focus are text for the line, but the strip still reads them. The range is over with its tabs selected, so a tab key among them starts a range from those tabs and acts on it.
+  // So a start that arrived while a line key ran never runs. The end of the run writes the number of the newest key, and a later key has a higher one, so no exit of the run can leave the strip blocked.
+  let arrivals = 0;
+  let newest_under_line = 0;
   // The run goes on past the wait, so it asks `expired` before it dispatches: a key the module already counts as refused must not act.
   const within_wait = async <T>(work: (expired: () => boolean) => Promise<T>): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -124,6 +131,7 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
   const run_in = (tree: RangeTree) => (args: ModuleArgs): Promise<string> => {
     // The kind row checked that `keys` is text.
     const keys = (args as { keys: string }).keys.split(" ");
+    const arrival = ++arrivals;
     const before = queue;
     const turn = within_wait(async (expired) => {
       await before;
@@ -132,10 +140,15 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
       // A key typed after an action, before its reply, or after a refused start finds no range. It runs nothing, or it would act on the active tab alone. A key behind a run still going past its wait runs nothing either.
       const anchor = run.kind !== "end" && tree === "tab_visual" ? await deps.range_anchor() : undefined;
       if (run.kind !== "end" && (late_runs > 0 || (tree === "tab_visual" && anchor === undefined))) return RANGE_OFF;
-      if (expired()) return RANGE_OFF;
+      if (expired() || (tree === "sidebar" && arrival <= newest_under_line)) return RANGE_OFF;
       // The router pins the first step to the checked anchor, so a tab switch after the check cannot aim the action at another tab or window.
-      const response = await deps.run({ invocations: run.invocations, mode: "normal", may_prompt: false, ...(anchor !== undefined && { sender_tab_id: anchor }) });
-      if (!response.ok) throw new Error(response.refusal.message);
+      try {
+        const response = await deps.run({ invocations: run.invocations, mode: "normal", may_prompt: false, ...(anchor !== undefined && { sender_tab_id: anchor }) });
+        if (!response.ok) throw new Error(response.refusal.message);
+        if (run.line && anchor !== undefined && !expired()) await deps.open_line(anchor, run.line);
+      } finally {
+        if (run.line) newest_under_line = arrivals;
+      }
       return run.kind === "move" ? RANGE_ON : RANGE_OFF;
     });
     queue = keep_chain(turn);

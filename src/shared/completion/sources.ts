@@ -384,8 +384,10 @@ export function create_completer(
     const settings = context.kind === "subject" ? setting_rows(context, text, usage, theme_names, font_names) : undefined;
     if (settings) return { ...span, usage, rows: rank(context.word, settings), listing: settings.length > 0 };
     const param = context.kind === "flag_value" ? context.param : context.position === 0 ? first_word_param(context.command, context.engine_settled) : undefined;
+    // A new workspace cannot take the name of a listed one.
+    const names_new_workspace = context.kind === "subject" && context.typed.action === "workspace_new";
     // `media quality ` lists the levels of the page's player: the first word that is not a flag is the action, and the subject after it is the value.
-    const kind = context.kind === "subject" && context.command.id === "media.act" && context.position === 1 && (tokenize(text.slice(0, context.start)) as { text: string }[]).slice(1).find((token) => !token.text.startsWith("-"))?.text === "quality" ? "quality_levels" : live_kind_of(param);
+    const kind = context.kind === "subject" && context.command.id === "media.act" && context.position === 1 && (tokenize(text.slice(0, context.start)) as { text: string }[]).slice(1).find((token) => !token.text.startsWith("-"))?.text === "quality" ? "quality_levels" : names_new_workspace ? undefined : live_kind_of(param);
     const ranked_source = ranked_kind_of(param);
     if (ranked_source) {
       // The finder highlights its first row while a query is typed, also while the rows are on their way, so Enter waits for them.

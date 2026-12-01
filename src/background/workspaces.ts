@@ -253,23 +253,26 @@ export function plan_send(asked: ReadonlySet<number>, target: string, shown: str
   };
 }
 
-// The sent tabs that leave their group, in strip order. Only a group of two or more that was asked for whole goes along, so no group is in two workspaces.
-export function leaving_groups(sent: ReadonlySet<number>, asked: ReadonlySet<number>, tabs: readonly WorkspaceTab[], places: TabPlaces): number[] {
+// The fewest tabs a group needs to go along with a send of all its tabs. A send of one tab takes it out of its group, also when it is alone there, and a send of the group itself keeps it.
+export const SMALLEST_SENT_GROUP = 2;
+
+// The sent tabs that leave their group, in strip order. Only a group that was asked for whole goes along, so no group is in two workspaces.
+export function leaving_groups(sent: ReadonlySet<number>, asked: ReadonlySet<number>, tabs: readonly WorkspaceTab[], places: TabPlaces, smallest_group = SMALLEST_SENT_GROUP): number[] {
   const group_of = (tab: WorkspaceTab) => place_id(places, tab, "group_id");
   const goes_whole = (group_id: number) => {
     const members = tabs.filter((tab) => group_of(tab) === group_id);
-    return members.length > 1 && members.every((tab) => asked.has(tab.id));
+    return members.length >= smallest_group && members.every((tab) => asked.has(tab.id));
   };
   return tabs.filter((tab) => sent.has(tab.id) && group_of(tab) !== -1 && !goes_whole(group_of(tab))).map((tab) => tab.id);
 }
 
-// The moves of a send to another window, for the tabs `plan_send` sends. A tab alone in its group goes without it, as in `leaving_groups`.
-export function plan_send_move(send: ReadonlySet<number>, tabs: readonly WorkspaceTab[], places: TabPlaces): MoveStep[] {
+// The moves of a send to another window, for the tabs `plan_send` sends. The groups that go whole are those of `leaving_groups`.
+export function plan_send_move(send: ReadonlySet<number>, tabs: readonly WorkspaceTab[], places: TabPlaces, smallest_group = SMALLEST_SENT_GROUP): MoveStep[] {
   const pair_of = (tab_id: number): WorkspaceTab[] => {
     const split_id = places.get(tab_id)?.split_id ?? -1;
     return split_id === -1 ? [] : tabs.filter((tab) => send.has(tab.id) && place_id(places, tab, "split_id") === split_id);
   };
-  return steps_of_groups(tabs, (tab) => send.has(tab.id) && !tab.pinned, 2).flatMap((step): MoveStep[] => {
+  return steps_of_groups(tabs, (tab) => send.has(tab.id) && !tab.pinned, smallest_group).flatMap((step): MoveStep[] => {
     if (!("tab" in step)) return [step];
     const [first, second] = pair_of(step.tab);
     if (!first || !second) return [step];
