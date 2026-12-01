@@ -70,6 +70,7 @@
     const MAX_COUNT_DIGITS = 6;
     const REPEATED = new Set(["sidebar.down", "sidebar.up", "sidebar.expand", "sidebar.collapse"]);
     const LEAVE = "sidebar.leave";
+    const CLOSE_ITEM = "sidebar.close_item";
     const VISUAL = "sidebar.visual";
     const FIND_NEXT = "sidebar.find_next";
     const FIND_PREV = "sidebar.find_prev";
@@ -136,7 +137,7 @@
     // Which commands work where. d closes only an open tab, never a bookmark or a history entry. The strip has no search box, so / finds tabs on the command line, or opens the all tabs panel for an extension without the strip find. A tab range lives in the strip only.
     const runs_in = (id, place) => {
       if (!Object.hasOwn(ACTIONS, id)) return false;
-      if (id === "sidebar.close_item") return place.kind === "strip" || place.panel === "opentabs";
+      if (id === CLOSE_ITEM) return place.kind === "strip" || place.panel === "opentabs";
       if (id === VISUAL || STRIP_ONLY.has(id)) return place.kind === "strip";
       return true;
     };
@@ -253,7 +254,10 @@
 
     // `keys` are the row's keys, typed in `keys_win`, which can be another window than the tab's `tab_win`. `on_ended` runs once the extension has answered that it closes the tab.
     function close_tab({ keys_win, tab_win, tab, keys, close_natively, on_ended = () => undefined }) {
-      if (!asked_tabs.has(tab) && !close_takes_hidden_tabs(tab_win, tab)) return close_natively();
+      const asks = asked_tabs.has(tab) || close_takes_hidden_tabs(tab_win, tab);
+      // Before the native close, which can spin the event loop and take the next key inside it.
+      records.get(keys_win).held_close = { key: keys.at(-1), spent: asks };
+      if (!asks) return close_natively();
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(tab);
       const sent = core.send("tab_close.ask", { tab_id }, (reply) => {
         if (reply.ok) return on_ended();
@@ -262,7 +266,6 @@
       });
       if (!sent.ok) core.log_once(`the close of a last tab was not sent: ${sent.problem}`);
       asked_tabs.add(tab);
-      records.get(keys_win).close_spent = keys.at(-1);
     }
 
     // Firefox hands the strip's focus on when it selects another tab, but only once it has switched. When the closed tab goes first, its focus goes to nothing, and the keys with it.
@@ -662,7 +665,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       "sidebar.open": { panel: in_panel(customize_open, typed("Enter")), strip: strip_open },
       "sidebar.expand": { panel: not_in_customize(typed("ArrowRight")), strip: strip_fold(false) },
       "sidebar.collapse": { panel: not_in_customize(typed("ArrowLeft")), strip: strip_fold(true) },
-      "sidebar.close_item": { panel: panel_close, strip: strip_close },
+      [CLOSE_ITEM]: { panel: panel_close, strip: strip_close },
       "sidebar.filter": { panel: not_in_customize(panel_filter), strip: strip_filter },
       [FIND_NEXT]: { panel: () => false, strip: strip_find_again(false) },
       [FIND_PREV]: { panel: () => false, strip: strip_find_again(true) },
@@ -1256,11 +1259,20 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       return true;
     }
 
+    // The auto-repeat of a `d` that closed a tab goes on closing while its focus stays, as long as it did not end a workspace: it must not close the tabs of the workspace shown next.
+    // Firefox moves the focus of the selected tab it closes to the page, where the repeats run as `dd`.
+    function close_repeat_is_spent(win, record, event) {
+      const held = record.held_close;
+      if (!held || core.token_of(event) !== held.key) return false;
+      const place = place_of(win, event.originalTarget ?? event.target);
+      held.spent ||= !place || place.field || !runs_in(CLOSE_ITEM, place);
+      return held.spent;
+    }
+
     function on_key(win, record, event) {
       if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing) return;
-      // The auto-repeat of a `d` that ended a workspace, wherever the focus went: it must not close the tabs of the workspace shown next.
-      if (!event.repeat) record.close_spent = undefined;
-      else if (record.close_spent !== undefined && core.token_of(event) === record.close_spent) {
+      if (!event.repeat) record.held_close = undefined;
+      else if (close_repeat_is_spent(win, record, event)) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1371,7 +1383,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
-      const record = { pending: undefined, hint_held: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined, close_spent: undefined };
+      const record = { pending: undefined, hint_held: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined, held_close: undefined };
       records.set(win, record);
       const guarded = (handler) => (event) => {
         try {

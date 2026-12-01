@@ -173,11 +173,7 @@ export async function run_cases(context) {
   });
 
   // The harness keyboard has no auto-repeat, so a text input processor holds the key: trusted key events, the first one fresh and the rest repeats.
-  // The strip has the focus again after the switch, so an undropped repeat closes a tab of the workspace shown next.
-  await last_tab_case("a held d on the strip's last shown tab closes no tab of the workspace shown next", async () => {
-    const window_id = await window_with_workspaces(["p56lt_h1", "p56lt_h2", "p56lt_h3"], ["p56lt_h4"]);
-    await focus_strip(window_id);
-    // A timer of the window itself would stop with the window, and the hold would never end.
+  async function hold_d(window_id) {
     await in_window(window_id, `
       const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
       const processor = Components.classes["@mozilla.org/text-input-processor;1"].createInstance(Components.interfaces.nsITextInputProcessor);
@@ -189,6 +185,21 @@ export async function run_cases(context) {
       }
       if (!win.closed) processor.keyup(key(false));
     `);
+  }
+
+  // The strip has the focus again after the switch, so an undropped repeat closes a tab of the workspace shown next.
+  await last_tab_case("a held d on the strip's last shown tab closes no tab of the workspace shown next", async () => {
+    const window_id = await window_with_workspaces(["p56lt_h1", "p56lt_h2", "p56lt_h3"], ["p56lt_h4"]);
+    await focus_strip(window_id);
+    await hold_d(window_id);
     await reaches(window_id, "p56lt_h1, p56lt_h2, p56lt_h3 active");
+  });
+
+  // The close of the selected tab moves the focus to the page, which reads undropped repeats as dd.
+  await last_tab_case("a held d on the strip's selected tab ends when its close moves the focus to the page", async () => {
+    const window_id = await window_with_workspaces(["p56lt_g1", "p56lt_g2", "p56lt_g3"], ["p56lt_g4", "p56lt_g5", "p56lt_g6"]);
+    await focus_strip(window_id);
+    await hold_d(window_id);
+    await reaches(window_id, "p56lt_g1 hidden, p56lt_g2 hidden, p56lt_g3 hidden, p56lt_g4, p56lt_g5 active");
   });
 }

@@ -3207,6 +3207,38 @@ test("the repeats of a d that asked are taken and dropped, with the focus in the
   assert.ok(c);
 });
 
+test("the repeats of a d that closed a tab go on in the strip, and are dropped once the focus left the sidebar", () => {
+  const { press, focus, page, a, b, c, removed, main_doc, tab_container, win } = close_setup();
+  for (const tab of [a, b]) tab.hidden = false;
+  tab_container.ariaFocusableItems = [a, b, c];
+  tab_container.ariaFocusedItem = c;
+  press("d");
+  tab_container.ariaFocusedItem = b;
+  assert.ok(press("d", { repeat: true }).prevented);
+  assert.deepEqual(removed, [c, b], "a held d stopped in the strip");
+  focus(page);
+  for (let repeat = 0; repeat < 3; repeat++) assert.ok(press("d", { repeat: true }).stopped, "a repeat reached the page");
+  focus(a);
+  win.gBrowser.selectedTab = a;
+  tab_container.ariaFocusedItem = a;
+  assert.ok(press("d", { repeat: true }).stopped);
+  assert.deepEqual(removed, [c, b], "the repeats went on when the focus came back");
+  focus(make_node(main_doc, "body"));
+  assert.equal(press("d").prevented, false, "a fresh d in the page was taken");
+  assert.equal(press("d", { repeat: true }).prevented, false, "the repeat of a d that closed nothing was taken");
+});
+
+test("the repeats of a panel's d are dropped in a search box and outside the panel", () => {
+  for (const elsewhere of ["field", "page"]) {
+    const env = close_setup({ panel: true });
+    env.a.hidden = false;
+    env.press("d");
+    assert.deepEqual(env.removed, [env.c]);
+    env.focus(elsewhere === "page" ? env.page : make_node(env.panel_doc, "input", { type: "search" }));
+    assert.ok(env.press("d", { repeat: true }).stopped, elsewhere);
+  }
+});
+
 test("a fresh d while the ask has no reply asks again, and another fresh key ends the drop", () => {
   const { press, asked_ids, removed } = close_setup();
   press("d");
