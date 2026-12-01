@@ -1,3 +1,4 @@
+import { is_surface_frame } from "./surfaces.ts";
 import type { Refusal, BackgroundToContent, ToastKind } from "../shared/messages/index.ts";
 
 export type RefusalChannels = {
@@ -7,7 +8,7 @@ export type RefusalChannels = {
   notify: (refusal: Refusal) => Promise<unknown>;
 };
 
-export type RefusalPath = "toast" | "bar" | "notification";
+export type RefusalPath = "toast" | "bar" | "notification" | "dropped";
 
 // A toast needs a content script in the tab. Without one the send rejects,
 // which covers about: pages, the PDF viewer and AMO, so the status bar takes over, and a notification when no bar shows.
@@ -18,10 +19,20 @@ export async function deliver_toast(
   kind: ToastKind,
   frame_id?: number,
 ): Promise<RefusalPath> {
+  // An error leaves `kind` out, so the message is the one a refusal always sent.
+  const message: BackgroundToContent = kind === "error" ? { type: "refusal", refusal } : { type: "refusal", refusal, kind };
+  // The text can quote the panel or popup of another add-on, and a notification stays in the desktop's own list.
+  if (is_surface_frame(frame_id)) {
+    try {
+      await channels.send_to_tab(tab_id ?? -1, message, frame_id);
+      return "toast";
+    } catch {
+      return "dropped";
+    }
+  }
   if (tab_id !== undefined) {
     try {
-      // An error leaves `kind` out, so the message is the one a refusal always sent.
-      await channels.send_to_tab(tab_id, kind === "error" ? { type: "refusal", refusal } : { type: "refusal", refusal, kind }, frame_id);
+      await channels.send_to_tab(tab_id, message, frame_id);
       return "toast";
     } catch {
       // Falls through to the bar.

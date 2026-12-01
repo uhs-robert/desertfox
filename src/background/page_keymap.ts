@@ -2,6 +2,7 @@
 
 import { current_keymap, is_freed } from "../shared/prefix_tree.ts";
 import { stored_keymap } from "./keymap_source.ts";
+import { is_surface_frame } from "./surfaces.ts";
 import { HINT_SITE_SETTINGS, ITEM_SELECT_SITE_SETTINGS, PAGE_REPLY_SITE_SETTINGS, QUALITY_SITE_SETTINGS } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, FrameSiteValues, PageKeymap, TreeLeaf } from "../shared/prefix_tree.ts";
 import { DEFAULT_SETTINGS } from "../shared/default_settings.ts";
@@ -14,9 +15,9 @@ export { frame_site_values_for, keymap_mode_trees_for, page_mode_trees_for, site
 
 type KeymapStorage = Pick<typeof browser.storage.local, "get">;
 
-// The frame's own address comes first, so `frame_site_values_for` can take it alone. The top frame matches on its own address only. `sender.tab.url` can still hold the previous page while the tab navigates, so only a subframe adds it: a frame of another site cannot read the tab's address itself.
+// The frame's own address comes first, so `frame_site_values_for` can take it alone. The top frame matches on its own address only. `sender.tab.url` can still hold the previous page while the tab navigates, so only a subframe adds it: a frame of another site cannot read the tab's address itself. A surface is in no tab.
 export const rule_addresses_of = (sender: { frameId?: number | undefined; url?: string | undefined; tab?: { url?: string | undefined } | undefined }): (string | undefined)[] =>
-  sender.frameId === 0 ? [sender.url] : [sender.url, sender.tab?.url];
+  sender.frameId === 0 || is_surface_frame(sender.frameId) ? [sender.url] : [sender.url, sender.tab?.url];
 
 // The sender as the page's address now. A request that names its address (`location.href`) is matched on it, because `sender.url` stays the address the document loaded at. Only an address of the same origin counts: an in-place change never leaves the origin, and an about:blank frame that wrote its document reports its parent's address, which must not give it the parent's rows.
 const origin_of = (address: string | undefined): string | undefined => {
@@ -30,7 +31,7 @@ export const sender_at = <S extends { url?: string | undefined }>(sender: S, url
 
 // A value about the whole tab, such as its zoom, follows the top page, so every frame resolves it against the top frame's address. A value about one frame's own content resolves against `[sender.url]`.
 export const top_frame_address_of = (sender: { frameId?: number | undefined; url?: string | undefined; tab?: { url?: string | undefined } | undefined }): string | undefined =>
-  sender.frameId === 0 ? sender.url : sender.tab?.url;
+  sender.frameId === 0 || is_surface_frame(sender.frameId) ? sender.url : sender.tab?.url;
 
 // A row that binds or passes j or k in normal mode gives those keys to the site (Kagi moves its own highlight), and item mode would take them back.
 const site_claims_item_keys = (columns: PageSiteColumns): boolean =>

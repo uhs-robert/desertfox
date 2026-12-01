@@ -232,7 +232,7 @@
     const PANE_LEVEL = 2;
     const KEYMAP_MODE_OPS = { popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"], devtools: ["down", "up", "collapse", "expand", "first", "last", "hints", "visual", "search_focus", "search_next", "search_prev", "tool_next", "tool_prev", "tab_next", "tab_prev", "cmdline", "which_key"] };
     const EXTENSION_TO_MODULE_KINDS = {
-      page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
+      page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text", surface: "optional_int" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       "pane.split_new_tab": { args: {}, reply: true, max_bytes: 256 },
       "pane.split_next_tab": { args: {}, reply: true, max_bytes: 256 },
       "pane.unsplit": { args: {}, reply: true, max_bytes: 256 },
@@ -280,8 +280,8 @@
       "macro.mode_replay_step": { args: { tab_id: "int", rows: "text", count: "int" }, reply: true, max_bytes: 1024 },
     };
     const MODULE_TO_EXTENSION_KINDS = {
-      page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
-      page_gone: { args: { tab_id: "int", document_id: "int" }, reply: false, max_bytes: 256, max_age_ms: 60000 },
+      page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int", surface: "optional_int", surface_kind: "optional_int", surface_private: "optional_int", address: "optional_text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
+      page_gone: { args: { tab_id: "int", document_id: "int", surface: "optional_int" }, reply: false, max_bytes: 256, max_age_ms: 60000 },
       run: { args: { keys: "text", count: "int", repeat: "optional_int" }, reply: true, max_bytes: 512 },
       "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text", read: "optional_int" }, reply: false, max_bytes: 4096 },
       "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text", read: "optional_int" }, reply: false, max_bytes: 256 },

@@ -163,6 +163,8 @@ type CommandCommon = {
   bridge?: boolean;
   // Rarely used. The help Commands page hides the card until its "Show advanced commands" toggle is on. Completion and keys are unaffected.
   advanced?: true;
+  // The command runs the user's own code in the page (a snippet).
+  user_code?: true;
 };
 
 export type BackgroundCommandDef = CommandCommon & { runs_in: "background"; run: CommandRun; bundle?: undefined };

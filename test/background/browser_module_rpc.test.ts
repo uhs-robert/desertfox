@@ -5,7 +5,7 @@ import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "
 import { dispatch } from "../../src/background/message_table.ts";
 import type { Handlers } from "../../src/background/message_table.ts";
 import type { ToBackground } from "../../src/shared/messages/map.ts";
-import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION as V, MAX_KIND_BYTES, MAX_MESSAGES, MAX_STATE_TABS, MESSAGE_MIN_GAP_MS, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION as V, MAX_KIND_BYTES, MAX_MESSAGES, MAX_STATE_TABS, MESSAGE_MIN_GAP_MS, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
 import type { SnapshotPart } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
@@ -13,12 +13,14 @@ import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
 type Sender = browser.runtime.MessageSender;
 type Seen = { message: Record<string, unknown>; sender: Sender };
 
+// Spelled out, so this file also runs on a build with no such key.
+const SURFACES_KEY = "desertfox_browser_module_surfaces";
 const OWN_BASE = "moz-extension://11111111-2222-3333-4444-555555555555/";
 const PDF = "https://example.org/paper.pdf";
 const TAB = { id: 7, url: PDF, index: 0, highlighted: false, active: true, pinned: false, incognito: false } as browser.tabs.Tab;
 
 // The real base channel and the real message table, with a fake session and a handler table that records what reaches it.
-function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Partial<Record<SnapshotPart, unknown>> } = {}) {
+function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Partial<Record<SnapshotPart, unknown>>; surface_kinds_on?: ("sidebar" | "popup")[] | undefined } = {}) {
   const data = new Map<string, unknown>();
   const config = { before_top_document: undefined as (() => Promise<void>) | undefined, top_document: "doc-1" as string | undefined, fail_outbox: false, addons_on: true, before_send: undefined as ((id: string) => void) | undefined, after_send: undefined as ((sent: { ok: true; id: string } | { ok: false; problem: string }) => { ok: true; id: string } | { ok: false; problem: string }) | undefined, before_get_tab: undefined as (() => Promise<void>) | undefined, on: options.on ?? true, tabs: options.tabs ?? [TAB], parts: { keymap: { format_version: 1, modes: {} }, config: { settings: {} }, theme: { dark: {}, light: {} }, which_key: { title: [], rows: [] }, ...options.parts } as Record<SnapshotPart, unknown> };
   const session = {
@@ -42,6 +44,7 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
     register_read: { from: "any", run: record("register_read") },
     read_keymap_state: { from: "any", run: record("read_keymap_state") },
     snippet_run: { from: "any", run: record("snippet_run") },
+    ...Object.fromEntries(["register_write", "record_step", "hint_frames_start", "open_cmdline", "replay_end", "mark_set", "jump_step", "editor_open", "image_action", "complete_items"].map((type) => [type, { from: "any", run: record(type) }])),
     change_setting: { from: "page", refused: { ok: false }, run: record("change_setting") },
   } as unknown as Handlers<keyof ToBackground>;
   let module: ReturnType<typeof create_browser_module>;
@@ -52,6 +55,7 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
     is_on: async () => config.on,
     addons_on: async () => config.on && config.addons_on,
     own_base: OWN_BASE,
+    ...(options.surface_kinds_on && { surface_kinds_on: options.surface_kinds_on }),
     forget_mode: async (tab_id) => void forgotten.push(tab_id),
     // `before_send` runs where the module could first see the push: a fast reply, or a load during the send.
     send: async (kind, args, on_id) => (config.after_send ?? ((sent) => sent))(await module.send(kind, args, (id) => (config.before_send?.(id), on_id?.(id)))),
@@ -730,4 +734,327 @@ test("page_gone rejects the pushes for its own document and leaves a newer docum
   await old_push;
   await answer_push(pushes().at(-1)!.id, { value: JSON.stringify({ value: "still here" }) });
   assert.equal(await new_push, "still here");
+});
+
+// A page call of a sidebar panel (kind 1) or popup (kind 2) of another add-on, as chrome sends it. Tab 7 is the tab its window shows. No field of it is the page's.
+const PANEL_ORIGIN = "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/";
+const WEB_TAB = { ...TAB, url: "https://example.org/", windowId: 3 };
+const surface_call = (message: unknown, patch: Record<string, unknown> = {}) => call(message, { document_id: 5, addon: 1, surface: 42, surface_kind: 1, surface_private: 0, address: PANEL_ORIGIN, ...patch });
+const surface_gone = (surface: number, document_id: number) => ({ v: V, id: `g${++ids}`, kind: "page_gone", args: { tab_id: -1, document_id, surface }, sent_at: Date.now() });
+const READ = { type: "register_read", name: "a" };
+const SURFACE_FRAME = -44;
+const surface_setup = (options: Parameters<typeof setup>[0] = {}) => {
+  const env = setup({ tabs: [WEB_TAB], surface_kinds_on: ["sidebar", "popup"], ...options });
+  env.answers["register_read"] = () => "yanked text";
+  const last_answer = () => env.page_replies().at(-1)?.answer;
+  return { ...env, last_answer };
+};
+const refused = (answer: unknown) => typeof (answer as { error?: unknown } | undefined)?.error === "string" && (answer as { value?: unknown }).value === undefined;
+
+test("a surface call is refused with no kind on, and with its kind on it runs with a sender of the browser's facts alone", async () => {
+  const off = surface_setup({ surface_kinds_on: undefined });
+  await off.from_module([surface_call(READ)]);
+  assert.deepEqual([off.seen, refused(off.last_answer())], [[], true]);
+  assert.equal(off.data.has(SURFACES_KEY), false, "no row");
+  await off.from_module([surface_gone(42, 5)]);
+  assert.equal(off.data.has(SURFACES_KEY), false, "no row for a page that went either");
+  const popup = surface_setup({ surface_kinds_on: ["sidebar"] });
+  await popup.from_module([surface_call(READ, { surface_kind: 2 })]);
+  assert.deepEqual([popup.seen, refused(popup.last_answer())], [[], true], "each kind on its own");
+  const on = surface_setup();
+  await on.from_module([surface_call(READ)]);
+  assert.deepEqual(on.seen, [{ message: READ, sender: { tab: WEB_TAB, frameId: SURFACE_FRAME, url: PANEL_ORIGIN } }], "no id and no documentId");
+  assert.deepEqual(on.last_answer(), { value: "yanked text" });
+  assert.deepEqual(on.data.get(SURFACES_KEY), { "42": { kind: "sidebar", document_id: 5, window_id: 3, left: [] } }, "the row holds no address and no text");
+});
+
+test("a surface call locks no tab and leaves the tab's own lock alone", async () => {
+  const { from_module, data, rpc, seen } = surface_setup();
+  await from_module([surface_call(READ)]);
+  assert.equal(seen.length, 1);
+  assert.equal(data.has(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), false);
+  assert.equal(await rpc.is_locked_tab(7), false);
+  const pdf = surface_setup({ tabs: [TAB] });
+  await pdf.from_module([call(READ), surface_call(READ)]);
+  assert.deepEqual(pdf.data.get(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), { "7": { url: PDF, document_id: 1 } });
+});
+
+test("nothing a message says changes who sent it: a surface's message, and a tab page that names a surface", async () => {
+  const hostile = { tab: { id: 999 }, tab_id: 999, frameId: 0, surface: 9, surface_kind: 2, surface_private: 1, address: "https://bank.example/", sender: { id: "desertfox@uhs-robert" }, url: "https://bank.example/", from_line: true };
+  const { from_module, seen, data } = surface_setup();
+  await from_module([surface_call({ type: "run", invocations: [], mode: "normal", ...hostile })]);
+  assert.deepEqual(seen[0]!.sender, { tab: WEB_TAB, frameId: SURFACE_FRAME, url: PANEL_ORIGIN });
+  assert.equal(seen[0]!.message.url, PANEL_ORIGIN);
+  assert.equal("from_line" in seen[0]!.message, false);
+  assert.deepEqual(Object.keys(data.get(SURFACES_KEY) as object), ["42"]);
+  const page = surface_setup({ tabs: [TAB] });
+  await page.from_module([call({ type: "run", invocations: [], mode: "normal", ...hostile })]);
+  assert.deepEqual(page.seen[0]!.sender, { tab: TAB, frameId: 0, url: PDF, documentId: "doc-1" });
+  assert.equal(page.data.has(SURFACES_KEY), false);
+});
+
+test("a call is refused when a fact of chrome is missing or out of range", async () => {
+  const own = OWN_BASE;
+  const patches: Record<string, unknown>[] = [
+    ...[own, "https://example.org/", `${PANEL_ORIGIN}vault.html`, `${PANEL_ORIGIN}#x`, PANEL_ORIGIN.toUpperCase(), PANEL_ORIGIN.slice(0, -1), `${PANEL_ORIGIN}\n`, `blob:${PANEL_ORIGIN}`, "moz-extension://vault/", `${PANEL_ORIGIN}${"a".repeat(4000)}`, "", undefined].map((address) => ({ address })),
+    ...[0, -1, Number.MAX_SAFE_INTEGER, 2 ** 60, undefined].map((surface) => ({ surface })),
+    ...[0, 3, -1, undefined].map((surface_kind) => ({ surface_kind })),
+    ...[1, 2, undefined].map((surface_private) => ({ surface_private })),
+    ...[0, 2, undefined].map((addon) => ({ addon })),
+    { tab_id: 99 },
+    { tab_id: -1 },
+    { surface: undefined, surface_kind: undefined, surface_private: undefined },
+    { surface_kind: undefined, surface_private: undefined, address: undefined },
+    { surface: undefined, address: undefined, surface_kind: undefined },
+    { surface: undefined, address: undefined, surface_private: undefined },
+  ];
+  for (const patch of patches) {
+    const { from_module, seen, data, page_replies } = surface_setup({ tabs: [{ ...WEB_TAB, url: `${PANEL_ORIGIN}tab.html` }] });
+    await from_module([surface_call(READ, patch)]);
+    assert.deepEqual(seen, [], JSON.stringify(patch));
+    assert.ok(page_replies().every(({ answer }) => refused(answer)), JSON.stringify(patch));
+    assert.equal(data.has(SURFACES_KEY), false);
+    assert.equal(data.has(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), false, "it never falls back to the tab path");
+  }
+});
+
+test("a private panel needs a private tab, and the reverse", async () => {
+  const is_private = surface_setup({ tabs: [{ ...WEB_TAB, incognito: true }] });
+  await is_private.from_module([surface_call(READ, { surface_private: 0 })]);
+  assert.equal(is_private.seen.length, 0);
+  await is_private.from_module([surface_call(READ, { surface_private: 1 })]);
+  assert.equal(is_private.seen[0]?.sender.tab?.incognito, true);
+});
+
+test("with browser_module_addons off a surface call is refused, and an answer that was on its way is withheld", async () => {
+  const off = surface_setup();
+  off.config.addons_on = false;
+  await off.from_module([surface_call(READ)]);
+  assert.deepEqual([off.seen, refused(off.last_answer())], [[], true]);
+  const during = surface_setup();
+  during.answers["register_read"] = () => ((during.config.addons_on = false), "yanked text");
+  await during.from_module([surface_call(READ)]);
+  assert.equal(during.seen.length, 1);
+  assert.ok(refused(during.last_answer()));
+  const gone = surface_setup();
+  gone.answers["register_read"] = async () => (await gone.rpc.handlers.page_gone({ tab_id: -1, document_id: 5, surface: 42 }), "yanked text");
+  await gone.from_module([surface_call(READ)]);
+  assert.ok(refused(gone.last_answer()), "the page went away during the dispatch");
+});
+
+test("a document that left a surface is refused, and the next document of the same surface is not", async () => {
+  const { from_module, seen, last_answer, data, rpc } = surface_setup();
+  await from_module([surface_call(READ)]);
+  await from_module([surface_gone(42, 5)]);
+  assert.deepEqual(data.get(SURFACES_KEY), { "42": { kind: "sidebar", window_id: 3, left: [5] } });
+  assert.equal(await rpc.is_live_surface(SURFACE_FRAME), false);
+  await from_module([surface_call(READ)]);
+  assert.deepEqual([seen.length, refused(last_answer())], [1, true]);
+  await from_module([surface_call(READ, { document_id: 6 })]);
+  assert.deepEqual([seen.length, await rpc.is_live_surface(SURFACE_FRAME)], [2, true]);
+  await from_module([surface_call(READ, { document_id: 7 })]);
+  await from_module([surface_call(READ, { document_id: 6 })]);
+  assert.equal(seen.length, 3, "a document another one replaced is gone too, with no word of chrome");
+  const early = surface_setup();
+  await early.from_module([surface_gone(42, 5)]);
+  await early.from_module([surface_call(READ)]);
+  assert.deepEqual(early.seen, [], "its word came before its first call");
+});
+
+test("page_gone of a surface leaves the mode record, the lock and the waits of the tab alone", async () => {
+  const { from_module, data, forgotten, rpc, settle, pushes, answer_push } = surface_setup({ tabs: [ADDON] });
+  await from_module([addon_call(READ, { document_id: 5 })]);
+  const before = data.get(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY);
+  const tab_push = rpc.send_to_locked_tab(7, { type: "ping" });
+  await settle();
+  await from_module([surface_gone(42, 5), { ...surface_gone(42, 5), args: { tab_id: 7, document_id: 5, surface: 0 } }]);
+  assert.deepEqual(forgotten, []);
+  assert.deepEqual(data.get(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), before);
+  await answer_push(pushes()[0]!.id, { value: JSON.stringify({ value: true }) });
+  assert.equal(await tab_push, true);
+});
+
+const settled = (promise: Promise<unknown>) => {
+  const state: { value?: unknown; error?: string } = {};
+  void promise.then((value) => (state.value = value), (error: Error) => (state.error = error.message));
+  return state;
+};
+
+test("a push to a surface names no tab, waits for the surface's reply, and what the tab does leaves it waiting", async () => {
+  const { from_module, rpc, settle, pushes, answer_push, config } = surface_setup();
+  await from_module([surface_call(READ)]);
+  const push = settled(rpc.send_to_surface(SURFACE_FRAME, { type: "get_selection" }));
+  await settle();
+  assert.deepEqual(pushes().map(({ args }) => args), [{ tab_id: -1, document_id: 5, surface: 42, message: JSON.stringify({ type: "get_selection" }) }]);
+  rpc.tab_url_changed(7, "https://other.example/");
+  await from_module([gone(7, 5), gone(-1, 5)]);
+  await rpc.tab_removed(7);
+  config.tabs = [];
+  await settle();
+  assert.deepEqual(push, {});
+  await answer_push(pushes()[0]!.id, { value: JSON.stringify({ value: "picked" }) });
+  assert.deepEqual(push, { value: "picked" });
+});
+
+test("a push to a surface that is gone, was replaced or never called is refused and not written", async () => {
+  const { from_module, rpc, pushes, settle, answer_push } = surface_setup();
+  for (const frame_id of [SURFACE_FRAME, -2, -1, 0, 5]) await assert.rejects(rpc.send_to_surface(frame_id, { type: "ping" }));
+  await from_module([surface_call(READ)]);
+  const replaced = settled(rpc.send_to_surface(SURFACE_FRAME, { type: "ping" }));
+  await settle();
+  await from_module([surface_call(READ, { document_id: 6 })]);
+  assert.match(replaced.error!, /went away/);
+  const left = settled(rpc.send_to_surface(SURFACE_FRAME, { type: "ping" }));
+  await settle();
+  const late = pushes().at(-1)!.id;
+  await from_module([surface_gone(42, 6)]);
+  assert.match(left.error!, /went away/);
+  await answer_push(late, { value: JSON.stringify({ value: "late" }) });
+  assert.equal(left.value, undefined);
+  const before = pushes().length;
+  await assert.rejects(rpc.send_to_surface(SURFACE_FRAME, { type: "ping" }), /went away/);
+  assert.equal(pushes().length, before);
+});
+
+test("a surface that leaves while a push to it is being sent gets none", async () => {
+  const { from_module, rpc, pushes, settle } = surface_setup();
+  await from_module([surface_call(READ)]);
+  // The word of chrome is in the queue before the send, and is heard while the send reads its row.
+  void rpc.handlers.page_gone({ tab_id: -1, document_id: 5, surface: 42 });
+  const push = settled(rpc.send_to_surface(SURFACE_FRAME, { type: "ping" }));
+  await settle();
+  assert.match(push.error!, /went away/);
+  assert.deepEqual(pushes(), []);
+});
+
+test("a late word about a document that another one replaced leaves a push being sent to the newer one alone, and ends the waits for its own document", async () => {
+  const { from_module, rpc, pushes, settle, answer_push } = surface_setup();
+  await from_module([surface_call(READ)]);
+  const to_old = settled(rpc.send_to_surface(SURFACE_FRAME, { type: "ping" }));
+  await settle();
+  await from_module([surface_call(READ, { document_id: 6 })]);
+  assert.match(to_old.error!, /went away/);
+  void rpc.handlers.page_gone({ tab_id: -1, document_id: 5, surface: 42 });
+  const push = settled(rpc.send_to_surface(SURFACE_FRAME, { type: "ping" }));
+  await settle();
+  assert.equal(push.error, undefined);
+  const { id, args } = pushes().at(-1)!;
+  assert.deepEqual(args, { tab_id: -1, document_id: 6, surface: 42, message: JSON.stringify({ type: "ping" }) });
+  await answer_push(id, { value: JSON.stringify({ value: "here" }) });
+  assert.deepEqual(push, { value: "here" });
+});
+
+test("the setting, the add-ons setting and the module going off end every wait of a surface and remove the rows", async () => {
+  const off: ((env: ReturnType<typeof surface_setup>) => Promise<unknown> | void)[] = [
+    (env) => ((env.config.on = false), env.rpc.sync()),
+    (env) => ((env.config.addons_on = false), env.rpc.sync()),
+    (env) => env.rpc.module_status_changed({ result: "off" } as never),
+  ];
+  for (const turn_off of off) {
+    const env = surface_setup();
+    await env.from_module([surface_call(READ)]);
+    const push = settled(env.rpc.send_to_surface(SURFACE_FRAME, { type: "ping" }));
+    await env.settle();
+    await turn_off(env);
+    await env.settle();
+    assert.ok(push.error !== undefined, turn_off.toString());
+    assert.equal(env.data.has(SURFACES_KEY), false);
+  }
+});
+
+test("a call in flight when the setting or the module went off and on again marks no surface", async () => {
+  const env = surface_setup();
+  env.config.before_get_tab = async () => {
+    env.config.before_get_tab = undefined;
+    await env.rpc.module_status_changed({ result: "off" } as never);
+  };
+  await env.from_module([surface_call(READ)]);
+  assert.deepEqual([env.seen, env.data.has(SURFACES_KEY)], [[], false]);
+});
+
+test("a call whose surface is being marked when the module goes off reaches no handler", async () => {
+  const env = surface_setup();
+  let reads = 0;
+  env.config.before_get_tab = async () => {
+    reads += 1;
+    // The mark's own tab read. The cleanup waits behind the mark in the queue, so it is not awaited here.
+    if (reads === 2) void env.rpc.module_status_changed({ result: "off" } as never);
+  };
+  await env.from_module([surface_call({ type: "register_write", name: "a", text: "from the panel" })]);
+  await env.settle();
+  assert.equal(reads, 2);
+  assert.deepEqual([env.seen, refused(env.last_answer()), env.data.has(SURFACES_KEY)], [[], true, false]);
+});
+
+test("a call in flight when its window closed brings no row back", async () => {
+  const env = surface_setup();
+  // The call reads the tab, and the window closes before it marks the surface.
+  let reads = 0;
+  env.config.before_get_tab = async () => {
+    reads += 1;
+    if (reads < 2) return;
+    env.config.tabs = [];
+  };
+  await env.from_module([surface_call(READ)]);
+  assert.equal(env.data.has(SURFACES_KEY), false);
+});
+
+test("a word about no surface writes no row", async () => {
+  const { rpc, data } = surface_setup();
+  for (const surface of [0, -1, 2 ** 60]) await rpc.handlers.page_gone({ tab_id: -1, document_id: 5, surface });
+  assert.equal(data.has(SURFACES_KEY), false);
+});
+
+test("a window that closes takes its surfaces along and no other window's", async () => {
+  const { from_module, rpc, data, config, settle } = surface_setup({ tabs: [WEB_TAB, { ...WEB_TAB, id: 8, windowId: 4 }] });
+  await from_module([surface_call(READ), surface_call(READ, { tab_id: 8, surface: 43, document_id: 6 })]);
+  const push = settled(rpc.send_to_surface(SURFACE_FRAME, { type: "ping" }));
+  await settle();
+  config.tabs = config.tabs.slice(1);
+  await rpc.window_removed(3);
+  await settle();
+  assert.ok(push.error !== undefined);
+  assert.deepEqual(Object.keys(data.get(SURFACES_KEY) as object), ["43"]);
+});
+
+test("the 33rd surface takes the place of one with no live document, and never of a live one", async () => {
+  const { from_module, rpc, data, seen, last_answer } = surface_setup();
+  for (let surface = 1; surface <= 32; surface++) await from_module([surface_call(READ, { surface, document_id: surface })]);
+  assert.equal(seen.length, 32);
+  await from_module([surface_call(READ, { surface: 33, document_id: 33 })]);
+  assert.deepEqual([seen.length, refused(last_answer())], [32, true]);
+  for (let surface = 1; surface <= 32; surface++) assert.equal(await rpc.is_live_surface(-(surface + 2)), true);
+  await from_module([surface_gone(20, 20)]);
+  await from_module([surface_call(READ, { surface: 33, document_id: 33 })]);
+  assert.equal(seen.length, 33);
+  const rows = Object.keys(data.get(SURFACES_KEY) as object);
+  assert.deepEqual([rows.length, rows.includes("20"), rows.includes("33")], [32, false, true]);
+});
+
+test("a type a surface may not use reaches no handler: it answers nothing, or a refusal in the shape its sender reads", async () => {
+  const { from_module, seen, last_answer } = surface_setup();
+  for (const type of ["record_step", "mode_changed", "hint_frames_start", "open_cmdline"]) {
+    await from_module([surface_call({ type })]);
+    assert.deepEqual(last_answer(), {}, type);
+  }
+  for (const type of ["replay_end", "mark_set", "jump_step", "editor_open", "image_action"]) {
+    await from_module([surface_call({ type })]);
+    assert.deepEqual(last_answer(), { value: { ok: false, message: "This key does not work in another add-on's panel or popup" } }, type);
+  }
+  for (const type of ["snippet_run", "complete_items", "change_setting", "no_such_type", "toString"]) {
+    await from_module([surface_call({ type })]);
+    assert.ok(refused(last_answer()), type);
+  }
+  assert.deepEqual(seen, []);
+});
+
+test("the config snapshot names the kinds that are on and no other part does, and with none on it says nothing", async () => {
+  const none = surface_setup({ surface_kinds_on: undefined });
+  await none.rpc.sync();
+  for (const part of SNAPSHOT_PART_NAMES) assert.equal("surfaces" in (none.data.get(SNAPSHOT_PARTS[part].key) as object), false, part);
+  const on = surface_setup();
+  await on.rpc.sync();
+  for (const part of SNAPSHOT_PART_NAMES) assert.deepEqual((on.data.get(SNAPSHOT_PARTS[part].key) as { surfaces?: unknown }).surfaces, part === "config" ? ["sidebar", "popup"] : undefined, part);
+  // A reader that knows no `surfaces` keeps the value.
+  assert.deepEqual(validate_snapshot("config", on.data.get(SNAPSHOT_PARTS.config.key)), { ok: true, value: { v: V, value: { settings: {} } } });
 });

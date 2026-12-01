@@ -314,3 +314,94 @@ test("sweep: whatever the page sends, its text is in no store on disk and the ho
 });
 
 const refused = (work: Promise<unknown>) => work.catch(() => undefined);
+
+// A sidebar panel or popup of another add-on has no tab: its sender names the tab its window shows, a negative frame, and chrome's address of the add-on. The frame alone decides, so a bad address changes nothing.
+const PANEL = "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/";
+const SURFACE_FRAME = -44;
+const surface_senders = [PANEL, WEB].flatMap((url) => [false, true].map((incognito) => from(url, SURFACE_FRAME, WEB, incognito)));
+
+test("sweep: whatever a panel sends over a web tab or a private one, its text is in no store on disk and asks nothing of the host", async () => {
+  for (const sender of surface_senders) {
+    for (const name of ["", '"', "+", "_", "a", "A", "/", "/:direction"]) {
+      await yank(name, sender);
+      await refused(write(name === "+" ? "_" : name, sender));
+    }
+    await record_macro("m", async () => {
+      await search(SECRET, sender);
+      await search(SECRET, sender, { from_line: true });
+      await refused(repeat(CTX, {}));
+    });
+  }
+  assert.equal(disk().includes(SECRET), false, disk());
+  assert.deepEqual(host_calls, []);
+});
+
+test("a key pressed in a panel goes to no `.` and to no macro that records", async () => {
+  for (const sender of surface_senders) {
+    const private_reg = sender.tab!.incognito;
+    await browser_macro_recorder.start("m", private_reg);
+    await search(SECRET, sender);
+    await search(SECRET, sender, { from_line: true });
+    const { steps } = await browser_macro_recorder.stop(private_reg);
+    assert.deepEqual(steps, []);
+    assert.equal(JSON.stringify([...session.values]).includes(SECRET), false, "the `.` slot");
+  }
+});
+
+test("a panel's run reads no line of the tab, reports no key to its media frames and waits for a replay as a page the replay is not in", async () => {
+  const calls: unknown[] = [];
+  const requests: Record<string, unknown>[] = [];
+  const deps = {
+    get_config: async () => ({ search_engines: {}, settings: {} }),
+    is_own_page: () => false,
+    cmdline: { target_of: async () => (calls.push("line target"), 5), opened_on_addon_page: async () => false },
+    cmdline_panel: { asker_of: async () => (calls.push("asker"), undefined), closed: async () => undefined },
+    media_discovery: { key_ran: async () => void calls.push("media") },
+    macro_replay: { wait_unless_from: async (tab_id: unknown) => void calls.push(["replay", tab_id]) },
+    tab_visual: { note_run: () => 1, answered: () => undefined },
+    router: { run: async (request: Record<string, unknown>) => (requests.push(request), { ok: true }) },
+  };
+  await content_handlers(deps as never).run.run({ type: "run", mode: "normal", invocations: [{ id: "scroll.lines" }], from_line: true } as never, from(PANEL, SURFACE_FRAME, WEB) as never);
+  assert.deepEqual(calls, [["replay", undefined]]);
+  assert.deepEqual(requests, [{ invocations: [{ id: "scroll.lines" }], mode: "normal", may_prompt: true, skip_repeat: true, sender_tab_id: 7, frame_id: SURFACE_FRAME, from_page: true, from_addon: true }]);
+});
+
+test("a scan of a panel is keyed by the panel, so a tab switch under it ends no other scan", async () => {
+  const keys: string[] = [];
+  const scan = content_handlers({ find_scan: { answer: async (_request: unknown, key: string) => void keys.push(key) } } as never).find_scan.run;
+  for (const tab_id of [7, 8]) await scan({ type: "find_scan", text: "a", source: "a", flags: "" } as never, { url: PANEL, frameId: SURFACE_FRAME, tab: { id: tab_id } } as never);
+  assert.equal(new Set(keys).size, 1);
+});
+
+// The real rpc and the real handlers: each message a page can send, as one a panel sends.
+test("sweep: every message type with the panel's text in each field leaves nothing on disk, over a web tab and over a private one", async () => {
+  const { create_browser_module_rpc } = await import("../../src/background/browser_module_rpc.ts");
+  const { dispatch } = await import("../../src/background/message_table.ts");
+  const { LOCKED_PAGE_ROUTES } = await import("../../src/shared/browser_module_protocol.ts");
+  for (const incognito of [false, true]) {
+    const tab = { id: 7, windowId: 1, url: WEB, incognito };
+    const rpc = create_browser_module_rpc({
+      session: session as never,
+      is_on: async () => true,
+      addons_on: async () => true,
+      own_base: OWN,
+      surface_kinds_on: ["sidebar"],
+      forget_mode: async () => assert.fail("the tab's mode record"),
+      send: async () => ({ ok: false, problem: "no module" }),
+      top_document_of: async () => undefined,
+      get_tab: async () => tab as never,
+      dispatch: dispatch(handlers as never, () => false),
+      read_part: {} as never,
+    });
+    const before = disk();
+    for (const type of Object.keys(LOCKED_PAGE_ROUTES)) {
+      const message = { type, name: "a", text: SECRET, url: SECRET, key: "a", x: 1, y: 1, token: "t", command_text: SECRET, kind: SECRET, invocations: [{ id: "open.search", args: { query: SECRET } }], mode: "normal", outcome: { ok: true }, source: "a", flags: "", prefix: [], address: SECRET };
+      await rpc.handlers.page_call({ tab_id: 7, document_id: 5, message: JSON.stringify(message), addon: 1, surface: 42, surface_kind: 1, surface_private: incognito ? 1 : 0, address: PANEL });
+    }
+    assert.equal(disk(), before);
+    assert.deepEqual(host_calls, []);
+    const written = [...session.values].filter(([, value]) => JSON.stringify(value).includes(SECRET)).map(([key]) => key);
+    assert.ok(written.every((key) => /register/.test(key)), `only the registers in memory: ${written.join()}`);
+    assert.ok(written.length > 0, "the calls reached the handlers");
+  }
+});
