@@ -128,6 +128,17 @@ test("Escape from a visual mode goes to caret mode and reports nothing, and the 
   assert.deepEqual(w.reported_keys(), ["caret:<Escape>:0"]);
 });
 
+test("Escape that only drops a waiting find reports no step, in any of the three modes", () => {
+  for (const [mode, args] of [["mode.caret", {}], ["mode.visual", { line: 0 }], ["mode.visual", { line: 1 }]] as const) {
+    const w = world();
+    w.run(mode, args);
+    w.type("f");
+    w.window.press(key_event("Escape", { target: w.shown.element, originalTarget: w.shown.element } as never));
+    assert.notEqual(w.core.mode_owner(w.win), undefined, "the mode stays");
+    assert.deepEqual(w.reported_keys(), []);
+  }
+});
+
 test("a find reports once, after its character lands, with the count typed before it, and a find a key that is no character drops reports nothing", () => {
   const w = world();
   w.run("mode.caret");

@@ -634,7 +634,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     const MAX_KEY_TOKENS = 2;
     const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
     const ARROW_KEY = /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/;
-    // is_reserved_caret_key in the protocol: no row takes an arrow, and none takes Escape, which the module always runs itself (a visual mode goes to caret mode, caret mode ends).
+    // is_reserved_caret_key in the protocol: no row takes an arrow, and none takes Escape, which the module always runs itself (a visual mode goes to caret mode, caret mode ends, a waiting find only loses the wait).
     const is_reserved_key = (key) => ARROW_KEY.test(key) || key === "<Escape>";
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -874,7 +874,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       record.undo.push(() => target.removeEventListener(type, listener, capture));
     }
 
-    // Escape goes no further. In caret mode it ends the mode, in a visual mode it goes to caret mode, as on a web page, and a find waiting for its character only loses the wait. A key the core or the page already used, such as an Escape that left a field, leaves the mode as it is.
+    // Escape goes no further. In caret mode it ends the mode, in a visual mode it goes to caret mode, as on a web page, and in each mode a find waiting for its character only loses the wait. A key the core or the page already used, such as an Escape that left a field, leaves the mode as it is.
     // The key came from the mode's own page: its document, or the tab's <browser> when no document has the focus. The address bar, the find bar, DevTools, a subdialog and a menu keep their own Escape.
     // With the focus on no element of the page, the key targets the <browser> or the window's own frame.
     const NO_FOCUS_TARGETS = new Set(["tabbrowser", "tabpanels", "body", "window"]);
@@ -894,10 +894,11 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       typed.count = 0;
       typed.prefix = undefined;
       typed.pending = undefined;
+      if (find_waiting) return;
       if (record.mode === "caret") {
-        leave(win, { drop_selection: true });
+        leave(win);
         core.macro_report?.(win, record.browser, "caret", ["<Escape>"], 0, event);
-      } else if (!find_waiting) {
+      } else {
         switch_mode(record, "caret");
       }
     }

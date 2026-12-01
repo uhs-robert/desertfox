@@ -222,6 +222,11 @@ test("Escape in visual mode clears a typed count and prefix, so caret mode start
   w.type("g");
   w.window.press(page_escape(w.shown));
   assert.deepEqual(moves_of(w, ["l"]), ["move forward character"]);
+  w.window.press(page_escape(w.shown));
+  w.run("mode.visual");
+  w.type("g");
+  w.window.press(page_escape(w.shown));
+  assert.deepEqual(moves_of(w, ["g"]), [], "the g before Escape is gone, so this g only starts a prefix");
 });
 
 for (const [name, line, visual_name] of [["visual mode", 0, "visual"], ["line visual mode", 1, "visual_line"]] as const) {
@@ -1231,7 +1236,12 @@ test("caret mode: the key after f is its character, digits too, and a key that i
   assert.equal(caret_after(0, ["3", "f", "Enter", "w"]), 5, "and the count before f goes with it");
   w.type("f");
   w.window.press(page_escape(w.shown));
-  assert.equal(w.core.mode_owner(w.key_window), undefined, "Escape after f ends the mode");
+  assert.notEqual(w.core.mode_owner(w.key_window), undefined, "Escape after f drops the wait and the mode stays");
+  assert.equal(w.firefox.read_pref(CARET), true, "with the pref held");
+  assert.equal(caret_after(0, ["w"]), 5, "and the next key is no find character");
+  w.window.press(page_escape(w.shown));
+  assert.equal(w.core.mode_owner(w.key_window), undefined, "the next Escape ends the mode");
+  settled(w);
   w.run("mode.caret");
   assert.equal(caret_after(0, ["w"]), 5, "and a new mode waits for no character");
 });
