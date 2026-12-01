@@ -3,7 +3,7 @@
 import { center_of, contains, dispatch_mouse_event, enter_events, leave_events } from "../pointer_events.ts";
 import type { Hoverable, MouseEventName, Point } from "../pointer_events.ts";
 
-// The pointer's last point is kept with the element, so the leave events come from where it entered.
+// The enter point is kept with the element, so the leave events come from there.
 // `entry_from_` is set while the element is recorded as hovered but its entry events were not sent, and names the element the pointer came from.
 let hovered: { element_: Hoverable; at_: Point; entry_from_?: Hoverable } | undefined;
 let watching_tab = false;
@@ -17,7 +17,7 @@ function watch_tab(): void {
 
 function enter(target: Hoverable, from: Hoverable | undefined, at: Point): void {
   enter_events(target, from, at);
-  // A page that ignores a move to the point it already has (YouTube's player) sees a move 1 px to the right. Only an element under 2 px wide loses the pointer by it.
+  // A page that ignores a move to the point it already has (YouTube's player) sees a move 1 px to the right. The step leaves the box only when it is 2 px wide or less.
   for (const type of ["pointermove", "mousemove"] as const satisfies readonly MouseEventName[]) dispatch_mouse_event(target, type, null, { x: at.x + 1, y: at.y });
 }
 

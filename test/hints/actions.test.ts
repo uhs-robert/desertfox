@@ -499,6 +499,7 @@ test("the two move events of an entry sit 1 px off the enter point, inside the e
   assert.deepEqual(points("pointerover"), ["20,20"]);
   assert.deepEqual(points("pointermove"), ["21,20"]);
   assert.deepEqual(points("mousemove"), ["21,20"]);
+  assert.ok(sent.filter((event) => event.type.endsWith("move")).every((event) => event.clientX > box.left && event.clientX < box.left + box.width), "a move left the box");
   unhover();
 });
 
