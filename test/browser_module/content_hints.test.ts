@@ -3005,6 +3005,53 @@ test("a rapid pick on a restricted host reads the page once more after 250 ms an
   assert.deepEqual(run.read_rows(5, 2), []);
 });
 
+test("a late read gives a link the page rewrote in place, or a frame with another address, a new id, so its old label picks nothing there", async () => {
+  const run = await link_session();
+  await run.rapid_pick("a", run.ids()[0]);
+  Object.assign(run.two, { href: `${WEB}other` });
+  run.two.setAttribute("href", `${WEB}other`);
+  run.add("three", 400);
+  await run.wait_late();
+  const rewritten = run.id_at(1, run.two)!;
+  assert.ok(!run.ids().includes(rewritten), "the rewritten link kept the id of the old one");
+  assert.ok(run.read_rows(5, 1).some(([id]) => id === run.ids()[0]), "a link that stayed lost its id");
+  await run.draw_again([[run.ids()[0], "a"], [rewritten, "c"]], { read: 1 });
+  run.chrome.clock.now += SEEN_MS - 250;
+  run.chrome.press("b");
+  assert.equal((await run.pick(5, rewritten))?.ok, false);
+  assert.deepEqual(run.opened(), [`${WEB}one`]);
+
+  const embed = frame_of(20, 20, "https://embed.test/player");
+  const frames = start_on({}, (root) => root.append(embed), { more_state: RELOAD_STATE });
+  const { pick } = await labelled(frames, 5, "yank", { filter: "frames", rapid: 1 });
+  const id = frames.id_of(5, embed);
+  await pick(embed);
+  embed.src = "https://elsewhere.test/";
+  frames.chrome.pass_time(250);
+  await frames.flush();
+  const [row] = frames.read_rows(5, 1);
+  assert.ok(row && row[0] !== id, "a frame with another address kept its id");
+});
+
+test("a late read that finds the same links moved sends their new boxes, and one that moved by a pixel or two sends nothing", async () => {
+  const late = async (left: number) => {
+    const run = await link_session();
+    await run.rapid_pick("a", run.ids()[0]);
+    run.two.box = box(left, 20);
+    await run.wait_late();
+    return run;
+  };
+  const moved = await late(300);
+  assert.deepEqual(moved.read_rows(5, 1).map(([id]) => id), moved.ids());
+  await moved.draw_again([...moved.labels], { read: 1 });
+  assert.deepEqual(moved.label_nodes().map((node) => node.style.left), ["20px", "300px"]);
+  moved.chrome.clock.now += SEEN_MS - 250;
+  moved.chrome.press("b");
+  assert.equal((await moved.pick(5, moved.ids()[1]))?.ok, true, "a target that moved is not picked");
+  assert.deepEqual(moved.opened(), [`${WEB}one`, `${WEB}two`]);
+  assert.deepEqual((await late(202)).read_rows(5, 1), []);
+});
+
 test("a late read that finds nothing, gets no answer or meets a menu keeps the labels, and one that finds the page gone ends the session", async () => {
   const late = async (change: (run: LinkRun) => void) => {
     const run = await link_session();

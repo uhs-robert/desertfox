@@ -1357,7 +1357,7 @@
     // `keyed`: a key of the user's began the session, so a pick may mark a control that grants.
     // `page`: the page of Firefox's own the targets are on, and the session's action there.
     // `urlbar`: the bar whose results the targets are in.
-    // `reread`: collects the targets again, or undefined once their place is gone. A session without it never reads again.
+    // `reread`: collects the targets again, or gives undefined once their place is gone. On a page in a content process it is async, takes the read that shows and gives { found } or { problem, gone }. A session without it never reads again.
     function start_session(tag, win, found, theme, { panel, frame_win, page, urlbar, early_keys = [], keyed = false, reread } = {}) {
       // A start's and a confirm's ends release the same hold a session takes, so they end first.
       end_start();
@@ -1815,7 +1815,7 @@
       return { ok: true, value: "sent" };
     }
 
-    // The labels stay up meanwhile, and they stay as they are when the read finds the same targets, finds none or cannot run now.
+    // The labels stay up meanwhile, and they stay as they are when the read finds the same targets (for a page in a content process, at the same places, since only a read moves its labels), finds none or cannot run now.
     async function read_late(owner) {
       if (!owner.reread || owner.page.sidebar || !(owner.page.doc || owner.page.remote)) return;
       if (!(await wait_to_read(owner, LATE_READ_MS)) || session !== owner) return;
@@ -1826,7 +1826,7 @@
         // Each later pick there would be refused.
         if (gone) return end_session(true);
         const targets = targets_of_read(owner, found);
-        const same = targets.size === owner.targets.size && [...targets.keys()].every((id) => owner.targets.has(id));
+        const same = targets.size === owner.targets.size && [...targets].every(([id, { box }]) => owner.targets.has(id) && !(owner.page.remote && box_moved(owner.targets.get(id).box, box)));
         if (found.length > 0 && !same) send_read(owner, owner.last_read + 1, targets, false);
       } catch (error) {
         core.log_once(`a late read of the hints failed: ${error}`);
