@@ -776,12 +776,12 @@ test("a site bind problem names the file of its own row, and keeps doing so when
   assert.ok(!main_problems.some((problem) => problem.includes("10-ok.toml")), main_problems.join("\n"));
 });
 
-test("the settings schema offers the keymap column for the five site modes and no other", () => {
+test("the settings schema offers the keymap column for the six site modes and no other", () => {
   const dir = make_tmp_dir("desertfox-schemas-");
   write_schemas(dir, build_schemas(commands));
   const schema = JSON.parse(readFileSync(join(dir, "settings.schema.json"), "utf8"));
   const keymap = schema.properties.site_rules.items.properties.keymap;
-  assert.deepEqual(Object.keys(keymap.properties), ["normal", "visual", "visual_line", "caret", "item"]);
+  assert.deepEqual(Object.keys(keymap.properties), ["normal", "visual", "visual_line", "caret", "item", "media"]);
   assert.equal(keymap.additionalProperties, false);
   assert.equal(keymap.minProperties, 1);
 });

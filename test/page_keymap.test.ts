@@ -479,9 +479,9 @@ test("the default insert keymap binds <A-Escape> to send Escape to the focused e
 
 test("default_site_rows_off turns off both sheets rows", async () => {
   const compiled = with_defaults({ default_site_rows_off: ["sheets"] });
-  assert.deepEqual(compiled.site_rules?.map((rule) => rule.origin === "default" && rule.name), ["maps", "maps", "google_images", "google_images", "google_videos", "google_videos", "google_videos", "google_videos", "google_news", "google_news", "google_short_videos", "google_short_videos", "google_shopping", "google_shopping", "ddg_images", "ddg_videos", "ddg_news", "ddg", "kagi_images", "kagi", "brave_images", "brave", "google", "bing", "hackernews", "wikipedia", "wikipedia", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "archwiki", "startpage", "arxiv", "stackoverflow", "tildes", "amazon", "amazon", "reddit_thread", "reddit_thread", "reddit", "reddit", "drive"]);
+  assert.deepEqual(compiled.site_rules?.map((rule) => rule.origin === "default" && rule.name), ["maps", "maps", "google_images", "google_images", "google_videos", "google_videos", "google_videos", "google_videos", "google_news", "google_news", "google_short_videos", "google_short_videos", "google_shopping", "google_shopping", "ddg_images", "ddg_videos", "ddg_news", "ddg", "kagi_images", "kagi", "brave_images", "brave", "google", "bing", "hackernews", "wikipedia", "wikipedia", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "lobsters", "archwiki", "startpage", "arxiv", "stackoverflow", "tildes", "amazon", "amazon", "reddit_thread", "reddit_thread", "reddit", "reddit", "drive", "youtube"]);
   for (const url of [SHEETS, SHEETS_DOMAIN]) assert.notEqual(await key_at(compiled, url, "j"), "ArrowDown");
-  assert.equal(with_defaults({ default_site_rows_off: ["other"] }).site_rules?.length, 50);
+  assert.equal(with_defaults({ default_site_rows_off: ["other"] }).site_rules?.length, 51);
 });
 
 test("the parked cell editor rule leaves with default_site_rows_off, and a user editable_remove replaces the shipped list", async () => {
@@ -625,7 +625,7 @@ test("the search rows: kagi passes j and k, ddg binds them to page.item in item 
   assert.equal(await key_at(compiled, brave, "j"), "ArrowDown");
   assert.equal(await key_at(compiled, brave, "k"), "ArrowUp");
   for (const url of ["https://duckduckgo.com/?q=cats", "https://example.test/"]) assert.notEqual(await key_at(compiled, url, "j"), "ArrowDown");
-  assert.equal(with_defaults({ default_site_rows_off: ["ddg", "kagi", "brave"] }).site_rules?.length, 47);
+  assert.equal(with_defaults({ default_site_rows_off: ["ddg", "kagi", "brave"] }).site_rules?.length, 48);
 });
 
 // The item keys a row decides: the ones that name a selector. The shipped item keys name none, so a page without a row reads as undefined.
@@ -933,4 +933,50 @@ test("while the bar is up the reply hides the corner badge and says why, and the
   const recording = await page_keymap_for(storage_of(compiled), ["https://b.test/"], "q", undefined, true);
   assert.equal(recording!.keymap.mode_indicator, "off", "a recording does not bring the badge back");
   assert.equal(recording!.recording, "q");
+});
+
+const YOUTUBE = "https://www.youtube.com/watch?v=abc";
+const leaf_steps = (leaf: TreeNode | undefined) => (leaf?.kind === "leaf" ? leaf.steps.map((step) => [step.invocation.id, step.invocation.args?.["key"] ?? step.invocation.args?.["action"], step.invocation.args?.["ctrl"] ?? false]) : undefined);
+
+test("the youtube row binds the chapter, miniplayer and search keys in media mode and behind a in normal mode, on www.youtube.com only", async () => {
+  const compiled = with_defaults({});
+  const reply = (await ask(compiled, YOUTUBE))!;
+  const media = reply.keymap.modes.media!.children;
+  const normal = reply.keymap.modes.normal!.children["a"] as TreeNode & { kind: "branch" };
+  for (const key of ["]", "[", "M"]) {
+    assert.deepEqual(leaf_steps(normal.children[key]), leaf_steps(media[key]), key);
+    assert.equal(media[key]?.kind, "leaf", key);
+  }
+  assert.deepEqual(leaf_steps(media["]"]), [["page.send_key", "ArrowRight", true]]);
+  assert.deepEqual(leaf_steps(media["["]), [["page.send_key", "ArrowLeft", true]]);
+  assert.deepEqual(leaf_steps(media["M"]), [["page.send_key", "i", false]]);
+  // The a group keeps the media controls it already had.
+  assert.equal(leaf_steps(normal.children["j"])?.[0]?.[0], "media.act");
+  for (const url of ["https://music.youtube.com/watch?v=abc", "https://youtube.com/watch?v=abc", "https://example.org/"]) {
+    const other = (await ask(compiled, url))!.keymap.modes;
+    assert.equal(other.media?.children["]"], undefined, url);
+    assert.equal((other.normal?.children["a"] as { children: Record<string, unknown> }).children["]"], undefined, url);
+  }
+});
+
+test("the youtube / leaves full screen only while the player is in it, then sends the key, in media mode and behind a", async () => {
+  const reply = (await ask(with_defaults({}), YOUTUBE))!;
+  const normal = reply.keymap.modes.normal!.children["a"] as TreeNode & { kind: "branch" };
+  for (const slash of [reply.keymap.modes.media!.children["/"], normal.children["/"]]) {
+    assert.equal(slash?.kind, "leaf");
+    if (slash?.kind !== "leaf") continue;
+    assert.equal(slash.when_present, "#movie_player.ytp-fullscreen");
+    assert.deepEqual(leaf_steps(slash), [["media.act", "fullscreen", false], ["page.send_key", "/", false]]);
+    assert.ok(slash.otherwise, "the unguarded choice is the fallback");
+    assert.deepEqual(leaf_steps(slash.otherwise), [["page.send_key", "/", false]]);
+  }
+});
+
+test("a user can switch the youtube row off or remap one of its keys", async () => {
+  const off = (await ask(with_defaults({ default_site_rows_off: ["youtube"] }), YOUTUBE))!;
+  assert.equal(off.keymap.modes.media?.children["]"], undefined);
+  assert.equal((off.keymap.modes.normal?.children["a"] as { children: Record<string, unknown> }).children["]"], undefined);
+  const remapped = (await ask(with_defaults({ site_rules: [{ site: "https://www.youtube.com/*", keymap: { media: { "]": { id: "page.send_key", args: { key: "n", key_code: 78 } } } } }] }), YOUTUBE))!;
+  assert.deepEqual(leaf_steps(remapped.keymap.modes.media?.children["]"]), [["page.send_key", "n", false]]);
+  assert.deepEqual(leaf_steps(remapped.keymap.modes.media?.children["["]), [["page.send_key", "ArrowLeft", true]], "an unremapped key keeps the shipped bind");
 });

@@ -174,6 +174,21 @@ const DRIVE_BIND: BindingTable = {
   "<Enter>": { id: "page.send_key", args: { key: "Enter", key_code: 13 }, when_present: DRIVE_FILES_WITHOUT_FOCUSED_CONTROL, otherwise: "page", intent: "Open the selected file" },
 };
 
+// YouTube reads keys on its player, which takes the key code of a keydown, so the media-mode keys it lacks send YouTube's own: ] and [ the chapter keys (Ctrl+Right and Ctrl+Left), M the miniplayer (i), and / the search box. YouTube ignores / while in full screen, and leaving full screen takes a moment, so `/` first leaves it only when the player is in full screen (`media fullscreen` waits for the exit) and then sends the key. A video with no chapters ignores the chapter keys. The same keys sit in normal mode behind `a`, as for every media key.
+const YOUTUBE_PLAYER = "#movie_player";
+const youtube_key = (key: string, key_code: number, label: string, intent: string, ctrl = false): BoundInvocation => ({ id: "page.send_key", args: { key, key_code, target: YOUTUBE_PLAYER, ...(ctrl ? { ctrl } : {}) }, label, intent });
+const YOUTUBE_SEARCH = youtube_key("/", 191, "Search", "Focus the search box");
+const YOUTUBE_KEYS: BindingTable = {
+  "]": youtube_key("ArrowRight", 39, "Next chapter", "Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing", true),
+  "[": youtube_key("ArrowLeft", 37, "Previous chapter", "Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing", true),
+  M: youtube_key("i", 73, "Toggle the miniplayer", "Open or close the miniplayer (YouTube's i)"),
+  "/": [
+    [{ id: "media.act", args: { action: "fullscreen" }, label: "Search", intent: "Leave full screen when the player is in it, then focus the search box", when_present: `${YOUTUBE_PLAYER}.ytp-fullscreen` }, YOUTUBE_SEARCH],
+    [YOUTUBE_SEARCH],
+  ],
+};
+const YOUTUBE_TWINS: BindingTable = Object.fromEntries(Object.entries(YOUTUBE_KEYS).map(([key, binding]) => [`a${key}`, binding]));
+
 // Each row that names its items in the `item` column marks its sites with `item_navigator = "shipped"`, so they start in item mode under the default global value `shipped` and under true, and not under false. A user row with its own value comes first in the table and decides the site.
 export const DEFAULT_SITE_ROWS: readonly DefaultSiteRow[] = [
   { name: "sheets", row: { site: "https://docs.google.com/spreadsheets/*", bind: SHEETS_BIND, modes: { visual: SHEETS_VISUAL }, pass: SHEETS_PASS, escape_to_page: true, editable_remove: [SHEETS_TARGET], editable_remove_unsized: true } },
@@ -240,6 +255,7 @@ export const DEFAULT_SITE_ROWS: readonly DefaultSiteRow[] = [
   { name: "reddit", row: { site: "https://www.reddit.com/*", keymap: { item: REDDIT_ITEMS }, item_navigator: "shipped" } },
   { name: "reddit", row: { site: "https://reddit.com/*", keymap: { item: REDDIT_ITEMS }, item_navigator: "shipped" } },
   { name: "drive", row: { site: "https://drive.google.com/drive/*", keymap: { item: DRIVE_BIND }, item_navigator: "shipped", item_select: "arrows" } },
+  { name: "youtube", row: { site: "https://www.youtube.com/*", bind: YOUTUBE_TWINS, keymap: { media: YOUTUBE_KEYS } } },
 ];
 
 export const default_rows_left_on = (rows: readonly DefaultSiteRow[], off_names: readonly string[]): DefaultSiteRow[] => rows.filter(({ name }) => !off_names.includes(name));

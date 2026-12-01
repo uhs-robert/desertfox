@@ -118,13 +118,13 @@ test("one key written two ways in bind and keymap.normal is a clash", () => {
   assert.equal(spec.check([{ site: SITE, bind: { "<C-a>": "tab.next" }, keymap: { normal: { "<C-b>": "tab.prev" } } }]), true);
 });
 
-test("the keymap column accepts the five modes and refuses another mode, an empty table and a bad key", () => {
+test("the keymap column accepts the six modes and refuses another mode, an empty table and a bad key", () => {
   const spec = SETTING_SPECS.site_rules;
   const ok = (keymap: unknown) => spec.check([{ site: SITE, keymap }]);
-  assert.equal(ok({ visual: { x: "find" }, visual_line: { x: "find" }, caret: { x: "find" }, normal: { x: "find" }, item: { x: "find" } }), true);
+  assert.equal(ok({ visual: { x: "find" }, visual_line: { x: "find" }, caret: { x: "find" }, normal: { x: "find" }, item: { x: "find" }, media: { x: "find" } }), true);
   for (const bad of [{ insert: { x: "find" } }, { Visual: { x: "find" } }, { visual: {} }, { visual: { "": "find" } }, {}, "visual", { visual: "find" }]) assert.equal(ok(bad), false, JSON.stringify(bad));
   const refused = spec.explain!([{ site: SITE, keymap: { insert: { x: "find" } } }]);
-  assert.match(refused ?? "", /names the mode "insert", which a site row cannot bind \(use "normal", "visual", "visual_line", "caret" or "item"\)/);
+  assert.match(refused ?? "", /names the mode "insert", which a site row cannot bind \(use "normal", "visual", "visual_line", "caret", "item" or "media"\)/);
 });
 
 test("the same key in bind and keymap.normal is refused with the key named", () => {

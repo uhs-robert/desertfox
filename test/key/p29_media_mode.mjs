@@ -2,9 +2,30 @@
 // The page /media_mode has a large video in a player box, a small one, a field and tall filler. Its videos report each change, so a key's effect reads from the page.
 // Outside fullscreen the badge reads MEDIA, in fullscreen it hides (a label of ""), and NORMAL is the way out. The mode of a frame also shows in whether j scrolls it.
 
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+
 export const areas = ["media", "keys", "hints"];
 
-export async function run_cases({ run_case, open_page, press_keys, wait_event, expect_absent, wait_cmdline, events, expect, in_active_tab, poll_until, in_background, hint_label_count, scroll_delta_by_press, scroll_of, wait_takes_keys }) {
+// A site row in the shape of the shipped youtube row, on pages of this piece: `]` sends Ctrl+Right to the player box, and `/` leaves fullscreen only while the player is in it before it sends the key to the field. The shipped row matches www.youtube.com only.
+const player_key = (key, key_code, extra = "") => `page.send_key --key=${key} --key_code=${key_code} ${extra} --target=#player`;
+const SITE_ROW = [
+  "",
+  "[[site_rules]]",
+  'site = "*://127.0.0.1/*?id=p29_row*"',
+  "[site_rules.keymap.media]",
+  `"]" = "${player_key("ArrowRight", 39, "--ctrl")}"`,
+  `"/" = [ { run = ["media fullscreen", "${player_key("/", 191)}"], when_present = "#player:fullscreen" }, { run = "${player_key("/", 191)}" } ]`,
+  "",
+].join("\n");
+
+export async function run_cases({ config_copy, load_config_dir, setup, run_case, open_page, press_keys, wait_event, expect_absent, wait_cmdline, events, expect, in_active_tab, poll_until, in_background, hint_label_count, scroll_delta_by_press, scroll_of, wait_takes_keys }) {
+  await setup("load a config with a media-mode row that sends keys to the player", async () => {
+    const dir = config_copy();
+    appendFileSync(join(dir, "settings.toml"), SITE_ROW);
+    await load_config_dir(dir);
+  });
+
   const indicator = (page_id, label) => (event) => event.type === "indicator" && event.page_id === page_id && event.label === label;
   const media = (page_id, type, video, check = () => true) => (event) => event.page_id === page_id && event.type === `media_${type}` && event.video === video && check(event);
   const read_toast = () =>
@@ -403,4 +424,50 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, e
   await run_case("Escape on the line of the framed player's frame in fullscreen keeps the mode in every frame", () => line_escape_in_framed_fullscreen("p29_host_line_frame", "frame"));
 
   await run_case("Escape on the line of the top frame while a framed player is fullscreen keeps the mode in every frame", () => line_escape_in_framed_fullscreen("p29_host_line_top", "top"));
+
+  // The page stands in for YouTube: it records the keys the player box gets, and a "/" focuses the field only outside fullscreen, as YouTube's search key does.
+  const watch_player = (id) =>
+    in_active_tab(`(() => {
+      document.documentElement.dataset.p29Keys = "";
+      document.getElementById("player").addEventListener("keydown", (event) => {
+        document.documentElement.dataset.p29Keys += event.key + (event.ctrlKey ? "+ctrl" : "") + ",";
+        if (event.key === "/" && !document.fullscreenElement) document.getElementById("typing").focus();
+      });
+      return ${JSON.stringify(id)};
+    })()`);
+  const player_keys = () => in_active_tab("document.documentElement.dataset.p29Keys");
+  const typing_has_focus = () => in_active_tab('document.activeElement?.id === "typing"');
+
+  await run_case("a row's media key sends its key to the player and the mode stays", async () => {
+    const id = "p29_row_key";
+    await open_media_page(id);
+    await watch_player(id);
+    await press_keys("]");
+    await poll_until("Ctrl+ArrowRight at the player", async () => (await player_keys()) === "ArrowRight+ctrl,");
+    expect(!(await typing_has_focus()), "the chapter key moved the focus");
+    await j_is_media(id, 0.95);
+  });
+
+  await run_case("a row's / leaves fullscreen first when the player is in it, then the field takes the focus", async () => {
+    const id = "p29_row_slash_full";
+    await open_media_page(id);
+    await watch_player(id);
+    const mark = events.length;
+    await press_keys("F");
+    await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "player", "fullscreen to start");
+    await press_keys("/");
+    await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "", "fullscreen to end");
+    await poll_until("the field to take the focus after the fullscreen ended", typing_has_focus);
+    expect((await player_keys()) === "/,", `the player got ${await player_keys()}`);
+  });
+
+  await run_case("a row's / in a window with no fullscreen sends the key and starts no fullscreen", async () => {
+    const id = "p29_row_slash_window";
+    await open_media_page(id);
+    await watch_player(id);
+    const mark = events.length;
+    await press_keys("/");
+    await poll_until("the field to take the focus", typing_has_focus);
+    await expect_absent(mark, id, (event) => event.type === "media_fullscreen", "the search key started a fullscreen");
+  });
 }
