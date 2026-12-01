@@ -218,9 +218,12 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await open_page("page", "p58_stay", { new_tab: true });
     await open_page("page", "p58_go", { new_tab: true });
     // The w of tw starts a sequence of its own, as after any first key that nothing follows.
-    await press_keys("tw", "-k", "Escape");
+    await press_keys("tw");
     await settle_focus();
-    expect(!(await wait_cmdline((line) => !line.open, "no line")).open && (await read_tab("p58_go")).hidden === false, "tw opened a line or sent the tab");
+    const after_tw = await wait_cmdline(() => true, "the line state after tw");
+    await press_keys("-k", "Escape");
+    expect(!after_tw.open && (await read_tab("p58_go")).hidden === false, `tw opened a line or sent the tab: ${JSON.stringify(after_tw)}`);
+    await wait_cmdline((line) => !line.open, "no line");
     const { active: shown } = await read_window();
     await press_keys("wm");
     await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open");

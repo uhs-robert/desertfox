@@ -230,9 +230,14 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     const line = await wait_cmdline((now) => now.open && now.value === "tab.act --workspace " && now.row_texts.some((row) => row.includes("p58b_mv_shown")), "the send picker to list the other window's workspaces");
     const muted_at = line.row_texts.findIndex((row) => row.includes("p58b_side"));
     expect(muted_at === line.row_texts.length - 1 && line.row_texts[muted_at].includes("shown in another window"), `the shown one is not the last row: ${JSON.stringify(line.row_texts)}`);
+    // With one selectable row, a later Tab may stay on it, so only then the value need not change.
+    const selectable_rows = line.row_texts.length - 1;
+    let value_before = line.value;
     for (let press = 0; press < line.row_texts.length; press++) {
       await press_keys("-k", "Tab");
-      const now = await wait_cmdline((after) => after.open && after.value !== "tab.act --workspace ", "Tab to preview a row");
+      const must_change = press === 0 || selectable_rows > 1;
+      const now = await wait_cmdline((after) => after.open && (!must_change || after.value !== value_before), "Tab to move the preview");
+      value_before = now.value;
       expect(!now.value.includes("p58b_side"), `Tab took the workspace another window shows: ${now.value}`);
     }
     await press_keys("-k", "Escape");
