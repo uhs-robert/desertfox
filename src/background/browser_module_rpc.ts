@@ -282,9 +282,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     if (route === "refuse") return { value: REFUSED_SURFACE_MESSAGE };
     // No `id`, as for a tab's call, and no `documentId`: the top document of the context tab is another page.
     const sender = { tab, frameId: surface_frame_of(surface), url: address } as Sender;
-    // `from_line` would aim a key at the frame that the context tab's line was opened for.
-    const { from_line: _, ...kept } = request;
-    const answer = await answer_of(() => deps.dispatch("url" in kept ? { ...kept, url: address } : kept, sender));
+    const answer = await answer_of(() => deps.dispatch("url" in request ? { ...request, url: address } : request, sender));
     // The answer can hold page text, so it goes nowhere once the setting is off or its page went.
     const still_there = (await surfaces_on()) && epoch_at_start === surface_epoch && (await surface_rows.live_document_of(surface)) === document_id;
     return still_there ? answer : { error: "the page went away" };
@@ -360,6 +358,9 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     const surface = surface_of_frame(frame_id);
     return surface !== undefined && (await surfaces_on()) && (await surface_rows.live_document_of(surface)) !== undefined;
   };
+
+  // The surface's live document, for what is bound to it.
+  const live_surface = async (surface: number): Promise<{ document_id: number; window_id: number | undefined } | undefined> => ((await surfaces_on()) ? surface_rows.live_of(surface) : undefined);
 
   // In place of `tabs.sendMessage` for a surface. Nothing stands in for a surface that is gone.
   const send_to_surface = async (frame_id: number, message: unknown): Promise<unknown> => {
@@ -445,6 +446,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     is_locked_tab,
     send_to_locked_tab,
     is_live_surface,
+    live_surface,
     send_to_surface,
     window_removed,
     // Run at each background start. A setting change runs it too, through `storage_changed`.

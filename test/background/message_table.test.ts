@@ -43,6 +43,7 @@ function make_tables() {
     macro_replay: service("macro_replay"),
     cmdline: { ...(service("cmdline") as object), target_of: async () => undefined, opened_on_addon_page: async () => false },
     cmdline_panel: { asker_of: async () => undefined },
+    surface_line: { asker_of: async () => undefined },
     external_editor: service("external_editor"),
     frame_cue: () => "cued",
   } as unknown as ContentDeps;

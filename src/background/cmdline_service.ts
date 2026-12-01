@@ -58,7 +58,18 @@ export function create_cmdline_service(deps: CmdlineServiceDeps) {
     return issued_for;
   };
 
+  // What a line of `mode` shows over the tab.
+  const line_data = async (window_id: number, tab: { url?: string | undefined; index?: number | undefined }, incognito: boolean, mode: unknown): Promise<CmdlineOpened> => {
+    // After the pending writes, so a line reopened at once already has the last command.
+    await last_write;
+    const status = { url: tab.url ?? "", tab_index: tab.index ?? 0, tab_count: await deps.tab_count(window_id) };
+    // The mode comes from the page, so only a known mode names a tree.
+    const keys = await deps.key_text(MODES.includes(mode as Mode) ? (mode as Mode) : "normal");
+    return { history: await read(), sources: await deps.sources(), container_stores: incognito ? [] : await deps.container_stores(), window_id, status, keys, ...(await deps.page_config()) };
+  };
+
   return {
+    line_data,
     // The host asks before it mounts the line and hands the ticket to its own frame only.
     // A line for a subframe's keys names that frame, and every other line clears the name, so a closed line's frame never carries over.
     issue_ticket: async (tab_id: number | undefined, target_frame?: number): Promise<string | undefined> => {
@@ -98,12 +109,7 @@ export function create_cmdline_service(deps: CmdlineServiceDeps) {
       // The frame, not just the tab: any frame of the page can embed another `cmdline.html`, and that copy redeemed nothing.
       // Each line mounts a new frame and Firefox never reuses a frame id inside a tab, so the next line replaces the mark and a closed line's mark matches no live frame.
       await deps.tickets.set({ [CMDLINE_OPENER_STORAGE_PREFIX + tab_id]: frame_id, [CMDLINE_ADDON_LINE_STORAGE_PREFIX + tab_id]: deps.is_other_addon_page(tab.url) ? frame_id : null });
-      // After the pending writes, so a line reopened at once already has the last command.
-      await last_write;
-      const status = { url: tab.url ?? "", tab_index: tab.index ?? 0, tab_count: await deps.tab_count(window_id) };
-      // The mode comes from the page, so only a known mode names a tree.
-      const keys = await deps.key_text(MODES.includes(mode as Mode) ? (mode as Mode) : "normal");
-      return { history: await read(), sources: await deps.sources(), container_stores: incognito ? [] : await deps.container_stores(), window_id, status, keys, ...(await deps.page_config()) };
+      return line_data(window_id, tab, incognito, mode);
     },
     // Whether this frame of the tab redeemed the tab's latest ticket, and the tab has not closed or navigated since.
     is_opener: async (tab_id: number | undefined, frame_id: number | undefined): Promise<boolean> => {

@@ -67,7 +67,7 @@ beforeEach(() => {
 });
 
 const clipboard: string[] = [];
-const make_handlers = (cmdline_panel: unknown) => {
+const make_handlers = (cmdline_panel: unknown, surface_line?: unknown, complete_items?: unknown) => {
   const repeat_memory = create_repeat_memory(session as never);
   const fake = make_fake({ "open.search": { label: "Search", intent: "x", name: "search", params: [{ name: "query", type: "string" }], runs_in: "background", run: () => undefined }, "scroll.lines": { label: "Scroll", intent: "x", runs_in: "background", run: () => undefined } });
   const recorder = { ...fake.deps, repeat_memory, get_command: (id: string) => fake.deps.get_command(id) ?? built_in.get(id) };
@@ -95,7 +95,7 @@ const make_handlers = (cmdline_panel: unknown) => {
     pause: async () => undefined,
   });
   return content_handlers({
-    cmdline, cmdline_panel, router, repeat_memory, external_editor,
+    cmdline, cmdline_panel, surface_line: surface_line ?? { asker_of: async () => undefined }, router, repeat_memory, external_editor, router_deps: {}, complete_items,
     is_own_page: () => false,
     editor_ext_for: async () => undefined,
     get_search_engine_names: async () => [],
@@ -363,7 +363,7 @@ test("a panel's run reads no line of the tab, reports no key to its media frames
   };
   await content_handlers(deps as never).run.run({ type: "run", mode: "normal", invocations: [{ id: "scroll.lines" }], from_line: true } as never, from(PANEL, SURFACE_FRAME, WEB) as never);
   assert.deepEqual(calls, [["replay", undefined]]);
-  assert.deepEqual(requests, [{ invocations: [{ id: "scroll.lines" }], mode: "normal", may_prompt: true, skip_repeat: true, sender_tab_id: 7, is_private: false, window_id: 1, frame_id: SURFACE_FRAME, from_page: true, from_addon: true }]);
+  assert.deepEqual(requests, [{ invocations: [{ id: "scroll.lines" }], mode: "normal", may_prompt: true, skip_repeat: true, sender_tab_id: 7, is_private: false, window_id: 1, frame_id: SURFACE_FRAME, from_page: true, from_addon: true, from_line: true }]);
 });
 
 test("a scan of a panel is keyed by the panel, so a tab switch under it ends no other scan", async () => {
@@ -404,4 +404,60 @@ test("sweep: every message type with the panel's text in each field leaves nothi
     assert.ok(written.every((key) => /register/.test(key)), `only the registers in memory: ${written.join()}`);
     assert.ok(written.length > 0, "the calls reached the handlers");
   }
+});
+
+// The line drawn in a panel: a frame with no tab, which the background knows by the document that redeemed the panel's ticket.
+const LINE_FRAME = { id: "desertfox@test", url: `${OWN}cmdline.html`, documentId: "line-1" } as unknown as Sender;
+
+test("sweep: a line in a panel leaves its text, its lists, its prompt and the panel's selection in no store on disk, over a web tab and over a private one", async () => {
+  const { create_surface_line } = await import("../../src/background/surface_line.ts");
+  const { create_complete_items } = await import("../../src/background/complete_items.ts");
+  for (const incognito of [false, true]) {
+    const surface_line = create_surface_line({
+      session: session as never,
+      extension_id: "desertfox@test",
+      page_url: `${OWN}cmdline.html`,
+      new_ticket: () => `ticket-${incognito}`,
+      live_surface: async () => ({ document_id: 5, window_id: 1 }),
+      active_tab: async () => ({ tab_id: 7, window_id: 1, incognito, url: WEB }),
+      line_data: async () => ({}) as never,
+    });
+    const line_frames_asked: unknown[] = [];
+    const marks_asked: unknown[] = [];
+    const complete_items = create_complete_items({
+      is_opener: async (_tab_id: number, frame_id: number) => surface_line.is_opener(frame_id),
+      line_frame_url: async (tab_id: number) => void line_frames_asked.push(tab_id),
+      page_of: async () => ({ url: WEB }),
+      marks: async (url: unknown, is_private: unknown) => (marks_asked.push([url, is_private]), []),
+    } as never);
+    handlers = make_handlers({ asker_of: async (sender: Sender) => frame_asker_of(sender), closed: async () => undefined }, surface_line, complete_items);
+    const panel = from(PANEL, SURFACE_FRAME, WEB, incognito);
+    const ticket = await handlers.issue_cmdline_ticket.run({ type: "issue_cmdline_ticket" } as never, panel as never);
+    assert.ok(await handlers.open_cmdline.run({ type: "open_cmdline", ticket, mode: "normal" } as never, LINE_FRAME as never), "the line opens");
+    await record(`open ${SECRET}`, LINE_FRAME);
+    assert.ok(await handlers.complete_items.run({ type: "complete_items", kind: "marks" } as never, LINE_FRAME as never));
+    assert.equal(await handlers.complete_items.run({ type: "complete_items", kind: "marks" } as never, { ...(LINE_FRAME as object), documentId: "copy" } as never), undefined, "a copy of the line page");
+    assert.deepEqual([line_frames_asked, marks_asked], [[], [[WEB, incognito]]], "the marks of the tab's page, and no frame of the tab");
+    await record_macro("m", async () => {
+      await search(SECRET, panel, { from_line: true });
+      await refused(search(SECRET, LINE_FRAME, { from_line: true }));
+      await search(SECRET, LINE_FRAME);
+      // A key that asks for a value with the panel's selection, and one that runs with it.
+      await handlers.run.run({ type: "run", mode: "normal", invocations: [{ id: "open.search", prompt: { param: "query", prefill: { from: "selection" } } }] } as never, panel as never);
+      await handlers.run.run({ type: "run", mode: "normal", invocations: [{ id: "open.search", args: { query: { from: "selection" } } }] } as never, panel as never);
+    });
+    // `chosen text` is what the panel's selection reads.
+    assert.doesNotMatch(disk() + JSON.stringify([...session.values]), new RegExp(`${SECRET}|chosen text`));
+    assert.deepEqual(host_calls, []);
+    local.values.clear();
+    session.values.clear();
+  }
+});
+
+test("a line page of no panel keeps its text out of the history, and a web page's line fills it", async () => {
+  await record(`open ${SECRET}`, LINE_FRAME);
+  assert.equal(disk().includes(SECRET), false);
+  await line_on(10, WEB);
+  await record("tab.next", from(`${OWN}cmdline.html`, 10, WEB));
+  assert.match(disk(), /tab\.next/);
 });

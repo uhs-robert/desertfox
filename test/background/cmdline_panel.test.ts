@@ -141,13 +141,13 @@ test("a tab that moved to another window or closed gets no line", async () => {
 
 test("asker_of: a frame of a tab as before, the opened panel for its tab, and nobody else", async () => {
   const { panel } = make({ tabs: [{ ...LOCKED_TAB, incognito: true }] });
-  assert.deepEqual(await panel.asker_of({ id: ID, url: "https://example.com/", frameId: 2, tab: { id: 4, windowId: 1, incognito: false } }), { tab_id: 4, frame_id: 2, window_id: 1, incognito: false });
+  assert.deepEqual(await panel.asker_of({ id: ID, url: "https://example.com/", frameId: 2, tab: { id: 4, windowId: 1, incognito: false } }), { kind: "frame", tab_id: 4, frame_id: 2, window_id: 1, incognito: false });
   assert.equal(await panel.asker_of({ tab: { id: 4, windowId: 1 } }), undefined, "a tab sender with no frame");
   assert.equal(await panel.asker_of(PANEL), undefined, "no record");
   await panel.open(7, "");
   assert.equal(await panel.asker_of(PANEL), undefined, "recorded but not opened yet");
   await panel.opened(PANEL);
-  assert.deepEqual(await panel.asker_of(PANEL), { tab_id: 7, frame_id: PANEL_FRAME_ID, window_id: 2, incognito: true });
+  assert.deepEqual(await panel.asker_of(PANEL), { kind: "panel", tab_id: 7, frame_id: PANEL_FRAME_ID, window_id: 2, incognito: true });
   // Another copy of the page with no tab, in another extension's frame or a sidebar, has no key or another one.
   for (const url of [PAGE, `${PAGE}?panel=${OTHER_KEY}`, "moz-extension://me/popup.html"]) assert.equal(await panel.asker_of({ id: ID, url }), undefined, url);
 });

@@ -26,6 +26,7 @@ type Options = {
   previous?: Record<number, number>;
   groups?: Group[];
   is_opener?: (tab_id: number, frame_id: number) => Promise<boolean>;
+  asker_of?: TabModelDeps["asker_of"];
 };
 
 const tab = (id: number, window_id: number, index: number, extra: Partial<Tab> = {}): Tab =>
@@ -83,7 +84,7 @@ function make(initial: Tab[] = [], options: Options = {}) {
     on_connect: { addListener: (fn) => void (connect = fn) },
     is_extension_page: (port) => port.sender?.url?.startsWith("moz-extension://me/") === true,
     is_web_accessible_page: (port) => port.sender?.url === LINE_URL,
-    asker_of: async ({ tab, frameId }) => (tab?.id === undefined || frameId === undefined ? undefined : { tab_id: tab.id, frame_id: frameId, incognito: tab.incognito === true }),
+    asker_of: options.asker_of ?? (async ({ tab, frameId }) => (tab?.id === undefined || frameId === undefined ? undefined : { tab_id: tab.id, frame_id: frameId, incognito: tab.incognito === true })),
     is_opener: (tab_id, frame_id) => {
       opener_asks.push(`${tab_id}:${frame_id}`);
       return options.is_opener ? options.is_opener(tab_id, frame_id) : Promise.resolve(true);
@@ -102,7 +103,7 @@ function make(initial: Tab[] = [], options: Options = {}) {
     for (const t of due) t.fn();
   };
   // By default a port is the command line page in tab 7, frame 3, so it goes through the ticket check.
-  const connect_port_now = (options: { incognito?: boolean; url?: string; name?: string; no_sender_tab?: true; tab_id?: number | "none"; frame_id?: number | "none" } = {}) => {
+  const connect_port_now = (options: { incognito?: boolean; url?: string; name?: string; no_sender_tab?: true; tab_id?: number | "none"; frame_id?: number | "none"; document_id?: string } = {}) => {
     const sent: TabModelMessage[] = [];
     const messages = sent as unknown as Record<0 | 1 | 2 | 3, TabModelMessage> & { length: number };
     let on_message: (m: unknown) => void = () => {};
@@ -114,6 +115,7 @@ function make(initial: Tab[] = [], options: Options = {}) {
       sender: {
         url: options.url ?? LINE_URL,
         ...(options.frame_id === "none" ? {} : { frameId: options.frame_id ?? 3 }),
+        ...(options.document_id && { documentId: options.document_id }),
         ...(options.no_sender_tab ? {} : { tab: { ...tab_id, incognito: options.incognito ?? false } }),
       },
       postMessage: (m) => void sent.push(m),
@@ -608,6 +610,21 @@ test("a command line page with no sender tab or frame id, or whose ticket check 
   const failed = await f.connect_port();
   for (const p of [no_tab, no_tab_id, no_frame, failed]) assert.deepEqual([p.messages.length, p.closed()], [0, true]);
   assert.deepEqual(f.opener_asks, ["7:3"]);
+});
+
+test("the port of a line bound to another add-on's panel gets the tabs of the panel's privacy, and the port of any other frame there is closed", async () => {
+  const bound = { tab_id: 7, frame_id: -44, incognito: true };
+  const f = make([tab(1, 1, 0), tab(2, 2, 0, { incognito: true })], {
+    windows: [win(1), win(2, { incognito: true })],
+    asker_of: async (sender) => ((sender as { documentId?: string }).documentId === "line-1" ? bound : undefined),
+    is_opener: async (tab_id, frame_id) => tab_id === 7 && frame_id === -44,
+  });
+  await f.model.start();
+  const line = await f.connect_port({ no_sender_tab: true, frame_id: "none", document_id: "line-1" });
+  const copy = await f.connect_port({ no_sender_tab: true, frame_id: "none", document_id: "copy" });
+  const no_document = await f.connect_port({ no_sender_tab: true, frame_id: "none" });
+  assert.deepEqual([line.closed(), (line.messages[0] as { tabs: { id: number }[] }).tabs.map((row) => row.id)], [false, [2]]);
+  for (const other of [copy, no_document]) assert.deepEqual([other.messages.length, other.closed()], [0, true]);
 });
 
 test("a ticketed port gets its snapshot and then patches, and an extension page no web page can frame skips the check", async () => {

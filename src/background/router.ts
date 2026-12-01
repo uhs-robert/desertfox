@@ -326,8 +326,6 @@ export function create_router(deps: RouterDeps): Router {
     pages: Pages,
     prefill?: ContextSource,
   ): Promise<Outcome> {
-    // The line would open over the tab, with the panel's text typed in.
-    if (is_surface_frame(context.frame_id)) return refuse(surface_refusal(command.label));
     const typed: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(args)) {
       typed[name] = is_context_source(value) ? await refused_as(read_chain(value, context, active), undefined) : value;

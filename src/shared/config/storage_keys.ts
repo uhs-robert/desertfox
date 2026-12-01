@@ -210,3 +210,5 @@ export const BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY = "desertfox_browser_
 export const BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY = "desertfox_browser_module_locked_tabs";
 // The sidebar panels and popups of other add-ons where the in-page DesertFox runs (`background/surfaces.ts`): surface id to `{ kind?, document_id?, window_id?, left }`, and no address or text. Dropped when a setting or the module goes off and when the window closes.
 export const BROWSER_MODULE_SURFACES_STORAGE_KEY = "desertfox_browser_module_surfaces";
+// The command line of each of these panels (`background/surface_line.ts`): surface id to `{ document_id, window_id, incognito, ticket?, line_document? }`, ids only. Dropped with the rows above.
+export const BROWSER_MODULE_SURFACE_LINES_STORAGE_KEY = "desertfox_browser_module_surface_lines";

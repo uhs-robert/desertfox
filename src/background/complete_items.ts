@@ -6,6 +6,7 @@ import type { SearchEngine } from "../shared/config.ts";
 import type { PageInfo } from "../shared/engines/index.ts";
 import type { BookmarkRows, ClosedTabRow, CompleteItemsAnswer, EngineItem, FolderItem, HeadingItem, RegisterItem, SessionItem, TabContainer, TabRowsAction, TabRowsActionAnswer, WindowItem } from "../shared/messages/content.ts";
 import { PANEL_FRAME_ID } from "./cmdline_panel.ts";
+import { is_surface_frame } from "./surfaces.ts";
 import { available_engine_names } from "./availability.ts";
 import { FOLDER_PATH_SEPARATOR } from "../shared/folder_pick.ts";
 import { DEFAULT_COOKIE_STORE_ID } from "../shared/container_store.ts";
@@ -220,7 +221,8 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     // A private line lists no sessions, as the commands refuse there.
     if (kind === "sessions") return asker.incognito ? [] : deps.sessions();
     if (kind === "registers") return deps.registers(asker.incognito);
-    if (kind === "marks") return deps.marks((await deps.line_frame_url(asker.tab_id)) ?? (await deps.page_of(asker.tab_id))?.url, asker.incognito);
+    // A line in another add-on's panel acts in no frame of the tab.
+    if (kind === "marks") return deps.marks((is_surface_frame(asker.frame_id) ? undefined : await deps.line_frame_url(asker.tab_id)) ?? (await deps.page_of(asker.tab_id))?.url, asker.incognito);
     if (kind === "quality_levels") return deps.quality_levels(asker.tab_id);
     // Only the line over a locked page asks the background. A line in a page reads its own headings.
     if (kind === "headings") return asker.frame_id === PANEL_FRAME_ID ? ((await deps.locked_headings(asker.tab_id)) ?? []) : [];

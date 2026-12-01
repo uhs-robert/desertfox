@@ -183,6 +183,8 @@ export function create_enum_sources(search_engines: () => Promise<string[]>, con
 // `open_panel`: the command line in a panel over a tab with no content script (`cmdline_panel.ts`). Only the background's own router opens one.
 export function make_router_deps(get_config: () => Promise<MergedConfig>, repeat_memory: RepeatMemory, open_panel: (tab_id: number, text: string, from_addon?: boolean) => Promise<boolean> = async () => false): RouterDeps {
   const channels = { send_to_tab, show_in_bar, notify };
+  const open_line_in_page = (tab_id: number, frame_id: number, text: string) => send_to_tab(tab_id, { type: "run_in_content", invocations: [{ id: "cmdline.open", args: { text }, bundle: "cmdline" }] }, frame_id);
+  const open_tab_line = with_address_bar(open_line_in_page, has_content_script, open_panel, (kind, args) => browser_module_call.call(kind, args));
   return {
     get_command: (command_id) => registry.get(command_id),
     get_enum_sources: create_enum_sources(async () => Object.keys((await get_config()).search_engines), container_names),
@@ -208,7 +210,8 @@ export function make_router_deps(get_config: () => Promise<MergedConfig>, repeat
     search_query: async (url) => (url === undefined ? undefined : engine_of_page((await get_config()).search_engines, url)?.query),
     has_permission: (permission) => browser.permissions.contains({ permissions: [permission as browser._manifest.OptionalPermission] }),
     send_to_tab,
-    open_cmdline: with_address_bar((tab_id, frame_id, text) => send_to_tab(tab_id, { type: "run_in_content", invocations: [{ id: "cmdline.open", args: { text }, bundle: "cmdline" }] }, frame_id), has_content_script, open_panel, (kind, args) => browser_module_call.call(kind, args)),
+    // The line of a surface draws there or nowhere: the panel and the address bar sit over the tab, and the text can be the surface's.
+    open_cmdline: (tab_id, frame_id, text, from_addon) => (is_surface_frame(frame_id) ? open_line_in_page(tab_id, frame_id, text) : open_tab_line(tab_id, frame_id, text, from_addon)),
     show_refusal: (tab_id, refusal, frame_id) => deliver_refusal(channels, tab_id, refusal, frame_id),
     is_disabled: browser_disabled_source ?? read_disabled,
     repeat_memory,

@@ -62,6 +62,24 @@ test("a port from a frame that is not the opener is closed, and its requests rea
   assert.deepEqual(await open_line(pipeline).names("alpha"), ["alpha"]);
 });
 
+test("the port of a line bound to another add-on's panel ranks for the panel's privacy, and a copy of the line page there reads nothing", async () => {
+  const askers: unknown[] = [];
+  const bound = { tab_id: 7, frame_id: -44, window_id: 1, incognito: true };
+  const { pipeline, inputs_read } = make([visit("alpha", 1)], {
+    asker_of: async (sender) => ((sender as { documentId?: string }).documentId === "line-1" ? bound : undefined),
+    is_opener: async (tab_id, frame_id) => tab_id === 7 && frame_id === -44,
+    inputs: async (source, asker) => (askers.push([source, asker.incognito]), { source: "history", incognito: asker.incognito, max: 20 } as RankInputs),
+  });
+  pipeline.service.start();
+  await pipeline.settle();
+  const url = "moz-extension://x/cmdline.html";
+  const copy = open_line(pipeline, { documentId: "copy", url } as never);
+  assert.deepEqual(await copy.names("alpha"), []);
+  assert.deepEqual([copy.line.disconnected_by_background(), inputs_read, askers], [true, [], []]);
+  await open_line(pipeline, { documentId: "line-1", url } as never).names("alpha");
+  assert.deepEqual(askers, [["history", true]]);
+});
+
 test("a request with a bad shape is ignored", async () => {
   const { pipeline, inputs_read } = make();
   pipeline.service.start();

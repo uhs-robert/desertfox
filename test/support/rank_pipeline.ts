@@ -21,6 +21,7 @@ export type PipelineOptions = {
   history: () => Visit[];
   inputs: (source: RankInputs["source"], asker: Asker) => Promise<RankInputs>;
   is_opener?: (tab_id: number, frame_id: number) => Promise<boolean>;
+  asker_of?: RankServiceDeps["asker_of"];
   // Whether a new Worker loads. False makes it fail before `ready`, as a script that cannot load does.
   worker_loads?: () => boolean;
   // Whether a new Worker crashes just after it loads, as one that runs out of memory during its fill does.
@@ -94,7 +95,7 @@ export function rank_pipeline(options: PipelineOptions) {
     inputs: options.inputs,
     is_opener: options.is_opener ?? (async () => true),
     is_line_page: () => true,
-    asker_of: async (sender) => frame_asker_of(sender),
+    asker_of: options.asker_of ?? (async (sender) => frame_asker_of(sender)),
     set_timer: (callback, delay_ms) => {
       timer_delays.push(delay_ms);
       return setTimeout(callback, delay_ms * scale);

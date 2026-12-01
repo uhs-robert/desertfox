@@ -83,6 +83,9 @@ import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
 import { create_macro_steps, create_module_turns } from "./browser_module_macro_step.ts";
 import { create_module_replay_step } from "./browser_module_macro_replay.ts";
+import { create_surface_line } from "./surface_line.ts";
+import { is_surface_frame } from "./surfaces.ts";
+import type { PanelSender } from "./cmdline_panel.ts";
 import { create_cmdline_panel, create_devtools_cmdline_handlers, create_range_line } from "./cmdline_panel.ts";
 import { HINT_LINE_WORD, locked_page_command_ids } from "../shared/browser_module_scope.ts";
 import { list_keys } from "./list_keys.ts";
@@ -277,6 +280,23 @@ const cmdline = create_cmdline_service({
   key_text: async (mode) => line_key_text(await listed_keymap(), registry.list().map(command_meta), mode),
 });
 
+const surface_line = create_surface_line({
+  session: browser.storage.session,
+  extension_id: browser.runtime.id,
+  page_url: browser.runtime.getURL("cmdline.html"),
+  new_ticket: () => crypto.randomUUID(),
+  // Built further down. A line opens only once its panel called.
+  live_surface: (surface) => browser_module_rpc.live_surface(surface),
+  active_tab: async (window_id) => {
+    const [tab] = (await ignore_refusal(browser.tabs.query({ active: true, windowId: window_id }))) ?? [];
+    return tab?.id === undefined || tab.windowId === undefined ? undefined : { tab_id: tab.id, window_id: tab.windowId, incognito: tab.incognito, url: tab.url, index: tab.index };
+  },
+  line_data: (tab, mode) => cmdline.line_data(tab.window_id, tab, tab.incognito, mode),
+});
+// For the pages and ports of a line: each kind of line has its own records, and one never answers for the other.
+const line_asker_of = async (sender: PanelSender) => (await cmdline_panel.asker_of(sender)) ?? surface_line.asker_of(sender);
+const is_line_opener = async (tab_id: number | undefined, frame_id: number | undefined): Promise<boolean> => (frame_id !== undefined && is_surface_frame(frame_id) ? surface_line.is_opener(frame_id) : cmdline.is_opener(tab_id, frame_id));
+
 const frame_cue = create_frame_cue({
   keymap: () => stored_keymap(browser.storage.local),
   commands: () => registry.list().map(command_meta),
@@ -292,7 +312,7 @@ const last_used_tabs = shared_last_used_tabs();
 void last_used_tabs.seed();
 
 const open_help = create_open_help({
-  is_opener: cmdline.is_opener,
+  is_opener: is_line_opener,
   is_command: (command_id) => built_in_ids.has(command_id),
   help_page_url: browser.runtime.getURL(HELP_PAGE_FILE),
   open_tab: (tab) => browser.tabs.create(tab),
@@ -301,7 +321,7 @@ const open_help = create_open_help({
 const complete_items = create_complete_items({
   ...browser_complete_items_deps,
   previous_tab: previous_tabs.previous_of,
-  is_opener: cmdline.is_opener,
+  is_opener: is_line_opener,
   search_engines: async () => (await get_config()).search_engines,
   page_of,
   locked_headings: (tab_id) => read_module_headings((kind, args) => browser_module_call.call(kind, args), tab_id),
@@ -338,7 +358,7 @@ browser.windows.onFocusChanged.addListener((window_id) => {
 browser.windows.onRemoved.addListener((window_id) => {
   void last_used_tabs.window_removed(window_id);
   void tab_visual.forget_window(window_id).catch(warn_and_go("tab_visual.forget_window"));
-  void browser_module_rpc.window_removed(window_id).catch(warn_and_go("browser_module_rpc.window_removed"));
+  void browser_module_rpc.window_removed(window_id).then(surface_line.forget_ended).catch(warn_and_go("browser_module_rpc.window_removed"));
 });
 
 void wire_workspace_events(browser, browser_workspaces);
@@ -615,7 +635,7 @@ browser.storage.onChanged.addListener((changes, area) => {
 const is_own_page = (sender: browser.runtime.MessageSender) => is_extension_page(sender, browser.runtime.id, browser.runtime.getURL(""));
 const handlers = {
   ...page_handlers({ get_config, settings_messages, keymap_messages, engine_messages, alias_messages, theme_messages, quickmark_messages, font_names, toolbar, change_site_keys_in_file, change_site_rule_in_file, preview_config_import, import_config, read_keymap_state, read_engine_state, remove_snippet, save_config_file, choose_host_start, reload_config }),
-  ...content_handlers({ get_config, get_search_engine_names, snippets, is_own_page, tab_modes, tab_insert, tab_item, media_discovery, tab_media, bridge, macro_replay, hint_frames, find_scan, external_editor, editor_ext_for, jump_step, jump_leave, global_mark_jump, cmdline, complete_items, inspect_relay, open_help, repeat_memory, frame_cue, router, router_deps, media_quality, browser_module, is_locked_tab: browser_module_rpc.is_locked_tab, cmdline_panel, tab_visual }),
+  ...content_handlers({ get_config, get_search_engine_names, snippets, is_own_page, tab_modes, tab_insert, tab_item, media_discovery, tab_media, bridge, macro_replay, hint_frames, find_scan, external_editor, editor_ext_for, jump_step, jump_leave, global_mark_jump, cmdline, complete_items, inspect_relay, open_help, repeat_memory, frame_cue, router, router_deps, media_quality, browser_module, is_locked_tab: browser_module_rpc.is_locked_tab, cmdline_panel, surface_line, tab_visual }),
 } satisfies Handlers<keyof ToBackground>;
 browser.runtime.onMessage.addListener(dispatch(handlers, is_own_page));
 // A locked page is never an extension page, whatever its message says.
@@ -667,8 +687,8 @@ wire_private_cleanup([browser_register_store, browser_mark_store, browser_jump_s
 const rank_service = start_rank_service(
   browser_rank_service_deps({
     inputs: complete_items.rank_inputs,
-    asker_of: cmdline_panel.asker_of,
-    is_opener: cmdline.is_opener,
+    asker_of: line_asker_of,
+    is_opener: is_line_opener,
     fallback: fallback_history,
     listed: (url) => listed_by_search((text) => browser.history.search({ text, startTime: 0, maxResults: 20 }), url),
   }),
@@ -702,4 +722,4 @@ browser.tabs.onRemoved.addListener((tab_id, { windowId, isWindowClosing }) => {
 
 void get_config().then(() => repair_tabs_after_reload(reinject_deps));
 
-void create_tab_model(browser_tab_model_deps({ previous_of: previous_tabs.previous_of, asker_of: cmdline_panel.asker_of, is_opener: cmdline.is_opener })).start();
+void create_tab_model(browser_tab_model_deps({ previous_of: previous_tabs.previous_of, asker_of: line_asker_of, is_opener: is_line_opener })).start();

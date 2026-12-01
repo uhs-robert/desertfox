@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_cmdline_panel } from "../../src/background/cmdline_panel.ts";
+import { create_surface_line } from "../../src/background/surface_line.ts";
 import { content_handlers } from "../../src/background/content_messages.ts";
 import type { ContentDeps } from "../../src/background/content_messages.ts";
 import { is_extension_page } from "../../src/background/extension_page.ts";
@@ -31,6 +32,19 @@ function make() {
     call: async () => ({ ok: true, value: JSON.stringify({ key: KEY, typed: "" }) }),
     open_line: async () => ({}) as never,
   });
+  const live = { document_id: 5, window_id: 1 };
+  const surface_line = create_surface_line({
+    session: {
+      get: async (key: string) => (store.has(key) ? { [key]: store.get(key) } : {}),
+      set: async (items: object) => void Object.entries(items).forEach(([key, value]) => store.set(key, value)),
+    } as never,
+    extension_id: ID,
+    page_url: `${ORIGIN}cmdline.html`,
+    new_ticket: () => "ticket",
+    live_surface: async (surface) => (surface === 42 ? live : undefined),
+    active_tab: async () => ({ tab_id: PANEL_TAB, window_id: 1, incognito: false, url: "https://example.org/" }),
+    line_data: async () => ({}) as never,
+  });
   const deps = {
     is_own_page: (sender: Sender) => is_extension_page(sender, ID, ORIGIN),
     get_config: () => Promise.resolve({ search_engines: {}, settings: {} }),
@@ -38,12 +52,16 @@ function make() {
     macro_replay: { wait_unless_from: async () => {} },
     cmdline: { target_of: async () => undefined, opened_on_addon_page: async () => false },
     cmdline_panel: panel,
+    surface_line,
     router: { run: async (request: Record<string, unknown>) => (requests.push(request), { ok: true }) },
     router_deps: {},
     tab_visual: { note_run: () => 1, answered: () => {} },
   } as unknown as ContentDeps;
   return {
     panel,
+    surface_line,
+    requests,
+    answer: (sender: Sender, from_line = true) => content_handlers(deps).run.run({ type: "run", mode: "normal", invocations: [{ id: "open.url", args: {} }], ...(from_line && { from_line: true }) } as never, sender),
     run: async (sender: Sender) => {
       await content_handlers(deps).run.run({ type: "run", mode: "normal", invocations: [{ id: "open.url", args: {} }], from_line: true } as never, sender);
       return requests.at(-1)!;
@@ -90,4 +108,21 @@ test("the panel's address without a claimed record comes from a page", async () 
   const second = await ended.run(panel_page);
   assert.equal(second["from_page"], true, "the first run ends the record");
   assert.equal("from_panel" in second, false);
+});
+
+test("a run from the frame of a line in another add-on's panel is refused: it has no trust of the module's panel and runs nothing", async () => {
+  const line_frame = { id: ID, url: `${ORIGIN}cmdline.html`, documentId: "line-1" } as Sender;
+  const env = make();
+  const ticket = await env.surface_line.issue({ frameId: -44, tab: { id: PANEL_TAB, windowId: 1, incognito: false } });
+  await env.surface_line.open(ticket, line_frame, "normal");
+  assert.equal((await env.surface_line.asker_of(line_frame))?.tab_id, PANEL_TAB, "it is a line the other handlers answer");
+  for (const from_line of [true, false]) assert.equal(((await env.answer(line_frame, from_line)) as { ok: boolean }).ok, false);
+  assert.deepEqual(env.requests, []);
+});
+
+test("a run that the page code around such a line sends comes from a page, with the typed text marked", async () => {
+  const env = make();
+  await env.answer({ frameId: -44, url: "moz-extension://vault/", tab: { id: PANEL_TAB, windowId: 1, incognito: false, url: "https://example.org/" } } as Sender);
+  const { from_page, from_line, from_addon, skip_repeat, frame_id, window_id } = env.requests[0]!;
+  assert.deepEqual({ from_page, from_line, from_addon, skip_repeat, frame_id, window_id, from_panel: "from_panel" in env.requests[0]! }, { from_page: true, from_line: true, from_addon: true, skip_repeat: true, frame_id: -44, window_id: 1, from_panel: false });
 });

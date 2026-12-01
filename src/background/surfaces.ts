@@ -2,7 +2,7 @@
 
 import type { CommandDef } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
-import { BROWSER_MODULE_SURFACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { BROWSER_MODULE_SURFACE_LINES_STORAGE_KEY, BROWSER_MODULE_SURFACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import type { ContentRequests } from "../shared/messages/map.ts";
 import { PANEL_FRAME_ID } from "./cmdline_panel.ts";
 
@@ -35,7 +35,7 @@ export const SURFACE_ROUTES = {
   load_bundle: "refuse",
   list_keys: "handle",
   read_repeat_preview: "silent",
-  issue_cmdline_ticket: "silent",
+  issue_cmdline_ticket: "handle",
   relay: "silent",
   frame_cue: "silent",
   open_cmdline: "silent",
@@ -124,6 +124,10 @@ export function create_surface_rows(session: Pick<typeof browser.storage.session
 
   return {
     live_document_of: async (surface: number): Promise<number | undefined> => (await read())[surface]?.document_id,
+    live_of: async (surface: number): Promise<{ document_id: number; window_id: number | undefined } | undefined> => {
+      const { document_id, window_id } = (await read())[surface] ?? {};
+      return document_id === undefined ? undefined : { document_id, window_id };
+    },
     // A document's call. Refused for a document that left, for one that chrome attached before one it has seen there (its ids count up), and when no row is free. The document it takes the place of, if any, counts as left, so a late call of it cannot come back.
     enter: async (surface: number, at: { kind: SurfaceKind; document_id: number; window_id: number | undefined }): Promise<{ ok: boolean; changed: boolean }> => {
       const rows = await read();
@@ -153,8 +157,6 @@ export function create_surface_rows(session: Pick<typeof browser.storage.session
       if (gone.length > 0) await write(Object.fromEntries(kept));
       return gone.map(([surface]) => Number(surface));
     },
-    clear: async (): Promise<void> => {
-      if (Object.keys(await read()).length > 0) await session.remove(BROWSER_MODULE_SURFACES_STORAGE_KEY);
-    },
+    clear: (): Promise<void> => session.remove([BROWSER_MODULE_SURFACES_STORAGE_KEY, BROWSER_MODULE_SURFACE_LINES_STORAGE_KEY]),
   };
 }

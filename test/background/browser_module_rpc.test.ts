@@ -785,7 +785,6 @@ test("nothing a message says changes who sent it: a surface's message, and a tab
   await from_module([surface_call({ type: "run", invocations: [], mode: "normal", ...hostile })]);
   assert.deepEqual(seen[0]!.sender, { tab: WEB_TAB, frameId: SURFACE_FRAME, url: PANEL_ORIGIN });
   assert.equal(seen[0]!.message.url, PANEL_ORIGIN);
-  assert.equal("from_line" in seen[0]!.message, false);
   assert.deepEqual(Object.keys(data.get(SURFACES_KEY) as object), ["42"]);
   const page = surface_setup({ tabs: [TAB] });
   await page.from_module([call({ type: "run", invocations: [], mode: "normal", ...hostile })]);

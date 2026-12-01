@@ -1242,12 +1242,32 @@ test("a content step whose panel is gone is refused, and nothing stands in for i
   assert.deepEqual(refusals.map(([, frame_id]) => frame_id), [SURFACE_FRAME]);
 });
 
-test("a command that asks for a value is refused in a panel before any line opens, for a prompt and for an empty selection", async () => {
-  const go = { label: "Go", intent: "x", name: "go", params: [{ name: "q", type: "string", main: true, default: { from: "selection" } }], runs_in: "background", run: () => assert.fail() } as const;
-  const { run, refusals } = surface_fake({ "open.go": go }, { ask_selection: async () => "", read_clipboard: async () => assert.fail("a source was read") });
-  await run({ invocations: [{ id: "open.go", prompt: { param: "q", prefill: { from: "clipboard" } } }], may_prompt: true });
-  await run({ invocations: [{ id: "open.go" }], may_prompt: true });
-  assert.deepEqual(refusals, Array.from({ length: 2 }, () => ["Go does not work in another add-on's panel or popup", SURFACE_FRAME]));
+const GO = { label: "Go", intent: "x", name: "go", params: [{ name: "q", type: "string", main: true, default: { from: "selection" } }], runs_in: "background", run: () => assert.fail() } as const;
+
+test("a command that asks for a value opens the line in the panel with its text, for a prompt and for an empty selection", async () => {
+  const lines: unknown[] = [];
+  const open_cmdline = async (...args: unknown[]) => void lines.push(args);
+  const { run } = surface_fake({ "open.go": GO }, { open_cmdline, ask_selection: async (_tab_id, frame_id) => (frame_id === SURFACE_FRAME ? "chosen" : assert.fail("the tab's selection")) });
+  assert.deepEqual(await run({ invocations: [{ id: "open.go", prompt: { param: "q", prefill: { from: "selection" } } }], may_prompt: true }), { ok: true });
+  const empty = surface_fake({ "open.go": GO }, { open_cmdline, ask_selection: async () => "" });
+  assert.deepEqual(await empty.run({ invocations: [{ id: "open.go" }], may_prompt: true }), { ok: true });
+  assert.deepEqual(lines, [[7, SURFACE_FRAME, "go chosen", true], [7, SURFACE_FRAME, "go ", true]]);
+});
+
+test("a prompt whose panel cannot draw the line stops: no line over the tab, no address bar, no notification and no later step", async () => {
+  const asked: unknown[] = [];
+  const { make_router_deps } = await import("../../src/background/browser_deps.ts");
+  const over_tab: unknown[] = [];
+  const browser_deps = make_router_deps(async () => ({}) as never, {} as never, async (...args) => (over_tab.push(args), true));
+  for (const live of [true, false]) {
+    const { run, refusals, sends } = surface_fake({ "open.go": GO, "scroll.lines": SCROLL }, { has_content_script: async (tab_id, frame_id) => (asked.push(frame_id), live), open_cmdline: browser_deps.open_cmdline });
+    const result = await run({ invocations: [{ id: "open.go", prompt: { param: "q", prefill: { from: "selection" } } }, { id: "scroll.lines" }], may_prompt: true });
+    assert.deepEqual(live ? result : result.ok, live ? { ok: true, cancelled: true } : false);
+    assert.deepEqual(refusals.map(([, frame_id]) => frame_id), live ? [] : [SURFACE_FRAME]);
+    assert.deepEqual(sends, []);
+  }
+  assert.deepEqual(asked, [SURFACE_FRAME, SURFACE_FRAME], "asked of the panel, never of the tab");
+  assert.deepEqual(over_tab, [], "the module's line panel");
 });
 
 test("each command that would act on the tab or keep the panel's text is refused in a panel, and no step before it runs", async () => {
@@ -1311,7 +1331,7 @@ test("a panel's steps stay in its window: a tab that closed or moved gives way t
     assert.equal((await run({ invocations })).ok, false);
     assert.deepEqual(ran, [7]);
   }
-  assert.equal((await surface_fake(commands).run({ invocations: [{ id: "tab.next" }], window_id: undefined as never })).ok, false, "no window named");
+  for (const overrides of [{}, { get_tab: async () => undefined, active_tab: async () => undefined }]) assert.equal((await surface_fake(commands, overrides).run({ invocations: [{ id: "tab.next" }], window_id: undefined as never })).ok, false, "no window named");
 });
 
 test("print and save as PDF run on the selected tab from a panel", async () => {

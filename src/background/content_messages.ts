@@ -14,7 +14,7 @@ import { requirement_lookup, site_engine_for, with_site_engines } from "./availa
 import { list_keys } from "./list_keys.ts";
 import { is_scan_request } from "./find_scan.ts";
 import { answer_register_request, browser_register_store } from "./register_store.ts";
-import { is_surface_frame } from "./surfaces.ts";
+import { is_surface_frame, REFUSED_SURFACE_MESSAGE } from "./surfaces.ts";
 import { text_origin_of } from "./text_origin.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
@@ -30,6 +30,7 @@ import { hand_back_parked_frame, is_cross_origin } from "./tab_modes.ts";
 import { accept_hint_timing } from "./timing_log.ts";
 import { browser_timing_log } from "./timing_browser.ts";
 import type { CmdlinePanel } from "./cmdline_panel.ts";
+import type { SurfaceLine } from "./surface_line.ts";
 import type { LoadSender } from "./bundle_loader.ts";
 import type { create_browser_module } from "./browser_module.ts";
 import type { create_tab_modes } from "./tab_modes.ts";
@@ -90,6 +91,7 @@ export type ContentDeps = {
   browser_module: Pick<ReturnType<typeof create_browser_module>, "bar_report" | "bar_active" | "bar_focus">;
   is_locked_tab: (tab_id: number) => Promise<boolean>;
   cmdline_panel: Pick<CmdlinePanel, "opened" | "asker_of" | "closed">;
+  surface_line: Pick<SurfaceLine, "issue" | "open" | "asker_of">;
   tab_visual: Pick<ReturnType<typeof make_tab_visual_handler>, "note_run" | "answered">;
 };
 
@@ -97,8 +99,8 @@ export type ContentDeps = {
 export const content_handlers = (deps: ContentDeps) => {
   const { get_config, tab_modes, tab_insert, tab_item, media_discovery, tab_media, bridge, macro_replay, hint_frames, external_editor, jump_step, jump_leave, cmdline, complete_items, inspect_relay, router, router_deps, repeat_memory } = deps;
   // The tab a sender names, in the shape the mark and jump stores read.
-  // A frame of a tab, or the command line panel over a locked page, for the tab it was opened over.
-  const asker_of = (sender: browser.runtime.MessageSender) => deps.cmdline_panel.asker_of(sender);
+  // A frame of a tab, the command line panel over a locked page for the tab it was opened over, or a line in a sidebar panel of another add-on for the tab its window shows.
+  const asker_of = async (sender: browser.runtime.MessageSender) => (await deps.cmdline_panel.asker_of(sender)) ?? (sender.tab === undefined ? deps.surface_line.asker_of(sender) : undefined);
   const marked_tab = (sender: browser.runtime.MessageSender) => sender.tab && { incognito: sender.tab.incognito, id: sender.tab.id, window_id: sender.tab.windowId, url: sender.tab.url, frame_id: sender.frameId };
   // The origin of a line's text: where the line is, by its sender, and the page it opened over, which its tab can have left by now.
   const line_is_from_addon = async (sender: browser.runtime.MessageSender, asker: Awaited<ReturnType<typeof asker_of>>): Promise<boolean> =>
@@ -115,11 +117,13 @@ export const content_handlers = (deps: ContentDeps) => {
         const ids = request.invocations.map((invocation) => invocation.id);
         const noted_run = sender.tab?.id !== undefined && ids.includes("tab.visual") && !ids.includes("tab.act") ? deps.tab_visual.note_run(sender.tab.id) : undefined;
         const answer = get_config().then(async (config) => {
+          // The page code around a line in another add-on's panel sends the line's command. The line's own frame sends none, and it never has the trust of the module's panel.
+          if (sender.tab === undefined && (await deps.surface_line.asker_of(sender)) !== undefined) return { ok: false as const, refusal: { id: request.invocations[0]?.id ?? "run", message: REFUSED_SURFACE_MESSAGE.message } };
           const asker = from_line ? await asker_of(sender) : undefined;
           // Read before the panel's record goes. The sender is the browser's word, so a page that leaves `from_line` out still counts.
           const from_addon = await line_is_from_addon(sender, asker);
           // The panel's line has no tab, and runs its command from the tab it was opened over.
-          const panel_tab_id = sender.tab === undefined ? asker?.tab_id : undefined;
+          const panel_tab_id = asker?.kind === "panel" ? asker.tab_id : undefined;
           const from_recorded_panel = panel_tab_id !== undefined;
           // Enter ends the panel's line. Its command can open a new panel, which the record must not outlive.
           if (from_recorded_panel) await deps.cmdline_panel.closed(sender);
@@ -146,7 +150,8 @@ export const content_handlers = (deps: ContentDeps) => {
             // The panel's page is web-accessible, so `is_own_page` refuses it, and its record stands for the trust.
             ...(!deps.is_own_page(sender) && !from_recorded_panel && { from_page: true }),
             ...(from_addon && { from_addon }),
-            ...(from_line && { from_line: true as const }),
+            // Of a surface it only says that the user typed the text. It names no line and no frame.
+            ...(request.from_line === true && { from_line: true as const }),
             ...(from_recorded_panel && { from_panel: true as const }),
             ...(noted_run !== undefined && { noted_run }),
           });
@@ -212,7 +217,7 @@ export const content_handlers = (deps: ContentDeps) => {
       from: "any",
       run: (_request, sender) => get_config().then((config) => answer_repeat_preview({ is_private: sender.tab?.incognito === true, enabled: effective_settings(config.settings).which_key_repeat }, repeat_memory, (id) => registry.get(id))),
     },
-    issue_cmdline_ticket: { from: "any", run: (request, sender) => cmdline.issue_ticket(sender.tab?.id, Number.isInteger(request.target_frame) ? request.target_frame : undefined) },
+    issue_cmdline_ticket: { from: "any", run: (request, sender) => (is_surface_frame(sender.frameId) ? deps.surface_line.issue(sender) : cmdline.issue_ticket(sender.tab?.id, Number.isInteger(request.target_frame) ? request.target_frame : undefined)) },
     relay: {
       from: "any",
       run: (request, sender) => {
@@ -226,7 +231,7 @@ export const content_handlers = (deps: ContentDeps) => {
         // A frame that asks names itself. The top page cannot name the frame of another site that it focuses, so its mark covers the next first focus of any frame.
         tab_modes.expect_entry(tab_id, frame_id === 0 ? undefined : frame_id).then(() => (request.toast ? deps.frame_cue(tab_id) : undefined)),
     },
-    open_cmdline: { from: "any", run: (request, sender) => get_config().then(() => cmdline.open(request.ticket, sender.tab?.id, sender.frameId, sender.tab?.windowId, sender.tab, sender.tab?.incognito === true, request.mode)) },
+    open_cmdline: { from: "any", run: (request, sender) => get_config().then(() => sender.tab === undefined ? deps.surface_line.open(request.ticket, sender, request.mode) : cmdline.open(request.ticket, sender.tab?.id, sender.frameId, sender.tab?.windowId, sender.tab, sender.tab?.incognito === true, request.mode)) },
     open_panel_cmdline: { from: "any", run: (_request, sender) => get_config().then(() => deps.cmdline_panel.opened(sender)) },
     close_panel_cmdline: { from: "any", run: (_request, sender) => deps.cmdline_panel.closed(sender) },
     record_cmdline: {

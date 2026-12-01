@@ -53,10 +53,13 @@ const is_record = (value: unknown): value is PanelRecord => {
   return typeof record === "object" && record !== null && Number.isInteger(record.tab_id) && Number.isInteger(record.window_id) && typeof record.incognito === "boolean" && typeof record.mode === "string" && typeof record.text === "string" && typeof record.url === "string" && typeof record.opened === "boolean";
 };
 
+// What the sender of a line's message is. Only `panel` has the trust of the module's own panel, and a line in another add-on's panel (`surface_line.ts`) never passes for it.
+export type LineAsker = Asker & { kind: "frame" | "panel" | "surface"; from_addon?: true };
+
 // A frame of a tab, by its sender.
-export const frame_asker_of = (sender: PanelSender): Asker | undefined => {
+export const frame_asker_of = (sender: PanelSender): LineAsker | undefined => {
   const { id, windowId, incognito } = sender.tab ?? {};
-  return id === undefined || windowId === undefined || sender.frameId === undefined ? undefined : { tab_id: id, frame_id: sender.frameId, window_id: windowId, incognito: incognito === true };
+  return id === undefined || windowId === undefined || sender.frameId === undefined ? undefined : { kind: "frame", tab_id: id, frame_id: sender.frameId, window_id: windowId, incognito: incognito === true };
 };
 
 export function create_cmdline_panel(deps: CmdlinePanelDeps) {
@@ -112,10 +115,10 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
       return opened && { ...opened, text: record.text, mode: record.mode };
     },
     // Who asks: a frame of a tab, or the panel page for the tab it was opened over. Undefined for anyone else.
-    asker_of: async (sender: PanelSender): Promise<(Asker & { from_addon?: true }) | undefined> => {
+    asker_of: async (sender: PanelSender): Promise<LineAsker | undefined> => {
       if (sender.tab) return frame_asker_of(sender);
       const record = await read();
-      return record?.opened && is_panel_page(sender, record) ? { tab_id: record.tab_id, frame_id: PANEL_FRAME_ID, window_id: record.window_id, incognito: record.incognito, ...(record.from_addon && { from_addon: true as const }) } : undefined;
+      return record?.opened && is_panel_page(sender, record) ? { kind: "panel", tab_id: record.tab_id, frame_id: PANEL_FRAME_ID, window_id: record.window_id, incognito: record.incognito, ...(record.from_addon && { from_addon: true as const }) } : undefined;
     },
     // The panel page ended its line (Enter or Escape).
     closed: (sender: PanelSender): Promise<void> => forget_if((record) => is_panel_page(sender, record)),

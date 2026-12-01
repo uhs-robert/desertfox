@@ -49,6 +49,13 @@ const PAGE_CODE_LISTENERS = `(win) => {
 }`;
 const MODE_LABEL = `(win) => [...win.document.documentElement.children].map((child) => child.getAttribute("data-desertfox-mode")).find(Boolean) ?? ""`;
 const SHOWN_TEXT = `(win) => [...win.document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.textContent ?? "").join(" ")`;
+const LINE_STATE = `(win) => {
+  const line = win.document.getElementById("line");
+  if (!line) return { open: false };
+  const list = win.document.getElementById("list");
+  return { open: true, ready: !list.hidden || line.value !== "", value: line.value, focused: win.document.hasFocus(), rows: [...win.document.querySelectorAll(".desertfox-cmdline-item")].map((item) => item.textContent) };
+}`;
+
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, on_teardown, rdp, config_copy, load_config_dir } = context;
   const steps = module_steps(context);
@@ -59,6 +66,19 @@ export async function run_cases(context) {
   const in_panel = async (code) => {
     const where = await where_is(`() => ${P}?.browsingContext`);
     return where?.pid ? evaluate_in_browsing_context(rdp, where, code) : null;
+  };
+  const line_state = async () => {
+    const where = await where_is(`() => { const found = []; const walk = (context) => { if (context.currentWindowGlobal?.documentURI?.spec.endsWith("/cmdline.html")) found.push(context); for (const child of context.children) walk(child); }; const panel = ${P}; if (panel?.browsingContext) walk(panel.browsingContext); return found[0]; }`);
+    return (where?.pid && (await evaluate_in_browsing_context(rdp, where, LINE_STATE))) || { open: false };
+  };
+  const wait_line = async (check, what, timeout_ms = 5000) => {
+    let state;
+    try {
+      await poll_until(what, async () => check((state = await line_state())), { timeout_ms });
+    } catch (error) {
+      throw new Error(`${error.message} (the panel's line: ${JSON.stringify(state)})`);
+    }
+    return state;
   };
   const listeners = () => in_panel(PAGE_CODE_LISTENERS);
   const hint_labels = async () => (await in_panel(HINT_LABELS)) ?? [];
@@ -95,8 +115,8 @@ export async function run_cases(context) {
     await chrome(`(async () => { const w = ${W}; w.focus(); w.SidebarController.browser.focus(); ${P}.focus(); })()`);
     await in_panel(`(win) => { win.document.activeElement?.blur?.(); win.focus(); return true; }`);
     await poll_until("the panel to hold the focus", panel_focused, { timeout_ms: 3000 }).catch(async (error) => {
-      const state = await chrome(`(async () => JSON.stringify({ window: Services.focus.activeWindow?.document.title ?? null, focused: Services.focus.focusedElement?.id || (Services.focus.focusedElement?.localName ?? null), windows: [...Services.wm.getEnumerator(null)].map((w) => w.document.documentElement.getAttribute("windowtype") + " " + w.document.title), open: ${W}.SidebarController.isOpen }))()`);
-      throw new Error(`${error.message}: ${state}`);
+      const state = await chrome(`(async () => JSON.stringify({ window: Services.focus.activeWindow?.document.title ?? null, focused: Services.focus.focusedElement?.id || (Services.focus.focusedElement?.localName ?? null), windows: [...Services.wm.getEnumerator(null)].map((w) => w.document.documentElement.getAttribute("windowtype") + " " + w.document.title + " " + (w.document.getElementById("alertTextLabel")?.textContent ?? "")), open: ${W}.SidebarController.isOpen }))()`);
+      throw new Error(`${error.message}: ${state}, the line ${JSON.stringify(await line_state())}`);
     });
     await sleep(100);
   }
@@ -136,6 +156,16 @@ export async function run_cases(context) {
     const nearest = labels.reduce((best, label) => (Math.hypot(label.x - target.x, label.y - target.y) < Math.hypot(best.x - target.x, best.y - target.y) ? label : best));
     await press_keys(nearest.text);
   }
+  const type_in_panel_line = async (text) => {
+    const before = await wait_line((state) => state.open && state.focused, "the panel's line to take keys");
+    await press_keys(text);
+    return wait_line((state) => state.value === before.value + text, `the panel's line to hold "${before.value + text}"`);
+  };
+  const open_panel_line = async (key) => {
+    await press_keys(key);
+    return wait_line((state) => state.open && state.focused, `${key} to open the line in the panel`);
+  };
+  const line_closed = (what) => wait_line((state) => !state.open, `${what} to close the panel's line`);
   const stored_text = () => context.in_background(`(async () => JSON.stringify(Object.entries(await browser.storage.local.get(null)).filter(([key]) => key.startsWith("desertfox_register_") || key === "desertfox_cmdline_history")))()`);
   const addons_setting = async (on) => {
     await run_line(`:set browser_module_addons ${on}`);
@@ -294,10 +324,85 @@ export async function run_cases(context) {
     await in_panel(`(win) => { win.getSelection().selectAllChildren(win.document.querySelector("h1")); return true; }`);
     await press_keys(",", "c");
     const titles = () => context.in_background(`(async () => (await browser.bookmarks.search({ query: "First panel heading" })).map((each) => each.url).join())()`);
-    const bookmarked = async () => `${await context.in_background(`(async () => JSON.stringify((await browser.bookmarks.getRecent(2)).map((each) => [each.title, each.url])))()`)}, the panel says ${await in_panel(SHOWN_TEXT)}, selected ${await in_panel(`(win) => win.getSelection().toString()`)}`;
+    const bookmarked = async () => `${await context.in_background(`(async () => JSON.stringify((await browser.bookmarks.getRecent(2)).map((each) => [each.title, each.url])))()`)}, the panel says ${await in_panel(SHOWN_TEXT)}, its line ${JSON.stringify(await line_state())}, selected ${await in_panel(`(win) => win.getSelection().toString()`)}`;
     await poll_until("the bookmark with the selection as its title", async () => (await titles()) !== "", { timeout_ms: 5000 }).catch(async (error) => { throw new Error(`${error.message}: ${await bookmarked()}`); });
     expect((await titles()).includes("id=ap_yank"), `the bookmark is of ${await titles()}`);
     await context.in_background(`(async () => { for (const each of await browser.bookmarks.search({ query: "First panel heading" })) await browser.bookmarks.remove(each.id); return true; })()`);
+  });
+
+  await panel_case(": opens the line in the panel, its lists show the tabs, Enter runs the command on the selected tab with the focus kept in the panel, and the disk keeps no line", async () => {
+    await home("ap_line");
+    await add_web_tab("ap_line_b");
+    await show_panel();
+    await focus_panel();
+    await open_panel_line(":");
+    expect((await context.read_cmdline_state()).open === false, "a line opened over the tab");
+    await type_in_panel_line("tab ");
+    await wait_line((state) => state.rows.some((row) => row.includes("ap_line_b")), "the list of tabs in the panel's line");
+    for (let press = 0; press < 3 && (await line_state()).open; press++) {
+      await press_keys("-k", "Escape");
+      await sleep(200);
+    }
+    await line_closed("Escape");
+    await focus_panel();
+    await open_panel_line(":");
+    await type_in_panel_line("tab.next");
+    await press_keys("-k", "Return");
+    await poll_until("the command to select the second tab", async () => (await selected_index()) === 1, { timeout_ms: 5000 });
+    await line_closed("Enter");
+    await poll_until("the panel to take the focus back after the line", panel_focused, { timeout_ms: 5000 });
+    await press_keys("j");
+    await poll_until("j to scroll the panel after the line", async () => (await panel_scroll()) > 0, { timeout_ms: 3000 });
+    expect(!/tab\.next/.test(await stored_text()), `the history holds ${await stored_text()}`);
+    // A web page's line is kept, so the check above looks at the right place. In the first tab, which stays: the toast of a line whose tab closes at once becomes a desktop notice.
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+    await steps.wait_loaded((spec) => spec.includes("id=ap_line"));
+    await focus_page();
+    await run_line(":set toast_ms 1700");
+    await poll_until("a web page's line in the history", async () => (await stored_text()).includes("toast_ms 1700"), { timeout_ms: 5000 });
+  });
+
+  await panel_case("/ searches the panel, o opens the line there with its command typed in, and neither draws over the tab", async () => {
+    await start("ap_find");
+    await open_panel_line("/");
+    await type_in_panel_line("zebra");
+    await press_keys("-k", "Return");
+    await line_closed("Enter");
+    await press_keys("n");
+    await poll_until("n to show the match's place", async () => /1 of 1/.test((await in_panel(SHOWN_TEXT)) ?? ""), { timeout_ms: 5000 });
+    expect((await session_value("desertfox_memory_register_/")) === "zebra" && !/zebra/.test(await stored_text()), "the search is not in memory alone");
+    await to_normal();
+    for (const key of ["o", "O", "T"]) {
+      const { value } = await open_panel_line(key);
+      expect(/^(open|tab)/.test(value) && (await context.read_cmdline_state()).open === false, `${key} opened the line with "${value}"`);
+      for (let press = 0; press < 3 && (await line_state()).open; press++) {
+        await press_keys("-k", "Escape");
+        await sleep(200);
+      }
+      await line_closed("Escape");
+      await focus_panel();
+    }
+  });
+
+  await panel_case("another copy of the line page in the panel's page gets no list and no line, while the panel's own line is open, and a hidden panel ends its line", async () => {
+    await start("ap_copy");
+    const url = await chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").getURL("cmdline.html"))()`);
+    const ask_copy = async (message) => {
+      const where = await where_is(`() => ${P}?.browsingContext.children.find((each) => each.currentWindowGlobal?.documentURI?.spec.endsWith("?copy"))`);
+      return evaluate_in_browsing_context(rdp, where, `(win) => new Promise((resolve) => win.wrappedJSObject.browser.runtime.sendMessage(Components.utils.cloneInto(${JSON.stringify(message)}, win)).then(Components.utils.exportFunction((value) => resolve(JSON.stringify(value ?? null)), win), Components.utils.exportFunction((error) => resolve("error " + error), win)))`);
+    };
+    // The query tells the copy from the line for this test. A copy at the plain address is another document, which the unit tests cover.
+    await in_panel(`(win) => { win.document.documentElement.dataset.frame = ${JSON.stringify(`${url}?copy`)}; return true; }`);
+    await open_panel_line(":");
+    await poll_until("the copy to load", async () => (await ask_copy({ type: "open_cmdline", ticket: "a guess", mode: "normal" }).catch(() => undefined)) === "null", { timeout_ms: 5000 });
+    for (const message of [{ type: "complete_items", kind: "bookmarks" }, { type: "tab_rows_action", action: "close", tab_ids: [1] }]) expect((await ask_copy(message)) === "null", `the copy got an answer to ${message.type}`);
+    expect((await line_state()).open, "the panel's own line closed");
+    await hide_sidebar();
+    await show_panel();
+    await focus_panel();
+    await open_panel_line(":");
+    await type_in_panel_line("tab ");
+    await wait_line((state) => state.rows.length > 0, "the list in a line after the panel hid with one open");
   });
 
   await panel_case("the focus keys land in the panel's page: ee from the tab, and Alt+H, then j scrolls the panel with no click", async () => {
@@ -421,7 +526,7 @@ export async function run_cases(context) {
     await set_access(FIXTURE_ID, false).catch(() => undefined);
   });
 
-  await panel_case("a restart of DesertFox with the panel open leaves one page code there, and its keys work again", async () => {
+  await panel_case("a restart of DesertFox with the panel open leaves one page code there, and its keys and its line work again", async () => {
     await start("ap_restart");
     await focus_page();
     await context.in_background(`(async () => browser.storage.local.remove("desertfox_reinject_report"))()`);
@@ -433,5 +538,8 @@ export async function run_cases(context) {
     await press_keys("j");
     await poll_until("j to scroll the panel", async () => (await panel_scroll()) > 0, { timeout_ms: 3000 });
     expect((await panel_scroll()) < 200, `one j scrolled ${await panel_scroll()}`);
+    await open_panel_line(":");
+    await type_in_panel_line("tab ");
+    await wait_line((state) => state.rows.length > 0, "the list in the panel's line");
   });
 }
