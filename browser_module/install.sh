@@ -44,7 +44,7 @@ done
 
 # A folder is safe when it is real, owned by root, and no group or other can write it. The loader skips any other folder.
 require_safe_folder() {
-  [ ! -L "$1" ] && [ -d "$1" ] || die "$1 is not a real folder (a link or missing). --no-loader installs only the module files, for a Firefox whose AutoConfig loader you set up yourself. To set it up by hand, copy browser_module/loader/mozilla.cfg and autoconfig.js."
+  [ ! -L "$1" ] && [ -d "$1" ] || die "$1 is not a real folder (a link or missing). Set DESERTFOX_FIREFOX_DIR if Firefox is in another folder. --no-loader installs only the module files, for a Firefox whose AutoConfig loader you set up yourself. To set it up by hand, copy browser_module/loader/mozilla.cfg and autoconfig.js from a checkout of the repository."
   [ "$(stat -c %u "$1")" -eq 0 ] || die "$1 is not owned by root"
   (( ($(stat -c %#a "$1") & 8#022) == 0 )) || die "$1 can be written by group or others"
 }
@@ -245,5 +245,5 @@ done < <(installed_names)
 echo "browser module installed in $drop_in_dir."
 echo "Remove everything this script wrote with: sudo $script_path --uninstall"
 [ "$loader_plan" = no ] || echo "Remove only the loader by hand, in this order: sudo rm $autoconfig_path $cfg_path"
-echo "Set desertfox.browser_module.enabled to true in about:config, turn on the setting browser_module in DesertFox, then restart Firefox."
+echo "Set desertfox.browser_module.enabled to true in about:config, turn on the setting browser_module in DesertFox, then restart Firefox. Restart at once after an update too: until then, new windows can mix old and new module files."
 echo "It needs DesertFox 1.0.3, or a beta after 1.0.2.88. An older DesertFox shows the hello as too large in its browser module setting."

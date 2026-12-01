@@ -47,6 +47,18 @@ test("only a file stamped for this version with four well-formed hashes counts",
   for (const [value, version] of refused) assert.equal(install_hashes_of(value, version), undefined, JSON.stringify(value));
 });
 
+test("the module hash is optional, and a malformed one drops only itself", () => {
+  const stamped = { version: "0.1.5", ...HASHES };
+  const module_tar = "e".repeat(64);
+  const with_module = install_hashes_of({ ...stamped, module_tar }, "0.1.5");
+  assert.deepEqual(with_module, { ...HASHES, module_tar });
+  assert.deepEqual(install_hashes_of(stamped, "0.1.5"), HASHES, "a build stamped before releases carried the module");
+  for (const malformed of ["", "E".repeat(64), "e".repeat(63), 7, null, { sha256: module_tar }]) assert.deepEqual(install_hashes_of({ ...stamped, module_tar: malformed }, "0.1.5"), HASHES, JSON.stringify(malformed));
+  assert.ok(with_module);
+  assert.equal(release_install_command("0.1.5", with_module), release_install_command("0.1.5", HASHES), "the host install command does not change");
+  assert.equal(install_hashes_of({ ...stamped, sha256: { ...HASHES.sha256, module_tar } }, "0.1.5"), undefined);
+});
+
 test("the panel shows the checked command only for a release build with the signed hashes", () => {
   const release = install_step("0.1.5", HASHES);
   assert.equal(release.checked, true);
