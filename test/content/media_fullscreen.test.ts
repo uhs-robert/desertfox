@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { enter_fullscreen, leave_fullscreen } from "../../src/content/media/fullscreen.ts";
 
 type Fake = Record<string, any>;
+const doc_of = (element: Fake): Fake => element.ownerDocument;
 const screen = { width: 1920, height: 1080 };
 const small = { width: 1402, height: 516 };
 
@@ -18,6 +19,7 @@ function setup(fills_in: string, button?: { class_name: string; in_box: string }
     ownerDocument: doc,
     parentElement: parent,
     parentNode: parent,
+    getRootNode: () => doc,
     children: [] as Fake[],
     getBoundingClientRect: () => small,
     getAttribute: (name: string) => (name === "class" ? "" : null),
@@ -58,23 +60,11 @@ test("a fullscreen button inside the player box is clicked, and nothing else is 
 test("a match that is an svg icon inside a button clicks the button", async () => {
   const { video, requests, stack, html5 } = setup("player");
   const control = Object.assign(Object.create(null), { id: "control", parentElement: html5, click: () => stack.push(html5), getAttribute: () => "", contains: () => false });
-  const icon: Fake = { id: "icon", ownerDocument: html5.ownerDocument, parentElement: control, getBoundingClientRect: () => small, getAttribute: (name: string) => (name === "class" ? "fullscreen-icon" : null), contains: () => false, closest: () => control, querySelectorAll: () => [] };
+  const icon: Fake = { id: "icon", getRootNode: () => doc_of(html5), ownerDocument: html5.ownerDocument, parentElement: control, getBoundingClientRect: () => small, getAttribute: (name: string) => (name === "class" ? "fullscreen-icon" : null), contains: () => false, closest: () => control, querySelectorAll: () => [] };
   html5.children.push(icon);
   await enter_fullscreen(video as unknown as Element);
   assert.deepEqual(requests, []);
   assert.equal(stack.at(-1)?.id, "html5");
-});
-
-test("an icon inside a link that wraps the player box is not clicked, and the box goes fullscreen", async () => {
-  const { video, requests, stack, html5 } = setup("player");
-  const clicks: string[] = [];
-  const link = Object.assign(Object.create(null), { id: "link", parentElement: null, click: () => clicks.push("link"), getAttribute: () => "", contains: () => true });
-  const icon: Fake = { id: "icon", ownerDocument: html5.ownerDocument, parentElement: html5, getBoundingClientRect: () => small, getAttribute: (name: string) => (name === "class" ? "fullscreen-icon" : null), contains: () => false, closest: () => link, querySelectorAll: () => [] };
-  html5.children.push(icon);
-  await enter_fullscreen(video as unknown as Element);
-  assert.deepEqual(clicks, []);
-  assert.equal(requests.length, 1);
-  assert.equal(stack.at(-1)?.id, requests[0]);
 });
 
 test("a click that throws falls back to the request on the player that holds the button", async () => {
@@ -113,8 +103,8 @@ test("leaving exits every nested level", async () => {
   assert.equal(stack.length, 0);
 });
 
-// A tree of fake elements for the player search. `control` marks a button, link or role=button, `label` is the class text, and `shadow` children sit in a shadow root of their element. A click on a control puts the top element of its tree in fullscreen, as a site's handler does.
-type Spec = { id: string; rect?: { width: number; height: number }; label?: string; control?: boolean; children?: Spec[]; shadow?: Spec[] };
+// A tree of fake elements for the player search. `control` marks a button, `label` is the class text, and `shadow` children sit in a shadow root of their element, apart from its light children as in a browser: a query on the element does not reach them, and the root has its own query. A click on a control puts the top element of its tree in fullscreen, as a site's handler does.
+type Spec = { id: string; rect?: { width: number; height: number }; at?: number; label?: string; control?: boolean; controls?: boolean; children?: Spec[]; shadow?: Spec[] };
 
 function tree(...roots: Spec[]) {
   const requests: string[] = [];
@@ -125,28 +115,40 @@ function tree(...roots: Spec[]) {
   doc.body = body;
   const nodes = new Map<string, Fake>();
   const descendants = (list: Fake[]): Fake[] => list.flatMap((child) => [child, ...descendants(child.children)]);
-  const build = (spec: Spec, parent: Fake, shadow_host?: Fake): Fake => {
+  const select = (list: Fake[], selector: string) => {
+    const all = descendants(list);
+    return selector === "video" ? all.filter((item) => item.localName === "video") : all;
+  };
+  const build = (spec: Spec, parent: Fake, shadow_root?: Fake): Fake => {
     const element: Fake = {
       id: spec.id,
-      localName: spec.id.startsWith("video") ? "video" : "div",
+      localName: spec.control ? "button" : spec.id.startsWith("video") ? "video" : "div",
+      controls: spec.controls ?? false,
       ownerDocument: doc,
-      parentElement: shadow_host ? null : parent,
-      parentNode: shadow_host ? { host: shadow_host } : parent,
+      parentElement: shadow_root ? null : parent,
+      parentNode: shadow_root ?? parent,
       children: [] as Fake[],
-      getBoundingClientRect: () => spec.rect ?? { width: 100, height: 100 },
+      getRootNode(): Fake {
+        let top: Fake = this;
+        while (top.parentElement) top = top.parentElement;
+        return top.parentNode?.host ? top.parentNode : doc;
+      },
+      getBoundingClientRect() {
+        const { width, height } = spec.rect ?? { width: 100, height: 100 };
+        const left = spec.at ?? 0;
+        return { width, height, left, top: 0, right: left + width, bottom: height };
+      },
       getAttribute: (name: string) => (name === "class" ? (spec.label ?? "") : null),
       closest(): Fake | null {
-        for (let up: Fake | null = this; up && up !== body; up = up.parentElement) if (up.control) return up;
+        for (let up: Fake | null = this; up && up !== body; up = up.parentElement) if (up.localName === "button") return up;
         return null;
       },
-      control: spec.control,
       contains(other: Fake) {
         for (let up: Fake | null = other; up; up = up.parentElement) if (up === this) return true;
         return false;
       },
       querySelectorAll(selector: string) {
-        const all = descendants(this.children);
-        return selector === "video" ? all.filter((item) => item.localName === "video") : all;
+        return select(this.children, selector);
       },
       click() {
         clicks.push(spec.id);
@@ -161,14 +163,17 @@ function tree(...roots: Spec[]) {
     };
     nodes.set(spec.id, element);
     for (const child of spec.children ?? []) element.children.push(build(child, element));
-    for (const child of spec.shadow ?? []) element.children.push(build(child, element, element));
+    if (spec.shadow) {
+      const root: Fake = { host: element, children: [] as Fake[], querySelectorAll: (selector: string) => select(root.children, selector) };
+      element.shadow_root = root;
+      for (const child of spec.shadow) root.children.push(build(child, element, root));
+    }
     return element;
   };
   for (const root of roots) body.children.push(build(root, body));
   Object.assign(globalThis, { document: doc });
   return { node: (id: string) => nodes.get(id) as unknown as Element, fake: (id: string) => nodes.get(id) as Fake, requests, clicks, stack };
 }
-
 const wide = { width: 942, height: 530 };
 const flat = { width: 942, height: 0 };
 
@@ -186,11 +191,62 @@ test("in the theater shape the player is wider than the video and its button is 
   assert.deepEqual(requests, []);
 });
 
-test("a second video under the shared parent stops the climb, so its button is not clicked", async () => {
-  const { node, clicks, requests } = tree({ id: "shared", rect: wide, children: [{ id: "one", rect: wide, children: [{ id: "video_a", rect: wide }] }, { id: "two", rect: wide, children: [{ id: "video_b", rect: wide }] }, { id: "full", label: "fullscreen", control: true }] });
+test("a second video beside this one stops the climb, so its button is not clicked and the size box goes fullscreen", async () => {
+  const { node, clicks, requests } = tree({ id: "shared", rect: { width: 2000, height: 530 }, children: [{ id: "one", rect: wide, children: [{ id: "video_a", rect: wide }] }, { id: "two", rect: wide, children: [{ id: "video_b", rect: wide, at: 1000 }] }, { id: "full", label: "fullscreen", control: true }] });
   await enter_fullscreen(node("video_a"));
   assert.deepEqual(clicks, []);
   assert.deepEqual(requests, ["one"]);
+});
+
+test("a hidden second video does not stop the climb", async () => {
+  const { node, clicks } = tree({ id: "player", rect: wide, children: [{ id: "container", rect: flat, children: [{ id: "video_a", rect: wide }, { id: "video_b", rect: { width: 0, height: 0 } }] }, { id: "full", label: "fullscreen", control: true }] });
+  await enter_fullscreen(node("video_a"));
+  assert.deepEqual(clicks, ["full"]);
+});
+
+test("a second video laid over this one does not stop the climb", async () => {
+  const { node, clicks } = tree({ id: "player", rect: wide, children: [{ id: "container", rect: flat, children: [{ id: "video_a", rect: wide }, { id: "video_b", rect: wide }] }, { id: "full", label: "fullscreen", control: true }] });
+  await enter_fullscreen(node("video_a"));
+  assert.deepEqual(clicks, ["full"]);
+});
+
+test("a labelled element that is no control is not clicked outside the player box", async () => {
+  const { node, clicks, requests } = tree({ id: "app", rect: { width: 1366, height: 900 }, children: [{ id: "player", rect: wide, children: [{ id: "video", rect: wide }] }, { id: "modal", label: "modal-fullscreen" }] });
+  await enter_fullscreen(node("video"));
+  assert.deepEqual(clicks, []);
+  assert.deepEqual(requests, ["player"]);
+});
+
+test("a real control of a widget outside the player box counts, since only the label tells a player's button apart", async () => {
+  const { node, clicks } = tree({ id: "app", rect: { width: 1366, height: 900 }, children: [{ id: "player", rect: wide, children: [{ id: "video", rect: wide }] }, { id: "map_full", label: "fullscreen", control: true }] });
+  await enter_fullscreen(node("video"));
+  assert.deepEqual(clicks, ["map_full"]);
+});
+
+test("a video with the browser's own controls searches only its player box", async () => {
+  const { node, clicks, requests } = tree({ id: "app", rect: { width: 1366, height: 900 }, children: [{ id: "player", rect: wide, children: [{ id: "video", rect: wide, controls: true }] }, { id: "map_full", label: "fullscreen", control: true }] });
+  await enter_fullscreen(node("video"));
+  assert.deepEqual(clicks, []);
+  assert.deepEqual(requests, ["player"]);
+});
+
+test("a video with the browser's own controls still takes a button inside its player box", async () => {
+  const { node, clicks } = tree({ id: "app", rect: { width: 1366, height: 900 }, children: [{ id: "player", rect: wide, children: [{ id: "video", rect: wide, controls: true }, { id: "full", label: "fullscreen", control: true }] }] });
+  await enter_fullscreen(node("video"));
+  assert.deepEqual(clicks, ["full"]);
+});
+
+test("a labelled control that wraps a shadow host holding the video is no button", async () => {
+  const { node, clicks, requests } = tree({ id: "outer", rect: wide, children: [{ id: "link", rect: wide, control: true, children: [{ id: "host", rect: wide, shadow: [{ id: "video", rect: wide }] }, { id: "icon", label: "fullscreen-icon" }] }] });
+  await enter_fullscreen(node("video"));
+  assert.deepEqual(clicks, []);
+  assert.deepEqual(requests, ["outer"]);
+});
+
+test("a button that is a sibling of the wrapped video in a shadow root is clicked", async () => {
+  const { node, clicks } = tree({ id: "host", rect: wide, shadow: [{ id: "wrap", rect: wide, children: [{ id: "video", rect: wide }] }, { id: "bar", rect: { width: 942, height: 40 }, children: [{ id: "full", label: "fullscreen", control: true }] }] });
+  await enter_fullscreen(node("video"));
+  assert.deepEqual(clicks, ["full"]);
 });
 
 test("each of two videos takes the button inside its own player", async () => {
