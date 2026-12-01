@@ -959,7 +959,7 @@ test("the youtube row binds the chapter, miniplayer and search keys in media mod
   }
 });
 
-test("the youtube / leaves full screen only while the player is in it, then sends the key, in media mode and behind a", async () => {
+test("the youtube / leaves full screen only while the page is in it, then sends the key, in media mode and behind a", async () => {
   const reply = (await ask(with_defaults({}), YOUTUBE))!;
   const normal = reply.keymap.modes.normal!.children["a"] as TreeNode & { kind: "branch" };
   for (const slash of [reply.keymap.modes.media!.children["/"], normal.children["/"]]) {
