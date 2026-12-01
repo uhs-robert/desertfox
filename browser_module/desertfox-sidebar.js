@@ -241,12 +241,13 @@
       return true;
     };
 
-    // ---- The close of `d`. The extension owns the rule of the last shown tab, so it closes the tab whose close makes Firefox close the window with the tabs of its hidden workspaces.
+    // ---- The close of `d`. The extension owns the rule of the last shown tab, so it closes the tab whose close can end the shown workspace: Firefox closes the window with the hidden ones, or shows only pinned tabs, which belong to every workspace.
 
-    // Counted as Firefox counts a window's last tab: a hidden tab and a tab already closing do not show. A private window has no workspaces, and no id of it leaves the module.
-    function close_takes_hidden_tabs(win, tab) {
+    // Counted as Firefox counts a window's last tab: a hidden tab and a tab already closing do not show. A pinned tab that closes ends no workspace while another tab shows. A private window has no workspaces, and no id of it leaves the module.
+    function close_can_end_workspace(win, tab) {
       const others = [...(win.gBrowser.tabs ?? [])].filter((each) => each !== tab && !each.closing);
-      return !tab.closing && others.length > 0 && others.every((each) => each.hidden) && !PrivateBrowsingUtils.isBrowserPrivate(tab.linkedBrowser);
+      const keeps_workspace = (each) => !each.hidden && (tab.pinned || !each.pinned);
+      return !tab.closing && others.some((each) => each.hidden) && !others.some(keeps_workspace) && !PrivateBrowsingUtils.isBrowserPrivate(tab.linkedBrowser);
     }
 
     // Tabs the extension was asked to close. One whose page asks whether to leave stays open with other tabs shown, and Firefox answers a second native close by closing it without the user's answer.
@@ -254,7 +255,7 @@
 
     // `keys` are the row's keys, typed in `keys_win`, which can be another window than the tab's `tab_win`. `on_ended` runs once the extension has answered that it closes the tab.
     function close_tab({ keys_win, tab_win, tab, keys, close_natively, on_ended = () => undefined }) {
-      const asks = asked_tabs.has(tab) || close_takes_hidden_tabs(tab_win, tab);
+      const asks = asked_tabs.has(tab) || close_can_end_workspace(tab_win, tab);
       // Before the native close, which can spin the event loop and take the next key inside it.
       records.get(keys_win).held_close = { key: keys.at(-1), spent: asks };
       if (!asks) return close_natively();

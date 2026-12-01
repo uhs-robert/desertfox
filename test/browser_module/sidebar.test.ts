@@ -3176,6 +3176,52 @@ test("a window that shows or hides no other tab, a private window and a tab alre
   }
 });
 
+for (const panel of [false, true]) {
+  test(`d on ${panel ? "the row of " : ""}the last unpinned tab beside pinned ones asks, and on one of two it does not`, () => {
+    const last = close_setup({ panel });
+    Object.assign(last.a, { hidden: false, pinned: true });
+    assert.ok(last.press("d").prevented);
+    assert.deepEqual([last.removed, last.asked_ids()], [[], [{ tab_id: last.firefox.tab_id_of(last.c) }]]);
+    const one_of_two = close_setup({ panel });
+    const { a, b, c, win } = one_of_two;
+    Object.assign(a, { hidden: false, pinned: true });
+    Object.assign(b, { hidden: false });
+    win.gBrowser["tabs"] = [a, b, c, tab_in(win.gBrowser, { hidden: true })];
+    assert.ok(one_of_two.press("d").prevented);
+    assert.deepEqual([one_of_two.removed, one_of_two.asked_ids()], [[c], []]);
+  });
+}
+
+test("the last unpinned tab beside a pinned one closes natively when no open tab is hidden", () => {
+  for (const rest of [{ hidden: false, pinned: true }, { closing: true }]) {
+    const { press, a, b, c, removed, asked_ids } = close_setup();
+    Object.assign(a, { hidden: false, pinned: true });
+    Object.assign(b, rest);
+    press("d");
+    assert.deepEqual([removed, asked_ids()], [[c], []], JSON.stringify(rest));
+  }
+});
+
+test("beside a pinned tab, unpinned tabs that close already do not count as shown", () => {
+  const { press, win, a, b, c, removed, asked_ids } = close_setup();
+  Object.assign(a, { hidden: false, pinned: true });
+  win.gBrowser["tabs"] = [a, b, c, tab_in(win.gBrowser, { closing: true })];
+  press("d");
+  assert.deepEqual([removed, asked_ids().length], [[], 1]);
+});
+
+test("d on a pinned tab closes it natively beside another pinned one, and asks when it is the last shown tab", () => {
+  const beside = close_setup();
+  Object.assign(beside.a, { hidden: false, pinned: true });
+  Object.assign(beside.c, { pinned: true });
+  beside.press("d");
+  assert.deepEqual([beside.removed, beside.asked_ids()], [[beside.c], []]);
+  const alone = close_setup();
+  Object.assign(alone.c, { pinned: true });
+  alone.press("d");
+  assert.deepEqual([alone.removed, alone.asked_ids().length], [[], 1]);
+});
+
 test("a shown tab that is closing already does not count as shown", () => {
   const { press, a, removed, asked_ids } = close_setup();
   Object.assign(a, { hidden: false, closing: true });
