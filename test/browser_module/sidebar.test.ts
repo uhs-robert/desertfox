@@ -3228,3 +3228,55 @@ test("with no marks d still closes the focused tab, and the module says the stri
   const hello = env.firefox.hello() as { b?: string } | undefined;
   assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-6) ?? "0", 16) & 0x1) !== 0, "bit 20 is missing from the hello");
 });
+
+// ---- The window keys (the core's `window_keys`), whose listener comes before the sidebar's own.
+
+const WINDOW_KEYS = [{ key: "<A-h>", op: "pane.focus_toward", direction: "left" }];
+// The fake window's own files see it through another object than the sidebar does, which Firefox does not do. The core listens with the sidebar's.
+const same_window = (source: string) => source.replace("        listen_window_keys(win);\n", "        listen_window_keys([...Services.wm.getEnumerator(null)][0]);\n");
+function window_key_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = once_setup({ core_patch: same_window, ...options });
+  const moves: string[] = [];
+  (env.core as unknown as { define_window_op(op: string, run: (win: unknown, direction: string) => unknown): void }).define_window_op("pane.focus_toward", (_win, direction) => (moves.push(direction), { ok: true }));
+  return { ...env, moves, chord: () => env.press("h", { altKey: true }) };
+}
+
+test("a window key ends the sidebar's one-shot walk and its held first keys without acting, and moves", async () => {
+  const env = window_key_setup({ written: state({ tree: E_TREE, window_keys: WINDOW_KEYS }) });
+  const { panel_doc, focus, press, held, moves, chord, runs, typed, run_timers } = env;
+  focus(panel_row(panel_doc));
+  press("e");
+  assert.equal(held(), "sidebar_once");
+  const event = chord();
+  assert.ok(event.prevented && !event.stopped);
+  assert.deepEqual([held(), moves], [undefined, ["left"]]);
+  press("J", { shiftKey: true });
+  await settle();
+  assert.deepEqual(runs(), [], "the J after the chord is no eJ");
+  press("g");
+  chord();
+  press("g");
+  run_timers();
+  assert.deepEqual(typed, [], "the g before the chord made no gg");
+  assert.deepEqual(moves, ["left", "left"]);
+});
+
+test("a window key keeps the hold of a sidebar key that opens the command line, and moves nothing", () => {
+  const { panel_doc, focus, press, held, moves, chord } = window_key_setup({ written: state({ tree: { children: { ":": "forward" }, line_keys: [":"] }, window_keys: WINDOW_KEYS }) });
+  focus(panel_row(panel_doc));
+  press(":");
+  assert.equal(held(), "sidebar_once");
+  const event = chord();
+  assert.ok(event.prevented && !event.stopped);
+  assert.deepEqual([held(), moves], ["sidebar_once", []]);
+});
+
+test("a panel's search box and the vertical strip give a window key up too", () => {
+  const panel = window_key_setup({ written: state({ window_keys: WINDOW_KEYS }) });
+  panel.focus(make_node(panel.panel_doc, "input", { type: "search" }));
+  assert.ok(panel.chord().prevented);
+  const strip = window_key_setup({ written: state({ window_keys: WINDOW_KEYS }), vertical: true });
+  strip.focus(strip.strip_tabs[0]!);
+  assert.ok(strip.chord().prevented);
+  assert.deepEqual([panel.moves, strip.moves], [["left"], ["left"]]);
+});

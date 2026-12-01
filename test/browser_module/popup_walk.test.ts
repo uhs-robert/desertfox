@@ -488,7 +488,7 @@ test("a window already open at start is attached once, even when its open notice
   const walk = setup();
   // The browser window was open when the feature started, so the enumerator gave it.
   const before = walk.browser.root.count();
-  assert.equal(before, 1);
+  assert.equal(before, 2, "the walk's listener and the core's window key listener");
   walk.notify_open(walk.browser.win);
   assert.equal(walk.browser.root.count(), before);
   walk.browser.show(popup("menupopup"));
@@ -580,7 +580,7 @@ test("a walk that fails to start logs one line and leaves the core and its keys 
   assert.equal(core.status().active, true);
   browser.focus(tab.browser as Node);
   browser.show(popup("menupopup"));
-  assert.equal(browser.root.count(), 0, "the failed walk left a listener");
+  assert.equal(browser.root.count(), 1, "the failed walk left a listener beside the core's window key listener");
   assert.ok(browser.press("J").prevented, "the core stopped taking its keys");
 });
 

@@ -65,7 +65,7 @@ import { create_tab_insert } from "./tab_insert.ts";
 import { ask_item_start, create_tab_item } from "./tab_item.ts";
 import { mode_step_sender, tab_steps } from "./tab_steps.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, SLOT_TABLE_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import { attach_browser_module, browser_module_call, read_module_hello } from "./browser_module_call.ts";
+import { attach_browser_module, browser_module_call, module_holds_window_keys, read_module_hello } from "./browser_module_call.ts";
 import type { CheckedArgs } from "../shared/command.ts";
 import { create_register_read, create_run_without_page, read_module_headings } from "./browser_module_page_keys.ts";
 import { create_line_hints } from "./browser_module_line_hints.ts";
@@ -75,7 +75,7 @@ import { chrome_hints } from "../commands/hint_browser.ts";
 import { arm_sidebar_once, create_browser_module, take_held_keys, read_bar_config, module_setting_on, stored_setting_on } from "./browser_module.ts";
 import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
-import type { CompiledKeymap } from "../shared/prefix_tree.ts";
+import { shown_keymap } from "../shared/window_table.ts";
 import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
 import { create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
@@ -250,6 +250,11 @@ wire_repeat({
     router.run({ invocations, mode: ctx.mode, frame_id: ctx.frame_id, ...(ctx.tab_id === undefined ? {} : { sender_tab_id: ctx.tab_id }), ...(ctx.from_page && { from_page: true }) }),
 });
 const font_names = create_font_names({ storage: browser.storage.local, host_fonts: () => native_host.list_fonts().catch(missing_host_as_undefined), measure: canvas_measure });
+// The stored keymap as a list of keys shows it, with or without a module that takes the window table.
+const listed_keymap = async () => {
+  const keymap = current_keymap(await stored_keymap(browser.storage.local));
+  return keymap && shown_keymap(keymap, await module_holds_window_keys());
+};
 const cmdline = create_cmdline_service({
   storage: browser.storage.local,
   tickets: browser.storage.session,
@@ -267,7 +272,7 @@ const cmdline = create_cmdline_service({
     const settings = effective_settings(config.settings);
     return { commands: registry.list().map(command_meta), help_ids: [...built_in_ids], command_aliases: config.command_aliases, theme_names: Object.keys(config.local_themes ?? {}).filter((name) => !built_in_theme_names().includes(name)), font_names: await refused_as(font_names.read(), []), prompt: settings.cmdline_prompt, all_windows: settings.completion_all_windows, statusbar_widgets: settings.statusbar_widgets };
   },
-  key_text: async (mode) => line_key_text(current_keymap(await stored_keymap(browser.storage.local)), registry.list().map(command_meta), mode),
+  key_text: async (mode) => line_key_text(await listed_keymap(), registry.list().map(command_meta), mode),
 });
 
 const frame_cue = create_frame_cue({
@@ -541,8 +546,7 @@ if (browser.omnibox) {
     show_refusal: router_deps.show_refusal,
     completer: async () => {
       const config = await get_config();
-      const keymap = (await browser.storage.local.get(COMPILED_KEYMAP_STORAGE_KEY))[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined;
-      return build_completer({ commands: registry.list().map(command_meta), command_aliases: config.command_aliases, sources: await router_deps.get_enum_sources(), search_engines: config.search_engines, keymap });
+      return build_completer({ commands: registry.list().map(command_meta), command_aliases: config.command_aliases, sources: await router_deps.get_enum_sources(), search_engines: config.search_engines, keymap: await listed_keymap() });
     },
     record_history: cmdline.record,
   });

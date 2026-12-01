@@ -1397,6 +1397,16 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     try {
       core.on_shut_down(stop_all);
+      // A window key drops what the sidebar holds half typed. A key that opens the command line keeps its hold until the line has the focus.
+      core.on_window_key?.((win) => {
+        const record = records.get(win);
+        if (!record) return false;
+        if (onces.get(win)?.waiting) return true;
+        drop_held(record);
+        end_once(win);
+        retell_pending(win);
+        return false;
+      });
       if (!once_missing) {
         core.register_kind("sidebar.normal_once", arm_once);
         // A new DesertFox knows nothing of a sequence typed for the one before.

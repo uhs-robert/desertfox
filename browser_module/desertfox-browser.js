@@ -30,10 +30,12 @@
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
 //   copy_text(text, win)       Copies text to the clipboard through the clipboard helper. A private window's copy is marked sensitive, which Firefox treats as private data.
 //   private_load_context(win)  The window's nsILoadContext when the window is private, else null. `Transferable.init` takes it, so a clipboard copy from a private window is marked private. `win` is a chrome window or a page's window.
+//   define_window_op(op, run)  In the sandbox: run a window key of `op` (WINDOW_KEY_OPS below). run(win, direction) gives { ok } or { ok: false, notice }, at once, with a checked direction. The first one per op stays. While no feature defines the op of a row, its chord keeps what Firefox does with it.
+//   on_window_key(fn)          In the sandbox: fn(win) runs when the core takes a window key in `win`, before it acts. The feature drops what it holds half typed there, and returns true to keep the window's keys: the chord is then spent and moves nothing.
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURE_BITS below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
-//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, walk(context, options)? }. walk backs key_walk below. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
+//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
 //                              `row_runs` whether a single-key row would run the key, `in_field` false here, `insert_keys` the state's insert table as a Map of key token to command id, or undefined. It returns true when it took the key (the core then stops it), false to leave it to the page, undefined to let the rows decide.
 //                              field_key gets the same context, with `in_field` true, for a key typed while a text field has the focus (the one predicate is in_field below). It is the one place that decides which keys a field does not give the page. It returns true to take the key and anything else to leave it to the page, and the rows never run in a field.
@@ -208,7 +210,7 @@
     const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
     const MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
-    const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "page_no_next", "page_no_previous"];
+    const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous"];
     const ZOOM_STEPS = ["in", "out", "reset"];
     const MAX_ZOOM_TIMES = 10;
     const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
@@ -216,6 +218,10 @@
     const MAX_NOTICE_COUNT = 1000000;
     const MAX_NOTICE_COUNTS = 6;
     const TAB_RANGE_KEY_KINDS = ["move", "act", "end"];
+    const WINDOW_KEY_OPS = ["pane.focus_toward"];
+    const MAX_WINDOW_KEYS = 16;
+    // The pane level the hello says as `p` while a feature runs the window keys.
+    const PANE_LEVEL = 1;
     const KEYMAP_MODE_OPS = { popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"] };
     const EXTENSION_TO_MODULE_KINDS = {
       page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
@@ -373,7 +379,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)), keymap_modes: read_keymap_modes(value.keymap_modes) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys) };
     }
 
     // keymap_modes_of: per mode, rows of 1 to MAX_SEQUENCE_KEYS key tokens with an op of that mode's own list, frozen, so a feature that gets them cannot change the state. A row with an op this version does not know is skipped. A bad table leaves that mode out, and its surface keeps the fixed keys. A name not on the list is ignored.
@@ -464,6 +470,20 @@
       return rows;
     }
 
+    // window_keys_of: a bad table takes no chord and leaves the rest of the state alone. A row with an op or a direction this version does not know is skipped, so a newer extension can send more.
+    const WINDOW_CHORD = /^<(?:AC?|C)S?-[^\s\p{Cc}\p{Cf}]{1,20}>$/u;
+    function read_window_keys(value) {
+      const rows = new Map();
+      if (!Array.isArray(value) || value.length > MAX_WINDOW_KEYS) return rows;
+      const seen = new Set();
+      for (const row of value) {
+        if (!is_record(row) || typeof row.key !== "string" || !WINDOW_CHORD.test(row.key) || seen.has(row.key)) return new Map();
+        seen.add(row.key);
+        if (WINDOW_KEY_OPS.includes(row.op) && PANE_FOCUS_DIRECTIONS.includes(row.direction)) rows.set(row.key, Object.freeze({ op: row.op, direction: row.direction }));
+      }
+      return rows;
+    }
+
     // sidebar_keys_of: a bad table leaves the sidebar without keys and the rest of the state alone. Each row's key prefix maps to { prefix: true }.
     const read_sidebar_keys = (value) => read_key_rows(value, (row) => (typeof row.id === "string" ? { id: row.id } : undefined));
 
@@ -504,6 +524,9 @@
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();
+    // The features that run a window key, by op, and those that hear of one.
+    const window_ops = new Map();
+    const window_key_listeners = [];
 
     // Bit n sets bit n & 3 of hex digit n >> 2, counted from the right.
     function bits_hex(indices) {
@@ -521,7 +544,7 @@
       const codes = features.filter((name) => Object.hasOwn(HELLO_FEATURES, name)).map((name) => HELLO_FEATURES[name]);
       // A rewrite for a flag is no new hello: the extension sends the DevTools table once per matched hello, so a feature must keep what it has.
       if (!again) for (const fn of hello_listeners) fn();
-      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }) });
+      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }), ...(window_ops.size > 0 && { p: PANE_LEVEL }) });
     }
 
     function take_back_hello() {
@@ -753,6 +776,150 @@
       run_watched(row.id, command, { window: win, browser: page.browser, tab, args, repeat: event.repeat });
       event.preventDefault();
       event.stopPropagation();
+    }
+
+    // ---- The window keys: the chords of the state's `window_keys`, taken from the page, text fields, Firefox's own UI, the sidebar and docked DevTools alike.
+
+    // On macOS Option types a character (Option+H is a dot), or a dead key, so the letter or digit of an Option chord comes from the key's place. A character of ASCII is text the user types, such as the @ of Option+L on a German keyboard.
+    const MAC_OPTION_KEY = /^(?:Key([A-Z])|Digit(\d))$/;
+    function window_token(event) {
+      const place = event.altKey && !/^[ -~]$/.test(event.key) && Services.appinfo?.OS === "Darwin" ? MAC_OPTION_KEY.exec(event.code) : null;
+      if (!place) return token_of(event);
+      const { code, shiftKey, ctrlKey, altKey, metaKey } = event;
+      return token_of({ key: place[1]?.toLowerCase() ?? place[2], code, shiftKey, ctrlKey, altKey, metaKey });
+    }
+
+    // The page with the focus asked for its keys: ignore mode, pass-next on a page the module handles, and an about: page whose site rules turn DesertFox off. Such a page must have a way to get every key.
+    function page_keeps_keys(win, state, page) {
+      const tab = win.gBrowser.getTabForBrowser(page.browser);
+      if (state.tabs.get(String(tab_id_of(tab)))?.mode === "ignore" || address_entry(state, win, page.browser)?.off) return true;
+      return key_taker?.ignores?.(page.browser) === true || key_taker?.passes_next?.(page.browser) === true;
+    }
+
+    // The element a key was typed in, then each shadow host and frame around it.
+    function* nodes_around(target) {
+      for (let node = target, depth = 0; node && depth < 16; depth++) {
+        yield node;
+        node = node.getRootNode?.()?.host ?? node.ownerDocument?.defaultView?.browsingContext?.embedderElement;
+      }
+    }
+
+    // A prompt of Firefox (a login, an alert, the print dialog) keeps the focus until it is answered, so no chord moves the focus behind one. A tab's prompts mark its browser, and a sidebar's own prompt holds the focus.
+    function prompt_has_keys(win, target) {
+      if (win.gDialogBox?.isOpen === true || win.gBrowser.selectedBrowser?.hasAttribute?.("tabDialogShowing") === true) return true;
+      return [...nodes_around(target)].some((node) => node.ownerDocument === win.document && node.closest?.(".dialogFrame"));
+    }
+
+    // An open menu or walking panel takes the window's keys wherever the focus is. Any other panel (the module's command line, an add-on's popup) has them while it holds the focus.
+    function popup_has_keys(win, target) {
+      if ([...nodes_around(target)].some((node) => node.closest?.("panel, menupopup"))) return true;
+      for (const doc of new Set([win.document, target?.ownerDocument])) {
+        for (const popup of doc?.querySelectorAll?.("menupopup, panel") ?? []) {
+          if ((popup.state === "open" || popup.state === "showing") && (popup.localName === "menupopup" ? !leaves_keys_to_field(popup) : walking_panel(popup))) return true;
+        }
+      }
+      return false;
+    }
+
+    // Ends every sequence half typed in the window, so a key after the move starts anew. Returns whether a feature keeps the window's keys: a hint session, a mode, the print dialog.
+    const DEVTOOLS_MODE_OWNERS = ["devtools_once", "devtools_hints", "devtools_visual"];
+    function ends_half_typed(win, event) {
+      key_taker?.reset(win);
+      let kept = false;
+      for (const listener of window_key_listeners) {
+        try {
+          if (listener(win) === true) kept = true;
+        } catch (error) {
+          log_once(`a feature failed to drop its keys for a window key: ${error}`);
+        }
+      }
+      // A held prefix, a one-shot walk, the hints and visual mode in DevTools end on a chord that reaches their feature. With no token no row and no chord of it answers.
+      const holder = key_holders.get(win);
+      const devtools_waits = DEVTOOLS_MODE_OWNERS.includes(holder) || (holder === undefined && key_in_devtools(win, event.originalTarget ?? event.target));
+      if (devtools_claim && devtools_waits && event.key !== "Escape") devtools_claim({ window: win, event, token: null });
+      return kept || key_holders.has(win);
+    }
+
+    // The chord is spent but goes on with its default prevented, so neither the page nor a Firefox shortcut or menu acts on it. Firefox's menu bar must see a key after Alt, or it reads Alt as pressed alone and opens.
+    // Where a feature keeps the window's keys the chord is spent too: the Firefox shortcut under it would switch tabs there.
+    function on_window_key(win, event) {
+      if (window_ops.size === 0 || !event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !win.gBrowser) return;
+      if (!event.ctrlKey && !event.altKey) return;
+      const token = window_token(event);
+      const state = token === null ? undefined : state_for(win);
+      const row = state?.window_keys.get(token);
+      const run = row && window_ops.get(row.op);
+      if (!run) return;
+      const target = event.originalTarget ?? event.target;
+      const page = page_of(win, event.target);
+      if (page && page_keeps_keys(win, state, page)) return;
+      if (event.repeat || key_taker?.holds_line?.(win) === true || key_taker?.replays?.(win) === true || popup_has_keys(win, target) || ends_half_typed(win, event) || prompt_has_keys(win, target)) return event.preventDefault();
+      if (toolbox_place(win, target) !== undefined) {
+        event.preventDefault();
+        return after_keydown(win, () => notice_refusal(win, run(win, row.direction)));
+      }
+      const macro_tab_id = page ? recording_tab_id(win, page.browser) : undefined;
+      const result = run(win, row.direction);
+      // After the move, so one that throws leaves the chord to what it ran before.
+      event.preventDefault();
+      if (result?.ok === true && macro_tab_id !== undefined) send_or_log("macro.step", { keys: token, count: 0, tab_id: macro_tab_id });
+      notice_refusal(win, result);
+    }
+
+    function notice_refusal(win, result) {
+      if (result?.ok !== true) send_or_log("notice.show", { tab_id: tab_id_of(win.gBrowser.selectedTab), notice: MODULE_NOTICE_IDS.includes(result?.notice) ? result.notice : "pane_stayed" });
+    }
+
+    // The console's editor takes the focus back when it loses it before its own keydown listener ran, even for a prevented key. The system group comes last in the same dispatch, also after a stopped key, so no later key overtakes the move. A timer gives no such order.
+    function after_keydown(win, move) {
+      const move_or_log = () => {
+        try {
+          move();
+        } catch (error) {
+          log_once(`a window key moved nothing after an error: ${error}`);
+        }
+      };
+      win.windowRoot.addEventListener("keydown", move_or_log, { mozSystemGroup: true, once: true });
+    }
+
+    function send_or_log(kind, args) {
+      const sent = core.send(kind, args);
+      if (!sent.ok) log_once(`${kind} was not sent: ${sent.problem}`);
+    }
+
+    // The tab a window key goes to the macro from: a macro records only what starts in a page, in a window of its privacy. Read before the move, which can select another tab.
+    function recording_tab_id(win, browser) {
+      const tree = core.walk_tree(win);
+      const records = PrivateBrowsingUtils.isWindowPrivate(win) ? tree?.records_private_keys : tree?.records_keys;
+      return records === true ? tab_id_of(win.gBrowser.getTabForBrowser(browser)) : undefined;
+    }
+
+    // The listener sits on the window root, which hears a key before the window, and it must come before the features' listeners there: a sequence the sidebar holds would take the chord. They attach as a window loads, and the loader runs this file in a window only later, so the core watches for windows itself.
+    const window_key_roots = new Map();
+    function listen_window_keys(win) {
+      if (shut || window_key_roots.has(win) || !win.windowRoot) return;
+      const root = win.windowRoot;
+      const keydown = (event) => {
+        try {
+          on_window_key(win, event);
+        } catch (error) {
+          log_once(`a window key was left alone after an error: ${error}`);
+        }
+      };
+      root.addEventListener("keydown", keydown, true);
+      window_key_roots.set(win, () => root.removeEventListener("keydown", keydown, true));
+    }
+    function unlisten_window_keys(win) {
+      window_key_roots.get(win)?.();
+      window_key_roots.delete(win);
+    }
+    function on_window_change(win, topic) {
+      try {
+        if (topic === "domwindowopened") listen_window_keys(win);
+        else unlisten_window_keys(win);
+      } catch (error) {
+        log_once(`a window was left without window keys after an error: ${error}`);
+      }
     }
 
     // Drops the focus from the text field of a page the key was typed in. Returns whether a field lost it.
@@ -1382,6 +1549,10 @@
       Management.on("ready", on_ready);
       undo.push(() => Management.off("ready", on_ready));
       undo.push(() => listening.stop());
+      for (const topic of ["domwindowopened", "domwindowclosed"]) {
+        Services.obs.addObserver(on_window_change, topic);
+        undo.push(() => Services.obs.removeObserver(on_window_change, topic));
+      }
       listen(desertfox());
       if (enabled_by_pref()) activate();
     } catch (error) {
@@ -1421,6 +1592,7 @@
           }
         };
         const unload = () => detach(win);
+        listen_window_keys(win);
         win.addEventListener("keydown", keydown, true);
         win.addEventListener("unload", unload, { once: true });
         windows.set(win, () => {
@@ -1512,6 +1684,15 @@
       },
       watch_session(keys, watcher) {
         for (const key of keys) session_watchers.set(key, [...(session_watchers.get(key) ?? []), watcher]);
+      },
+      define_window_op(op, run) {
+        if (!WINDOW_KEY_OPS.includes(op) || window_ops.has(op) || typeof run !== "function") return log_once(`a window key op ${op} was refused`);
+        window_ops.set(op, run);
+        const extension = desertfox();
+        if (extension && hello_for.has(extension)) say_hello(extension, true);
+      },
+      on_window_key(fn) {
+        if (typeof fn === "function") window_key_listeners.push(fn);
       },
       log_once,
       set_hello_flag(name, on) {
@@ -1779,6 +1960,7 @@
           }
         }
         for (const win of [...windows.keys()]) detach(win);
+        for (const win of [...window_key_roots.keys()]) unlisten_window_keys(win);
         for (const step of undo) step();
         active = false;
         shut = true;
@@ -1812,6 +1994,7 @@
     }
 
     function detach(win) {
+      unlisten_window_keys(win);
       windows.get(win)?.();
       windows.delete(win);
     }
