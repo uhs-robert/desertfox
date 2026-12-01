@@ -1607,6 +1607,10 @@ test("a frame script that loads in a parent-process tab before the tab has a mes
   const run = start_on({ ...LOGINS, parent_tab: true }, build);
   assert.equal(typeof (run.child.global.desertfox_content_page_rules as { page_of?: unknown } | undefined)?.page_of, "function");
   assert.equal(run.child.listening(), 0);
+  // `listening` counts DOM listeners only: the copy still holds its message listeners, so ask it directly and look at what it sent.
+  run.child.ask("collect", { req: 1, inner: 10, kind: "logins", action: "follow" });
+  await run.flush();
+  assert.equal(run.child.sent.length, 0, "a copy loaded before the manager answered");
   run.child.docShell.messageManager = {};
   run.child.load_again();
   const { pick } = await labelled(run, 5);
