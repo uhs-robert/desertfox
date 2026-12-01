@@ -168,3 +168,27 @@ test("a close that ends during the read of the tabs still counts", async () => {
   assert.equal(await second, "ends_workspace");
   assert.deepEqual(asked, ["1,2"]);
 });
+
+test("a close of a hidden tab that begins during the read of the tabs counts, so its workspace is not the one shown next", async () => {
+  const tabs = [tab(1, { active: true }), hidden(2), hidden(3)];
+  let answer_first_read = () => {};
+  const first_read = new Promise<void>((resolve) => (answer_first_read = resolve));
+  let reads = 0;
+  const asked: string[] = [];
+  const { before_close } = create_last_tab({
+    tabs_of: async () => {
+      reads += 1;
+      if (reads === 1) await first_read;
+      return tabs;
+    },
+    show_another: async (_window_id, closing) => (asked.push(closing.toSorted().join(",")), true),
+  });
+  const last_shown = before_close(1, [1], async (outcome) => outcome);
+  const other = held_close();
+  const waiting = before_close(1, [3], other.run);
+  answer_first_read();
+  assert.equal(await last_shown, "ends_workspace");
+  assert.deepEqual(asked, ["1,3", "1,3"], "the close of 3 asks too, as tab 1 is closing");
+  other.resolve();
+  await waiting;
+});
