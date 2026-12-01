@@ -7,6 +7,7 @@ import { compile_config } from "../src/background/compile.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../src/shared/keys/default_keymap.ts";
 import { registry } from "../src/shared/registry/builtin.ts";
+import { send_key, type SendKeyArgs } from "../src/content/lib/send_key.ts";
 import type { TreeBranch, TreeLeaf, TreeNode } from "../src/shared/prefix_tree.ts";
 
 const compiled = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: {} });
@@ -33,6 +34,18 @@ test("normal mode: j and k send an arrow when a list item has the focus, and fal
     assert.equal(sent(leaf)[1], arrow);
     assert.match(leaf.when_present ?? "", /role=option.*role=menuitem.*role=listbox.*role=menu/);
     assert.deepEqual([leaf.otherwise?.steps[0]?.invocation.id, leaf.otherwise?.steps[0]?.invocation.args], ["scroll.lines", { count }]);
+  }
+});
+
+test("normal mode: j and k send their arrow keydown to the focused list item, where the site's own script moves the selection", () => {
+  for (const [key, arrow, key_code] of [["j", "ArrowDown", 40], ["k", "ArrowUp", 38]] as const) {
+    const invocation = leaf_of("normal", key).steps[0]!.invocation;
+    assert.equal(invocation.id, "page.send_key");
+    const log: string[] = [];
+    const menu_item = { dispatchEvent: (event: Event) => (log.push(`${event.type} ${(event as unknown as KeyboardEvent).key} ${(event as unknown as KeyboardEvent).keyCode}`), true) } as unknown as EventTarget;
+    const doc = { querySelector: () => null, activeElement: menu_item };
+    send_key(doc, invocation.args as unknown as SendKeyArgs, (type, init) => ({ type, key: init.key, keyCode: init.keyCode }) as unknown as Event);
+    assert.deepEqual(log, [`keydown ${arrow} ${key_code}`, `keyup ${arrow} ${key_code}`], key);
   }
 });
 

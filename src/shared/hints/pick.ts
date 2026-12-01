@@ -18,6 +18,8 @@ export type KeyOutcome =
   | { kind: "rotate"; back: boolean }
   // Space in label mode: the run turns rapid on, or off when it is on.
   | { kind: "rapid" }
+  // `r` with nothing typed, where no label starts with it: the run reads the page again. A run that cannot, or whose letters hold `r`, ignores it.
+  | { kind: "reload" }
   // The key was taken. `picked` is the index of a completed label, or of the hint that text mode picked.
   // `text` is set only in text mode: what was typed, and `active` the best match, the one Enter picks.
   | { kind: "handled"; typed: string; still_possible_: number[]; picked?: number; text?: string | undefined; active?: number | undefined };
@@ -85,7 +87,10 @@ export function create_picker(labels: readonly string[], texts: () => readonly (
     const next = typed + token.toLowerCase();
     const { still_possible_, complete } = narrow(labels, next);
     // A letter that continues no label is taken and dropped, so a slip does not leak into the page.
-    if (still_possible_.length === 0) return physical ? on_label_token(physical) : label_outcome();
+    if (still_possible_.length === 0) {
+      if (next === "r") return { kind: "reload" };
+      return physical ? on_label_token(physical) : label_outcome();
+    }
     typed = next;
     return label_outcome(complete);
   }

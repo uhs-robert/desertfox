@@ -191,20 +191,21 @@ const BASE_SECTIONS: KeymapConfig = {
     eN: { id: "pane.split", args: { with: "next" } },
     eu: { id: "pane.unsplit" },
     ex: { id: "pane.close_both" },
-    "e<": { id: "pane.resize", args: { direction: "narrow" } },
-    "e>": { id: "pane.resize", args: { direction: "widen" } },
+    "e<": { id: "pane.resize", args: { direction: "narrow" }, label: "Shrink pane" },
+    "e>": { id: "pane.resize", args: { direction: "widen" }, label: "Grow pane" },
+    "e-": { id: "pane.resize", args: { direction: "shorter" }, label: "Shrink pane height" },
+    "e+": { id: "pane.resize", args: { direction: "taller" }, label: "Grow pane height" },
     "e=": { id: "pane.equalize" },
     eh: { id: "pane.focus_side", args: { direction: "left" }, label: "Focus left" },
     el: { id: "pane.focus_side", args: { direction: "right" }, label: "Focus right" },
     ej: { id: "pane.focus_side", args: { direction: "down" }, label: "Focus down" },
-    ek: { id: "pane.focus", args: { region: "page" }, label: "Focus page" },
+    ek: { id: "pane.focus_side", args: { direction: "up" }, label: "Focus up" },
     ee: { id: "pane.focus", args: { region: "sidebar" }, label: "Focus sidebar" },
     eD: { id: "pane.focus", args: { region: "devtools" }, label: "Focus DevTools" },
     eH: { id: "pane.move", args: { direction: "left" }, label: "Move left" },
     eL: { id: "pane.move", args: { direction: "right" }, label: "Move right" },
     eJ: { id: "pane.move", args: { direction: "down" }, label: "Dock DevTools at the bottom" },
     gF: { id: "frame.exit" },
-    gB: { id: "hint.browser" },
     g0: { id: "tab.goto", args: { index: 1 }, label: "First tab" },
     g$: { id: "tab.goto", args: { index: -1 }, label: "Last tab" },
     T: { id: "tab.switch", prompt: { param: "tab" } },
@@ -218,7 +219,6 @@ const BASE_SECTIONS: KeymapConfig = {
     gx0: { id: "tab.close", args: { side: "all_before" }, label: "Close tabs before this one" },
     gx$: { id: "tab.close", args: { side: "all_after" }, label: "Close tabs after this one" },
     u: { id: "tab.undo_close" },
-    "<A-p>": { id: "tab.pin" },
     "<A-m>": { id: "tab.mute" },
 
     // The a group works on the page's video and audio, in every frame. `A` types the rest of a media command.
@@ -244,8 +244,7 @@ const BASE_SECTIONS: KeymapConfig = {
     td: { id: "tab.duplicate" },
     tm: { id: "tab.move", prompt: { param: "tab" } },
     tM: { id: "cmdline.open", args: { text: "tab.move --offset=" }, label: "Move tab by an offset" },
-    tn: { id: "tab.next" },
-    tp: { id: "tab.prev" },
+    tp: { id: "tab.pin" },
     ta: { id: "tab.goto_audible" },
     t0: { id: "tab.goto", args: { index: 1 }, label: "First tab" },
     "t$": { id: "tab.goto", args: { index: -1 }, label: "Last tab" },
@@ -280,7 +279,7 @@ const BASE_SECTIONS: KeymapConfig = {
     WD: { id: "tab.detach" },
     Wh: { id: "hint.run", args: { action: "window" }, label: "Click element in new window" },
     Wu: { id: "window.undo_close" },
-    // The w group works on workspaces. `wm` joins in a later change.
+    // The w group works on workspaces.
     ww: { id: "workspace.open", prompt: { param: "name" } },
     w1: { id: "workspace.slot", args: { slot: 1 }, label: "Workspace 1" },
     w2: { id: "workspace.slot", args: { slot: 2 }, label: "Workspace 2" },
@@ -294,6 +293,11 @@ const BASE_SECTIONS: KeymapConfig = {
     wn: { id: "workspace.new" },
     wr: { id: "workspace.rename", prompt: { param: "name" } },
     wx: { id: "workspace.close" },
+    wm: { id: "workspace.move", prompt: { param: "name" } },
+    "w<": { id: "workspace.shift", args: { direction: "earlier" }, label: "Move workspace earlier" },
+    "w>": { id: "workspace.shift", args: { direction: "later" }, label: "Move workspace later" },
+    ws: { id: "workspace.number", prompt: { param: "number" }, label: "Give the workspace a number" },
+    wl: { id: "workspace.last", label: "Switch to the previous workspace" },
     U: { id: "window.undo_close" },
 
     yy: { id: "copy.url", args: { format: "plain" } },
@@ -321,6 +325,8 @@ const BASE_SECTIONS: KeymapConfig = {
     P: { id: "open.clipboard", args: { where: "tab" } },
     pr: { id: "page.print" },
     ps: { id: "page.save_pdf" },
+    pc: { id: "page.screenshot" },
+    pC: { id: "page.screenshot", args: { scope: "page" }, label: "Screenshot full page" },
     ba: { id: "bookmark.add", prompt: { param: "url", prefill: { from: "current_url" } }, label: "Add bookmark, edit URL" },
     bA: { id: "bookmark.add", prompt: { param: "folder" }, label: "Add bookmark, pick folder" },
     be: { id: "bookmark.edit_url", prompt: { param: "url", prefill: { from: "current_url" } }, label: "Edit bookmark address" },
@@ -349,9 +355,6 @@ const BASE_SECTIONS: KeymapConfig = {
     zb: { id: "scroll.align", args: { position: "bottom" } },
 
     "<S-Escape>": { id: "mode.set", args: { mode: "ignore" } },
-    "<S-Insert>": { id: "mode.set", args: { mode: "ignore" } },
-    "<AC-Escape>": { id: "mode.set", args: { mode: "ignore" } },
-    "<AC-`>": { id: "mode.set", args: { mode: "ignore" } },
     "<Escape>": { id: "mode.escape" },
     "<C-[>": { id: "mode.escape" },
     "<C-v>": { id: "mode.pass_next" },
@@ -362,7 +365,6 @@ const BASE_SECTIONS: KeymapConfig = {
     ",h": { id: "help.open" },
     ",s": { id: "help.open", args: { name: "settings" }, label: "Settings page" },
     ",t": { id: "settings.toggle", prompt: { param: "name" } },
-    ",i": { id: "mode.set", args: { mode: "ignore" } },
     ",,": { id: "open.anything", prompt: { param: "query" }, label: "Find anything" },
     ",b": { id: "page.blur" },
     ",e": { id: "pane.focus", args: { region: "sidebar" }, label: "Focus the sidebar" },
@@ -406,6 +408,7 @@ const BASE_SECTIONS: KeymapConfig = {
     ";a": { id: "hint.run", args: { filter: "every" }, label: "Click every element", variant_label: "Every element" },
     ";t": { id: "hint.run", args: { filter: "prose" }, label: "Click text", variant_label: "Text" },
     ";s": { id: "hint.run", args: { action: "grab_swipe", filter: "swipeable" }, label: "Swipe a carousel or slider with the keys" },
+    ";S": { id: "hint.run", args: { action: "screenshot", filter: "blocks" }, label: "Screenshot an element" },
     ";i": { id: "hint.run", args: { filter: "inputs" }, label: "Click input", variant_label: "Input" },
     ";l": { id: "hint.run", args: { filter: "links" }, label: "Click link", variant_label: "Link" },
     ";I": { id: "hint.run", args: { filter: "images" }, label: "Open image in new tab", variant_label: "Image" },
@@ -428,6 +431,7 @@ const BASE_SECTIONS: KeymapConfig = {
     ";fs": { id: "hint.run", args: { action: "focus", filter: "scrollable" }, label: "Focus scroll box" },
     ";fe": { id: "page.focus_input", label: "Main input" },
     ";fh": { id: "hint.run", args: { action: "focus", filter: "headings" }, label: "Focus heading" },
+    ";c": { id: "hint.browser" },
     ";m": { id: "hint.run", args: { filter: "media" }, label: "Play or pause media", variant_label: "Media" },
     ";M": { id: "hint.run", args: { action: "enter_media", filter: "media" }, label: "Start media mode at a video" },
     // `;g` and `;G` are modifiers, so these two keys are the draggable group under them: the filter letter `g` follows the modifier `g`.
@@ -452,6 +456,7 @@ const BASE_SECTIONS: KeymapConfig = {
     "<S-Tab>": { id: "hint.key", args: { key: "shift_tab" }, label: "Previous match, or turn overlapping labels back" },
     "<Enter>": { id: "hint.key", args: { key: "enter" }, label: "Pick the active match" },
     "<Space>": { id: "hint.key", args: { key: "space" }, label: "Rapid on or off (in label mode)" },
+    r: { id: "hint.key", args: { key: "reload" }, label: "Read the page again (in label mode)" },
   },
   cmdline: {
     "<Escape>": { id: "mode.escape" },
@@ -511,8 +516,14 @@ const BASE_SECTIONS: KeymapConfig = {
     "<A-j>": { id: "tab.next" },
     "<A-k>": { id: "tab.prev" },
     "<A-,>": { id: "browser.focus_page" },
-    "<A-l>": { id: "mode.site", args: { name: "arrow", toggle: true }, label: "Arrow mode" },
     "<A-o>": { id: "mode.normal_once", label: "One normal command" },
+  },
+  // The browser module takes these ahead of every other key. With no module, or one that does not take them, the `browser` chords above run.
+  window: {
+    "<A-h>": { id: "pane.focus_side", args: { direction: "left" }, label: "Focus left" },
+    "<A-j>": { id: "pane.focus_side", args: { direction: "down" }, label: "Focus down" },
+    "<A-k>": { id: "pane.focus_side", args: { direction: "up" }, label: "Focus up" },
+    "<A-l>": { id: "pane.focus_side", args: { direction: "right" }, label: "Focus right" },
   },
 };
 
@@ -550,7 +561,7 @@ const MEDIA_KEYS: ModeBindings = {
   i: media_action("info", undefined, "Show the time, speed, quality and volume"),
 };
 
-// The keys of item mode, which walks the list or grid of items that the finder reads (`src/content/item/finder.ts`). A site row binds the same keys with its own item selector in its `item` keymap. With no list on the page, j, k, h, l, gg and G scroll as the plain keys do. It takes the normal keys whose commands run in item mode (`MODE_PARENTS`), and any other key goes to the page. A taken key can make a free letter a prefix (`t` for `tn`), and then that letter no longer reaches the page. Media mode started here returns to item mode on Escape. The hints label the whole page, with the current item's targets first. `I` picks another list. `zt`, `zz` and `zb` go back to the current item and then scroll it to the top, middle or bottom.
+// The keys of item mode, which walks the list or grid of items that the finder reads (`src/content/item/finder.ts`). A site row binds the same keys with its own item selector in its `item` keymap. With no list on the page, j, k, h, l, gg and G scroll as the plain keys do. It takes the normal keys whose commands run in item mode (`MODE_PARENTS`), and any other key goes to the page. A taken key can make a free letter a prefix (`t` for `t0`), and then that letter no longer reaches the page. Media mode started here returns to item mode on Escape. The hints label the whole page, with the current item's targets first. `I` picks another list. `zt`, `zz` and `zb` go back to the current item and then scroll it to the top, middle or bottom.
 // The `hover` arg is the `item_hover` setting: compile drops it when the setting is off.
 const item_step = (direction: "down" | "up" | "left" | "right" | "first" | "last" | "next_section" | "prev_section", label: string) => ({ id: "page.item", args: { direction, hover: true }, label });
 const item_align = (position: "top" | "center" | "bottom", label: string) => [{ id: "page.item", args: { direction: "current" }, label }, { id: "scroll.align", args: { position } }];

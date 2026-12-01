@@ -7,6 +7,8 @@ import { compile_config } from "../src/background/compile.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import "../src/background/command_modules.ts";
 import { DEFAULT_KEYMAP } from "../src/shared/keys/default_keymap.ts";
+import { site_mode } from "../src/content/site_mode.ts";
+import { mode_site } from "../src/content/handlers/mode.ts";
 import { badge_state } from "../src/content/badge_state.ts";
 import { create_key_flow } from "../src/content/key_flow.ts";
 import { create_mode_state } from "../src/content/mode_state.ts";
@@ -189,4 +191,44 @@ test("a keymap bind that starts a mode no site row defines warns, and one that n
   });
   assert.ok(warnings.some((text) => /^normal: bind "gz" starts the site mode "ghost"/.test(text)), warnings.join("\n"));
   assert.equal(warnings.filter((text) => /starts the site mode/.test(text)).length, 1);
+});
+
+test("a browser chord that starts a mode no site row defines warns like a normal-mode bind", () => {
+  const { warnings } = compile_config({
+    config: { ...empty_config(), keymap: { browser: { "<A-y>": { id: "mode.site", args: { name: "ghost" } } } } },
+    default_keymap: DEFAULT_KEYMAP,
+    get_command: (command_id) => registry.get(command_id),
+    enum_sources: {},
+  });
+  assert.ok(warnings.some((text) => /^browser: bind "<A-y>" starts the site mode "ghost"/.test(text)), warnings.join("\n"));
+});
+
+test("set_ starts a mode, replaces the running one and ends it", () => {
+  site_mode.modes_ = { pick: { label: "PICK", tree: {} }, visual: { label: "VISUAL", tree: {} } };
+  let changes = 0;
+  site_mode.on_change_ = () => void changes++;
+  site_mode.set_("pick");
+  site_mode.set_();
+  assert.equal(site_mode.name_, undefined);
+  assert.equal(changes, 2);
+  site_mode.set_("visual");
+  site_mode.set_("pick");
+  assert.equal(site_mode.name_, "pick", "starting another mode replaces the running one");
+  site_mode.set_();
+  assert.equal(site_mode.name_, undefined);
+  site_mode.modes_ = undefined;
+  site_mode.on_change_ = () => {};
+});
+
+test("mode.site starts the mode and a second start changes nothing", async () => {
+  site_mode.modes_ = { pick: { label: "PICK", tree: {} } };
+  let changes = 0;
+  site_mode.on_change_ = () => void changes++;
+  await mode_site.run({ name: "pick" }, false);
+  await mode_site.run({ name: "pick" }, false);
+  assert.equal(site_mode.name_, "pick");
+  assert.equal(changes, 1);
+  await mode_site.run({ name: "off" }, false);
+  assert.equal(site_mode.name_, undefined);
+  site_mode.modes_ = undefined;
 });

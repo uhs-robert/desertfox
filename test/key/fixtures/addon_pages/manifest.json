@@ -1,0 +1,10 @@
+{
+  "manifest_version": 2,
+  "name": "Key test add-on pages fixture",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "key-test-addon-pages@desertfox.test" } },
+  "background": { "scripts": ["background.js"] },
+  "browser_action": { "default_title": "Fixture popup", "default_popup": "plain.html" },
+  "sidebar_action": { "default_title": "Fixture panel", "default_panel": "plain.html" },
+  "options_ui": { "page": "plain.html", "open_in_tab": false }
+}

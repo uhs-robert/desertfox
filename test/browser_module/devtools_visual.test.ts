@@ -514,6 +514,21 @@ test("a new hello drops the mode and its table, so a DesertFox that never pushes
   assert.equal(press("v", output).prevented, false, "no table of the new DesertFox");
 });
 
+test("a window key in the mode ends it, keeps the selection and moves the focus at once", async () => {
+  const { ready, press, output, console_doc, firefox, window } = started();
+  firefox.write_state({ ...STATE, window_keys: [{ key: "<A-k>", op: "pane.focus_toward", direction: "up" }] });
+  const core = firefox.Services.desertfox_browser_module as unknown as { define_window_op(op: string, run: (win: unknown, direction: string) => unknown): void };
+  const moves: string[] = [];
+  core.define_window_op("pane.focus_toward", (_win, direction) => (moves.push(direction), { ok: true }));
+  await ready();
+  press("v", output);
+  console_doc.selection.calls = [];
+  const chord = press("k", output, { altKey: true });
+  assert.ok(chord.prevented && !chord.stopped);
+  assert.deepEqual([moves, console_doc.selection.calls], [["up"], []]);
+  assert.equal(press("w", output).prevented, false, "the mode ended");
+});
+
 test("the pref off ends the mode", async () => {
   const { ready, press, output, firefox } = started();
   await ready();

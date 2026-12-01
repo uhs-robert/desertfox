@@ -1,7 +1,7 @@
 // One call from the extension to the browser module and its answer. `send` writes the request and returns its id. The module's reply comes back later through `hear`. Every command the extension starts on the module goes through `call`.
 import type { ModuleArgs, ModuleHello, ModuleReply, ModuleStatus } from "../shared/browser_module_protocol.ts";
 import { refused_as } from "../shared/swallow.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, EXTENSION_TO_MODULE_KINDS, validate_module_hello } from "../shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, EXTENSION_TO_MODULE_KINDS, takes_window_keys, validate_module_hello } from "../shared/browser_module_protocol.ts";
 
 export const NEEDS_MODULE = "Needs the browser module";
 export const MODULE_ANSWER_MS = 2000;
@@ -84,10 +84,17 @@ export function attach_browser_module(channel: Pick<ModuleCallDeps, "send" | "wi
   channel_withdraw = channel.withdraw;
 }
 
+async function read_module_status(): Promise<ModuleStatus | undefined> {
+  return (await browser.storage.session.get(BROWSER_MODULE_STATUS_STORAGE_KEY))[BROWSER_MODULE_STATUS_STORAGE_KEY] as ModuleStatus | undefined;
+}
+
+// Whether the connected module takes the keymap's window table, for the lists that show keys.
+export const module_holds_window_keys = async (): Promise<boolean> => takes_window_keys(await read_module_status());
+
 export const browser_module_call = create_module_call({
   send: (kind, args, on_id) => channel_send(kind, args, on_id),
   withdraw: (id) => channel_withdraw(id),
-  read_status: async () => (await browser.storage.session.get(BROWSER_MODULE_STATUS_STORAGE_KEY))[BROWSER_MODULE_STATUS_STORAGE_KEY] as ModuleStatus | undefined,
+  read_status: read_module_status,
   later: (run, ms) => {
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);

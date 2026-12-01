@@ -119,10 +119,11 @@ define("page.home", {
 // The search sits in the next_page bundle, which loads on the first run. It reads the top page and same-origin frames only: a frame of another site has its own script and the top page cannot see its links.
 define("page.follow", {
   label: "Follow page link",
-  intent: "Go to the next or previous page of a series. It takes a link marked rel next or prev first, then the link or button whose text best matches the next_patterns or prev_patterns setting: an earlier pattern wins, then a link over a button, then the shorter text. With no next page, the next page in place clicks a load more control after the main list of the page, or scrolls an endless list to its end, and says so when nothing loaded.",
-  params: [{ name: "direction", type: "enum", values: ["next", "prev"], value_labels: { next: "to next page", prev: "to previous page" }, description: { next: "Follow the link to the next page.", prev: "Follow the link to the previous page." } }, WHERE_PARAM],
+  intent: "Go to the next or previous page of a series. It takes a link marked rel next or prev first, then the link or button whose text best matches the next_patterns or prev_patterns setting: an earlier pattern wins, then a link over a button, then the shorter text. With no next page, the next page in place clicks a load more control after the main list of the page, or scrolls an endless list to its end, and says so when nothing loaded. In the PDF viewer it moves one page, and a count moves that many. On a web page a count does nothing.",
+  params: [{ name: "direction", type: "enum", values: ["next", "prev"], value_labels: { next: "to next page", prev: "to previous page" }, description: { next: "Follow the link to the next page.", prev: "Follow the link to the previous page." } }, WHERE_PARAM, { name: "steps", type: "int", default: 1, min: 1, description: "Move this many pages in the PDF viewer." }],
   bridge: false,
   runs_in: "content",
+  count: { param: "steps" },
   bundle: "next_page",
   jumps: (args) => args.where === "here",
   modes: ["normal", "item"],
@@ -204,20 +205,6 @@ define("page.click", {
   runs_in: "content",
   modes: ["normal"],
   bundle: "hints",
-});
-
-// Meant for the arrow mode, which binds h, j, k and l to it. Firefox ignores a script's arrow keys on its own controls, so the handler moves each native control through the DOM and sends a keydown to the rest.
-define("page.arrow", {
-  label: "Arrow on the focused control",
-  intent: "Press an arrow on the focused control. A select, range or radio changes its value and fires input and change. With nothing focused, the page scrolls as the normal keys do. On any other element, it sends an ArrowLeft, ArrowDown, ArrowUp or ArrowRight keydown and keyup, which only a page script reads. A count prefix repeats it.",
-  params: [
-    { name: "direction", type: "enum", values: ["left", "down", "up", "right"], value_labels: { left: "left", down: "down", up: "up", right: "right" }, description: { left: "Press the left arrow.", down: "Press the down arrow.", up: "Press the up arrow.", right: "Press the right arrow." } },
-    { name: "times", type: "int", default: 1, min: 1, max: SEND_KEY_MAX_TIMES, description: "Press this many times." },
-  ],
-  bridge: false,
-  runs_in: "content",
-  count: { param: "times" },
-  bundle: "site_actions",
 });
 
 // Bound to j, k, h, l, gg and G in item mode, and by site rows on result lists, which name the item selector in their `keymap.item` column. Enter on the focused link then opens it, as the browser does.

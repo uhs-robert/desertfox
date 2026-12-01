@@ -5,15 +5,17 @@ import type { ActTab, TabActDeps } from "../../src/commands/tab_act.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
+import { parse_command_line } from "../../src/shared/registry/command_line.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import "../../src/background/command_modules.ts";
 
 const ctx = { tab_id: 3, window_id: 5 } as CommandContext;
 const tab = (id: number, over: Partial<ActTab> = {}): ActTab => ({ id, index: id - 1, active: false, pinned: false, muted: false, hidden: false, group_id: -1, url: `https://t${id}.test/`, title: `T${id}`, cookie_store_id: "firefox-default", incognito: false, ...over });
 
-function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }) {
+function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }, has_other_workspace = false) {
   const log: string[] = [];
   const refused_urls = new Set<string>();
+  const join_refused = { value: false };
   const deps: TabActDeps = {
     selected_tabs: async () => window_tabs.filter((one) => selected_ids.includes(one.id)),
     window_tabs: async () => window_tabs,
@@ -26,6 +28,11 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     open_tab: async ({ url, index, pinned, cookie_store_id, active = true }) => {
       if (refused_urls.has(url)) throw new Error("Illegal URL");
       log.push(`open ${url} at ${index} in ${cookie_store_id}${pinned ? " pinned" : ""}${active ? " active" : ""}`);
+      return 900;
+    },
+    join_group: async (id, group) => {
+      if (join_refused.value) throw new Error("Invalid tab ID");
+      log.push(`join ${id} ${group}`);
     },
     find_container_store_id: async (name) => containers[name],
     group: {
@@ -37,9 +44,11 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     },
     copy: async (_ctx, ids, format) => void log.push(`copy ${ids.join(",")} ${format}`),
     attach: async (_ctx, ids) => void log.push(`attach ${ids.join(",")}`),
+    send_to_workspace: async (_ctx, ids, name, follow) => void log.push(`send ${ids.join(",")} to ${name}${follow ? " and follow" : ""}`),
     bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
+    show_another_workspace: async (id) => (log.push(`show another in ${id}`), has_other_workspace),
   };
-  return { run: make_tab_act_handler(deps), log, refused_urls };
+  return { run: make_tab_act_handler(deps), log, refused_urls, join_refused };
 }
 
 const strip = (count: number, active_id = 3) => Array.from({ length: count }, (_, at) => tab(at + 1, { active: at + 1 === active_id }));
@@ -113,10 +122,20 @@ test("close takes the limit and refuses one tab more, naming the count and D", a
   assert.equal(forced.log.length, CLOSE_LIMIT + 2);
 });
 
-test("close refuses a range that holds every tab of the window", async () => {
+test("close refuses a range of every shown tab when the window has no other workspace, hidden tabs of another add-on or not", async () => {
   const { run, log } = make(strip(3), [1, 2, 3]);
-  await assert.rejects(run(ctx, { action: "close" }), refused(/every tab/));
-  assert.deepEqual(log, []);
+  await assert.rejects(run(ctx, { action: "close" }), refused(/every shown tab/));
+  const with_hidden = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3]);
+  await assert.rejects(with_hidden.run(ctx, { action: "close", force: true }), refused(/every shown tab/));
+  assert.deepEqual([...log, ...with_hidden.log], ["show another in 5", "show another in 5"]);
+});
+
+test("close of every shown tab shows another workspace first and closes only the range, with and without force", async () => {
+  for (const force of [false, true]) {
+    const { run, log } = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3], [], {}, true);
+    await run(ctx, { action: "close", force });
+    assert.deepEqual(log, ["show another in 5", "remove 1", "remove 2", "remove 3"]);
+  }
 });
 
 test("the schema takes each action and a format only with copy", () => {
@@ -140,6 +159,21 @@ test("reopen opens each selected tab again in place, in strip order, and closes 
     "open https://t4.test/ at 3 in store-work",
     "remove 4",
   ]);
+});
+
+test("reopen puts each tab back in its group before the old tab closes, for a whole group and its first and last members", async () => {
+  const tabs = strip(6).map((one) => (one.id <= 3 ? { ...one, group_id: 7 } : one.id === 4 ? { ...one, group_id: 8 } : one));
+  const { run, log } = make(tabs, [1, 2, 3, 4]);
+  await run(ctx, { action: "reopen", container: "work" });
+  assert.deepEqual(log.filter((line) => line.startsWith("join") || line.startsWith("remove")), ["join 900 7", "remove 1", "join 900 7", "remove 2", "join 900 7", "remove 3", "join 900 8", "remove 4"]);
+});
+
+test("reopen finishes when a group rejoin fails and then says the group was not kept", async () => {
+  const tabs = strip(3).map((one) => ({ ...one, group_id: 7 }));
+  const { run, log, join_refused } = make(tabs, [1, 2]);
+  join_refused.value = true;
+  await assert.rejects(run(ctx, { action: "reopen", container: "work" }), refused(/2 reopened tabs did not keep the tab group/));
+  assert.deepEqual(log.filter((line) => line.startsWith("remove")), ["remove 1", "remove 2"]);
 });
 
 test("reopen leaves a tab that is already in the container", async () => {
@@ -169,6 +203,25 @@ test("reopen takes at most the close limit unless force is on", async () => {
   const exact = make(many, ids.slice(0, CLOSE_LIMIT));
   await exact.run(ctx, { action: "reopen", container: "work" });
   assert.equal(exact.log.filter((line) => line.startsWith("remove")).length, CLOSE_LIMIT);
+});
+
+test("workspace sends the visible selected tabs by name, and follow goes with it", async () => {
+  const { run, log } = make(strip(4).map((one) => (one.id === 2 ? { ...one, hidden: true } : one)), [2, 3, 4]);
+  await run(ctx, { action: "workspace", workspace: "mail" });
+  await run(ctx, { action: "workspace", workspace: "mail", follow: true });
+  assert.deepEqual(log, ["send 3,4 to mail", "send 3,4 to mail and follow"]);
+  await assert.rejects(make(strip(4).map((one) => (one.id === 2 ? { ...one, hidden: true } : one)), [2]).run(ctx, { action: "workspace", workspace: "mail" }), refused(/No tabs selected/));
+});
+
+test("the typed workspace action takes a name of several words, needs one, and takes no flag of the other actions", () => {
+  const command = registry.get("tab.act")!;
+  assert.deepEqual(parse_command_line(registry, "tab.act --workspace --follow read later"), { kind: "invocation", invocation: { id: "tab.act", args: { action: "workspace", follow: true, workspace: "read later" } } });
+  assert.equal(check_args(command, { action: "workspace" }).ok, false);
+  assert.equal(check_args(command, { action: "workspace", workspace: " -x" }).ok, false);
+  assert.equal(check_args(command, { action: "workspace", workspace: "mail", follow: true }).ok, true);
+  assert.equal(check_args(command, { action: "workspace", workspace: "mail", force: true }).ok, false);
+  assert.equal(check_args(command, { action: "pin", workspace: "mail" }).ok, false);
+  assert.equal(check_args(command, { action: "pin", follow: true }).ok, false);
 });
 
 test("reopen with the container default moves tabs to the container-less store", async () => {

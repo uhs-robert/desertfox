@@ -198,10 +198,9 @@ function site_modes_problem(value: unknown): string | undefined {
   for (const [name, mode] of Object.entries(value)) {
     if (!SITE_MODE_NAME.test(name) || name === "off") return `names the mode "${name}", which is not a lowercase word other than "off"`;
     if (!is_table(mode)) return `has the mode "${name}", which is not a table`;
-    const unknown_field = Object.keys(mode).find((field) => field !== "label" && field !== "bind" && field !== "sticky");
+    const unknown_field = Object.keys(mode).find((field) => field !== "label" && field !== "bind");
     if (unknown_field !== undefined) return `has the mode "${name}" with the unknown field "${unknown_field}"`;
     if (!is_one_line_text(mode.label)) return `has the mode "${name}" with no one-line "label"`;
-    if (mode.sticky !== undefined && typeof mode.sticky !== "boolean") return `has the mode "${name}" with a "sticky" that is not true or false`;
     const problem = bindings_problem(mode.bind);
     if (problem !== undefined) return `has the mode "${name}" with a "bind" that ${problem}`;
   }
@@ -304,6 +303,34 @@ function spec_of(name: SettingName, row: SettingRow): SettingSpec {
   return { ...rule, is_list: row.kind === "text_list" || row.kind === "enum_list", settable: row.settable !== false, is_toggle: row.kind === "boolean" };
 }
 
+// Built-in row names that no longer exist. A list saved or written by an older version may still hold one, so every read of stored or file settings strips them, and the other names stay. A newly written list (`:set`) is not read through this, so it still fails the check.
+const RETIRED_SITE_ROW_NAMES: readonly unknown[] = ["arrow"];
+
+// A site mode field that no longer exists. A stored or written `site_rules` list may still carry it, and one unknown field drops the whole list, so every read strips it and the other fields stay.
+const RETIRED_SITE_MODE_FIELDS: readonly string[] = ["sticky"];
+
+const is_plain_table = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const has_retired_mode_field = (row: unknown): boolean => is_plain_table(row) && is_plain_table(row.modes) && Object.values(row.modes).some((mode) => is_plain_table(mode) && RETIRED_SITE_MODE_FIELDS.some((field) => Object.hasOwn(mode, field)));
+
+function without_retired_mode_fields(rows: unknown): unknown {
+  if (!Array.isArray(rows) || !rows.some(has_retired_mode_field)) return rows;
+  return rows.map((row) => {
+    if (!is_plain_table(row) || !is_plain_table(row.modes)) return row;
+    const modes = Object.fromEntries(Object.entries(row.modes).map(([name, mode]) => [name, is_plain_table(mode) ? Object.fromEntries(Object.entries(mode).filter(([field]) => !RETIRED_SITE_MODE_FIELDS.includes(field))) : mode]));
+    return { ...row, modes };
+  });
+}
+
+export function without_retired_values<T>(settings: T): T {
+  if (!is_plain_table(settings)) return settings;
+  const rows = settings.default_site_rows_off;
+  const site_rules = without_retired_mode_fields(settings.site_rules);
+  const has_retired_row = Array.isArray(rows) && rows.some((name) => RETIRED_SITE_ROW_NAMES.includes(name));
+  if (!has_retired_row && site_rules === settings.site_rules) return settings;
+  return { ...settings, ...(has_retired_row && { default_site_rows_off: rows.filter((name) => !RETIRED_SITE_ROW_NAMES.includes(name)) }), ...(settings.site_rules !== undefined && { site_rules }) };
+}
+
 export const SETTING_NAMES = Object.keys(SETTINGS_TABLE) as SettingName[];
 const BROWSER_KEPT_KINDS: ReadonlySet<string> = new Set(["site_table", "text_table"]);
 
@@ -314,7 +341,7 @@ const PER_SITE_SPECS: ColumnSpecs = Object.fromEntries(PER_SITE_SETTING_NAMES.ma
 export const SETTING_SPECS = Object.fromEntries(SETTING_NAMES.map((name) => [name, spec_of(name, SETTINGS_TABLE[name])])) as Record<SettingName, SettingSpec>;
 
 // Each of these is a consent the user gives on this machine, so a file from elsewhere must not switch it on, and a change stays in the browser.
-export const CONSENT_SETTINGS = ["bridge", "bridge_share_tabs", "host_auto_update", "newtab_ip_info", "browser_module", "browser_module_pages"] as const;
+export const CONSENT_SETTINGS = ["bridge", "bridge_share_tabs", "host_auto_update", "newtab_ip_info", "browser_module", "browser_module_pages", "browser_module_addons"] as const;
 
 export const is_consent_setting = (name: string): boolean => (CONSENT_SETTINGS as readonly string[]).includes(name);
 

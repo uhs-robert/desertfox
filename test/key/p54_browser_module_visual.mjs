@@ -67,6 +67,7 @@ export async function run_cases(context) {
   const show_config_rows = async () => {
     await in_selected_page(`(win) => {
       const box = win.document.getElementById("about-config-search");
+      if (!box) throw new Error("about:config has no search box (its risk warning page may be showing)");
       box.focus();
       box.value = "browser.startup";
       box.dispatchEvent(new win.Event("input", { bubbles: true }));
@@ -242,7 +243,7 @@ export async function run_cases(context) {
     let tab_open = false;
     try {
       await load_config_dir(dir);
-      await poll_until("the module to hold the line visual entry", async () => ((await session_value(STATE_KEY))?.caret_keys?.visual_line ?? []).length > 0, { timeout_ms: 8000 });
+      await poll_until("the module to hold the line visual entry", async () => (await session_value(STATE_KEY))?.tree?.children?.X?.native === "mode.visual", { timeout_ms: 8000 });
       await open_tab("about:support");
       tab_open = true;
       await focus_page();

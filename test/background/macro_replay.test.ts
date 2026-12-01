@@ -32,8 +32,10 @@ function make(macros: Record<string, BoundInvocation[]>, options: { real_timer?:
   const effects: Record<string, (place: StepPlace, lost_reply: (() => Promise<boolean>) | undefined) => RunResponse | Promise<RunResponse> | void> = {};
   // Each grace poll lands here, so a test can start a navigation partway through the grace window. The pause itself is instant.
   const pauses = { count: 0, on_pause: undefined as undefined | ((count: number) => void) };
+  // The registers whose macro came from another add-on's page.
+  const from_addon = new Set<string>();
   const deps: MacroReplayDeps = {
-    read_macro: async (register) => macros[register],
+    read_macro: async (register) => macros[register] && { steps: macros[register], from_addon: from_addon.has(register) },
     run_step: async (step, place, lost_reply) => {
       log.push(`run ${step.id} in ${place.tab_id}:${place.frame_id}`);
       steps_run.push(step);
@@ -76,7 +78,7 @@ function make(macros: Record<string, BoundInvocation[]>, options: { real_timer?:
   const release_turns = () => turns.splice(0).forEach((resolve) => resolve());
   const replay = create_macro_replay(deps);
   const start: ReplayStart = { register: "a", tab_id: 1, frame_id: 3, mode: "normal", is_private: false };
-  return { replay, log, watches, effects, pauses, start, loading, steps_run, pointers, macros, turns, gate, deps, release_turns, switch_to: (tab_id: number) => (active = tab_id) };
+  return { from_addon, replay, log, watches, effects, pauses, start, loading, steps_run, pointers, macros, turns, gate, deps, release_turns, switch_to: (tab_id: number) => (active = tab_id) };
 }
 
 test("a replay holds keys in its tab, runs each step in the sender frame, and its end answers ok", async () => {
@@ -146,6 +148,21 @@ test("a nested macro plays inside the replay: no second hold, its steps in order
   assert.equal(await played, true);
   assert.deepEqual(log, ["hold 1", "run one in 1:3", "run two in 1:3", "run three in 1:3"]);
   assert.deepEqual(await ended, { ok: true });
+});
+
+test("every step of a macro from another add-on's page says so, and from a nested one on", async () => {
+  const { replay, start, effects, from_addon } = make({ a: [{ id: "tab.next" }, { id: "macro.play", args: { reg: "b" } }, { id: "page.back" }], b: [{ id: "tab.prev" }] });
+  const marks: [string, boolean][] = [];
+  for (const id of ["tab.next", "tab.prev", "page.back"]) effects[id] = (place) => void marks.push([id, place.from_addon === true]);
+  from_addon.add("b");
+  await replay.play(start);
+  assert.deepEqual(marks.splice(0), [["tab.next", false], ["tab.prev", true], ["page.back", true]]);
+  from_addon.add("a");
+  await replay.play(start);
+  assert.equal(marks[0]?.[1], true);
+  from_addon.clear();
+  await replay.play(start);
+  assert.equal(marks.at(-1)?.[1], false, "the mark ends with its replay");
 });
 
 test("a register with no macro refuses before any hold, and a nested one stops the replay", async () => {
@@ -282,7 +299,7 @@ test("the recorder keeps none of a replay's steps, and keeps the macro.play that
   } as never;
   const { replay, effects, start } = make({ b: [{ id: "scroll.lines" }] });
   const recorder = create_macro_recorder({ session: () => area, tell_tabs: async () => undefined, is_replaying: replay.is_playing });
-  const origin = { is_private: false };
+  const origin = { is_private: false, from_addon: false };
   effects["scroll.lines"] = async () => {
     await recorder.record([{ id: "scroll.lines" }], { ok: true }, origin);
     await recorder.record_page(Promise.resolve([{ id: "hint.run" }]), { ok: true }, { ...origin, from_pick: true });
@@ -525,8 +542,8 @@ test("5@a recorded inside another macro is one macro.play step with its count", 
   const { replay } = make({});
   const recorder = create_macro_recorder({ session: () => area, tell_tabs: async () => undefined, is_replaying: replay.is_playing });
   await recorder.start("z", false);
-  await recorder.record([{ id: "macro.play", args: { reg: "a" }, count: 5 }], { ok: true }, { is_private: false });
-  await recorder.record([{ id: "macro.play", args: { reg: "@" } }], { ok: true }, { is_private: false });
+  await recorder.record([{ id: "macro.play", args: { reg: "a" }, count: 5 }], { ok: true }, { is_private: false, from_addon: false });
+  await recorder.record([{ id: "macro.play", args: { reg: "@" } }], { ok: true }, { is_private: false, from_addon: false });
   assert.deepEqual((await recorder.stop(false)).steps, [{ id: "macro.play", args: { reg: "a" }, count: 5 }, { id: "macro.play", args: { reg: "@" } }]);
 });
 

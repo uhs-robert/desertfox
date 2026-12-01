@@ -84,7 +84,20 @@
     const panel_of = (doc) => PANELS.get(String(doc?.documentURI ?? "").replace(/[?#].*$/, ""));
     const vertical_strip = (win) => win.gBrowser?.tabContainer?.verticalMode === true;
 
-    // The place of `element`: a scoped panel, the vertical strip, or undefined anywhere else (the page, the toolbars, an add-on's sidebar).
+    // The launcher's buttons (in the shadow root of <sidebar-main>) and the panel's header. Only a plain character key acts there, as a group key or a fall-through: Enter, Space, Escape, the arrows and every chord stay Firefox's.
+    const BUTTONS = "buttons";
+    // An open list of the header's panel switcher picks its items by typed letters, with the focus on the button too.
+    const switcher_open = (win) => win.document.getElementById?.("sidebar-panel-header")?.switcher?.panelList?.open === true;
+    function on_buttons(win, element) {
+      // The panel's own browser is in the header's box.
+      if (element.localName === "browser" || is_field(element) || switcher_open(win)) return false;
+      for (let node = element, depth = 0; node && depth < 8; node = node.getRootNode?.()?.host, depth++) {
+        if (node.closest?.("#sidebar-box, sidebar-main")) return true;
+      }
+      return false;
+    }
+
+    // The place of `element`: a scoped panel, the vertical strip, the sidebar's buttons, or undefined anywhere else (the page, the toolbars, an add-on's sidebar).
     // `field` says whether the focus is in a text field there, a field inside a shadow root included.
     function place_of(win, element) {
       const doc = element?.ownerDocument;
@@ -95,6 +108,7 @@
         return { kind: "panel", panel, doc, field: is_field(element) || is_field(deep_active(doc)) };
       }
       if (doc === win.document && vertical_strip(win) && element.closest?.("#tabbrowser-tabs")) return { kind: "strip", field: false };
+      if (doc === win.document && on_buttons(win, element)) return { kind: BUTTONS, field: false };
       return undefined;
     }
 
@@ -653,7 +667,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       event.stopPropagation();
     }
     const chords_in = (win) => (once_missing ? [] : core.normal_once_keys(win));
-    // The panel document, or "strip", or null outside the sidebar.
+    // The panel document, or "strip" or "buttons", or null outside the sidebar.
     const place_key = (win, element) => {
       const place = place_of(win, element);
       return place ? (place.doc ?? place.kind) : null;
@@ -831,6 +845,12 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const tokens = pair === undefined ? [token] : [held, token];
       const node = pair ?? tree_node_at(win, tokens);
       if (node === undefined || is_mode_leaf(node)) return;
+      // The repeat of a held key whose walk ended, as a held e that came here with ee: a new walk would end in ee again and bounce the focus.
+      if (event.repeat && is_branch(node)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (asks_key_list(node) && show_key_list(win, "sidebar", event)) {
         event.preventDefault();
         event.stopPropagation();
@@ -845,9 +865,6 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       event.preventDefault();
       event.stopPropagation();
     }
-
-    // Whether `token`, after the held key if any, begins one of the hint keys.
-    const starts_hint_key = (hint_keys, held, token) => hint_keys.some((keys) => keys[0] === token || (held !== undefined && keys[0] === held && keys[1] === token));
 
     // Feeds keys the sidebar already took into the walk as plain objects, which the walk reads by key and modifiers only. `typed` are the tokens among them that are no count digits.
     // False, with the walk ended, when the walk takes any of them as more than a pending key.
@@ -1035,7 +1052,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const range = ranges.get(win);
       if (range?.pending !== undefined) return { source: "range", keys: [range.pending] };
       // The held keys of a binding such as `g x B` run longer than the sidebar's one held key, which they begin.
-      const keys = record.hint_held.length > 0 ? record.hint_held : record.pending === undefined ? [] : [record.pending];
+      const keys = record.hint_held.length > 0 && !record.hints_inert ? record.hint_held : record.pending === undefined ? [] : [record.pending];
       return keys.length > 0 ? { source: "sidebar", keys: [...keys] } : undefined;
     }
 
@@ -1143,6 +1160,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         event.stopPropagation();
         return;
       }
+      if (place.kind === BUTTONS) return buttons_key(win, place, token, event);
       const range = ranges.get(win);
       if (range && range_key(win, range, place, token, event)) {
         event.preventDefault();
@@ -1154,6 +1172,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         event.stopPropagation();
         return;
       }
+      // The auto-repeat of a hint key's key on Customize is still that key, so it counts as no key of its own.
+      if (place.panel === "customize" && event.repeat && token === record.inert_key) return;
+      record.inert_key = undefined;
       // A held hint key goes on first, so the `e` of a hint key `;e` starts no pane group.
       if (record.pending === undefined && record.hint_held.length === 0 && group_key(win, place, token, event)) return;
       if (count_key(win, record, place, token, event)) return;
@@ -1166,16 +1187,23 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const browser_keys = lent ? core.chrome_hint_keys(win) : [];
       const held_before = record.hint_held;
       const hint_keys = lent ? [...browser_keys, ...page_hint_keys(win, lent)] : [];
-      // Customize has no hint targets, so a hint key there starts nothing and falls to no walk either.
-      const hint = lent && place.panel !== "customize" ? lent.match_binding(hint_keys, held_before, event) : { take: false, held: [] };
+      const hint = lent ? lent.match_binding(hint_keys, held_before, event) : { take: false, held: [] };
       // A key that goes on with held hint keys is the hint's, even one the sidebar binds alone: the `l` of `;yl` is no expand. Else a sidebar row on the key wins, so a hint key rebound onto `d` still closes the tab.
       const hint_goes_on = held_before.length > 0 && hint.take && (hint.done ? hint.keys.length : hint.held.length) > held_before.length;
       const hint_wins = hint_goes_on || choice.id === undefined;
       // Held keys stay only while no sidebar action ran on the key, so gg then B starts nothing. A key that ends the held keys is tried alone, so gg still works after a failed binding.
       record.hint_held = hint_wins ? hint.held : [];
       if (choice.pending === undefined && record.hint_held.length === 0) record.count = [];
+      // Customize has no hint targets: a hint key is followed to its end there and its keys stay Firefox's. It starts no hints, runs no row, falls to no walk and shows no which-key panel.
+      record.hints_inert = place.panel === "customize";
+      if (record.hints_inert && hint.take && (hint_goes_on || !choice.take)) {
+        record.pending = undefined;
+        record.count = [];
+        record.inert_key = token;
+        return;
+      }
       // A refused start on a key that goes on with held hint keys still takes a key the sidebar binds, so the `l` of `;yl` never expands a row. An unbound key goes on to Firefox.
-      if (hint.done && hint_wins && (start_hint(win, lent, browser_keys, hint.keys.join(" "), event) || (hint_goes_on && choice.take))) {
+      if (hint.done && hint_wins && !record.hints_inert && (start_hint(win, lent, browser_keys, hint.keys.join(" "), event) || (hint_goes_on && choice.take))) {
         drop_held(record);
         event.preventDefault();
         event.stopPropagation();
@@ -1191,7 +1219,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         return;
       }
       if (!choice.take) {
-        if (choice.unbound && record.hint_held.length === 0 && !(place.panel === "customize" && starts_hint_key(hint_keys, choice.held, token))) fall_through(win, place, choice.held, token, event, count, held_event);
+        if (choice.unbound && record.hint_held.length === 0) fall_through(win, place, choice.held, token, event, count, held_event);
         return;
       }
       // The action runs first, so one that refuses or throws leaves the key to Firefox.
@@ -1200,9 +1228,13 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       event.stopPropagation();
     }
 
+    function buttons_key(win, place, token, event) {
+      if ([...token].length === 1 && !group_key(win, place, token, event)) fall_through(win, place, undefined, token, event, [], undefined);
+    }
+
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
-      const record = { pending: undefined, hint_held: [], count: [], held_event: undefined, told: undefined };
+      const record = { pending: undefined, hint_held: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined };
       records.set(win, record);
       const guarded = (handler) => (event) => {
         try {
@@ -1365,6 +1397,16 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     try {
       core.on_shut_down(stop_all);
+      // A window key drops what the sidebar holds half typed. A key that opens the command line keeps its hold until the line has the focus.
+      core.on_window_key?.((win) => {
+        const record = records.get(win);
+        if (!record) return false;
+        if (onces.get(win)?.waiting) return true;
+        drop_held(record);
+        end_once(win);
+        retell_pending(win);
+        return false;
+      });
       if (!once_missing) {
         core.register_kind("sidebar.normal_once", arm_once);
         // A new DesertFox knows nothing of a sequence typed for the one before.

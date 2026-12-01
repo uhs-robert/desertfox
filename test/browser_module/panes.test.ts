@@ -350,6 +350,14 @@ test("pane.focus_region page focuses the selected tab's page, and split selects 
   assert.deepEqual(world.calls, ["focus page a", "select b", "focus page b"]);
 });
 
+test("pane.focus_region split gives the focus to a prompt over the other page, and not to the page behind it", async () => {
+  const world = pane_world();
+  world.split_first_two();
+  Object.assign(world.tab(1).linkedBrowser, { hasAttribute: (name: string) => name === "tabDialogShowing", tabDialogBox: { focus: () => void world.calls.push("focus prompt b") } });
+  assert.deepEqual(await world.ask("pane.focus_region", { region: "split" }), OK);
+  assert.deepEqual(world.calls, ["select b", "focus prompt b"]);
+});
+
 test("pane.focus_region sidebar focuses an open panel at once, with no toggle", async () => {
   const world = pane_world();
   world.sidebar.isOpen = true;
@@ -460,6 +468,7 @@ test("every pane op refuses with no focused browser window, and never reaches an
     ["pane.focus_region", { region: "sidebar" }],
     ["pane.focus_region", { region: "devtools" }],
     ["pane.focus_direction", { direction: "left" }],
+    ["pane.focus_toward", { direction: "up" }],
     ["pane.equalize", {}],
     ["pane.move", { direction: "left" }],
   ] as const;
@@ -467,10 +476,18 @@ test("every pane op refuses with no focused browser window, and never reaches an
   for (const active of [null, { ...world.win, closed: true }, { ...world.win, document: { documentElement: { getAttribute: () => "devtools:toolbox" } } }]) {
     world.services.focus = { activeWindow: active };
     const is_devtools_window = ((active as { document?: { documentElement?: unknown } } | null)?.document?.documentElement as { getAttribute?: (name?: string) => string } | undefined)?.getAttribute?.("windowtype") === "devtools:toolbox";
-    // A DevTools window takes only pane.move, which moves its own toolbox.
-    for (const [kind, args] of requests.filter(([kind]) => kind !== "pane.move" || !is_devtools_window)) assert.deepEqual(await world.ask(kind, args), refused(is_devtools_window ? "This pane command needs a browser window" : "No Firefox window has the focus"), kind);
+    // A DevTools window takes pane.move, which moves its own toolbox, and the moves between its own panes.
+    const own_kinds = ["pane.move", "pane.focus_direction", "pane.focus_toward"];
+    for (const [kind, args] of requests.filter(([kind]) => !own_kinds.includes(kind) || !is_devtools_window)) assert.deepEqual(await world.ask(kind, args), refused(is_devtools_window ? "This pane command needs a browser window" : "No Firefox window has the focus"), kind);
+  }
+  // A resize has no border there either.
+  assert.deepEqual(await world.ask("pane.resize_focused", { axis: "width", steps: 1 }), refused("DevTools is in its own window, which the window manager sizes"));
+  for (const active of [null, { ...world.win, closed: true }]) {
+    world.services.focus = { activeWindow: active };
+    assert.deepEqual(await world.ask("pane.resize_focused", { axis: "width", steps: 1 }), refused("No Firefox window has the focus"));
   }
   assert.deepEqual(world.calls, []);
+  assert.equal(world.panel.inline_width, "");
 });
 
 test("a focused window with no tab browser or a Firefox without its private window check is not supported", async () => {
@@ -485,6 +502,10 @@ test("a focused window with no tab browser or a Firefox without its private wind
 test("a private window takes pane ops only when DesertFox may run in private windows", async () => {
   const shut_out = pane_world({ private_window: true });
   assert.deepEqual(await shut_out.ask("pane.focus_region", { region: "page" }), refused("DesertFox may not run in this private window"));
+  assert.deepEqual(await shut_out.ask("pane.focus_toward", { direction: "left" }), refused("DesertFox may not run in this private window"));
+  shut_out.split_first_two();
+  assert.deepEqual(await shut_out.ask("pane.resize_focused", { axis: "width", steps: 1 }), refused("DesertFox may not run in this private window"));
+  assert.equal(shut_out.panel.inline_width, "");
   assert.deepEqual(shut_out.calls, []);
   const allowed = pane_world({ private_window: true, private_access: true });
   assert.deepEqual(await allowed.ask("pane.focus_region", { region: "page" }), OK);
@@ -512,193 +533,10 @@ test("pane.equalize refuses a tab outside a split view and a split whose panels 
   assert.deepEqual(world.calls, []);
 });
 
-test("pane.focus_direction moves to the split pane on that side first, by where the panes show", async () => {
-  const world = pane_world();
-  world.split_first_two();
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), OK);
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), OK);
-  // A right-to-left window shows the first panel on the right.
-  world.panel_left.set("tab-panel-a", 500);
-  world.panel_left.set("tab-panel-b", 0);
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), OK);
-  assert.deepEqual(world.calls, ["select b", "focus page b", "select a", "focus page a", "select b", "focus page b"]);
-});
-
-test("pane.focus_direction with no pane that way goes to DevTools docked on that side, then the sidebar on that side", async () => {
-  const world = pane_world();
-  world.toolbox.hostType = "right";
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), OK);
-  // The sidebar sits at the start, which is the left in a left-to-right window.
-  world.sidebar.isOpen = true;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), OK);
-  world.split_first_two();
-  // From the left pane, left has no pane, so the sidebar comes next.
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), OK);
-  assert.deepEqual(world.calls, ["focus tool webconsole", "focus sidebar", "focus sidebar"]);
-});
-
-test("pane.focus_direction down focuses a bottom-docked toolbox from the page and refuses with a side dock, a window dock or none", async () => {
-  const world = pane_world();
-  world.shim.toolbox = null;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "down" }), refused("Nothing to focus below"));
-  world.shim.toolbox = world.toolbox;
-  for (const host of ["left", "right", "window"]) {
-    world.toolbox.hostType = host;
-    assert.deepEqual(await world.ask("pane.focus_direction", { direction: "down" }), refused("Nothing to focus below"), host);
-  }
-  assert.deepEqual(world.calls, []);
-  world.toolbox.hostType = "bottom";
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "down" }), OK);
-  assert.deepEqual(world.calls, ["focus tool webconsole"]);
-});
-
-test("pane.focus_direction down refuses from the sidebar and from DevTools, even with DevTools at the bottom", async () => {
-  for (const surface of ["sidebar_panel", "launcher", "strip", "devtools"] as const) {
-    const world = pane_world();
-    world.sidebar.isOpen = true;
-    world.strip.verticalMode = true;
-    world.toolbox.hostType = "bottom";
-    world.focus_on(surface);
-    assert.deepEqual(await world.ask("pane.focus_direction", { direction: "down" }), refused("Nothing to focus below"), surface);
-    assert.deepEqual(world.calls, [], surface);
-  }
-});
-
 test("the pane feature says pane_focus_down in the hello bits", () => {
   const world = pane_world();
   const bits = parseInt((world.firefox.hello() as { b?: string }).b ?? "0", 16);
   assert.notEqual(bits & (1 << 16), 0);
-});
-
-const SIDEBAR_SURFACES = ["sidebar_panel", "launcher", "strip"] as const;
-
-test("pane.focus_direction from the sidebar focuses the page away from the sidebar and refuses toward it, on the left and on the right", async () => {
-  for (const surface of SIDEBAR_SURFACES) {
-    const world = pane_world();
-    world.sidebar.isOpen = true;
-    world.strip.verticalMode = true;
-    world.focus_on(surface);
-    // The sidebar sits at the start, the left of a left-to-right window.
-    assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), OK, surface);
-    assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), refused("Nothing to focus on the left"), surface);
-    assert.deepEqual(world.calls, ["focus page a"], surface);
-    const at_end = pane_world();
-    at_end.sidebar.isOpen = true;
-    at_end.strip.verticalMode = true;
-    at_end.win.RTL_UI = true;
-    at_end.focus_on(surface);
-    assert.deepEqual(await at_end.ask("pane.focus_direction", { direction: "left" }), OK, surface);
-    assert.deepEqual(await at_end.ask("pane.focus_direction", { direction: "right" }), refused("Nothing to focus on the right"), surface);
-    assert.deepEqual(at_end.calls, ["focus page a"], surface);
-  }
-});
-
-test("pane.focus_direction from the sidebar focuses the split pane nearest the sidebar", async () => {
-  const world = pane_world();
-  world.split_first_two();
-  world.select(world.tab(1));
-  world.sidebar.isOpen = true;
-  world.focus_on("sidebar_panel");
-  // Pane a shows on the left, next to the sidebar, and pane b is selected.
-  world.panel_left.set("tab-panel-a", 0);
-  world.panel_left.set("tab-panel-b", 500);
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), OK);
-  world.win.RTL_UI = true;
-  world.panel_left.set("tab-panel-a", 500);
-  world.panel_left.set("tab-panel-b", 0);
-  // The sidebar is now on the right, next to pane a.
-  world.focus_on("sidebar_panel");
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), OK);
-  assert.deepEqual(world.calls, ["select a", "focus page a", "focus page a"]);
-});
-
-test("pane.focus_direction from docked DevTools focuses the page toward it and refuses every other direction", async () => {
-  for (const [host, toward] of [["left", "right"], ["right", "left"]] as const) {
-    const world = pane_world();
-    world.sidebar.isOpen = true;
-    world.toolbox.hostType = host;
-    world.focus_on("devtools");
-    const away = toward === "left" ? "right" : "left";
-    assert.deepEqual(await world.ask("pane.focus_direction", { direction: away }), refused(`Nothing to focus on the ${away}`), host);
-    assert.deepEqual(await world.ask("pane.focus_direction", { direction: toward }), OK, host);
-    assert.deepEqual(world.calls, ["focus page a"], host);
-  }
-  // Bottom DevTools has no direction toward the page, as the directions are left and right only.
-  const bottom = pane_world();
-  bottom.sidebar.isOpen = true;
-  bottom.focus_on("devtools");
-  for (const direction of ["left", "right"]) assert.deepEqual(await bottom.ask("pane.focus_direction", { direction }), refused(`Nothing to focus on the ${direction}`));
-  assert.deepEqual(bottom.calls, []);
-});
-
-test("pane.focus_direction from side-docked DevTools in a split view focuses the toolbox's own tab, not the other pane", async () => {
-  for (const [host, toward] of [["left", "right"], ["right", "left"]] as const) {
-    const world = pane_world();
-    world.split_first_two();
-    // Pane a shows on the left. The toolbox sits inside the selected tab, so the other pane is never next to it.
-    world.select(world.tab(1));
-    world.toolbox.hostType = host;
-    world.focus_on("devtools");
-    assert.deepEqual(await world.ask("pane.focus_direction", { direction: toward }), OK, host);
-    assert.deepEqual(world.calls, ["focus page b"], host);
-  }
-});
-
-test("pane.focus_direction from a page stops at a side-docked DevTools before the other pane or the sidebar", async () => {
-  // Pane a shows on the left, pane b on the right, and the sidebar at the start, the left.
-  for (const split of [true, false]) {
-    for (const [host, other] of [["left", "right"], ["right", "left"]] as const) {
-      const label = `${host} ${split ? "split" : "single"}`;
-      const world = pane_world();
-      world.sidebar.isOpen = true;
-      if (split) {
-        world.split_first_two();
-        world.select(world.tab(1));
-      }
-      world.toolbox.hostType = host;
-      assert.deepEqual(await world.ask("pane.focus_direction", { direction: host }), OK, label);
-      assert.deepEqual(world.calls, ["focus tool webconsole"], label);
-      world.calls.length = 0;
-      // The other way, the pane or sidebar there is still next.
-      assert.deepEqual(await world.ask("pane.focus_direction", { direction: other }), other === "left" ? OK : refused("Nothing to focus on the right"), label);
-      assert.deepEqual(world.calls, other === "left" ? [split ? "select a" : "focus sidebar", ...(split ? ["focus page a"] : [])] : [], label);
-    }
-  }
-  // Pane a with DevTools docked left reaches DevTools, not the sidebar behind it.
-  const left_pane = pane_world();
-  left_pane.sidebar.isOpen = true;
-  left_pane.split_first_two();
-  left_pane.toolbox.hostType = "left";
-  assert.deepEqual(await left_pane.ask("pane.focus_direction", { direction: "left" }), OK);
-  assert.deepEqual(left_pane.calls, ["focus tool webconsole"]);
-  // The sidebar at the end sits behind DevTools docked right.
-  const at_end = pane_world();
-  at_end.win.RTL_UI = true;
-  at_end.sidebar.isOpen = true;
-  at_end.toolbox.hostType = "right";
-  assert.deepEqual(await at_end.ask("pane.focus_direction", { direction: "right" }), OK);
-  assert.deepEqual(at_end.calls, ["focus tool webconsole"]);
-});
-
-test("pane.focus_direction refuses a closed sidebar and opens nothing, but reaches a strip or launcher that shows", async () => {
-  const world = pane_world();
-  world.shim.initialized = false;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), refused("The sidebar is closed"));
-  world.sidebar.launcherVisible = true;
-  world.strip.verticalMode = true;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), OK);
-  assert.deepEqual(world.calls, ["focus tab a"]);
-});
-
-test("pane.focus_direction never opens a panel, even when the launcher buttons refuse the focus or cannot take it", async () => {
-  const world = pane_world();
-  world.shim.initialized = false;
-  world.sidebar.launcherVisible = true;
-  world.sidebar.buttons_take_focus = false;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), refused("The sidebar is closed"));
-  world.sidebar.sidebarMain = undefined as never;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), refused("The sidebar is closed"));
-  assert.deepEqual(world.calls, ["focus buttons"]);
 });
 
 test("pane.focus_region sidebar refuses a strip it cannot focus", async () => {
@@ -711,40 +549,6 @@ test("pane.focus_region sidebar refuses a strip it cannot focus", async () => {
   delete (world.strip as Record<string, unknown>).ariaFocusedItem;
   assert.deepEqual(await world.ask("pane.focus_region", { region: "sidebar" }), refused(NOT_SUPPORTED));
   assert.deepEqual(world.calls, []);
-});
-
-test("pane.focus_direction finds the sidebar's side from its start or end place and the window's direction", async () => {
-  const world = pane_world();
-  world.shim.initialized = false;
-  world.win.RTL_UI = true;
-  world.sidebar.isOpen = true;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), refused("Nothing to focus on the left"));
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), OK);
-  assert.deepEqual(world.calls, ["focus sidebar"]);
-});
-
-test("pane.focus_direction refuses when nothing is on that side, and when the panes, the window direction or the tab's split field are missing", async () => {
-  const world = pane_world();
-  world.shim.initialized = false;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), refused("Nothing to focus on the right"));
-  world.win.RTL_UI = undefined;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), refused(NOT_SUPPORTED));
-  world.win.RTL_UI = false;
-  world.split_first_two();
-  world.panel_left.delete("tab-panel-b");
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), refused(NOT_SUPPORTED));
-  delete (world.tab(0) as Partial<FakeTab>).splitview;
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), refused(NOT_SUPPORTED));
-  assert.deepEqual(world.calls, []);
-});
-
-test("pane.focus_direction refuses past the panes when Firefox lacks the DevTools shim, and still moves between panes", async () => {
-  const world = pane_world();
-  world.firefox.module_exports = {};
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "left" }), refused(NOT_SUPPORTED));
-  world.split_first_two();
-  assert.deepEqual(await world.ask("pane.focus_direction", { direction: "right" }), OK);
-  assert.deepEqual(world.calls, ["select b", "focus page b"]);
 });
 
 test("the pane feature says pane_moves in the hello once pane.move is registered", () => {

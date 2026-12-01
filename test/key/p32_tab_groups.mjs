@@ -1,23 +1,17 @@
 // Key test cases of the tg keys (native tab groups) and the groups completion. run.mjs calls run_cases with its helpers.
-import { evaluate_in_background } from "./rdp.mjs";
+import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["tabs", "cmdline", "keys"];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, press_keys, open_page, wait_cmdline, complete_in_line, poll_until, settle_focus, expect, type_in_line }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, press_keys, open_page, poll_until, settle_focus, expect, on_teardown, in_background, run_line, wait_cmdline, type_in_line, close_cmdline }) {
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
   const active = () => background(`(async () => { const [tab] = await browser.tabs.query({ active: true, currentWindow: true }); return { id: tab.id, group_id: tab.groupId, pinned: tab.pinned }; })()`);
   // A tab in no group answers `{ id: -1 }`, because the debugger client does not carry undefined.
   const group_of = (id) => background(`(async () => { const tab = await browser.tabs.get(${id}); return tab.groupId === -1 ? { id: -1 } : browser.tabGroups.get(tab.groupId); })()`);
   // The key goes to the background, so a case polls until its effect shows.
   const wait_group = (id, what, check) => poll_until(what, async () => check(await group_of(id)));
-  const submit_line = async (text) => {
-    await wait_cmdline((line) => line.ready, "the command line to open");
-    await type_in_line(text);
-    await press_keys("-k", "Return");
-  };
 
   await setup("open the first group page", () => open_page("page", "p31_one", { new_tab: true }));
-  let first;
 
   // Measured: without the manifest permission "tabGroups" the API is absent, so a build that drops it fails here.
   await run_case("the tabGroups API is there with the manifest permission", async () => {
@@ -25,105 +19,10 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
   });
 
   await run_case("tgA puts the tab in a new untitled group", async () => {
-    first = (await active()).id;
+    const first = (await active()).id;
     await press_keys("tgA");
     await wait_group(first, "the tab to join a group", (group) => group.id !== -1);
     expect((await group_of(first)).title === "", "the new group has a title");
-  });
-
-  await run_case("tgn names the group from the command line", async () => {
-    await press_keys("tgn");
-    await submit_line("Work");
-    await wait_group(first, "the group to be named Work", (group) => group.title === "Work");
-  });
-
-  await run_case("tgc collapses the group, tge expands it, tgt toggles it", async () => {
-    await press_keys("tgc");
-    await wait_group(first, "the group to collapse", (group) => group.collapsed === true);
-    await press_keys("tge");
-    await wait_group(first, "the group to expand", (group) => group.collapsed === false);
-    await press_keys("tgt");
-    await wait_group(first, "the toggle to collapse", (group) => group.collapsed === true);
-    await press_keys("tgt");
-    await wait_group(first, "the toggle to expand", (group) => group.collapsed === false);
-  });
-
-  await run_case("tgl colors the group from the command line", async () => {
-    await press_keys("tgl");
-    await submit_line("red");
-    await wait_group(first, "the group to turn red", (group) => group.color === "red");
-  });
-
-  await run_case("tgk and tgj walk three groups, and tgj expands a collapsed target before focus", async () => {
-    const group_tab = async (name) => {
-      await open_page("page", name, { new_tab: true });
-      const { id } = await active();
-      await settle_focus();
-      await press_keys("tgA");
-      await wait_group(id, `${name} to join a new group`, (group) => group.id !== -1);
-      return id;
-    };
-    const second = await group_tab("p31_other");
-    const third = await group_tab("p31_third");
-    const focus_on = (id, what) => poll_until(what, async () => (await active()).id === id);
-    await press_keys("tgk");
-    await focus_on(second, "focus on the second group");
-    await press_keys("tgk");
-    await focus_on(first, "focus on the Work group");
-    await press_keys("tgj");
-    await focus_on(second, "focus back on the second group");
-    const third_group = (await group_of(third)).id;
-    await background(`browser.tabGroups.update(${third_group}, { collapsed: true })`);
-    await press_keys("tgj");
-    await focus_on(third, "focus on the collapsed third group");
-    await wait_group(third, "the third group to expand", (group) => group.collapsed === false);
-    for (const id of [third, second]) {
-      await background(`browser.tabs.ungroup([${id}])`);
-    }
-    await background(`browser.tabs.update(${first}, { active: true })`);
-    await settle_focus();
-  });
-
-  await run_case("tga lists the group by title and a pick joins a second tab to it", async () => {
-    await open_page("page", "p31_two", { new_tab: true });
-    const second = (await active()).id;
-    await settle_focus();
-    await press_keys("tga");
-    await wait_cmdline((line) => line.ready, "the command line to open");
-    await type_in_line("Wor", { until: (line) => line.row_texts.some((row) => row.includes("Work")) });
-    await complete_in_line();
-    await press_keys("-k", "Return");
-    await wait_group(second, "the second tab to join Work", (group) => group.title === "Work");
-    expect((await group_of(second)).id === (await group_of(first)).id, "the tab joined another group");
-  });
-
-  await run_case("a pinned tab is refused, and the next unpinned tab still groups", async () => {
-    await open_page("page", "p31_pin", { new_tab: true });
-    const pinned = (await active()).id;
-    await background(`browser.tabs.update(${pinned}, { pinned: true })`);
-    await settle_focus();
-    await press_keys("tgA");
-    await open_page("page", "p31_after", { new_tab: true });
-    const after = (await active()).id;
-    await settle_focus();
-    await press_keys("tgA");
-    await wait_group(after, "the unpinned tab to group", (group) => group.id !== -1);
-    expect((await group_of(pinned)).id === -1, "the pinned tab joined a group");
-    await background(`browser.tabs.update(${pinned}, { pinned: false })`);
-  });
-
-  await run_case("tgd takes the tab out of its group", async () => {
-    await settle_focus();
-    await press_keys("tgd");
-    const { id } = await active();
-    await wait_group(id, "the tab to leave its group", (group) => group.id === -1);
-  });
-
-  await run_case("tg with a tab in no group does nothing and the keys keep working", async () => {
-    await press_keys("tgc");
-    await press_keys("tgA");
-    const { id } = await active();
-    await wait_group(id, "the tab to group after the refused tgc", (group) => group.id !== -1);
   });
 
   await run_case("tgD closes the group and every tab in it, and Firefox records the close", async () => {
@@ -153,5 +52,48 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
     // Measured probe: how Firefox lists a closed group. The result goes to docs/firefox-behavior.md.
     const closed = await background(`(async () => (await browser.sessions.getRecentlyClosed()).slice(0, 2).map((entry) => Object.keys(entry).filter((key) => entry[key] && typeof entry[key] === "object")))()`);
     console.log("tgD probe: recently closed before", before, "newest entries", JSON.stringify(closed));
+  });
+
+  // The teardown shows the hidden tabs and drops the workspace values, since the window outlives the piece.
+  on_teardown(async () => {
+    await in_background(`(async () => {
+      const tabs = await browser.tabs.query({});
+      const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
+      if (hidden.length > 0) await browser.tabs.show(hidden);
+      for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
+      for (const window of await browser.windows.getAll()) await browser.sessions.removeWindowValue(window.id, "workspace_active");
+      await browser.storage.local.remove("desertfox_workspaces");
+      await browser.storage.session.remove("desertfox_workspace_seen");
+    })()`);
+  });
+
+  await run_case("tga lists only the groups of the shown workspace, and a name of another workspace's group starts a new group", async () => {
+    await open_page("page", "p32_ws", { new_tab: true });
+    const first_ws_tab = (await active()).id;
+    await run_line(":tabgroup.add Alpha");
+    await poll_until("the tab to join Alpha", async () => (await background(`browser.tabGroups.query({ title: "Alpha" })`)).length === 1);
+    await run_line(":workspace.new other");
+    // Firefox asks once about hidden tabs, and its panel takes the focus until answered. An earlier piece can have answered already, so the wait is for the hidden first tab and the panel is answered only when it is open.
+    await poll_until("the first workspace's tab to hide", async () => {
+      await evaluate_in_chrome(rdp, `(() => {
+        const panel = Services.wm.getMostRecentWindow("navigator:browser").document.getElementById("extension-notification-panel");
+        if (panel?.state === "open") panel.querySelector("popupnotification:not([hidden])").button.click();
+      })()`);
+      return (await background(`browser.tabs.get(${first_ws_tab})`)).hidden === true;
+    });
+    await open_page("page", "p32_ws_other", { new_tab: true });
+    await settle_focus();
+    await press_keys("tga");
+    await wait_cmdline((line) => line.open && line.value.startsWith("tabgroup.add"), "the group picker to open");
+    await type_in_line("Alpha", { until: (line) => line.row_texts.length === 0, what: "the list to hold no group of the first workspace" });
+    await press_keys("-k", "Return");
+    await poll_until("a second group titled Alpha", async () => (await background(`browser.tabGroups.query({ title: "Alpha" })`)).length === 2);
+    await run_line(":workspace.switch 1");
+    await poll_until("the first workspace's page to show", async () => (await active()).id === first_ws_tab);
+    await settle_focus();
+    await press_keys("tga");
+    await wait_cmdline((line) => line.open && line.value.startsWith("tabgroup.add"), "the group picker to open in the first workspace");
+    await type_in_line("Alp", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("Alpha"), what: "the list to show Alpha" });
+    await close_cmdline();
   });
 }

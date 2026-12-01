@@ -5,6 +5,8 @@ import type { EditorCollectReply } from "../../src/background/native_client.ts";
 import { NativeHostError } from "../../src/background/native_client.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
 import type { EditorOpen, EditorDone } from "../../src/shared/messages/index.ts";
+import type { TextOrigin } from "../../src/background/text_origin.ts";
+import { ADDON, NORMAL, PRIVATE } from "../support/text_origins.ts";
 
 const request = (token = "t1"): EditorOpen => ({ type: "editor_open", token, text: "hello", insert: false });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -14,7 +16,7 @@ type Options = { store?: Record<string, unknown>; start?: () => Promise<string>;
 
 function make(collect: (job: string) => Promise<EditorCollectReply>, options: Options = {}) {
   const store = options.store ?? {};
-  const log = { starts: [] as object[], done: [] as { tab_id: number; frame_id: number; message: EditorDone }[], toasts: [] as string[], saved: [] as { text: string; is_private: boolean }[], collects: 0 };
+  const log = { starts: [] as object[], done: [] as { tab_id: number; frame_id: number; message: EditorDone }[], toasts: [] as string[], saved: [] as ({ register: string; text: string } & TextOrigin)[], collects: 0 };
   let count = 0;
   const editor = create_external_editor({
     session: { get: async (key) => ({ [key as string]: store[key as string] }), set: async (items) => void Object.assign(store, items) },
@@ -23,9 +25,9 @@ function make(collect: (job: string) => Promise<EditorCollectReply>, options: Op
       editor_collect: (job) => (log.collects++, collect(job)),
     },
     send_done: async (tab_id, frame_id, message) => (log.done.push({ tab_id, frame_id, message }), options.delivered ?? true),
-    save_text: async (text, is_private) => {
+    save_text: async (register, text, origin) => {
       await options.save?.();
-      log.saved.push({ text, is_private });
+      log.saved.push({ register, text, ...origin });
     },
     toast: async (_tab, _frame, message) => void log.toasts.push(message),
     tab_exists: async (tab_id) => (options.tabs ?? [1]).includes(tab_id),
@@ -33,7 +35,7 @@ function make(collect: (job: string) => Promise<EditorCollectReply>, options: Op
     now: options.now ?? (() => 0),
     pause: options.pause ?? (async () => {}),
   });
-  const open = (tab_id: number, frame_id: number, token = "t1", ext?: string, insert = false, is_private = false) => editor.open(tab_id, frame_id, { ...request(token), insert }, ext, is_private, editor.navigation_stamp(tab_id));
+  const open = (tab_id: number, frame_id: number, token = "t1", ext?: string, insert = false, is_private = false) => editor.open(tab_id, frame_id, { ...request(token), insert }, ext, { is_private, from_addon: false }, editor.navigation_stamp(tab_id));
   return { editor, open, log, store };
 }
 
@@ -114,7 +116,7 @@ test("a tab that navigated keeps collecting, and the late result goes to the reg
   finish.get("job1")!({ done: true, changed: true, text: "late" });
   await settle();
   assert.deepEqual(log.done, []);
-  assert.deepEqual(log.saved, [{ text: "late", is_private: false }]);
+  assert.deepEqual(log.saved, [{ register: '"', text: "late", is_private: false, from_addon: false }]);
   assert.match(log.toasts[0] ?? "", /unnamed register/);
 });
 
@@ -124,7 +126,7 @@ test("a press whose page navigated before its turn starts no editor, and the new
   const { editor, open, log, store } = make(forever);
   const stale = editor.navigation_stamp(1);
   await editor.orphan(1);
-  assert.deepEqual(await editor.open(1, 0, request("old"), undefined, false, stale), GONE);
+  assert.deepEqual(await editor.open(1, 0, request("old"), undefined, NORMAL, stale), GONE);
   assert.deepEqual(log.starts, []);
   assert.deepEqual(Object.values(store)[0] ?? {}, {});
   assert.equal((await open(1, 0, "new")).ok, true, "no live job blocks the new page");
@@ -132,12 +134,12 @@ test("a press whose page navigated before its turn starts no editor, and the new
 
 test("a stale open refuses whether it queued before or after the orphan", async () => {
   const { editor, log } = make(forever);
-  const ahead = editor.open(1, 0, request("ahead"), undefined, false, editor.navigation_stamp(1));
+  const ahead = editor.open(1, 0, request("ahead"), undefined, NORMAL, editor.navigation_stamp(1));
   void editor.orphan(1);
   assert.deepEqual(await ahead, GONE, "the count moves at once, so the turn already queued sees it");
   const behind_stamp = editor.navigation_stamp(1);
   const orphaned = editor.orphan(1);
-  assert.deepEqual(await editor.open(1, 0, request("behind"), undefined, false, behind_stamp), GONE);
+  assert.deepEqual(await editor.open(1, 0, request("behind"), undefined, NORMAL, behind_stamp), GONE);
   await orphaned;
   assert.deepEqual(log.starts, []);
 });
@@ -159,8 +161,8 @@ test("a tab closed during setup starts no editor and leaves other tabs alone", a
   const stale = editor.navigation_stamp(2);
   const other = editor.navigation_stamp(3);
   await editor.orphan(2);
-  assert.deepEqual(await editor.open(2, 0, request(), undefined, false, stale), GONE);
-  assert.equal((await editor.open(3, 0, request(), undefined, false, other)).ok, true);
+  assert.deepEqual(await editor.open(2, 0, request(), undefined, NORMAL, stale), GONE);
+  assert.equal((await editor.open(3, 0, request(), undefined, NORMAL, other)).ok, true);
   assert.equal(log.starts.length, 1);
   assert.equal((await open(1, 0)).ok, true);
 });
@@ -171,7 +173,7 @@ test("the count holds across several navigations and interleaved presses", async
   await editor.orphan(1);
   const second = editor.navigation_stamp(1);
   await editor.orphan(1);
-  const [a, b] = await Promise.all([editor.open(1, 0, request("a"), undefined, false, first), editor.open(1, 0, request("b"), undefined, false, second)]);
+  const [a, b] = await Promise.all([editor.open(1, 0, request("a"), undefined, NORMAL, first), editor.open(1, 0, request("b"), undefined, NORMAL, second)]);
   assert.deepEqual([a, b], [GONE, GONE]);
   assert.deepEqual(log.starts, []);
   const [c, d] = await Promise.all([open(1, 0, "c"), open(1, 0, "d")]);
@@ -201,7 +203,7 @@ test("a page that does not take the result (a subframe that navigated) sends the
   await open(1, 3);
   await settle();
   assert.equal(log.done.length, 1);
-  assert.deepEqual(log.saved, [{ text: "saved", is_private: false }]);
+  assert.deepEqual(log.saved, [{ register: '"', text: "saved", is_private: false, from_addon: false }]);
   assert.match(log.toasts[0] ?? "", /unnamed register/);
 });
 
@@ -215,9 +217,9 @@ test("a register that refuses the text is said in the toast with the text length
 
 test("a private tab's text goes to the private register", async () => {
   const { editor, log } = make(async () => ({ done: true, changed: true, text: "x" }), { delivered: false });
-  await editor.open(1, 0, request(), undefined, true, editor.navigation_stamp(1));
+  await editor.open(1, 0, request(), undefined, PRIVATE, editor.navigation_stamp(1));
   await settle();
-  assert.deepEqual(log.saved, [{ text: "x", is_private: true }]);
+  assert.deepEqual(log.saved, [{ register: '"', text: "x", is_private: true, from_addon: false }]);
 });
 
 test("a restarted background resumes every job from storage, and a tab that is gone is orphaned first", async () => {
@@ -233,7 +235,7 @@ test("a restarted background resumes every job from storage, and a tab that is g
   await settle();
   assert.deepEqual(asked.sort(), ["gone", "j9"]);
   assert.deepEqual(log.done.map(({ tab_id }) => tab_id), [1]);
-  assert.deepEqual(log.saved, [{ text: "back gone", is_private: false }]);
+  assert.deepEqual(log.saved, [{ register: '"', text: "back gone", is_private: false, from_addon: false }]);
   assert.deepEqual(store.desertfox_editor_jobs, {});
 });
 
@@ -275,7 +277,7 @@ test("the extension comes from the site row, else the global value, and the empt
 
 test("a private result with no private window open any more is dropped with a toast", async () => {
   const { editor, log } = make(async () => ({ done: true, changed: true, text: "secret" }), { delivered: false, private_window: false });
-  await editor.open(1, 0, request(), undefined, true, editor.navigation_stamp(1));
+  await editor.open(1, 0, request(), undefined, PRIVATE, editor.navigation_stamp(1));
   await settle();
   assert.deepEqual(log.saved, []);
   assert.match(log.toasts[0] ?? "", /private window was gone.*dropped/);
@@ -316,4 +318,42 @@ test("an empty ext from the page means not given, so the site's extension applie
   assert.equal(await ext_of_request(undefined, site), "md");
   assert.equal(await ext_of_request("", async () => undefined), undefined);
   assert.equal(await ext_of_request("txt", site), "txt");
+});
+
+test("the edited text of another add-on's page whose page is gone is handed on as that page's, after a background restart too", async () => {
+  const store = {};
+  let finish!: (reply: EditorCollectReply) => void;
+  const before = make(() => new Promise(() => {}), { store });
+  await before.editor.open(1, 0, request(), undefined, ADDON, before.editor.navigation_stamp(1));
+  await before.editor.orphan(1);
+  const after = make(() => new Promise((resolve) => (finish = resolve)), { store });
+  await after.editor.resume();
+  await settle();
+  finish({ done: true, changed: true, text: "entry" });
+  await settle();
+  assert.deepEqual(after.log.saved, [{ register: "+", text: "entry", ...ADDON }]);
+});
+
+test("a field on another add-on's page asks the host for its rule of private windows, and the refusal names the page", async () => {
+  const start = (failure: string) => make(async () => ({ pending: true }), { start: async () => Promise.reject(new Error(failure)) });
+  const disk = "the editor is off for private windows: $XDG_RUNTIME_DIR is not a usable memory-backed folder, so the text could reach the disk";
+  const refusal = async (failure: string, origin: TextOrigin) => {
+    const { editor, log } = start(failure);
+    const answer = await editor.open(1, 0, request(), undefined, origin, editor.navigation_stamp(1));
+    assert.deepEqual(log.starts, [{ text: "hello", private: true }]);
+    return answer.ok ? "" : answer.message;
+  };
+  assert.equal(await refusal(disk, ADDON), disk.replace("private windows", "another add-on's page"));
+  assert.equal(await refusal(disk, { ...ADDON, is_private: true }), disk);
+  assert.match(await refusal("editor_start takes only ext, insert, text, not private", ADDON), /too old to edit text from another add-on's page .*:native\.update/);
+});
+
+test("an edit its field on another add-on's page did not take goes to the clipboard, and the toast says so only when it did", async () => {
+  for (const save of [undefined, async () => Promise.reject(new Error("denied"))]) {
+    const { editor, log } = make(async () => ({ done: true, changed: true, text: "entry" }), { delivered: false, ...(save && { save }) });
+    await editor.open(1, 0, request(), undefined, ADDON, editor.navigation_stamp(1));
+    await settle();
+    assert.deepEqual(log.saved, save ? [] : [{ register: "+", text: "entry", ...ADDON }]);
+    assert.match(log.toasts[0] ?? "", save ? /could not be saved: denied/ : /is in the clipboard$/);
+  }
 });

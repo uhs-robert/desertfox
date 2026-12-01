@@ -12,6 +12,7 @@ import type { FollowDirection } from "./follow_links.ts";
 import { find_load_more } from "./load_more.ts";
 import { create_load_step, dom_content_watch } from "./load_outcome.ts";
 import { move_box_after_load } from "./item_after_load.ts";
+import { move_pdf_pages, pdf_page_button } from "./pdf_pages.ts";
 import { watch_user_left } from "../user_left.ts";
 import type { ItemCursor } from "../lib/item_types.ts";
 
@@ -54,7 +55,12 @@ const read_item_cursor = (host: PageHostApi): Promise<ItemCursor | undefined> =>
 const visible_items = (selector: string): Element[] => Array.from(document.querySelectorAll(selector)).filter((element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && element.getClientRects().length > 0);
 
 // The load step only changes this page, so it runs for `]]` in place only. A `<link>` has no box to click, so it navigates by its address.
-async function follow_page(host: PageHostApi, direction: FollowDirection, place: Place): Promise<Outcome> {
+async function follow_page(host: PageHostApi, direction: FollowDirection, place: Place, steps: number): Promise<Outcome> {
+  const pdf_button = pdf_page_button(document, direction);
+  if (pdf_button) {
+    if (place !== "here") return { ok: false, message: "A PDF page opens only here" };
+    return move_pdf_pages(pdf_button, steps) ? { ok: true } : { ok: false, message: direction === "next" ? "No next page" : "No previous page" };
+  }
   const found = find_next_page(document, direction, await read_patterns(direction), direction === "next" && place === "here" ? find_load_more : undefined);
   if (found.action === "none") return { ok: false, message: direction === "next" ? "No next page link" : "No previous page link" };
   const target = found.target as HTMLElement;
@@ -83,5 +89,5 @@ async function follow_page(host: PageHostApi, direction: FollowDirection, place:
 const host = next_page.desertfox_host;
 if (!next_page.desertfox_next_page_ready && host) {
   next_page.desertfox_next_page_ready = true;
-  host.register_handler_("page.follow", (args) => follow_page(host, args.direction as FollowDirection, args.where as Place));
+  host.register_handler_("page.follow", (args) => follow_page(host, args.direction as FollowDirection, args.where as Place, args.steps as number));
 }

@@ -41,13 +41,13 @@ test("the locked-page set: background commands that need no page, minus the deny
     "browser.close_all", "browser.focus_page", "browser.open_firefox_page", "command.repeat", "config.reload", "copy.page", "copy.page_links", "copy.tabs", "debug.perf", "debug.restart", "engine.show",
     "find.page", "find.page_next", "find.page_prev", "find.page_text", "find.strip", "help.issue", "help.key", "help.open", "hint.browser", "history.open", "macro.play", "macro.record", "macro.stop", "mark.clear", "mark.delete", "mark.list",
     "native.install", "native.update", "open.anything", "open.clipboard", "open.search", "open.url",
-    "page.back", "page.forward", "page.home", "page.print", "page.reader", "page.reload", "page.save_pdf",
+    "page.back", "page.forward", "page.home", "page.print", "page.reader", "page.reload", "page.save_pdf", "page.screenshot",
     "pane.close_both", "pane.equalize", "pane.focus", "pane.focus_side", "pane.move", "pane.resize", "pane.split", "pane.unsplit", "permissions.grant",
     "quickmark.add", "quickmark.delete", "quickmark.list", "quickmark.open", "register.list",
     "session.delete", "session.open", "session.rename", "session.save", "settings.set", "settings.toggle", "settings.unset",
     "tab.act", "tab.alternate", "tab.alternate_any_window", "tab.attach", "tab.close", "tab.detach", "tab.duplicate", "tab.goto", "tab.goto_audible", "tab.load", "tab.move", "tab.mute", "tab.next", "tab.pin", "tab.prev", "tab.reopen_in_container", "tab.split_other", "tab.split_swap", "tab.switch", "tab.undo_close", "tab.unload", "tab.visual",
     "tabgroup.add", "tabgroup.close", "tabgroup.collapse", "tabgroup.color", "tabgroup.expand", "tabgroup.name", "tabgroup.next", "tabgroup.prev", "tabgroup.remove", "tabgroup.toggle",
-    "url.increment", "url.parent", "url.root", "window.close", "window.new", "window.undo_close", "workspace.close", "workspace.new", "workspace.open", "workspace.rename", "workspace.slot", "workspace.switch", "zoom.by", "zoom.set",
+    "url.increment", "url.parent", "url.root", "window.close", "window.new", "window.undo_close", "workspace.close", "workspace.last", "workspace.move", "workspace.new", "workspace.number", "workspace.open", "workspace.rename", "workspace.shift", "workspace.slot", "workspace.switch", "zoom.by", "zoom.set",
   ]);
   for (const id of ["media.act", "frame.exit", "mode.insert", "hint.run", "scroll.lines", "page.stop", "sidebar.down", "sidebar.leave", "popup.move", "popup.close", "devtools.move", "devtools.hints"]) assert.equal(allowed.has(id), false, id);
   assert.equal(runs_on_locked_pages({ id: "x.y", runs_in: "background", needs: ["content"] }), false);
@@ -63,9 +63,10 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.equal(node_at(DEFAULT_TREE, ["@", ""]), "forward");
   // The record key takes a register name, as `@` does. While a macro records it stops it instead (see macro_stop_key.test.ts).
   assert.equal(node_at(DEFAULT_TREE, ["q", ""]), "forward");
-  // The mode keys run in the module: insert, ignore in every spelling, and pass-next. A mode that needs the page code stays out.
+  // The mode keys run in the module: insert, ignore, and pass-next. A dropped ignore spelling is no leaf, so <S-Insert> stays plain paste. A mode that needs the page code stays out.
   assert.deepEqual(node_at(DEFAULT_TREE, ["i"]), { native: "mode.insert", args: {} });
-  for (const keys of [["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "mode.set", args: { mode: "ignore" } }, keys.join(""));
+  assert.deepEqual(node_at(DEFAULT_TREE, ["<S-Escape>"]), { native: "mode.set", args: { mode: "ignore" } });
+  for (const keys of [["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-v>"]), { native: "mode.pass_next", args: {} });
   assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: {} });
   // Hints and the page's own Escape need DesertFox's page code.
@@ -91,6 +92,17 @@ test("the page keys run in the module's frame script, with the count in `steps` 
   assert.deepEqual(node_at(DEFAULT_TREE, [",", "b"]), { native: "page.blur", args: {} });
   // gF and ;fF hand the focus back from a frame, as the module's own command.
   for (const keys of [["g", "F"], [";", "f", "F"]]) assert.deepEqual(node_at(DEFAULT_TREE, keys), { native: "frame.exit", args: {} }, keys.join(" "));
+});
+
+test("]] and [[ run in the module in place only: a leaf that opens a tab stays the page code's", () => {
+  const follow = (direction: string) => ({ native: "page.follow", args: { direction, steps: 1 }, count_rule: { param: "steps" } });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["]", "]"]), follow("next"));
+  assert.deepEqual(node_at(DEFAULT_TREE, ["[", "["]), follow("prev"));
+  const bound = scope_tree_of(compiled({ normal: { Q: { id: "page.follow", args: { direction: "next", where: "tab" } }, W: { id: "page.follow", args: { direction: "next", where: "here", steps: 4 } } } }), allowed, real_check);
+  assert.equal(node_at(bound, ["Q"]), undefined);
+  assert.deepEqual(node_at(bound, ["W"]), { ...follow("next"), args: { direction: "next", steps: 4 } });
+  assert.equal(check_module_args("page.follow", { direction: "last", steps: 1 }).ok, false);
+  assert.equal(check_module_args("page.follow", { direction: "next", steps: 1.5 }).ok, false);
 });
 
 test("the media keys run in the module, and a number value stays the page's", () => {
@@ -191,8 +203,8 @@ test("the find keys run on a locked page as their background variants, and only 
 
 test("the tree names the hint keys of the user's keymap, which the module claims where hints cannot run now", () => {
   for (const keys of ["f", "F", "; l", "W h"]) assert.ok(DEFAULT_TREE.hint_keys?.includes(keys), keys);
-  // `gB` hints Firefox itself in the module, and `;;` only opens the line with text.
-  for (const keys of ["g B", "; ;", "x x"]) assert.equal(DEFAULT_TREE.hint_keys?.includes(keys), false, keys);
+  // `;c` hints Firefox itself in the module, and `;;` only opens the line with text.
+  for (const keys of ["; c", "; ;", "x x"]) assert.equal(DEFAULT_TREE.hint_keys?.includes(keys), false, keys);
   const rebound = scope_tree_of(compiled({ normal: { f: null, e: { id: "hint.run", args: { action: "here" } } } } as KeymapConfig), allowed, real_check);
   assert.ok(rebound.hint_keys?.includes("e"), "a remapped hint key");
   assert.equal(rebound.hint_keys?.includes("f"), false, "an unbound default");
@@ -599,7 +611,7 @@ test("the mode commands are in the tree only for a hello that says mode_keys, an
   const without = scope_tree_of(compiled(), allowed, real_check, native_allowed_by(undefined));
   const older = scope_tree_of(compiled(), allowed, real_check, native_allowed_by({}));
   const newer = scope_tree_of(compiled(), allowed, real_check, native_allowed_by({ mode_keys: true }));
-  for (const keys of [["i"], ["<S-Escape>"], ["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], ["<C-v>"], [",", "i"]]) {
+  for (const keys of [["i"], ["<S-Escape>"], ["<C-v>"]]) {
     assert.equal(node_at(without, keys), undefined, `${keys.join("")} without a hello`);
     assert.equal(node_at(older, keys), undefined, `${keys.join("")} with an older hello`);
     assert.notEqual(node_at(newer, keys), undefined, `${keys.join("")} with mode_keys`);
@@ -668,6 +680,10 @@ test("a module with the hint_grab feature maps ;gg to the grab of a draggable el
   // The `drop` pass is the module's own: neither a typed line nor a rapid grab maps.
   assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "drop" }, true, true, true, true, true, true, true, true, true), refused);
   assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "draggable", rapid: true }, true, true, true, true, true, true, true, true, true), refused);
+});
+
+test("the screenshot picks of ;S have no route on a locked page and keep the usual notice", () => {
+  for (const action of ["screenshot", "screenshot_file"]) assert.equal(page_hint_choice_of({ action, filter: "blocks" }, true, true, true, true, true, true, true, true, true, true, true).ok, false, action);
 });
 
 test("a module with the hint_grab_move feature also maps the other ;g sources and the ;G keys, and never a link, the target pass or a rapid grab", () => {

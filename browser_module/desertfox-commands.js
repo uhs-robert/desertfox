@@ -40,6 +40,35 @@
   // src/shared/media.ts
   var FRAME_RULE = { step: 1 / 30, min: 0, max: Infinity, reset: 0 };
 
+  // src/shared/keys/token.ts
+  var MODIFIER_KEY_NAMES = /* @__PURE__ */ new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "OS", "CapsLock", "Dead", "Unidentified", "Process"]);
+  var is_letter = (char) => char.toLowerCase() !== char.toUpperCase();
+  function format_token(mods, name) {
+    return mods === "" && name.length > 1 ? `<${name}>` : mods === "" ? name : `<${mods}-${name}>`;
+  }
+  function event_to_token(event) {
+    let key = event.key;
+    if (MODIFIER_KEY_NAMES.has(key)) return null;
+    if (key === " ") key = "Space";
+    const is_single_char = [...key].length === 1;
+    const has_command_modifier = event.ctrlKey || event.altKey || event.metaKey;
+    let shift = event.shiftKey;
+    if (is_single_char) {
+      if (has_command_modifier && is_letter(key) && !/^[a-z]$/i.test(key)) {
+        const code_letter = /^Key([A-Z])$/.exec(event.code);
+        if (code_letter) key = code_letter[1];
+      }
+      if (is_letter(key)) {
+        if (has_command_modifier) key = key.toLowerCase();
+        else shift = false;
+      } else {
+        shift = false;
+      }
+    }
+    const mods = (event.altKey ? "A" : "") + (event.ctrlKey ? "C" : "") + (event.metaKey ? "M" : "") + (shift ? "S" : "");
+    return format_token(mods, key);
+  }
+
   // src/shared/browser_module_protocol.ts
   var MAX_KEY_CHARS = 24;
   var MAX_COUNT = 999999;
@@ -49,7 +78,9 @@
   var POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
   var PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
   var MAX_RESIZE_STEPS = 20;
+  var PANE_RESIZE_AXES = ["width", "height"];
   var PANE_DIRECTIONS = ["left", "right", "down"];
+  var PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
   var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "grab_move", "item"];
   var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop", "lists"];
@@ -57,7 +88,7 @@
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
   var MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
   var MODE_REPLAY_NOT_HERE = "No mode of the module replays the step";
-  var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused"];
+  var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous"];
   var is_notice_id = (value) => MODULE_NOTICE_IDS.includes(value);
   var MAX_NOTICE_COUNT = 1e6;
   var MAX_NOTICE_COUNTS = 6;
@@ -84,7 +115,6 @@
     }
     return void 0;
   }
-  var ROOT_LIST_COMMAND_ID = "help.whichkey";
   var MODULE_COMMAND_ARGS = {
     "tab.next": {},
     "tab.prev": {},
@@ -101,6 +131,8 @@
     "page.focus_link": { direction: "field_direction", steps: "int" },
     "page.heading": { direction: "heading_direction", steps: "int" },
     "scroll.align": { position: "align_position" },
+    // The PDF viewer only, in place (`native_leaf`). An older module skips the leaf, as for the page keys.
+    "page.follow": { direction: "field_direction", steps: "int" },
     "page.focus_input": {},
     "page.blur": {},
     // Returns the keys from a frame to the page: the module blurs the frame element that holds the focus. A module that does not say `hint_frames` skips the leaf.
@@ -111,7 +143,8 @@
     "mark.step": { direction: "field_direction", steps: "int" },
     "page.jump": { direction: "jump_direction", steps: "int" },
     // Shows the which-key root list (`WhichKeyTable.root`). The core itself defines it, because the panel is drawn by the which-key file in each window.
-    [ROOT_LIST_COMMAND_ID]: {},
+    // ROOT_LIST_COMMAND_ID. A computed key here keeps the whole table in every bundle that reads this file, the locked page shim too.
+    "help.whichkey": {},
     // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
     "mode.caret": {},
     "mode.visual": { line: "optional_int" },
@@ -123,11 +156,12 @@
     "mark.jump": { param: "key", sample: "a" }
   };
   var JUMP_DIRECTIONS = ["older", "newer"];
+  var ZOOM_STEPS = ["in", "out", "reset"];
+  var MAX_ZOOM_TIMES = 10;
   var MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
   var MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
   var MODULE_MODES = ["ignore", "insert"];
   var MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"];
-  var MODULE_COMMAND_IDS = Object.keys(MODULE_COMMAND_ARGS);
   var MAX_REPLAY_TABS = 32;
   function replay_of(value) {
     if (!is_record(value) || !Array.isArray(value.tabs) || value.tabs.length > MAX_REPLAY_TABS || !value.tabs.every((tab) => Number.isSafeInteger(tab) && tab >= 0)) return void 0;
@@ -152,6 +186,8 @@
     if (kind === "axis") return value === "x" || value === "y" ? void 0 : "must be x or y";
     if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? void 0 : `must be one of ${PANE_REGIONS.join(", ")}`;
     if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
+    if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
+    if (kind === "resize_axis") return PANE_RESIZE_AXES.some((axis) => axis === value) ? void 0 : `must be one of ${PANE_RESIZE_AXES.join(", ")}`;
     if (kind === "move_direction") return PANE_MOVE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_MOVE_DIRECTIONS.join(", ")}`;
     if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.some((action) => action === value) ? void 0 : `must be one of ${PAGE_HINT_ACTIONS.join(", ")}`;
     if (kind === "page_hint_filter") return value === void 0 || PAGE_HINT_FILTERS.some((filter) => filter === value) ? void 0 : `must be one of ${PAGE_HINT_FILTERS.join(", ")}`;
@@ -170,6 +206,8 @@
     if (kind === "optional_text") return value === void 0 || typeof value === "string" ? void 0 : "must be text";
     if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? void 0 : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
     if (kind === "media_value") return value === void 0 || MODULE_MEDIA_VALUES.some((each) => each === value) ? void 0 : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
+    if (kind === "zoom_step") return ZOOM_STEPS.some((step) => step === value) ? void 0 : `must be one of ${ZOOM_STEPS.join(", ")}`;
+    if (kind === "zoom_times") return Number.isInteger(value) && value >= 1 && value <= MAX_ZOOM_TIMES ? void 0 : `must be a whole number from 1 to ${MAX_ZOOM_TIMES}`;
     if (kind === "module_notice") return is_notice_id(value) ? void 0 : "must be a notice from the list";
     if (kind === "notice_count") return value === void 0 || Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT ? void 0 : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
     if (kind === "notice_counts") return value === void 0 || Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && is_every_count(value) ? void 0 : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;
@@ -366,35 +404,6 @@
   }
   var ANY_ELEMENT_FILTERS = [void 0, "all", "clickable"];
   var LINK_FILTERS = [...ANY_ELEMENT_FILTERS, "links"];
-
-  // src/shared/keys/token.ts
-  var MODIFIER_KEY_NAMES = /* @__PURE__ */ new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "OS", "CapsLock", "Dead", "Unidentified", "Process"]);
-  var is_letter = (char) => char.toLowerCase() !== char.toUpperCase();
-  function format_token(mods, name) {
-    return mods === "" && name.length > 1 ? `<${name}>` : mods === "" ? name : `<${mods}-${name}>`;
-  }
-  function event_to_token(event) {
-    let key = event.key;
-    if (MODIFIER_KEY_NAMES.has(key)) return null;
-    if (key === " ") key = "Space";
-    const is_single_char = [...key].length === 1;
-    const has_command_modifier = event.ctrlKey || event.altKey || event.metaKey;
-    let shift = event.shiftKey;
-    if (is_single_char) {
-      if (has_command_modifier && is_letter(key) && !/^[a-z]$/i.test(key)) {
-        const code_letter = /^Key([A-Z])$/.exec(event.code);
-        if (code_letter) key = code_letter[1];
-      }
-      if (is_letter(key)) {
-        if (has_command_modifier) key = key.toLowerCase();
-        else shift = false;
-      } else {
-        shift = false;
-      }
-    }
-    const mods = (event.altKey ? "A" : "") + (event.ctrlKey ? "C" : "") + (event.metaKey ? "M" : "") + (shift ? "S" : "");
-    return format_token(mods, key);
-  }
 
   // browser_module/sources/commands.js
   var scope = globalThis;
@@ -1165,6 +1174,9 @@
       take_held,
       walk: once_walk,
       ignores: is_ignored,
+      passes_next: is_pass_armed,
+      holds_line: (win) => holds.has(win),
+      replays: (win) => replay_tab_of(win) !== void 0,
       field_key
     });
     const pending_source = (mode) => `keymap:${mode}`;

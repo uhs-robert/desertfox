@@ -150,6 +150,7 @@ async function press(text: string, selection: string): Promise<{ lines: string[]
     has_content_script: async () => true,
     ask_selection: async () => selection,
     runs_with_empty: async (id, args, param) => runs_with_empty(await get_config(), id, args, param, page),
+    is_other_addon_page: () => false,
     read_clipboard: async () => "",
     read_offset: async () => undefined,
     record_jump: async () => undefined,

@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { is_other_addon_page, text_origin_of } from "../../src/background/text_origin.ts";
+import { ADDON, NORMAL } from "../support/text_origins.ts";
+
+const OWN = "moz-extension://own/";
+const VAULT = "moz-extension://vault/list.html#/item/1";
+const WEB = "https://example.org/";
+const origin = (url: string, frameId: number | undefined, tab_url: string) => text_origin_of({ url, frameId, tab: { url: tab_url, incognito: false } }, OWN);
+
+test("a page of another add-on counts, its blob: and its source too, and DesertFox's own pages and web pages do not", () => {
+  for (const address of [VAULT, "MOZ-EXTENSION://vault/", "blob:moz-extension://vault/0b3c", "view-source:moz-extension://vault/list.html", "view-source:blob:moz-extension://vault/0b3c", "moz-extension://own.evil/", "moz-extension://ownership/"]) assert.equal(is_other_addon_page(address, OWN), true, address);
+  for (const address of [undefined, "", "about:addons", WEB, `${WEB}?u=moz-extension://vault/`, "view-source:https://example.org/", "file:///tmp/moz-extension:", `${OWN}help.html`, `view-source:${OWN}help.html`]) assert.equal(is_other_addon_page(address, OWN), false, String(address));
+});
+
+test("the top frame counts by its own address, so a tab that moved on changes nothing", () => {
+  assert.deepEqual(origin(VAULT, 0, VAULT), ADDON);
+  assert.deepEqual(origin(VAULT, 0, WEB), ADDON);
+  assert.deepEqual(origin(WEB, 0, VAULT), NORMAL);
+});
+
+test("a frame counts by its page too: the command line in it, and a web frame that can hold its text", () => {
+  assert.deepEqual(origin(`${OWN}cmdline.html`, 5, VAULT), ADDON);
+  assert.deepEqual(origin(WEB, 5, VAULT), ADDON);
+  assert.deepEqual(origin("about:blank", 5, VAULT), ADDON);
+  assert.deepEqual(origin(WEB, undefined, VAULT), ADDON, "a sender with no frame id");
+  assert.deepEqual(origin(`${OWN}cmdline.html`, 5, WEB), NORMAL);
+  assert.deepEqual(origin(VAULT, 5, WEB), ADDON, "an add-on's frame in a web page");
+});
+
+test("a sender with no tab has no origin, and a private tab's stays private", () => {
+  assert.equal(text_origin_of({ url: VAULT }, OWN), undefined);
+  assert.deepEqual(text_origin_of({ url: VAULT, frameId: 0, tab: { url: VAULT, incognito: true } }, OWN), { is_private: true, from_addon: true });
+});

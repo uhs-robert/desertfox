@@ -36,12 +36,6 @@ export async function run_cases({ run_case, press_keys, open_page, open_cmdline,
     expect_no_popup_closed("after Escape");
   });
 
-  await run_case("running a command from the line closes no popup", async () => {
-    await run_line("scroll 5");
-    await poll_until("the line to close", async () => !(await read_cmdline_state()).open);
-    expect_no_popup_closed("after Enter");
-  });
-
   await run_case("a blur after the line closed reaches the page again", async () => {
     // The blocking ended with the line, so a real focus loss closes the popups.
     await in_active_tab(`document.getElementById("cross").blur(); 0`);

@@ -209,13 +209,13 @@ function on_keydown(event: KeyboardEvent): void {
     event.repeat,
     () => {
       target && replay_key_to_page(event, target, press, cancelled_keys, (type, init) => new KeyboardEvent(type, init));
-      site_mode.end_on_input_();
+      site_mode.set_();
     },
     physical_token(event),
   );
   cancelled_keys.record_keydown_(event.code, decision, dropped ? undefined : press);
   if (decision === "cancel") cancel(event);
-  else site_mode.end_on_input_();
+  else site_mode.set_();
 }
 
 function on_keypress(event: KeyboardEvent): void {
@@ -346,7 +346,7 @@ const open_blur = (by_switch: boolean) => {
 };
 
 let matcher_installed = false;
-// Whether the last install matched an all-off rule. An install enters ignore mode only on the change into all-off, so a manual `,i` or `<S-Escape>` survives an unrelated edit.
+// Whether the last install matched an all-off rule. An install enters ignore mode only on the change into all-off, so a manual `<S-Escape>` survives an unrelated edit.
 let was_all_off = false;
 
 let grab_step_px: number = DEFAULT_GRAB_STEP_PX;
@@ -442,7 +442,7 @@ function start(): void {
   watch_roots_around_focus();
   listen("pagehide", bundles.page_hidden_, false);
   listen("visibilitychange", on_visibility_change, false, document);
-  listen("mousedown", (event: MouseEvent) => (event.isTrusted && end_blur_by_input(), site_mode.end_on_input_()));
+  listen("mousedown", (event: MouseEvent) => (event.isTrusted && end_blur_by_input(), site_mode.set_()));
   site_mode.on_change_ = () => {
     install_tree();
     refresh_mode_indicator();

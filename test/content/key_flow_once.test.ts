@@ -60,7 +60,7 @@ function make_flow(mode: Mode, options: { in_field?: boolean } = {}) {
 test("the compile marks the prefix chord as any-mode and no other browser chord", () => {
   const browser = compiled.modes.browser!.children;
   assert.equal((browser[PREFIX] as TreeLeaf).any_mode, true);
-  for (const key of ["<A-j>", "<A-k>", "<A-,>", "<A-l>"]) assert.equal((browser[key] as TreeLeaf).any_mode, undefined, key);
+  for (const key of ["<A-j>", "<A-k>", "<A-,>"]) assert.equal((browser[key] as TreeLeaf).any_mode, undefined, key);
 });
 
 for (const mode of ["insert", "visual", "caret", "item", "ignore", "media"] as const) {

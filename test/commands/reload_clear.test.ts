@@ -137,14 +137,14 @@ test("a macro and the repeat memory both drop page.reload --all and keep the res
   const macro = create_macro_recorder({ session: () => session, tell_tabs: async () => undefined, get_command: (id) => registry.get(id) });
   await macro.start("a", false);
   const steps = [{ id: "page.reload", args: { clear: "all" } }, { id: "page.reload", args: { clear: "site" } }];
-  await macro.record(steps, { ok: true }, { is_private: false });
+  await macro.record(steps, { ok: true }, { is_private: false, from_addon: false });
   assert.deepEqual((await macro.stop(false)).steps, [steps[1]]);
 
   const saved: unknown[][] = [];
   const record = create_step_recorder({ get_command: (id) => registry.get(id), repeat_memory: { save: async (kept: unknown[]) => void saved.push(kept) } as never });
-  await record([steps[0]!], { ok: true }, { is_private: false });
+  await record([steps[0]!], { ok: true }, { is_private: false, from_addon: false });
   assert.deepEqual(saved, [], "`.` would repeat the clear of every site");
-  await record(steps, { ok: true }, { is_private: false });
+  await record(steps, { ok: true }, { is_private: false, from_addon: false });
   assert.deepEqual(saved, [[steps[1]]]);
 });
 

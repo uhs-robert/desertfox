@@ -11,7 +11,7 @@ import { PER_SITE_SETTING_NAMES } from "../settings_schema.ts";
 import { MAX_BIND_CHOICES, MAX_BIND_STEPS } from "../table_constants.ts";
 import { SETTINGS_TABLE, SITE_KEYMAP_MODES, type SettingName, type SettingRow } from "../settings_table.ts";
 import { ENGINE_KEYWORD } from "../engines/resolve.ts";
-import { KEYMAP_MODES } from "../keymap.ts";
+import { KEYMAP_TABLES } from "../window_table.ts";
 import type { DataKind } from "../config_kinds.ts";
 
 type Schema = Record<string, unknown>;
@@ -45,7 +45,7 @@ function keymap_schema(commands: CommandMeta[]): Schema {
     title: "DesertFox keymap",
     type: "object",
     properties: {
-      ...Object.fromEntries(KEYMAP_MODES.map((mode) => [mode, mode_bindings])),
+      ...Object.fromEntries(KEYMAP_TABLES.map((mode) => [mode, mode_bindings])),
       search_keys: { ...string_map, description: "Last key to search engine name" },
       container_keys: { ...string_map, description: "Last key to container name" },
       site_keys: {
@@ -95,7 +95,7 @@ const SITE_MODES_SCHEMA: Schema = {
   type: "object",
   minProperties: 1,
   propertyNames: { pattern: "^(?!off$)[a-z][a-z0-9_]*$" },
-  additionalProperties: { type: "object", properties: { label: ONE_LINE_TEXT, bind: BINDINGS_SCHEMA, sticky: { type: "boolean" } }, required: ["label", "bind"], additionalProperties: false },
+  additionalProperties: { type: "object", properties: { label: ONE_LINE_TEXT, bind: BINDINGS_SCHEMA }, required: ["label", "bind"], additionalProperties: false },
 };
 
 // A table of binds per keymap mode a site row can bind.

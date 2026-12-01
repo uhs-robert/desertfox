@@ -7,7 +7,7 @@ import { UNLISTED_KEYMAP_MODES } from "../../src/shared/keymap.ts";
 import { print_command } from "../../src/shared/registry/print_command.ts";
 import { cell, code } from "./splice.ts";
 
-const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "devtools", "hint", "cmdline", "caret", "visual", "visual_line", "insert", "ignore", "browser"];
+const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "devtools", "hint", "cmdline", "caret", "visual", "visual_line", "insert", "ignore", "browser", "window"];
 
 type Lookup = { get(id: string): CommandDef | undefined };
 
@@ -76,12 +76,14 @@ function parent_line(mode: KeymapMode, keymap: KeymapConfig): string {
 const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
   sidebar:
     "In the vertical tab strip, the container key groups of normal mode (`c` and `C` by default, from `container_keys` and `container_prefixes`) also work. The prefix makes the focused tab the active one and opens the group's which-key panel. The key then acts on that tab. Escape or a key the group lacks puts the old active tab back. These rows depend on the user's config, so they are not in the table.",
+  window:
+    "These keys need the browser module. It takes them in the whole Firefox window, text fields, the address bar, the sidebar and DevTools included, docked or in its own window, ahead of every other key on the same chord. Without a module that takes them, the same chord in the browser table runs. A page in ignore mode keeps them. Pass-next and a site's off and only rules do not stop them on web pages. A key you bind on one of these chords in another table, a site row that passes the chord and an unbind in `[browser]` take the default row away everywhere. On `<A-j>` and `<A-k>` the default chord of the browser table still beats a normal, insert or site row key and a pass on a page. A row of your own in `[window]` wins over every other table, and an empty text unbinds one.",
   tab_visual:
     "A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
 };
 
 export function render(keymap: KeymapConfig, registry: Lookup, locked?: LockedKeys): string {
-  const missing = [...MODES, "browser", ...Object.keys(keymap).filter((name) => !NOT_MODES.includes(name))].filter((mode) => !MODE_ORDER.includes(mode as KeymapMode));
+  const missing = [...MODES, "browser", "window", ...Object.keys(keymap).filter((name) => !NOT_MODES.includes(name))].filter((mode) => !MODE_ORDER.includes(mode as KeymapMode));
   if (missing.length > 0) throw new Error(`MODE_ORDER in render.ts lacks the mode ${[...new Set(missing)].join(", ")}`);
   const by_mode = MODE_ORDER.filter((mode) => !UNLISTED_KEYMAP_MODES.includes(mode)).map((mode) => ({ mode, rows: rows_of(mode, keymap, registry, locked) })).filter((entry) => entry.rows.length > 0);
   const per_mode = by_mode.map(({ mode, rows }) => `${mode} ${rows.length}`).join(", ");

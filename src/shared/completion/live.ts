@@ -3,8 +3,8 @@
 
 import type { BookmarkRows, CompleteItemsAnswer, EngineItem, HeadingItem, FolderItem, RegisterItem, SessionItem, TabItem, WindowItem } from "../messages/content.ts";
 
-export type LiveKind = "tabs" | "bookmarks" | "engines" | "windows" | "headings" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "groups" | "workspaces";
-export type LiveItems = { tabs: TabItem[]; bookmarks: BookmarkRows; engines: EngineItem[]; windows: WindowItem[]; headings: HeadingItem[]; sessions: SessionItem[]; registers: RegisterItem[]; folders: FolderItem[]; marks: RegisterItem[]; quality_levels: RegisterItem[]; quickmarks: RegisterItem[]; saved_quickmarks: RegisterItem[]; groups: SessionItem[]; workspaces: SessionItem[] };
+export type LiveKind = "tabs" | "bookmarks" | "engines" | "windows" | "headings" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "groups" | "workspaces" | "here_workspaces" | "send_workspaces";
+export type LiveItems = { tabs: TabItem[]; bookmarks: BookmarkRows; engines: EngineItem[]; windows: WindowItem[]; headings: HeadingItem[]; sessions: SessionItem[]; registers: RegisterItem[]; folders: FolderItem[]; marks: RegisterItem[]; quality_levels: RegisterItem[]; quickmarks: RegisterItem[]; saved_quickmarks: RegisterItem[]; groups: SessionItem[]; workspaces: SessionItem[]; here_workspaces: SessionItem[]; send_workspaces: SessionItem[] };
 export type LiveRead<Kind extends LiveKind> = { loading: true } | { loading: false; items: LiveItems[Kind] };
 
 type FetchedKind = Exclude<LiveKind, "tabs" | "groups">;

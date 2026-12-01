@@ -10,8 +10,8 @@ import { CMDLINE_STYLE } from "../src/cmdline/style.ts";
 const MAX_BYTES = {
   // Key listener, prefix tree, modes and scrolling. Runs on every page and frame (admission rule in AGENTS.md, "Content script size").
   "content.js": 24.5 * 1024,
-  // Link hints and the grab target pass. Loads on the first hint command, not on every page.
-  "hints.js": 52.75 * 1024,
+  // Link hints, the grab target pass and the box of a screenshot pick. Loads on the first hint command, not on every page.
+  "hints.js": 54.25 * 1024,
   // Caret and visual mode.
   "caret.js": 32.5 * 1024,
   // The which-key panel. Loads on a pause in a prefix, or at once after the one-shot normal prefix.
@@ -20,8 +20,8 @@ const MAX_BYTES = {
   "cmdline.js": 7 * 1024,
   // The mode badge and the toast.
   "ui.js": 8 * 1024,
-  // Rare page commands: scroll alignment, page copy, marks and the jump list, and the return after a one-shot normal command.
-  "page.js": 6.5 * 1024,
+  // Rare page commands: scroll alignment, page copy, marks and the jump list, the page size for a screenshot, and the return after a one-shot normal command.
+  "page.js": 7 * 1024,
   // The typed-text recorder for `.`.
   "text.js": 4 * 1024,
   // The external editor hand-off and the clipboard fallback for code editors.
@@ -41,13 +41,13 @@ const MAX_BYTES = {
   // page.tree and the fold keys. Loads on the first press.
   "tree.js": 5 * 1024,
   // page.follow (]] and [[). Loads on the first press.
-  "next_page.js": 20 * 1024,
+  "next_page.js": 20.5 * 1024,
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // The sink of tab range mode.
   "tab_visual.js": 1 * 1024,
   // The command line page: completion for every setting, the registry validator, and the key-capture matcher. Opened by the first `:`.
-  "cmdline_page.js": 64 * 1024 + 128,
+  "cmdline_page.js": 64 * 1024 + 1152,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.

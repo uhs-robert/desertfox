@@ -2,7 +2,9 @@
 // Saved settings are not in this table: they have their own temp layer, schema and host mirror (`shared/config/config_load.ts`). They share only the change queue and the publish.
 
 import { parse_sequence, to_firefox_shortcut } from "../shared/keys/index.ts";
-import { KEYMAP_MODES, type KeymapMode } from "../shared/keymap.ts";
+import type { KeymapMode } from "../shared/keymap.ts";
+import { KEYMAP_TABLES } from "../shared/window_table.ts";
+import { window_chord_problem } from "../shared/keys/window_chord.ts";
 import { ALIAS_EDITS_STORAGE_KEY, ENGINE_EDITS_STORAGE_KEY, KEYMAP_EDITS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 
 // Mode to key sequence to the command text, as keymap.toml writes it. `""` unbinds a default or file binding.
@@ -29,8 +31,9 @@ type LayerSpec<K extends LayerKind> = {
 
 const is_record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-// A Firefox shortcut takes one chord Firefox accepts, so `browser` keys get its check, as the config build does.
+// A Firefox shortcut takes one chord Firefox accepts, and a window key one chord with Ctrl or Alt, so their keys get those checks, as in the config build.
 export function key_problem(mode: KeymapMode, keys: string): string | undefined {
+  if (mode === "window") return window_chord_problem(keys);
   return mode === "browser" ? to_firefox_shortcut(keys).error : parse_sequence(keys).error;
 }
 
@@ -46,7 +49,7 @@ function checked_keymap_edits(stored: unknown): KeymapEdits {
   if (!is_record(stored)) return {};
   const edits: KeymapEdits = {};
   for (const [mode, table] of Object.entries(stored)) {
-    if (!(KEYMAP_MODES as readonly string[]).includes(mode) || !is_record(table)) continue;
+    if (!(KEYMAP_TABLES as readonly string[]).includes(mode) || !is_record(table)) continue;
     const kept = Object.entries(table).filter(([keys, text]) => keys !== "" && typeof text === "string" && key_problem(mode as KeymapMode, keys) === undefined);
     if (kept.length > 0) edits[mode as KeymapMode] = by_spelling(Object.fromEntries(kept) as Record<string, string>);
   }

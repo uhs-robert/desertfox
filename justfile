@@ -278,7 +278,7 @@ key-test-flakes n="10": build
 key-test-weights timings="":
     node test/key/shards.mjs write-weights {{ if timings == "" { "" } else { quote(timings) } }}
 
-# Run only the key-test pieces whose areas match the src diff against base (default origin/main). With head, the diff is base...head. A shared file runs every piece, no src change runs none. test/key/areas.mjs holds the table.
+# Run only the key-test pieces that the changes since base (default origin/main) can affect. A head that is not checked out is refused. A shared file or a path that no table names runs every piece, docs run none. test/key/areas.mjs holds the tables.
 key-test-changed base="origin/main" head="":
     #!/usr/bin/env bash
     set -euo pipefail

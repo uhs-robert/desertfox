@@ -45,6 +45,11 @@ const PAGE_CODE_KINDS: Page[] = [
   blob_of_page("file:///tmp/a.html", "blob:file:///0b3c5d7e-0000-4000-8000-000000000003"),
 ];
 const BLOB_PAGE = PAGE_CODE_KINDS.at(-3)!;
+const ADDON_BASE = "moz-extension://0123abcd-0000-4000-8000-00000000cafe/";
+const addon_page = (patch: Partial<Principal> = {}, uri = `${ADDON_BASE}vault.html`): Page => ({ principal: { ...PDF_PRINCIPAL, spec: `${ADDON_BASE}vault.html`, addonId: "other@example", ...patch }, uri, inner: 5 });
+const ADDON_POLICIES = { getByID: (id: string) => ({ "other@example": { isPrivileged: false }, "built-in@example": { isPrivileged: true }, "desertfox@uhs-robert": { isPrivileged: false } })[id] ?? null };
+const ADDONS_ON = { v: V, value: { settings: { browser_module: true, browser_module_pages: true, browser_module_addons: true } } };
+const ADDONS_OFF = { v: V, value: { settings: { browser_module: true, browser_module_pages: true, browser_module_addons: false } } };
 type FakeSandbox = { Promise: PromiseConstructor; desertfox_locked_transport?: Transport };
 type Transport = {
   extension_id: string;
@@ -83,6 +88,7 @@ function frame_of(frame_source: string, to_parent: (name: string, data: unknown)
         waiveXrays: (value: unknown) => value,
         nukeSandbox: (sandbox: unknown) => nuked.push(sandbox),
         reportError: (text: unknown) => assert.fail(`the frame script reported ${String(text)}`),
+        getGlobalForObject: () => ({ WebExtensionPolicy: ADDON_POLICIES }),
       },
       interfaces: { nsISupportsPRUint64: {} },
     },
@@ -120,6 +126,7 @@ function frame_of(frame_source: string, to_parent: (name: string, data: unknown)
 function locked({ content_hints = true, config = ON_CONFIG as unknown, keymap = KEYMAP as unknown, page = { principal: PDF_PRINCIPAL, uri: "file:///tmp/a.pdf", inner: 5 } as Page, private_browser = false, private_access = false } = {}) {
   // The content hints feature lends the account host test the new kinds ask.
   const firefox = create_firefox({ extra_files: { [LOCKED_FILE]: source, ...(content_hints ? { [CONTENT_HINTS_FILE]: source_of(CONTENT_HINTS_FILE) } : {}) } });
+  Object.assign(firefox.Components.utils, { getGlobalForObject: () => ({ WebExtensionPolicy: ADDON_POLICIES }) });
   const extension = firefox.start_extension({ private_access });
   const window = firefox.make_window();
   window.load();
@@ -173,7 +180,7 @@ test("the feature's copies of the snapshot keys, the version and the bundle name
   const message_tables = [...source.matchAll(/const MESSAGE = (\{[^}]*\});/g)].map((match) => plain(vm.runInNewContext(`(${match[1]})`)));
   assert.equal(message_tables.length, 2);
   assert.deepEqual(message_tables[0], message_tables[1]);
-  for (const name of ["JSON_VIEWER_PRINCIPAL", "VIEW_SOURCE_OF_PAGE", "JSON_VIEWER_DOCUMENT", "BLOB_OF_PAGE", "BLOB_MAKER_PRINCIPAL"]) {
+  for (const name of ["JSON_VIEWER_PRINCIPAL", "VIEW_SOURCE_OF_PAGE", "JSON_VIEWER_DOCUMENT", "BLOB_OF_PAGE", "BLOB_MAKER_PRINCIPAL", "ADDON_PAGE", "is_addon_page"]) {
     const copies = [...source.matchAll(new RegExp(`const ${name} = (.+);`, "g"))].map((match) => match[1]);
     assert.equal(copies.length, 2, name);
     assert.equal(copies[0], copies[1], `the two halves' ${name}`);
@@ -458,8 +465,8 @@ test("the rule says page_hints only on a page chrome hints label, once the exten
   assert.equal(notice_on("about:addons"), "not_here");
   firefox.write_state({ ...STATE, page_hints: true });
   (browser as { handled?: boolean }).handled = false;
-  assert.equal(notice_on("about:memory"), "not_here");
-  for (const name of ["firefoxview", "opentabs", "policies", "unloads", "telemetry", "support", "profiles", "processes", "debugging"]) {
+  assert.equal(notice_on("about:logins"), "not_here");
+  for (const name of ["firefoxview", "opentabs", "policies", "unloads", "telemetry", "support", "profiles", "processes", "debugging", "memory", "crashes", "profiling"]) {
     (browser as { handled?: boolean }).handled = true;
     assert.equal(notice_on(`about:${name}`), "page_hints", name);
   }
@@ -861,4 +868,159 @@ test("a frame script that loads into a tab whose PDF already loaded asks for pag
   const late = add_tab({ principal: PDF_PRINCIPAL, uri: "file:///tmp/late.pdf", inner: 11 }, true);
   await settle();
   assert.equal(late.frame.sandboxes.length, 1);
+});
+
+test("another add-on's tab page gets the sandbox [page, extension] while browser_module_addons is on, and nothing while it is off, missing or set without the other two", async () => {
+  const on = locked({ page: addon_page(), config: ADDONS_ON });
+  await on.load();
+  assert.equal(on.frame.sandboxes.length, 1);
+  const [{ principal }] = on.frame.sandboxes as unknown as [{ principal: unknown[] }];
+  assert.deepEqual(plain(principal), [plain(addon_page().principal), { extension: on.extension.baseURI.spec }], "the page's principal and DesertFox's, never the system's");
+  const settings_of = (settings: Record<string, unknown>) => ({ v: V, value: { settings } });
+  const off = { "off": ADDONS_OFF, "an older extension": ON_CONFIG, "browser_module off": settings_of({ browser_module: false, browser_module_pages: true, browser_module_addons: true }), "pages off": settings_of({ browser_module: true, browser_module_pages: false, browser_module_addons: true }), "not a boolean": settings_of({ browser_module: true, browser_module_pages: true, browser_module_addons: "yes" }) };
+  for (const [name, config] of Object.entries(off)) {
+    const each = locked({ page: addon_page(), config });
+    await each.load();
+    assert.equal(each.frame.sandboxes.length, 0, name);
+  }
+});
+
+test("DesertFox's own page, a privileged add-on, an add-on with no policy and an add-on's other documents get no page code, and neither half takes the other's word", async () => {
+  const refused: Page[] = [
+    addon_page({ addonId: "desertfox@uhs-robert" }),
+    addon_page({ addonId: "built-in@example" }),
+    addon_page({ addonId: "gone@example" }),
+    addon_page({ isSystemPrincipal: true }),
+    addon_page({}, `blob:${ADDON_BASE}0b3c`),
+    addon_page({}, "about:blank"),
+    addon_page({}, "about:srcdoc"),
+    addon_page({}, "data:text/html,hi"),
+    addon_page({}, `view-source:${ADDON_BASE}vault.html`),
+    addon_page({ spec: `view-source:${ADDON_BASE}vault.html` }),
+    addon_page({ spec: "moz-nullprincipal:{1}" }),
+    addon_page({ spec: "https://a.test/" }, "https://a.test/"),
+    // No addonId: a page that only has an add-on's address.
+    addon_page({ addonId: "" }),
+  ];
+  for (const page of refused) {
+    const name = `${page.principal.addonId} ${page.principal.spec} on ${page.uri}`;
+    const each = locked({ page, config: ADDONS_ON });
+    await each.load();
+    assert.deepEqual(each.frame.sent, [], `the frame asks nothing for ${name}`);
+    // The frame says it shows an allowed page, and chrome sees another document.
+    const lying = locked({ page: addon_page(), config: ADDONS_ON });
+    Object.assign(lying.browser, { browsingContext: { currentWindowGlobal: { innerWindowId: 5, documentPrincipal: page.principal, documentURI: { spec: page.uri } } } });
+    await lying.load();
+    assert.equal(lying.frame.sandboxes.length, 0, `chrome refuses ${name}`);
+  }
+  // Chrome's yes for another kind starts nothing in a frame that shows a refused document, and a kind the frame names is not read.
+  const spoofed = locked({ page: addon_page(), config: ADDONS_OFF });
+  spoofed.firefox.from_frame("desertfox-browser-module:locked-attach", spoofed.browser, { inner: 5, kind: "pdf" });
+  await settle();
+  assert.equal(spoofed.frame.sandboxes.length, 0, "the frame's kind is not read");
+});
+
+test("an add-on page in a browser that is no tab's own gets nothing: a popup or panel with no tab id, and the options page about:addons embeds", async () => {
+  const { firefox, tab, from_module } = locked({ page: { principal: SYSTEM_PRINCIPAL, uri: "about:addons", inner: 3 }, config: ADDONS_ON });
+  const { principal, uri, inner } = addon_page();
+  for (const where of ["popup", "options page"]) {
+    const told: string[] = [];
+    const browser = { localName: "browser", browserId: 91, browsingContext: { currentWindowGlobal: { innerWindowId: inner, documentPrincipal: principal, documentURI: { spec: uri } } }, messageManager: { sendAsyncMessage: (name: string) => told.push(name) } };
+    if (where === "options page") firefox.embed_in_tab(tab, browser);
+    firefox.from_frame("desertfox-browser-module:locked-attach", browser, { inner });
+    assert.deepEqual(told, ["desertfox-browser-module:locked-detach"], where);
+  }
+  assert.deepEqual(from_module(), []);
+});
+
+test("a private window's add-on page needs DesertFox's private access", async () => {
+  for (const private_access of [false, true]) {
+    const each = locked({ page: addon_page(), config: ADDONS_ON, private_browser: true, private_access });
+    await each.load();
+    assert.equal(each.frame.sandboxes.length, private_access ? 1 : 0);
+  }
+});
+
+test("browser_module_addons going off drops the code of a live and of a cached add-on page and tells the extension, keeps the PDF's, refuses a push, and on again attaches with no reload", async () => {
+  const { firefox, frame, load, add_tab, from_module, extension_sends } = locked({ page: addon_page(), config: ADDONS_ON });
+  await load();
+  const cached = add_tab({ ...addon_page(), inner: 7 });
+  await cached.load();
+  cached.frame.fire("pagehide", true);
+  const pdf = add_tab({ principal: PDF_PRINCIPAL, uri: "file:///tmp/c.pdf", inner: 9 });
+  await pdf.load();
+  const transport = frame.transport()!;
+  const late = transport.call("{}").catch(() => "rejected");
+  firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, ADDONS_OFF);
+  await settle();
+  assert.deepEqual(frame.nuked, [frame.sandboxes[0]!.global], "the live page");
+  assert.equal(cached.frame.nuked.length, 1, "the page in the cache");
+  assert.equal(pdf.frame.nuked.length, 0, "the PDF keeps its code");
+  assert.equal(transport.alive(), false);
+  assert.equal(await late, "rejected", "a call on its way settles");
+  assert.deepEqual(gone_of(from_module()).filter((args) => (args as { tab_id: number }).tab_id === 1), [{ tab_id: 1, document_id: 1 }]);
+  extension_sends([push_request("p1", 1, "a push")]);
+  await settle();
+  assert.equal(from_module().find((message) => message.reply_to === "p1")?.ok, false);
+  cached.frame.fire("pageshow", true);
+  await settle();
+  assert.equal(cached.frame.sandboxes.length, 1, "Back starts nothing");
+  firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, ADDONS_ON);
+  await settle();
+  assert.equal(frame.sandboxes.length, 2, "on again, with no reload");
+});
+
+test("an add-on that stops with its page left open takes the page code of that page only", async () => {
+  const { firefox, frame, load, add_tab, from_module } = locked({ page: addon_page(), config: ADDONS_ON });
+  await load();
+  const pdf = add_tab({ principal: PDF_PRINCIPAL, uri: "file:///tmp/c.pdf", inner: 9 });
+  await pdf.load();
+  firefox.stop_addon("another@example");
+  assert.equal(frame.nuked.length, 0, "another add-on");
+  firefox.stop_addon("other@example");
+  assert.equal(frame.nuked.length, 1);
+  assert.equal(pdf.frame.nuked.length, 0);
+  assert.deepEqual(gone_of(from_module()), [{ tab_id: 1, document_id: 1 }]);
+  (firefox.Services.desertfox_browser_module as { shut_down(): void }).shut_down();
+  assert.equal(firefox.addon_shutdown_listener_count(), 0);
+});
+
+test("a cached page of an add-on that stopped loses its page code when Back restores it", async () => {
+  const { firefox, frame, load } = locked({ page: addon_page(), config: ADDONS_ON });
+  await load();
+  frame.fire("pagehide", true);
+  firefox.stop_addon("other@example");
+  assert.equal(frame.nuked.length, 0, "no attach names a page in the cache");
+  // A stopped add-on has no policy, so its page is no locked page any more.
+  frame.show({ ...addon_page({ addonId: "gone@example" }), inner: addon_page().inner });
+  frame.fire("pageshow", true);
+  await settle();
+  assert.equal(frame.nuked.length, 1);
+});
+
+test("an add-on page that goes for good ends its sandbox and leaves no observer", async () => {
+  for (const end of ["pagehide", "inner-window-destroyed"] as const) {
+    const { frame, load, from_module } = locked({ page: addon_page(), config: ADDONS_ON });
+    await load();
+    if (end === "pagehide") frame.fire("pagehide");
+    else for (const observer of [...frame.observers]) (observer as (subject: unknown) => void)({ QueryInterface: () => ({ data: 5 }) });
+    assert.equal(frame.nuked.length, 1, end);
+    assert.equal(frame.observers.size, 0, end);
+    assert.deepEqual(gone_of(from_module()), [{ tab_id: 1, document_id: 1 }], end);
+  }
+});
+
+test("a page call says it is an add-on's by what chrome read at the attach, for its page and for a PDF it ships, and whatever the page's text says", async () => {
+  const pages: [Page, number | undefined][] = [
+    [addon_page(), 1],
+    [{ principal: PDF_PRINCIPAL, uri: `${ADDON_BASE}manual.pdf`, inner: 5 }, 1],
+    [{ principal: PDF_PRINCIPAL, uri: "https://a.test/paper.pdf", inner: 5 }, undefined],
+  ];
+  for (const [page, addon] of pages) {
+    const { frame, load, from_module } = locked({ page, config: ADDONS_ON });
+    await load();
+    void frame.transport()!.call(JSON.stringify({ type: "register_yank", addon: addon === 1 ? 0 : 1 })).catch(() => undefined);
+    assert.equal(from_module()[0]?.kind, "page_call", page.uri);
+    assert.equal((from_module()[0]!.args as { addon?: number }).addon, addon, page.uri);
+  }
 });

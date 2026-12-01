@@ -1,4 +1,4 @@
-// The `browser` global of DesertFox's own page code on a locked page (the PDF viewer and Reader View). There the browser module runs `content.js` and the bundles in a sandbox that has no extension API (docs/firefox-behavior.md, "Locked pages").
+// The `browser` global of DesertFox's own page code on a locked page (the PDF viewer, Reader View, another add-on's tab page and the other kinds of `page_kind_of`). There the browser module runs `content.js` and the bundles in a sandbox that has no extension API (docs/firefox-behavior.md, "Locked pages").
 // The module puts its transport on the sandbox as `desertfox_locked_transport`, runs this file, then `content.js`. This file takes the transport off the global and gives the page code the typed surface it uses (`MessagingBrowser`), nothing more.
 // Every message goes past the allow list (`LOCKED_PAGE_ROUTES`) and a size cap here, and again in the background (`browser_module_rpc.ts`), which never trusts this file.
 

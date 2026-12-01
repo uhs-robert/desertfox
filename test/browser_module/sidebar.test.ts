@@ -848,6 +848,20 @@ test("module_once is true while <A-o> waits in the sidebar, false after the comm
   assert.equal(once(), false, "the e group walk is no one-shot prefix");
 });
 
+test("the auto-repeat of an e held since before the focus came here starts no walk, and the next e does", () => {
+  for (const vertical of [false, true]) {
+    const { panel_doc, strip_tabs, focus, press, held } = once_setup({ written: state({ tree: E_TREE }), vertical });
+    focus(vertical ? strip_tabs[0]! : panel_row(panel_doc));
+    for (let repeat = 0; repeat < 3; repeat++) {
+      const event = press("e", { repeat: true });
+      assert.ok(event.prevented && event.stopped, "Firefox got the repeat");
+      assert.equal(held(), undefined);
+    }
+    press("e");
+    assert.equal(held(), "sidebar_once");
+  }
+});
+
 // The walk reads a repeated e as the group key again, so a held e refuses nothing.
 test("the auto-repeat of a held e in the sidebar ends nothing and sends nothing", async () => {
   const { panel_doc, focus, press, runs, held, answer_runs, run_timers } = once_setup({ written: state({ tree: E_TREE }) });
@@ -1181,7 +1195,7 @@ test("a held chord's auto-repeat neither ends the hold nor starts a new one", ()
 
 // ---- The hint start: the sidebar matches the `hint.browser` binding and calls the start chrome hints lend.
 
-const HINT_KEYS = [["g", "B"]];
+const HINT_KEYS = [[";", "c"]];
 const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
 
 // Lends what chrome hints lend, with a start that records its calls and answers `answer`. The matcher stands in for chrome hints' own, with its shape: the keys held, `done` and `keys` for a whole binding.
@@ -1200,24 +1214,121 @@ function with_lent_start(run: ReturnType<typeof setup>, answer = true, page_keys
   return calls;
 }
 
-test("gB in a panel list starts the lent hints with the whole binding, though the sidebar took the g for gg", () => {
+test(";c in a panel list starts the lent hints with the whole binding, and gg still works after it", () => {
   const run = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const calls = with_lent_start(run);
   run.focus(panel_row(run.panel_doc));
-  assert.ok(run.press("g").prevented, "the g of gg was not taken");
+  assert.ok(run.press(";").prevented, "the first ; was not held");
   assert.equal(calls.length, 0);
-  const second = run.press("B");
+  const second = run.press("c");
   assert.ok(second.prevented);
   assert.equal(calls.length, 1);
-  assert.deepEqual([calls[0]!.keys, calls[0]!.window], ["g B", run.win]);
+  assert.deepEqual([calls[0]!.keys, calls[0]!.window], ["; c", run.win]);
   assert.equal((calls[0]!.event as { isTrusted: boolean }).isTrusted, true);
   run.run_timers();
   assert.deepEqual(run.typed, [], "the binding moved the list");
   run.press("g");
   assert.ok(run.press("g").prevented);
   run.run_timers();
-  assert.deepEqual(run.typed, ["Home"], "gg stopped working after a gB");
+  assert.deepEqual(run.typed, ["Home"], "gg stopped working after a ;c");
   assert.equal(calls.length, 1);
+});
+
+// The page tree's `c` and `y` groups would take the second key of `;c` and `;yl`.
+const CUSTOMIZE_HINT_TREE = { children: { f: "forward", t: "forward", c: { children: { w: "forward" } }, y: { children: { l: "forward" } } }, line_keys: [] };
+function customize_hint_setup(chrome_hint_keys: string[][], page_keys: string[][] = [["f"], [";", "y", "l"], [";", "e"], [";", "g", "g"]]) {
+  const run = once_setup({ panel_url: CUSTOMIZE_URL, vertical: true, written: state({ tree: CUSTOMIZE_HINT_TREE, normal_once_keys: ["<A-o>"], chrome_hint_keys }) });
+  const page_calls: Record<string, unknown>[] = [];
+  const calls = with_lent_start(run, true, page_keys, page_calls);
+  const first = make_node(run.panel_doc, "input", { type: "checkbox" });
+  const second = make_node(run.panel_doc, "input", { type: "checkbox" });
+  run.focus(first);
+  const module_pending = () => (run.core as unknown as { module_pending(win: unknown): unknown }).module_pending(run.win);
+  return { ...run, first, second, calls, page_calls, module_pending };
+}
+
+for (const keys of [[";", "c"], [";", "y", "l"], [";", "e"], [";", "g", "g"]]) {
+  const name = keys.join("");
+  test(`on the Customize page no key of ${name} is taken, walked or listed, and the key after it is walked again`, () => {
+    const run = customize_hint_setup(HINT_KEYS);
+    for (const key of keys) {
+      assert.equal(run.press(key).prevented, false, `${key} of ${name} was taken`);
+      assert.equal(run.held(), undefined, `${key} of ${name} started the walk`);
+      assert.equal(run.module_pending(), undefined, `${key} of ${name} was listed`);
+    }
+    run.run_timers();
+    assert.deepEqual([run.calls.length, run.page_calls.length, run.typed], [0, 0, []]);
+    assert.ok(run.press("t").prevented, `t was not walked after ${name}`);
+  });
+}
+
+test("on the Customize page a row key that goes on with a held hint key does not act, and a key off the hint key counts alone", () => {
+  const run = customize_hint_setup(HINT_KEYS, [[";", "j"]]);
+  run.press(";");
+  assert.equal(run.press("j").prevented, false, "the j of ;j was taken");
+  assert.equal(run.second.focused, 0, "the j of ;j moved the focus");
+  run.press(";");
+  assert.ok(run.press("t").prevented, "a t after a dropped ; was not walked");
+});
+
+test("on the Customize page a count typed before a hint key is gone once it completes, drops or waits", () => {
+  for (const keys of [[";"], [";", "g"], [";", "c"]]) {
+    const run = customize_hint_setup(HINT_KEYS, [[";", "g"], [";", "x"]]);
+    const third = make_node(run.panel_doc, "input", { type: "checkbox" });
+    run.press("3");
+    for (const key of keys) run.press(key);
+    run.press("j");
+    assert.deepEqual([run.second.focused, third.focused], [1, 0], `the 3 before ${keys.join("")} counted j`);
+  }
+});
+
+test("on the Customize page the auto-repeat of a hint key's keys starts no walk and drops no hint key", () => {
+  const last = customize_hint_setup(HINT_KEYS);
+  last.press(";");
+  last.press("c");
+  assert.equal(last.press("c", { repeat: true }).prevented, false, "the held-down c was taken");
+  assert.equal(last.held(), undefined, "the held-down c started the walk");
+  assert.ok(last.press("c").prevented, "a new c was not walked");
+
+  const middle = customize_hint_setup(HINT_KEYS);
+  middle.press(";");
+  middle.press("y");
+  assert.equal(middle.press("y", { repeat: true }).prevented, false, "the held-down y was taken");
+  assert.equal(middle.press("l").prevented, false);
+  assert.equal(middle.held(), undefined);
+
+  const row = customize_hint_setup(HINT_KEYS, [[";", "j"]]);
+  row.press(";");
+  row.press("j");
+  row.press("j", { repeat: true });
+  assert.equal(row.second.focused, 0, "the held-down j of ;j moved the focus");
+  const third = make_node(row.panel_doc, "input", { type: "checkbox" });
+  row.press("j");
+  row.press("j", { repeat: true });
+  assert.deepEqual([row.second.focused, third.focused], [1, 1], "a j held down after ;j stopped repeating");
+});
+
+test("a hint key typed in the strip after one on the Customize page starts hints", () => {
+  const run = customize_hint_setup(HINT_KEYS);
+  run.press(";");
+  run.press("c");
+  run.focus(run.strip_tabs[0]!);
+  assert.ok(run.press(";").prevented);
+  run.press("c");
+  assert.equal(run.calls.length, 1);
+});
+
+test("on the Customize page a g binding starts no hints, and gg still goes to the first control", () => {
+  for (const binding of [["g", "B"], ["g"]]) {
+    const run = customize_hint_setup([binding]);
+    run.focus(run.second);
+    run.press("g");
+    assert.ok(run.press("g").prevented, `gg was not taken with ${binding.join("")} bound`);
+    assert.equal(run.first.focused, 1);
+    run.press("g");
+    if (binding.length > 1) assert.equal(run.press("B").prevented, false, "the B of gB was taken");
+    assert.equal(run.calls.length, 0);
+  }
 });
 
 test("on the Customize page a hint key starts no hints and is not walked, while another unbound key still is", () => {
@@ -1228,33 +1339,33 @@ test("on the Customize page a hint key starts no hints and is not walked, while 
   run.focus(make_node(run.panel_doc, "input", { type: "checkbox" }));
   assert.equal(run.press("f").prevented, false, "f was walked on Customize");
   assert.equal(run.press("g").prevented, true);
-  assert.equal(run.press("B").prevented, false, "gB was taken on Customize");
+  assert.equal(run.press(";").prevented, false, ";c was taken on Customize");
   assert.deepEqual([calls.length, page_calls.length], [0, 0]);
   assert.ok(run.press("t").prevented, "an unbound key that is no hint key stopped falling through");
 });
 
-test("gB in the vertical strip starts the lent hints", () => {
+test(";c in the vertical strip starts the lent hints", () => {
   const run = setup({ vertical: true, written: state({ chrome_hint_keys: HINT_KEYS }) });
   const calls = with_lent_start(run);
   run.focus(run.strip_tabs[0]!);
-  assert.ok(run.press("g").prevented);
-  assert.ok(run.press("B").prevented);
+  assert.ok(run.press(";").prevented);
+  assert.ok(run.press("c").prevented);
   assert.equal(calls.length, 1);
 });
 
-test("a g typed before the one-shot chord does not join a B typed after the sequence, and gB works again after it", async () => {
+test("a ; typed before the one-shot chord does not join a c typed after the sequence, and ;c works again after it", async () => {
   const run = once_setup({ written: state({ tree: ONCE_TREE, normal_once_keys: ["<A-o>"], chrome_hint_keys: HINT_KEYS }) });
   const calls = with_lent_start(run);
   run.focus(panel_row(run.panel_doc));
-  run.press("g");
+  run.press(";");
   assert.ok(run.press("o", { altKey: true }).prevented);
   assert.equal(run.held(), "sidebar_once");
   assert.ok(run.press("Escape").prevented);
   assert.equal(run.held(), undefined);
-  run.press("B");
-  assert.deepEqual(calls, [], "the g from before the sequence started hints");
-  run.press("g");
-  run.press("B");
+  run.press("c");
+  assert.deepEqual(calls, [], "the ; from before the sequence started hints");
+  run.press(";");
+  run.press("c");
   assert.equal(calls.length, 1);
 });
 
@@ -1262,41 +1373,41 @@ test("a binding that is not whole, one typed in the search box, a refused start 
   const half = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const half_calls = with_lent_start(half);
   half.focus(panel_row(half.panel_doc));
-  half.press("g");
+  half.press(";");
   half.press("j");
-  half.press("B");
-  assert.deepEqual(half_calls, [], "g j B counted as gB");
+  half.press("c");
+  assert.deepEqual(half_calls, [], "; j c counted as ;c");
   half.run_timers();
   assert.deepEqual(half.typed, ["ArrowDown"]);
 
   const field = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const field_calls = with_lent_start(field);
   field.focus(make_node(field.panel_doc, "input", { type: "search" }));
-  field.press("g");
-  assert.equal(field.press("B").prevented, false);
+  field.press(";");
+  assert.equal(field.press("c").prevented, false);
   assert.deepEqual(field_calls, []);
 
   const refused = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const refused_calls = with_lent_start(refused, false);
   refused.focus(panel_row(refused.panel_doc));
-  refused.press("g");
-  assert.equal(refused.press("B").prevented, false, "a refused start still took the key");
+  refused.press(";");
+  assert.equal(refused.press("c").prevented, false, "a refused start still took the key");
   assert.equal(refused_calls.length, 1);
 
   const none = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   none.focus(panel_row(none.panel_doc));
-  none.press("g");
-  assert.equal(none.press("B").prevented, false);
+  none.press(";");
+  assert.equal(none.press("c").prevented, false);
 
   const unbound = setup();
   const unbound_calls = with_lent_start(unbound);
   unbound.focus(panel_row(unbound.panel_doc));
-  unbound.press("g");
-  unbound.press("B");
+  unbound.press(";");
+  unbound.press("c");
   assert.deepEqual(unbound_calls, []);
 });
 
-test("a page hint key goes to the lent page start with a count of 0, a two-key one is held and shown as pending, and gB still goes to the gB start", () => {
+test("a page hint key goes to the lent page start with a count of 0, a two-key one is held and shown as pending, and ;c still goes to the ;c start", () => {
   const run = setup({ written: state({ chrome_hint_keys: HINT_KEYS }) });
   const page_calls: Record<string, unknown>[] = [];
   const calls = with_lent_start(run, true, [["F"], [";", "y"]], page_calls);
@@ -1308,8 +1419,8 @@ test("a page hint key goes to the lent page start with a count of 0, a two-key o
   assert.ok(run.press("y").prevented);
   assert.deepEqual(page_calls.map(({ keys }) => keys), ["F", "; y"]);
   assert.equal(pending_of(run), null);
-  run.press("g");
-  run.press("B");
+  run.press(";");
+  run.press("c");
   assert.deepEqual([calls.length, page_calls.length], [1, 2]);
 });
 
@@ -2208,6 +2319,72 @@ test("the fall-through reads the site rule tree the walk reads: its passed keys,
   assert.deepEqual([env.runs(), env.advanced], [[{ keys: "Q", count: 0 }], []]);
 });
 
+// A launcher button or a header button: in the window's document, and in a shadow root or not.
+const launcher_button = (doc: FakeDocument, inside: "sidebar-main" | "#sidebar-box", more: Partial<FakeNode> = {}) => {
+  const host = make_node(doc, inside, { closest: (selector: string) => (selector.split(", ").includes(inside) ? host : null) } as Partial<FakeNode>);
+  return make_node(doc, "button", { getRootNode: () => ({ host }), ...more } as Partial<FakeNode>);
+};
+
+test("on the launcher buttons and the panel header the pane group and a plain key run, and the sidebar's rows do not", async () => {
+  for (const inside of ["sidebar-main", "#sidebar-box"] as const) {
+    const tree = { children: { ...FALL_TREE.children, ...E_TREE.children, d: "forward" }, line_keys: [":"] };
+    const { main_doc, focus, press, runs, held, typed, advanced, run_timers } = fall_setup({ written: state({ tree }) });
+    const button = launcher_button(main_doc, inside);
+    focus(button);
+    assert.ok(press("e").prevented, inside);
+    assert.equal(held(), "sidebar_once");
+    press("H", { shiftKey: true });
+    assert.deepEqual(runs(), [{ keys: "e H", count: 0 }]);
+    run_timers();
+    focus(button);
+    assert.ok(press("J").prevented);
+    assert.deepEqual(advanced, [1]);
+    run_timers();
+    focus(button);
+    // j and d are rows of the sidebar's table and keys of the tree: the tree's run.
+    press("j");
+    assert.ok(press("d").prevented);
+    assert.deepEqual([typed, runs().at(-1)], [[], { keys: "d", count: 0 }]);
+    press("e", { repeat: true });
+    assert.equal(held(), undefined, "a repeat started a walk");
+  }
+});
+
+test("the buttons keep Enter, Space, Escape, Tab, the arrows and every chord, and an unbound letter", () => {
+  for (const inside of ["sidebar-main", "#sidebar-box"] as const) {
+    const named = ["Enter", "Escape", "Tab", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End", "F1"].map((key) => `<${key}>`);
+    const tree = { children: { ...FALL_TREE.children, ...Object.fromEntries([...named, "<Space>", "<C-e>", "<A-e>"].map((key) => [key, "forward"])) } };
+    const { main_doc, focus, press, runs, held } = fall_setup({ written: state({ tree }) });
+    focus(launcher_button(main_doc, inside));
+    for (const key of [...named.map((token) => token.slice(1, -1)), " ", "z"]) assert.equal(press(key).prevented, false, `${inside} ${key}`);
+    for (const chord of [{ ctrlKey: true }, { altKey: true }]) assert.equal(press("e", chord).prevented, false, inside);
+    assert.equal(press("d", { ctrlKey: true }).prevented, false);
+    assert.deepEqual([runs(), held()], [[], undefined]);
+  }
+});
+
+test("a field among the buttons types its letters, and so does the open list of the panel switcher", () => {
+  const { main_doc, win, focus, press, runs, held } = fall_setup({ written: state({ tree: { children: { ...FALL_TREE.children, ...E_TREE.children } } }) });
+  focus(Object.assign(launcher_button(main_doc, "#sidebar-box"), { localName: "input", type: "search" }));
+  for (const key of ["e", "t", "J"]) assert.equal(press(key).prevented, false, key);
+  focus(launcher_button(main_doc, "#sidebar-box"));
+  const list = { open: true };
+  Object.assign(win.document as object, { getElementById: (id: string) => (id === "sidebar-panel-header" ? { switcher: { panelList: list } } : null) });
+  for (const key of ["e", "t", "J"]) assert.equal(press(key).prevented, false, `open list ${key}`);
+  list.open = false;
+  assert.ok(press("e").prevented);
+  assert.deepEqual([runs(), held()], [[], "sidebar_once"]);
+});
+
+test("the panel's own browser and a button elsewhere in the window are no sidebar buttons", () => {
+  const { main_doc, focus, press, held } = once_setup({ written: state({ tree: E_TREE }) });
+  focus(Object.assign(launcher_button(main_doc, "#sidebar-box"), { localName: "browser" }));
+  assert.equal(press("e").prevented, false);
+  focus(make_node(main_doc, "toolbarbutton"));
+  assert.equal(press("e").prevented, false);
+  assert.equal(held(), undefined);
+});
+
 test("in the vertical strip a key no row binds falls through too, and the strip's focus stays", () => {
   const { strip_tabs, tab_container, focus, press, advanced, runs } = fall_setup({ vertical: true });
   focus(strip_tabs[0]!);
@@ -3050,4 +3227,56 @@ test("with no marks d still closes the focused tab, and the module says the stri
   assert.deepEqual(env.removed, [env.by_name("t3")]);
   const hello = env.firefox.hello() as { b?: string } | undefined;
   assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-6) ?? "0", 16) & 0x1) !== 0, "bit 20 is missing from the hello");
+});
+
+// ---- The window keys (the core's `window_keys`), whose listener comes before the sidebar's own.
+
+const WINDOW_KEYS = [{ key: "<A-h>", op: "pane.focus_toward", direction: "left" }];
+// The fake window's own files see it through another object than the sidebar does, which Firefox does not do. The core listens with the sidebar's.
+const same_window = (source: string) => source.replace("        listen_window_keys(win);\n", "        listen_window_keys([...Services.wm.getEnumerator(null)][0]);\n");
+function window_key_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = once_setup({ core_patch: same_window, ...options });
+  const moves: string[] = [];
+  (env.core as unknown as { define_window_op(op: string, run: (win: unknown, direction: string) => unknown): void }).define_window_op("pane.focus_toward", (_win, direction) => (moves.push(direction), { ok: true }));
+  return { ...env, moves, chord: () => env.press("h", { altKey: true }) };
+}
+
+test("a window key ends the sidebar's one-shot walk and its held first keys without acting, and moves", async () => {
+  const env = window_key_setup({ written: state({ tree: E_TREE, window_keys: WINDOW_KEYS }) });
+  const { panel_doc, focus, press, held, moves, chord, runs, typed, run_timers } = env;
+  focus(panel_row(panel_doc));
+  press("e");
+  assert.equal(held(), "sidebar_once");
+  const event = chord();
+  assert.ok(event.prevented && !event.stopped);
+  assert.deepEqual([held(), moves], [undefined, ["left"]]);
+  press("J", { shiftKey: true });
+  await settle();
+  assert.deepEqual(runs(), [], "the J after the chord is no eJ");
+  press("g");
+  chord();
+  press("g");
+  run_timers();
+  assert.deepEqual(typed, [], "the g before the chord made no gg");
+  assert.deepEqual(moves, ["left", "left"]);
+});
+
+test("a window key keeps the hold of a sidebar key that opens the command line, and moves nothing", () => {
+  const { panel_doc, focus, press, held, moves, chord } = window_key_setup({ written: state({ tree: { children: { ":": "forward" }, line_keys: [":"] }, window_keys: WINDOW_KEYS }) });
+  focus(panel_row(panel_doc));
+  press(":");
+  assert.equal(held(), "sidebar_once");
+  const event = chord();
+  assert.ok(event.prevented && !event.stopped);
+  assert.deepEqual([held(), moves], ["sidebar_once", []]);
+});
+
+test("a panel's search box and the vertical strip give a window key up too", () => {
+  const panel = window_key_setup({ written: state({ window_keys: WINDOW_KEYS }) });
+  panel.focus(make_node(panel.panel_doc, "input", { type: "search" }));
+  assert.ok(panel.chord().prevented);
+  const strip = window_key_setup({ written: state({ window_keys: WINDOW_KEYS }), vertical: true });
+  strip.focus(strip.strip_tabs[0]!);
+  assert.ok(strip.chord().prevented);
+  assert.deepEqual([panel.moves, strip.moves], [["left"], ["left"]]);
 });

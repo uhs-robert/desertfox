@@ -5,6 +5,7 @@ import { create_register_store } from "../../src/background/register_store.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
+import { NORMAL, PRIVATE } from "../support/text_origins.ts";
 
 const CTX: CommandContext = { tab_id: 1, window_id: 1, frame_id: 0, mode: "normal" };
 
@@ -23,15 +24,15 @@ function make({ private_window = false, clipboard = "" } = {}) {
 
 test("with no name, one toast names every register that holds something", async () => {
   const { store, handlers, toasts } = make();
-  await store.write("a", "hello", false);
-  await store.write("b", [{ id: "tab.next" }, { id: "tab.prev" }], false);
+  await store.write("a", "hello", NORMAL);
+  await store.write("b", [{ id: "tab.next" }, { id: "tab.prev" }], NORMAL);
   await handlers.list(CTX, {});
   assert.deepEqual(toasts, ["a hello   b 2 steps"]);
 });
 
 test("with a name, the toast shows that register", async () => {
   const { store, handlers, toasts } = make();
-  await store.write("a", "one\ntwo", false);
+  await store.write("a", "one\ntwo", NORMAL);
   await handlers.list(CTX, { name: " A " });
   assert.deepEqual(toasts, ["A one two"]);
 });
@@ -50,8 +51,8 @@ test("the plus register shows the clipboard", async () => {
 
 test("a private window lists its own registers", async () => {
   const { store, handlers, toasts } = make({ private_window: true });
-  await store.write("a", "normal", false);
-  await store.write("a", "private", true);
+  await store.write("a", "normal", NORMAL);
+  await store.write("a", "private", PRIVATE);
   await handlers.list(CTX, {});
   assert.deepEqual(toasts, ["a private"]);
 });

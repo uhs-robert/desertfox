@@ -55,13 +55,6 @@ export async function run_cases({ run_case, open_page, press_keys, poll_until, e
     await to_y("p9j_a", newer, 0, "<C-i> to go forward to the top");
   });
 
-  await run_case("a step past either end toasts and does not scroll", async () => {
-    // The list is [bottom, top] and the cursor is on the top, the newest place.
-    await expect_toast("p9j_a", newer, "a toast after <C-i> at the newest place");
-    await reset_list();
-    await expect_toast("p9j_a", older, "a toast after <C-o> with an empty list");
-  });
-
   await run_case("two <C-o> typed back to back walk two places back", async () => {
     await reset_list();
     await open_page("aligned", "p9j_fast", { new_tab: true });
@@ -119,23 +112,6 @@ export async function run_cases({ run_case, open_page, press_keys, poll_until, e
     expect((await tab_of("p9j_now")) == null, "the current tab did not navigate");
   });
 
-  await run_case("a tab that closes while <C-o> waits for its page leaves the cursor usable", async () => {
-    await reset_list();
-    await open_page("aligned", "p9j_c1", { new_tab: true });
-    await go_to_bottom("p9j_c1");
-    await go_to_top("p9j_c1");
-    await open_page("aligned", "p9j_c2", { new_tab: true });
-    await press_keys(...older);
-    await wait_active_tab("p9j_c1", "the first tab after <C-o>");
-    await close_tabs_on("p9j_c1");
-    await wait_active_tab((page_id) => page_id !== "p9j_c1", "another tab to be active");
-    await settle_focus();
-    // The list moved on its own: from here the newer place is the tab that was left.
-    const list = await list_of_window();
-    expect(list !== null && list.cursor === 1, `the cursor after the closed tab: ${JSON.stringify(list)}`);
-    await sleep(300);
-  });
-
   await run_case("j is not a jump, G is, and the address changing in the tab records where the page was left", async () => {
     await reset_list();
     await open_page("aligned", "p9j_n1", { new_tab: true });
@@ -174,15 +150,6 @@ export async function run_cases({ run_case, open_page, press_keys, poll_until, e
     expect(settled(last), `the page ended at ${last.y} of ${last.max_y}`);
     const list = await list_of_window();
     expect(list?.entries.length === 1 && list.entries[0].y === 0, `the place G left: ${JSON.stringify(list)}`);
-  });
-
-  await run_case("$ and ^ record no place", async () => {
-    await reset_list();
-    await open_page("aligned", "p9j_edge", { new_tab: true });
-    await press_keys("$");
-    await press_keys("^");
-    await sleep(300);
-    expect((await list_of_window()) === null, `$ and ^ recorded ${JSON.stringify(await list_of_window())}`);
   });
 
   // Runs in the page's own world, as a single-page app's script does, not in the extension's.

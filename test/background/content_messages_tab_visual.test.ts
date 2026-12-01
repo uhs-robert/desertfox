@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { content_handlers } from "../../src/background/content_messages.ts";
 import type { ContentDeps } from "../../src/background/content_messages.ts";
 
+Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => `moz-extension://x/${path}` } } });
+
 type Sender = browser.runtime.MessageSender;
 const page: Sender = { id: "test@desertfox", url: "https://example.com/", frameId: 0, tab: { id: 4, windowId: 1, url: "https://example.com/" } as browser.tabs.Tab };
 

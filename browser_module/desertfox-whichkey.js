@@ -27,6 +27,7 @@
 .chip { box-sizing: border-box; max-width: calc(100vw - 64px); overflow: hidden; text-overflow: ellipsis; background: var(--primary); color: var(--bg); font-weight: bold; padding: 2px 7px; border-radius: 3px; white-space: nowrap; }
 .rows { display: grid; column-gap: 24px; }
 .row { display: flex; height: calc(22px * var(--desertfox-font-scale, 1)); line-height: calc(22px * var(--desertfox-font-scale, 1)); white-space: nowrap; overflow: hidden; }
+.muted { opacity: .5; }
 .key { color: var(--secondary); min-width: 3ch; }
 .arrow { color: var(--dim); padding-right: 8px; }
 .label { overflow: hidden; text-overflow: ellipsis; }
@@ -61,7 +62,7 @@
     list.style.gridTemplateColumns = `repeat(${columns}, auto)`;
     list.append(
       ...rows.map((row) => {
-        const line = element("div", row.more ? "row group" : "row");
+        const line = element("div", row.more ? "row group" : row.muted ? "row muted" : "row");
         line.title = row.description;
         line.append(element("span", "key", row.keys), element("span", "arrow", "➜"), element("span", "label", row.command));
         return line;

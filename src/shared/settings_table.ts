@@ -21,7 +21,7 @@ export type BindChoices = readonly BindRun[] | readonly (readonly BoundInvocatio
 export type BindingTable = Readonly<Record<string, BindStep | readonly BindStep[] | BindRun | BindChoices>>;
 
 // A site mode: its badge label and its own table of binds, in the same formats as `bind`.
-export type SiteModeTable = Readonly<Record<string, { label: string; bind: BindingTable; sticky?: boolean }>>;
+export type SiteModeTable = Readonly<Record<string, { label: string; bind: BindingTable }>>;
 
 export { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS };
 // The keymap modes a site row can bind keys in. `normal` is what the `bind` column writes in short form.
@@ -139,6 +139,8 @@ export const SETTINGS_TABLE = {
   browser_module: { kind: "boolean", default: false },
   // Consent to run DesertFox's own page code inside locked pages through the browser module, and to put the keymap, the config status and the theme in `storage.session` for it (`src/background/browser_module_rpc.ts`). Needs `browser_module`.
   browser_module_pages: { kind: "boolean", default: true },
+  // Consent to run that page code in the tab pages of other add-ons too. Needs `browser_module` and `browser_module_pages`.
+  browser_module_addons: { kind: "boolean", default: true },
   completion_all_windows: { kind: "boolean", default: false },
   // Starts item mode on a page that has finished loading and holds a list or a grid that the finder (`src/content/item/finder.ts`) finds. The mode itself starts with `I` and ends with Escape, with the setting off or on.
   item_navigator: { kind: "enum", values: ["shipped", true, false], default: "shipped", per_site: true },

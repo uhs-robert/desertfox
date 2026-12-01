@@ -11,11 +11,15 @@ const WALK_FILE = "desertfox-popup-walk.js";
 export const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 export const settle = () => new Promise((resolve) => setImmediate(resolve));
 export const box = (left: number, top: number, width = 60, height = 24): Box => ({ left, top, width, height });
-export const STATE = { v: 1, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [["g", "B"]] };
+export const STATE = { v: 1, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [[";", "c"]] };
 
 export type Firefox = ReturnType<typeof create_firefox>;
 
 // A document of chrome: its elements hang under `root`, and the hit test finds the last element whose box holds the point.
+// Shadow roots inside shadow roots too.
+const shadow_descendants = (root: Node): Node[] =>
+  root.descendants().flatMap((node) => (node.openOrClosedShadowRoot ? [...node.openOrClosedShadowRoot.descendants(), ...shadow_descendants(node.openOrClosedShadowRoot)] : []));
+
 export function chrome_document(root: Node, view: unknown, url = "chrome://test/content/window.xhtml") {
   const holder = Object.assign(new Node("#root"), { nodeType: 9 });
   holder.append(root);
@@ -34,7 +38,7 @@ export function chrome_document(root: Node, view: unknown, url = "chrome://test/
     getElementById: (id: string) => holder.descendants().find((node) => node.id === id) ?? null,
     querySelectorAll: (selector: string) => holder.querySelectorAll(selector),
     elementFromPoint: (x: number, y: number) =>
-      [...holder.descendants(), ...holder.descendants().flatMap((node) => node.openOrClosedShadowRoot?.descendants() ?? [])]
+      [...holder.descendants(), ...shadow_descendants(holder)]
         .filter((node) => node.box.width > 0 && !node.attrs.has("covered") && x >= node.box.left && x <= node.box.left + node.box.width && y >= node.box.top && y <= node.box.top + node.box.height)
         .at(-1) ?? null,
   };
@@ -223,7 +227,7 @@ export function started(make: (firefox: Firefox) => ReturnType<typeof chrome_win
     return reply(request);
   };
   const held = (win: unknown = chrome.win) => (firefox.Services.desertfox_browser_module as { keys_held_by(win: unknown): unknown }).keys_held_by(win);
-  const type_binding = () => [chrome.press("g"), chrome.press("B")];
+  const type_binding = () => [chrome.press(";"), chrome.press("c")];
   // Another window the watcher hears of, as Firefox opens one.
   const open_window = (other: ReturnType<typeof chrome_window>) => {
     for (const watcher of [...watchers]) watcher.observe(other.win, "domwindowopened");

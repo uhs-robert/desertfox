@@ -18,7 +18,7 @@ import { page_mode_trees_for } from "./page_keymap.ts";
 import { shown_steps } from "../shared/keys/mode_parents.ts";
 import { normal_tree_for, site_columns_for } from "../shared/site/site_columns.ts";
 import { warn_and_go } from "../shared/swallow.ts";
-import type { WorkspaceSlot } from "./workspaces.ts";
+import type { WorkspaceRow } from "./workspaces.ts";
 
 // The modes where the matcher reads `"` as the register prefix.
 const REGISTER_PREFIX_MODES: readonly string[] = ["normal", "caret", "visual", "visual_line"];
@@ -113,7 +113,7 @@ export type ListKeysOptions = {
   marks?: () => Promise<MarkItem[]>;
   quickmarks?: () => Promise<QuickmarkTable>;
   macros?: () => Promise<RegisterItem[]>;
-  workspaces?: () => Promise<WorkspaceSlot[]>;
+  workspaces?: () => Promise<WorkspaceRow[]>;
 };
 
 export async function list_keys(
@@ -142,25 +142,32 @@ export async function list_keys(
   return workspaces ? with_workspace_names(with_macros, shown, request.prefix, workspaces) : with_macros;
 }
 
-// A slot key reads its workspace's name once the window has workspaces, and a slot with no workspace has no row. The rows are found by their command, so the panel follows a rebound prefix.
-async function with_workspace_names(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], workspaces: () => Promise<WorkspaceSlot[]>): Promise<WhichKeyPanel> {
+// What the `w` panel says of a workspace: its name, its tab count and a sound mark, and in words when another window shows it.
+const workspace_text = ({ name, count, sound, muted }: WorkspaceRow) => `${name} (${count}${sound ? ", sound" : ""})${muted ? " shown in another window" : ""}`;
+
+// The number rows of a workspace group read their workspace's text once the window has workspaces, and a number with no workspace has no row.
+// More workspaces than number keys exist when numbers above 9 are held, and the `ww` row says so. The rows are found by their command, so the panel follows a rebound prefix.
+async function with_workspace_names(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], workspaces: () => Promise<WorkspaceRow[]>): Promise<WhichKeyPanel> {
   let node: TreeNode | undefined = root;
   for (const token of prefix) node = node?.kind === "branch" ? node.children[token] : undefined;
   if (node?.kind !== "branch") return panel;
   const slot_of = new Map<string, number>();
+  const open_keys = new Set<string>();
   for (const [token, child] of Object.entries(node.children)) {
     const first = child.kind === "leaf" ? shown_steps(child)[0] : undefined;
     const slot = first?.invocation.id === "workspace.slot" ? first.invocation.args?.["slot"] : undefined;
     if (typeof slot === "number") slot_of.set(token_label(token), slot);
+    if (first?.invocation.id === "workspace.open") open_keys.add(token_label(token));
   }
   if (slot_of.size === 0) return panel;
-  const named = await workspaces().catch(warn_and_go("list_keys.workspaces", [] as WorkspaceSlot[]));
+  const named = await workspaces().catch(warn_and_go("list_keys.workspaces", [] as WorkspaceRow[]));
   if (named.length === 0) return panel;
-  const rows = panel.rows.flatMap((row) => {
+  const beyond_keys = named.filter((candidate) => candidate.num > Math.max(...slot_of.values())).length;
+  const rows = panel.rows.flatMap((row): WhichKeyRow[] => {
     const slot = slot_of.get(row.keys);
-    if (slot === undefined) return [row];
-    const found = named.find((candidate) => candidate.slot === slot);
-    return found ? [{ ...row, command: found.name, description: "" }] : [];
+    if (slot === undefined) return [open_keys.has(row.keys) && beyond_keys > 0 ? { ...row, command: `${row.command} (and ${beyond_keys} more by name)` } : row];
+    const found = named.find((candidate) => candidate.num === slot);
+    return found ? [{ ...row, command: workspace_text(found), description: "", ...(found.muted && { muted: true as const }) }] : [];
   });
   return { ...panel, rows };
 }

@@ -3,9 +3,9 @@
 import { MODES, type Mode } from "./command.ts";
 import type { KeyBinding } from "./invocation.ts";
 
-// `browser` holds the chords assigned to the Firefox shortcut slots.
-export type KeymapMode = Mode | "browser";
-// The sections a keymap file may bind: every mode plus `browser`.
+// `browser` holds the chords assigned to the Firefox shortcut slots. `window` holds the chords the browser module takes in the whole window (`window_table.ts`).
+export type KeymapMode = Mode | "browser" | "window";
+// Every mode plus `browser`. A keymap file may also bind `window`: KEYMAP_TABLES in `window_table.ts`.
 export const KEYMAP_MODES = [...MODES, "browser"] as const;
 // The modes the generated keymap docs and the help page leave out, with the commands that run only in them: the browser module does not run their keys yet, so a listed key would do nothing. The keymap still binds them, and a user section for them compiles.
 export const UNLISTED_KEYMAP_MODES: readonly KeymapMode[] = ["devtools"];

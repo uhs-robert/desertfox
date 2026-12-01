@@ -34,8 +34,8 @@ export function make_macro_handlers(deps: MacroCommandDeps) {
     },
     stop: async (ctx: CommandContext) => {
       const is_private = await deps.is_private(ctx);
-      const { register, steps } = await deps.recorder.stop(is_private);
-      await deps.store.write(register, steps, is_private);
+      const { register, steps, from_addon } = await deps.recorder.stop(is_private);
+      await deps.store.write(register, steps, { is_private, from_addon: from_addon === true });
       const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
       await deps.toast(ctx, "info", `Recorded ${count} into ${storage_name(register)}`);
     },

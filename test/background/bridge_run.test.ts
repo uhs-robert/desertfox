@@ -222,7 +222,7 @@ test("a never-listed built-in command does not say yes", () => {
 
 test("the never-list and the open-address list name real commands", () => {
   const ids = new Set(built_in.list().map((command) => command.id));
-  const page_ids = ["page.reload", "page.save_pdf", "hint.run", "hint.key", "visual.act", "open.clipboard", "command.repeat", "macro.play", "browser.open_firefox_page"];
+  const page_ids = ["page.reload", "page.save_pdf", "page.screenshot", "hint.run", "hint.key", "visual.act", "open.clipboard", "command.repeat", "macro.play", "browser.open_firefox_page"];
   for (const id of page_ids) assert.ok(ids.has(id), id);
   for (const group of ["config", "settings", "session", "copy", "register", "debug", "native", "permissions"]) assert.ok([...ids].some((id) => id.startsWith(`${group}.`)), group);
   const opens = [...ids].filter(opens_url);

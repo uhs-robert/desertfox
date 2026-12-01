@@ -6,6 +6,7 @@ import { effective_settings } from "../shared/config.ts";
 import { relay_plan } from "../shared/relay.ts";
 import { registry } from "../shared/registry/builtin.ts";
 import { bundle_loader, container_names, image_deps, read_disabled, send_to_tab } from "./browser_deps.ts";
+import { capture_picked_in_browser, is_picked_capture } from "./capture_browser.ts";
 import { run_image_action } from "./image_actions.ts";
 import { hint_selectors_reply, join_mode, media_quality_reply, read_keymap_reply, rule_addresses_of, sender_at } from "./page_keymap.ts";
 import { strip_patterns_for } from "./strip_patterns.ts";
@@ -13,6 +14,7 @@ import { requirement_lookup, site_engine_for, with_site_engines } from "./availa
 import { list_keys } from "./list_keys.ts";
 import { is_scan_request } from "./find_scan.ts";
 import { answer_register_request, browser_register_store } from "./register_store.ts";
+import { text_origin_of } from "./text_origin.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
 import { browser_workspaces } from "./workspace_browser.ts";
@@ -97,6 +99,9 @@ export const content_handlers = (deps: ContentDeps) => {
   // A frame of a tab, or the command line panel over a locked page, for the tab it was opened over.
   const asker_of = (sender: browser.runtime.MessageSender) => deps.cmdline_panel.asker_of(sender);
   const marked_tab = (sender: browser.runtime.MessageSender) => sender.tab && { incognito: sender.tab.incognito, id: sender.tab.id, window_id: sender.tab.windowId, url: sender.tab.url, frame_id: sender.frameId };
+  // The origin of a line's text: where the line is, by its sender, and the page it opened over, which its tab can have left by now.
+  const line_is_from_addon = async (sender: browser.runtime.MessageSender, asker: Awaited<ReturnType<typeof asker_of>>): Promise<boolean> =>
+    asker?.from_addon === true || text_origin_of(sender, browser.runtime.getURL(""))?.from_addon === true || (asker !== undefined && (await cmdline.opened_on_addon_page(asker.tab_id, asker.frame_id)));
   return {
     run: {
       from: "any",
@@ -106,8 +111,11 @@ export const content_handlers = (deps: ContentDeps) => {
         const ids = request.invocations.map((invocation) => invocation.id);
         const noted_run = sender.tab?.id !== undefined && ids.includes("tab.visual") && !ids.includes("tab.act") ? deps.tab_visual.note_run(sender.tab.id) : undefined;
         const answer = get_config().then(async (config) => {
+          const asker = request.from_line === true ? await asker_of(sender) : undefined;
+          // Read before the panel's record goes. The sender is the browser's word, so a page that leaves `from_line` out still counts.
+          const from_addon = await line_is_from_addon(sender, asker);
           // The panel's line has no tab, and runs its command from the tab it was opened over.
-          const panel_tab_id = sender.tab === undefined && request.from_line === true ? (await asker_of(sender))?.tab_id : undefined;
+          const panel_tab_id = sender.tab === undefined ? asker?.tab_id : undefined;
           // Enter ends the panel's line. Its command can open a new panel, which the record must not outlive.
           if (panel_tab_id !== undefined) await deps.cmdline_panel.closed(sender);
           const tab_id = sender.tab?.id ?? panel_tab_id;
@@ -130,6 +138,7 @@ export const content_handlers = (deps: ContentDeps) => {
             ...(tab_id === undefined ? {} : { sender_tab_id: tab_id }),
             ...(frame_id === undefined ? {} : { frame_id }),
             ...(!deps.is_own_page(sender) && { from_page: true }),
+            ...(from_addon && { from_addon }),
             ...(request.from_line === true && { from_line: true as const }),
             ...(panel_tab_id !== undefined && { from_panel: true as const }),
             ...(noted_run !== undefined && { noted_run }),
@@ -185,7 +194,7 @@ export const content_handlers = (deps: ContentDeps) => {
             marks: () => browser_mark_store.items(sender.url ?? "", tab?.incognito === true),
             quickmarks: () => browser_quickmark_store.table(config.quickmarks, tab?.incognito === true),
             macros: () => browser_register_store.macro_items(tab?.incognito === true),
-            workspaces: () => browser_workspaces.slots(tab?.incognito === true ? undefined : tab?.windowId),
+            workspaces: () => browser_workspaces.rows(tab?.incognito === true ? undefined : tab?.windowId),
           }),
         );
       },
@@ -214,9 +223,10 @@ export const content_handlers = (deps: ContentDeps) => {
     record_cmdline: {
       from: "any",
       run: async (request, sender) => {
-        // A panel page whose record is gone cannot say whether its window is private, so its line is not kept.
-        const incognito = sender.tab ? sender.tab.incognito : (await asker_of(sender))?.incognito;
-        if (incognito !== undefined) await cmdline.record(request.text, incognito);
+        // A panel page whose record is gone cannot say what it was opened over, so its line is not kept.
+        const asker = await asker_of(sender);
+        if (!asker) return;
+        await cmdline.record(request.text, { is_private: asker.incognito, from_addon: await line_is_from_addon(sender, asker) });
       },
     },
     complete_items: { from: "any", run: async (request, sender) => complete_items.answer(request.kind, await asker_of(sender)) },
@@ -232,7 +242,7 @@ export const content_handlers = (deps: ContentDeps) => {
       from: "any",
       run: (request, sender) => {
         // The turn is entered before the first await, so records land in arrival order and a `.` that arrives next waits for this write.
-        const origin = { is_private: sender.tab?.incognito === true, ...(request.pick === true && { from_pick: true }) };
+        const origin = { ...(text_origin_of(sender, browser.runtime.getURL("")) ?? { is_private: false, from_addon: false }), ...(request.pick === true && { from_pick: true }) };
         const checked = repeat_memory.in_turn(async (unqueued) => {
           await get_config();
           const steps = page_steps(request, (id) => registry.get(id), { search_engines: await deps.get_search_engine_names(), containers: await container_names() });
@@ -285,13 +295,13 @@ export const content_handlers = (deps: ContentDeps) => {
       // A request that is no scan gets no answer. The sender's type leaves that out, because the content script always sends a well-formed scan.
       run: (request, sender) => (is_scan_request(request) ? deps.find_scan.answer(request, `${sender.tab?.id}:${sender.frameId}`) : (undefined as never)),
     },
-    image_action: { from: "any", run: (request, sender) => run_image_action(image_deps, request, { incognito: sender.tab?.incognito === true, cookie_store_id: sender.tab?.cookieStoreId }) },
+    image_action: { from: "any", run: (request, sender) => is_picked_capture(request) ? capture_picked_in_browser(request, { tab_id: sender.tab?.id, frame_id: sender.frameId, document_id: (sender as { documentId?: string }).documentId }) : run_image_action(image_deps, request, { incognito: sender.tab?.incognito === true, cookie_store_id: sender.tab?.cookieStoreId }) },
     inspect_pick: { from: "any", run: (_request, sender) => (sender.tab?.id === undefined ? Promise.resolve({ ok: false as const, message: "No tab to inspect" }) : inspect_relay.pick(sender.tab.id)) },
     read_hint_selectors: { from: "any", run: (request, sender) => hint_selectors_reply(browser.storage.local, sender_at(sender, request.url).url) },
     read_strip_patterns: { from: "any", run: (request) => strip_patterns_for(browser.storage.local, request.address) },
-    register_read: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender.tab) },
-    register_write: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender.tab) },
-    register_yank: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender.tab) },
+    register_read: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL("")) },
+    register_write: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL("")) },
+    register_yank: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL("")) },
     mark_set: { from: "any", run: (request, sender) => answer_mark_request(browser_mark_store, request, marked_tab(sender), deps.global_mark_jump) },
     mark_jump: { from: "any", run: (request, sender) => answer_mark_request(browser_mark_store, request, marked_tab(sender), deps.global_mark_jump) },
     mark_step: { from: "any", run: (request, sender) => answer_mark_step(browser_mark_store, request, sender.tab && { incognito: sender.tab.incognito }) },
@@ -302,7 +312,7 @@ export const content_handlers = (deps: ContentDeps) => {
       from: "frame",
       run: (request, { tab_id, frame_id, sender }) => {
         const stamp = external_editor.navigation_stamp(tab_id);
-        return get_config().then(async () => external_editor.open(tab_id, frame_id, request, await ext_of_request(request.ext, () => deps.editor_ext_for(rule_addresses_of(sender_at(sender, request.url)))), sender.tab?.incognito === true, stamp));
+        return get_config().then(async () => external_editor.open(tab_id, frame_id, request, await ext_of_request(request.ext, () => deps.editor_ext_for(rule_addresses_of(sender_at(sender, request.url)))), text_origin_of(sender, browser.runtime.getURL("")) ?? { is_private: false, from_addon: false }, stamp));
       },
     },
     hint_frames_start: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.start(tab_id, frame_id, request) },

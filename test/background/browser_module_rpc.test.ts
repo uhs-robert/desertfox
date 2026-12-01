@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { create_browser_module } from "../../src/background/browser_module.ts";
-import { create_browser_module_rpc, pages_setting_on } from "../../src/background/browser_module_rpc.ts";
+import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "../../src/background/browser_module_rpc.ts";
 import { dispatch } from "../../src/background/message_table.ts";
 import type { Handlers } from "../../src/background/message_table.ts";
 import type { ToBackground } from "../../src/shared/messages/map.ts";
@@ -13,13 +13,14 @@ import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
 type Sender = browser.runtime.MessageSender;
 type Seen = { message: Record<string, unknown>; sender: Sender };
 
+const OWN_BASE = "moz-extension://11111111-2222-3333-4444-555555555555/";
 const PDF = "https://example.org/paper.pdf";
 const TAB = { id: 7, url: PDF, index: 0, highlighted: false, active: true, pinned: false, incognito: false } as browser.tabs.Tab;
 
 // The real base channel and the real message table, with a fake session and a handler table that records what reaches it.
 function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Partial<Record<SnapshotPart, unknown>> } = {}) {
   const data = new Map<string, unknown>();
-  const config = { before_top_document: undefined as (() => Promise<void>) | undefined, top_document: "doc-1" as string | undefined, fail_outbox: false, before_send: undefined as ((id: string) => void) | undefined, after_send: undefined as ((sent: { ok: true; id: string } | { ok: false; problem: string }) => { ok: true; id: string } | { ok: false; problem: string }) | undefined, before_get_tab: undefined as (() => Promise<void>) | undefined, on: options.on ?? true, tabs: options.tabs ?? [TAB], parts: { keymap: { format_version: 1, modes: {} }, config: { settings: {} }, theme: { dark: {}, light: {} }, which_key: { title: [], rows: [] }, ...options.parts } as Record<SnapshotPart, unknown> };
+  const config = { before_top_document: undefined as (() => Promise<void>) | undefined, top_document: "doc-1" as string | undefined, fail_outbox: false, addons_on: true, before_send: undefined as ((id: string) => void) | undefined, after_send: undefined as ((sent: { ok: true; id: string } | { ok: false; problem: string }) => { ok: true; id: string } | { ok: false; problem: string }) | undefined, before_get_tab: undefined as (() => Promise<void>) | undefined, on: options.on ?? true, tabs: options.tabs ?? [TAB], parts: { keymap: { format_version: 1, modes: {} }, config: { settings: {} }, theme: { dark: {}, light: {} }, which_key: { title: [], rows: [] }, ...options.parts } as Record<SnapshotPart, unknown> };
   const session = {
     get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, structuredClone(data.get(name))])),
     set: async (items: Record<string, unknown>) => {
@@ -29,6 +30,7 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
     remove: async (keys: string | string[]) => void [keys].flat().forEach((key) => data.delete(key)),
   };
   const seen: Seen[] = [];
+  const forgotten: number[] = [];
   const answers: Record<string, (message: Record<string, unknown>) => unknown> = {};
   const record = (type: string) => (request: unknown, sender: Sender) => {
     seen.push({ message: request as Record<string, unknown>, sender });
@@ -48,6 +50,9 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
   const rpc = create_browser_module_rpc({
     session: session as never,
     is_on: async () => config.on,
+    addons_on: async () => config.on && config.addons_on,
+    own_base: OWN_BASE,
+    forget_mode: async (tab_id) => void forgotten.push(tab_id),
     // `before_send` runs where the module could first see the push: a fast reply, or a load during the send.
     send: async (kind, args, on_id) => (config.after_send ?? ((sent) => sent))(await module.send(kind, args, (id) => (config.before_send?.(id), on_id?.(id)))),
     top_document_of: async () => (await config.before_top_document?.(), config.top_document),
@@ -86,7 +91,7 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
   const pushes = () => outbox().filter((message) => message.kind === "page_push") as { id: string; args: { tab_id: number; message: string } }[];
   // The module's reply to a push, written into chrome's list.
   const answer_push = (id: string, reply: Record<string, unknown>) => from_module([{ v: V, reply_to: id, ok: true, ...reply }]);
-  return { data, config, rpc, module, seen, answers, from_module, settle, outbox, page_replies, base_replies, pushes, answer_push, written: () => written };
+  return { data, config, rpc, forgotten, module, seen, answers, from_module, settle, outbox, page_replies, base_replies, pushes, answer_push, written: () => written };
 }
 
 let ids = 0;
@@ -158,13 +163,104 @@ test("view-source: of a web or file page and a blob: that one made count as lock
 });
 
 test("a call from a tab on about:addons, about:preferences, another about: page, an extension page or the source of one is refused", async () => {
-  for (const url of ["about:addons", "about:preferences#privacy", "about:config", "about:reader", "moz-extension://abc/home.html", "chrome://browser/content/browser.xhtml", "view-source:moz-extension://abc/home.html", "view-source:about:preferences", "view-source:data:text/html,x", "blob:null/0b3c", "blob:moz-extension://abc/0b3c"]) {
+  for (const url of ["about:addons", "about:preferences#privacy", "about:config", "about:reader", `${OWN_BASE}home.html`, "chrome://browser/content/browser.xhtml", "view-source:moz-extension://abc/home.html", "view-source:about:preferences", "view-source:data:text/html,x", "blob:null/0b3c", "blob:moz-extension://abc/0b3c"]) {
     const { seen, from_module, base_replies, data } = setup({ tabs: [{ ...TAB, url }] });
     await from_module([call({ type: "run", invocations: [], mode: "normal" })]);
     assert.deepEqual(seen, [], url);
     assert.equal(base_replies()[0]?.ok, false, url);
     assert.equal(data.has(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), false, url);
   }
+});
+
+// A call as chrome sends it for a document of an add-on.
+const addon_call = (message: unknown, patch: Record<string, unknown> = {}) => call(message, { addon: 1, ...patch });
+const ADDON = { ...TAB, url: "moz-extension://abc/vault.html" };
+
+test("a page of another add-on is served and locked only while browser_module_addons is on too", async () => {
+  const on = setup({ tabs: [ADDON] });
+  await on.from_module([addon_call({ type: "run", invocations: [], mode: "normal" })]);
+  assert.equal(on.seen.length, 1);
+  assert.equal(on.seen[0]!.sender.id, undefined, "no extension id, so it counts as no extension page");
+  assert.equal(await on.rpc.is_locked_tab(7), true);
+  on.config.addons_on = false;
+  assert.equal(await on.rpc.is_locked_tab(7), false, "no push goes to it once the setting is off");
+  await on.from_module([addon_call({ type: "run", invocations: [], mode: "normal" })]);
+  assert.equal(on.seen.length, 1, "a late call is refused");
+  const off = setup({ tabs: [ADDON] });
+  off.config.addons_on = false;
+  await off.from_module([addon_call({ type: "run", invocations: [], mode: "normal" })]);
+  assert.deepEqual(off.seen, []);
+  assert.equal(off.base_replies()[0]?.ok, false);
+  assert.equal(off.data.has(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), false);
+  const pdf = setup();
+  pdf.config.addons_on = false;
+  await pdf.from_module([call({ type: "run", invocations: [], mode: "normal" })]);
+  assert.equal(pdf.seen.length, 1, "the other kinds do not need it");
+});
+
+test("page code that leaves an add-on's page takes the tab's mode record with it, on no other page", async () => {
+  const { config, forgotten, from_module } = setup({ tabs: [ADDON] });
+  await from_module([addon_call({ type: "run", invocations: [], mode: "normal" })]);
+  await from_module([gone(7, 1)]);
+  assert.deepEqual(forgotten, [7], "the add-on stopped, with the setting on");
+  config.on = false;
+  await from_module([gone(7, 2)]);
+  assert.deepEqual(forgotten, [7, 7], "the settings off");
+  const pdf = setup();
+  await pdf.from_module([gone(7, 1)]);
+  assert.deepEqual(pdf.forgotten, []);
+});
+
+test("a page_gone heard again, or late, leaves the mode record of the add-on page that took the old one's place", async () => {
+  const { forgotten, from_module } = setup({ tabs: [ADDON] });
+  await from_module([addon_call({ type: "mode_changed", mode: "normal" }, { document_id: 1 })]);
+  await from_module([gone(7, 1)]);
+  assert.deepEqual(forgotten, [7]);
+  await from_module([gone(7, 1)]);
+  assert.deepEqual(forgotten, [7], "heard again before the next page's first call");
+  await from_module([addon_call({ type: "mode_changed", mode: "normal" }, { document_id: 2 })]);
+  await from_module([gone(7, 1)]);
+  assert.deepEqual(forgotten, [7], "heard again after it");
+  await from_module([addon_call({ type: "mode_changed", mode: "normal" }, { document_id: 4 })]);
+  await from_module([gone(7, 3)]);
+  assert.deepEqual(forgotten, [7], "a late first word about a document before");
+  await from_module([gone(7, 4)]);
+  assert.deepEqual(forgotten, [7, 7], "the page that holds the lock");
+});
+
+test("an answer for a page of another add-on that settles after browser_module_addons went off carries no page text", async () => {
+  const { answers, from_module, base_replies, config } = setup({ tabs: [ADDON] });
+  answers["register_read"] = async () => {
+    config.addons_on = false;
+    return "page text";
+  };
+  const request = addon_call({ type: "register_read", name: "a" });
+  await from_module([request]);
+  const reply = base_replies().find((message) => message.reply_to === request.id);
+  assert.equal(reply?.ok, false);
+  assert.equal(reply?.value, undefined);
+});
+
+test("a call of an add-on's page whose tab shows a web page by now is refused, the reverse too, and never passes for a call of the page that is shown", async () => {
+  const yank = { type: "register_read", name: "a" };
+  const left = setup({ tabs: [ADDON] });
+  left.config.tabs = [TAB];
+  await left.from_module([addon_call(yank)]);
+  assert.equal(left.seen.length, 0, "its first call, so no lock names its document yet");
+  assert.equal(left.base_replies()[0]?.ok, false);
+  await left.from_module([call(yank, { document_id: 2 })]);
+  assert.equal(left.seen[0]?.sender.url, PDF, "the page that is shown still calls");
+  const came = setup({ tabs: [ADDON] });
+  await came.from_module([call(yank)]);
+  assert.equal(came.seen.length, 0);
+  await came.from_module([addon_call(yank, { document_id: 2 })]);
+  assert.equal(came.seen[0]?.sender.url, ADDON.url);
+});
+
+test("a page cannot say in its message which kind of page it is", async () => {
+  const { seen, from_module } = setup({ tabs: [ADDON] });
+  await from_module([addon_call({ type: "register_read", name: "a", addon: 0, url: PDF, sender: { url: PDF }, from_addon: false })]);
+  assert.equal(seen[0]?.sender.url, ADDON.url);
 });
 
 test("a type off the allow list, a page-only type, junk text and a non-table never reach a handler", async () => {
@@ -284,6 +380,16 @@ test("the setting reads both switches from the stored config status", async () =
   assert.equal(await of({ browser_module: true }), false, "a missing key is a malformed status, so it counts as off");
   assert.equal(await of({ browser_module: true, browser_module_pages: "yes" }), false);
   assert.equal(await pages_setting_on({ get: async () => ({}) } as never), false);
+});
+
+test("the add-on pages setting needs both others, and a missing key counts as off", async () => {
+  const of = (settings: unknown) => addons_setting_on({ get: async (key: string) => ({ [key]: { settings } }) } as never);
+  const all = { browser_module: true, browser_module_pages: true, browser_module_addons: true };
+  assert.equal(await of(all), true);
+  for (const name of Object.keys(all)) {
+    assert.equal(await of({ ...all, [name]: false }), false, name);
+    assert.equal(await of({ ...all, [name]: undefined }), false, name);
+  }
 });
 
 test("a push to a locked tab waits for the module's reply, and a reply to no waiting push does nothing", async () => {

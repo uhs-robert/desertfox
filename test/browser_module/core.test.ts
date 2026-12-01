@@ -55,6 +55,8 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.equal(constant_in(source, "CARET_KEY_ROWS"), String(protocol.MAX_HELLO_KEY_ROWS), "the hello says the limit the extension caps k at");
   assert.match(source, new RegExp(`\\{1,${protocol.MAX_MESSAGE_ID_CHARS}\\}`), "the message id pattern takes MAX_MESSAGE_ID_CHARS");
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_REGIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_REGIONS);
+  assert.deepEqual(plain(vm.runInNewContext(/const PANE_FOCUS_DIRECTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_FOCUS_DIRECTIONS);
+  assert.deepEqual(plain(vm.runInNewContext(/const PANE_RESIZE_AXES = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_RESIZE_AXES);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_ACTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_ACTIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_VISUAL_OPS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_VISUAL_OPS);
   assert.deepEqual(plain(vm.runInNewContext(/const INSERT_KEY_COMMAND_IDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.INSERT_KEY_COMMAND_IDS);
@@ -64,6 +66,8 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.deepEqual(plain(vm.runInNewContext(/const FIREFOX_PAGE_WHERE = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.FIREFOX_PAGE_WHERE);
   assert.deepEqual(plain(vm.runInNewContext(/const VISUAL_REPORT_MODES = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.VISUAL_REPORT_MODES);
   assert.deepEqual(plain(vm.runInNewContext(/const MODULE_NOTICE_IDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.MODULE_NOTICE_IDS);
+  assert.deepEqual(plain(vm.runInNewContext(/const ZOOM_STEPS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.ZOOM_STEPS);
+  assert.equal(Number(/const MAX_ZOOM_TIMES = (\d+);/.exec(source)![1]), protocol.MAX_ZOOM_TIMES);
   assert.equal(Number(/const MAX_NOTICE_COUNT = (\d+);/.exec(source)![1]), protocol.MAX_NOTICE_COUNT);
   assert.deepEqual(plain(vm.runInNewContext(/const TAB_RANGE_KEY_KINDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.TAB_RANGE_KEY_KINDS);
   assert.deepEqual(table_in(source, "EXTENSION_TO_MODULE_KINDS"), protocol.EXTENSION_TO_MODULE_KINDS);
@@ -100,14 +104,14 @@ test("the hello says k only while the caret_keys feature runs, so it never promi
 
 const LEGACY_MAX_HELLO_BYTES = 320;
 
-test("the hello the core says fits the cap of an extension from before 1024: every flag, every frozen code, a full b, k as the next change sends it and the module's own version", () => {
+test("the hello the core says fits the cap of an extension from before 1024: every flag, every frozen code, a full b, k, p and the module's own version", () => {
   const source = source_of(CORE_FILE);
   const flags: string[] = plain(vm.runInNewContext(/const HELLO_FLAGS = (\[[^\]]*\]);/.exec(source)![1]!));
   const codes: Record<string, string> = table_in(source, "HELLO_FEATURES");
   const module_version = JSON.parse(constant_in(source, "MODULE_VERSION")!) as string;
-  const fullest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version, ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS), k: 64 };
+  const fullest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version, ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS), k: 64, p: 1 };
   const checked = protocol.validate_module_hello(fullest);
-  assert.ok(checked.ok && checked.value.b === fullest.b && checked.value.k === 64, "the fullest hello kept its b and k");
+  assert.ok(checked.ok && checked.value.b === fullest.b && checked.value.k === 64 && checked.value.p === 1, "the fullest hello kept its b, k and p");
   const bytes = (hello: object) => new TextEncoder().encode(JSON.stringify(hello)).length;
   assert.ok(bytes(fullest) <= LEGACY_MAX_HELLO_BYTES, `the fullest hello is ${bytes(fullest)} bytes`);
   const longest = { ...fullest, module_version: "x".repeat(protocol.MAX_MODULE_VERSION_CHARS) };
@@ -786,6 +790,8 @@ test("the pane kinds take only their arg shapes, and with no feature to answer t
   firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [
     request("r0", "pane.resize", { steps: 0 }),
     request("r9", "pane.resize", { steps: 21 }),
+    request("a0", "pane.resize_focused", { axis: "depth", steps: 1 }),
+    request("a9", "pane.resize_focused", { axis: "width", steps: 1.5 }),
     request("f1", "pane.focus_region", { region: "toolbar" }),
     request("ok", "pane.focus_region", { region: "devtools" }),
   ]);
@@ -794,6 +800,8 @@ test("the pane kinds take only their arg shapes, and with no feature to answer t
   assert.deepEqual(got.map(({ reply_to, error }) => [reply_to, error]), [
     ["r0", "pane.resize steps has the wrong shape"],
     ["r9", "pane.resize steps has the wrong shape"],
+    ["a0", "pane.resize_focused axis has the wrong shape"],
+    ["a9", "pane.resize_focused steps has the wrong shape"],
     ["f1", "pane.focus_region region has the wrong shape"],
     ["ok", "no handler for this kind"],
   ]);
