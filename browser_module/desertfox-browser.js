@@ -34,6 +34,7 @@
 //   on_window_key(fn)          In the sandbox: fn(win) runs when the core takes a window key in `win`, before it acts. The feature drops what it holds half typed there, and returns true to keep the window's keys: the chord is then spent and moves nothing.
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURE_BITS below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
+//   set_hello_limit(name, value)  Anywhere: state in the hello how much of a table the calling file reads, for a name on HELLO_LIMITS below and a whole number. Returns false for another name or value.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
 //   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
@@ -530,6 +531,10 @@
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();
+    // The numbers a feature may state in the hello (`m` and `r` of ModuleHello). The file that reads by a limit states it, so a core newer than that file promises nothing.
+    const HELLO_LIMITS = ["m", "r"];
+    const MAX_HELLO_LIMIT = 4096;
+    const hello_limits = new Map();
     // The features that run a window key, by op, and those that hear of one.
     const window_ops = new Map();
     const window_key_listeners = [];
@@ -550,7 +555,7 @@
       const codes = features.filter((name) => Object.hasOwn(HELLO_FEATURES, name)).map((name) => HELLO_FEATURES[name]);
       // A rewrite for a flag is no new hello: the extension sends the DevTools table once per matched hello, so a feature must keep what it has.
       if (!again) for (const fn of hello_listeners) fn();
-      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }), ...(window_ops.size > 0 && { p: PANE_LEVEL }) });
+      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }), ...Object.fromEntries(hello_limits), ...(window_ops.size > 0 && { p: PANE_LEVEL }) });
     }
 
     function take_back_hello() {
@@ -1732,6 +1737,17 @@
         if (hello_flags.has(name) === on) return true;
         if (on) hello_flags.add(name);
         else hello_flags.delete(name);
+        const extension = desertfox();
+        if (extension && hello_for.has(extension)) say_hello(extension, true);
+        return true;
+      },
+      set_hello_limit(name, value) {
+        if (!HELLO_LIMITS.includes(name) || !Number.isInteger(value) || value < 1 || value > MAX_HELLO_LIMIT) {
+          log_once(`refused the hello limit ${String(name)}`);
+          return false;
+        }
+        if (hello_limits.get(name) === value) return true;
+        hello_limits.set(name, value);
         const extension = desertfox();
         if (extension && hello_for.has(extension)) say_hello(extension, true);
         return true;

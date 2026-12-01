@@ -381,10 +381,12 @@ export const TAB_RANGE_KEY_KINDS = ["move", "act", "end"] as const;
 export type TabRangeKeyKind = (typeof TAB_RANGE_KEY_KINDS)[number];
 export type TabRangeKeyRow = { keys: string[]; kind: TabRangeKeyKind };
 // The keys of caret and visual mode on a parent-process about: page, from the keymap's `caret`, `visual` and `visual_line` modes, one table per mode. Each op is a move or act the module runs itself: the `char`, `line`, `word`, `big_word` (W B), `word_end` (e ge) and `big_word_end` (E gE) moves go back or forward, `line_start` and `line_end` are 0 and $, `line_first` is ^, `text_start` and `text_end` are gg and G, the `find_char` and `find_till` ops are f F t T, which take the key typed after the row's keys as the character, `find_repeat` and `find_repeat_back` are ; and , (the module keeps the last find), `swap` (o) and `yank` (y) run in a visual mode only, as do the text objects `object_word` (aw), `object_word_inner` (iw), `object_sentence` (as) and `object_sentence_inner` (is), and `to_caret`, `to_visual` and `to_visual_line` are the `mode.set` switches (v and V). Rows of one or two key tokens, as in the sidebar table. Counts stay with the module: a digit from 1 to 9, and a 0 after one, is always a count.
-export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"] as const;
+export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key"] as const;
 export type CaretKeyOp = (typeof CARET_KEY_OPS)[number];
 // The ops whose row waits for the key typed after it as the character to find (f t F T).
 export const FIND_CHAR_OPS: readonly CaretKeyOp[] = ["find_char_forward", "find_char_back", "find_till_forward", "find_till_back"];
+// The ops the module refuses in caret mode, which has no selection.
+export const VISUAL_ONLY_OPS: readonly CaretKeyOp[] = ["swap", "yank", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"];
 export const CARET_KEY_MODES = ["caret", "visual", "visual_line"] as const;
 export type CaretKeyMode = (typeof CARET_KEY_MODES)[number];
 export type CaretKeyRow = { keys: string[]; op: CaretKeyOp };
@@ -521,26 +523,32 @@ export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 // `keymap_modes` holds each keymap mode's panels, apart from `modes` so a mode may share a set's name: `root`, which `show_root_list(win, "keymap:<name>")` draws, and the prefix panels keyed by path, which a feature picks with the source `keymap:<name>` of `set_pending_keys`. An older module ignores the field.
 // `WHICH_KEY_ROOT_MODES` are the modes that hold a root list there, with no panels of their own. Their rows come from their own tables, not from `keymap_modes` rows. `devtools` is a keymap mode too, and its list still comes from the pushed DevTools table. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
-// A module refuses a whole table with more than MAX_WHICH_KEY_KEYMAP_MODES names.
-export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools"] as const;
+export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line"] as const;
 export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
-export const MAX_WHICH_KEY_KEYMAP_MODES = 8;
+// Every name in the order it was added, which the table keeps. A module takes the first names up to its limit (`m` of the hello), so a later name goes last and an older module keeps every list it draws. A module without `m` refuses a whole table of more than LEGACY_MAX_WHICH_KEY_KEYMAP_MODES names.
+export const WHICH_KEY_LIST_MODES = ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line"] as const satisfies readonly (KeymapModeName | WhichKeyRootMode)[];
+export const MAX_WHICH_KEY_KEYMAP_MODES = 16;
+export const LEGACY_MAX_WHICH_KEY_KEYMAP_MODES = 8;
 export type WhichKeyModePanels = { root?: WhichKeyTablePanel; panels: Record<string, WhichKeyTablePanel> };
 export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode, WhichKeyModePanels>> };
-// The default table is about 26 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
+// The default table is about 30 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 256;
 export const LEGACY_MAX_WHICH_KEY_PANELS = 64;
 export const MAX_WHICH_KEY_ROWS = 80;
+// The first-key list (`root`) of a module whose hello says `r`. Every other panel, and the root of a module without `r`, keeps MAX_WHICH_KEY_ROWS.
+export const MAX_WHICH_KEY_ROOT_ROWS = 96;
 export const MAX_WHICH_KEY_TITLE_PARTS = MAX_SEQUENCE_KEYS;
 export const MAX_WHICH_KEY_LABEL_CHARS = 60;
 export const MAX_WHICH_KEY_SKIP = 64;
 export const MAX_WHICH_KEY_DELAY_MS = 60_000;
 export const WHICH_KEY_BORDERS = ["square", "round", "chamfer"] as const satisfies readonly WhichKeyBorder[];
 // `bar` says the module built its status bar. `devtools_hints` says it runs hints in DevTools, so it may get the `hints.start` row. `devtools_visual` says it runs visual mode there, so it may get the `visual.start` row and the visual table. `bar_message` says the bar draws the `toast` of a tab, so a module without it keeps the desktop notice. `devtools_search` says it runs the Inspector search keys, so it may get the `search.` rows. `devtools_tools` says it runs the tool and tab keys there, so it may get the `tool.prefix`, `tab.next` and `tab.prev` rows. `page_hints` says it runs hints on Firefox's own pages. `firefox_pages` says it answers `firefox_page.open`. `pane_moves` says it answers `pane.move`. The `pane_focus_down` bit says `pane.focus_direction` takes `down`. `which_key_root` says it shows the which-key root list. `b` is the bit set of HELLO_FEATURE_BITS that the module runs, `f` lists the frozen codes of HELLO_FEATURES among them, and `has_hello_feature` is the one reader of both.
-export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number; p?: number };
+export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number; m?: number; r?: number; p?: number };
 // Each feature after the flags above says itself in the hello as one bit of `b`, not as a flag of its own: an extension from before the cap went to 1024 bytes refuses a hello over 320 bytes, and the flags already fill most of that.
 // `k`: the most key rows that the module reads in its caret tables (`caret_keys`: caret, visual and visual_line), a whole number. It is no limit for the other tables. A hello without it, or with a value that is not a whole number of at least 1, says MAX_KEY_ROWS. A larger value reads as MAX_HELLO_KEY_ROWS, the most the extension ever sends, so the privileged side cannot raise a table cap past the extension's own.
+// `m`: the most names that the module reads in `which_key.keymap_modes`, a whole number, as `k` is. Without it LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, and at most MAX_WHICH_KEY_KEYMAP_MODES.
+// `r`: the most rows that the module reads in `which_key.root`, a whole number, as `k` is. Without it MAX_WHICH_KEY_ROWS, and at most MAX_WHICH_KEY_ROOT_ROWS.
 // `p`: the pane level, a whole number. A module that takes `window_keys` says 1, one that takes them inside DevTools too says 2, and a hello without it, or with a value that is not a whole number of at least 1, says 0. Only the key lists and the macro recorder read it, so they say what the chord does with this module. A larger value reads as MAX_PANE_LEVEL.
 // `b` is lowercase hex, most significant digit first, and bit n is worth 2^n, so "29" holds bits 0, 3 and 5. The module writes no leading zero digit.
 // Adding a feature: append a name with the next free index to HELLO_FEATURE_BITS here and in the core's copy in desertfox-browser.js, describe it below, and read it with `has_hello_feature(hello, name)`. It gets no code in HELLO_FEATURES. An index is never moved or reused: a feature that goes away moves its index to RETIRED_HELLO_FEATURE_BITS, so a hello from an older module never reads as a newer feature.
@@ -577,7 +585,7 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29, hint_reload: 30 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the real module version carries under the 320 byte cap of an extension from before the cap went to 1024. With `k`, `p` and the longest version of 32 characters the worst case is 331 bytes, which fits the 1024 cap but not the legacy one. A longer `b` is dropped alone, so the rest of the hello still counts. Bit 31 is free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the real module version carries under the 320 byte cap of an extension from before the cap went to 1024. With `k`, `m`, `r`, `p` and the longest version of 32 characters the worst case is 345 bytes, which fits the 1024 cap but not the legacy one. A longer `b` is dropped alone, so the rest of the hello still counts. Bit 31 is free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -614,16 +622,17 @@ const hello_feature_bits_of = (value: unknown): string | undefined => (typeof va
 
 export const MAX_HELLO_KEY_ROWS = 64;
 
-// A hello's `k` read as foreign input: a whole number from 1 up, cut to MAX_HELLO_KEY_ROWS, else undefined.
-const hello_key_rows_of = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, MAX_HELLO_KEY_ROWS) : undefined);
+// A number of the hello read as foreign input: a whole number from 1 up, cut to `max`, else undefined.
+const hello_number_of = (value: unknown, max: number): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, max) : undefined);
 
 // The key rows per caret table that the module's hello says it reads.
 export const module_key_rows = (hello: Pick<ModuleHello, "k"> | undefined): number => hello?.k ?? MAX_KEY_ROWS;
 
-export const MAX_PANE_LEVEL = 9;
+// How much of the which-key table the module's hello says it reads.
+export type WhichKeyLimits = { modes: number; root_rows: number };
+export const module_which_key_limits = (hello: Pick<ModuleHello, "m" | "r"> | undefined): WhichKeyLimits => ({ modes: hello?.m ?? LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, root_rows: hello?.r ?? MAX_WHICH_KEY_ROWS });
 
-// A hello's `p` read as foreign input, as `k` is.
-const hello_pane_level_of = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, MAX_PANE_LEVEL) : undefined);
+export const MAX_PANE_LEVEL = 9;
 
 // Whether the module takes the state's `window_keys`.
 export const module_takes_window_keys = (hello: Pick<ModuleHello, "p"> | undefined): boolean => (hello?.p ?? 0) >= 1;
@@ -1018,10 +1027,10 @@ export function window_keys_of(value: unknown): WindowKeyRow[] | undefined {
 // One line of text the panel shows: no control or format characters (bidi among them), within its limit.
 const is_shown_text = (text: unknown, max_chars: number): text is string => typeof text === "string" && text.length <= max_chars && !/[\p{Cc}\p{Cf}]/u.test(text);
 
-function which_key_panel_of(value: unknown): WhichKeyTablePanel | undefined {
+function which_key_panel_of(value: unknown, max_rows = MAX_WHICH_KEY_ROWS): WhichKeyTablePanel | undefined {
   if (!is_record(value) || !Array.isArray(value.title) || !Array.isArray(value.rows)) return undefined;
   if (value.title.length > MAX_WHICH_KEY_TITLE_PARTS || !value.title.every((part) => is_shown_text(part, MAX_WHICH_KEY_LABEL_CHARS))) return undefined;
-  if (value.rows.length === 0 || value.rows.length > MAX_WHICH_KEY_ROWS) return undefined;
+  if (value.rows.length === 0 || value.rows.length > max_rows) return undefined;
   const rows: WhichKeyTableRow[] = [];
   for (const row of value.rows) {
     if (!is_record(row) || !is_shown_text(row.keys, MAX_KEY_CHARS) || row.keys === "" || !is_shown_text(row.command, MAX_WHICH_KEY_LABEL_CHARS)) return undefined;
@@ -1052,7 +1061,7 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
       modes[source] = set;
     }
   }
-  const root = value.root === undefined ? undefined : which_key_panel_of(value.root);
+  const root = value.root === undefined ? undefined : which_key_panel_of(value.root, MAX_WHICH_KEY_ROOT_ROWS);
   if (value.root !== undefined && !root) return undefined;
   const hint = value.hint === undefined ? undefined : which_key_panel_of(value.hint);
   if (value.hint !== undefined && !hint) return undefined;
@@ -1060,7 +1069,7 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (value.keymap_modes !== undefined) {
     if (!is_record(value.keymap_modes)) return undefined;
     keymap_modes = {};
-    for (const name of [...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES]) {
+    for (const name of WHICH_KEY_LIST_MODES) {
       const given = value.keymap_modes[name];
       if (given === undefined) continue;
       const mode_panels = is_record(given) ? which_key_panels_of(given.panels, MAX_WHICH_KEY_MODE_PANELS) : undefined;
@@ -1174,9 +1183,11 @@ export function validate_module_hello(value: unknown): Checked<ModuleHello> {
   if (typeof version !== "string" || version.length === 0 || version.length > MAX_MODULE_VERSION_CHARS || /[\p{Cc}\p{Cf}]/u.test(version)) return bad("module_version must be text of 1 to 32 characters");
   const features = hello_features_of(value.f);
   const feature_bits = hello_feature_bits_of(value.b);
-  const key_rows = hello_key_rows_of(value.k);
-  const pane_level = hello_pane_level_of(value.p);
-  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }), ...(key_rows !== undefined && { k: key_rows }), ...(pane_level !== undefined && { p: pane_level }) } };
+  const key_rows = hello_number_of(value.k, MAX_HELLO_KEY_ROWS);
+  const which_key_modes = hello_number_of(value.m, MAX_WHICH_KEY_KEYMAP_MODES);
+  const which_key_root_rows = hello_number_of(value.r, MAX_WHICH_KEY_ROOT_ROWS);
+  const pane_level = hello_number_of(value.p, MAX_PANE_LEVEL);
+  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }), ...(key_rows !== undefined && { k: key_rows }), ...(which_key_modes !== undefined && { m: which_key_modes }), ...(which_key_root_rows !== undefined && { r: which_key_root_rows }), ...(pane_level !== undefined && { p: pane_level }) } };
 }
 
 // What the settings page shows. `waiting`: no valid hello yet.
