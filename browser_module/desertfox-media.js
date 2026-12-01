@@ -287,6 +287,7 @@
       if (held && table.prefixes.has(path)) return hold(path, [...held.events, event]);
       if (row_after_held === void 0) {
         drop_held(typed);
+        if (held && token === "<Space>") return true;
         if (/^[1-9]$/.test(token) || token === "0" && typed.count > 0) {
           typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
           return true;

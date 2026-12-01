@@ -330,6 +330,9 @@ export async function run_cases(context) {
     await seeks_to("15 s in, as the 3 counts anew", 15, "5", ";", "3", "l");
     await press_keys("3", ";", "0");
     await poll_until("the start again, as 0 is no digit of the dropped count", async () => (await video("sound")).time === 0, { timeout_ms: 5000 });
+    await press_keys(";", "-k", "space");
+    await sleep(500);
+    expect((await video("sound")).paused === true, "Space after ; played the video");
     await start_hints([";", "y", "m"], ";ym from the mode");
     await press_keys("-k", "Escape");
     await poll_until("the labels to go", async () => (await chrome(label_count)) === 0, { timeout_ms: 5000 });

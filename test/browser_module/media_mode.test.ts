@@ -304,6 +304,26 @@ test("a count in front of a broken path goes with it, and every row runs with th
   for (const typed of sequences) assert.deepEqual(module_runs(typed), web_runs(typed).filter(([keys]) => rows.has(keys)), typed);
 });
 
+test("a Space after held keys does nothing but end them, and the next Space plays", async () => {
+  for (const held of ["x", "3xy", "a"]) {
+    const w = world();
+    await w.enter();
+    const before = w.asked().length;
+    assert.deepEqual(prevented_of(w, `${held} `), [...held].map(() => true).concat(true), "the page sees no Space");
+    assert.equal(w.asked().length, before, `${held}: nothing runs`);
+    assert.deepEqual(fed_of(w), []);
+    prevented_of(w, " ");
+    assert.deepEqual(w.asked().slice(before).map((sent) => plain(sent.data).action), ["play_pause"], `${held}: the mode's own Space`);
+  }
+  // A Space that the table binds after the held key still runs its row or path.
+  const bound = world({ table: { rows: [{ keys: ["a", "<Space>"], action: "mute" }], pass: ["x <Space>"] } });
+  await bound.enter();
+  const before = bound.asked().length;
+  prevented_of(bound, "a x ");
+  assert.equal(bound.asked().length, before + 1);
+  assert.deepEqual(fed_of(bound), ["x", " "]);
+});
+
 test("held keys and their auto-repeat reach neither the page nor a row", async () => {
   const w = world();
   await w.enter();
