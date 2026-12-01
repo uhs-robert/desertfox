@@ -9,10 +9,10 @@ import { overlap_groups, rotate, rotate_back } from "../../shared/hints/labels.t
 const MESSAGE_MS = 1500;
 
 // Hard-coded: the hints bundle does not see the keymap, and these keys are read as literals in pick.ts.
-// `rapid` is "off" or "on" where Space can turn rapid mode on or off, and undefined where the action never repeats.
-export type KeyLineState = { widens?: boolean; rapid?: "off" | "on" | undefined };
-export const label_key_line = ({ widens = false, rapid }: KeyLineState): string =>
-  ["/: type text", ...(rapid ? [rapid === "on" ? "Space: stop rapid" : "Space: rapid"] : []), widens ? "Tab: every element" : "Tab: turn labels"].join(" \u00b7 ");
+// `rapid` is "off" or "on" where Space can turn rapid mode on or off, and undefined where the action never repeats. `reloads_` is false where `r` is a hint letter.
+export type KeyLineState = { widens?: boolean; rapid?: "off" | "on" | undefined; reloads_?: boolean };
+export const label_key_line = ({ widens = false, rapid, reloads_ = true }: KeyLineState): string =>
+  ["/: type text", ...(rapid ? [rapid === "on" ? "Space: stop rapid" : "Space: rapid"] : []), widens ? "Tab: every element" : "Tab: turn labels", ...(reloads_ ? ["r: reload"] : [])].join(" \u00b7 ");
 export const KEY_LINE_LABELS = label_key_line({ rapid: "off" });
 export const KEY_LINE_TEXT = "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels";
 

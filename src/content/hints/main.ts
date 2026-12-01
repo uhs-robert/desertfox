@@ -84,7 +84,12 @@ type Session = {
   lower_text_: string | undefined;
   // What a rapid copy has picked so far, in order. The clipboard holds all of it after every pick.
   collected_: string[];
-  ready?: Labeled & { picker: ReturnType<typeof create_picker>; view: HintView; stop_following_: () => void; relayed_: string };
+  // Unset while a build or the wait of `empty_id_` runs, so only one of them runs at a time. The late read is the one build that runs beside drawn labels, and `is_stale` ends it.
+  ready?: Ready;
+  // Set by a rapid pick. The build that follows takes it and plans the late read.
+  late_?: true;
+  // The session across frames that had nothing to label, while a rapid run waits for the late read. An end for it ends the run, as for drawn labels.
+  empty_id_?: string | undefined;
   // Set while a pick that typed text waits out its grace, see `PICK_GRACE_MS`. Keys that continue the word are dropped.
   settling_?: true;
 };
@@ -92,10 +97,27 @@ type Session = {
 // What one build labels. `labels` holds every label, also those of other frames, in the picker's order. `own_labels` are this frame's, one per element of `found`. `own_of_` turns a label's index into the index of this frame's element, or undefined for another frame's. `session_id_` and `texts_` (the text of every label, also those of other frames) are set across frames only.
 type Labeled = { found: Found[]; labels: readonly string[]; own_labels: readonly string[]; own_of_: (index: number) => number | undefined; session_id_?: string; texts_?: string[] };
 
-function single_frame(found: Found[], letters: string[]): Labeled {
-  const labels = make_labels(found.length, letters);
+// The drawn labels. `read_` is what was seen when they were drawn, `touched_` is set at the first key after that, and `reloads_` says that `r` is free for the reload.
+type Ready = Labeled & { picker: ReturnType<typeof create_picker>; view: HintView; stop_following_: () => void; relayed_: string; read_: Found[]; reloads_: boolean; touched_?: true };
+
+// An element that `drawn` labeled keeps its label. The set has room for the elements of both reads, so no old label goes to another element and none ends early on a shorter label. An old label that the larger set splits is only the start of longer ones.
+function single_frame(found: Found[], letters: string[], drawn?: Ready): Labeled {
+  const old = new Map(drawn?.found.map((item, index) => [item.element, drawn.labels[index]!]));
+  const pool = make_labels(old.size + found.filter((item) => !old.has(item.element)).length, letters);
+  const taken = new Set(old.values());
+  const free = pool.filter((label) => !taken.has(label));
+  const still_a_label = new Set(pool);
+  const labels = found.map(({ element }) => (still_a_label.has(old.get(element)!) ? old.get(element)! : free.shift()!));
   return { found, labels, own_labels: labels, own_of_: (index) => index };
 }
+
+const same_elements = (before: Found[], after: Found[]): boolean => {
+  const elements = new Set(before.map((item) => item.element));
+  return before.length === after.length && after.every((item) => elements.has(item.element));
+};
+
+// A build must not go on once the run ended, other labels were drawn or a key came. `checked` is the drawn set of a late read, and undefined for a build that starts with no labels up.
+const is_stale = (current: Session, checked?: Ready): boolean => current.cancelled || current.ready !== checked || !!checked?.touched_;
 
 function observe_intersecting(elements: Element[]): Promise<Set<Element>> {
   if (elements.length === 0) return Promise.resolve(new Set());
@@ -331,12 +353,19 @@ function register(host: PageHostApi): void {
   // The ids an end reached while this frame waited for its start answer. The end can overtake the answer, which would then show hint mode on a dead session. Cleared when no start waits.
   const ended_ids = new Set<string>();
 
-  function end_session(): void {
-    const session_id = session?.ready?.session_id_;
+  function drop_labels(current: Session): void {
+    const session_id = current.ready?.session_id_;
     if (session_id) send_across({ type: "hint_frames_end", session_id });
-    session?.ready?.stop_following_();
-    session?.ready?.view.clear_labels_();
-    if (session) session.cancelled = true;
+    current.ready?.stop_following_();
+    current.ready?.view.clear_labels_();
+    delete current.ready;
+  }
+
+  function end_session(): void {
+    if (session) {
+      drop_labels(session);
+      session.cancelled = true;
+    }
     session?.finish(cancelled_outcome);
     session = undefined;
   }
@@ -424,11 +453,28 @@ function register(host: PageHostApi): void {
     return { run: () => answer.then((reply) => (reply && "text" in reply ? (current.action === "prompt" ? open_line_(reply.text) : copy_of_pick(current)(reply.text, reply.what)) : reply)), left };
   }
 
+  // Elements that a pick brings up after a short delay get labels this long after it.
+  const LATE_READ_MS = 250;
+
   // Finds, labels and shows the hints. Keys typed meanwhile wait and replay. Rapid mode calls it again after each pick.
   // `started_ms` is taken before the candidates are found, so the time covers finding, filtering and labeling.
-  async function build(current: Session, candidates: Found[], first_build: boolean, started_ms: number): Promise<void> {
+  // With `checked` (the late read) the drawn labels stay up and typable until the new set is known to differ, and stay as they are when it does not.
+  async function build(current: Session, candidates: Found[], first_build: boolean, started_ms: number, checked?: Ready): Promise<void> {
+    const late = current.late_;
+    delete current.late_;
+    // Keys held through a later build (`r`, a late read) were meant for hints, and in normal mode `rr` reloads the page. The first build hands its keys on.
+    const leave_unlabeled = () => {
+      if (!first_build) current.waiting_tokens_ = [];
+      leave_with_keys(current);
+    };
+    const read_late = (drawn?: Ready) =>
+      setTimeout(() => {
+        if (is_stale(current, drawn)) return;
+        delete current.empty_id_;
+        void rebuild(current, drawn);
+      }, LATE_READ_MS - (performance.now() - started_ms));
     const [letters, key_line_setting, first_shown, patterns] = await Promise.all([read_letters(), read_setting("hint_key_line"), shown_of(current, candidates), read_strip_patterns(window.location.href)]);
-    if (current.cancelled) return;
+    if (is_stale(current, checked)) return;
     // A narrowed set that shows fewer than two places is no narrowing: label every element, as before the filter.
     let shown = first_shown;
     if (current.filter === "drop" && !keeps_narrowing(shown.length)) {
@@ -437,20 +483,29 @@ function register(host: PageHostApi): void {
       if (current.cancelled) return;
     }
     strip_patterns = patterns;
-    const labeled = current.across_frames_ ? await label_across(current, parent_labels_me() ? [] : shown, letters) : single_frame(item_first(shown, current.item_), letters);
+    if (checked) {
+      if (same_elements(checked.read_, shown)) return;
+      drop_labels(current);
+    }
+    const labeled = current.across_frames_ ? await label_across(current, parent_labels_me() ? [] : shown, letters) : single_frame(item_first(shown, current.item_), letters, checked);
     if (current.cancelled) return;
     if (!labeled) {
       current.finish(cancelled_outcome);
-      leave_with_keys(current);
+      leave_unlabeled();
       return;
     }
     const { labels, own_of_, found } = labeled;
     if (labels.length === 0) {
+      if (late) {
+        current.empty_id_ = labeled.session_id_;
+        read_late();
+        return;
+      }
       const message = none_message(current.text, current.filter);
       current.finish({ ok: false, message });
-      leave_with_keys(current);
-      // Only a rapid rebuild gets here with its promise already settled, so nobody else shows the message.
-      if (!first_build) create_view().show_message_(message);
+      leave_unlabeled();
+      // A pick already settled the promise, so nobody else shows the message.
+      if (current.picked) create_view().show_message_(message);
       return;
     }
     // One match needs no label. Only the first build does this, so rapid mode cannot repeat the same pick.
@@ -462,20 +517,22 @@ function register(host: PageHostApi): void {
     }
     const view = create_view();
     view.show(found.map((item, own) => ({ found: item, text: labeled.own_labels[own]! })));
-    if (key_line_setting !== false) view.add_key_line_({ widens: current.filter === "drop", rapid: can_repeat(current.action) ? (current.rapid ? "on" : "off") : undefined });
+    const reloads_ = !letters.includes("r");
+    if (key_line_setting !== false) view.add_key_line_({ reloads_, widens: current.filter === "drop", rapid: can_repeat(current.action) ? (current.rapid ? "on" : "off") : undefined });
     // Read when text mode first needs the texts, once for this build. Across frames the background already holds every frame's texts.
     let texts: readonly (string | undefined)[] | undefined;
     const text_of_found_ = () => (texts ??= labeled.texts_ ?? labels.map((_label, index) => text_of(found[own_of_(index)!]!.element)));
     // Every build starts in label mode. `text` only filters the hints, it does not start text mode, so the labels stay typable.
     const picker = create_picker(labels, text_of_found_);
-    current.ready = { ...labeled, picker, view, stop_following_: follow_windows(windows_of(found), view.reposition), relayed_: JSON.stringify({ type: "hint_frames_typed", session_id: labeled.session_id_, typed: "" }) };
+    current.ready = { ...labeled, picker, view, read_: shown, reloads_, stop_following_: follow_windows(windows_of(found), view.reposition), relayed_: JSON.stringify({ type: "hint_frames_typed", session_id: labeled.session_id_, typed: "" }) };
+    if (late) read_late(current.ready);
     void best_effort(browser.runtime.sendMessage({ type: "record_timing", name: "hint.build", ms: performance.now() - started_ms } satisfies RecordTiming));
     // The queue stays on the session while the loop drains it: a pick hands what is left to normal mode, a rapid pick leaves it for the next build.
     while (current.ready && !current.cancelled && current.waiting_tokens_.length > 0) handle_token(current, current.waiting_tokens_.shift()!, current.waiting_physical_.shift());
   }
 
   // The view holds this frame's labels only. The other frames hear the typed prefix through the background. In text mode they get "/" with the matching labels and the active one, because no label holds "/".
-  function show_outcome(ready: NonNullable<Session["ready"]>, outcome: KeyOutcome): void {
+  function show_outcome(ready: Ready, outcome: KeyOutcome): void {
     if (outcome.kind !== "handled") return;
     const { own_of_ } = ready;
     ready.view.show_progress_(outcome.typed, new Set(outcome.still_possible_.flatMap((index) => own_of_(index) ?? [])), outcome.text, outcome.active === undefined ? undefined : own_of_(outcome.active));
@@ -500,38 +557,43 @@ function register(host: PageHostApi): void {
       return;
     }
     // Rapid: the pick may delete or move elements, so drop these labels and label the page again.
-    ready.stop_following_();
-    ready.view.clear_labels_();
-    delete current.ready;
+    drop_labels(current);
     performed(run);
     if (current.cancelled) return;
+    current.late_ = true;
+    void rebuild(current);
+  }
+
+  async function rebuild(current: Session, checked?: Ready): Promise<void> {
     const started_ms = performance.now();
-    // The pick may have replaced the item, so the rank reads the current item again.
-    const rebuild = async () => {
-      if (current.ranks_item_) current.item_ = await current_item();
-      if (!current.cancelled) await build(current, find_candidates(current.filter, current.custom_selector_, current.action, current.site_selectors_, current.drop_source_), false, started_ms);
-    };
-    void rebuild();
+    // A pick may have replaced the item, so the rank reads the current item again.
+    if (current.ranks_item_) current.item_ = await current_item();
+    if (!is_stale(current, checked)) await build(current, find_candidates(current.filter, current.custom_selector_, current.action, current.site_selectors_, current.drop_source_), false, started_ms, checked);
+  }
+
+  async function reload(current: Session): Promise<void> {
+    drop_labels(current);
+    if (current.filter === "lists") await fill_list_targets(current.args.items, current.args.row_only);
+    await rebuild(current);
   }
 
   // The rest of a typed word still arrives after the key that made the match unique, and it would run as normal keys or as labels of the next round. So that pick waits, with hint mode still open, and the keys are dropped.
   const PICK_GRACE_MS = 300;
 
   // Tab in a narrowed drop pass labels every element. It is the one guard against a drop place the guess missed. Tab means "next match" in text mode, so it widens in label mode only.
-  function widen_drop(current: Session, ready: NonNullable<Session["ready"]>): void {
-    ready.stop_following_();
-    ready.view.clear_labels_();
-    delete current.ready;
+  function widen_drop(current: Session): void {
+    drop_labels(current);
     current.filter = "every";
-    void build(current, find_candidates("every", undefined, current.action, current.site_selectors_, undefined), false, performance.now());
+    void rebuild(current);
   }
 
   function handle_token(current: Session, token: string, physical?: string | null): "handled" | "pass" {
     if (current.settling_) return is_hint_char(token) || is_text_key(token) ? "handled" : "pass";
     const ready = current.ready!;
+    ready.touched_ = true;
     // Tab widens first. The filter is then `every`, so the next Tab turns labels.
     if (token === "<Tab>" && current.filter === "drop" && !ready.picker.in_text_mode_()) {
-      widen_drop(current, ready);
+      widen_drop(current);
       return "handled";
     }
     const outcome = ready.picker.on_token_(token, physical);
@@ -543,6 +605,10 @@ function register(host: PageHostApi): void {
     if (outcome.kind === "rapid") {
       if (!can_repeat(current.action)) create_view().show_message_("This hint action does not repeat");
       else ready.view.set_rapid_((current.rapid = !current.rapid) ? "on" : "off");
+      return "handled";
+    }
+    if (outcome.kind === "reload") {
+      if (ready.reloads_) void reload(current);
       return "handled";
     }
     show_outcome(ready, outcome);
@@ -654,7 +720,7 @@ function register(host: PageHostApi): void {
 
   answer_across((session_id) => {
     if (starting > 0) ended_ids.add(session_id);
-    if (session?.ready?.session_id_ === session_id) host.escape_();
+    if (session && (session.ready?.session_id_ ?? session.empty_id_) === session_id) host.escape_();
   });
 
   host.register_handler_("hint.run", (args): Promise<Outcome> => {

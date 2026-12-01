@@ -105,7 +105,7 @@ export const is_draggable = (element: Element, swipe = false): boolean => {
 
 export const is_swipeable = (element: Element): boolean => is_draggable(element, true);
 
-// What the `lists` filter labels: the first shown item of each list the item bundle found, mapped to its list. Module state, because `I` never runs rapid and so never rebuilds labels from a stored session.
+// What the `lists` filter labels: the first shown item of each list the item bundle found, mapped to its list. Module state, because `I` never runs rapid, and its reload (`r`) fills the map again before it rebuilds the labels.
 export const list_targets = new Map<Element, unknown>();
 // The boxes worth a picture: tables, code, figures, quotes, articles and comments, and the pictures themselves.
 const BLOCKS = "table, pre, figure, blockquote, article, .comment, img, svg, canvas";

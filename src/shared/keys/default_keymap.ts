@@ -456,6 +456,7 @@ const BASE_SECTIONS: KeymapConfig = {
     "<S-Tab>": { id: "hint.key", args: { key: "shift_tab" }, label: "Previous match, or turn overlapping labels back" },
     "<Enter>": { id: "hint.key", args: { key: "enter" }, label: "Pick the active match" },
     "<Space>": { id: "hint.key", args: { key: "space" }, label: "Rapid on or off (in label mode)" },
+    r: { id: "hint.key", args: { key: "reload" }, label: "Read the page again (in label mode)" },
   },
   cmdline: {
     "<Escape>": { id: "mode.escape" },
