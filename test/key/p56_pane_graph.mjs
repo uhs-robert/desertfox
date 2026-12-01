@@ -192,10 +192,16 @@ export async function run_cases(context) {
   // Presses the keys and waits for the box to change by `steps` of 5 percent.
   const resizes = async (keys, element, axis, steps) => {
     const before = await size_of(element, axis);
+    const sent_before = (await last_reply())?.id;
     await press_keys(...keys);
     await poll_until(`${keys.join("")} to change the ${axis} by ${steps} steps`, async () => Math.abs((await size_of(element, axis)).size - (before.size + steps * 0.05 * before.area)) <= 2 * Math.abs(steps)).catch(async (error) => {
       throw new Error(`${error.message}: ${JSON.stringify({ before, now: await size_of(element, axis), reply: await last_reply() })}`);
     });
+    // The resize comes before the extension's answer, and the module gives the focus back one timer turn after that answer. Return only then, or a select_page right after lands first and the late return takes the focus back.
+    const sent = await last_reply();
+    if (sent?.id === undefined || sent.id === sent_before) return;
+    await poll_until(`the extension to answer ${keys.join("")}`, async () => ((await session_value("desertfox_browser_module_from_extension")) ?? []).some((message) => message.reply_to === sent.id));
+    await now();
   };
 
   await run_case("e> grows the right pane of a split view when it has the focus", async () => {
