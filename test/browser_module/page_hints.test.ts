@@ -2407,3 +2407,83 @@ test("item mode's open_link opens only the web address of a link on an allowlist
     assert.equal(other.chrome.opened.length, 0);
   }
 });
+
+// Firefox runs about:cache with a content principal of the page's own address.
+const own_principal = (spec: string, over: Record<string, unknown> = {}) => ({ isSystemPrincipal: false, isContentPrincipal: true, isNullPrincipal: false, spec, schemeIs: (scheme: string) => spec.toLowerCase().startsWith(`${scheme}:`), ...over });
+const ENTRY_LINK = "about:cache-entry?storage=disk&uri=https://secret.test/";
+const CACHE_PAGES = ["about:cache", "about:cache?storage=disk", "about:CACHE#x", "about:cache-entry?storage=disk&context=&eid=&uri=https://secret.test/"];
+
+test("about:cache and about:cache-entry are labelled only in the parent process, under the principal of that same page", () => {
+  for (const url of CACHE_PAGES) {
+    const run = start_on(url, () => {}, { principal: own_principal(url) });
+    assert.equal(run.core.page_hints()!.handles(run.chrome.browser), true, url);
+    const others = [
+      { principal: own_principal(url), remote: true },
+      { principal: undefined },
+      { principal: { isSystemPrincipal: true } },
+      { principal: { isSystemPrincipal: false, isContentPrincipal: false, isNullPrincipal: true, spec: "moz-nullprincipal:{x}", schemeIs: () => false } },
+      { principal: own_principal(url, { isContentPrincipal: false, isNullPrincipal: true }) },
+      { principal: own_principal("https://a.test/") },
+      { principal: own_principal(`https://a.test/${url}`) },
+      { principal: own_principal(url, { schemeIs: () => false }) },
+      { principal: own_principal("about:license") },
+      { principal: own_principal("about:cachex") },
+      { principal: own_principal(`view-source:${url}`) },
+      { principal: own_principal(url, { addonId: "x@test" }) },
+      { principal: own_principal(url.includes("entry") ? "about:cache" : "about:cache-entry") },
+    ];
+    for (const options of others) {
+      const other = start_on(url, () => {}, options);
+      assert.equal(other.core.page_hints()!.handles(other.chrome.browser), false, `${url} ${JSON.stringify(options)}`);
+    }
+  }
+  for (const url of ["about:cachex", "about:cache-", "about:-cache", "about:cache--entry", "about:cache-entry-x", "about:cache-entryx", "about:cacheentry", "about:cache_entry", "about:cache/x", "about:blank#about:cache", "https://a.test/about:cache", "view-source:about:cache", "about:preferences"]) {
+    const other = start_on(url, () => {}, { principal: own_principal(url) });
+    assert.equal(other.core.page_hints()!.handles(other.chrome.browser), false, url);
+  }
+});
+
+test("on about:cache a link to the cache pages clicks at once, any other control waits for Enter, and no target sends text under any filter", async () => {
+  for (const url of CACHE_PAGES) {
+    const parts = { entry: el("a", 20, 20, { href: ENTRY_LINK, getAttribute: (name: string) => (name === "href" ? ENTRY_LINK : null), text: "https://secret.test/" }), web: link("https://secret.test/", 220, 20), clear: el("button", 420, 20, { text: "Clear" }) };
+    for (const [name, waits] of [["entry", false], ["web", false], ["clear", true]] as const) {
+      const run = start_on(url, (root) => root.append(...Object.values(parts)), { principal: own_principal(url) });
+      const { pick } = await labelled_session(run, 5);
+      const before = parts[name].clicks;
+      assert.equal((await pick(parts[name]))?.ok, true);
+      assert.equal(parts[name].clicks - before, waits ? 0 : 1, `${url} ${name}`);
+    }
+    // A cache link sits in a table cell of a page whose plain boxes all wait, and `every` (`;a`) and `prose` (`;t`) test the boxes around a target too.
+    for (const [filter, waits] of [[undefined, false], ["links", false], ["every", true], ["prose", true]] as const) {
+      for (const typed of [true, false]) {
+        const cell_link = el("a", 20, 20, { href: ENTRY_LINK, getAttribute: (name: string) => (name === "href" ? ENTRY_LINK : null), text: "https://secret.test/" });
+        const cell = el("td", 20, 60);
+        cell.append(cell_link);
+        const run = start_on(url, (root) => root.append(cell), { principal: own_principal(url) });
+        const { pick } = await labelled_session(run, 5, "follow", filter ? { filter } : {});
+        assert.equal((await pick(cell_link, typed))?.ok, typed, `${url} ${filter} typed ${typed}`);
+        assert.equal(cell_link.clicks, typed && !waits ? 1 : 0, `${url} ${filter} typed ${typed}: clicks`);
+        assert.equal(run.marked(), typed && waits, `${url} ${filter} typed ${typed}: the Enter mark`);
+      }
+    }
+    const heading = el("h2", 20, 200, { text: "https://secret.test/heading" });
+    const all = (root: Node) => root.append(...Object.values(parts), heading, el("input", 220, 200, { type: "text", placeholder: "secret" }), el("img", 420, 200, { currentSrc: "https://secret.test/x.png", title: "secret" }));
+    // The same controls on a page whose row sends texts, so the silence below is the row's.
+    const loud = start_on("about:support", all, {}, PICKER_STATE);
+    loud.hint_key();
+    await loud.collect(4);
+    assert.ok(loud.pushes("chrome_hints.texts").some((push) => String(push.texts).includes("secret.test")), "the control page sent no text");
+    const quiet = start_on(url, all, { principal: own_principal(url) }, PICKER_STATE);
+    const starts = protocol.PAGE_HINT_ACTIONS.flatMap((action) => [undefined, ...protocol.PAGE_HINT_FILTERS].map((filter) => [action, filter] as const));
+    const labelled = new Set<string>();
+    for (const [index, [action, filter]] of starts.entries()) {
+      quiet.hint_key();
+      await quiet.collect(5 + index, action, undefined, filter ? { filter } : {});
+      if (quiet.rows(5 + index).length > 0) labelled.add(`${action} ${filter}`);
+      // Read at each start, because the message list drops its oldest messages.
+      assert.equal(quiet.pushes("chrome_hints.texts").length, 0, `${url} ${action} ${filter}: a text left the module`);
+      assert.ok(!JSON.stringify(quiet.pushes("chrome_hints.targets")).includes("secret"), `${url} ${action} ${filter}: an address left the module`);
+    }
+    for (const start of ["follow undefined", "follow links", "follow every", "follow prose", "follow buttons", "hover every", "focus headings", "background undefined", "yank images", "copy_text every", "visual prose"]) assert.ok(labelled.has(start), `${url}: ${start} labelled nothing`);
+  }
+});

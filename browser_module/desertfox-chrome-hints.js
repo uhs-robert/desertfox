@@ -391,6 +391,8 @@
     const WAITS_UNLESS_FREE = { grants: (element) => !is_free_control(element) };
     // about:about lists the pages Firefox shows there, which leaves out the pages that crash a process. A link to one would crash it on Enter with no prompt, so it never gets a label if a later Firefox lists it.
     const CRASH_PAGE_LINK = /^about:crash(?:parent|content|gpu|extensions)(?:[?#]|$)/i;
+    const CACHE_LINK = /^about:cache(?:-entry)?(?:[?#]|$)/i;
+    const CACHE_PAGE = { own_principal: true, silent: () => true, grants: (element) => !(is_free_control(element) || (element.localName === "a" && CACHE_LINK.test(element.getAttribute("href") ?? ""))) };
     const PAGE_HINT_PAGES = {
       preferences: {},
       settings: {},
@@ -426,15 +428,23 @@
       webrtc: { grants: (element) => WAITS_UNLESS_FREE.grants(element) && !element.matches(".fold-trigger"), also_controls: ".fold-trigger" },
       logging: { ...WAITS_UNLESS_FREE, silent: (element) => element.localName === "a" },
       serviceworkers: { ...WAITS_UNLESS_FREE, silent: (element) => element.localName === "a" },
+      // about:cache lists the addresses of cached responses and about:cache-entry shows one as a hex dump, so no target there sends its text. Both hold links only, and a control a later Firefox adds waits for Enter.
+      cache: CACHE_PAGE,
+      "cache-entry": CACHE_PAGE,
       about: { never: (element) => CRASH_PAGE_LINK.test(element.getAttribute("href") ?? "") },
     };
-    const ABOUT_NAME = /^about:([a-z]+)(?:[?#]|$)/i;
+    const ABOUT_NAME = /^about:([a-z]+(?:-[a-z]+)*)(?:[?#]|$)/i;
+    const about_name = (address) => ABOUT_NAME.exec(String(address ?? ""))?.[1]?.toLowerCase();
 
-    // The allowlist's row for a document, only for a page of Firefox's own (the system principal). A page in a content process has no document in this process at all.
+    // Firefox runs a page it marks safe for untrusted content with a content principal of the page's own about: address, never the system principal. A web page's principal has the web's scheme and so never passes, and neither does a null principal.
+    const has_own_principal = (principal, name) => principal?.isContentPrincipal === true && !principal.addonId && principal.schemeIs("about") && about_name(principal.spec) === name;
+
+    // The allowlist's row for a document, only for a page of Firefox's own (the system principal, or the page's own about: principal on a row that says so). A page in a content process has no document in this process at all.
     function page_row(doc) {
-      if (doc?.nodePrincipal?.isSystemPrincipal !== true) return undefined;
-      const name = ABOUT_NAME.exec(String(doc.documentURI ?? ""))?.[1]?.toLowerCase();
-      return name !== undefined && Object.hasOwn(PAGE_HINT_PAGES, name) ? PAGE_HINT_PAGES[name] : undefined;
+      const name = about_name(doc?.documentURI);
+      const row = name !== undefined && Object.hasOwn(PAGE_HINT_PAGES, name) ? PAGE_HINT_PAGES[name] : undefined;
+      const principal = doc?.nodePrincipal;
+      return row && (row.own_principal ? has_own_principal(principal, name) : principal?.isSystemPrincipal === true) ? row : undefined;
     }
 
     // The tab's page, when this file labels it.
@@ -2146,7 +2156,7 @@
       if (page?.action === INSPECT_ACTION) return inspect_own_frame(win, element, page);
       if (TEXT_ACTIONS.includes(page?.action)) return keyed ? copy_text_of(win, element, page.action) : { ok: false, error: "Type the hint key to pick this" };
       if (page?.action === IMAGE_ACTION) return keyed ? copy_image_of(win, element) : { ok: false, error: "Type the hint key to pick this" };
-      // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because the page's window has the system principal, so a page that acts on a hover alone would act here.
+      // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because code with the system principal makes them, whatever principal the page's window has, so a page that acts on a hover alone would act here.
       if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
       // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
       if (ALWAYS_ENTER_ACTIONS.includes(page?.action)) {
@@ -2495,7 +2505,7 @@
       else list.ensureElementIsVisible?.(row);
     }
 
-    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. On a parent-process about: page they are trusted, since the window has the system principal. A CSS :hover rule does not set either way. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
+    // The pointer events of a mouse as the page's scripts see them, sent at the element's center: the same sequence as `;h` and `;2` send on a web page. On a parent-process about: page they are trusted, since code with the system principal makes them, whatever principal the page's window has. A CSS :hover rule does not set either way. A double click is two presses with the click counts 1 and 2, a click after each, then dblclick. False when something else covers the center now.
     const ENTER_STEPS = [["pointerover", 0], ["mouseover", 0], ["pointerenter", 0], ["mouseenter", 0]];
     const HOVER_STEPS = [...ENTER_STEPS, ["pointermove", 0], ["mousemove", 0]];
     const URLBAR_PICK_STEPS = [["mousedown", 1], ["mouseup", 1]];
