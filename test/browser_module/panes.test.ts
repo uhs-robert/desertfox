@@ -350,6 +350,14 @@ test("pane.focus_region page focuses the selected tab's page, and split selects 
   assert.deepEqual(world.calls, ["focus page a", "select b", "focus page b"]);
 });
 
+test("pane.focus_region split gives the focus to a prompt over the other page, and not to the page behind it", async () => {
+  const world = pane_world();
+  world.split_first_two();
+  Object.assign(world.tab(1).linkedBrowser, { hasAttribute: (name: string) => name === "tabDialogShowing", tabDialogBox: { focus: () => void world.calls.push("focus prompt b") } });
+  assert.deepEqual(await world.ask("pane.focus_region", { region: "split" }), OK);
+  assert.deepEqual(world.calls, ["select b", "focus prompt b"]);
+});
+
 test("pane.focus_region sidebar focuses an open panel at once, with no toggle", async () => {
   const world = pane_world();
   world.sidebar.isOpen = true;

@@ -178,8 +178,7 @@
       const other = Array.isArray(split.tabs) ? split.tabs.find((each) => each !== tab) : undefined;
       if (!other || !has_function(other.linkedBrowser, "focus")) return refuse(NOT_SUPPORTED);
       gBrowser.selectedTab = other;
-      other.linkedBrowser.focus();
-      return done();
+      return focus_tab_page(other);
     }
 
     // Focus whatever the sidebar shows, in this order: the open panel, the vertical tab strip, the launcher buttons. Only a sidebar that shows nothing opens, on the panel it showed last.
@@ -274,7 +273,7 @@
     let focus_count = 0;
     const remember_focus = (pane) => void (pane?.root && last_focused.set(pane.root, ++focus_count));
 
-    // Each pane as { root, kind, focus }. A page's root is its browser's stack: in Responsive Design Mode the browser has the device's size and scrolls in it. DevTools is one pane, docked inside the panel of its own tab, and a split view shows the DevTools of both its tabs.
+    // Each pane as { root, kind, focus }, and the `tab` of a page. A page's root is its browser's stack: in Responsive Design Mode the browser has the device's size and scrolls in it. DevTools is one pane, docked inside the panel of its own tab, and a split view shows the DevTools of both its tabs. An open print dialog covers its tab's page, and its settings and preview are panes in the page's place.
     function open_panes({ win, gBrowser, tab }) {
       const panes = [];
       const partners = Array.isArray(tab.splitview?.tabs) ? tab.splitview.tabs.filter((each) => each !== tab) : [];
@@ -284,7 +283,9 @@
           if (gBrowser.selectedTab !== shown) gBrowser.selectedTab = shown;
           return focus();
         };
-        panes.push({ root: page_root(shown), kind: "page", focus: in_its_tab(() => focus_tab_page(shown)) });
+        const print_panes = core.print_panes?.(win, shown.linkedBrowser);
+        if (print_panes) panes.push(...print_panes.map(({ root, focus }) => ({ root, kind: "page", tab: shown, focus: in_its_tab(() => (focus() ? done() : refuse("The print dialog did not take the focus"))) })));
+        else panes.push({ root: page_root(shown), kind: "page", tab: shown, focus: in_its_tab(() => focus_tab_page(shown)) });
         const { toolbox } = docked_toolbox(shown);
         if (toolbox) panes.push({ kind: "devtools", root: win.document.getElementById(shown.linkedPanel)?.querySelector?.(".devtools-toolbox-iframe"), focus: in_its_tab(() => focus_toolbox(toolbox)) });
       }
@@ -335,14 +336,14 @@
       return node ? panes.find(({ root }) => within(node, root)) : undefined;
     }
 
-    // Where a move starts. A toolbar starts it from its own place. A popup, and a focus that is nowhere, start it from the selected tab's page.
+    // Where a move starts. A toolbar starts it from its own place. A popup, and a focus that is nowhere, start it from the selected tab's page, or the print dialog over it.
     function start_of({ win, tab }, panes) {
       const pane = pane_with_focus(win, panes);
       if (pane) return pane;
       const node = element_in_window(win, core.focused_element(win));
       const nowhere = !node || node === win.document.documentElement || node === win.document.body || !!node.closest?.("panel, menupopup");
       const at = nowhere ? undefined : place_on_screen(win, node);
-      return at ? { at } : panes.find(({ root }) => root === page_root(tab));
+      return at ? { at } : panes.find((pane) => pane.kind === "page" && pane.tab === tab);
     }
 
     // The nearest pane on that side that faces the start. Panes level with each other (a page and the DevTools below it, seen from the sidebar) go by the last focus, then by the longer facing edge.
