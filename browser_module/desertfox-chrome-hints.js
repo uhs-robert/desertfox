@@ -1,7 +1,7 @@
 // DesertFox browser module, hints over Firefox's own UI: the nav bar, the tab strip, the bookmarks toolbar, the sidebar buttons, the menu bar, the rows of an open app menu,
 // a permission prompt (doorhanger) and the downloads panel, the controls of a tab's prompt, a settings sub-dialog, the Library and Page Info, and the rows of the history, synced tabs and open tabs sidebar panels.
 // The module collects the targets and sends only ids and boxes. The extension makes the labels, narrows them as the user types and names the target to pick. The module draws what it is told and runs one fixed action per target kind.
-// Requests: chrome_hints.collect starts a session, chrome_hints.collect_here starts one where the user typed the binding, chrome_hints.draw shows labels, chrome_hints.pick runs a target, chrome_hints.clear ends it.
+// Requests: chrome_hints.collect starts a session, chrome_hints.collect_here starts one where the user typed the binding, chrome_hints.draw shows labels, chrome_hints.pick runs a target, chrome_hints.clear ends it, chrome_hints.reload reads the targets again on the user's `r`.
 // Pushes and calls back: chrome_hints.targets, chrome_hints.texts, chrome_hints.key, chrome_hints.end and chrome_hints.want.
 // With an extension that runs hint mode keys (the state's `hint_mode_keys`), a session also has text mode: the module sends each target's text and every key as a token, and draws the typed text, the active label and the key line it is told.
 // It lends its label drawing (the layer, the label checks, a whole draw) to the DevTools hints through the core's `share_hint_drawing`.
@@ -47,8 +47,8 @@
     const PART_BYTES = 3000;
     // CHROME_HINT_MAX_PARTS of the protocol.
     const MAX_PARTS = 32;
-    // Two letters, the smallest alphabet hint_letters allows, give make_labels its longest labels: one letter per halving of the targets.
-    const MAX_LABEL_CHARS = Math.ceil(Math.log2(MAX_TARGETS));
+    // Two letters, the smallest alphabet hint_letters allows, give make_labels its longest labels: one letter per halving of the targets. A late read makes labels for the targets before it and after it.
+    const MAX_LABEL_CHARS = Math.ceil(Math.log2(2 * MAX_TARGETS));
     const MAX_EARLY_KEYS = 16;
     // CHROME_HINT_TEXT_CHARS and MAX_CHROME_HINT_TEXT_PARTS of the protocol. A text past the parts is left out, and text mode skips its target.
     const MAX_TEXT_CHARS = 64;
@@ -869,7 +869,8 @@
       session.seq++;
       session.last_token = typed.token;
       if (session.spelled_keys) note_typed(session, typed.token, repeat);
-      send("chrome_hints.key", { session: session.tag, seq: session.seq, key: typed.key, token: typed.token });
+      drop_reading(session);
+      send("chrome_hints.key", { session: session.tag, seq: session.seq, key: typed.key, token: typed.token, ...(session.read > 0 && { read: session.read }) });
     }
 
     const is_char_token = (token) => [...token].length === 1 && !/[\s\p{Cc}\p{Cf}]/u.test(token);
@@ -1246,12 +1247,12 @@
       if (refused) return { ok: false, error: refused };
       const { win } = asked;
       const { urlbar } = asked.page;
-      const all = urlbar_targets(win, urlbar);
-      const found = action === "follow" ? all : all.filter((target) => urlbar_address(target) !== undefined);
+      const takes = (target) => action === "follow" || urlbar_address(target) !== undefined;
       core.keep_picked_links(tag, []);
       // A follow filter labels every target, as in the sidebar. It is dropped, so a pick reads no rule meant for a page's wrapper boxes.
       const page = { urlbar, action, ...options, filter: action === "follow" ? undefined : options.filter };
-      return open_session(tag, win, found, colors, { urlbar, page, early_keys: asked.early_keys, keyed: true });
+      const read = () => urlbar_targets(win, urlbar).filter(takes);
+      return open_session(tag, win, read(), colors, { urlbar, page, reread: read, early_keys: asked.early_keys, keyed: true });
     }
 
     function on_start_key(event) {
@@ -1355,14 +1356,17 @@
     // `keyed`: a key of the user's began the session, so a pick may mark a control that grants.
     // `page`: the page of Firefox's own the targets are on, and the session's action there.
     // `urlbar`: the bar whose results the targets are in.
-    function start_session(tag, win, found, theme, { panel, frame_win, page, urlbar, early_keys = [], keyed = false } = {}) {
+    // `reread`: collects the targets again, or undefined once their place is gone. A session without it never reads again.
+    function start_session(tag, win, found, theme, { panel, frame_win, page, urlbar, early_keys = [], keyed = false, reread } = {}) {
       // A start's and a confirm's ends release the same hold a session takes, so they end first.
       end_start();
       end_confirm();
       end_session(true);
       if (!core.hold_keys(win, KEY_OWNER)) throw new Error("another feature holds the window's keys");
       // `picker_keys`: the extension runs hint mode keys, so `/` opens text mode. `query` is the typed text of the last draw, undefined in label mode.
-      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || Boolean(urlbar) || needs_typed_label(win, panel, frame_win) || found.some((target) => target.tree_row), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page, urlbar } };
+      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || Boolean(urlbar) || needs_typed_label(win, panel, frame_win) || found.some((target) => target.tree_row), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page, urlbar }, reread: core.hint_reload_wanted?.(win) && !never_reloads(win, panel, frame_win) ? reread : undefined, read: 0, last_read: 0, reading: undefined, reloaded_at: -Infinity };
+      const owner = session;
+      session.undo.push(() => drop_reading(owner));
       session.undo.push(() => core.release_keys(win, KEY_OWNER));
       try {
         add_session_parts(win, found, theme, panel, frame_win, page, urlbar);
@@ -1377,14 +1381,19 @@
     // The address bar's results take the same rule in `start_session`, since a row opens any address of the user's history.
     const needs_typed_label = (win, panel, frame_win) => panel?.panel.id === DOORHANGER_ID || panel?.row.at_once !== undefined || (frame_win !== undefined && grant_dialog(frame_win.document)) || window_type(win) === FILE_HANDLER;
 
+    function session_target(owner, target) {
+      const kind = target.element ? kind_of(target.element) : target.tree_row ? "tree_row" : "remote";
+      // A target in a content process brings the text its frame script read, which is foreign input here too.
+      const text = owner.picker_keys && !target.silent ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
+      return { ...target, kind, text };
+    }
+
+    // The targets of a grant surface never change under the user: its pick must be the label the user spelled. The print dialog spells labels too, but a print asks for Enter and nothing there grants.
+    const never_reloads = (win, panel, frame_win) => panel?.row.user_start_only === true || (needs_typed_label(win, panel, frame_win) && !(frame_win && print_settings(frame_win.document)));
+
     function add_session_parts(win, found, theme, panel, frame_win, page, urlbar) {
       const doc = win.document;
-      for (const target of found) {
-        const kind = target.element ? kind_of(target.element) : target.tree_row ? "tree_row" : "remote";
-        // A target in a content process brings the text its frame script read, which is foreign input here too.
-        const text = session.picker_keys && !target.silent ? (target.element ? text_of(target.element, kind === "field") : clean_text(target.text)) : undefined;
-        session.targets.set(next_target_id++, { ...target, kind, text });
-      }
+      for (const target of found) session.targets.set(next_target_id++, session_target(session, target));
       const window_layer = make_layer(doc, theme, true, page_look(page) ? PAGE_HOST_CLASS : HOST_CLASS);
       doc.documentElement.append(window_layer.host);
       session.layers.window = window_layer;
@@ -1461,16 +1470,33 @@
       if (found.length === 0) return { ok: false, error: "Nothing to hint here" };
       // The labels sit over controls that change settings, so no sheet of the extension's may move or hide them. A page's labels take no colors from it either.
       start_session(tag, win, found.slice(0, MAX_TARGETS), page_look(places.page) ? "" : theme_text(colors), places);
-      const parts = target_parts(session.targets);
-      parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows) }));
-      const texts = text_parts(session.targets);
-      texts.forEach((rows, part) => send("chrome_hints.texts", { session: tag, part, parts: texts.length, texts: JSON.stringify(rows) }));
+      send_targets(tag, session.targets);
       return { ok: true };
     }
 
-    const panel_place = (opened) => {
-      const { view, found } = panel_targets(opened.panel, opened.row);
-      return { found, places: { panel: { panel: opened.panel, view, row: opened.row } } };
+    function send_targets(tag, targets, read) {
+      const of_read = read === undefined ? {} : { read };
+      const parts = target_parts(targets);
+      parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows), ...of_read }));
+      const texts = text_parts(targets);
+      texts.forEach((rows, part) => send("chrome_hints.texts", { session: tag, part, parts: texts.length, texts: JSON.stringify(rows), ...of_read }));
+    }
+
+    const panel_place = ({ panel, row }) => {
+      const { view, found } = panel_targets(panel, row);
+      // The labels sit inside the view, so a panel that slid to another view has no place for them.
+      const reread = () => {
+        const now = panel.state === "open" ? panel_targets(panel, row) : undefined;
+        return now?.view === view ? now.found : undefined;
+      };
+      return { found, places: { panel: { panel, view, row }, reread } };
+    };
+
+    // The targets of a place the focus is in, outside a panel, and the same read again while the focus is still in that place.
+    const place_targets = (win, place) => (place.sidebar ? sidebar_targets(win, place.doc) : place.strip ? window_targets(win) : place.print ? print_targets(win, place.doc) : control_targets(win, place.doc));
+    const reread_place = (win, place) => () => {
+      const now = chrome_place(win);
+      return now && !now.opened && now.doc === place.doc && now.strip === place.strip ? place_targets(win, now) : undefined;
     };
 
     function collect({ session: tag, window_id, colors }) {
@@ -1481,7 +1507,7 @@
       if (refused) return { ok: false, error: refused };
       const opened = open_panels(win.document)[0];
       if (opened?.row.user_start_only) return { ok: false, error: "Type the hint key in the panel" };
-      const { found: all_found, places } = opened ? panel_place(opened) : { found: window_targets(win), places: {} };
+      const { found: all_found, places } = opened ? panel_place(opened) : { found: window_targets(win), places: { reread: () => window_targets(win) } };
       let found = all_found;
       let keyed = found.some(({ element }) => grants(win, element));
       // A compromised extension could otherwise mark Allow with no key from the user, and the user's next lone Enter would grant.
@@ -1514,7 +1540,7 @@
       const refused = asked_problem(asked);
       if (refused) return { ok: false, error: refused };
       const win = asked.win;
-      if (asked.urlbar) return open_session(tag, win, urlbar_targets(win, asked.urlbar), colors, { urlbar: asked.urlbar, early_keys: asked.early_keys, keyed: true });
+      if (asked.urlbar) return open_session(tag, win, urlbar_targets(win, asked.urlbar), colors, { urlbar: asked.urlbar, reread: () => urlbar_targets(win, asked.urlbar), early_keys: asked.early_keys, keyed: true });
       const place = chrome_place(win);
       if (!place) return { ok: false, error: "Nothing to hint here" };
       if (asked.print_doc && place.doc !== asked.print_doc) return { ok: false, error: "The print dialog changed" };
@@ -1522,9 +1548,7 @@
         const { found, places } = panel_place(place.opened);
         return open_session(tag, win, found, colors, { ...places, early_keys: asked.early_keys, keyed: true });
       }
-      if (place.sidebar) return open_session(tag, win, sidebar_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
-      if (place.strip) return open_session(tag, win, window_targets(win), colors, { early_keys: asked.early_keys, keyed: true });
-      return open_session(tag, win, place.print ? print_targets(win, place.doc) : control_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
+      return open_session(tag, win, place_targets(win, place), colors, { frame_win: place.frame_win, reread: reread_place(win, place), early_keys: asked.early_keys, keyed: true });
     }
 
     // A start the user's hint key asked for on a page of Firefox's own. As with collect_here, the token is spent whatever the answer, and it opens only on the page it was typed on, still shown in its tab.
@@ -1575,7 +1599,8 @@
       if (refused) return { ok: false, error: refused };
       const { win } = asked;
       const { browser, inner, doc } = asked.page;
-      if (tabs_of(win)?.selectedBrowser !== browser || browser.innerWindowID !== inner || page_document(browser) !== doc) return { ok: false, error: "The page changed" };
+      const still_shown = () => tabs_of(win)?.selectedBrowser === browser && browser.innerWindowID === inner && page_document(browser) === doc;
+      if (!still_shown()) return { ok: false, error: "The page changed" };
       core.keep_picked_links(tag, []);
       if (GRAB_ACTIONS.includes(action)) {
         // On a page of Firefox's own only a `moz-reorderable-list` reacts to a drag, so a source filter other than its handles has nothing to grab here.
@@ -1583,7 +1608,9 @@
         if (found.length === 0 && asked.page.grab === undefined) return { ok: false, error: GRAB_IGNORED };
         return open_session(tag, win, found, colors, { page: { doc, action, ...options, grab: asked.page.grab }, early_keys: asked.early_keys, keyed: true });
       }
-      return open_session(tag, win, page_targets(win, doc, action, options.filter), colors, { page: { doc, action, ...options }, early_keys: asked.early_keys, keyed: true });
+      // An item list session picks a list by its one label, and a lone list with none, so it never reads again.
+      const reread = action === ITEM_ACTION ? undefined : () => (still_shown() ? page_targets(win, doc, action, options.filter) : undefined);
+      return open_session(tag, win, page_targets(win, doc, action, options.filter), colors, { page: { doc, action, ...options }, reread, early_keys: asked.early_keys, keyed: true });
     }
 
     // A row is the one control there, so the follow filters that name controls all label every row, and a link action labels only the rows with a web address. Images, fields, a hover, a focus, a double click, a download and a text copy have nothing to run on in the sidebar.
@@ -1600,10 +1627,10 @@
       const { doc } = asked.page;
       const place = chrome_place(win);
       if (!(doc === undefined ? place?.strip : place?.sidebar && place.doc === doc)) return { ok: false, error: "The sidebar changed" };
-      const all = doc === undefined ? window_targets(win) : sidebar_targets(win, doc);
-      const found = action === "follow" ? all : all.filter((target) => row_address(target) !== undefined);
+      const takes = (target) => action === "follow" || row_address(target) !== undefined;
+      const reread = reread_place(win, place);
       core.keep_picked_links(tag, []);
-      return open_session(tag, win, found, colors, { page: { sidebar: true, doc, action, ...options }, early_keys: asked.early_keys, keyed: true });
+      return open_session(tag, win, place_targets(win, place).filter(takes), colors, { page: { sidebar: true, doc, action, ...options }, reread: () => reread()?.filter(takes), early_keys: asked.early_keys, keyed: true });
     }
 
     // The same start in the print dialog: only `follow` with no filter, so F, a yank or a hover do nothing there. The session is the one `gB` opens, keyed, with its grant waits: Print waits for the user's Enter.
@@ -1615,7 +1642,7 @@
       const { win } = asked;
       const place = chrome_place(win);
       if (!place?.print || place.doc !== asked.page.doc) return { ok: false, error: "The print dialog changed" };
-      return open_session(tag, win, print_targets(win, place.doc), colors, { frame_win: place.frame_win, early_keys: asked.early_keys, keyed: true });
+      return open_session(tag, win, print_targets(win, place.doc), colors, { frame_win: place.frame_win, reread: reread_place(win, place), early_keys: asked.early_keys, keyed: true });
     }
 
     // The same start on a page in a content process. The start keeps the window's keys while the page answers, so a key typed meanwhile reaches neither the page nor another feature. Its token is spent at once.
@@ -1670,6 +1697,99 @@
       return open_session(tag, win, collected.targets.map((target) => ({ ...target, silent: true })), colors, { page: { action: ITEM_ACTION, browser, inner, filter: "lists" }, early_keys: asked.early_keys, keyed: true });
     }
 
+    // ---- Reading the targets again: `r` in the session (`chrome_hints.reload`) and the late read after a rapid pick.
+    // A read is numbered. Its targets wait in `reading` until a whole draw names the read, so labels and targets change together and a pick before that draw finds the targets it was drawn for.
+    // A key drops the read that waits: the user typed it at the old labels. The key says which read shows (`read`), so the extension goes back to those labels too.
+
+    // One reload per this long in a session. A page that changes all the time cannot make a held key read it without end.
+    const RELOAD_GAP_MS = 250;
+    // As the late read of a page's hints: what a pick brings up after a short delay gets a label.
+    const LATE_READ_MS = 250;
+
+    // What names a target across reads: its element, or for a tree row its node, whose index moves.
+    const target_key = (target) => target.element ?? target.tree_row?.identity;
+
+    // The targets of a new read by id. A target the session already holds keeps its id. Two tree rows can show one address, so a key can hold several ids.
+    function targets_of_read(owner, found) {
+      const known = new Map();
+      for (const [id, target] of owner.targets) known.set(target_key(target), [...(known.get(target_key(target)) ?? []), id]);
+      return new Map(found.map((target) => [known.get(target_key(target))?.shift() ?? next_target_id++, session_target(owner, target)]));
+    }
+
+    // Reads the session's place again as its start did: { found }, or { problem }. `gone` says the place itself is no longer there.
+    function found_again(owner) {
+      const { win } = owner;
+      if (!enabled_by_pref() || !core.may_act(win) || Services.focus.activeWindow !== win) return { problem: "DesertFox cannot run in this window" };
+      const problem = start_problem(win, owner.look.urlbar);
+      if (problem) return { problem };
+      const found = owner.reread();
+      if (found === undefined) return { problem: "The place the hints labelled is gone", gone: true };
+      // A start with no key of the user's labels no control that grants (`collect`), and so does its reload.
+      return { found: (owner.keyed ? found : found.filter(({ element }) => !element || !grants(win, element))).slice(0, MAX_TARGETS) };
+    }
+
+    function send_read(owner, read, targets, renames) {
+      owner.last_read = read;
+      owner.reading = { read, targets, renames };
+      send_targets(owner.tag, targets, read);
+    }
+
+    function drop_reading(owner) {
+      owner.reading = undefined;
+      owner.win.clearTimeout(owner.read_timer);
+      owner.read_dropped?.();
+      owner.read_timer = undefined;
+      owner.read_dropped = undefined;
+    }
+
+    // Resolves true after `ms`, or false at once when a key, a newer read or the session's end drops it first.
+    function wait_to_read(owner, ms) {
+      drop_reading(owner);
+      return new Promise((resolve) => {
+        owner.read_dropped = () => resolve(false);
+        owner.read_timer = owner.win.setTimeout(() => {
+          owner.read_dropped = undefined;
+          resolve(true);
+        }, ms);
+      });
+    }
+
+    const READ_NONE = { ok: true, value: "none" };
+
+    // The request alone reads nothing: the user's last key must be the `r` that asked for it, outside text mode. So an extension cannot change the labels under a user who typed another key.
+    const asks_to_read = (owner, read) => read > owner.last_read && owner.last_token?.toLowerCase() === "r" && owner.query === undefined && owner.text === undefined;
+
+    async function reload({ session: tag, read }) {
+      const owner = session;
+      if (owner?.tag !== tag || !owner.reread || !asks_to_read(owner, read)) return READ_NONE;
+      const wait = owner.reloaded_at + RELOAD_GAP_MS - time_now(owner.win);
+      if (wait > 0 && !(await wait_to_read(owner, wait))) return READ_NONE;
+      if (session !== owner || !asks_to_read(owner, read)) return READ_NONE;
+      owner.reloaded_at = time_now(owner.win);
+      const { found, problem, gone } = found_again(owner);
+      if (problem && !gone) return { ok: false, error: problem };
+      if (problem || found.length === 0) {
+        end_session(true);
+        return { ok: false, error: problem ?? "Nothing to hint here" };
+      }
+      send_read(owner, read, targets_of_read(owner, found), true);
+      return { ok: true, value: "sent" };
+    }
+
+    // The labels stay up meanwhile, and they stay as they are when the read finds the same targets, finds none or cannot run.
+    async function read_late(owner) {
+      if (!owner.reread || !owner.page?.doc || owner.page.sidebar) return;
+      if (!(await wait_to_read(owner, LATE_READ_MS)) || session !== owner) return;
+      try {
+        const { found = [] } = found_again(owner);
+        const targets = targets_of_read(owner, found);
+        const same = targets.size === owner.targets.size && [...targets.keys()].every((id) => owner.targets.has(id));
+        if (found.length > 0 && !same) send_read(owner, owner.last_read + 1, targets, false);
+      } catch (error) {
+        core.log_once(`a late read of the hints failed: ${error}`);
+      }
+    }
+
     // ---- Draw.
 
     // A label row from the extension: an id of the session's `targets` and a short label of hint letters. Anything else drops the whole part.
@@ -1708,7 +1828,7 @@
     const KEY_LINE_STYLE = "position: fixed; right: 16px; bottom: calc(8px + var(--desertfox-statusbar-height, 0px)); padding: 4px 8px; white-space: pre; background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc); font: 14px system-ui, sans-serif; border-radius: 6px;";
     const PAGE_KEY_LINE_STYLE = "position: fixed; right: 16px; bottom: calc(8px + var(--desertfox-statusbar-height, 0px)); padding: 4px 8px; white-space: pre; background: #0c0e13; color: #f5f5dc; font: 14px system-ui, sans-serif; border-radius: 6px;";
     // The hint view's fixed words (`label_key_line` and KEY_LINE_TEXT in src/content/hints/view.ts). A draw says `rapid` (0 or 1) only for a session where Space turns rapid on or off, and only then do the Space words show.
-    const key_line_labels = (rapid) => ["/: type text", ...(rapid === undefined ? [] : [rapid === 1 ? "Space: stop rapid" : "Space: rapid"]), "Tab: turn labels"].join(" \u00b7 ");
+    const key_line_labels = (rapid, reload) => ["/: type text", ...(rapid === undefined ? [] : [rapid === 1 ? "Space: stop rapid" : "Space: rapid"]), "Tab: turn labels", ...(reload ? ["r: reload"] : [])].join(" \u00b7 ");
     const KEY_LINE_TEXT = "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels";
     // The same look as class rules, for the DevTools layers, whose labels the draw makes in many documents. DevTools adopts them in a constructed sheet, since the toolbox ignores an inline <style>. A fixed string of this file.
     const label_rules = `.desertfox-hint { ${LABEL_STYLE} } .desertfox-hint b { ${LABEL_TYPED_STYLE} }`;
@@ -1723,19 +1843,19 @@
     }
 
     // The key line and the typed text of text mode, as nodes for the window layer. Both go first in a layer, so labels paint over them.
-    function status_nodes(doc, page, { query, key_line, rapid }) {
+    function status_nodes(doc, page, { query, key_line, rapid, reload }) {
       const nodes = [];
-      if (key_line) nodes.push(text_node(doc, "desertfox-hint-keys", page ? PAGE_KEY_LINE_STYLE : KEY_LINE_STYLE, query === undefined ? key_line_labels(rapid) : KEY_LINE_TEXT));
+      if (key_line) nodes.push(text_node(doc, "desertfox-hint-keys", page ? PAGE_KEY_LINE_STYLE : KEY_LINE_STYLE, query === undefined ? key_line_labels(rapid, reload) : KEY_LINE_TEXT));
       if (query !== undefined) nodes.push(text_node(doc, "desertfox-hint-text", page ? PAGE_QUERY_STYLE : QUERY_STYLE, `text: ${query}`));
       return nodes;
     }
 
     // Replaces every label with the rows of one complete draw. Each box is read now, so a label sits where its target is at this draw, and a pick checks against that.
     // `query` and `active` are the typed text and the active match of text mode, and `key_line` whether the key line shows.
-    function apply_draw(rows, typed_length, { query, active, key_line, rapid }) {
+    function apply_draw(rows, typed_length, { query, active, key_line, rapid, reload }) {
       const doc = session.win.document;
       const page = page_look(session.page);
-      const by_place = { window: status_nodes(doc, page, { query, key_line, rapid }), panel: [] };
+      const by_place = { window: status_nodes(doc, page, { query, key_line, rapid, reload: reload === 1 && session.reread !== undefined }), panel: [] };
       const origin = session.layers.panel?.host.getBoundingClientRect();
       for (const [id, text] of rows) {
         const target = session.targets.get(id);
@@ -1793,19 +1913,20 @@
     // A draw comes in parts, and only a whole draw shows: a part that never comes leaves the labels before it, and the next draw replaces them. A part of an older draw is dropped.
     // `owner` is a session with `targets`, `drawn_gen` and `pending`. Returns the rows of a whole draw once its last part is in, else undefined.
     // Text mode's `query` is short text with no control or format character and `active` an id of the session, and every part of a draw carries the same.
-    function whole_draw(owner, { gen, part, parts, typed, labels, query, active, key_line, rapid }) {
+    // `targets`: the ids a draw may name, when not those that show. `read` names the read they come from, and every part of a draw carries the same.
+    function whole_draw(owner, { gen, part, parts, typed, labels, query, active, key_line, rapid, read, reload }, targets = owner.targets) {
       if (!Number.isInteger(gen) || gen <= owner.drawn_gen || !Number.isInteger(parts) || parts < 1 || parts > MAX_PARTS || !Number.isInteger(part) || part < 0 || part >= parts) return undefined;
       if (typeof typed !== "string" || [...typed].length > MAX_LABEL_CHARS) return undefined;
       if (query !== undefined && (typeof query !== "string" || [...query].length > MAX_TEXT_CHARS || /[\p{Cc}\p{Cf}]/u.test(query))) return undefined;
-      if ((active !== undefined && !owner.targets.has(active)) || (key_line !== undefined && key_line !== 1) || (rapid !== undefined && rapid !== 0 && rapid !== 1)) return undefined;
-      const rows = label_rows(labels, owner.targets);
+      if ((active !== undefined && !targets.has(active)) || (reload !== undefined && reload !== 1) || (key_line !== undefined && key_line !== 1) || (rapid !== undefined && rapid !== 0 && rapid !== 1)) return undefined;
+      const rows = label_rows(labels, targets);
       if (!rows) return undefined;
       if (owner.pending?.gen !== gen) {
         if (owner.pending && owner.pending.gen > gen) return undefined;
-        owner.pending = { gen, parts, typed, query, active, key_line, rapid, got: new Map() };
+        owner.pending = { gen, parts, typed, query, active, key_line, rapid, read, reload, got: new Map() };
       }
       const pending = owner.pending;
-      if (pending.parts !== parts || pending.typed !== typed || pending.query !== query || pending.active !== active || pending.key_line !== key_line || pending.rapid !== rapid) return undefined;
+      if (pending.parts !== parts || pending.typed !== typed || pending.query !== query || pending.active !== active || pending.key_line !== key_line || pending.rapid !== rapid || pending.read !== read || pending.reload !== reload) return undefined;
       pending.got.set(part, rows);
       if (pending.got.size < parts) return undefined;
       owner.pending = undefined;
@@ -1814,18 +1935,24 @@
 
     function draw(args) {
       if (!session || session.tag !== args.session) return { ok: true };
-      const rows_drawn = whole_draw(session, args);
+      const { reading } = session;
+      const read = args.read ?? 0;
+      const swaps = reading !== undefined && read === reading.read;
+      if (!swaps && read !== session.read) return { ok: true };
+      const rows_drawn = whole_draw(session, args, swaps ? reading.targets : session.targets);
       if (!rows_drawn) return { ok: true };
       // The extension never narrows to nothing, so a draw with no labels would only hold the keys with nothing shown.
       if (rows_drawn.length === 0) {
         end_session(true);
         return { ok: true };
       }
-      if (session.spelled_keys && !keeps_labels(session, rows_drawn)) return { ok: true };
+      if (session.spelled_keys && !(swaps ? (reading.renames || gives_away_none(session.labels, rows_drawn)) && is_prefix_free(rows_drawn) : keeps_labels(session, rows_drawn))) return { ok: true };
       const first = session.drawn_gen === 0;
-      if (first && session.spelled_keys) {
+      if (swaps) show_read(session, reading);
+      if ((first || swaps) && session.spelled_keys) {
         session.labels = new Map(rows_drawn);
-        session.counts_at = time_now(session.win) + LABELS_SEEN_MS;
+        // After a late read every label the user saw still names its target, so the keys count on.
+        if (first || reading.renames) session.counts_at = time_now(session.win) + LABELS_SEEN_MS;
       }
       session.drawn_gen = args.gen;
       session.query = args.query;
@@ -1835,9 +1962,25 @@
       return { ok: true };
     }
 
-    // A page session's labels are those of its first draw: none the start of another, and a later draw only shows fewer of them. So the keys typed name one target, and no label is spelled on the way to a longer one.
+    function show_read(owner, { read, targets }) {
+      owner.targets = targets;
+      owner.read = read;
+      owner.reading = undefined;
+      owner.typed = "";
+      owner.text = undefined;
+    }
+
+    // No label is spelled on the way to a longer one.
+    const is_prefix_free = (rows) => rows.every(([, label], index) => rows.every(([, other], at) => at === index || !other.startsWith(label)));
+    // A late read comes with no key of the user's, so no label that showed may name another target now.
+    function gives_away_none(shown, rows) {
+      const id_of = new Map([...shown].map(([id, label]) => [label, id]));
+      return rows.every(([id, label]) => !id_of.has(label) || id_of.get(label) === id);
+    }
+
+    // A page session's labels are those of its first draw, or of the last read's: none the start of another, and a later draw only shows fewer of them. So the keys typed name one target, and no label is spelled on the way to a longer one.
     function keeps_labels(owner, rows) {
-      if (owner.labels === undefined) return rows.every(([, label], index) => rows.every(([, other], at) => at === index || !other.startsWith(label)));
+      if (owner.labels === undefined) return is_prefix_free(rows);
       return rows.every(([id, label]) => owner.labels.get(id) === label);
     }
 
@@ -2136,6 +2279,7 @@
         if (!rapid) remote?.clear();
         return { ok: false, error: "The keys typed do not name this hint" };
       }
+      if (rapid) void read_late(owner);
       // A copy after Space turned rapid off still joins the list the earlier picks made, as in content hint mode.
       const keep = page?.action === "yank" && page.filter !== undefined ? (address) => keep_yank(rapid || owner.picked ? owner : undefined, tag, address, win) : undefined;
       if (target.tree_row) {
@@ -2798,6 +2942,7 @@
     core.register_kind("chrome_hints.draw", draw);
     core.register_kind("chrome_hints.pick", pick);
     core.register_kind("chrome_hints.clear", clear);
+    core.register_kind("chrome_hints.reload", reload);
     core.register_kind("page_hints.collect", page_collect);
     core.register_kind("page_hints.start_line", start_line);
     core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page, start_place, in_place: (win) => free_place(win) !== undefined, claim_places, press, open_link, grants, press_content, open_content_link });
@@ -2812,6 +2957,7 @@
     core.set_hello_flag("hint_inspect", true);
     core.set_hello_flag("hint_media", true);
     core.set_hello_flag("rapid_toggle", true);
+    core.set_hello_flag("hint_reload", true);
     core.set_hello_flag("visual_hints", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes, window_box });

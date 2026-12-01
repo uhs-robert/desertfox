@@ -237,7 +237,7 @@ test("a draw shows only once all its parts came, a part of an older draw and bad
   assert.deepEqual(chrome.labels(), [{ text: "sd", typed: "s", left: "40px", top: "100px", position: "" }]);
   await draw(1, 2, [[a!, "a"]], { part: 1, parts: 2 });
   assert.deepEqual(chrome.labels().map((label) => label.text), ["sd"], "a late part of an older draw showed");
-  for (const bad of [[[999999, "a"]], [[a!, "a b"]], [[a!, "a/"]], [[a!, "abcdefghij"]], [[a!]], [[a!, 5]]] as never[]) await draw(1, 9, bad);
+  for (const bad of [[[999999, "a"]], [[a!, "a b"]], [[a!, "a/"]], [[a!, "abcdefghijk"]], [[a!]], [[a!, 5]]] as never[]) await draw(1, 9, bad);
   await draw(2, 10, [[a!, "a"]]);
   assert.deepEqual(chrome.labels().map((label) => label.text), ["sd"], "a bad row or another session's draw showed");
 });

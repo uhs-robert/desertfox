@@ -19,6 +19,18 @@ export function make_labels(count: number, letters: readonly string[]): string[]
   return labels.slice(0, count);
 }
 
+// A key that `old` labels keeps its label. The set has room for the keys of both, so no old label goes to another key and none ends early on a shorter label. An old label that the larger set splits is only the start of longer ones.
+export function keep_labels<K>(old: ReadonlyMap<K, string>, keys: readonly K[], letters: readonly string[]): string[] {
+  const pool = make_labels(old.size + keys.filter((key) => !old.has(key)).length, letters);
+  const taken = new Set(old.values());
+  const free = pool.filter((label) => !taken.has(label));
+  const still_a_label = new Set(pool);
+  return keys.map((key) => {
+    const kept = old.get(key);
+    return kept !== undefined && still_a_label.has(kept) ? kept : free.shift()!;
+  });
+}
+
 // `Node.contains` stops at a shadow boundary, so the walk goes up through each shadow host.
 function is_within(item: Element, target: Element): boolean {
   for (let node: Node | undefined = target; node; node = (node.getRootNode() as ShadowRoot).host) if (item.contains(node)) return true;

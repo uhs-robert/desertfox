@@ -276,7 +276,7 @@ const PLAIN_ERRORS: Record<string, { count: number; why: string }> = {
   "src/background/browser_module_page_keys.ts": { count: 3, why: "a refused register.read request from the browser module, turned into the module's error reply, not a command handler" },
   "src/background/browser_module_positions.ts": { count: 4, why: "a refused page_position request from the browser module (a bad field, a gone tab), turned into the module's error reply, not a command handler. The rate cap and a store refusal are RuntimeRefusal, whose text the reply carries" },
   "src/background/browser_module_run.ts": { count: 5, why: "a refused run or tab range request from the browser module, turned into the module's error reply, not a command handler" },
-  "src/background/chrome_hints.ts": { count: 2, why: "a refused or superseded page hint start from the browser module, turned into the module's error reply so it gives the keys back, not a command handler" },
+  "src/background/chrome_hints.ts": { count: 3, why: "a refused or superseded hint start from the browser module, turned into the module's error reply so it gives the keys back, not a command handler" },
   "src/content/locked_shim.ts": { count: 11, why: "the extension API stand-in on a locked page, rejecting as runtime.sendMessage and storage.local.get reject, not a command handler" },
   "src/background/browser_deps.ts": { count: 1, why: "the page's refusal to add a bundle tag, turned into the could-not-load refusal by the bundle loader, not a command handler" },
   "src/background/favicon_saver.ts": { count: 1, why: "a redrawn icon that is too large, turned into a skipped save by the saver, not a command handler" },
