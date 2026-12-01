@@ -53,9 +53,9 @@ export function find_player(video: Element): Player {
   const chain: Element[] = [];
   for (let up = parent_across_shadow(video); up && up !== up.ownerDocument.body && up !== up.ownerDocument.documentElement; up = parent_across_shadow(up)) {
     if (Array.from(up.querySelectorAll("video")).some((other) => other !== video && apart_from(other, video))) break;
+    // The browser draws the controls, so only the video's own box can hold its button, and a video with no same-size parent has no box.
+    if (browser_controls && !holds(box, up)) break;
     chain.push(up);
-    // The browser draws the controls, so a page widget further up is not this player's.
-    if (browser_controls && up === box) break;
   }
   // `querySelectorAll` stops at a shadow root, so each shadow root the chain crosses is searched as well as the light tree under the chain's top.
   const roots = [video, ...chain].map((element) => element.getRootNode()).filter((root): root is ShadowRoot => "host" in root);
