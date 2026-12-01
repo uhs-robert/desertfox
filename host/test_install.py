@@ -587,10 +587,12 @@ class ReleaseStepTest(InstallCase):
         with open(os.path.join(self.assets, "host_sha256.json")) as file:
             hashes = json.load(file)
         self.assertEqual(hashes["version"], version)
-        self.assertEqual(sorted(hashes), ["install_sh", "sha256", "version"])
+        self.assertEqual(sorted(hashes), ["install_sh", "module_tar", "sha256", "version"])
         self.assertEqual(sorted(hashes["sha256"]), ["desertfox", "desertfox-bridge", "desertfox-host"], "self_update takes exactly these three")
         with open(INSTALL, "rb") as file:
             self.assertEqual(hashes["install_sh"], hashlib.sha256(file.read()).hexdigest())
+        with open(os.path.join(self.assets, "desertfox-module.tar"), "rb") as file:
+            self.assertEqual(hashes["module_tar"], hashlib.sha256(file.read()).hexdigest())
         for name, expected in hashes["sha256"].items():
             with open(os.path.join(self.assets, name), "rb") as file:
                 data = file.read()
@@ -603,14 +605,16 @@ class ReleaseStepTest(InstallCase):
         with open(HOST_PATH, "rb") as file:
             self.assertIn(b'\nRELEASE_VERSION = "dev"\n', file.read(), "the repo copy keeps the placeholder")
 
-    def test_publish_with_no_xpi_uploads_the_hosts_only(self):
+    def test_publish_with_no_xpi_uploads_the_hosts_and_the_module_only(self):
         self.assertEqual(self.just("release_stamp", self.package_version()).returncode, 0)
         done = self.just("release_publish", self.package_version())
         self.assertEqual(done.returncode, 0, done.stderr)
         with open(self.gh_log) as file:
             logged = file.read()
         self.assertIn("install.sh", logged)
+        self.assertIn(f"{self.assets}/desertfox-module.tar", logged)
         self.assertNotIn(".xpi", logged)
+        self.assertIn("the release carries the hosts and the module only.", done.stdout)
 
     def test_publish_passes_the_notes_file_to_gh(self):
         self.assertEqual(self.just("release_stamp", self.package_version()).returncode, 0)
@@ -737,6 +741,41 @@ class ReleaseStepTest(InstallCase):
         self.assertIn("install.sh does not match install_sh", done.stderr)
         self.assertFalse(os.path.exists(self.gh_log))
 
+    def test_publish_refuses_a_changed_or_missing_module_tar_before_gh(self):
+        tar = os.path.join(self.assets, "desertfox-module.tar")
+
+        def change():
+            with open(tar, "r+b") as file:
+                file.write(b"!")
+
+        def truncate():
+            open(tar, "wb").close()
+
+        for spoil in (change, truncate, lambda: os.remove(tar)):
+            for extra in ({}, {"RELEASE_DRY_RUN": "1"}):
+                with self.subTest(spoil=spoil.__name__, **extra):
+                    self.assertEqual(self.just("release_stamp", self.package_version()).returncode, 0)
+                    spoil()
+                    done = self.just("release_publish", self.package_version(), self.xpi, **extra)
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertIn("desertfox-module.tar does not match module_tar in host_sha256.json", done.stderr)
+                    self.assertNotIn("gh release create", done.stdout)
+                    self.assertFalse(os.path.exists(self.gh_log))
+
+    def test_publish_refuses_a_stamp_that_has_no_module_hash(self):
+        self.assertEqual(self.just("release_stamp", self.package_version()).returncode, 0)
+        hashes_path = os.path.join(self.assets, "host_sha256.json")
+        with open(hashes_path) as file:
+            hashes = json.load(file)
+        for missing in (lambda: hashes.pop("module_tar"), lambda: os.remove(os.path.join(self.assets, "desertfox-module.tar"))):
+            missing()
+            with open(hashes_path, "w") as file:
+                json.dump(hashes, file)
+            done = self.just("release_publish", self.package_version(), self.xpi)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("does not match module_tar", done.stderr)
+            self.assertFalse(os.path.exists(self.gh_log))
+
     def release_work_dir(self, version):
         """A throwaway repo with the justfile, the stamp script, the host scripts and package.json at `version`."""
         repo_root = os.path.dirname(HOST_DIR)
@@ -745,7 +784,9 @@ class ReleaseStepTest(InstallCase):
         os.makedirs(os.path.join(work, "src"))
         os.makedirs(os.path.join(work, "tools"))
         shutil.copy(os.path.join(repo_root, "justfile"), work)
-        shutil.copy(os.path.join(repo_root, "tools", "release_stamp.mjs"), os.path.join(work, "tools"))
+        for name in ("release_stamp.mjs", "module_tar.mjs"):
+            shutil.copy(os.path.join(repo_root, "tools", name), os.path.join(work, "tools"))
+        shutil.copytree(os.path.join(repo_root, "browser_module"), os.path.join(work, "browser_module"))
         for name in ("desertfox-host", "desertfox-bridge", "desertfox", "install.sh"):
             shutil.copy(os.path.join(HOST_DIR, name), os.path.join(work, "host"))
         subprocess.run(["git", "init", "-q"], cwd=work, check=True)
@@ -806,7 +847,7 @@ class ReleaseStepTest(InstallCase):
         with open(self.gh_log) as file:
             logged = file.read()
         self.assertTrue(logged.startswith(f"release create v{version} "), logged)
-        self.assertEqual(sorted(os.listdir(self.gh_out)), sorted(["desertfox", "desertfox-bridge", "desertfox-bridge.sha256", "desertfox-host", "desertfox-host.sha256", "desertfox.sha256", f"desertfox-{version}.xpi", "install.sh"]))
+        self.assertEqual(sorted(os.listdir(self.gh_out)), sorted(["desertfox", "desertfox-bridge", "desertfox-bridge.sha256", "desertfox-host", "desertfox-host.sha256", "desertfox.sha256", f"desertfox-{version}.xpi", "desertfox-module.tar", "install.sh"]))
         self.assertIn(f"/desertfox-{version}.xpi ", logged)
 
     def test_uploaded_assets_install_through_the_script_with_the_hashes_the_build_embeds(self):
@@ -959,6 +1000,10 @@ class ReleaseStepTest(InstallCase):
     def test_dry_run_creates_nothing(self):
         done = self.publish(RELEASE_DRY_RUN="1")
         self.assertEqual(done.returncode, 0, done.stderr)
+        printed = {word for word in done.stdout.split() if word.startswith(self.assets)}
+        missing = sorted(path for path in printed if not os.path.isfile(path))
+        self.assertEqual(missing, [], "the dry run names only files it would upload")
+        self.assertIn(os.path.join(self.assets, "desertfox-module.tar"), printed)
         self.assertIn("dry run: gh release create", done.stdout)
         self.assertFalse(os.path.exists(self.gh_log))
 

@@ -22,7 +22,7 @@ The built extension is `dist/`. The submitted package is `dist/` without the `*.
 ## What each step does
 
 - `npm ci` installs the exact dependencies of `package-lock.json`.
-- `node tools/release_stamp.mjs <version>` copies the native host scripts from `host/` into `release-assets/` and writes the version into them. It writes the SHA-256 hash of each script to `release-assets/host_sha256.json`. The build copies that file to `dist/host_sha256.json`, which the add-on uses to check a host before it updates it. Without this step the build has no `dist/host_sha256.json`.
+- `node tools/release_stamp.mjs <version>` copies the native host scripts from `host/` into `release-assets/` and writes the version into them. It also writes `release-assets/desertfox-module.tar` from the install script, the loader and the module files in `browser_module/`. It writes the SHA-256 hash of each script and of the tar to `release-assets/host_sha256.json`. The build copies that file to `dist/host_sha256.json`, which the add-on uses to check a host before it updates it. Without this step the build has no `dist/host_sha256.json`.
 - `npm run build` typechecks with TypeScript, then bundles and minifies each script with esbuild (`tools/build.mjs`). The theme colors are compiled into `src/shared/themes.ts`, which is committed. The build also writes `dist/commands.json` from the command registry.
 
 ## Source and minified files
@@ -31,4 +31,4 @@ Every file in `dist/` comes from `src/`, `themes/`, `docs/`, `examples/` and `re
 
 ## The native host
 
-The scripts in `host/` are not part of the extension package. They are the optional Linux helper that a user installs by hand. Only their hashes ship in `dist/host_sha256.json`.
+The scripts in `host/` are not part of the extension package. They are the optional Linux helper that a user installs by hand. The files in `browser_module/` are not part of it either. They are an optional Linux part that a user installs by hand. Only the hashes of the scripts and of the module tar ship in `dist/host_sha256.json`.
