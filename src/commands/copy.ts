@@ -12,7 +12,7 @@ import { strip_tracking } from "../shared/copy/strip_tracking.ts";
 import { show_toast_on_tab, page_of } from "../background/browser_deps.ts";
 import { browser_register_store, is_private_context } from "../background/register_store.ts";
 import { in_browser_is_other_addon_page } from "../background/text_origin.ts";
-import { is_surface_frame } from "../background/surfaces.ts";
+import { toast_text } from "../background/surfaces.ts";
 import type { RegisterStore } from "../background/register_store.ts";
 import { strip_resolver } from "../background/strip_patterns.ts";
 import { refused_as } from "../shared/swallow.ts";
@@ -70,8 +70,7 @@ export function make_copy_page_handler(deps: CopyPageDeps) {
     // A private window's registers stay apart from the normal ones, as for every yank.
     await deps.store.yank(register, text, { is_private: await deps.is_private(ctx), from_addon: deps.is_other_addon_page(page.url) });
     if (!copied) throw new RuntimeRefusal("Could not copy to the clipboard");
-    // An add-on reads what DesertFox draws in its own panel, the closed shadow root too, and this text is of the tab.
-    await deps.toast(ctx, is_surface_frame(ctx.frame_id) ? "Copied" : `Copied ${text}`);
+    await deps.toast(ctx, toast_text(ctx, `Copied ${text}`, "Copied"));
   };
 }
 

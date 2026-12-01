@@ -2,8 +2,15 @@ import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { ConfigRefusal, KEPT_CURRENT } from "../background/config_reload.ts";
 import { mark_reload_pending } from "../background/reload.ts";
 import { reload_config } from "../background/config_main.ts";
+import { toast_text } from "../background/surfaces.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
+import type { CommandContext } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
+
+export function config_toast(ctx: CommandContext, { config_dir, warnings }: { config_dir: string; warnings: number }): string {
+  const warned = warnings === 0 ? "" : `, with ${warnings} warning(s) on the Help page`;
+  return toast_text(ctx, `Config reloaded from ${config_dir}${warned}`, `Config reloaded${warned}`);
+}
 
 define("config.reload", {
   label: "Reload config",
@@ -22,8 +29,7 @@ define("config.reload", {
       const reason = error instanceof Error ? error.message : String(error);
       throw new RuntimeRefusal(`${KEPT_CURRENT.reload.replace(/\.$/, "")}: ${reason}. Run config.reload again, and debug.restart if it keeps failing.`);
     }
-    const warned = reloaded.warnings === 0 ? "" : `, with ${reloaded.warnings} warning(s) on the Help page`;
-    await show_toast_on_tab(ctx, "config", `Config reloaded from ${reloaded.config_dir}${warned}`, reloaded.warnings === 0 ? "success" : "warning");
+    await show_toast_on_tab(ctx, "config", config_toast(ctx, reloaded), reloaded.warnings === 0 ? "success" : "warning");
   },
 });
 

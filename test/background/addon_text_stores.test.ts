@@ -31,6 +31,7 @@ const { make_macro_handlers } = await import("../../src/commands/macro.ts");
 const { make_repeat_handler } = await import("../../src/commands/command.ts");
 const { registry: built_in } = await import("../../src/shared/registry/builtin.ts");
 await import("../../src/commands/text.ts");
+await import("../../src/commands/open.ts");
 const { make_fake } = await import("./fakes.ts");
 type Sender = browser.runtime.MessageSender;
 
@@ -67,6 +68,7 @@ beforeEach(() => {
 });
 
 const clipboard: string[] = [];
+const shown_refusals: unknown[] = [];
 const make_handlers = (cmdline_panel: unknown, surface_line?: unknown, complete_items?: unknown) => {
   const repeat_memory = create_repeat_memory(session as never);
   const fake = make_fake({ "open.search": { label: "Search", intent: "x", name: "search", params: [{ name: "query", type: "string" }], runs_in: "background", run: () => undefined }, "scroll.lines": { label: "Scroll", intent: "x", runs_in: "background", run: () => undefined } });
@@ -95,7 +97,7 @@ const make_handlers = (cmdline_panel: unknown, surface_line?: unknown, complete_
     pause: async () => undefined,
   });
   return content_handlers({
-    cmdline, cmdline_panel, surface_line: surface_line ?? { asker_of: async () => undefined }, router, repeat_memory, external_editor, router_deps: {}, complete_items,
+    cmdline, cmdline_panel, surface_line: surface_line ?? { asker_of: async () => undefined }, router, repeat_memory, external_editor, router_deps: { show_refusal: async (_tab_id: unknown, refusal: { message: string }, frame_id: unknown) => void shown_refusals.push([refusal.message, frame_id]) }, complete_items,
     is_own_page: () => false,
     editor_ext_for: async () => undefined,
     get_search_engine_names: async () => [],
@@ -460,4 +462,14 @@ test("a line page of no panel keeps its text out of the history, and a web page'
   await line_on(10, WEB);
   await record("tab.next", from(`${OWN}cmdline.html`, 10, WEB));
   assert.match(disk(), /tab\.next/);
+});
+
+test("a site search that the tab's site does not fit says in a panel only that it did not run, and on a tab page which search it is", async () => {
+  const steps = [{ id: "open.search", args: { engine: "x", query: "a" }, site_search: { letter: "i", engines: ["x"] } }];
+  for (const [sender, message] of [[from(PANEL, SURFACE_FRAME, WEB), "Search did not run"], [on_vault, "No i search for this site"]] as const) {
+    shown_refusals.length = 0;
+    const answer = await handlers.run.run({ type: "run", mode: "normal", invocations: steps } as never, sender as never);
+    assert.deepEqual(answer, { ok: false, refusal: { id: "open.search", message } });
+    assert.deepEqual(shown_refusals, [[message, sender.frameId]]);
+  }
 });

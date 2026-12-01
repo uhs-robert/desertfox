@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { SURFACE_REFUSED_COMMANDS } from "../../src/background/surfaces.ts";
 import { create_router, JUMP_READ_TIMEOUT_MS } from "../../src/background/router.ts";
 import { make_fake } from "./fakes.ts";
+import { RuntimeRefusal } from "../../src/shared/command.ts";
 import "../../src/background/command_modules.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
@@ -1281,6 +1282,37 @@ test("each command that would act on the tab or keep the panel's text is refused
     assert.deepEqual(refusals, [[`${command.label} does not work in another add-on's panel or popup`, SURFACE_FRAME]]);
     assert.deepEqual(sends, []);
   }
+});
+
+// Each path by which a text with the tab's or the user's data reached the panel.
+const SECRET = "made-up tab title";
+const LISTED = { label: "Pick", intent: "x", params: [{ name: "q", type: "string", optional: true }], runs_in: "background" } as const;
+const FAILING_STEPS: Record<string, { command: Parameters<typeof make_fake>[0][string]; invocation?: Record<string, unknown>; overrides?: Parameters<typeof make_fake>[1] }> = {
+  "a refusal the handler throws": { command: { ...LISTED, run: () => { throw new RuntimeRefusal(`"a" matches "${SECRET}"`); } } },
+  "a failure the handler throws": { command: { ...LISTED, run: () => Promise.reject(new Error(SECRET)) } },
+  "a failed outcome the handler returns": { command: { ...LISTED, run: () => ({ ok: false, message: SECRET }) as never } },
+  "an argument check": { command: { ...LISTED, params: [{ name: "q", type: "enum", values: ["made_up_container"] }], run: () => assert.fail() }, invocation: { args: { q: "other" } } },
+  "an argument check of a text from the clipboard": { command: { ...LISTED, params: [{ name: "q", type: "string", pattern: "^x$" }], run: () => assert.fail() }, invocation: { args: { q: { from: "clipboard" } } }, overrides: { read_clipboard: async () => SECRET } },
+  "a content command's check of a text from the clipboard": { command: { ...LISTED, params: [{ name: "q", type: "string", pattern: "^x$" }], runs_in: "content" }, invocation: { args: { q: { from: "clipboard" } } }, overrides: { read_clipboard: async () => SECRET } },
+};
+
+for (const [name, { command, invocation, overrides }] of Object.entries(FAILING_STEPS)) {
+  test(`${name} in a panel says only that the command did not run, to the panel and in the answer, and the reason stays on a tab page`, async () => {
+    const request = { invocations: [{ id: "list.pick", ...invocation }] } as never;
+    const { run, refusals, deps } = surface_fake({ "list.pick": command }, overrides);
+    const refused = { id: "list.pick", message: "Pick did not run" };
+    assert.deepEqual([await run(request), refusals], [{ ok: false, refusal: refused }, [[refused.message, SURFACE_FRAME]]]);
+    const on_tab = await create_router(deps).run({ ...in_surface, frame_id: 0, ...(request as object) } as never);
+    assert.ok(!on_tab.ok);
+    assert.match(on_tab.refusal.message, /made-up tab title|made_up_container|^q /);
+    assert.deepEqual(refusals[1], [on_tab.refusal.message, 0]);
+  });
+}
+
+test("a content command that fails in a panel keeps the panel's own reason", async () => {
+  const { run, refusals } = surface_fake({ "scroll.lines": SCROLL }, { send_to_tab: async () => ({ ok: false, message: "No element to scroll" }) });
+  await run({ invocations: [{ id: "scroll.lines" }] });
+  assert.deepEqual(refusals, [["No element to scroll", SURFACE_FRAME]]);
 });
 
 test("i in a panel is a mode of the panel alone, and yy copies the address of the tab its window shows, in each format", async () => {

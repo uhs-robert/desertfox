@@ -21,6 +21,7 @@ type Shimmed = {
     id: string | undefined;
     getURL: (path: string) => string;
     getFrameId: () => number;
+    in_panel: boolean;
     sendMessage: (message: unknown) => Promise<unknown>;
     onMessage: { addListener: (listener: (...args: never[]) => unknown) => void; removeListener: (listener: (...args: never[]) => unknown) => void };
   };
@@ -242,6 +243,17 @@ test("in a panel the steps that copy the page's address go to the background, an
   assert.deepEqual(steps_of(of_tab).filter(([, runs_in]) => runs_in === "background"), []);
   assert.deepEqual(steps_of(of_panel).filter(([, runs_in]) => runs_in === "background"), [["copy.url", "background"], ["copy.url", "background"]]);
   assert.equal(of_panel.replaceAll('"background"', '"content"'), of_tab, "nothing else differs");
+});
+
+test("the page code learns that it is in a panel from the background's answer alone", async () => {
+  const address = "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/";
+  for (const [state, claim, expected] of [[{ surface: true }, {}, true], [{}, { surface: true }, false], [{ surface: "true" }, {}, false]] as const) {
+    const shim = load({ keymap: copy_snapshot });
+    assert.equal(shim.browser.runtime.in_panel, false, "before the answer");
+    shim.state.answer = state_of({ address, ...state });
+    await shim.browser.runtime.sendMessage({ type: "read_keymap", join: false, url: "", ...claim });
+    assert.equal(shim.browser.runtime.in_panel, expected, JSON.stringify([state, claim]));
+  }
 });
 
 test("a tab page's keymap is byte for byte the one its page facts give, whatever the page says about a panel", async () => {

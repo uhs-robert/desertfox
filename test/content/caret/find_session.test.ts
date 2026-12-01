@@ -68,6 +68,7 @@ function fake_page(page_text = "ab ab ab") {
       await new Promise<void>((resume) => gates.push(resume));
       return background(text, regex);
     },
+    in_panel: () => false,
     // The mark is the selection array itself, and a click replaces it.
     selections: { mark: () => selection as never, moved_since_: (mark) => mark !== (selection as never) },
   };
@@ -148,6 +149,15 @@ test("n with no search made answers failed and shows nothing itself", async () =
   const find = create_find(page.host, page.deps);
   assert.deepEqual(await find.step(false), { ok: false, message: "No previous search" });
   assert.deepEqual(page.toasts, []);
+});
+
+test("in a panel a search that finds nothing does not name its text, which can be a search of a web tab", async () => {
+  const page = fake_page();
+  page.registers.set("/", "typed on a web tab");
+  page.registers.set("/:direction", "forward");
+  const lost = create_find(page.host, { ...page.deps, in_panel: () => true }).step(false);
+  await page.settle();
+  assert.deepEqual(await lost, { ok: false, message: "Not found" });
 });
 
 test("n answers done on a match and failed when the last search has no match any more", async () => {

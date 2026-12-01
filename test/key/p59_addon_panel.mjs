@@ -384,6 +384,30 @@ export async function run_cases(context) {
     }
   });
 
+  await panel_case("the panel shows no title of a tab in a refusal and no search of a web tab, and a refused tab command says that it did not run", async () => {
+    await home("ap_refusal");
+    await add_web_tab("ap_refusal");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+    await steps.wait_loaded((spec) => spec.includes("id=ap_refusal"));
+    await focus_page();
+    await press_keys("/");
+    await context.wait_cmdline((line) => line.open && line.focused, "the page's search line");
+    await press_keys("webonly");
+    await context.wait_cmdline((line) => line.value === "webonly", "the page's search line to hold its text");
+    await press_keys("-k", "Return");
+    await poll_until("the search register to hold the page's search", async () => (await stored_text()).includes("webonly"), { timeout_ms: 5000 });
+    await show_panel();
+    await focus_panel();
+    await press_keys("n");
+    await panel_toast("Not found");
+    expect(!((await in_panel(SHOWN_TEXT)) ?? "").includes("webonly"), "the panel's page holds the search of the web tab");
+    await open_panel_line(":");
+    await type_in_panel_line("tab ap_refusal");
+    await press_keys("-k", "Return");
+    await panel_toast("Switch tab did not run");
+    expect(!((await in_panel(SHOWN_TEXT)) ?? "").includes("ap_refusal"), "the panel's page holds the title of a tab");
+  });
+
   await panel_case("another copy of the line page in the panel's page gets no list and no line, while the panel's own line is open, and a hidden panel ends its line", async () => {
     await start("ap_copy");
     const url = await chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").getURL("cmdline.html"))()`);

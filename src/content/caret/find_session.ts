@@ -55,6 +55,8 @@ export type FindDeps = {
   set_register_: (name: string, text: string) => Promise<void>;
   slicing: (is_stale: () => boolean) => Slicing;
   scan_regex: ScanRegex;
+  // Whether the page is the panel of another add-on, which can read the toasts there. The last search can come from a web tab.
+  in_panel: () => boolean;
   // Tells whether a document's own selection moved since the search stood on its match. A click or a drag (from the same anchor too) moves it, which makes a later position win over an older match.
   selections: Pick<SelectionMirror, "mark" | "moved_since_">;
 };
@@ -89,6 +91,7 @@ export const browser_find_deps = (page_text: PageText, selections: FindDeps["sel
   set_register_: async (name, text) => void (await browser.runtime.sendMessage({ type: "register_write", name, text } satisfies RegisterWrite)),
   slicing: (is_stale_) => ({ is_stale_, yield_to_page_: () => new Promise<void>((resume) => setTimeout(resume, 0)), now: () => performance.now(), slice_ms_: SLICE_MS }),
   scan_regex: (text, { source, flags }) => browser.runtime.sendMessage({ type: "find_scan", text, source, flags } satisfies FindScan),
+  in_panel: () => browser.runtime.in_panel === true,
   selections,
 });
 
@@ -237,7 +240,7 @@ export function create_find(host: Host, deps: FindDeps) {
       const carried = kept && carry_match(kept, model);
       const start = from_origin(model, direction) ?? (carried === undefined ? deps.start_index_(model) : direction === "forward" ? carried + 1 : carried);
       const first = nearest_match(matches.from, start, direction);
-      if (!first) return { ok: false, message: describe_match(previous.query, 0, 0, fallback) };
+      if (!first) return { ok: false, message: deps.in_panel() ? "Not found" : describe_match(previous.query, 0, 0, fallback) };
       found = { model_: model, query: previous.query, fallback, direction: previous.direction, matches, current: first.index };
       wrapped = first.wrapped;
     }

@@ -12,7 +12,7 @@ import type { RepeatMemory } from "./repeat_memory.ts";
 import { create_step_recorder, type RecordStep } from "./record_step.ts";
 import { place_in_tab, type JumpEntry } from "../shared/jump_names.ts";
 import { ignore_refusal, keep_chain, refused_as, warn_and_go } from "../shared/swallow.ts";
-import { command_in_surface, is_surface_frame, refused_in_surface, surface_refusal } from "./surfaces.ts";
+import { command_in_surface, failure_in_surface, is_surface_frame, refused_in_surface, surface_refusal } from "./surfaces.ts";
 
 export type ActiveTab = { tab_id: number; window_id: number; url: string | undefined; incognito?: boolean };
 
@@ -202,7 +202,7 @@ export function create_router(deps: RouterDeps): Router {
         return { ok: true, cancelled: true };
       }
       if (outcome.ok) continue;
-      return fail_at(index, outcome.message);
+      return fail_at(index, in_surface && outcome.message !== LOST ? failure_in_surface(deps.get_command(invocation.id), invocation, outcome.message) : outcome.message);
     }
     // Before the reply, so a `.` typed next finds the slot written.
     await record_step(request.invocations, done, { is_private, from_addon: pages.from_addon, prompted: prompted.size > 0, skip_repeat, held_repeat });

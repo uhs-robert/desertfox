@@ -3,6 +3,7 @@ import type { CommandContext, ParamDef } from "../shared/command.ts";
 import { browser_complete_items_deps } from "../background/complete_items.ts";
 import type { BookmarkView, FolderNode } from "../background/complete_items.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
+import { toast_text } from "../background/surfaces.ts";
 import type { BookmarkItem, ToastKind } from "../shared/messages/index.ts";
 import { in_folder, pick_filter_folder, pick_folder, rows_in_folder } from "../shared/folder_pick.ts";
 import { is_web_address } from "../shared/copy/link_list.ts";
@@ -99,7 +100,7 @@ export function make_bookmark_handlers(deps: BookmarkDeps) {
       const folder = await writable_folder(args.folder);
       const matches = await editable_bookmarks(ctx, args.bookmark, "moved");
       for (const { id } of matches) await deps.move(id, folder.id);
-      await deps.toast(ctx, "success", `Moved ${count_of(matches.length)} to ${folder.path}`);
+      await deps.toast(ctx, "success", toast_text(ctx, `Moved ${count_of(matches.length)} to ${folder.path}`, `Moved ${count_of(matches.length)}`));
     },
     open_folder: async (ctx: CommandContext, args: { folder: string; where: Exclude<Where, "here"> }) => {
       const folder = pick_folder(await deps.folders(), args.folder);

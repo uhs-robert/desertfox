@@ -3,6 +3,7 @@ import { NEEDS_MODULE, browser_module_call } from "../background/browser_module_
 import type { CallResult } from "../background/browser_module_call.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { cleaned_module_selection } from "../background/selection_ask.ts";
+import { toast_text } from "../background/surfaces.ts";
 import { MAX_FIND_CHARS } from "../shared/find_line.ts";
 import type { StripFindStep } from "../shared/find_line.ts";
 import { STRIP_FIND_STEPS } from "../shared/find_line.ts";
@@ -114,7 +115,7 @@ export function make_find_page_handlers(deps: FindPageDeps) {
     const reply = find_reply_of(answer.value);
     if (!reply) throw new RuntimeRefusal("The browser module gave no answer to the find");
     const toast = find_toast_of(reply, text);
-    await deps.toast(ctx, toast.message, toast.kind);
+    await deps.toast(ctx, toast_text(ctx, toast.message, "Searched the tab"), toast.kind);
   };
   const text_search = async (ctx: CommandContext, text: string, direction: FindDirection): Promise<void> => {
     const tab_id = tab_of(ctx);

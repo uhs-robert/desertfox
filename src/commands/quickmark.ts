@@ -4,6 +4,7 @@ import { get_config } from "../background/config_main.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { browser_quickmark_store } from "../background/quickmark_store.ts";
 import { is_private_context } from "../background/register_store.ts";
+import { toast_text } from "../background/surfaces.ts";
 import { shorten_address } from "../shared/mark_text.ts";
 import { QUICKMARK_KEY } from "../shared/quickmark_names.ts";
 import type { QuickmarkTable } from "../shared/quickmark_names.ts";
@@ -48,7 +49,7 @@ export function make_quickmark_handlers(deps: QuickmarkDeps) {
       await deps.remove(ctx, key);
       // A saved key can shadow an address of quickmarks.toml (or, in a private window, a normal one), which opens again.
       const still = (await deps.table(ctx))[key];
-      await deps.toast(ctx, "success", still === undefined ? `Quickmark ${key} deleted` : `Quickmark ${key} deleted, it now opens ${shorten_address(still)}`);
+      await deps.toast(ctx, "success", still === undefined ? `Quickmark ${key} deleted` : toast_text(ctx, `Quickmark ${key} deleted, it now opens ${shorten_address(still)}`, `Quickmark ${key} deleted`));
     },
   };
 }

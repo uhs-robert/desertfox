@@ -4,6 +4,7 @@ import type { CommandDef } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import { BROWSER_MODULE_SURFACE_LINES_STORAGE_KEY, BROWSER_MODULE_SURFACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import type { ContentRequests } from "../shared/messages/map.ts";
+import { is_context_source } from "../shared/registry/params.ts";
 import { PANEL_FRAME_ID } from "./cmdline_panel.ts";
 
 export type SurfaceKind = "sidebar" | "popup";
@@ -93,6 +94,13 @@ export const command_in_surface = ({ id, args }: BoundInvocation): BoundInvocati
 };
 
 export const surface_refusal = (label: string): string => `${label} does not work in another add-on's panel or popup`;
+export const surface_failure = (label: string): string => `${label} did not run`;
+// What a panel shows of a step that failed. The reason of a background command can quote the tab, other tabs, bookmarks or history, and a text read from a source can be the tab's, and the other add-on can read what its panel shows. A content command's reason comes from the panel's own page.
+export const failure_in_surface = (command: CommandDef | undefined, { args = {} }: BoundInvocation, reason: string): string =>
+  command !== undefined && (command.runs_in === "background" || Object.values(args).some(is_context_source)) ? surface_failure(command.label) : reason;
+// For a toast that quotes the tab or what the user stored: an add-on reads what DesertFox draws in its own panel, the closed shadow root too, so a panel gets the text that quotes neither.
+export const toast_text = (ctx: { frame_id?: number | undefined }, full: string, in_surface: string): string => (is_surface_frame(ctx.frame_id) ? in_surface : full);
+
 // A refused message names no command. Every refused type whose answer can carry a reason takes this shape.
 export const REFUSED_SURFACE_MESSAGE = { ok: false as const, message: surface_refusal("This key") };
 

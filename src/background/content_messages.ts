@@ -14,7 +14,7 @@ import { requirement_lookup, site_engine_for, with_site_engines } from "./availa
 import { list_keys } from "./list_keys.ts";
 import { is_scan_request } from "./find_scan.ts";
 import { answer_register_request, browser_register_store } from "./register_store.ts";
-import { is_surface_frame, REFUSED_SURFACE_MESSAGE } from "./surfaces.ts";
+import { is_surface_frame, REFUSED_SURFACE_MESSAGE, surface_failure } from "./surfaces.ts";
 import { text_origin_of } from "./text_origin.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
@@ -134,7 +134,7 @@ export const content_handlers = (deps: ContentDeps) => {
           const page = sender.tab?.url ? { url: sender.tab.url, ...(sender.tab.title ? { title: sender.tab.title } : {}) } : undefined;
           const settled = with_site_engines(request.invocations, config.search_engines, page);
           if ("unfit_letter" in settled) {
-            const refusal = { id: "open.search", message: `No ${settled.unfit_letter} search for this site` };
+            const refusal = { id: "open.search", message: in_surface ? surface_failure(registry.get("open.search")!.label) : `No ${settled.unfit_letter} search for this site` };
             await router_deps.show_refusal(tab_id, refusal, sender.frameId);
             return { ok: false as const, refusal };
           }

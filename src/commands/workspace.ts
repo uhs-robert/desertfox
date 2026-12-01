@@ -6,6 +6,7 @@ import { stored_keymap } from "../background/keymap_source.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { NEW_NAME_PATTERN, normalize_session_name } from "../background/session_store.ts";
 import { browser_workspaces } from "../background/workspace_browser.ts";
+import { toast_text } from "../background/surfaces.ts";
 
 // A workspace name follows the session name rule, so a name picked from a list later runs again as typed.
 const NEW_NAME = { name: "name", type: "string", rest: true, main: true, pattern: NEW_NAME_PATTERN } as const;
@@ -110,7 +111,7 @@ define("workspace.shift", {
   bridge: false,
   runs_in: "background",
   count: { param: "steps" },
-  run: async (ctx, args) => void (await show_toast_on_tab(ctx, "workspace", await browser_workspaces.reorder(ctx.window_id, { kind: "shift", direction: args.direction, steps: args.steps }), "success")),
+  run: async (ctx, args) => void (await show_toast_on_tab(ctx, "workspace", toast_text(ctx, await browser_workspaces.reorder(ctx.window_id, { kind: "shift", direction: args.direction, steps: args.steps }), "Workspace numbers set"), "success")),
 });
 
 define("workspace.number", {
@@ -119,7 +120,7 @@ define("workspace.number", {
   params: [{ name: "number", type: "int", min: 1, max: 99, description: "Take this number." }],
   bridge: false,
   runs_in: "background",
-  run: async (ctx, args) => void (await show_toast_on_tab(ctx, "workspace", await browser_workspaces.reorder(ctx.window_id, { kind: "set", number: args.number }), "success")),
+  run: async (ctx, args) => void (await show_toast_on_tab(ctx, "workspace", toast_text(ctx, await browser_workspaces.reorder(ctx.window_id, { kind: "set", number: args.number }), "Workspace numbers set"), "success")),
 });
 
 define("workspace.rename", {
@@ -131,7 +132,7 @@ define("workspace.rename", {
   run: async (ctx, args) => {
     const name = normalize_session_name(args.name);
     const old_name = await browser_workspaces.rename(ctx.window_id, name);
-    await show_toast_on_tab(ctx, "workspace", `Workspace ${old_name} is now ${name}`, "success");
+    await show_toast_on_tab(ctx, "workspace", toast_text(ctx, `Workspace ${old_name} is now ${name}`, `Workspace is now ${name}`), "success");
   },
 });
 
