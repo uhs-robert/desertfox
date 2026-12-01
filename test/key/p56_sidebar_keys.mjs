@@ -268,7 +268,7 @@ export async function run_cases(context) {
 
   await run_case("in the history list, with the pane group moved to Q, Q then L moves the sidebar to the right and Q then H back", async () => {
     const dir = config_copy();
-    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"en" = ""\n"eN" = ""\n"eu" = ""\n"ex" = ""\n"e<" = ""\n"e>" = ""\n"e=" = ""\n"eh" = ""\n"el" = ""\n"ek" = ""\n"ee" = ""\n"eD" = ""\n"eH" = ""\n"eL" = ""\n"eJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\n');
+    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"en" = ""\n"eN" = ""\n"eu" = ""\n"ex" = ""\n"e<" = ""\n"e>" = ""\n"e-" = ""\n"e+" = ""\n"e=" = ""\n"eh" = ""\n"el" = ""\n"ek" = ""\n"ee" = ""\n"eD" = ""\n"eH" = ""\n"eL" = ""\n"eJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\n');
     await load_config_dir(dir);
     try {
       await poll_until("the state to name Q as the pane group", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["Q"]));

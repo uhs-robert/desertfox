@@ -1,4 +1,4 @@
-// The pane graph of desertfox-panes.js with real keys: eh, ej, ek and el between the page, a split view, docked DevTools, the sidebar panel and the vertical strip, and ee there and back from every sidebar place that holds the e group.
+// The pane graph of desertfox-panes.js with real keys: eh, ej, ek and el between the page, a split view, docked DevTools, the sidebar panel and the vertical strip, ee there and back from every sidebar place that holds the e group, and e< e> e- e+ on the pane with the focus.
 // Where a panel first takes the focus (its search box or its list) is another piece's matter, so a panel's case leaves a search box with Escape first.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -183,6 +183,84 @@ export async function run_cases(context) {
     await press_to(["e", "h"], "devtools");
     expect((await now()).page === "p56_graph_a", `the DevTools of the left tab did not select it: ${JSON.stringify(await now())}`);
     await press_to(["e", "h"], "page", "p56_graph_a");
+  });
+
+  // The size of one box, in CSS pixels, with the length that 5 percent is a share of.
+  const DOCK = `w.gBrowser.getBrowserContainer(w.gBrowser.selectedBrowser).querySelector(".devtools-toolbox-iframe")`;
+  const size_of = (element, axis) =>
+    chrome(`(async () => { const w = ${W}; const box = ${element}; return { size: box.getBoundingClientRect().${axis}, area: box.parentElement.${axis === "width" ? "clientWidth" : "clientHeight"} }; })()`);
+  // Presses the keys and waits for the box to change by `steps` of 5 percent.
+  const resizes = async (keys, element, axis, steps) => {
+    const before = await size_of(element, axis);
+    await press_keys(...keys);
+    await poll_until(`${keys.join("")} to change the ${axis} by ${steps} steps`, async () => Math.abs((await size_of(element, axis)).size - (before.size + steps * 0.05 * before.area)) <= 2 * Math.abs(steps)).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify({ before, now: await size_of(element, axis), reply: await last_reply() })}`);
+    });
+  };
+
+  await run_case("e> grows the right pane of a split view when it has the focus", async () => {
+    await select_page("p56_graph_a");
+    on_case_end(() => chrome(`(async () => { for (const split of ${W}.gBrowser.splitViews) split.unsplitTabs(); })()`));
+    await press_keys("e", "N");
+    await poll_until("the two pages to share a split view", () => chrome(`(async () => ${W}.gBrowser.splitViews.length === 1)()`));
+    await select_page("p56_graph_b");
+    const first_panel = `w.document.getElementById(w.gBrowser.tabpanels.splitViewPanels[0])`;
+    await resizes(["e", ">"], first_panel, "width", -1);
+    await resizes(["e", "<"], first_panel, "width", 1);
+  });
+
+  await run_case("e- and e+ change a bottom dock from DevTools and from the page, e> grows it too, and e<Space>+++ grows it three steps", async () => {
+    await select_page("p56_graph_a");
+    on_case_end(close_devtools);
+    await open_inspector("bottom");
+    await select_page("p56_graph_a");
+    await resizes(["e-"], DOCK, "height", 1);
+    await press_to(["e", "j"], "devtools");
+    await resizes(["e-"], DOCK, "height", -1);
+    await resizes(["e", ">"], DOCK, "height", 1);
+    await resizes(["e", "<"], DOCK, "height", -1);
+    // An Escape with no group held opens the split console in the Inspector, and Firefox keeps it open for later toolboxes.
+    let group_held = true;
+    on_case_end(async () => {
+      if (group_held) await press_keys("-k", "Escape");
+    });
+    await press_keys("e", " ");
+    for (let step = 1; step <= 3; step++) await resizes(["+"], DOCK, "height", 1);
+    await press_keys("-k", "Escape");
+    group_held = false;
+  });
+
+  await run_case("e< and e> change a side dock from DevTools and from the page, and e+ is refused there", async () => {
+    await select_page("p56_graph_a");
+    on_case_end(close_devtools);
+    await open_inspector("right");
+    await select_page("p56_graph_a");
+    await resizes(["e", "<"], DOCK, "width", 1);
+    await press_to(["e", "l"], "devtools");
+    await resizes(["e", "<"], DOCK, "width", -1);
+    await refuses(["e", "+"], "No border to move up or down here");
+  });
+
+  await run_case("e< and e> change the sidebar panel from the panel and from the page, and an expanded strip from the strip", async () => {
+    const panel = `w.document.getElementById("sidebar-box")`;
+    const strip = `w.SidebarController.sidebarContainer`;
+    on_case_end(async () => {
+      await hide_panel();
+      await turn_vertical_tabs_off();
+    });
+    await select_page("p56_graph_a");
+    await show_panel("viewHistorySidebar");
+    await resizes(["e", ">"], panel, "width", 1);
+    await select_page("p56_graph_a");
+    await resizes(["e", ">"], panel, "width", -1);
+    await hide_panel();
+    await chrome(`(async () => Services.prefs.setBoolPref("sidebar.verticalTabs", true))()`);
+    await poll_until("the strip to turn vertical and expand", () => chrome(`(async () => { const w = ${W}; return w.gBrowser.tabContainer.verticalMode === true && w.SidebarController._state.launcherExpanded === true; })()`));
+    await select_page("p56_graph_a");
+    await press_to(["e", "e"], "strip");
+    await resizes(["e", ">"], strip, "width", 1);
+    await resizes(["e", "<"], strip, "width", -1);
+    expect((await module_status()).errors.length === 0, `the module logged: ${(await module_status()).errors.join("; ")}`);
   });
 
   // Escape in a search box with no list below it goes to the page, as with synced tabs signed out, so Tab leaves that box.

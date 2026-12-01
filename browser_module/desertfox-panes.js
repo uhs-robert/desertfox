@@ -1,4 +1,4 @@
-// DesertFox browser module, the pane feature: it answers the extension's pane.* requests (split, unsplit, close both, resize, equal widths, focus a region or a side, move what has the focus) in the focused browser window, and runs the window keys that move the focus. See docs/design/interfaces_tabs.md, "Split view".
+// DesertFox browser module, the pane feature: it answers the extension's pane.* requests (split, unsplit, close both, resize the left pane or the pane with the focus, equal widths, focus a region or a side, move what has the focus) in the focused browser window, and runs the window keys that move the focus. See docs/design/interfaces_tabs.md, "Split view".
 // The core (desertfox-browser.js, which sorts first) reads and checks the requests. In a window this file asks the core to load it into the core sandbox, where it registers its kinds once per process.
 // Each handler reaches Firefox internals only when it runs and feature-detects each one, so a Firefox that changed them gets a refusal, never a module turned off at start.
 
@@ -23,13 +23,14 @@
 
   function register(core) {
     const EXTENSION_ID = "desertfox@uhs-robert";
-    // A resize step, as a share of the panel area. pane.resize in src/commands/tab_split.ts says the same.
+    // A resize step, as a share of the area around the box it sizes. pane.resize in src/commands/tab_split.ts says the same.
     const STEP_SHARE = 0.05;
     const DOCKED_HOSTS = ["bottom", "left", "right"];
     // DevTools' switchHost settles on its own "host-changed" event, which never comes when the move fails inside DevTools. The extension stops waiting at 2 s, so this answers first.
     const SWITCH_HOST_WAIT_MS = 1800;
 
     const NOT_SUPPORTED = "Not supported in this Firefox version";
+    const IN_DEVTOOLS_WINDOW = "This pane command needs a browser window";
     const refuse = (error) => ({ ok: false, error });
     const done = () => ({ ok: true });
     const has_function = (object, name) => typeof object?.[name] === "function";
@@ -48,15 +49,27 @@
       const win = Services.focus?.activeWindow;
       if (!win || win.closed) return { problem: "No Firefox window has the focus" };
       const window_type = win.document?.documentElement?.getAttribute("windowtype");
-      if (window_type === "devtools:toolbox") return { problem: "This pane command needs a browser window" };
+      if (window_type === "devtools:toolbox") return { problem: IN_DEVTOOLS_WINDOW };
       if (window_type !== "navigator:browser") return { problem: "No Firefox window has the focus" };
       const private_utils = export_of("resource://gre/modules/PrivateBrowsingUtils.sys.mjs", "PrivateBrowsingUtils");
       if (typeof win.gBrowser !== "object" || win.gBrowser === null || !has_function(private_utils, "isWindowPrivate")) return { problem: NOT_SUPPORTED };
-      if (private_utils.isWindowPrivate(win)) {
-        const extension = export_of("resource://gre/modules/ExtensionParent.sys.mjs", "ExtensionParent")?.GlobalManager?.getExtension?.(EXTENSION_ID);
-        if (!extension?.privateBrowsingAllowed) return { problem: "DesertFox may not run in this private window" };
-      }
-      return { win, gBrowser: win.gBrowser, tab: win.gBrowser.selectedTab };
+      return private_problem(win, private_utils) ?? { win, gBrowser: win.gBrowser, tab: win.gBrowser.selectedTab };
+    }
+
+    function private_problem(win, private_utils) {
+      if (!private_utils.isWindowPrivate(win)) return undefined;
+      const extension = export_of("resource://gre/modules/ExtensionParent.sys.mjs", "ExtensionParent")?.GlobalManager?.getExtension?.(EXTENSION_ID);
+      return extension?.privateBrowsingAllowed ? undefined : { problem: "DesertFox may not run in this private window" };
+    }
+
+    // The window a pane move runs in: the focused browser window, or the DevTools window with the focus, whose panes are its own tool's alone. `toolbox_frame` is null while such a window has no toolbox yet.
+    function window_of_panes() {
+      const where = focused_window();
+      if (where.problem !== IN_DEVTOOLS_WINDOW) return where;
+      const win = Services.focus.activeWindow;
+      const private_utils = export_of("resource://gre/modules/PrivateBrowsingUtils.sys.mjs", "PrivateBrowsingUtils");
+      if (!has_function(private_utils, "isWindowPrivate") || !has_function(win.document, "querySelector")) return { problem: NOT_SUPPORTED };
+      return private_problem(win, private_utils) ?? { win, devtools_window: true, toolbox_frame: win.document.querySelector(".devtools-toolbox-iframe") };
     }
 
     // `tab.splitview` is the <tab-split-view-wrapper> of a tab in a split view, else null.
@@ -122,21 +135,35 @@
       return done();
     }
 
-    // The splitter between the panes sizes the first panel only, by its `width` attribute and inline width, and the second panel flexes. A key resize writes both as a drag does.
-    // The limits are the ones Firefox's splitter keeps: the panel's min-width on either side.
+    // What an extension from before `pane.resize_focused` sends: the left pane, wherever the focus is.
     function resize({ steps }) {
       const where = selected_split();
       if (where.problem) return refuse(where.problem);
+      const border = split_border(where);
+      return border.problem ? refuse(border.problem) : move_border(border, steps);
+    }
+
+    // A border is { size, area, min, max, write }: the size in pixels of the one box it sets, the length a step is a share of, the box's limits, and the write of a new size. A { problem } is a border that cannot move.
+    // The splitter between the panes sizes the first panel only, by its `width` attribute and inline width, and the second panel flexes. A key resize writes both as a drag does.
+    // The limits are the ones Firefox's splitter keeps: the panel's min-width on either side.
+    function split_border(where) {
       const { win, gBrowser, split } = where;
       const tabpanels = gBrowser.tabpanels;
       const panel_ids = tabpanels?.splitViewPanels;
-      if (!Array.isArray(panel_ids) || gBrowser.activeSplitView !== split) return refuse(NOT_SUPPORTED);
+      if (!Array.isArray(panel_ids) || gBrowser.activeSplitView !== split) return { problem: NOT_SUPPORTED };
       const first = panel_ids.length === 2 ? win.document.getElementById(panel_ids[0]) : null;
-      if (!first) return refuse(NOT_SUPPORTED);
+      if (!first) return { problem: NOT_SUPPORTED };
       const area = tabpanels.clientWidth;
       const min = parseFloat(win.getComputedStyle(first).minWidth) || 0;
-      const current = first.getBoundingClientRect().width;
-      set_first_width(where, first, Math.min(Math.max(current + steps * STEP_SHARE * area, min), Math.max(min, area - min)));
+      return { size: first.getBoundingClientRect().width, area, min, max: Math.max(min, area - min), write: (width) => set_first_width(where, first, width), panel_ids };
+    }
+
+    // A box that a drag left below the least size stays there, so a step that shrinks never grows it.
+    function move_border({ size, area, min, max, write }, steps) {
+      const wanted = Math.min(Math.max(size + steps * STEP_SHARE * area, min), Math.max(min, max));
+      const next = Math.round(steps < 0 ? Math.min(size, wanted) : wanted);
+      // Firefox records telemetry at each splitter command, so a key held at a limit writes nothing.
+      if (next !== Math.round(size)) write(next);
       return done();
     }
 
@@ -272,8 +299,10 @@
     const last_focused = new WeakMap();
     let focus_count = 0;
     const remember_focus = (pane) => void (pane?.root && last_focused.set(pane.root, ++focus_count));
+    // The element of a DevTools pane that had the focus when a pane key left it.
+    const last_elements = new WeakMap();
 
-    // Each pane as { root, kind, focus }, and the `tab` of a page. A page's root is its browser's stack: in Responsive Design Mode the browser has the device's size and scrolls in it. DevTools is one pane, docked inside the panel of its own tab, and a split view shows the DevTools of both its tabs. An open print dialog covers its tab's page, and its settings and preview are panes in the page's place.
+    // Each pane as { root, kind, focus }, the `tab` of a page or its DevTools, the `toolbox` of DevTools and the `in_its_tab` that selects its tab ahead of a focus call, and `printing` for a pane of the print dialog. A page's root is its browser's stack: in Responsive Design Mode the browser has the device's size and scrolls in it. DevTools is one pane here, docked inside the panel of its own tab, and a split view shows the DevTools of both its tabs. An open print dialog covers its tab's page, and its settings and preview are panes in the page's place.
     function open_panes({ win, gBrowser, tab }) {
       const panes = [];
       const partners = Array.isArray(tab.splitview?.tabs) ? tab.splitview.tabs.filter((each) => each !== tab) : [];
@@ -284,14 +313,14 @@
           return focus();
         };
         const print_panes = core.print_panes?.(win, shown.linkedBrowser);
-        if (print_panes) panes.push(...print_panes.map(({ root, focus }) => ({ root, kind: "page", tab: shown, focus: in_its_tab(() => (focus() ? done() : refuse("The print dialog did not take the focus"))) })));
+        if (print_panes) panes.push(...print_panes.map(({ root, focus }) => ({ root, kind: "page", tab: shown, printing: true, focus: in_its_tab(() => (focus() ? done() : refuse("The print dialog did not take the focus"))) })));
         else panes.push({ root: page_root(shown), kind: "page", tab: shown, focus: in_its_tab(() => focus_tab_page(shown)) });
         const { toolbox } = docked_toolbox(shown);
-        if (toolbox) panes.push({ kind: "devtools", root: win.document.getElementById(shown.linkedPanel)?.querySelector?.(".devtools-toolbox-iframe"), focus: in_its_tab(() => focus_toolbox(toolbox)) });
+        if (toolbox) panes.push({ kind: "devtools", tab: shown, toolbox, root: win.document.getElementById(shown.linkedPanel)?.querySelector?.(".devtools-toolbox-iframe"), in_its_tab, focus: in_its_tab(() => focus_toolbox(toolbox)) });
       }
       const sidebar = win.SidebarController;
-      if (sidebar?.isOpen === true) panes.push({ root: win.document.getElementById("sidebar-box"), kind: "sidebar", focus: () => focus_panel(win, sidebar) });
-      if (sidebar?.launcherVisible === true) panes.push({ root: sidebar.sidebarMain, kind: "sidebar", focus: () => focus_launcher(win, sidebar) });
+      if (sidebar?.isOpen === true) panes.push({ root: win.document.getElementById("sidebar-box"), kind: "sidebar", border: () => panel_border(win), focus: () => focus_panel(win, sidebar) });
+      if (sidebar?.launcherVisible === true) panes.push({ root: sidebar.sidebarMain, kind: "sidebar", border: () => launcher_border(win, sidebar), focus: () => focus_launcher(win, sidebar) });
       return panes.filter(({ root }) => root);
     }
 
@@ -314,12 +343,14 @@
 
     // The element of the window's own document that holds `element`: itself, or the frame it is in. Null and undefined for none.
     function element_in_window(win, element) {
-      let node = element;
-      for (let depth = 0; node && node.ownerDocument !== win.document && depth < 8; depth++) {
-        const inner = node.ownerDocument?.defaultView;
-        node = inner?.frameElement ?? inner?.browsingContext?.embedderElement;
-      }
-      return node?.ownerDocument === win.document ? node : undefined;
+      return [...with_frames(element)].find((node) => node.ownerDocument === win.document);
+    }
+
+    const frame_around = (node) => node.ownerDocument?.defaultView?.frameElement ?? node.ownerDocument?.defaultView?.browsingContext?.embedderElement;
+
+    // The element, then each frame around it.
+    function* with_frames(element) {
+      for (let node = element, depth = 0; node && depth <= 8; node = frame_around(node), depth++) yield node;
     }
 
     // Across shadow roots: the launcher's buttons sit in the shadow root of <sidebar-main>.
@@ -332,15 +363,149 @@
 
     // Undefined with the focus outside every pane (a toolbar, the address bar) or nowhere.
     function pane_with_focus(win, panes) {
-      const node = element_in_window(win, core.focused_element?.(win));
-      return node ? panes.find(({ root }) => within(node, root)) : undefined;
+      for (const node of with_frames(core.focused_element?.(win))) {
+        const pane = panes.find(({ root }) => within(node, root));
+        if (pane) return pane;
+      }
+      return undefined;
+    }
+
+    const shown_panes = (where) =>
+      open_panes(where)
+        .map((pane) => ({ ...pane, at: place_on_screen(where.win, pane.root) }))
+        .filter(({ at }) => at);
+
+    // ---- The panes inside DevTools. A focus move sees them in place of the one DevTools pane, which a resize needs.
+
+    // The panes of each tool by the address of its document, the one a focus on the bare document belongs to first. `entries` names what takes the focus in a pane, the best first.
+    // The nearest edge wins over the last focus, so the roots of panes beside each other must be level. `bar` names a toolbar above a root whose neighbours reach up beside it. It counts as the edge of that root, and its own buttons still start a move from their place. Class names change between Firefox releases: a root that finds nothing is no pane, and a tool with none is one pane.
+    const TAB_STOP = "[tabindex='0']";
+    const TOOLS = [
+      {
+        url: "chrome://devtools/content/inspector/index.xhtml",
+        panes: [
+          { root: "#inspector-main-content", entries: ["#markup-box iframe"] },
+          { root: "#inspector-rules-container", entries: ["#ruleview-container-focusable"] },
+          { root: "#inspector-sidebar", entries: ["#ruleview-container-focusable", "#computed-container-focusable", TAB_STOP] },
+        ],
+      },
+      {
+        url: "chrome://devtools/content/debugger/index.html",
+        panes: [
+          { root: ".editor-pane", entries: [".cm-content, .CodeMirror textarea", TAB_STOP] },
+          { root: ".sources-panel", entries: [".tree", TAB_STOP] },
+          { root: ".secondary-panes-wrapper", entries: [TAB_STOP, "button"] },
+        ],
+      },
+      {
+        url: "chrome://devtools/content/netmonitor/index.html",
+        panes: [
+          { root: ".request-list-container", entries: [".requests-list-row-group", TAB_STOP] },
+          { root: ".network-details-bar", entries: [TAB_STOP, "button"] },
+          { root: ".network-action-bar", entries: ["input, textarea", TAB_STOP] },
+        ],
+      },
+      {
+        url: "chrome://devtools/content/webconsole/index.html",
+        panes: [
+          { root: ".webconsole-output", bar: ".narrow .webconsole-filterbar-secondary", entries: [] },
+          { root: ".jsterm-input-container", entries: [".cm-content, .CodeMirror textarea"] },
+          // The sidebar itself starts beside the filter bar, above the output.
+          { root: ".webconsole-app > .sidebar > .sidebar-contents", entries: [TAB_STOP] },
+        ],
+      },
+    ];
+
+    // The frames of the tools in the toolbox document, of which the selected tool and the split console show.
+    function tool_panes(toolbox_frame) {
+      const frames = [...(toolbox_frame?.contentDocument?.querySelectorAll?.(".toolbox-panel-iframe") ?? [])];
+      return frames.filter(place_in_devtools).flatMap((frame) => {
+        const doc = frame.contentDocument;
+        const tool = TOOLS.find(({ url }) => String(doc?.documentURI).startsWith(url));
+        const found = (tool?.panes ?? []).map(({ root, bar, entries }) => ({ root: doc.querySelector(root), bar: bar && doc.querySelector(bar), entries })).filter(({ root }) => root && place_in_devtools(root));
+        return found.length > 0 ? found : [{ root: frame, entries: [] }];
+      }).map(({ root, bar, entries }) => {
+        const at = place_in_devtools(root);
+        const bar_at = bar && place_in_devtools(bar);
+        return { root, kind: "devtools", entries, at, at_with_bar: bar_at ? { ...at, top: Math.min(at.top, bar_at.top) } : at, focus: () => focus_tool_pane(root, entries) };
+      });
+    }
+
+    // The part of an element that shows through every frame around it. Each document measures its own elements, which puts the zoom of DevTools into the result.
+    function place_in_devtools(element) {
+      let at;
+      for (const node of with_frames(element)) {
+        const view = node.ownerDocument?.defaultView;
+        const shown = has_function(view?.windowUtils, "toScreenRect") ? place_on_screen(view, node) : undefined;
+        if (!shown) return undefined;
+        at = at ? { left: Math.max(at.left, shown.left), top: Math.max(at.top, shown.top), right: Math.min(at.right, shown.right), bottom: Math.min(at.bottom, shown.bottom) } : shown;
+      }
+      return at && at.right - at.left >= 1 && at.bottom - at.top >= 1 ? at : undefined;
+    }
+
+    function focus_tool_pane(root, entries) {
+      // The tool can close or draw anew while the focus moves.
+      try {
+        const kept = last_elements.get(root)?.deref();
+        const inside = kept && holds_focus(root, kept) ? [kept] : [];
+        const entry = (selector) => [...root.querySelectorAll(selector)].find((element) => element.disabled !== true && element.checkVisibility({ visibilityProperty: true }));
+        for (const element of [...inside, ...entries.map(entry), root]) if (element && takes_focus(element)) return done();
+        // Such a pane, the console's output, is the first of its tool, so the bare document stands for it at the next move.
+        const doc = root.ownerDocument;
+        doc.defaultView.focus();
+        doc.activeElement?.blur?.();
+      } catch (_) {
+        return refuse("DevTools is not ready to take the focus");
+      }
+      return done();
+    }
+
+    function takes_focus(element) {
+      const doc = element.ownerDocument;
+      doc.defaultView.focus();
+      element.focus();
+      return doc.activeElement === element;
+    }
+
+    // Through frames, such as the markup view's. A frame that loaded anew has no way up from its old elements.
+    const holds_focus = (root, element) => [...with_frames(element)].some((node) => within(node, root));
+
+    const is_bare = (node) => node === node.ownerDocument?.body || node === node.ownerDocument?.documentElement;
+
+    // A toolbar of DevTools starts a move from its own place. The bare document of a tool stands for its first pane, that of the toolbox for the first pane of all.
+    function start_in_devtools(focused, panes) {
+      if (!is_bare(focused)) return { at: place_in_devtools(focused), kind: "devtools" };
+      return panes.find(({ root }) => [...with_frames(root)].some((node) => node.ownerDocument === focused.ownerDocument));
+    }
+
+    // What a focus move goes between.
+    function focus_panes(where) {
+      if (where.devtools_window) return tool_panes(where.toolbox_frame);
+      return shown_panes(where).flatMap((pane) => {
+        const inner = pane.toolbox ? tool_panes(pane.root) : [];
+        return inner.length > 0 ? inner.map((each) => ({ ...each, tab: pane.tab, toolbox: pane.toolbox, focus: pane.in_its_tab(each.focus) })) : [pane];
+      });
+    }
+
+    // Notes the element with the focus too, so a pane key comes back to it.
+    function leave_pane(win, pane) {
+      remember_focus(pane);
+      const focused = pane?.entries ? core.focused_element?.(win) : undefined;
+      if (focused && !is_bare(focused) && holds_focus(pane.root, focused)) last_elements.set(pane.root, new WeakRef(focused));
+      else if (pane?.entries) last_elements.delete(pane.root);
     }
 
     // Where a move starts. A toolbar starts it from its own place. A popup, and a focus that is nowhere, start it from the selected tab's page, or the print dialog over it.
-    function start_of({ win, tab }, panes) {
+    function start_of({ win, tab, toolbox_frame }, panes) {
       const pane = pane_with_focus(win, panes);
       if (pane) return pane;
-      const node = element_in_window(win, core.focused_element(win));
+      const focused = core.focused_element(win);
+      const node = element_in_window(win, focused);
+      if (focused && node !== focused && node?.classList?.contains("devtools-toolbox-iframe")) {
+        const start = start_in_devtools(focused, panes);
+        if (start?.at) return start;
+      }
+      if (toolbox_frame) return panes[0];
       const nowhere = !node || node === win.document.documentElement || node === win.document.body || !!node.closest?.("panel, menupopup");
       const at = nowhere ? undefined : place_on_screen(win, node);
       return at ? { at } : panes.find((pane) => pane.kind === "page" && pane.tab === tab);
@@ -350,7 +515,7 @@
     function neighbour(start, panes, direction) {
       const facing = panes
         .filter(({ at }) => TOWARD[direction].lies(start.at, at))
-        .map((pane) => ({ pane, gap: Math.max(0, TOWARD[direction].gap(start.at, pane.at)), length: facing_length(start.at, pane.at, direction), focused: last_focused.get(pane.root) ?? 0 }))
+        .map((pane) => ({ pane, gap: Math.max(0, TOWARD[direction].gap(start.at, pane.at_with_bar ?? pane.at)), length: facing_length(start.at, pane.at, direction), focused: last_focused.get(pane.root) ?? 0 }))
         .filter(({ length }) => length > EDGE_SLACK);
       const nearest = Math.min(...facing.map(({ gap }) => gap));
       const level = facing.filter(({ gap }) => gap <= nearest + EDGE_SLACK);
@@ -359,31 +524,30 @@
 
     // A pane this Firefox shows and the graph cannot see can be nearer than the target: DevTools from a page with no shim, the sidebar on its side with no controller. A page next to a page needs neither.
     function misses_a_pane(where, start, target, direction) {
-      if (start.kind === "sidebar" || target?.kind === "page") return false;
+      if (where.devtools_window || start.kind === "sidebar" || target?.kind === "page") return false;
       if (docked_toolbox(where.tab).problem === NOT_SUPPORTED) return true;
       return !target && typeof where.win.SidebarController?.isOpen !== "boolean" && sidebar_side_of(where.win) === direction;
     }
 
     // Never opens anything: a pane that does not show is no pane.
     function focus_toward({ direction }) {
-      const where = focused_window();
+      const where = window_of_panes();
       if (where.problem) return refuse(where.problem);
       const { win } = where;
       if (!Object.hasOwn(TOWARD, direction) || !has_function(core, "focused_element") || !has_function(win.windowUtils, "toScreenRect")) return refuse(NOT_SUPPORTED);
-      const panes = open_panes(where)
-        .map((pane) => ({ ...pane, at: place_on_screen(win, pane.root) }))
-        .filter(({ at }) => at);
+      const panes = focus_panes(where);
+      if (where.devtools_window && panes.length === 0) return refuse("DevTools is not ready to take the focus");
       const start = start_of(where, panes);
       const target = start && neighbour(start, panes, direction);
       if (start && misses_a_pane(where, start, target, direction)) return refuse(NOT_SUPPORTED);
       if (!target) return refuse(NOTHING_TOWARD[direction]);
-      remember_focus(start);
+      leave_pane(win, start);
       const result = target.focus();
       if (result.ok) remember_focus(target);
       return result;
     }
 
-    // A window key (the state's `window_keys`). The core hears the chord in the active window, and the move runs in no other.
+    // A window key (the state's `window_keys`). The core hears the chord in the active window, a browser's or a DevTools one, and the move runs in no other.
     function window_key_toward(win, direction) {
       if (Services.focus?.activeWindow !== win) return refuse(NOT_SUPPORTED);
       const result = focus_toward({ direction });
@@ -412,7 +576,7 @@
       // Only a tie between panes reads it, so an error here costs no focus.
       try {
         const where = focused_window();
-        if (!where.problem) remember_focus(pane_with_focus(where.win, open_panes(where)));
+        if (!where.problem) leave_pane(where.win, pane_with_focus(where.win, focus_panes(where)));
       } catch (error) {
         core.log_once(`the pane with the focus was not noted: ${error}`);
       }
@@ -439,6 +603,102 @@
         return undefined;
       }
       return at_start !== win.RTL_UI ? "left" : "right";
+    }
+
+    // ---- Resizes of the pane with the focus. A pane grows along the border it can move, so the dock side, the sidebar's side and a right-to-left window need no rule of their own.
+
+    const FIXED = { width: "Firefox fixes this width", height: "Firefox fixes this height" };
+    const NO_BORDER = { width: "No side border to move here", height: "No border to move up or down here" };
+    // For a box with no minimum of its own: Firefox collapses a strip dragged below this. A side dock has its minimum inline, except where Firefox cannot read the DevTools zoom.
+    const MIN_BOX_PX = 100;
+
+    function resize_focused({ axis, steps }) {
+      const where = focused_window();
+      if (where.problem) return refuse(where.problem === IN_DEVTOOLS_WINDOW ? "DevTools is in its own window, which the window manager sizes" : where.problem);
+      const { win, tab } = where;
+      if (!Object.hasOwn(NO_BORDER, axis) || !has_function(core, "focused_element") || !has_function(win.windowUtils, "toScreenRect")) return refuse(NOT_SUPPORTED);
+      const panes = shown_panes(where);
+      const pane = pane_with_focus(win, panes) ?? panes.find((each) => each.kind === "page" && each.tab === tab);
+      if (!pane) return refuse(NO_BORDER[axis]);
+      if (pane.printing) return refuse(FIXED[axis]);
+      const { grows = 1, problem, ...border } = axis === "width" ? side_border(where, panes, pane) : height_border(panes, pane);
+      return problem ? refuse(problem) : move_border(border, grows * steps);
+    }
+
+    // `grows` is -1 where the border sets the size of what lies beside the pane, so the pane grows as that shrinks.
+    function side_border(where, panes, pane) {
+      if (pane.kind === "sidebar") return pane.border();
+      const at_side = pane.toolbox && pane.toolbox.hostType !== "bottom";
+      if (at_side) return dock_border(pane, "width");
+      const split = pane.tab.splitview;
+      if (split) return pane_split_border(where, split, pane.tab);
+      if (pane.toolbox) return dock_border(pane, "height");
+      const dock = dock_of(panes, pane.tab);
+      if (dock.problem) return dock;
+      if (dock.toolbox && dock.toolbox.hostType !== "bottom") return { ...dock_border(dock, "width"), grows: -1 };
+      if (typeof where.win.SidebarController?.isOpen !== "boolean") return { problem: NOT_SUPPORTED };
+      // The panel is the nearer one: the panes list it before the strip. A strip of a fixed width is no border of the page.
+      const border = panes.find(({ kind }) => kind === "sidebar")?.border();
+      if (!border || border.fixed) return { problem: NO_BORDER.width };
+      return { ...border, grows: -1 };
+    }
+
+    function height_border(panes, pane) {
+      if (pane.kind === "sidebar") return { problem: NO_BORDER.height };
+      const dock = pane.toolbox ? pane : dock_of(panes, pane.tab);
+      if (dock.problem) return dock;
+      if (dock.toolbox?.hostType !== "bottom") return { problem: NO_BORDER.height };
+      return { ...dock_border(dock, "height"), grows: dock === pane ? 1 : -1 };
+    }
+
+    // The docked DevTools pane of the tab, {} with none that shows, or a { problem } where DevTools' shim is gone, so a dock can be open unseen.
+    function dock_of(panes, tab) {
+      if (docked_toolbox(tab).problem === NOT_SUPPORTED) return { problem: NOT_SUPPORTED };
+      return panes.find((each) => each.kind === "devtools" && each.tab === tab) ?? {};
+    }
+
+    function pane_split_border(where, split, tab) {
+      const { panel_ids, ...border } = split_border({ ...where, split });
+      if (border.problem) return border;
+      if (!panel_ids.includes(tab.linkedPanel)) return { problem: NOT_SUPPORTED };
+      return { ...border, grows: panel_ids[0] === tab.linkedPanel ? 1 : -1 };
+    }
+
+    // A box that Firefox sizes by its inline width or height, with the limits of its computed style.
+    function box_border(box, axis, write) {
+      const win = box.ownerDocument.defaultView;
+      const [min_name, max_name, area_name] = axis === "width" ? ["minWidth", "maxWidth", "clientWidth"] : ["minHeight", "maxHeight", "clientHeight"];
+      const area = box.parentElement?.[area_name];
+      if (!(area > 0)) return { problem: NOT_SUPPORTED };
+      const style = win.getComputedStyle(box);
+      return { size: box.getBoundingClientRect()[axis], area, min: parseFloat(style[min_name]) || MIN_BOX_PX, max: Math.min(parseFloat(style[max_name]) || area, area), write };
+    }
+
+    // A drag's end fires the splitter's command, from which Firefox updates what it derives from the size.
+    function set_box_size(box, axis, size, splitter) {
+      box.style.setProperty(axis, `${size}px`);
+      if (has_function(splitter, "doCommand")) splitter.doCommand();
+    }
+
+    // Firefox reads the frame's inline size into its pref when the toolbox closes.
+    function dock_border({ root: frame, toolbox }, axis) {
+      if (moving.has(toolbox)) return { problem: "DevTools is still moving" };
+      return box_border(frame, axis, (size) => set_box_size(frame, axis, size, frame.parentElement.querySelector?.(":scope > .devtools-toolbox-splitter")));
+    }
+
+    function panel_border(win) {
+      const box = win.document.getElementById("sidebar-box");
+      return box_border(box, "width", (width) => set_box_size(box, "width", width, win.document.getElementById("sidebar-splitter")));
+    }
+
+    // Only an expanded vertical strip has a width of its own. While it expands on hover, Firefox hides its splitter.
+    function launcher_border(win, sidebar) {
+      if (win.gBrowser.tabContainer?.verticalMode !== true) return { problem: FIXED.width, fixed: true };
+      const { _state: state, sidebarContainer: box, launcherSplitter: splitter } = sidebar;
+      if (typeof state?.launcherExpanded !== "boolean" || !("expandedLauncherWidth" in state) || !box || !has_function(splitter, "checkVisibility")) return { problem: NOT_SUPPORTED };
+      if (!state.launcherExpanded) return { problem: "Expand the tab strip first", fixed: true };
+      if (!splitter.checkVisibility({ visibilityProperty: true })) return { problem: FIXED.width, fixed: true };
+      return box_border(box, "width", (width) => void (state.expandedLauncherWidth = width));
     }
 
     // ---- Moves. Where the focus is comes from the window when the move runs, never from the request: the focus can change between the key and the move.
@@ -560,6 +820,7 @@
     core.register_kind("pane.unsplit", unsplit);
     core.register_kind("pane.close_both", close_both);
     core.register_kind("pane.resize", resize);
+    core.register_kind("pane.resize_focused", resize_focused);
     core.register_kind("pane.equalize", equalize);
     core.register_kind("pane.focus_toward", focus_toward);
     // What an extension from before `pane.focus_toward` sends.

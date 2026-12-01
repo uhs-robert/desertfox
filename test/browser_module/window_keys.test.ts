@@ -353,12 +353,47 @@ test("while a macro replay holds the selected tab's keys the chord is spent, and
   assert.deepEqual(moves, ["left", "right"]);
 });
 
-test("a DevTools window of its own keeps every key", () => {
-  const { firefox, moves } = started();
+test("a DevTools window takes its window keys ahead of every DevTools key, and another window of no kind takes none", async () => {
+  const { firefox, moves, sent } = started({ written: state({ window_keys: [...ROWS, { key: "<C-g>", op: "pane.focus_toward", direction: "down" }] }) });
   const devtools = firefox.make_window({ devtools_window: true });
   devtools.open();
-  assert.ok(is_untouched(devtools.press(key_event("h", { altKey: true }))));
-  assert.deepEqual(moves, []);
+  const target = devtools.devtools_document().element("div");
+  Object.assign(target, { addEventListener() {}, removeEventListener() {} });
+  Object.assign(target.ownerDocument.defaultView, { addEventListener() {}, removeEventListener() {} });
+  const at = { target, originalTarget: target };
+  firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: 1, id: "keys", kind: "devtools.keys", args: { keys: [{ key: "g", action: "tool.prefix" }] }, sent_at: Date.now() }]);
+  await Promise.resolve();
+  assert.ok(is_spent(devtools.press(key_event("h", { altKey: true, ...at }))));
+  devtools.press(key_event("g", at));
+  assert.ok(is_spent(devtools.press(key_event("g", { ctrlKey: true, ...at }))), "with the g of gt held");
+  assert.deepEqual(moves, ["left", "down"]);
+  assert.equal(devtools.press(key_event("t", at)).prevented, false, "the held g dropped");
+  assert.deepEqual(sent("run"), []);
+
+  firefox.write_state(state({ enabled: false }));
+  assert.ok(is_untouched(devtools.press(key_event("h", { altKey: true, ...at }))));
+  firefox.write_state(state());
+  const other = firefox.make_window({ devtools_window: true });
+  other.open();
+  Object.assign(other.win.document, { documentElement: { getAttribute: () => "Browser:Other" } });
+  assert.ok(is_untouched(other.press(key_event("h", { altKey: true, ...at }))));
+  assert.deepEqual(moves, ["left", "down"]);
+});
+
+test("with nothing on that side a DevTools window's notice goes to the browser window the user had last, and nowhere without one the module may act in", () => {
+  const { firefox, window, op, sent } = started();
+  op.result = { ok: false, notice: "pane_none_left" };
+  const devtools = firefox.make_window({ devtools_window: true });
+  devtools.open();
+  const press = () => devtools.press(key_event("h", { altKey: true }));
+  assert.ok(is_spent(press()));
+  assert.deepEqual(sent("notice.show"), []);
+  firefox.most_recent_window = window.win as never;
+  assert.ok(is_spent(press()));
+  assert.deepEqual(sent("notice.show"), [{ tab_id: 1, notice: "pane_none_left" }]);
+  firefox.most_recent_window = firefox.make_window({ private_window: true }).win as never;
+  assert.ok(is_spent(press()));
+  assert.equal(sent("notice.show").length, 1);
 });
 
 test("while a macro records in the window's privacy, a chord that moved the focus from a page goes to it as a macro.step of that tab", () => {
@@ -432,8 +467,8 @@ test("the hello says p only while a feature runs the window keys, and the status
   assert.equal((without.firefox.hello() as Record<string, unknown>)["p"], undefined);
   const { firefox, core } = started();
   const hello = firefox.hello();
-  assert.equal((hello as Record<string, unknown>)["p"], 1);
-  assert.deepEqual(protocol.status_of_hello(hello), { result: "matched", module_version: (hello as { module_version: string }).module_version, module_v: BROWSER_MODULE_PROTOCOL_VERSION, takes_window_keys: true });
+  assert.equal((hello as Record<string, unknown>)["p"], 2);
+  assert.deepEqual(protocol.status_of_hello(hello), { result: "matched", module_version: (hello as { module_version: string }).module_version, module_v: BROWSER_MODULE_PROTOCOL_VERSION, takes_window_keys: true, moves_in_devtools: true });
   core.define_window_op("tab.close", () => ({ ok: true }));
   core.define_window_op("pane.focus_toward", () => ({ ok: false }));
   assert.equal(firefox.errors.filter((line) => line.includes("a window key op")).length, 2, "an op off the list and a second op are refused");
@@ -449,4 +484,7 @@ test("a hello's p is read as foreign input", () => {
   }
   assert.equal(protocol.takes_window_keys(protocol.status_of_hello({ ...hello(1), v: BROWSER_MODULE_PROTOCOL_VERSION + 1 })), false, "a module of another version takes nothing");
   assert.equal(protocol.takes_window_keys(undefined), false);
+  for (const [p, in_devtools] of [[0, false], [1, false], [2, true], [3, true]] as const) assert.equal(protocol.moves_in_devtools(protocol.status_of_hello(hello(p))), in_devtools, String(p));
+  assert.equal(protocol.moves_in_devtools(protocol.status_of_hello({ ...hello(2), v: BROWSER_MODULE_PROTOCOL_VERSION + 1 })), false);
+  assert.equal(protocol.moves_in_devtools(undefined), false);
 });

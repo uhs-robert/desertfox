@@ -30,7 +30,7 @@
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
 //   copy_text(text, win)       Copies text to the clipboard through the clipboard helper. A private window's copy is marked sensitive, which Firefox treats as private data.
 //   private_load_context(win)  The window's nsILoadContext when the window is private, else null. `Transferable.init` takes it, so a clipboard copy from a private window is marked private. `win` is a chrome window or a page's window.
-//   define_window_op(op, run)  In the sandbox: run a window key of `op` (WINDOW_KEY_OPS below). run(win, direction) gives { ok } or { ok: false, notice }, at once, with a checked direction. The first one per op stays. While no feature defines the op of a row, its chord keeps what Firefox does with it.
+//   define_window_op(op, run)  In the sandbox: run a window key of `op` (WINDOW_KEY_OPS below), in a browser window or a DevTools window. run(win, direction) gives { ok } or { ok: false, notice }, at once, with a checked direction. The first one per op stays. While no feature defines the op of a row, its chord keeps what Firefox does with it.
 //   on_window_key(fn)          In the sandbox: fn(win) runs when the core takes a window key in `win`, before it acts. The feature drops what it holds half typed there, and returns true to keep the window's keys: the chord is then spent and moves nothing.
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURE_BITS below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
@@ -201,6 +201,7 @@
     const MAX_RESIZE_STEPS = 20;
     const PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
     const PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"];
+    const PANE_RESIZE_AXES = ["width", "height"];
     const DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
@@ -222,8 +223,8 @@
     const TAB_RANGE_KEY_KINDS = ["move", "act", "end"];
     const WINDOW_KEY_OPS = ["pane.focus_toward"];
     const MAX_WINDOW_KEYS = 16;
-    // The pane level the hello says as `p` while a feature runs the window keys.
-    const PANE_LEVEL = 1;
+    // The pane level the hello says as `p` while a feature runs the window keys: 2 takes them in a DevTools window too and moves between the panes inside DevTools.
+    const PANE_LEVEL = 2;
     const KEYMAP_MODE_OPS = { popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"] };
     const EXTENSION_TO_MODULE_KINDS = {
       page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
@@ -232,6 +233,7 @@
       "pane.unsplit": { args: {}, reply: true, max_bytes: 256 },
       "pane.close_both": { args: {}, reply: true, max_bytes: 256 },
       "pane.resize": { args: { steps: "step" }, reply: true, max_bytes: 256 },
+      "pane.resize_focused": { args: { axis: "resize_axis", steps: "step" }, reply: true, max_bytes: 256 },
       "pane.focus_region": { args: { region: "region" }, reply: true, max_bytes: 256 },
       "pane.focus_direction": { args: { direction: "direction" }, reply: true, max_bytes: 256 },
       "pane.focus_toward": { args: { direction: "focus_direction" }, reply: true, max_bytes: 256 },
@@ -704,9 +706,11 @@
       return in_toolbox_document ? "tab" : undefined;
     }
 
+    const is_devtools_window = (win) => win.document.documentElement?.getAttribute("windowtype") === DEVTOOLS_WINDOW_TYPE;
+
     // The focus is in DevTools: a window of its own, or a place `toolbox_place` names.
     function key_in_devtools(win, target) {
-      return win.document.documentElement?.getAttribute("windowtype") === DEVTOOLS_WINDOW_TYPE || toolbox_place(win, target) !== undefined;
+      return is_devtools_window(win) || toolbox_place(win, target) !== undefined;
     }
 
     // The DevTools guard. No key row is ever taken there. Only the feature that claimed DevTools keys sees the key.
@@ -780,7 +784,7 @@
       event.stopPropagation();
     }
 
-    // ---- The window keys: the chords of the state's `window_keys`, taken from the page, text fields, Firefox's own UI, the sidebar and docked DevTools alike.
+    // ---- The window keys: the chords of the state's `window_keys`, taken from the page, text fields, Firefox's own UI, the sidebar, docked DevTools and a DevTools window alike.
 
     // On macOS Option types a character (Option+H is a dot), or a dead key, so the letter or digit of an Option chord comes from the key's place. A character of ASCII is text the user types, such as the @ of Option+L on a German keyboard.
     const MAC_OPTION_KEY = /^(?:Key([A-Z])|Digit(\d))$/;
@@ -809,7 +813,7 @@
     // A prompt of Firefox (a login, an alert) keeps the focus until it is answered, so no chord moves the focus behind one. A tab's prompts mark its browser, and a sidebar's own prompt holds the focus.
     // The print dialog over the selected tab is no such prompt: its settings and its preview are panes.
     function prompt_has_keys(win, target) {
-      const browser = win.gBrowser.selectedBrowser;
+      const browser = win.gBrowser?.selectedBrowser;
       if (win.gDialogBox?.isOpen === true || (browser?.hasAttribute?.("tabDialogShowing") === true && !print_panes_of(win, browser))) return true;
       return !in_print_dialog(win, target) && [...nodes_around(target)].some((node) => node.ownerDocument === win.document && node.closest?.(".dialogFrame"));
     }
@@ -817,6 +821,7 @@
     const print_panes_of = (win, browser) => (typeof print_panes === "function" ? print_panes(win, browser) : undefined);
 
     function in_print_dialog(win, target) {
+      if (!win.gBrowser) return false;
       const roots = (print_panes_of(win, win.gBrowser.selectedBrowser) ?? []).map(({ root }) => root);
       return [...nodes_around(target)].some((node) => roots.some((root) => root === node || root.contains?.(node)));
     }
@@ -854,7 +859,7 @@
     // The chord is spent but goes on with its default prevented, so neither the page nor a Firefox shortcut or menu acts on it. Firefox's menu bar must see a key after Alt, or it reads Alt as pressed alone and opens.
     // Where a feature keeps the window's keys the chord is spent too: the Firefox shortcut under it would switch tabs there.
     function on_window_key(win, event) {
-      if (window_ops.size === 0 || !event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !win.gBrowser) return;
+      if (window_ops.size === 0 || !event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229 || (!win.gBrowser && !is_devtools_window(win))) return;
       if (!event.ctrlKey && !event.altKey) return;
       const token = window_token(event);
       const state = token === null ? undefined : state_for(win);
@@ -862,7 +867,7 @@
       const run = row && window_ops.get(row.op);
       if (!run) return;
       const target = event.originalTarget ?? event.target;
-      const page = page_of(win, event.target);
+      const page = win.gBrowser ? page_of(win, event.target) : null;
       // The tab's modes hold in the print dialog over it too.
       const page_at_key = page ?? (in_print_dialog(win, target) ? { browser: win.gBrowser.selectedBrowser } : null);
       if (page_at_key && page_keeps_keys(win, state, page_at_key)) return;
@@ -880,7 +885,13 @@
     }
 
     function notice_refusal(win, result) {
-      if (result?.ok !== true) send_or_log("notice.show", { tab_id: tab_id_of(win.gBrowser.selectedTab), notice: MODULE_NOTICE_IDS.includes(result?.notice) ? result.notice : "pane_stayed" });
+      if (result?.ok !== true) show_window_key_notice(win, MODULE_NOTICE_IDS.includes(result?.notice) ? result.notice : "pane_stayed");
+    }
+
+    // A DevTools window shows no notice of its own, so it goes to the browser window the user had last.
+    function show_window_key_notice(win, notice) {
+      const browser_window = win.gBrowser ? win : Services.wm.getMostRecentWindow("navigator:browser");
+      if (browser_window?.gBrowser && state_for(browser_window)) send_or_log("notice.show", { tab_id: tab_id_of(browser_window.gBrowser.selectedTab), notice });
     }
 
     // The console's editor takes the focus back when it loses it before its own keydown listener ran, even for a prevented key. The system group comes last in the same dispatch, also after a stopped key, so no later key overtakes the move. A timer gives no such order.
@@ -1339,6 +1350,7 @@
       if (kind === "region") return PANE_REGIONS.includes(value);
       if (kind === "direction") return value === "left" || value === "right" || value === "down";
       if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.includes(value);
+      if (kind === "resize_axis") return PANE_RESIZE_AXES.includes(value);
       if (kind === "move_direction") return value === "left" || value === "right" || value === "down";
       if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.includes(value);
       if (kind === "page_hint_filter") return value === undefined || PAGE_HINT_FILTERS.includes(value);
@@ -1991,7 +2003,7 @@
     // A DevTools window gets the key listener once its document has loaded: a window's type is known only then, and a window just opened shows a finished about:blank first. The loader runs the module in browser windows only.
     function watch_devtools_windows() {
       const attach_if_devtools = (win) => {
-        if (win.document.documentElement?.getAttribute("windowtype") === DEVTOOLS_WINDOW_TYPE) core.attach(win);
+        if (is_devtools_window(win)) core.attach(win);
       };
       const attach_when_loaded = (win) => {
         if (win.document?.readyState === "complete" && win.location?.href !== "about:blank") return attach_if_devtools(win);

@@ -1,4 +1,4 @@
-// The pane keys on the browser module (desertfox-panes.js): en opens a split with a new tab, eN splits with the next tab, eu unsplits, e> and e< resize the left pane, e= makes the panes equal, eh and el move between panes, eH and eL swap the panes, e<Space> holds the group, eD and ee focus DevTools and the sidebar, and ex closes both tabs.
+// The pane keys on the browser module (desertfox-panes.js): en opens a split with a new tab, eN splits with the next tab, eu unsplits, e> and e< resize the left pane with the focus in it, e= makes the panes equal, eh and el move between panes, eH and eL swap the panes, e<Space> holds the group, eD and ee focus DevTools and the sidebar, and ex closes both tabs.
 // Each key runs in the extension, which sends the request to the module, so every case also crosses the from-extension and from-module lists in a real Firefox.
 import { module_steps } from "./browser_module_steps.mjs";
 
