@@ -21,9 +21,9 @@ export async function run_cases({ run_case, setup, open_page, press_keys, wait_e
     await wait_event(mark, report(inner, "play"), "the framed video to start");
   });
 
-  await run_case("as speeds up the video that plays in the other frame, not the larger idle one on top", async () => {
+  await run_case("a> speeds up the video that plays in the other frame, not the larger idle one on top", async () => {
     const mark = events.length;
-    await press_keys("a", "s");
+    await press_keys("a", ">");
     await wait_event(mark, report(inner, "ratechange", (event) => event.rate === 1.05), "the framed video at 1.05x");
     await wait_toast("Speed 1.05x");
     await expect_absent(mark, top, report(top, "ratechange"), "the idle top video changed speed");
@@ -67,11 +67,11 @@ export async function run_cases({ run_case, setup, open_page, press_keys, wait_e
   });
 
   // The page's own fullscreenchange report is the proof that a key press through the background round trip still counts as the user gesture.
-  await run_case("af fullscreens the player box with its overlay, and F in the media mode it starts leaves", async () => {
+  await run_case("aF fullscreens the player box with its overlay, and F in the media mode it starts leaves", async () => {
     await open_page("media", "p23_full", { new_tab: true });
     const on_page = (type) => (event) => event.page_id === "p23_full" && event.type === type;
     let mark = events.length;
-    await press_keys("a", "f");
+    await press_keys("a", "F");
     const entered = await wait_event(mark, on_page("media_fullscreen"), "fullscreen to start");
     expect(entered.element === "player", `the fullscreen element is "${entered.element}"`);
     mark = events.length;
@@ -81,11 +81,11 @@ export async function run_cases({ run_case, setup, open_page, press_keys, wait_e
     expect(left.element === "", `the fullscreen element is "${left.element}"`);
   });
 
-  await run_case("af on a video in a frame fullscreens it, and F leaves although the top page is fullscreen too", async () => {
+  await run_case("aF on a video in a frame fullscreens it, and F leaves although the top page is fullscreen too", async () => {
     await open_page("media_host", "p23_host", { new_tab: true });
     const on_frame = (event) => event.page_id === "p23_host_inner" && event.type === "media_fullscreen";
     let mark = events.length;
-    await press_keys("a", "f");
+    await press_keys("a", "F");
     const entered = await wait_event(mark, on_frame, "fullscreen to start in the frame");
     expect(entered.element === "player", `the fullscreen element is "${entered.element}"`);
     mark = events.length;

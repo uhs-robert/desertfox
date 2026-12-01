@@ -78,6 +78,15 @@ export type NativeAllowed = (id: string) => boolean;
 export const native_allowed_by = (hello: Pick<ModuleHello, "mode_keys"> | undefined): NativeAllowed => (id) => hello?.mode_keys === true || !(MODE_KEY_COMMAND_IDS as readonly string[]).includes(id);
 const ALL_NATIVE: NativeAllowed = () => true;
 
+// A percent seek has no default count, so its args fail the check without one. The leaf stays a native with the count left out, and the module fills the typed count (`50a%`) through the count rule.
+function percent_seek_args(invocation: LeafStep["invocation"], check_args: CheckCommandArgs): Record<string, unknown> | undefined {
+  if (invocation.id !== "media.act" || invocation.args?.["value"] !== "percent") return undefined;
+  const probed = check_args(invocation.id, { ...invocation.args, times: 1 });
+  if (!probed) return undefined;
+  const { times: _probe, ...without_count } = probed;
+  return without_count;
+}
+
 // A leaf of one step that the module runs itself (the protocol's command list), with its args filled and checked by the registry. A capture is allowed for the natives of `CAPTURE_NATIVES` only: the leaf names the arg and leaves it out, and the module fills it from the key typed.
 // A `mode.set` leaf for caret, visual or line visual mode becomes the module's own mode command. The caller turns that off by refusing `mode.set` in `check_args`, for a module that does not say the `v` hello feature.
 export function native_leaf(leaf: TreeLeaf, check_args: CheckCommandArgs, allowed: NativeAllowed = ALL_NATIVE): NativeLeaf | undefined {
@@ -93,7 +102,7 @@ export function native_leaf(leaf: TreeLeaf, check_args: CheckCommandArgs, allowe
   if (!is_module_command_id(invocation.id) || !allowed(invocation.id)) return undefined;
   const captured = capture === undefined ? undefined : CAPTURE_NATIVES[invocation.id];
   if (capture !== undefined && captured?.param !== capture) return undefined;
-  const filled = check_args(invocation.id, captured ? { ...invocation.args, [captured.param]: captured.sample } : invocation.args);
+  const filled = check_args(invocation.id, captured ? { ...invocation.args, [captured.param]: captured.sample } : invocation.args) ?? percent_seek_args(invocation, check_args);
   // The module moves the PDF viewer's page where it is. Its args carry no place, so a leaf that opens a tab stays the page code's.
   if (invocation.id === "page.follow" && filled?.["where"] !== "here") return undefined;
   const args = filled && check_module_args(invocation.id, filled);

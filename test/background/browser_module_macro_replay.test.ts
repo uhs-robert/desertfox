@@ -365,11 +365,13 @@ test("Escape that lands before the step is sent sends no step", async () => {
 
 const MODE_HELLO: ModuleHello = { v: 1, module_version: "1.0.0", b: ((1 << HELLO_FEATURE_BITS.macro_replay) | (1 << HELLO_FEATURE_BITS.macro_mode_keys)).toString(16) };
 const MUTE: BoundInvocation = { id: "media.act", args: { action: "mute" } };
+// Every media action has an `a` key, so a step only the mode runs needs the user to unbind that key. `a%` goes with `am` for the percent step.
+const MEDIA_MODE_ONLY = compiled({ ...empty_config(), keymap: { normal: { am: null, "a%": null } } } as never);
 const SEEK_UP = (count?: number): BoundInvocation => ({ id: "media.act", args: { action: "seek", value: "up" }, ...(count !== undefined && { count }) });
 const LEAVE: BoundInvocation = { id: "mode.escape" };
 
 test("a step no normal key runs goes to the module as the row of each mode that runs it, with its count", async () => {
-  const { run, calls, kinds, place } = module_world({ hello: MODE_HELLO });
+  const { run, calls, kinds, place } = module_world({ keymap: MEDIA_MODE_ONLY, hello: MODE_HELLO });
   assert.deepEqual(await run(MUTE, place()), { ok: true });
   assert.deepEqual(await run(LEAVE, place()), { ok: true });
   assert.deepEqual(await run({ id: "media.act", args: { action: "seek", value: "percent" }, count: 40 }, place()), { ok: true });
@@ -400,17 +402,17 @@ test("a step a normal key runs natively stays a normal step, the media keys incl
 });
 
 test("the router keeps a mode step for a module without macro_mode_keys, a page with page code, a step no row runs and a module that replays no such mode", async () => {
-  const older = module_world();
+  const older = module_world({ keymap: MEDIA_MODE_ONLY });
   assert.equal(await older.run(MUTE, older.place()), undefined, "an older module keeps the needs-a-page stop");
   assert.equal(await older.run({ id: "caret.move", args: { unit: "char", direction: "forward" } }, older.place()), undefined, "and for a caret key");
   assert.deepEqual(older.calls, []);
-  const { run, calls, place } = module_world({ hello: MODE_HELLO });
+  const { run, calls, place } = module_world({ keymap: MEDIA_MODE_ONLY, hello: MODE_HELLO });
   assert.equal(await run(MUTE, place(WEB_TAB)), undefined, "the content script runs it");
   assert.equal(await run({ id: "media.act", args: { action: "quality", value: "1080" } }, place()), undefined, "no row picks a quality");
   assert.equal(await run({ id: "caret.move", args: { unit: "find", direction: "forward" } }, place()), undefined, "a move that waits for a following character is no row");
   assert.equal(await run({ id: "caret.find_char", args: { direction: "forward" } }, place()), undefined, "and neither is a command with no module op");
   assert.deepEqual(calls, []);
-  const not_here = module_world({ hello: MODE_HELLO, answer: () => ({ ok: false, error: MODE_REPLAY_NOT_HERE }) });
+  const not_here = module_world({ keymap: MEDIA_MODE_ONLY, hello: MODE_HELLO, answer: () => ({ ok: false, error: MODE_REPLAY_NOT_HERE }) });
   assert.equal(await not_here.run(MUTE, not_here.place()), undefined, "a module whose media feature did not start hands the step back");
   assert.deepEqual(not_here.refusals, []);
 });
@@ -454,13 +456,13 @@ test("mode_keys_of gives no find row for a character no key token holds", () => 
 });
 
 test("the module's refusal of a mode step stops the replay with its text", async () => {
-  const { run, refusals, place } = module_world({ hello: MODE_HELLO, answer: () => ({ ok: false, error: "Not in media mode" }) });
+  const { run, refusals, place } = module_world({ keymap: MEDIA_MODE_ONLY, hello: MODE_HELLO, answer: () => ({ ok: false, error: "Not in media mode" }) });
   assert.deepEqual(await run(MUTE, place(LOCKED_TAB, 2)), { ok: false, refusal: { id: "media.act", message: "Not in media mode" } });
   assert.deepEqual(refusals, ["Not in media mode"]);
 });
 
 test("mode_keys_of takes the shortest row of each mode, only a row of one step, and follows a remap", () => {
-  assert.deepEqual(mode_keys_of(DEFAULT, MUTE, real_check), [{ mode: "media", keys: ["m"] }]);
+  assert.deepEqual(mode_keys_of(MEDIA_MODE_ONLY, MUTE, real_check), [{ mode: "media", keys: ["m"] }]);
   assert.deepEqual(mode_keys_of(DEFAULT, { id: "media.act", args: { action: "play_pause" } }, real_check), [{ mode: "media", keys: ["<Space>"] }]);
   assert.deepEqual(mode_keys_of(DEFAULT, { id: "help.whichkey" }, real_check), [], "the which-key row records and replays nothing");
   const remapped = compiled({ ...empty_config(), keymap: { media: { m: null, M: { id: "media.act", args: { action: "mute" } } } } } as never);
@@ -547,9 +549,9 @@ test("rows past the request's room stop the replay with a reason and send nothin
   const long = "é".repeat(24);
   const wide = Object.fromEntries((["caret", "visual", "visual_line", "item", "item_visual", "media"] as const).map((mode) => [mode, () => ({ record: [[long, long]], replay: [[long, long]] })]));
   const mute_at_long_keys: TreeNode = { kind: "branch", children: { [long]: { kind: "branch", children: { [long]: { kind: "leaf", steps: [{ invocation: MUTE }] } } } } } as TreeNode;
-  const keymap = { ...DEFAULT, mode_parents: undefined, modes: { ...DEFAULT.modes, ...Object.fromEntries(["caret", "visual", "visual_line", "item", "item_visual", "media"].map((mode) => [mode, mute_at_long_keys])) } } as unknown as CompiledKeymap;
+  const keymap = { ...MEDIA_MODE_ONLY, mode_parents: undefined, modes: { ...MEDIA_MODE_ONLY.modes, ...Object.fromEntries(["caret", "visual", "visual_line", "item", "item_visual", "media"].map((mode) => [mode, mute_at_long_keys])) } } as unknown as CompiledKeymap;
   const { run, calls, refusals, place } = module_world({ keymap, hello: MODE_HELLO, mode_tables: wide as never });
-  assert.equal((await run({ id: "media.act", args: { action: "loop" } }, place())), undefined, "no row runs loop, so the router keeps it");
+  assert.equal((await run({ id: "media.act", args: { action: "quality", value: "1080" } }, place())), undefined, "no row picks a quality, so the router keeps it");
   const kept = await run(MUTE, place(LOCKED_TAB, 5));
   assert.equal(kept?.ok, false);
   assert.deepEqual(calls, []);
@@ -557,7 +559,7 @@ test("rows past the request's room stop the replay with a reason and send nothin
 });
 
 test("a media key that found no video stops the replay with the notice's text", async () => {
-  const { run, refusals, place } = module_world({ hello: MODE_HELLO, answer: () => ({ ok: false, error: notice_refusal("media_none") }) });
+  const { run, refusals, place } = module_world({ keymap: MEDIA_MODE_ONLY, hello: MODE_HELLO, answer: () => ({ ok: false, error: notice_refusal("media_none") }) });
   assert.equal((await run(MUTE, place()))?.ok, false);
   assert.deepEqual(refusals, ["No video or audio on this page"]);
 });

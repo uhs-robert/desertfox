@@ -109,12 +109,16 @@ test("the media keys run in the module, and a number value stays the page's", ()
   const at = (keys: string[]) => JSON.parse(JSON.stringify(node_at(DEFAULT_TREE, keys)));
   const media = (action: string, value?: string, times?: number) => ({ native: "media.act", args: { action, ...(value !== undefined && { value }), ...(times !== undefined && { times }) }, count_rule: { param: "times" } });
   assert.deepEqual(at(["a", "p"]), media("play_pause"));
-  assert.deepEqual(at(["a", "s"]), media("speed", "up", 1));
-  assert.deepEqual(at(["a", "V"]), media("volume", "down", 1));
-  assert.deepEqual(at(["a", "r"]), media("speed", "reset"));
+  assert.deepEqual(at(["a", ">"]), media("speed", "up", 1));
+  assert.deepEqual(at(["a", "j"]), media("volume", "down", 1));
+  assert.deepEqual(at(["a", "="]), media("speed", "reset"));
   assert.deepEqual(at(["a", "h"]), media("seek", "down", 1));
   assert.deepEqual(at(["a", "P"]), media("pip"));
-  assert.deepEqual(at(["a", "f"]), media("fullscreen"));
+  assert.deepEqual(at(["a", "m"]), media("mute"));
+  assert.deepEqual(at(["a", "r"]), media("loop"));
+  // A percent seek has no default count. The leaf keeps none, and the module fills the typed count (`50a%`) through the count rule, as the web page does.
+  assert.deepEqual(at(["a", "%"]), media("seek", "percent"));
+  assert.deepEqual(at(["a", "F"]), media("fullscreen"));
   assert.deepEqual(at(["]", "v"]), media("skip", "next"));
   // `aa` starts the module's media mode. The background keeps it, and the mode's actions, from a module that does not say `hint_media_mode`. media.act never goes to the extension from a locked page.
   assert.deepEqual(at(["a", "a"]), media("enter"));
@@ -225,9 +229,9 @@ test("the tree names the forward keys that open the line, so the module holds th
   assert.equal(validate_scope_tree({ children: {} }).ok, true);
 });
 
-test("the default tree is under 10 KB and a large keymap's stays under the cap", () => {
+test("the default tree is under 12 KB and a large keymap's stays under the cap", () => {
   const size = bytes(DEFAULT_TREE);
-  assert.ok(size > 2000 && size < 10000, `default tree ${size} bytes`);
+  assert.ok(size > 2000 && size < 12000, `default tree ${size} bytes`);
   // 400 more three-key sequences, far more than a large user keymap binds.
   const letters = "abcdefghijklmnopqrst";
   const extra: KeymapConfig["normal"] = {};

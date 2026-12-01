@@ -118,6 +118,12 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, e
     mark = events.length;
     await press_keys("-k", "space");
     await wait_event(mark, media(id, "play", "big"), "Space plays the video");
+    mark = events.length;
+    await press_keys("p");
+    await wait_event(mark, media(id, "pause", "big"), "p pauses the video");
+    mark = events.length;
+    await press_keys("p");
+    await wait_event(mark, media(id, "play", "big"), "p plays the video");
     await expect_absent(mark, id, (event) => event.type === "media_fullscreen", "a key fullscreened the video");
     await expect_absent(start, id, (event) => event.type === "media_fullscreen", "entering the mode fullscreened the video");
   });

@@ -88,7 +88,7 @@ export const control_of = (site) => site.control ?? { keys: PASSTHROUGH_KEYS };
 // Vimium 2.4.2, Vimium C 2.12.3 and Tridactyl 1.25.1 bind no key that plays, pauses or sets the volume of a video (read from the pinned builds; Tridactyl's `playpause` is for text to speech).
 export const TOOL_KEYS = {
 // frame_leave is the key that moves the focus from a frame to the top page. Tridactyl's gF opens background-tab hints, so it has none.
-  desertfox: { scroll_down: "j", hint: "f", play_pause: "ap", volume_down: "aV", frame_leave: "gF" },
+  desertfox: { scroll_down: "j", hint: "f", play_pause: "ap", volume_down: "aj", frame_leave: "gF" },
   vimium: { scroll_down: "j", hint: "f", play_pause: null, volume_down: null, frame_leave: "gF" },
   vimiumc: { scroll_down: "j", hint: "f", play_pause: null, volume_down: null, frame_leave: "gF" },
   tridactyl: { scroll_down: "j", hint: "f", play_pause: null, volume_down: null, frame_leave: null },
