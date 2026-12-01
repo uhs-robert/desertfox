@@ -79,11 +79,12 @@ class ReleaseFlowCase(unittest.TestCase):
         for folder in ("host", "tools", "amo", "src", "node_modules/web-ext", "node_modules/.bin"):
             os.makedirs(os.path.join(work, folder))
         shutil.copy(os.path.join(REPO, "justfile"), work)
-        for name in ("release_stamp.mjs", "release_notes.mjs", "amo_notes.mjs", "amo_key.sh"):
+        for name in ("release_stamp.mjs", "module_tar.mjs", "release_notes.mjs", "amo_notes.mjs", "amo_key.sh"):
             shutil.copy(os.path.join(REPO, "tools", name), os.path.join(work, "tools"))
         shutil.copy(os.path.join(REPO, "amo", "metadata.json"), os.path.join(work, "amo"))
         for name in ("desertfox-host", "desertfox-bridge", "desertfox", "install.sh"):
             shutil.copy(os.path.join(HOST_DIR, name), os.path.join(work, "host"))
+        shutil.copytree(os.path.join(REPO, "browser_module"), os.path.join(work, "browser_module"))
         files = {
             "package.json": {"version": "1.0.1", "devDependencies": {"web-ext": "10.0.0"}, "scripts": {"build": 'echo "build key vars: $(env | grep -c "^WEB_EXT_API")" >> "$CALL_LOG.build_env"; mkdir -p dist && cp "$RELEASE_ASSETS_DIR/host_sha256.json" dist/ && echo \'{"version": "x"}\' > dist/manifest.json'}},
             "package-lock.json": {"version": "1.0.1", "packages": {"": {"version": "1.0.1"}}},

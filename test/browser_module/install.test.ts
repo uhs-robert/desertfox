@@ -159,7 +159,7 @@ test("with no AutoConfig, install writes the loader after the module, cfg before
   const written = [...result.stdout.matchAll(/^wrote (.*)$/gm)].map((match) => match[1]);
   assert.deepEqual(written.slice(-2), [join(dir, "mozilla.cfg"), pref_path(dir)]);
   assert.ok(written.indexOf(join(dir, "chrome.d", "desertfox-browser.js")) < written.indexOf(join(dir, "mozilla.cfg")));
-  assert.match(result.stdout, /sudo \S+install\.sh --uninstall/);
+  assert.match(result.stdout, /^Remove everything this script wrote with its option --uninstall\./m);
   assert.match(result.stdout, /sudo rm \S+autoconfig\.js \S+mozilla\.cfg/);
 });
 
