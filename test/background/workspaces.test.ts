@@ -4034,6 +4034,23 @@ test("a wake whose new tab Firefox refused happens at a later reconcile of the w
   assert_invariant(fake, 1);
 });
 
+test("a wake whose shown workspace Firefox refused to store opens one tab, not one per reconcile", async () => {
+  for (const refusals of [1, 2, Infinity]) {
+    const { fake, deps, workspaces } = await no_tab_can_join("pinned");
+    const { create_tab, write_active } = deps;
+    let created = 0;
+    let refused = 0;
+    deps.create_tab = (window_id, options) => ((created += 1), create_tab(window_id, options));
+    // An end for the endless case, so a failure does not run on after the test.
+    deps.write_active = (window_id, workspace) => (refused < refusals && created < 20 ? ((refused += 1), Promise.reject(new Error("refused"))) : write_active(window_id, workspace));
+    await fake.close_window(2, { move_hidden_to: 1 });
+    await pass_turns(600);
+    for (let round = 0; round < 5; round += 1) await workspaces.reconcile(1);
+    assert.equal(created, 1, `${refusals} refusals`);
+    assert.ok(refused > 0, "the write was refused");
+  }
+});
+
 test("a Wc whose new tab Firefox refused leaves the target dormant, and the next one opens it and hides the workspace", async () => {
   const { fake, deps, workspaces, id_of } = await no_tab_can_join("pinned");
   const { create_tab } = deps;

@@ -201,14 +201,19 @@ export function create_workspaces(deps: WorkspaceDeps) {
     // A dormant window has no seen record, so the reconcile's stray check skips it. Its reopened tabs settle here.
     await settle_strays(window_id, first_id, tabs.filter((tab) => !tab.hidden && !tab.pinned && tab.workspace !== undefined));
     // Before the active value is written: when Firefox refuses the tab, the window stays dormant and the next start tries again.
-    if (!tag_discarded && !(await stays_on_own_tab(window_id, first_id))) await tag_if_untagged(await deps.create_tab(window_id, { active: false }), first_id);
+    if (!tag_discarded && !(await stays_on_own_tab(window_id, first_id))) await tag_if_untagged(await deps.create_tab(window_id, { active: false }).catch(wake_later(window_id)), first_id);
     await deps.write_active(window_id, first_id);
   }
 
   // The windows the next reconcile may wake: only a window close sets them, because only the browser module's close move brings
   // another workspace's tabs into a dormant window, and reading every tab's value on each event there would cost every user.
-  // It lives only in memory on purpose: it is set and used within one close's handling (a refused wake keeps it for the next reconcile), and losing it leaves the window dormant until the next close.
+  // It lives only in memory on purpose: it is set and used within one close's handling (a refused new tab keeps it for the next reconcile), and losing it leaves the window dormant until the next close.
   const wake_wanted = new Set<number>();
+  // Only for a refused new tab. After a tab opened, its own event would run the next wake, which opens another, without end.
+  const wake_later = (window_id: number) => (refusal: unknown): never => {
+    wake_wanted.add(window_id);
+    throw refusal;
+  };
 
   // A dormant window starts workspaces as its first `create` would, with the default name, which it then shows.
   async function start_first_workspace(window_id: number, options: { tag_discarded: boolean }): Promise<WorkspaceEntry> {
@@ -272,13 +277,9 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
   async function reconcile_now(window_id: number, options: ReconcileOptions = {}): Promise<void> {
     const may_wake = wake_wanted.delete(window_id);
-    const wake_later = (refusal: unknown) => {
-      wake_wanted.add(window_id);
-      throw refusal;
-    };
     const window = await deps.window_of(window_id);
     if (!window || window.incognito) return;
-    const window_active = (await deps.read_active(window_id)) ?? (may_wake ? await wake_if_holding(window_id).catch(wake_later) : undefined);
+    const window_active = (await deps.read_active(window_id)) ?? (may_wake ? await wake_if_holding(window_id) : undefined);
     if (window_active === undefined) return;
     let tabs = await tagged_tabs(window_id);
     if (await take_strays(window_id, window_active, tabs)) tabs = await tagged_tabs(window_id);
