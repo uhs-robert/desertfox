@@ -56,6 +56,7 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.match(source, new RegExp(`\\{1,${protocol.MAX_MESSAGE_ID_CHARS}\\}`), "the message id pattern takes MAX_MESSAGE_ID_CHARS");
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_REGIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_REGIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_FOCUS_DIRECTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_FOCUS_DIRECTIONS);
+  assert.deepEqual(plain(vm.runInNewContext(/const PANE_RESIZE_AXES = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_RESIZE_AXES);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_ACTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_ACTIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_VISUAL_OPS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_VISUAL_OPS);
   assert.deepEqual(plain(vm.runInNewContext(/const INSERT_KEY_COMMAND_IDS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.INSERT_KEY_COMMAND_IDS);
@@ -789,6 +790,8 @@ test("the pane kinds take only their arg shapes, and with no feature to answer t
   firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [
     request("r0", "pane.resize", { steps: 0 }),
     request("r9", "pane.resize", { steps: 21 }),
+    request("a0", "pane.resize_focused", { axis: "depth", steps: 1 }),
+    request("a9", "pane.resize_focused", { axis: "width", steps: 1.5 }),
     request("f1", "pane.focus_region", { region: "toolbar" }),
     request("ok", "pane.focus_region", { region: "devtools" }),
   ]);
@@ -797,6 +800,8 @@ test("the pane kinds take only their arg shapes, and with no feature to answer t
   assert.deepEqual(got.map(({ reply_to, error }) => [reply_to, error]), [
     ["r0", "pane.resize steps has the wrong shape"],
     ["r9", "pane.resize steps has the wrong shape"],
+    ["a0", "pane.resize_focused axis has the wrong shape"],
+    ["a9", "pane.resize_focused steps has the wrong shape"],
     ["f1", "pane.focus_region region has the wrong shape"],
     ["ok", "no handler for this kind"],
   ]);

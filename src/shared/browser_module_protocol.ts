@@ -47,7 +47,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "focus_direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -63,6 +63,8 @@ export const MAX_POSITION_STEPS = 1000;
 
 export const PANE_REGIONS = ["sidebar", "page", "split", "devtools"] as const;
 export const MAX_RESIZE_STEPS = 20;
+// What `pane.resize_focused` changes. Width is the border at the pane's side, and the height of a bottom dock that has none.
+export const PANE_RESIZE_AXES = ["width", "height"] as const;
 // `pane.focus_direction`, the one a module from before `pane.focus_toward` takes. In that module down only reaches DevTools docked at the bottom, and only from the page.
 export const PANE_DIRECTIONS = ["left", "right", "down"] as const;
 export const PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"] as const;
@@ -646,6 +648,7 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? undefined : `must be one of ${PANE_REGIONS.join(", ")}`;
   if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
   if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
+  if (kind === "resize_axis") return PANE_RESIZE_AXES.some((axis) => axis === value) ? undefined : `must be one of ${PANE_RESIZE_AXES.join(", ")}`;
   if (kind === "move_direction") return PANE_MOVE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_MOVE_DIRECTIONS.join(", ")}`;
   if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.some((action) => action === value) ? undefined : `must be one of ${PAGE_HINT_ACTIONS.join(", ")}`;
   if (kind === "page_hint_filter") return value === undefined || PAGE_HINT_FILTERS.some((filter) => filter === value) ? undefined : `must be one of ${PAGE_HINT_FILTERS.join(", ")}`;
@@ -1272,12 +1275,14 @@ export const MAX_HELD_KEY_CHARS = 32;
 export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // A message of the background for the page, in place of `tabs.sendMessage`. `document_id` is the attach the tab's lock names, and the module refuses the push when another document holds the tab, so a push sent before a reload never reaches the next document. It is optional, so an older extension that sends none still reaches the tab's page.
   page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
-  // The pane calls change the window, so each expects a reply: the module answers with its refusal text when it cannot do the call. A resize step is 5 percent of the panel area. Each message is tiny, so one limit covers all.
+  // The pane calls change the window, so each expects a reply: the module answers with its refusal text when it cannot do the call. A resize step is 5 percent of the area around the pane. Each message is tiny, so one limit covers all.
   "pane.split_new_tab": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.split_next_tab": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.unsplit": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.close_both": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.resize": { args: { steps: "step" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // The module reads which pane has the focus when the resize runs. A module from before it refuses the kind, and the extension then sends `pane.resize`, so no hello feature gates it.
+  "pane.resize_focused": { args: { axis: "resize_axis", steps: "step" }, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.focus_region": { args: { region: "region" }, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.focus_direction": { args: { direction: "direction" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // A module from before it refuses the kind, and the extension then sends the call it knew. So no hello feature gates it.

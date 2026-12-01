@@ -452,16 +452,17 @@ function pane_world(options: Parameters<typeof setup>[0] = {}) {
   // The chord, and where the focus is after it.
   const after = (key: string) => (assert.ok(alt(key).prevented, key), focused());
   let next_id = 0;
-  const toward = async (direction: string) => {
+  const toward = (direction: string) => ask("pane.focus_toward", { direction });
+  const ask = async (kind: string, args: Record<string, unknown>) => {
     const id = `p${next_id++}`;
-    firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: 1, id, kind: "pane.focus_toward", args: { direction }, sent_at: Date.now() }]);
+    firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: 1, id, kind, args, sent_at: Date.now() }]);
     for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
     const reply = ((firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { reply_to?: string; ok: boolean; error?: string }[]).find((each) => each.reply_to === id);
     assert.ok(reply, "no reply");
     return { ok: reply.ok, ...(reply.error !== undefined && { error: reply.error }) };
   };
   const notices = () => ((firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { kind?: string; args: { notice: string } }[]).filter(({ kind }) => kind === "notice.show").map(({ args }) => args.notice);
-  return { ...env, calls, take_focus, sidebar_box, sidebar_browser, dialogs, close_dialog, focused, alt, after, toward, notices, place };
+  return { ...env, calls, take_focus, sidebar_box, sidebar_browser, dialogs, close_dialog, focused, alt, after, ask, toward, notices, place };
 }
 
 test("the print preview and settings are panes beside the sidebar, for the pane calls and the window keys, and the covered page is none", async () => {
@@ -476,6 +477,15 @@ test("the print preview and settings are panes beside the sidebar, for the pane 
   assert.deepEqual(["h", "h", "l", "l", "l", "j"].map(pressed.after), [pressed.preview, pressed.sidebar_browser, pressed.preview, pressed.picker, pressed.picker, pressed.picker]);
   assert.deepEqual(pressed.notices(), ["pane_none_right", "pane_none_down"]);
   assert.deepEqual(pressed.calls, ["sidebar"], "no call for the page or a prompt");
+});
+
+test("a resize from the print settings, the preview or a toolbar over them is refused, as Firefox fixes their size", async () => {
+  const { ask, take_focus, preview, picker, main } = pane_world();
+  for (const node of [picker, preview, make_node(main, "toolbarbutton")]) {
+    take_focus(node);
+    assert.deepEqual(await ask("pane.resize_focused", { axis: "width", steps: 1 }), refused("Firefox fixes this width"));
+    assert.deepEqual(await ask("pane.resize_focused", { axis: "height", steps: -1 }), refused("Firefox fixes this height"));
+  }
 });
 
 test("the settings take the focus on the control that had it last, else on the printer drop-down, else on their frame", () => {

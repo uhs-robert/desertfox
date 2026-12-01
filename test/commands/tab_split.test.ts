@@ -32,8 +32,8 @@ async function move_with_hello(hello: unknown): Promise<{ sent: string[]; refusa
 
 const KIND_REFUSALS = ["the kind is not on the allow list", "no handler for this kind"];
 
-// Runs pane.focus_side with `hello` in the session store, against a module that answers each kind with `answers`, ok for the rest: the module calls it made and its refusal, if any.
-async function focus_side(direction: string, answers: Record<string, string>, hello: unknown = HELLO): Promise<{ sent: string[]; refusal?: string }> {
+// Runs the command with `hello` in the session store, against a module that answers each kind with `answers`, ok for the rest: the module calls it made and its refusal, if any.
+async function run_pane_command(id: string, args: Record<string, unknown>, answers: Record<string, string>, hello: unknown): Promise<{ sent: string[]; refusal?: string }> {
   const globals = globalThis as { browser?: unknown };
   const saved_browser = globals.browser;
   const saved_call = browser_module_call.call;
@@ -41,7 +41,7 @@ async function focus_side(direction: string, answers: Record<string, string>, he
   globals.browser = { storage: { session: { get: async (key: string) => (key === BROWSER_MODULE_HELLO_STORAGE_KEY && hello !== undefined ? { [key]: hello } : {}) } } };
   browser_module_call.call = async (kind, args) => (sent.push(`${kind} ${JSON.stringify(args)}`), answers[kind] === undefined ? { ok: true } : { ok: false, error: answers[kind] });
   try {
-    await registry.get("pane.focus_side")!.run!(ctx, { direction });
+    await registry.get(id)!.run!(ctx, args);
     return { sent };
   } catch (error) {
     assert.ok(error instanceof RuntimeRefusal, String(error));
@@ -51,6 +51,9 @@ async function focus_side(direction: string, answers: Record<string, string>, he
     browser_module_call.call = saved_call;
   }
 }
+
+const focus_side = (direction: string, answers: Record<string, string>, hello: unknown = HELLO) => run_pane_command("pane.focus_side", { direction }, answers, hello);
+const resize = (direction: string, answers: Record<string, string> = {}) => run_pane_command("pane.resize", { direction, steps: 3 }, answers, undefined);
 
 const HELLO = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0" };
 
@@ -93,6 +96,27 @@ test("pane.focus_side shows any other refusal and makes no second move", async (
     assert.deepEqual(await focus_side("up", { "pane.focus_toward": refusal }), { sent: ['pane.focus_toward {"direction":"up"}'], refusal });
   }
   assert.deepEqual(await focus_side("left", { "pane.focus_toward": KIND_REFUSALS[0]!, "pane.focus_direction": "Nothing to focus on the left" }), { sent: ['pane.focus_toward {"direction":"left"}', 'pane.focus_direction {"direction":"left"}'], refusal: "Nothing to focus on the left" });
+});
+
+test("pane.resize sends the axis and the signed steps once, with no look at the hello", async () => {
+  const sent_for = async (direction: string) => (await resize(direction)).sent;
+  assert.deepEqual(await sent_for("widen"), ['pane.resize_focused {"axis":"width","steps":3}']);
+  assert.deepEqual(await sent_for("narrow"), ['pane.resize_focused {"axis":"width","steps":-3}']);
+  assert.deepEqual(await sent_for("taller"), ['pane.resize_focused {"axis":"height","steps":3}']);
+  assert.deepEqual(await sent_for("shorter"), ['pane.resize_focused {"axis":"height","steps":-3}']);
+});
+
+test("pane.resize falls back to the split resize for a module that does not know the kind, and refuses a height there", async () => {
+  for (const refusal of KIND_REFUSALS) {
+    const answers = { "pane.resize_focused": refusal };
+    assert.deepEqual((await resize("narrow", answers)).sent.slice(1), ['pane.resize {"steps":-3}']);
+    assert.equal((await resize("widen", { ...answers, "pane.resize": "This tab is not in a split view" })).refusal, "This tab is not in a split view");
+    assert.deepEqual(await resize("taller", answers), { sent: ['pane.resize_focused {"axis":"height","steps":3}'], refusal: "The browser module is too old to change the height. Rerun its install script." });
+  }
+});
+
+test("pane.resize shows any other refusal and makes no second resize", async () => {
+  for (const refusal of ["Firefox fixes this width", "Needs the browser module"]) assert.deepEqual(await resize("widen", { "pane.resize_focused": refusal }), { sent: ['pane.resize_focused {"axis":"width","steps":3}'], refusal });
 });
 
 test("the refusals that start the fallback are the module core's own words", () => {

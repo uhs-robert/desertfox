@@ -1,7 +1,7 @@
 import { define } from "../shared/registry/builtin.ts";
 import { browser_tab_split_deps, focus_other_pane, swap_panes } from "../background/tab_split.ts";
 import { browser_module_call, read_module_hello } from "../background/browser_module_call.ts";
-import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
+import type { ModuleArgs, PANE_RESIZE_AXES } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { has_hello_feature, MAX_RESIZE_STEPS, PANE_FOCUS_DIRECTIONS, PANE_MOVE_DIRECTIONS, PANE_REGIONS } from "../shared/browser_module_protocol.ts";
 import { require_tab_id } from "./open_target.ts";
@@ -25,6 +25,17 @@ define("tab.split_swap", {
 async function pane_call(kind: string, args: ModuleArgs = {}): Promise<void> {
   const result = await browser_module_call.call(kind, args);
   if (!result.ok) throw new RuntimeRefusal(result.error);
+}
+
+// The fixed words of a core that does not list the kind, or lists it with no pane file that answers it.
+const KIND_UNKNOWN: readonly string[] = ["the kind is not on the allow list", "no handler for this kind"];
+
+// `in_old_module` is what a module from before the kind can do instead.
+async function pane_call_or(kind: string, args: ModuleArgs, in_old_module: () => Promise<void>): Promise<void> {
+  const result = await browser_module_call.call(kind, args);
+  if (result.ok) return;
+  if (!KIND_UNKNOWN.includes(result.error)) throw new RuntimeRefusal(result.error);
+  await in_old_module();
 }
 
 // The pane commands below change the window, which only the browser module can do. Each refuses with "Needs the browser module" when the module is absent or off, and with the module's own text when it cannot do the call.
@@ -53,17 +64,39 @@ define("pane.close_both", {
   run: () => pane_call("pane.close_both"),
 });
 
+const RESIZES: Record<"widen" | "narrow" | "taller" | "shorter", { axis: (typeof PANE_RESIZE_AXES)[number]; sign: 1 | -1 }> = {
+  widen: { axis: "width", sign: 1 },
+  narrow: { axis: "width", sign: -1 },
+  taller: { axis: "height", sign: 1 },
+  shorter: { axis: "height", sign: -1 },
+};
+
 define("pane.resize", {
   label: "Resize pane",
-  intent: "Resize the left pane of the split view. Each step is 5 percent. A count multiplies the steps. Needs the browser module.",
+  intent: "Resize the pane with the focus. It works on a page of a split view, docked DevTools, the sidebar panel or the vertical tab strip. Each step is 5 percent. A count multiplies the steps. Needs the browser module.",
   params: [
-    { name: "direction", type: "enum", values: ["widen", "narrow"], default: "widen", value_labels: { narrow: "narrower" }, description: { narrow: "Make the left pane narrower." } },
-    { name: "steps", type: "int", default: 1, min: 1, max: MAX_RESIZE_STEPS, description: "Move the splitter this many steps." },
+    {
+      name: "direction",
+      type: "enum",
+      values: ["widen", "narrow", "taller", "shorter"],
+      default: "widen",
+      value_labels: { narrow: "narrower" },
+      description: { narrow: "Make the pane narrower, or DevTools at the bottom shorter.", taller: "Make the pane taller.", shorter: "Make the pane shorter." },
+    },
+    { name: "steps", type: "int", default: 1, min: 1, max: MAX_RESIZE_STEPS, description: "Move the border this many steps." },
   ],
   bridge: false,
   runs_in: "background",
   count: { param: "steps" },
-  run: (_ctx, args) => pane_call("pane.resize", { steps: args.direction === "narrow" ? -args.steps : args.steps }),
+  run: (_ctx, args) => {
+    const { axis, sign } = RESIZES[args.direction];
+    const steps = sign * args.steps;
+    return pane_call_or("pane.resize_focused", { axis, steps }, async () => {
+      if (axis === "height") throw new RuntimeRefusal("The browser module is too old to change the height. Rerun its install script.");
+      // The left pane of a split view, and a refusal with no split.
+      await pane_call("pane.resize", { steps });
+    });
+  },
 });
 
 define("pane.focus", {
@@ -89,9 +122,6 @@ async function module_focuses_down(): Promise<boolean> {
   return hello === undefined || has_hello_feature(hello, "pane_focus_down");
 }
 
-// The fixed words of a core that does not list the kind, or lists it with no pane file that answers it.
-const KIND_UNKNOWN: readonly string[] = ["the kind is not on the allow list", "no handler for this kind"];
-
 // What a module from before `pane.focus_toward` can do instead. It has no up, and the page is what is above its one lower pane, DevTools at the bottom.
 async function focus_toward_in_old_module(direction: (typeof PANE_FOCUS_DIRECTIONS)[number]): Promise<void> {
   if (direction === "up") return pane_call("pane.focus_region", { region: "page" });
@@ -105,12 +135,7 @@ define("pane.focus_side", {
   params: [{ name: "direction", type: "enum", values: PANE_FOCUS_DIRECTIONS, description: { left: "Focus what is on the left.", right: "Focus what is on the right.", up: "Focus what is above.", down: "Focus what is below." } }],
   bridge: false,
   runs_in: "background",
-  run: async (_ctx, args) => {
-    const result = await browser_module_call.call("pane.focus_toward", { direction: args.direction });
-    if (result.ok) return;
-    if (!KIND_UNKNOWN.includes(result.error)) throw new RuntimeRefusal(result.error);
-    await focus_toward_in_old_module(args.direction);
-  },
+  run: (_ctx, args) => pane_call_or("pane.focus_toward", { direction: args.direction }, () => focus_toward_in_old_module(args.direction)),
 });
 
 // A module from before `pane.move` does not know the kind, so the extension refuses for it with a clear reason. With no hello at all, the call gives the usual "Needs the browser module".

@@ -1,4 +1,4 @@
-// The pane graph of desertfox-panes.js: eh, ej, ek and el by where the panes show, and ee there and back. Each window here has its panes at fake rectangles.
+// The pane graph of desertfox-panes.js: eh, ej, ek and el by where the panes show, ee there and back, and the resize of the pane with the focus. Each window here has its panes at fake rectangles.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
@@ -564,4 +564,320 @@ test("a page with a prompt over it gives the focus to the prompt", async () => {
 
 test("the notice of each side says what the pane command's refusal says", () => {
   for (const direction of ["left", "right", "up", "down"] as const) assert.equal(MODULE_NOTICES[`pane_none_${direction}`].text(), NOTHING[direction]);
+});
+
+// ---- The resize of the pane with the focus.
+
+const NO_SIDE_BORDER = refused("No side border to move here");
+const NO_HEIGHT_BORDER = refused("No border to move up or down here");
+type Styled = FakeElement & { style: { setProperty(name: string, value: string): void }; parentElement: { clientWidth: number; clientHeight: number; querySelector?(): unknown } };
+
+// A graph_world whose boxes take an inline size, as Firefox's do: a write changes the box, and `writes` lists it. The computed limits of a box are in `limits`.
+function resize_world(options: { page?: Box; rtl?: boolean } = {}) {
+  const world = graph_world(options);
+  const { win, doc, calls, sidebar, sidebar_box, launcher } = world;
+  win["RTL_UI"] = options.rtl === true;
+  const writes: string[] = [];
+  const limits = new Map<unknown, Record<string, string>>();
+  win["getComputedStyle"] = (element: unknown) => limits.get(element) ?? {};
+  doc["defaultView"] = win;
+  const splitter = (name: string) => ({ doCommand: () => void calls.push(`command ${name}`) });
+  const sizeable = (name: string, element: FakeElement, area: [width: number, height: number], computed: Record<string, string>, own_splitter?: unknown): Styled => {
+    limits.set(element, computed);
+    const resized = (axis: string, size: number) => {
+      const [left, top, right, bottom] = element.box!;
+      element.box = axis === "width" ? [left, top, left + size, bottom] : [left, top, right, top + size];
+    };
+    return Object.assign(element, {
+      style: { setProperty: (axis: string, value: string) => (writes.push(`${name} ${axis} ${value}`), resized(axis, parseFloat(value))) },
+      parentElement: { clientWidth: area[0], clientHeight: area[1], querySelector: () => own_splitter },
+    });
+  };
+  const ids = doc["getElementById"] as (id: string) => unknown;
+  const panels = new Map<string, unknown>();
+  doc["getElementById"] = (id: string) => (id === "sidebar-splitter" ? splitter("sidebar") : (panels.get(id) ?? ids(id)));
+  const open_panel = (box: Box) => {
+    world.open_panel(box);
+    sizeable("panel", sidebar_box, [1000, 620], { minWidth: "200px", maxWidth: "750px" });
+  };
+  const container = world.element();
+  const launcher_splitter = { shows: true, checkVisibility: (asked: { visibilityProperty?: boolean }) => launcher_splitter.shows || asked.visibilityProperty !== true };
+  const state = {
+    launcherExpanded: true,
+    width: 240,
+    get expandedLauncherWidth() {
+      return state.width;
+    },
+    set expandedLauncherWidth(width: number) {
+      writes.push(`strip ${width}`);
+      state.width = width;
+      container.box = [0, 80, width, 700];
+    },
+  };
+  const show_strip = (box: Box, { expanded = true } = {}) => {
+    world.show_strip(box);
+    container.box = box;
+    state.launcherExpanded = expanded;
+    sizeable("container", container, [1000, 620], { minWidth: "auto", maxWidth: "750px" });
+    Object.assign(sidebar, { _state: state, sidebarContainer: container, launcherSplitter: launcher_splitter });
+  };
+  const dock = (tab: FakeTab, host: "left" | "right" | "bottom", box: Box, computed: Record<string, string> = {}) => {
+    const limits_of_host = host === "bottom" ? { minHeight: "29px", maxHeight: "595px" } : { minWidth: "74px", maxWidth: "975px" };
+    return sizeable(`dock ${tab.name}`, world.dock(tab, host, box), [1000, 620], { ...limits_of_host, ...computed }, splitter(`dock ${tab.name}`));
+  };
+  // The tab `a` is the first tab of the split, which a right-to-left window shows on the right.
+  const split_with = (name: string, box: Box) => {
+    const partner = world.split_with(name, box);
+    const first = { id: world.a.linkedPanel, box: world.a.linkedBrowser };
+    const panel = sizeable("first panel", first.box, [1000, 620], { minWidth: "200px" });
+    panels.set(first.id, Object.assign(Object.create(panel) as Styled, { setAttribute: () => undefined, querySelector: () => world.a.frame ?? null }));
+    const get_style = win["getComputedStyle"] as (element: unknown) => unknown;
+    win["getComputedStyle"] = (element: unknown) => (element === panels.get(first.id) ? { minWidth: "200px" } : get_style(element));
+    Object.assign(win["gBrowser"] as object, { activeSplitView: world.a.splitview, tabpanels: { clientWidth: 1000, splitViewPanels: [first.id, partner.linkedPanel] } });
+    return partner;
+  };
+  const resize = (axis: "width" | "height", steps: number) => world.ask("pane.resize_focused", { axis, steps });
+  // Runs the resizes and gives the writes they made.
+  const written = async (...sizes: ["width" | "height", number][]) => {
+    writes.length = 0;
+    for (const [axis, steps] of sizes) assert.deepEqual(await resize(axis, steps), OK, `${axis} ${steps}`);
+    return [...writes];
+  };
+  const focus_panel = () => world.focus_at(world.inside_frame(world.sidebar_browser));
+  const focus_strip = () => world.focus_at(world.element(undefined, world.strip));
+  return { ...world, launcher, writes, limits, container, state, launcher_splitter, open_panel, show_strip, dock, split_with, resize, written, focus_panel, focus_strip };
+}
+
+test("in a split view the pane with the focus grows, so e> in the right pane moves the splitter left", async () => {
+  const world = resize_world({ page: [0, 80, 500, 700] });
+  const b = world.split_with("b", [500, 80, 1000, 700]);
+  assert.deepEqual(await world.written(["width", 1], ["width", -2]), ["first panel width 550px", "first panel width 450px"]);
+  world.select(b);
+  b.linkedBrowser.focus();
+  assert.deepEqual(await world.written(["width", 1], ["width", -2]), ["first panel width 400px", "first panel width 500px"]);
+  assert.deepEqual(await world.written(["width", 20]), ["first panel width 200px"], "the first panel's min-width");
+  assert.deepEqual(await world.written(["width", -20]), ["first panel width 800px"], "the other panel's share of it");
+});
+
+test("a right-to-left split view grows the pane with the focus too", async () => {
+  const world = resize_world({ page: [500, 80, 1000, 700], rtl: true });
+  const b = world.split_with("b", [0, 80, 500, 700]);
+  assert.deepEqual(await world.written(["width", 1]), ["first panel width 550px"], "the first pane, on the right");
+  world.select(b);
+  b.linkedBrowser.focus();
+  assert.deepEqual(await world.written(["width", 1]), ["first panel width 500px"], "the second pane, on the left");
+});
+
+test("a side dock grows with the focus in it, on either side, and shrinks when its page grows", async () => {
+  for (const [host, box, page] of [["right", [700, 80, 1000, 700], [300, 80, 700, 700]], ["left", [300, 80, 600, 700], [600, 80, 1000, 700]]] as [("left" | "right"), Box, Box][]) {
+    for (const rtl of [false, true]) {
+      const world = resize_world({ page, rtl });
+      const frame = world.dock(world.a, host, box);
+      world.open_panel([0, 80, 300, 700]);
+      world.focus_at(world.inside_frame(frame));
+      assert.deepEqual(await world.written(["width", 2], ["width", -1]), ["dock a width 400px", "dock a width 350px"], host);
+      assert.ok(world.calls.includes("command dock a"), "the splitter says what a drag's end says");
+      world.a.linkedBrowser.focus();
+      assert.deepEqual(await world.written(["width", 1], ["width", -3]), ["dock a width 300px", "dock a width 450px"], "the dock is nearer than the sidebar");
+      assert.deepEqual(await world.resize("height", 1), NO_HEIGHT_BORDER);
+      world.focus_at(world.inside_frame(frame));
+      assert.deepEqual(await world.resize("height", 1), NO_HEIGHT_BORDER);
+    }
+  }
+});
+
+test("a side dock stays within Firefox's min-width, which follows the DevTools zoom, and its max-width", async () => {
+  const world = resize_world({ page: [300, 80, 700, 700] });
+  const frame = world.dock(world.a, "right", [700, 80, 1000, 700]);
+  world.focus_at(world.inside_frame(frame));
+  assert.deepEqual(await world.written(["width", 20], ["width", -20]), ["dock a width 975px", "dock a width 74px"]);
+  world.limits.set(frame, { minWidth: "148px", maxWidth: "975px" });
+  frame.box = [700, 80, 1000, 700];
+  assert.deepEqual(await world.written(["width", -20]), ["dock a width 148px"]);
+});
+
+test("a box at its limit gets no write and no splitter command, and the call does not refuse", async () => {
+  const world = resize_world({ page: [300, 80, 700, 700] });
+  const frame = world.dock(world.a, "right", [700, 80, 1000, 700]);
+  world.open_panel([0, 80, 300, 700]);
+  for (const focus of [() => world.focus_at(world.inside_frame(frame)), world.focus_panel]) {
+    focus();
+    await world.written(["width", -20]);
+    world.calls.length = 0;
+    assert.deepEqual(await world.written(["width", -1], ["width", -3]), []);
+    await world.written(["width", 20]);
+    world.calls.length = 0;
+    assert.deepEqual(await world.written(["width", 1]), []);
+    assert.deepEqual(world.calls, []);
+  }
+});
+
+test("a box with no minimum never shrinks to nothing, and one dragged below the least size keeps it", async () => {
+  const world = resize_world({ page: [300, 80, 700, 700] });
+  const frame = world.dock(world.a, "right", [700, 80, 1000, 700], { minWidth: "0px" });
+  world.focus_at(world.inside_frame(frame));
+  assert.deepEqual(await world.written(["width", -20]), ["dock a width 100px"]);
+  frame.box = [960, 80, 1000, 700];
+  assert.deepEqual(await world.written(["width", -1], ["width", 1]), ["dock a width 100px"]);
+});
+
+test("a bottom dock takes its height from both axes, within Firefox's limits, and its page moves it by height alone", async () => {
+  const world = resize_world({ page: [300, 80, 1000, 400] });
+  const frame = world.dock(world.a, "bottom", [300, 400, 1000, 700]);
+  world.open_panel([0, 80, 300, 700]);
+  world.focus_at(world.inside_frame(frame));
+  assert.deepEqual(await world.written(["height", 1], ["width", 1], ["width", -2]), ["dock a height 331px", "dock a height 362px", "dock a height 300px"]);
+  assert.deepEqual(await world.written(["height", 20], ["height", -20]), ["dock a height 595px", "dock a height 29px"]);
+  world.a.linkedBrowser.focus();
+  assert.deepEqual(await world.written(["height", -1], ["height", 1]), ["dock a height 60px", "dock a height 29px"]);
+  assert.deepEqual(await world.written(["width", 1]), ["panel width 250px"], "width from the page is the sidebar");
+});
+
+test("in a split view a bottom dock moves the splitter by width and its own border by height", async () => {
+  const world = resize_world({ page: [0, 80, 500, 400] });
+  const b = world.split_with("b", [500, 80, 1000, 400]);
+  const frame = world.dock(b, "bottom", [500, 400, 1000, 700]);
+  world.select(b);
+  world.focus_at(world.inside_frame(frame));
+  assert.deepEqual(await world.written(["width", 1], ["height", 1]), ["first panel width 450px", "dock b height 331px"]);
+  world.select(world.a);
+  world.a.linkedBrowser.focus();
+  assert.deepEqual(await world.resize("height", 1), NO_HEIGHT_BORDER, "the dock of the other pane is no border of this one");
+});
+
+test("the sidebar panel grows with the focus in it, on either side of the window, and has no height", async () => {
+  for (const [box, page] of [[[0, 80, 300, 700], [300, 80, 1000, 700]], [[700, 80, 1000, 700], [0, 80, 700, 700]]] as [Box, Box][]) {
+    for (const rtl of [false, true]) {
+      const world = resize_world({ page, rtl });
+      world.open_panel(box);
+      world.focus_panel();
+      assert.deepEqual(await world.written(["width", 1], ["width", -20], ["width", 20]), ["panel width 350px", "panel width 200px", "panel width 750px"]);
+      assert.ok(world.calls.includes("command sidebar"));
+      assert.deepEqual(await world.resize("height", 1), NO_HEIGHT_BORDER);
+      world.focus_at(world.element(undefined, world.sidebar_box));
+      assert.deepEqual(await world.written(["width", -1]), ["panel width 700px"], "the panel's header");
+      world.a.linkedBrowser.focus();
+      assert.deepEqual(await world.written(["width", 1], ["width", -1]), ["panel width 650px", "panel width 700px"], "the page");
+      assert.deepEqual(await world.resize("height", 1), NO_HEIGHT_BORDER);
+    }
+  }
+});
+
+test("an expanded vertical strip grows with the focus in it, and the page moves it when no panel lies between", async () => {
+  const world = resize_world({ page: [240, 80, 1000, 700] });
+  world.show_strip([0, 80, 240, 700]);
+  world.focus_strip();
+  assert.deepEqual(await world.written(["width", 1], ["width", -20], ["width", 20]), ["strip 290", "strip 100", "strip 750"]);
+  assert.deepEqual(await world.resize("height", 1), NO_HEIGHT_BORDER);
+  world.a.linkedBrowser.focus();
+  assert.deepEqual(await world.written(["width", 1]), ["strip 700"]);
+  world.open_panel([240, 80, 540, 700]);
+  assert.deepEqual(await world.written(["width", 1]), ["panel width 250px"]);
+});
+
+test("a collapsed strip, one that expands on hover and the launcher of a horizontal strip keep their width, and the page has no border there", async () => {
+  const world = resize_world({ page: [48, 80, 1000, 700] });
+  world.show_strip([0, 80, 48, 700], { expanded: false });
+  const refuses = async (error: string) => {
+    world.focus_strip();
+    assert.deepEqual(await world.resize("width", 1), refused(error));
+    world.a.linkedBrowser.focus();
+    assert.deepEqual(await world.resize("width", 1), NO_SIDE_BORDER);
+  };
+  await refuses("Expand the tab strip first");
+  world.state.launcherExpanded = true;
+  world.launcher_splitter.shows = false;
+  await refuses("Firefox fixes this width");
+  world.strip.verticalMode = false;
+  await refuses("Firefox fixes this width");
+  assert.deepEqual(world.writes, []);
+});
+
+test("a page alone has no border, on either axis", async () => {
+  const world = resize_world();
+  assert.deepEqual(await world.resize("width", 1), NO_SIDE_BORDER);
+  assert.deepEqual(await world.resize("height", -1), NO_HEIGHT_BORDER);
+});
+
+test("a toolbar, a popup and a focus that is nowhere resize the selected tab's page", async () => {
+  const world = resize_world({ page: [300, 80, 1000, 700] });
+  world.open_panel([0, 80, 300, 700]);
+  const popup = world.element([0, 0, 50, 50]);
+  popup.popup = true;
+  for (const place of [world.element([0, 0, 900, 40]), popup, undefined]) {
+    world.focus_at(place);
+    assert.deepEqual(await world.written(["width", 1], ["width", -1]), ["panel width 250px", "panel width 300px"]);
+  }
+});
+
+test("the panes are read when the resize runs: a closed or hidden pane, a closing tab and a detached DevTools take no resize", async () => {
+  const world = resize_world({ page: [300, 80, 700, 700] });
+  const frame = world.dock(world.a, "right", [700, 80, 1000, 700]);
+  world.open_panel([0, 80, 300, 700]);
+  world.focus_at(world.inside_frame(frame));
+  frame.visible = false;
+  assert.deepEqual(await world.written(["width", 1]), ["panel width 250px"], "a dock that does not show is no border");
+  frame.visible = true;
+  world.a.frame = undefined as never;
+  assert.deepEqual(await world.written(["width", 1]), ["panel width 200px"], "the frame of a toolbox that closes is gone");
+  world.a.toolbox!.hostType = "window";
+  world.focus_at(undefined);
+  assert.deepEqual(await world.written(["width", -1]), ["panel width 250px"], "DevTools left for its own window");
+  world.sidebar.isOpen = false;
+  world.focus_panel();
+  assert.deepEqual(await world.resize("width", 1), NO_SIDE_BORDER, "the panel closed with the focus still noted in it");
+  world.a.closing = true;
+  assert.deepEqual(await world.resize("width", 1), NO_SIDE_BORDER, "the tab is closing");
+});
+
+test("DevTools that still moves to another side takes no resize", async () => {
+  const world = resize_world({ page: [300, 80, 700, 700] });
+  const frame = world.dock(world.a, "right", [700, 80, 1000, 700]);
+  Object.assign(frame, { classList: { contains: (name: string) => name === "devtools-toolbox-iframe" } });
+  world.focus_at(Object.assign(world.inside_frame(frame), { ownerDocument: { defaultView: { frameElement: frame } } }));
+  let finish = () => {};
+  Object.assign(world.a.toolbox!, { switchHost: () => new Promise<void>((resolve) => (finish = resolve)) });
+  Object.assign(world.win, { setTimeout: () => 0, clearTimeout: () => undefined });
+  const move = world.ask("pane.move", { direction: "left" }).catch(() => undefined);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await world.resize("width", 1), refused("DevTools is still moving"));
+  finish();
+  await move;
+  assert.deepEqual(await world.written(["width", 1]), ["dock a width 350px"]);
+});
+
+test("a resize acts in the window with the focus alone", async () => {
+  const world = resize_world({ page: [300, 80, 1000, 700] });
+  world.open_panel([0, 80, 300, 700]);
+  const services = world.firefox.Services as Record<string, unknown>;
+  const other_page = new FakeElement(undefined, { box: [0, 80, 1000, 700] });
+  const other_doc = { documentElement: world.doc["documentElement"], getElementById: () => null, commandDispatcher: { focusedElement: other_page } };
+  other_page.ownerDocument = other_doc;
+  const other_tab = { name: "other", splitview: null, linkedPanel: "panel-other", linkedBrowser: other_page };
+  services["focus"] = { activeWindow: { ...world.win, document: other_doc, SidebarController: { isOpen: false, launcherVisible: false }, gBrowser: { selectedTab: other_tab, tabContainer: {} } } };
+  assert.deepEqual(await world.resize("width", 1), NO_SIDE_BORDER);
+  services["focus"] = { activeWindow: null };
+  assert.deepEqual(await world.resize("width", 1), refused("No Firefox window has the focus"));
+  assert.deepEqual(world.writes, []);
+  services["focus"] = { activeWindow: world.win };
+  assert.deepEqual(await world.written(["width", 1]), ["panel width 250px"]);
+});
+
+test("a resize that cannot see DevTools, the sidebar or its box's area is not supported, and the core refuses args off the list", async () => {
+  const world = resize_world({ page: [300, 80, 1000, 700] });
+  world.open_panel([0, 80, 300, 700]);
+  for (const args of [{ axis: "depth", steps: 1 }, { axis: "width", steps: 0 }, { axis: "width", steps: 21 }, { axis: "height", steps: 0.5 }, { steps: 1 }, { axis: "width" }]) assert.equal((await world.ask("pane.resize_focused", args)).ok, false, JSON.stringify(args));
+  (world.sidebar_box as Styled).parentElement.clientWidth = 0;
+  assert.deepEqual(await world.resize("width", 1), refused(NOT_SUPPORTED));
+  (world.sidebar_box as Styled).parentElement.clientWidth = 1000;
+  (world.sidebar as Record<string, unknown>)["isOpen"] = undefined;
+  assert.deepEqual(await world.resize("width", 1), refused(NOT_SUPPORTED), "a sidebar it cannot read");
+  world.win["SidebarController"] = undefined;
+  assert.deepEqual(await world.resize("width", 1), refused(NOT_SUPPORTED), "no sidebar controller");
+  Object.assign(world.win, { SidebarController: Object.assign(world.sidebar, { isOpen: true }) });
+  world.firefox.module_exports = { DevToolsShim: {} };
+  for (const axis of ["width", "height"] as const) assert.deepEqual(await world.resize(axis, 1), refused(NOT_SUPPORTED));
+  delete (world.window.win.windowUtils as Record<string, unknown>)["toScreenRect"];
+  assert.deepEqual(await world.resize("width", 1), refused(NOT_SUPPORTED));
+  assert.deepEqual(world.writes, []);
 });
