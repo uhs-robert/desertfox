@@ -1,5 +1,5 @@
 // Hints on a host of Firefox's restricted list (browser_module/desertfox-content-hints.js), where no content script runs: offline, with a test host that network.dns.localDomains points at a server of this piece, added to extensions.webextensions.restrictedDomains in the test Firefox only.
-// f labels the page in the window's layer, a spelled link goes, F and the copy take a link's address, an install link and a button wait for the user's Enter and the page never sees it, a scroll or a navigation ends the session, a closed tab and a process swap leave no hold, and a login page gets the notice.
+// f labels the page in the window's layer, a spelled link goes, F and the copy take a link's address, an install link and a button wait for the user's Enter and the page never sees it, a scroll or a navigation ends the session, a closed tab and a process swap leave no hold, and a login page gets the notice. `r` and the late read after a rapid copy label what came after the labels.
 // Also the pages of the privilegedabout process. On about:logins, with a seeded login, no label, text, message or stored value holds the password, and Reveal and Copy wait for Enter.
 // With KEY_TEST_NETWORK=1 it also labels a real addons.mozilla.org page and marks Add to Firefox, then leaves with Escape. It never confirms an install.
 import { createServer } from "node:http";
@@ -191,6 +191,51 @@ export async function run_cases(context) {
     await pick("#next");
     await poll_until("the copy", async () => (await chrome(clipboard_text)) === `${origin}/other`, { timeout_ms: 5000 });
     await expect_ended(";yl on the restricted page");
+  });
+
+  // Page code: puts a web link on the page, with no click handler of its own.
+  const add_link = (id, left) => in_selected_page(`(win) => { const a = win.document.createElement("a"); a.id = ${JSON.stringify(id)}; a.href = "/" + a.id; a.textContent = a.id; a.className = "at"; a.style.cssText = "left: ${left}px; top: 280px; background: white"; win.document.body.append(a); return true; }`);
+  const shown_read = async () => (await session_value(SESSION_KEY))?.read ?? 0;
+
+  await tab_case("r on a restricted page labels a link that came after the labels, two quick r stay in step, and its pick copies it", async () => {
+    await home("ch_reload");
+    await open_listing();
+    await press_keys(";", "y", "l");
+    await poll_until("the labels to show", async () => (await label_on("#next")) !== null, { timeout_ms: 5000 });
+    await add_link("late", 240);
+    await sleep(300);
+    expect((await label_on("#late")) === null, "the late link got a label with no reload");
+    await press_keys("r");
+    await poll_until("r to label the late link", async () => (await label_on("#late")) !== null, { timeout_ms: 3000 });
+    await add_link("later", 440);
+    await press_keys("r", "r");
+    await poll_until("the second r to label the later link", async () => (await label_on("#later")) !== null && (await shown_read()) > 1, { timeout_ms: 3000 });
+    await sleep(LABELS_SEEN_MS + 300);
+    await pick("#later");
+    await poll_until("the copy of the later link", async () => (await chrome(clipboard_text)) === `${origin}/later`, { timeout_ms: 5000 });
+    await expect_ended("the pick after a reload");
+  });
+
+  await tab_case("after a rapid pick on a restricted page a link that comes a moment later gets a label, the others keep theirs, and Escape leaves no read behind", async () => {
+    await home("ch_late");
+    await open_listing();
+    await add_link("first", 240);
+    await press_keys(";", "Y");
+    await poll_until("the labels to show", async () => (await label_on("#first")) !== null && (await label_on("#next")) !== null, { timeout_ms: 5000 });
+    await sleep(LABELS_SEEN_MS);
+    const [first, next] = [await label_on("#first"), await label_on("#next")];
+    await press_keys(...first.split(""));
+    await add_link("late", 440);
+    await poll_until("the late read to label the new link", async () => (await label_on("#late")) !== null, { timeout_ms: 3000 });
+    const late = await label_on("#late");
+    expect((await label_on("#first")) === first && (await label_on("#next")) === next && late !== first && late !== next, `the late read moved labels: ${JSON.stringify({ first, next, now: [await label_on("#first"), await label_on("#next"), late] })}`);
+    await sleep(LABELS_SEEN_MS);
+    await press_keys(...late.split(""));
+    await poll_until("the copy of both links", async () => (await chrome(clipboard_text)) === `${origin}/first\n${origin}/late`, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await expect_ended("Escape in a rapid session");
+    await sleep(400);
+    expect((await chrome(page_layers)) === 0, "a late read drew after the session ended");
   });
 
   await tab_case("an install link and a button only mark; another key cancels with no click, and the user's Enter clicks once and never reaches the page", async () => {
