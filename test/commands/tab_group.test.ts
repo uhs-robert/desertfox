@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { create_last_tab } from "../../src/background/last_tab.ts";
 import { GROUP_COLORS, group_stops, make_tab_group_handlers, pick_group_stop } from "../../src/commands/tab_group.ts";
 import type { GroupInfo, GroupedTab, TabGroupDeps } from "../../src/commands/tab_group.ts";
 import type { GroupTabInfo } from "../../src/background/tab_actions.ts";
@@ -8,7 +9,7 @@ import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 
-function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] = [], has_other_workspace = false) {
+function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] = [], has_other_workspace = false, pinned_ids: readonly number[] = []) {
   const log: string[] = [];
   const deps: TabGroupDeps = {
     tab_infos: async () => [tab],
@@ -24,7 +25,7 @@ function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] 
     activate: async (id) => void log.push(`activate ${id}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
     send_to_workspace: async (to, ids, name, { follow, whole_group }) => void log.push(`send ${ids.join(",")} of ${to.window_id} to ${name}${whole_group ? " as a group" : ""}${follow ? " and follow" : ""}`),
-    show_another_workspace: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace),
+    before_close: create_last_tab({ tabs_of: async () => window_tabs.map((one) => ({ ...one, pinned: pinned_ids.includes(one.id) })), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace) }).before_close,
   };
   return { handlers: make_tab_group_handlers(deps), log };
 }
@@ -214,7 +215,17 @@ test("close refuses a tab in no group and a group that holds every tab of the wi
   const whole = [{ id: 1, index: 0, group_id: 10, active: true, hidden: false }, { id: 2, index: 1, group_id: 10, active: false, hidden: false }];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], whole);
   await assert.rejects(handlers.close(ctx), refused(/every shown tab in the window/));
-  assert.deepEqual(log, ["show another in 5 for 1,2"]);
+  assert.deepEqual(log, []);
+  const with_hidden = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], [...whole, { id: 3, index: 2, group_id: -1, active: false, hidden: true }]);
+  await assert.rejects(with_hidden.handlers.close(ctx), refused(/every shown tab in the window/));
+  assert.deepEqual(with_hidden.log, ["show another in 5 for 1,2"]);
+});
+
+test("close of a group of every unpinned shown tab ends the workspace beside a pinned tab, and the focus stays with the workspace shown next", async () => {
+  const window_tabs = [{ id: 9, index: 0, group_id: -1, active: false, hidden: false }, { id: 1, index: 1, group_id: 10, active: true, hidden: false }, { id: 8, index: 2, group_id: -1, active: false, hidden: true }];
+  const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs, true, [9]);
+  await handlers.close(ctx);
+  assert.deepEqual(log, ["show another in 5 for 1", "remove 1"]);
 });
 
 test("close of a group of every shown tab shows another workspace first, and never takes a hidden tab", async () => {

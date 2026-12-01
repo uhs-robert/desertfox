@@ -449,4 +449,40 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await poll_until("wl to show the previous workspace", async () => (await stored()).shown === before.previous);
     await settle_focus();
   }, { setup: true });
+
+  await run_case("a row close of the last shown tab shows the workspace used last, and the window stays", async () => {
+    await settle_focus();
+    await run_line(":workspace.new p58_last");
+    await poll_until("the new workspace to show", async () => {
+      const now = await read_window();
+      return now.ids.p58_last !== undefined && now.active === now.ids.p58_last;
+    });
+    await open_page("page", "p58_row", { new_tab: true });
+    await poll_until("the page to join the new workspace", async () => {
+      const now = await read_window();
+      return now.active === now.ids.p58_last && tab_with(now, "p58_row")?.workspace === now.ids.p58_last;
+    });
+    const before = await read_window();
+    const row_id = tab_with(before, "p58_row").id;
+    const others = before.tabs.filter((tab) => tab.workspace === before.ids.p58_last && tab.id !== row_id).map((tab) => tab.id);
+    await in_background(`browser.tabs.remove(${JSON.stringify(others)})`);
+    await poll_until("the page to be the only shown tab", async () => (await read_window()).tabs.filter((tab) => !tab.hidden).length === 1);
+    const hidden = (await read_window()).tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
+    expect(hidden.length > 0, "the case needs a hidden workspace");
+    await settle_focus();
+    await press_keys(":");
+    await wait_cmdline((line) => line.ready, "the line");
+    await type_in_line("tab p58_row", { until: (line) => line.row_texts.some((row) => row.includes("p58_row")) });
+    await press_keys("-k", "Down");
+    await wait_cmdline((line) => line.selected !== null, "a highlighted row");
+    await press_keys("-M", "alt", "x", "-m", "alt");
+    await poll_until("the row's tab to close", () => in_background(`browser.tabs.get(${row_id}).then(() => false, () => true)`));
+    const open = await in_background(`browser.tabs.query({}).then((tabs) => tabs.map((tab) => tab.id))`);
+    expect(hidden.every((id) => open.includes(id)), `the hidden tabs closed too: ${JSON.stringify({ hidden, open })}`);
+    await poll_until("another workspace to show", async () => {
+      const now = await read_window();
+      return now.active !== before.ids.p58_last && now.tabs.some((tab) => tab.active && !tab.hidden && hidden.includes(tab.id));
+    });
+    await settle_focus();
+  });
 }

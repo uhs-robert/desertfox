@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
+import { create_last_tab } from "../../src/background/last_tab.ts";
 import { create_tab_switch, PREFACE_LIFETIME_MS } from "../../src/background/tab_switch.ts";
 import type { TabInfo, TabSwitchDeps, WindowInfo } from "../../src/background/tab_switch.ts";
 
@@ -45,6 +46,10 @@ function make(options: { windows?: WindowInfo[]; tabs?: TabInfo[]; fail?: Set<st
       if (gates.length > 0 && text !== "") await new Promise<void>((resolve) => gates.push(resolve));
     },
     remove: async (id) => step(`remove ${id}`),
+    before_close: create_last_tab({
+      tabs_of: async (window_id) => tabs.filter((tab) => tab.windowId === window_id).map((tab) => ({ id: tab.id!, active: tab.active === true, hidden: tab.hidden === true, pinned: tab.pinned === true })),
+      show_another: async (window_id, closing) => (step(`show_another ${window_id} for ${closing.join(",")}`), true),
+    }).before_close,
     capture: async (id, capture_options) => (step(`capture ${id} ${JSON.stringify(capture_options)}`), "data:image/jpeg;base64,/9j/"),
     after: (run, delay_ms) => void timers.push({ run, delay_ms }),
   };
@@ -163,6 +168,22 @@ test("close removes a normal tab", async () => {
   const test_case = make();
   assert.deepEqual(await test_case.tab_switch.handle("close", { tab_id: 12 }), { ok: true });
   assert.deepEqual(test_case.calls, ["remove 12"]);
+});
+
+test("close of the last shown tab of a normal window shows another workspace first, and a failed switch closes nothing", async () => {
+  const tabs: TabInfo[] = [
+    { id: 10, windowId: 1, active: true, incognito: false },
+    { id: 11, windowId: 1, hidden: true, incognito: false },
+    { id: 20, windowId: 2, active: true, incognito: true },
+    { id: 21, windowId: 2, hidden: true, incognito: true },
+  ];
+  const ends = make({ tabs });
+  assert.deepEqual(await ends.tab_switch.handle("close", { tab_id: 10 }), { ok: true });
+  assert.deepEqual(await ends.tab_switch.handle("close", { tab_id: 20 }), NO_SUCH_TAB);
+  assert.deepEqual(ends.calls, ["show_another 1 for 10", "remove 10"]);
+  const failing = make({ tabs, fail: new Set(["show_another"]) });
+  assert.deepEqual(await failing.tab_switch.handle("close", { tab_id: 10 }), { ok: false, message: "close failed" });
+  assert.deepEqual(failing.calls, ["show_another 1 for 10"]);
 });
 
 test("capture renders a loaded tab at a scale that fits the box, refuses an unloaded one and returns the address with the image", async () => {

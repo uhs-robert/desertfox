@@ -11,6 +11,7 @@ import {
   type TabDeps,
   type TabInfo,
 } from "../../src/commands/tab.ts";
+import { create_last_tab } from "../../src/background/last_tab.ts";
 import { create_model_client } from "../../src/shared/completion/model_client.ts";
 import { listed_tabs } from "../../src/shared/completion/tab_rows.ts";
 import type { TabRow } from "../../src/shared/messages/ports.ts";
@@ -36,7 +37,7 @@ function make_tabs(count: number, overrides: Partial<TabInfo>[] = []): TabInfo[]
   }));
 }
 
-function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}) {
+function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has_other_workspace = true) {
   const log: string[] = [];
   const deps: TabDeps = {
     tabs_in_window: async () => tabs,
@@ -60,7 +61,7 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}) {
     last_used_tab_of: async () => undefined,
     discard: {} as TabDeps["discard"],
     toast: async () => {},
-    show_another_workspace: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), true),
+    before_close: create_last_tab({ tabs_of: async () => tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace) }).before_close,
   };
   return { handlers: make_tab_handlers(deps), log, deps };
 }
@@ -179,8 +180,7 @@ test("a close that ends the workspace answers cancelled, which ends a count, and
   const kept = make_fake(make_tabs(2));
   assert.equal(await kept.handlers.close(ctx_at(100), { side: "none" }), undefined);
   // Only another add-on's hidden tab: no workspace took over, so Firefox closes the window.
-  const alone = make_fake(make_tabs(2, [{ hidden: true, active: false }]));
-  alone.deps.show_another_workspace = async () => false;
+  const alone = make_fake(make_tabs(2, [{ hidden: true, active: false }]), {}, false);
   assert.equal(await alone.handlers.close(ctx_at(101), { side: "none" }), undefined);
 });
 

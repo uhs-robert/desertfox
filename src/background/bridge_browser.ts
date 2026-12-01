@@ -12,6 +12,7 @@ import type { BridgeRunTarget } from "./bridge_run.ts";
 import { config_url_target, own_pages } from "../shared/url_build.ts";
 import { get_config } from "./config_main.ts";
 import { no_repeat_memory } from "./repeat_memory.ts";
+import { browser_last_tab } from "./last_tab.ts";
 import { create_tab_switch } from "./tab_switch.ts";
 import type { TabSwitch } from "./tab_switch.ts";
 import { create_router } from "./router.ts";
@@ -81,6 +82,7 @@ export const browser_tab_switch = (): TabSwitch =>
     focus_window: async (window_id) => void (await browser.windows.update(window_id, { focused: true })),
     set_preface: async (window_id, text) => void (await browser.windows.update(window_id, { titlePreface: text })),
     remove: (tab_id) => browser.tabs.remove(tab_id),
+    before_close: browser_last_tab.before_close,
     capture: (tab_id, options) => browser.tabs.captureTab(tab_id, options),
     after: (run, delay_ms) => void setTimeout(run, delay_ms),
   });

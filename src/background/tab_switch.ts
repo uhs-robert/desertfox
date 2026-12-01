@@ -1,3 +1,4 @@
+import type { BeforeClose } from "./last_tab.ts";
 import { ignore_refusal, keep_chain, warn_and_go } from "../shared/swallow.ts";
 // The tab verbs of the bridge: list, activate, close and capture the tabs of normal windows, and hand over their stored icons, for a picker or a script outside the browser.
 // A private window never shows up here: every verb starts from `normal_tab`, and a tab it does not return is answered "no such tab",
@@ -32,6 +33,7 @@ export type TabSwitchDeps = {
   focus_window: (window_id: number) => Promise<void>;
   set_preface: (window_id: number, text: string) => Promise<void>;
   remove: (tab_id: number) => Promise<void>;
+  before_close: BeforeClose;
   capture: (tab_id: number, options: { format: "jpeg"; quality: number; scale?: number }) => Promise<string>;
   // Runs `run` once after `delay_ms`.
   after: (run: () => void, delay_ms: number) => void;
@@ -157,7 +159,8 @@ export function create_tab_switch(deps: TabSwitchDeps) {
   async function close(request: { tab_id?: unknown }): Promise<TabAnswer> {
     const tab = await normal_tab(request.tab_id);
     if (!tab) return NO_SUCH_TAB;
-    await deps.remove(tab.id as number);
+    const tab_id = tab.id as number;
+    await deps.before_close(tab.windowId as number, [tab_id], () => deps.remove(tab_id));
     return { ok: true };
   }
 

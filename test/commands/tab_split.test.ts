@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
+import { browser_workspaces } from "../../src/background/workspace_browser.ts";
 import { browser_module_call } from "../../src/background/browser_module_call.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION, HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
@@ -122,4 +123,49 @@ test("pane.resize shows any other refusal and makes no second resize", async () 
 test("the refusals that start the fallback are the module core's own words", () => {
   const core = readFileSync(new URL("../../browser_module/desertfox-browser.js", import.meta.url), "utf8");
   for (const refusal of KIND_REFUSALS) assert.ok(core.includes(JSON.stringify(refusal)), refusal);
+});
+
+const SPLIT_PAIR = [{ id: 1, active: true, splitViewId: 4 }, { id: 2, splitViewId: 4 }];
+const HIDDEN_TAB = { id: 3, hidden: true };
+
+// Runs pane.close_both from tab 1 of window 1 in that strip: the module calls, the tabs the extension removed, and the refusal, if any.
+async function close_both(strip: { id: number; active?: boolean; hidden?: boolean; splitViewId?: number }[], { has_module = true, has_other_workspace = true } = {}): Promise<{ sent: string[]; removed: number[][]; refusal?: string }> {
+  const globals = globalThis as { browser?: unknown };
+  const saved = { browser: globals.browser, call: browser_module_call.call, show_another: browser_workspaces.show_another };
+  const sent: string[] = [];
+  const removed: number[][] = [];
+  const tabs = strip.map((tab, index) => ({ windowId: 1, index, active: false, hidden: false, pinned: false, splitViewId: -1, ...tab }));
+  globals.browser = {
+    storage: { session: { get: async (key: string) => (key === BROWSER_MODULE_HELLO_STORAGE_KEY && has_module ? { [key]: HELLO } : {}) } },
+    tabs: { get: async (id: number) => tabs.find((tab) => tab.id === id), query: async () => tabs, remove: async (ids: number[]) => void removed.push(ids) },
+  };
+  browser_module_call.call = async (kind) => (sent.push(kind), has_module ? { ok: true } : { ok: false, error: "Needs the browser module" });
+  browser_workspaces.show_another = async () => has_other_workspace;
+  try {
+    await registry.get("pane.close_both")!.run!(ctx, {});
+    return { sent, removed };
+  } catch (error) {
+    assert.ok(error instanceof RuntimeRefusal, String(error));
+    return { sent, removed, refusal: error.message };
+  } finally {
+    globals.browser = saved.browser;
+    browser_module_call.call = saved.call;
+    browser_workspaces.show_another = saved.show_another;
+  }
+}
+
+test("pane.close_both of every shown tab closes the pair itself once another workspace shows, with no module call", async () => {
+  assert.deepEqual(await close_both([...SPLIT_PAIR, HIDDEN_TAB]), { sent: [], removed: [[1, 2]] });
+});
+
+test("pane.close_both leaves every other close to the module", async () => {
+  const by_module = { sent: ["pane.close_both"], removed: [] };
+  assert.deepEqual(await close_both([...SPLIT_PAIR, { id: 4 }, HIDDEN_TAB]), by_module, "a shown tab stays");
+  assert.deepEqual(await close_both(SPLIT_PAIR), by_module, "nothing is hidden");
+  assert.deepEqual(await close_both([...SPLIT_PAIR, HIDDEN_TAB], { has_other_workspace: false }), by_module, "only another add-on's tab is hidden");
+});
+
+test("pane.close_both refuses with no module, and outside a split view, and closes nothing", async () => {
+  assert.deepEqual(await close_both([...SPLIT_PAIR, HIDDEN_TAB], { has_module: false }), { sent: ["pane.close_both"], removed: [], refusal: "Needs the browser module" });
+  assert.deepEqual(await close_both([{ id: 1, active: true }, HIDDEN_TAB]), { sent: [], removed: [], refusal: "This tab is not in a split view" });
 });

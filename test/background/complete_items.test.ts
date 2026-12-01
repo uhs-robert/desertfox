@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bookmark_usage, bookmark_rows, bookmark_view, create_complete_items, engine_items, folder_items, folder_nodes, listed_windows, read_container_identities, read_containers } from "../../src/background/complete_items.ts";
+import { create_last_tab } from "../../src/background/last_tab.ts";
+import type { BeforeClose } from "../../src/background/last_tab.ts";
 import { bookmark_items, closed_tab_rows, flatten_bookmarks, listed_favicon, listed_tabs } from "../../src/shared/completion/tab_rows.ts";
 import { anything_items, history_items, history_list, OPEN_TAB_BOOST, open_items, reads_history, site_items, usage_boost, usage_by_url } from "../../src/background/completion_rank.ts";
 import type { HistoryNode, OpenSettings } from "../../src/background/completion_rank.ts";
@@ -36,10 +38,12 @@ const window_of = (id: number, incognito: boolean, title: string, type = "normal
   incognito,
   tabs: [{ active: false, title: "background tab" }, { active: true, title, url: `https://w${id}.test/`, lastAccessed: id }],
 });
+const CLOSE_STAYS: BeforeClose = (_window_id, _tab_ids, close) => close("stays");
+
 // Two normal windows and one private window, in `windows.getAll` order.
 const WINDOWS = [window_of(10, false, "Mail"), window_of(20, true, "Secret"), window_of(11, false, "Docs\n tab")];
 
-function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNode[], fail = false, page = undefined as { url: string } | undefined, frame_url = undefined as string | undefined, history = [] as HistoryNode[], open = { sources: ["bookmarks", "history"], history_max: 10 } as OpenSettings, read_tab = (async () => undefined) as (id: number) => Promise<TabLike | undefined>, discard = {} as DiscardDeps, tab_actions = NO_ACTIONS as TabActions, sessions = [] as SessionItem[], folders = [] as FolderNode[], registers = { normal: [], private: [] } as { normal: SessionItem[]; private: SessionItem[] }, containers = new Map() as ContainerMarks, on_containers = () => {}, list_max = 20, closed = [] as { session_id: string; title: string; url: string }[], quickmark_urls = {} as Record<string, string> } = {}) {
+function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNode[], fail = false, page = undefined as { url: string } | undefined, frame_url = undefined as string | undefined, history = [] as HistoryNode[], open = { sources: ["bookmarks", "history"], history_max: 10 } as OpenSettings, read_tab = (async () => undefined) as (id: number) => Promise<TabLike | undefined>, discard = {} as DiscardDeps, tab_actions = NO_ACTIONS as TabActions, before_close = CLOSE_STAYS, sessions = [] as SessionItem[], folders = [] as FolderNode[], registers = { normal: [], private: [] } as { normal: SessionItem[]; private: SessionItem[] }, containers = new Map() as ContainerMarks, on_containers = () => {}, list_max = 20, closed = [] as { session_id: string; title: string; url: string }[], quickmark_urls = {} as Record<string, string> } = {}) {
   const view_privacy: boolean[] = [];
   const history_reads: number[] = [];
   const asked: (number | undefined)[] = [];
@@ -101,6 +105,7 @@ function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNod
     read_tab,
     discard,
     tab_actions,
+    before_close,
     search_engines: async () => ENGINES,
     page_of: async () => page,
     line_frame_url: async () => frame_url,
@@ -207,6 +212,7 @@ test("a tab that navigates or closes while the lookup runs gets nothing", async 
     read_tab: async () => undefined,
     discard: {} as DiscardDeps,
     tab_actions: NO_ACTIONS,
+    before_close: CLOSE_STAYS,
     search_engines: async () => ENGINES,
     page_of: async () => undefined,
     line_frame_url: async () => undefined,
@@ -519,6 +525,45 @@ test("tab_rows_action closes the rest when one tab closes during the action", as
   const { service } = make({ read_tab: reading(existing), tab_actions: fake.actions });
   assert.deepEqual(await service.tab_rows_action("close", [2, 3], NORMAL_LINE), {});
   assert.deepEqual(fake.log, ["close 2", "close 3"]);
+});
+
+// Window 10 shows tabs 1 and 2 and hides 6, window 11 shows tab 3 and hides 7, window 12 shows tab 8 alone, and private window 20 shows 4 and hides 5.
+function closing_windows(switch_fails: readonly number[] = []) {
+  const windows: Record<number, { shown: number[]; hidden: number[] }> = { 10: { shown: [1, 2], hidden: [6] }, 11: { shown: [3], hidden: [7] }, 12: { shown: [8], hidden: [] }, 20: { shown: [4], hidden: [5] } };
+  const log: string[] = [];
+  const { before_close } = create_last_tab({
+    tabs_of: async (window_id) => [...windows[window_id]!.shown.map((id, at) => ({ id, active: at === 0, hidden: false, pinned: false })), ...windows[window_id]!.hidden.map((id) => ({ id, active: false, hidden: true, pinned: false }))],
+    show_another: async (window_id, closing) => {
+      log.push(`show another in ${window_id} for ${closing.join(",")}`);
+      if (switch_fails.includes(window_id)) throw new Error("the switch failed");
+      return window_id !== 20;
+    },
+  });
+  const read_tab = async (id: number) => {
+    const window_id = Number(Object.keys(windows).find((each) => [...windows[Number(each)]!.shown, ...windows[Number(each)]!.hidden].includes(id)));
+    return tab(id, 0, window_id, window_id === 20);
+  };
+  const tab_actions: TabActions = { ...NO_ACTIONS, remove: async (ids) => void log.push(`close ${ids.join(",")}`) };
+  return { log, options: { before_close, read_tab, tab_actions } };
+}
+
+test("tab_rows_action close of marks over several windows runs the last tab rule in each window", async () => {
+  const { log, options } = closing_windows();
+  assert.deepEqual(await make(options).service.tab_rows_action("close", [1, 3, 8], NORMAL_LINE), {});
+  assert.deepEqual(log.filter((line) => line.startsWith("show")), ["show another in 11 for 3"], "window 10 keeps tab 2, and window 12 has no other workspace");
+  assert.deepEqual(log.filter((line) => line.startsWith("close")).toSorted(), ["close 1", "close 3", "close 8"]);
+});
+
+test("tab_rows_action close keeps the tabs of a window whose workspace does not switch, closes the rest and says so", async () => {
+  const { log, options } = closing_windows([11]);
+  assert.deepEqual(await make(options).service.tab_rows_action("close", [3, 1, 8], NORMAL_LINE), { refusal: "Tabs of 1 window stayed open, showing another workspace failed" });
+  assert.deepEqual(log.filter((line) => line.startsWith("close")).toSorted(), ["close 1", "close 8"]);
+});
+
+test("tab_rows_action close from a private line closes the last shown tab of its window, which has no workspaces", async () => {
+  const { log, options } = closing_windows();
+  assert.deepEqual(await make(options).service.tab_rows_action("close", [4], PRIVATE_LINE), {});
+  assert.deepEqual(log, ["show another in 20 for 4", "close 4"]);
 });
 
 test("tab_rows_action reports a mute that failed because a tab closed during it", async () => {
