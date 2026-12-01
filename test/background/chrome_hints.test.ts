@@ -867,6 +867,22 @@ test("late reads in a row never give a label that starts one that showed, also t
   }
 });
 
+test("a lost draw of a read brings back the list of labels that showed, so a later read gives none that starts one", async () => {
+  const run = await page_session({ letters: ["a", "s"] });
+  const single = run.session()!.labels!.find(([, label]) => label.length === 1)!;
+  const longer = run.session()!.labels!.map(([, label]) => label).filter((label) => label.length === 2);
+  await run.send_targets([row(single[0], 0, 0)], 1);
+  await run.key("r", 1);
+  await run.send_targets([row(20, 0, 0)], 2);
+  // The draw of read 2 was lost: the module still shows read 1.
+  await run.key(single[1], 1);
+  assert.deepEqual(run.picks(), [single[0]]);
+  await run.send_targets([row(single[0], 0, 0), row(30, 40, 0)], 3);
+  assert.equal(run.drawn()[single[0]], single[1]);
+  const added = run.drawn()[30]!;
+  assert.ok(longer.every((label) => label === added || !label.startsWith(added)), `${added} starts one of ${longer.join(" ")}`);
+});
+
 test("a lost draw of a read brings back the texts of the labels that show, and a read with no text leaves none", async () => {
   const lost = await page_session();
   await lost.send_texts([[1, "one"], [2, "two"], [3, "three"]]);

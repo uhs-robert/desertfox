@@ -60,7 +60,7 @@ export type ChromeHintSession = {
   // The parts of a read that has not come whole yet.
   incoming?: { read: number; parts: number; targets: Record<string, TargetRow[]> };
   // What showed before the last read, until a key says the module shows that read. A key typed at the old labels, or after a lost draw, brings them back.
-  before?: { read: number; labels: LabelRow[]; tokens: string[]; texts?: TextRow[]; texts_read?: number };
+  before?: { read: number; labels: LabelRow[]; tokens: string[]; texts?: TextRow[]; texts_read?: number; shown_labels?: string[] };
   // Every label of the reads since the start or the last `r`, for `keep_labels`.
   shown_labels?: string[];
   // The read the whole `texts` are of.
@@ -221,8 +221,10 @@ function follow_shown_read(session: ChromeHintSession, shown: unknown): boolean 
   session.tokens = before.tokens;
   delete session.texts;
   delete session.texts_read;
+  delete session.shown_labels;
   if (before.texts) session.texts = before.texts;
   if (before.texts_read !== undefined) session.texts_read = before.texts_read;
+  if (before.shown_labels) session.shown_labels = before.shown_labels;
   return true;
 }
 
@@ -353,7 +355,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     const letters = await deps.letters();
     const shown = asked ? [] : (session.shown_labels ?? session.labels!.map(([, label]) => label));
     const labels = asked ? make_labels(ids.length, letters) : keep_labels(new Map(session.labels), ids, letters, shown);
-    session.before = { read: session.read ?? 0, labels: session.labels!, tokens: session.tokens, ...(session.texts && { texts: session.texts }), ...(session.texts_read !== undefined && { texts_read: session.texts_read }) };
+    session.before = { read: session.read ?? 0, labels: session.labels!, tokens: session.tokens, ...(session.texts && { texts: session.texts }), ...(session.texts_read !== undefined && { texts_read: session.texts_read }), ...(session.shown_labels && { shown_labels: session.shown_labels }) };
     session.shown_labels = [...new Set([...shown, ...labels])];
     session.labels = ids.map((id, index) => [id, labels[index]!]);
     session.read = read;

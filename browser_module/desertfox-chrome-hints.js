@@ -1767,7 +1767,7 @@
       if (token === "/" && owner.picker_keys && has_texts(owner)) owner.spelling = "/";
       else if (token === "<Backspace>") owner.spelling = spelling.slice(0, -1);
       else if (is_char_token(token ?? "") && owner.all_labels.some((label) => label.startsWith(spelling + token.toLowerCase()))) owner.spelling += token.toLowerCase();
-      const free = token?.toLowerCase() === "r" && owner.spelling === "" && owner.query === undefined;
+      const free = token?.toLowerCase() === "r" && owner.spelling === "" && owner.text === undefined && owner.query === undefined;
       owner.reload_keys = free ? [...owner.reload_keys, time_now(owner.win)] : [];
       // A whole label picks, so the next key starts another.
       if (owner.all_labels.includes(owner.spelling)) owner.spelling = "";
@@ -2621,6 +2621,8 @@
     // After a rapid pick the keys typed name nothing, and the next keys count only once the labels have been drawn again.
     function forget_typed(owner) {
       owner.typed = "";
+      // Only in text mode: a label pick can come after the first key of the next label.
+      if (owner.text !== undefined) owner.spelling = "";
       owner.text = undefined;
       owner.query = undefined;
       owner.active = undefined;

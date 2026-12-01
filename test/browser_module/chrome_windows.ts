@@ -112,7 +112,12 @@ export function chrome_window(firefox: Firefox, type: string, build: (root: Node
   // Moves the clock on and fires only the timers whose time came.
   const pass_time = (ms: number) => {
     clock.now += ms;
-    timers.filter((timer) => timer.live && timer.due <= clock.now).forEach((timer) => ((timer.live = false), timer.run()));
+    timers.filter((timer) => timer.live && timer.due <= clock.now).forEach((timer) => {
+      // A timer that ran before it may have cleared it.
+      if (!timer.live) return;
+      timer.live = false;
+      timer.run();
+    });
   };
   const live_observers = () => observers.filter((record) => record.live).length;
   return { id, win, root, window_root, press, layers, labels, fire_timers, pass_time, timers, focus: doc.focus, own: doc.own, clock, mutate, live_observers };
