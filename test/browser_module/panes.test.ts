@@ -479,7 +479,14 @@ test("every pane op refuses with no focused browser window, and never reaches an
     // A DevTools window takes only pane.move, which moves its own toolbox.
     for (const [kind, args] of requests.filter(([kind]) => kind !== "pane.move" || !is_devtools_window)) assert.deepEqual(await world.ask(kind, args), refused(is_devtools_window ? "This pane command needs a browser window" : "No Firefox window has the focus"), kind);
   }
+  // A resize has no border there either.
+  assert.deepEqual(await world.ask("pane.resize_focused", { axis: "width", steps: 1 }), refused("DevTools is in its own window, which the window manager sizes"));
+  for (const active of [null, { ...world.win, closed: true }]) {
+    world.services.focus = { activeWindow: active };
+    assert.deepEqual(await world.ask("pane.resize_focused", { axis: "width", steps: 1 }), refused("No Firefox window has the focus"));
+  }
   assert.deepEqual(world.calls, []);
+  assert.equal(world.panel.inline_width, "");
 });
 
 test("a focused window with no tab browser or a Firefox without its private window check is not supported", async () => {
@@ -495,6 +502,9 @@ test("a private window takes pane ops only when DesertFox may run in private win
   const shut_out = pane_world({ private_window: true });
   assert.deepEqual(await shut_out.ask("pane.focus_region", { region: "page" }), refused("DesertFox may not run in this private window"));
   assert.deepEqual(await shut_out.ask("pane.focus_toward", { direction: "left" }), refused("DesertFox may not run in this private window"));
+  shut_out.split_first_two();
+  assert.deepEqual(await shut_out.ask("pane.resize_focused", { axis: "width", steps: 1 }), refused("DesertFox may not run in this private window"));
+  assert.equal(shut_out.panel.inline_width, "");
   assert.deepEqual(shut_out.calls, []);
   const allowed = pane_world({ private_window: true, private_access: true });
   assert.deepEqual(await allowed.ask("pane.focus_region", { region: "page" }), OK);

@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 597 (normal 299, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 599 (normal 301, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -97,8 +97,10 @@ bound: 597 (normal 299, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `eN` | `pane.split --next` | Split view | yes |
 | `eu` | `pane.unsplit` | Unsplit | yes |
 | `ex` | `pane.close_both` | Close both panes | yes |
-| `e<` | `pane.resize --narrow` | Resize pane | yes |
-| `e>` | `pane.resize` | Resize pane | yes |
+| `e<` | `pane.resize --narrow` | Shrink pane | yes |
+| `e>` | `pane.resize` | Grow pane | yes |
+| `e-` | `pane.resize --shorter` | Shrink pane height | yes |
+| `e+` | `pane.resize --taller` | Grow pane height | yes |
 | `e=` | `pane.equalize` | Equal panes | yes |
 | `eh` | `pane.focus_side left` | Focus left | yes |
 | `el` | `pane.focus_side right` | Focus right | yes |
