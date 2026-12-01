@@ -365,7 +365,7 @@ test("Escape that lands before the step is sent sends no step", async () => {
 
 const MODE_HELLO: ModuleHello = { v: 1, module_version: "1.0.0", b: ((1 << HELLO_FEATURE_BITS.macro_replay) | (1 << HELLO_FEATURE_BITS.macro_mode_keys)).toString(16) };
 const MUTE: BoundInvocation = { id: "media.act", args: { action: "mute" } };
-// Every media action has an `a` key, so a step only the mode runs needs the user to unbind that key. `a%` goes with `am` for the percent step.
+// Every media action has an `a` key, so a step only the mode runs needs the user to unbind that key. `a%` goes too, for the percent step.
 const MEDIA_MODE_ONLY = compiled({ ...empty_config(), keymap: { normal: { am: null, "a%": null } } } as never);
 const SEEK_UP = (count?: number): BoundInvocation => ({ id: "media.act", args: { action: "seek", value: "up" }, ...(count !== undefined && { count }) });
 const LEAVE: BoundInvocation = { id: "mode.escape" };
@@ -394,10 +394,14 @@ test("a step a normal key runs natively stays a normal step, the media keys incl
   const { run, calls, kinds, place } = module_world({ hello: MODE_HELLO });
   assert.deepEqual(await run(SEEK_UP(3), place()), { ok: true });
   assert.deepEqual(await run({ id: "media.act", args: { action: "enter" } }, place()), { ok: true });
-  assert.deepEqual(kinds, [REPLAY_STEP_KIND, REPLAY_STEP_KIND]);
+  assert.deepEqual(await run({ id: "media.act", args: { action: "seek", value: "percent" }, count: 40 }, place()), { ok: true });
+  assert.deepEqual(await run(MUTE, place()), { ok: true });
+  assert.deepEqual(kinds, [REPLAY_STEP_KIND, REPLAY_STEP_KIND, REPLAY_STEP_KIND, REPLAY_STEP_KIND]);
   assert.deepEqual(calls, [
     { tab_id: LOCKED_TAB, keys: "a l", count: 3 },
     { tab_id: LOCKED_TAB, keys: "a a", count: 0 },
+    { tab_id: LOCKED_TAB, keys: "a %", count: 40 },
+    { tab_id: LOCKED_TAB, keys: "a m", count: 0 },
   ]);
 });
 
