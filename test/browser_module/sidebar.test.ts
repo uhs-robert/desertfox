@@ -178,7 +178,7 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
   Object.assign(win.gBrowser, {
     tabContainer: tab_container,
     removeTab: (each: unknown) => removed.push(each),
-    removeTabs: (list: unknown[]) => removed.push(...list),
+    removeTabs: () => assert.fail("removeTabs animates, and the extension counts a tab that closes that way as shown"),
     getBrowserContainer: (each: unknown) => containers.get(each),
   });
   firefox.Services.wm = { getEnumerator: () => [win] };
@@ -209,6 +209,15 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
     while (timers.length > 0) timers.splice(0).forEach((run) => run());
   };
   return { firefox, win, fake, main_doc, panel_doc, page, tab, container_of, strip_tabs, label, group, tab_container, strip_events, removed, all_tabs_panel, typed, timers, run_timers, focus, press, root, own, watchers };
+}
+
+// A tab that the window's tabbrowser knows, so a panel row's close finds its window.
+type FakeTabOf = { localName: string; linkedBrowser: object; hidden: boolean; closing: boolean; isConnected: boolean };
+function tab_in(gBrowser: Record<string, unknown>, more: Partial<FakeTabOf> = {}, node: object = {}): FakeTabOf {
+  const tab = Object.assign(node, { localName: "tab", linkedBrowser: {}, hidden: false, closing: false, isConnected: true, ...more });
+  const known = gBrowser["getTabForBrowser"] as ((browser: unknown) => unknown) | undefined;
+  gBrowser["getTabForBrowser"] = (browser: unknown) => (browser === tab.linkedBrowser ? tab : known?.(browser));
+  return tab;
 }
 
 const panel_row = (doc: FakeDocument, more: Partial<FakeNode> = {}) => make_node(doc, "sidebar-tab-row", { attributes: { tabindex: "0" }, ...more });
@@ -435,7 +444,7 @@ test("gg needs both keys: a g then another key runs that key alone, and Escape, 
 
 test("d closes the open tabs row's tab, and is left alone in history and bookmarks", () => {
   const open_tabs = setup({ panel_url: OPEN_TABS_URL });
-  const row_tab = { localName: "tab" };
+  const row_tab = tab_in(open_tabs.win.gBrowser);
   const row = panel_row(open_tabs.panel_doc, { tabElement: row_tab });
   const cell = make_node(open_tabs.panel_doc, "button", { parentElement: row });
   open_tabs.focus(cell);
@@ -2525,7 +2534,7 @@ test("a count before l and h repeats them, and before G, gg, Enter and d it is d
 
 test("in the open tabs panel a count before d closes one tab", () => {
   const env = setup({ panel_url: OPEN_TABS_URL });
-  const tab_element = { localName: "tab" };
+  const tab_element = tab_in(env.win.gBrowser);
   const row = panel_row(env.panel_doc, { tabElement: tab_element } as Partial<FakeNode>);
   env.focus(row);
   press_all(env.press, "3d");
@@ -2973,10 +2982,10 @@ test("a request for a tab that is gone, a horizontal strip or an unknown window 
   assert.deepEqual([reply.ok, reply.error], [false, "The vertical tab strip is not on"]);
 });
 
-// The two texts of an extension that does not know `strip_find.ask`, read from the real sources: the message list check, and the background's reply for a listed kind with no handler.
-async function unknown_kind_texts(): Promise<[string, string]> {
-  const ask = { v: 1, id: "n1", kind: "strip_find.ask", args: { tab_id: 1 } };
-  const without_ask = Object.fromEntries(Object.entries(MODULE_TO_EXTENSION_KINDS).filter(([kind]) => kind !== "strip_find.ask"));
+// The two texts of an extension that does not know the kind of an ask, read from the real sources: the message list check, and the background's reply for a listed kind with no handler.
+async function unknown_kind_texts(asked = "strip_find.ask"): Promise<[string, string]> {
+  const ask = { v: 1, id: "n1", kind: asked, args: { tab_id: 1 } };
+  const without_ask = Object.fromEntries(Object.entries(MODULE_TO_EXTENSION_KINDS).filter(([kind]) => kind !== asked));
   const checked = validate_message_list([ask], without_ask, Date.now());
   assert.ok(checked.ok);
   const data = new Map<string, unknown>([[BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, [ask]]]);
@@ -3050,6 +3059,210 @@ test("the module says the strip find in its hello, and a window that closes drop
   (own as unknown as { fire(type: string, event: unknown): void }).fire("unload", {});
   assert.deepEqual(marks(), ["", "", ""]);
   assert.ok(win);
+});
+
+// ---- `d` on the last shown tab of a window that hides others.
+
+// A strip whose tab `c` is the only shown one. `panel` puts the focus on its open tabs row instead.
+function close_setup({ panel = false, ...options }: Parameters<typeof setup>[0] & { panel?: boolean } = {}) {
+  const env = setup(panel ? { panel_url: OPEN_TABS_URL, ...options } : { vertical: true, ...options });
+  const [a, b, c] = env.strip_tabs.map((node) => tab_in(env.win.gBrowser, { hidden: true }, node)) as unknown as [FakeNode, FakeNode, FakeNode];
+  c.hidden = false;
+  env.win.gBrowser["tabs"] = [a, b, c];
+  env.win.gBrowser.selectedTab = c;
+  env.tab_container.ariaFocusableItems = [c];
+  env.focus(panel ? panel_row(env.panel_doc, { tabElement: c }) : c);
+  const sent = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as Sent[]).filter((message) => message.kind === "tab_close.ask");
+  const asked_ids = () => sent().map((message) => message.args);
+  async function answer(reply: { ok: boolean; error?: string }) {
+    const list = (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as unknown[]).slice(-10);
+    env.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, sent_at: Date.now(), reply_to: sent().at(-1)!.id, ...reply }]);
+    await settle();
+    await settle();
+  }
+  const logged = () => env.firefox.errors.filter((line) => line.includes("the close of a last tab"));
+  return { ...env, a, b, c, asked_ids, answer, logged };
+}
+
+for (const panel of [false, true]) {
+  const place = panel ? "an open tabs row" : "the strip";
+
+  test(`d on ${place} of the last shown tab sends its id alone and closes nothing, also after the ok`, async () => {
+    const { press, asked_ids, removed, answer, firefox, c, logged } = close_setup({ panel });
+    assert.ok(press("d").prevented);
+    assert.deepEqual(asked_ids(), [{ tab_id: firefox.tab_id_of(c) }]);
+    await answer({ ok: true });
+    assert.deepEqual([removed, logged()], [[], []]);
+  });
+
+  test(`d on ${place} of the last shown tab closes it natively for an extension that does not know the ask, by either real text`, async () => {
+    for (const error of await unknown_kind_texts("tab_close.ask")) {
+      const { press, removed, answer, c } = close_setup({ panel });
+      press("d");
+      assert.deepEqual(removed, []);
+      await answer({ ok: false, error });
+      assert.deepEqual(removed, [c], error);
+    }
+  });
+}
+
+test("after the ok the strip's selected tab takes a focus that the closed tab lost, and no focus the user moved", async () => {
+  const lost = close_setup();
+  lost.press("d");
+  lost.win.gBrowser.selectedTab = lost.a;
+  lost.main_doc.activeElement = make_node(lost.main_doc, "body");
+  (lost.main_doc.commandDispatcher as { focusedElement: unknown }).focusedElement = null;
+  await lost.answer({ ok: true });
+  assert.equal(lost.a.focused, 1);
+  const moved = close_setup();
+  moved.press("d");
+  moved.win.gBrowser.selectedTab = moved.a;
+  moved.focus(moved.page);
+  await moved.answer({ ok: true });
+  assert.equal(moved.a.focused, 0);
+});
+
+test("any other failed reply closes nothing and is logged once per text, and no reply closes nothing", async () => {
+  const { press, removed, answer, logged } = close_setup();
+  for (const error of ["the request is too old", "the request failed", "the request failed", "the module shut down", "Workspaces are off in private windows"]) {
+    press("d");
+    await answer({ ok: false, error });
+  }
+  press("d");
+  await settle();
+  assert.deepEqual(removed, []);
+  assert.deepEqual(logged().map((line) => line.split(": ").at(-1)), ["the request is too old", "the request failed", "the module shut down", "Workspaces are off in private windows"]);
+});
+
+test("an ask that reaches nothing closes nothing, and a fresh d asks again", async () => {
+  const { press, removed, logged, asked_ids, c } = close_setup({ core_patch: (source) => source.replace("      send(kind, args = {}, on_reply = undefined) {", '      send(kind, args = {}, on_reply = undefined) {\n        if (globalThis.unsent_left-- > 0) return { ok: false, problem: "the module or DesertFox is off" };').replace('"use strict";', '"use strict";\n  globalThis.unsent_left = 1;') });
+  assert.ok(press("d").prevented);
+  assert.deepEqual([removed, asked_ids(), logged().length], [[], [], 1]);
+  press("d");
+  assert.deepEqual([removed, asked_ids().length], [[], 1]);
+  assert.ok(c);
+});
+
+test("a tab that closed before the unknown kind's reply is not closed again", async () => {
+  const [error] = await unknown_kind_texts("tab_close.ask");
+  for (const patch of [{ closing: true }, { isConnected: false }]) {
+    const { press, removed, answer, c } = close_setup();
+    press("d");
+    Object.assign(c, patch);
+    await answer({ ok: false, error });
+    assert.deepEqual(removed, [], JSON.stringify(patch));
+  }
+});
+
+test("a window that shows or hides no other tab, a private window and a tab already closing close natively with no ask", () => {
+  const ways: [string, (env: ReturnType<typeof close_setup>) => void][] = [
+    ["another shown tab", ({ a }) => (a.hidden = false)],
+    ["no hidden tab", ({ win, c }) => (win.gBrowser["tabs"] = [c])],
+    ["only closing hidden tabs", ({ a, b }) => ((a.closing = true), (b.closing = true))],
+    ["a private window", ({ c }) => Object.assign(c.linkedBrowser as object, { private_browser: true })],
+    ["the tab is closing", ({ c }) => (c.closing = true)],
+  ];
+  for (const [name, change] of ways) {
+    const env = close_setup();
+    change(env);
+    assert.ok(env.press("d").prevented, name);
+    assert.deepEqual([env.removed, env.asked_ids()], [[env.c], []], name);
+  }
+});
+
+test("a shown tab that is closing already does not count as shown", () => {
+  const { press, a, removed, asked_ids } = close_setup();
+  Object.assign(a, { hidden: false, closing: true });
+  press("d");
+  assert.deepEqual([removed, asked_ids().length], [[], 1]);
+});
+
+test("the repeats of a d that asked are taken and dropped, with the focus in the strip or gone to the page, before and after the reply", async () => {
+  const { press, focus, page, a, b, c, removed, asked_ids, answer, win, tab_container } = close_setup();
+  press("d");
+  for (let repeat = 0; repeat < 3; repeat++) assert.ok(press("d", { repeat: true }).stopped);
+  await answer({ ok: true });
+  // The other workspace shows, and the closed tab is gone.
+  Object.assign(a, { hidden: false });
+  Object.assign(b, { hidden: false });
+  win.gBrowser["tabs"] = [a, b];
+  win.gBrowser.selectedTab = b;
+  tab_container.ariaFocusableItems = [a, b];
+  focus(b);
+  assert.ok(press("d", { repeat: true }).prevented);
+  focus(page);
+  assert.ok(press("d", { repeat: true }).prevented, "a repeat reached the page of the workspace shown next");
+  assert.deepEqual([removed, asked_ids().length], [[], 1]);
+  focus(b);
+  press("d");
+  assert.deepEqual(removed, [b], "a fresh d did not act on the workspace shown next");
+  press("d", { repeat: true });
+  assert.equal(removed.length, 2, "a held d that asked nothing stopped");
+  assert.ok(c);
+});
+
+test("a fresh d while the ask has no reply asks again, and another fresh key ends the drop", () => {
+  const { press, asked_ids, removed } = close_setup();
+  press("d");
+  press("d");
+  assert.equal(asked_ids().length, 2);
+  press("j");
+  press("d", { repeat: true });
+  assert.equal(asked_ids().length, 3);
+  assert.deepEqual(removed, []);
+});
+
+test("a two-key close row drops the repeats of its last key alone", () => {
+  const { press, asked_ids } = close_setup({ written: state({ sidebar_keys: [...SIDEBAR_KEYS.filter(({ id }) => id !== "sidebar.close_item"), { keys: ["x", "d"], id: "sidebar.close_item" }] }) });
+  press("x");
+  press("d");
+  assert.equal(asked_ids().length, 1);
+  assert.ok(press("d", { repeat: true }).stopped);
+  press("x");
+  press("d");
+  assert.equal(asked_ids().length, 2);
+});
+
+// A second window in the process, whose tabbrowser holds `tabs`.
+function other_window(env: ReturnType<typeof setup>, tabs: Partial<FakeTabOf>[]) {
+  const removed: unknown[] = [];
+  const gBrowser: Record<string, unknown> = { removeTab: (each: unknown) => removed.push(each) };
+  const held = tabs.map((more) => tab_in(gBrowser, more));
+  gBrowser["tabs"] = held;
+  env.firefox.Services.wm = { getEnumerator: () => [env.win, { closed: false, gBrowser }] };
+  return { removed, held };
+}
+
+test("d on an open tabs row of another window closes the tab in that window", () => {
+  const env = close_setup({ panel: true });
+  const other = other_window(env, [{}, {}]);
+  env.focus(panel_row(env.panel_doc, { tabElement: other.held[1] }));
+  assert.ok(env.press("d").prevented);
+  assert.deepEqual([env.removed, other.removed, env.asked_ids()], [[], [other.held[1]], []], "the panel's own window decided the close");
+});
+
+test("d on an open tabs row of another window's last shown tab asks for that tab, and the unknown kind's reply closes it there", async () => {
+  const env = close_setup({ panel: true });
+  const other = other_window(env, [{ hidden: true }, {}]);
+  env.focus(panel_row(env.panel_doc, { tabElement: other.held[1] }));
+  env.press("d");
+  assert.deepEqual([env.removed, other.removed, env.asked_ids()], [[], [], [{ tab_id: env.firefox.tab_id_of(other.held[1]) }]]);
+  await env.answer({ ok: false, error: (await unknown_kind_texts("tab_close.ask"))[0] });
+  assert.deepEqual([env.removed, other.removed], [[], [other.held[1]]]);
+});
+
+test("d on a row whose tab no open window holds goes on to Firefox", () => {
+  const env = close_setup({ panel: true });
+  env.focus(panel_row(env.panel_doc, { tabElement: { localName: "tab", linkedBrowser: {} } }));
+  assert.equal(env.press("d").prevented, false);
+  assert.deepEqual([env.removed, env.asked_ids()], [[], []]);
+});
+
+test("with the module's pref off d is not taken, asks nothing and closes nothing", () => {
+  const { firefox, press, removed, asked_ids } = close_setup();
+  firefox.set_pref(false);
+  assert.equal(press("d").prevented, false);
+  assert.deepEqual([removed, asked_ids()], [[], []]);
 });
 
 // ---- The marks in the vertical strip: Space, J, K, Escape and the tab keys that act on the marks.

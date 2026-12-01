@@ -1277,6 +1277,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   "strip_find.ask": { args: { tab_id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The user typed n or N in the strip. `result` is the Finder's code (0 found, 1 none, 2 wrapped), `current` the place of the focused match and `total` the count of matches. The extension shows the same toast as a page find. A push: it presses no key.
   "strip_find.report": { args: { tab_id: "int", result: "int", current: "int", total: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
+  // The user typed `sidebar.close_item` on a tab whose close would take the window and its hidden tabs. `tab_id` is that tab, read by chrome. The extension shows another workspace and closes the tab itself. The module closes the tab only when the reply says that the kind is unknown.
+  "tab_close.ask": { args: { tab_id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The user typed a hint key on one of Firefox's own pages that the module labels. `start` is a token the module made for that key, as for `chrome_hints.want`. `keys` holds the tokens of the hint leaf's path, joined by one space, and `count` the typed count or 0, which a page session ignores. The extension matches the keys against its own tree and names the action, or refuses. The session's targets, keys and end come on the chrome_hints rows.
   "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: RUN_BYTES },
   // The module's caret or visual mode of a tab changed (`normal` when it ended). The extension shows it in the bar's badge for a tab with no DesertFox page code, and forgets it when the tab closes.

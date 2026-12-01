@@ -240,10 +240,41 @@
       return true;
     };
 
-    function strip_close(win) {
+    // ---- The close of `d`. The extension owns the rule of the last shown tab, so it closes the tab whose close makes Firefox close the window with the tabs of its hidden workspaces.
+
+    // Counted as Firefox counts a window's last tab: a hidden tab and a tab already closing do not show. A private window has no workspaces, and no id of it leaves the module.
+    function close_takes_hidden_tabs(win, tab) {
+      const others = [...(win.gBrowser.tabs ?? [])].filter((each) => each !== tab && !each.closing);
+      return !tab.closing && others.length > 0 && others.every((each) => each.hidden) && !PrivateBrowsingUtils.isBrowserPrivate(tab.linkedBrowser);
+    }
+
+    // `keys_win` is the window the key was typed in, and `tab_win` the one that holds the tab.
+    // Never `removeTabs`, which animates: the extension counts a tab that closes with an animation as shown, and a `d` on the last one in that moment would take the window.
+    // `on_ended` runs once the extension has answered that it closes the tab.
+    function close_tab(keys_win, tab_win, tab, keys, on_ended = () => undefined) {
+      const close_natively = () => tab_win.gBrowser.removeTab(tab);
+      if (!close_takes_hidden_tabs(tab_win, tab)) return close_natively();
+      const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(tab);
+      const sent = core.send("tab_close.ask", { tab_id }, (reply) => {
+        if (reply.ok) return on_ended();
+        if (!KIND_UNKNOWN.has(reply.error)) core.log_once(`the close of a last tab was refused: ${reply.error}`);
+        else if (tab.isConnected && !tab.closing) close_natively();
+      });
+      if (!sent.ok) core.log_once(`the close of a last tab was not sent: ${sent.problem}`);
+      records.get(keys_win).close_spent = keys.at(-1);
+    }
+
+    // Firefox hands the strip's focus on when it selects another tab, but only once it has switched. When the closed tab goes first, its focus goes to nothing, and the keys with it.
+    function keep_focus_in_strip(win) {
+      const { selectedTab } = win.gBrowser;
+      // Not the core's `focused_element`, which names the body of a window that has lost its focus.
+      if (!win.document.commandDispatcher.focusedElement && has_function(selectedTab, "focus")) selectedTab.focus();
+    }
+
+    function strip_close(win, _place, keys) {
       const where = strip_items(win);
       if (!where || !is_tab(where.current) || !has_function(win.gBrowser, "removeTab")) return false;
-      win.gBrowser.removeTab(where.current);
+      close_tab(win, win, where.current, keys, () => keep_focus_in_strip(win));
       return true;
     }
 
@@ -476,8 +507,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     };
 
     // The two replies of an extension that does not know the kind: the message list check refuses a kind off its list, and the background answers a listed kind with no handler. Pinned against both sources in test/browser_module/sidebar.test.ts.
-    const KIND_NOT_LISTED = "the kind is not on the allow list";
-    const KIND_NO_HANDLER = "no handler for this kind";
+    const KIND_UNKNOWN = new Set(["the kind is not on the allow list", "no handler for this kind"]);
 
     // `/`: the extension opens the line. Only an extension that does not know the kind gets the all tabs panel, since a panel would show beside a command line the extension may have opened. Any other failed reply opens nothing here and the console log holds its error. A send that reached nothing opens the panel too.
     function strip_filter(win) {
@@ -485,7 +515,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
       const sent = core.send("strip_find.ask", { tab_id }, (reply) => {
         if (reply.ok) return;
-        if (reply.error === KIND_NOT_LISTED || reply.error === KIND_NO_HANDLER) all_tabs_panel(win);
+        if (KIND_UNKNOWN.has(reply.error)) all_tabs_panel(win);
         else core.log_once(`the strip find was refused: ${reply.error}`);
       });
       return sent.ok || all_tabs_panel(win);
@@ -498,13 +528,17 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       return true;
     }
 
+    // The panel lists the tabs of every window. Found through the windows, as desertfox-page-links.js does: `tab.ownerGlobal` hides `gBrowser` from the sandbox on some versions and is undefined on others.
+    const window_of = (tab) => [...Services.wm.getEnumerator(BROWSER)].find((each) => !each.closed && has_function(each.gBrowser, "removeTab") && each.gBrowser.getTabForBrowser(tab.linkedBrowser) === tab);
+
     // An open tabs row holds its tab as `tabElement`.
-    function panel_close(win, place) {
+    function panel_close(win, place, keys) {
       let row = deep_active(place.doc);
       while (row && !row.tabElement) row = composed_parent(row);
       const tab = row?.tabElement;
-      if (!tab || !has_function(win.gBrowser, "removeTabs")) return false;
-      win.gBrowser.removeTabs([tab]);
+      const tab_win = tab && window_of(tab);
+      if (!tab_win) return false;
+      close_tab(win, tab_win, tab, keys);
       return true;
     }
 
@@ -1221,6 +1255,13 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     function on_key(win, record, event) {
       if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing) return;
+      // The auto-repeat of a `d` that ended a workspace, wherever the focus went: it must not close the tabs of the workspace shown next.
+      if (!event.repeat) record.close_spent = undefined;
+      else if (record.close_spent !== undefined && core.token_of(event) === record.close_spent) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       // A key after the switch is the user's next move, such as an Escape to the page, which no pull back must undo.
       focus_after_switch.delete(win);
       const once = onces.get(win);
@@ -1327,7 +1368,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
-      const record = { pending: undefined, hint_held: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined };
+      const record = { pending: undefined, hint_held: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined, close_spent: undefined };
       records.set(win, record);
       const guarded = (handler) => (event) => {
         try {
