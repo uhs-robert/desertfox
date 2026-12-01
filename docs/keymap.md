@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 628 (normal 309, media 26, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 640 (normal 320, media 27, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -133,18 +133,29 @@ bound: 628 (normal 309, media 26, item 26, item_visual 18, tab_visual 22, grab 1
 | `gx$` | `tab.close --all-after` | Close tabs after this one | yes |
 | `u` | `tab.undo_close` | Reopen closed tab | yes |
 | `<A-m>` | `tab.mute` | Toggle mute | yes |
-| `am` | `tab.mute` | Toggle mute | yes |
-| `aa` | `media enter` | Start media mode | yes |
-| `ap` | `media play_pause` | Play or pause | yes |
-| `as` | `media speed up` | Speed up | yes |
-| `aS` | `media speed down` | Slow down | yes |
-| `ar` | `media speed reset` | Reset speed | yes |
-| `av` | `media volume up` | Volume up | yes |
-| `aV` | `media volume down` | Volume down | yes |
-| `al` | `media seek up` | Seek forward | yes |
+| `a0` | `media seek reset` | Seek to the start | yes |
+| `aF` | `media fullscreen` | Toggle fullscreen | yes |
 | `ah` | `media seek down` | Seek back | yes |
+| `al` | `media seek up` | Seek forward | yes |
+| `a$` | `media seek end` | Seek to the end | yes |
+| `a%` | `media seek percent` | Seek to a percent, as 50% | yes |
+| `aH` | `media skip previous` | Previous video | yes |
+| `aL` | `media skip next` | Next video | yes |
+| `aj` | `media volume down` | Volume down | yes |
+| `ak` | `media volume up` | Volume up | yes |
+| `a<` | `media speed down` | Slow down | yes |
+| `a>` | `media speed up` | Speed up | yes |
+| `a=` | `media speed reset` | Reset speed | yes |
+| `ac` | `media captions` | Toggle captions | yes |
+| `a,` | `media frame down` | Previous frame | yes |
+| `a.` | `media frame up` | Next frame | yes |
+| `am` | `media mute` | Mute or unmute the video | yes |
+| `ap` | `media play_pause` | Play or pause | yes |
 | `aP` | `media pip` | Toggle picture-in-picture | yes |
-| `af` | `media fullscreen` | Toggle fullscreen | yes |
+| `aq` | `cmdline.open --text='media quality '` | Pick the quality | yes |
+| `ar` | `media loop` | Toggle loop | yes |
+| `ai` | `media info` | Show the time, speed, quality and volume | yes |
+| `aa` | `media enter` | Start media mode | yes |
 | `A` | `cmdline.open --text='media '` | Media command | yes |
 | `tt` | `open --tab` (prompts) | Open URL | yes |
 | `tT` | `tab` (prompts) | Switch tab | yes |
@@ -403,12 +414,13 @@ Which-key group names:
 | `c` | `media captions` | Toggle captions |
 | `,` | `media frame down` | Previous frame |
 | `.` | `media frame up` | Next frame |
-| `m` | `media mute` | Mute or unmute |
-| `<Space>` | `media play_pause` | Play or pause |
-| `p` | `media pip` | Toggle picture-in-picture |
+| `m` | `media mute` | Mute or unmute the video |
+| `p` | `media play_pause` | Play or pause |
+| `P` | `media pip` | Toggle picture-in-picture |
 | `q` | `cmdline.open --text='media quality '` | Pick the quality |
 | `r` | `media loop` | Toggle loop |
 | `i` | `media info` | Show the time, speed, quality and volume |
+| `<Space>` | `media play_pause` | Play or pause |
 
 Of normal mode, only `f`, `:`, `A`, `;M`, `;m` and `;ym` also work here: each runs as in normal mode. A key of normal mode comes here only when each command of the key runs in media mode.
 

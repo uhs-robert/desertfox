@@ -66,6 +66,35 @@ const PICK_LIST: KeyBinding = [{ id: "hint.run", args: { filter: "lists" }, labe
 // `wm` in normal mode and in the tab range.
 const SEND_LABEL = "Move the tabs to a workspace";
 
+const media_action = (action: string, value?: string, label?: string) => ({ id: "media.act", args: { action, ...(value === undefined ? {} : { value }) }, ...(label === undefined ? {} : { label }) });
+
+// The one list of media keys. Media mode binds each key as it stands. The normal `a` group binds each behind `a` (`MEDIA_GROUP`), so `a` and a key does what the key does in the mode. Space is the mode's own: after `a` it holds the group instead. Add a control here and both get it.
+const MEDIA_CONTROLS: ModeBindings = {
+  F: media_action("fullscreen", undefined, "Toggle fullscreen"),
+  h: media_action("seek", "down", "Seek back"),
+  l: media_action("seek", "up", "Seek forward"),
+  "0": media_action("seek", "reset", "Seek to the start"),
+  $: media_action("seek", "end", "Seek to the end"),
+  "%": media_action("seek", "percent", "Seek to a percent, as 50%"),
+  H: media_action("skip", "previous", "Previous video"),
+  L: media_action("skip", "next", "Next video"),
+  j: media_action("volume", "down", "Volume down"),
+  k: media_action("volume", "up", "Volume up"),
+  "<": media_action("speed", "down", "Slow down"),
+  ">": media_action("speed", "up", "Speed up"),
+  "=": media_action("speed", "reset", "Reset speed"),
+  c: media_action("captions", undefined, "Toggle captions"),
+  ",": media_action("frame", "down", "Previous frame"),
+  ".": media_action("frame", "up", "Next frame"),
+  m: media_action("mute", undefined, "Mute or unmute the video"),
+  p: media_action("play_pause", undefined, "Play or pause"),
+  P: media_action("pip", undefined, "Toggle picture-in-picture"),
+  q: { id: "cmdline.open", args: { text: "media quality " }, label: "Pick the quality" },
+  r: media_action("loop", undefined, "Toggle loop"),
+  i: media_action("info", undefined, "Show the time, speed, quality and volume"),
+};
+const MEDIA_GROUP: ModeBindings = Object.fromEntries(Object.entries(MEDIA_CONTROLS).map(([key, binding]) => [`a${key}`, binding]));
+
 const BASE_SECTIONS: KeymapConfig = {
   // `s//` and `S//`: search the current site with the built-in `site` engine. Only the shipped keymap may use the letter `/`: the build refuses it in a user file.
   site_keys: { "/": ["site"] },
@@ -233,19 +262,9 @@ const BASE_SECTIONS: KeymapConfig = {
     u: { id: "tab.undo_close" },
     "<A-m>": { id: "tab.mute" },
 
-    // The a group works on the page's video and audio, in every frame. `A` types the rest of a media command.
-    am: { id: "tab.mute" },
+    // The a group is the media mode's keys behind `a` (`MEDIA_CONTROLS`). `aa` starts the mode, and `A` types the rest of a media command.
+    ...MEDIA_GROUP,
     aa: { id: "media.act", args: { action: "enter" }, label: "Start media mode" },
-    ap: { id: "media.act", args: { action: "play_pause" }, label: "Play or pause" },
-    as: { id: "media.act", args: { action: "speed", value: "up" }, label: "Speed up" },
-    aS: { id: "media.act", args: { action: "speed", value: "down" }, label: "Slow down" },
-    ar: { id: "media.act", args: { action: "speed", value: "reset" }, label: "Reset speed" },
-    av: { id: "media.act", args: { action: "volume", value: "up" }, label: "Volume up" },
-    aV: { id: "media.act", args: { action: "volume", value: "down" }, label: "Volume down" },
-    al: { id: "media.act", args: { action: "seek", value: "up" }, label: "Seek forward" },
-    ah: { id: "media.act", args: { action: "seek", value: "down" }, label: "Seek back" },
-    aP: { id: "media.act", args: { action: "pip" }, label: "Toggle picture-in-picture" },
-    af: { id: "media.act", args: { action: "fullscreen" }, label: "Toggle fullscreen" },
     A: { id: "cmdline.open", args: { text: "media " }, label: "Media command" },
 
     // The t group works on tabs. Plain `t` is only a prefix.
@@ -540,36 +559,14 @@ const BASE_SECTIONS: KeymapConfig = {
   },
 };
 
-const media_action = (action: string, value?: string, label?: string) => ({ id: "media.act", args: { action, ...(value === undefined ? {} : { value }) }, ...(label === undefined ? {} : { label }) });
-
 // The keys of the media mode. Of normal mode it takes only `MEDIA_KEYS_OF_NORMAL`, whose commands run in media mode, so a hint or `:media quality` never leaves it. Everything else of normal mode stays out of reach, a key the user binds there included. A taken key can make a free letter a prefix (`;` for `;M`), and then that letter no longer reaches the page. A digit is a count (`5l`), except `0`, which is the start unless a count is under way.
 const MEDIA_KEYS: ModeBindings = {
   "<Escape>": { id: "mode.escape" },
   "<C-[>": { id: "mode.escape" },
   "?": { id: "help.whichkey", label: "Show the keys" },
   "<A-?>": { id: "help.whichkey", label: "Show the keys" },
-  F: media_action("fullscreen", undefined, "Toggle fullscreen"),
-  h: media_action("seek", "down", "Seek back"),
-  l: media_action("seek", "up", "Seek forward"),
-  "0": media_action("seek", "reset", "Seek to the start"),
-  $: media_action("seek", "end", "Seek to the end"),
-  "%": media_action("seek", "percent", "Seek to a percent, as 50%"),
-  H: media_action("skip", "previous", "Previous video"),
-  L: media_action("skip", "next", "Next video"),
-  j: media_action("volume", "down", "Volume down"),
-  k: media_action("volume", "up", "Volume up"),
-  "<": media_action("speed", "down", "Slow down"),
-  ">": media_action("speed", "up", "Speed up"),
-  "=": media_action("speed", "reset", "Reset speed"),
-  c: media_action("captions", undefined, "Toggle captions"),
-  ",": media_action("frame", "down", "Previous frame"),
-  ".": media_action("frame", "up", "Next frame"),
-  m: media_action("mute", undefined, "Mute or unmute"),
+  ...MEDIA_CONTROLS,
   "<Space>": media_action("play_pause", undefined, "Play or pause"),
-  p: media_action("pip", undefined, "Toggle picture-in-picture"),
-  q: { id: "cmdline.open", args: { text: "media quality " }, label: "Pick the quality" },
-  r: media_action("loop", undefined, "Toggle loop"),
-  i: media_action("info", undefined, "Show the time, speed, quality and volume"),
 };
 
 // The keys of item mode, which walks the list or grid of items that the finder reads (`src/content/item/finder.ts`). A site row binds the same keys with its own item selector in its `item` keymap. With no list on the page, j, k, h, l, gg and G scroll as the plain keys do. It takes the normal keys whose commands run in item mode (`MODE_PARENTS`), and any other key goes to the page. A taken key can make a free letter a prefix (`t` for `t0`), and then that letter no longer reaches the page. Media mode started here returns to item mode on Escape. The hints label the whole page, with the current item's targets first. `I` picks another list. `zt`, `zz` and `zb` go back to the current item and then scroll it to the top, middle or bottom.

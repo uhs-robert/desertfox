@@ -1,4 +1,4 @@
-// The one-shot media keys on locked pages (browser_module/desertfox-media.js): on a restricted host (a test host that network.dns.localDomains points at this piece's server) ap plays a video with sound, which Firefox allows only from user input, and as, aV, al, aP, af, ]v, ;m and ;ym act on the page's media.
+// The one-shot media keys on locked pages (browser_module/desertfox-media.js): on a restricted host (a test host that network.dns.localDomains points at this piece's server) ap plays a video with sound, which Firefox allows only from user input, and a>, aj, al, aP, aF, ]v, ;m and ;ym act on the page's media.
 // Reader View runs DesertFox's page code, which cannot reach the video, so ap there goes through the module too.
 // The media mode (aa, ;M) runs on the restricted host from the module's key claim: its keys act, a hint key from the mode keeps it, the normal keys outside its list reach the page, and Escape, a tab switch, a load and the last video leaving the page end it with nothing left claimed.
 // A macro records the mode's keys there (`macro.mode_step`) and replays them in the mode (`macro.mode_replay_step`).
@@ -182,13 +182,13 @@ export async function run_cases(context) {
     await poll_until("the video to pause", async () => (await video("sound")).paused === true, { timeout_ms: 5000 });
   });
 
-  await tab_case("as, aV and al step the speed, the volume and the position, and the bar says each", async () => {
+  await tab_case("a>, aj and al step the speed, the volume and the position, and the bar says each", async () => {
     await open_media();
-    await press_keys("a", "s");
+    await press_keys("a", ">");
     await poll_until("1.05x", async () => (await video("sound")).rate === 1.05, { timeout_ms: 5000 });
     await wait_bar("Speed 1.05x");
     await sleep(300);
-    await press_keys("a", "V");
+    await press_keys("a", "j");
     await poll_until("95% volume", async () => (await video("sound")).volume === 0.95, { timeout_ms: 5000 });
     await wait_bar("Volume 95%");
     await sleep(300);
@@ -208,12 +208,12 @@ export async function run_cases(context) {
     await poll_until("picture-in-picture to close", async () => (await video("picture")).pip === null, { timeout_ms: 8000 });
   });
 
-  await tab_case("af puts the page's video fullscreen, and a second af leaves", async () => {
+  await tab_case("aF puts the page's video fullscreen, and a second aF leaves", async () => {
     await open_media();
-    await press_keys("a", "f");
+    await press_keys("a", "F");
     await poll_until("fullscreen", async () => (await video("sound")).fullscreen !== null, { timeout_ms: 8000 });
     await sleep(500);
-    await press_keys("a", "f");
+    await press_keys("a", "F");
     await poll_until("fullscreen to end", async () => (await video("sound")).fullscreen === null, { timeout_ms: 8000 });
   });
 

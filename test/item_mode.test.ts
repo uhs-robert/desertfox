@@ -165,7 +165,7 @@ test("item mode holds the item keys and, of normal mode, the tab, page scroll, c
   for (const group of ["]", "["]) assert.deepEqual(Object.keys((item.children[group] as { children: object }).children).sort(), [group, "T", "j", "t", "v"].sort(), `${group}${group} and the tab, jump and video keys`);
   const semicolons = (branch: { children: Record<string, unknown> }, prefix: string): string[] => Object.entries(branch.children).flatMap(([key, node]) => ((node as { kind: string }).kind === "branch" ? semicolons(node as never, prefix + key) : [prefix + key]));
   assert.deepEqual(semicolons(item.children[";"] as never, ";").sort(), semicolons(compiled_with().modes.normal!.children[";"] as never, ";").filter((key) => key !== ";fF" && key !== ";fe" && key !== ";c").sort(), "the ; family but the normal-only keys (;fF, ;fe and ;c)");
-  assert.deepEqual(Object.keys((item.children["a"] as { children: object }).children).sort(), ["P", "S", "V", "a", "f", "h", "l", "m", "p", "r", "s", "v"], "the a media group");
+  assert.deepEqual(Object.keys((item.children["a"] as { children: object }).children).sort(), ["$", "%", ",", ".", "0", "<", "=", ">", "F", "H", "L", "P", "a", "c", "h", "i", "j", "k", "l", "m", "p", "q", "r"], "the a media group");
   // `t` is a prefix here now (`t0`, `t$` and the rest come from normal mode), so it no longer goes to the page.
   for (const key of ["o", "x", "d", "y", "p", "u", "q", "m"]) assert.equal(item.children[key], undefined, `${key} goes to the page`);
 });

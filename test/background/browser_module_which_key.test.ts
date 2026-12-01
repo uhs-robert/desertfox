@@ -8,7 +8,7 @@ import { grab_rows_of } from "../../src/background/browser_module_grab_keys.ts";
 import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
 import { item_rows_of } from "../../src/background/browser_module_item_keys.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_CMDLINE_KEY, DEVTOOLS_FLAGGED_KEYS, DEVTOOLS_TOOL_SECOND_KEYS, DEVTOOLS_TREE_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, KEYMAP_MODE_NAMES, LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_ROOT_ROWS, MAX_WHICH_KEY_ROWS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, WHICH_KEY_LIST_MODES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, MEDIA_MODE_ACTIONS, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_CMDLINE_KEY, DEVTOOLS_FLAGGED_KEYS, DEVTOOLS_TOOL_SECOND_KEYS, DEVTOOLS_TREE_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, KEYMAP_MODE_NAMES, LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_ROOT_ROWS, MAX_WHICH_KEY_ROWS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, WHICH_KEY_LIST_MODES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { ModuleState, ScopeTree, WhichKeyLimits, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { resolve_mode_parents } from "../../src/shared/keys/mode_parents.ts";
@@ -360,8 +360,8 @@ test("the state carries the table beside the tree, and a keymap change rewrites 
   const { module, config, state } = setup();
   await module.sync();
   // No hello yet, so the mode keys are not in the tree and not in the table.
-  // Nor `aa`, whose action waits for `hint_media_mode`.
-  const pre_mode_check = (id: string, args: Record<string, unknown> | undefined) => (id === "media.act" && args?.["action"] === "enter" ? undefined : real_check(id, args));
+  // Nor `aa` and the media actions that wait for `hint_media_mode` (`am`, `ac`, `ar`, `ai`, `a,`, `a.`).
+  const pre_mode_check = (id: string, args: Record<string, unknown> | undefined) => (id === "media.act" && MEDIA_MODE_ACTIONS.includes(String(args?.["action"])) ? undefined : real_check(id, args));
   const pre_hello_tree = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, pre_mode_check, native_allowed_by(undefined));
   assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), devtools_table: DEVTOOLS_TREE_KEYS, keymap_modes: keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, [])! }));
   assert.ok(state()?.which_key?.modes?.sidebar?.["g"], "the state's table has no sidebar panels");

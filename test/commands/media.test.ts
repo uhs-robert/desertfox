@@ -45,10 +45,12 @@ test("a count multiplies an up or down step and is refused on every other key of
 
 test("every key of the a group passes the schema, and A opens the line on the media command", () => {
   const group = Object.entries(DEFAULT_KEYMAP.normal ?? {}).filter(([key]) => /^a.$/.test(key));
-  assert.deepEqual(group.map(([key]) => key).sort(), ["aP", "aa", "af", "aS", "aV", "ah", "al", "am", "ap", "ar", "as", "av"].sort());
+  assert.deepEqual(group.map(([key]) => key).sort(), ["aa", "aF", "aP", "ah", "al", "a0", "a$", "a%", "aH", "aL", "aj", "ak", "a<", "a>", "a=", "ac", "a,", "a.", "am", "ap", "aq", "ar", "ai"].sort());
   for (const [key, binding] of group) {
     const step = binding as BoundInvocation;
-    assert.equal(check_args(registry.get(step.id)!, step.args).ok, true, key);
+    // A percent seek takes its count from the key, so the schema needs one here.
+    const counted = step.args?.["value"] === "percent" ? { ...step.args, times: 50 } : step.args;
+    assert.equal(check_args(registry.get(step.id)!, counted).ok, true, key);
   }
   assert.deepEqual(DEFAULT_KEYMAP.normal?.A, { id: "cmdline.open", args: { text: "media " }, label: "Media command" });
   assert.equal(DEFAULT_KEYMAP.group_names?.a, "Media");
@@ -63,7 +65,7 @@ test("seek end and percent pass the schema, percent reads the count, and the new
     assert.deepEqual(typed(`media ${action}`), { ok: true, args: { action } });
     assert.equal(typed(`media ${action} up`).ok, false, action);
   }
-  assert.deepEqual(DEFAULT_KEYMAP.normal?.af, { id: "media.act", args: { action: "fullscreen" }, label: "Toggle fullscreen" });
+  assert.deepEqual(DEFAULT_KEYMAP.normal?.aF, { id: "media.act", args: { action: "fullscreen" }, label: "Toggle fullscreen" });
 });
 
 test("the schema refuses what each action cannot take: a percent seek with no count, speed end and volume percent", () => {
@@ -92,4 +94,21 @@ test("quality takes max, min, auto, a height, up and down, and skip takes next a
   for (const word of ["up", "1080", "max"]) assert.equal(typed(`media skip ${word}`).ok, false, word);
   const counted = check_args(media, apply_count(media, { id: "media.act", args: { action: "quality", value: "down" }, count: 2 }).args);
   assert.deepEqual(counted, { ok: true, args: { action: "quality", value: "down", times: 2 } });
+});
+
+// Media mode's own keys that are not media controls: the mode's exits and key list, and Space, which holds the group after `a`.
+const MODE_ONLY_KEYS = ["<Escape>", "<C-[>", "?", "<A-?>", "<Space>"];
+
+test("every media control of the mode has its a twin in normal mode, and the other way round", () => {
+  const controls = Object.entries(DEFAULT_KEYMAP.media ?? {}).filter(([key]) => !MODE_ONLY_KEYS.includes(key));
+  assert.ok(controls.length >= 20);
+  for (const [key, binding] of controls) assert.deepEqual(DEFAULT_KEYMAP.normal?.[`a${key}`], binding, `a${key}`);
+  const twins = Object.keys(DEFAULT_KEYMAP.normal ?? {}).filter((key) => /^a.$/.test(key) && key !== "aa");
+  assert.deepEqual(twins.sort(), controls.map(([key]) => `a${key}`).sort());
+});
+
+test("p plays or pauses and P toggles picture-in-picture in media mode, as ap and aP do", () => {
+  assert.deepEqual(DEFAULT_KEYMAP.media?.p, { id: "media.act", args: { action: "play_pause" }, label: "Play or pause" });
+  assert.deepEqual(DEFAULT_KEYMAP.media?.P, { id: "media.act", args: { action: "pip" }, label: "Toggle picture-in-picture" });
+  assert.deepEqual(DEFAULT_KEYMAP.media?.["<Space>"], DEFAULT_KEYMAP.media?.p);
 });

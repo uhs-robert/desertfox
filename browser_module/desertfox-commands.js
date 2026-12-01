@@ -149,7 +149,7 @@
     // Caret and visual mode on a parent-process about: page, shown in the bar through `visual.report`. `line` is 1 for line visual mode. A leaf of these goes only to a module whose hello says the `v` hello feature.
     "mode.caret": {},
     "mode.visual": { line: "optional_int" },
-    // The one-shot media keys (`ap`, `as`, `al`, `aP` and the rest), on the top frame of the selected tab. The module scans and acts with the extension's own media code (browser_module/sources/media.js) and says what it did through `notice.show`.
+    // The one-shot media keys (`ap`, `a>`, `al`, `aP` and the rest), on the top frame of the selected tab. The module scans and acts with the extension's own media code (browser_module/sources/media.js) and says what it did through `notice.show`.
     "media.act": { action: "media_action", value: "media_value", times: "optional_int" }
   };
   var CAPTURE_NATIVES = {

@@ -27,7 +27,7 @@ const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
 const tree_of = (keymap: CompiledKeymap) => scope_tree_of(keymap, new Set([...locked_page_command_ids(registry.list()), "hint"]), real_check);
 const pairs = (keys: MediaKeys | undefined) => (keys?.rows ?? []).map((row) => `${row.keys.join(" ")}=${row.action}${row.value ? `:${row.value}` : ""}`);
 
-const DEFAULT_ROWS = ["$=seek:end", "%=seek:percent", ",=frame:down", ".=frame:up", "0=seek:reset", "<=speed:down", "<C-[>=leave", "<Escape>=leave", "<Space>=play_pause", "==speed:reset", ">=speed:up", "F=fullscreen", "H=skip:previous", "L=skip:next", "c=captions", "h=seek:down", "j=volume:down", "k=volume:up", "l=seek:up", "m=mute", "p=pip", "q=quality", "r=loop"];
+const DEFAULT_ROWS = ["$=seek:end", "%=seek:percent", ",=frame:down", ".=frame:up", "0=seek:reset", "<=speed:down", "<C-[>=leave", "<Escape>=leave", "<Space>=play_pause", "==speed:reset", ">=speed:up", "F=fullscreen", "H=skip:previous", "L=skip:next", "P=pip", "c=captions", "h=seek:down", "j=volume:down", "k=volume:up", "l=seek:up", "m=mute", "p=play_pause", "q=quality", "r=loop"];
 
 test("the default keymap gives the media mode its own keys and leaves the hints and the line to the walk as full paths", () => {
   const keymap = compiled();
