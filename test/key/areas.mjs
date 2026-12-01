@@ -134,7 +134,7 @@ export const area_rules = [
   { globs: ["src/content/tab_visual/**", "src/commands/{tab_visual,tab_act}.ts"], areas: ["tabs", "keys", "bundles", "ui"] },
   { globs: ["src/commands/session.ts", "src/background/sessions_transfer.ts"], areas: ["cmdline", "tabs"] },
   { globs: ["src/commands/workspace.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
-  { globs: ["src/background/{workspaces,workspace_browser}.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
+  { globs: ["src/background/{workspaces,workspace_browser,last_tab}.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
   {
     globs: ["src/cmdline/**", "src/commands/history.ts", "src/background/{cmdline_service,rank_index,rank_worker}.ts", "src/shared/completion/**"],
     areas: ["cmdline"],
@@ -239,7 +239,7 @@ const no_effect_globs = [
   // Unit tests and their helpers run no Firefox, and no run imports them. `just build` type-checks them, as `just test` does. The helpers are listed one by one, because a piece can import one (`pane_page.mjs` and `tmp_dir.ts` are not here).
   "test/**/*.test.ts", "host/{test_*,host_under_test}.py",
   "test/{content_sources,import_boundaries,typed_define_types}.ts", "test/{background,browser_module,cmdline,registry}/**",
-  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,history_fixture,keymap_mode_rows,metafile,rank_pipeline,ranked_items,snapshot_page,stub_send,surface_commands,text_origins}.ts",
+  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,held_close,history_fixture,keymap_mode_rows,metafile,rank_pipeline,ranked_items,snapshot_page,stub_send,surface_commands,text_origins}.ts",
   // Scripts that start the key-test code for another purpose: the README demo, the flake loop and the lifecycle probes.
   "test/key/{demo,demo_scenes,flakes,lifecycle_probe}.mjs",
   // Generators and their inputs. `just test` fails when the committed output is stale, and the output has its own rule.

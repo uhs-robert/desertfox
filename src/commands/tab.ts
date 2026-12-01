@@ -10,10 +10,11 @@ import { browser_discard_deps, describe_result, set_unloaded } from "../backgrou
 import type { DiscardDeps, SetUnloadedResult } from "../background/tab_discard.ts";
 import { browser_complete_items_deps, read_tabs } from "../background/complete_items.ts";
 import { get_config } from "../background/config_main.ts";
-import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
+import { counts_as_visible } from "../shared/tab_visible.ts";
 import { shared_last_used_tabs } from "../background/last_used_tab.ts";
 import { ignore_refusal } from "../shared/swallow.ts";
-import { browser_workspaces } from "../background/workspace_browser.ts";
+import { browser_last_tab } from "../background/last_tab.ts";
+import type { BeforeClose } from "../background/last_tab.ts";
 import { best_match } from "../shared/score.ts";
 import { site_key } from "../shared/site_key.ts";
 import { define } from "../shared/registry/builtin.ts";
@@ -56,8 +57,8 @@ export type TabDeps = TabActionDeps & {
   // What `tab.unload` and `tab.load` act through.
   discard: DiscardDeps;
   toast: (ctx: CommandContext, kind: ToastKind, message: string) => Promise<void>;
-  // Shows the workspace used last before a close of every shown tab, so the window stays open. False when the window has no other workspace.
-  show_another_workspace: (window_id: number, closing: readonly number[]) => Promise<boolean>;
+  before_close: BeforeClose;
+  is_closing: (tab_id: number) => boolean;
 };
 
 type UnloadSide = "none" | "all_before" | "all_after" | "site";
@@ -215,38 +216,33 @@ export function make_tab_handlers(deps: TabDeps) {
       const { tabs, current } = await position_of(ctx);
       const visible = tabs.filter(counts_as_visible);
       // A close of the shown workspace's last tabs ends that workspace and keeps the window, as tmux does when a session's last window
-      // closes. With no other workspace the window closes, as Firefox does. A failed switch stops the close, which would take the window.
+      // closes. With no other workspace the window closes, as Firefox does.
       // The close that ends the workspace also ends a count, so `5dd` never closes tabs of the workspace shown next.
-      const close_tabs = async (tab_ids: number[]): Promise<Outcome | undefined> => {
-        // Pinned tabs belong to every workspace, so one that stays keeps the window but not the workspace.
-        const own = visible.filter((tab) => !tab.pinned);
-        const closes_own = own.length > 0 && own.every((tab) => tab_ids.includes(tab.id));
-        const ends_workspace = ctx.window_id !== undefined && tabs.some((tab) => !counts_as_visible(tab)) && (closes_own || closes_every_shown_tab(tabs, tab_ids)) && (await deps.show_another_workspace(ctx.window_id, tab_ids));
-        await deps.remove(tab_ids);
-        return ends_workspace ? { ok: true, cancelled: true } : undefined;
+      // Focus moves to `focus_id` first, so Firefox does not pick the tab it would choose after the close. A tab that is no longer active (the key came from it before a tab switch) leaves focus where it is.
+      const close_tabs = async (tab_ids: number[], focus_id?: number): Promise<Outcome | undefined> => {
+        // A repeat of a close under way does nothing, so it must not move the focus either.
+        if (tab_ids.every(deps.is_closing)) return undefined;
+        if (focus_id !== undefined && current.active) await deps.activate(focus_id);
+        return deps.before_close(ctx.window_id!, tab_ids, async (outcome, fresh_ids) => {
+          await deps.remove(fresh_ids);
+          return outcome === "ends_workspace" ? { ok: true, cancelled: true } : undefined;
+        });
       };
       if (args.side === "site") {
         const closing = site_tabs(visible, current).map((tab) => tab.id);
         // A pinned tab of the site stays open but must not take focus: the focus leaves the site.
         const site = site_key(current.url ?? "").key;
         const outside = nearest_tab(visible, current.index, (tab) => site_key(tab.url ?? "").key !== site);
-        // Focus moves first, as for one tab, so Firefox does not pick its own tab after the close.
-        if (outside && current.active) await deps.activate(outside.id);
-        return close_tabs(closing);
+        return close_tabs(closing, outside?.id);
       }
       if (args.side === "all_before" || args.side === "all_after") {
         return close_tabs(side_tab_ids(visible, current.index, args.side === "all_before" ? "before" : "after"));
       }
       // The other pane takes the focus, as Firefox does for a pair whose tab closes.
       const partner = current.split_id === -1 ? undefined : tabs.find((tab) => tab.split_id === current.split_id && tab.id !== current.id);
-      if (partner) {
-        if (current.active) await deps.activate(partner.id);
-        return close_tabs([current.id]);
-      }
+      if (partner) return close_tabs([current.id], partner.id);
       const neighbor_index = focus_index_after_close(visible.indexOf(current), visible.length, args.side === "focus_previous" ? "previous" : "next");
-      // Focus moves first so Firefox does not pick the tab it would choose after the close. A tab that is no longer active (the key came from it before a tab switch) leaves focus where it is.
-      if (neighbor_index !== undefined && current.active) await activate_at(visible, neighbor_index);
-      return close_tabs([current.id]);
+      return close_tabs([current.id], neighbor_index === undefined ? undefined : visible[neighbor_index]?.id);
     },
     undo_close: async () => {
       if (!(await deps.restore_last_closed_tab())) throw new RuntimeRefusal("no closed tab to restore");
@@ -393,7 +389,8 @@ export const browser_tab_deps: TabDeps = {
   last_used_tab_of: (incognito) => shared_last_used_tabs().previous_of(incognito),
   discard: browser_discard_deps,
   toast: (ctx, kind, message) => show_toast_on_tab(ctx, "tab.unload", message, kind),
-  show_another_workspace: (window_id, closing) => browser_workspaces.show_another(window_id, closing),
+  before_close: browser_last_tab.before_close,
+  is_closing: browser_last_tab.is_closing,
 };
 
 const handlers = make_tab_handlers(browser_tab_deps);

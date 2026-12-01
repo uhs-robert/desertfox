@@ -12,13 +12,13 @@ import type { CopyTabsDeps } from "./copy_tabs.ts";
 import { find_container_store_id, resolve_container_store_id } from "./open_target.ts";
 import type { FindContainerStoreId } from "./open_target.ts";
 import { nearest_tab } from "./tab.ts";
-import { closes_every_shown_tab } from "../shared/tab_visible.ts";
-import { browser_workspaces } from "../background/workspace_browser.ts";
+import { browser_last_tab } from "../background/last_tab.ts";
+import type { BeforeClose } from "../background/last_tab.ts";
 import { tab_visual } from "./tab_visual.ts";
 import { attach_many_tabs } from "./window.ts";
 import { send_tabs_to_workspace } from "./workspace.ts";
 import { NEW_NAME_PATTERN } from "../background/session_store.ts";
-import { counts_as_visible } from "../shared/tab_visible.ts";
+import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
 
 // The most tabs `close` takes at once. A bigger range is refused until a way to confirm exists.
 export const CLOSE_LIMIT = 10;
@@ -38,30 +38,35 @@ export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remov
   copy: (ctx: CommandContext, tab_ids: number[], format: ListFormat) => Promise<void>;
   attach: (ctx: CommandContext, tab_ids: number[]) => Promise<void>;
   bookmark: (ctx: CommandContext, tabs: ActTab[]) => Promise<void>;
-  // Shows the workspace used last before a close of every shown tab, so the window stays open. False when the window has no other workspace.
-  show_another_workspace: (window_id: number, closing: readonly number[]) => Promise<boolean>;
+  before_close: BeforeClose;
   send_to_workspace: (ctx: CommandContext, tab_ids: number[], name: string, options: { follow: boolean; starts: boolean }) => Promise<void>;
 };
 
 export type TabAction = "close" | "pin" | "mute" | "reload" | "copy" | "group" | "attach" | "bookmark" | "reopen" | "workspace" | "workspace_new";
 
 export function make_tab_act_handler(deps: TabActDeps) {
-  // Focus moves to the nearest tab outside the range first, so Firefox does not pick its own. A tab of a collapsed group is a poor target, so it counts only when no other tab is outside, and a hidden tab never takes the focus.
+  // A range of every shown tab ends the shown workspace, and the window shows the one used last. Firefox would close the window.
   async function close(window_id: number, tabs: ActTab[], force: boolean): Promise<void> {
     if (!force && tabs.length > CLOSE_LIMIT) throw new RuntimeRefusal(`Refused to close ${tabs.length} tabs, the limit is ${CLOSE_LIMIT}. Press D, or add --force`);
+    const ids = tabs.map((tab) => tab.id);
+    await deps.before_close(window_id, ids, async (outcome, fresh_ids) => {
+      // The outcome counts other closes under way too, and a range that leaves a shown tab is never refused for those.
+      if (outcome === "closes_window" && closes_every_shown_tab(await deps.window_tabs(window_id), ids)) throw new RuntimeRefusal("The range holds every shown tab in the window, use Wc to close the window");
+      if (outcome !== "ends_workspace") await focus_outside(window_id, tabs);
+      await close_tabs(deps, fresh_ids);
+    });
+  }
+
+  // Firefox picks its own tab after a close unless the focus left first. A tab of a collapsed group is a poor target, so it counts only when no other tab is outside, and a hidden tab never takes the focus.
+  async function focus_outside(window_id: number, tabs: ActTab[]): Promise<void> {
+    const active = tabs.find((tab) => tab.active);
+    if (!active) return;
     const all = await deps.window_tabs(window_id);
     const inside = new Set(tabs.map((tab) => tab.id));
-    const active = tabs.find((tab) => tab.active);
-    // A range of every shown tab ends the shown workspace, and the window shows the one used last. Firefox would close the window.
-    if (closes_every_shown_tab(all, [...inside])) {
-      if (!(await deps.show_another_workspace(window_id, [...inside]))) throw new RuntimeRefusal("The range holds every shown tab in the window, use Wc to close the window");
-    } else if (active) {
-      const collapsed = await deps.collapsed_group_ids(window_id);
-      const outside = (tab: ActTab) => !inside.has(tab.id);
-      const target = nearest_tab(all, active.index, (tab) => outside(tab) && !tab.hidden && !collapsed.has(tab.group_id)) ?? nearest_tab(all, active.index, (tab) => outside(tab) && !tab.hidden);
-      if (target) await deps.activate(target.id);
-    }
-    await close_tabs(deps, tabs.map((tab) => tab.id));
+    const collapsed = await deps.collapsed_group_ids(window_id);
+    const outside = (tab: ActTab) => !inside.has(tab.id) && !tab.hidden;
+    const target = nearest_tab(all, active.index, (tab) => outside(tab) && !collapsed.has(tab.group_id)) ?? nearest_tab(all, active.index, outside);
+    if (target) await deps.activate(target.id);
   }
 
   // Each tab opens in place and its old tab closes, in strip order, so the range keeps its order. The active tab stays the active one. A tab already in the container stays, and a tab Firefox refuses to open (an about: page) stays while the rest go on.
@@ -162,7 +167,7 @@ const browser_tab_act_deps: TabActDeps = {
   copy: copy_selected_tabs(browser_copy_tabs_deps, (id) => browser.tabs.get(id)),
   attach: attach_many_tabs,
   bookmark: (ctx, tabs) => add_many_bookmarks(ctx, tabs),
-  show_another_workspace: (window_id, closing) => browser_workspaces.show_another(window_id, closing),
+  before_close: browser_last_tab.before_close,
   send_to_workspace: send_tabs_to_workspace,
 };
 
