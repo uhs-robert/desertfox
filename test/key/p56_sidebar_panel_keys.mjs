@@ -76,12 +76,12 @@ export async function run_cases(context) {
   await run_case("E h E x in one burst ends closed, and E h E x E h ends on history", async () => {
     await focus_test_page();
     for (let turn = 0; turn < 3; turn++) {
-      const answered = new Set((await replies()).map(({ id }) => id));
+      const answered = new Set((await replies()).map(({ reply_to }) => reply_to));
       await press_keys("E", "h", "E", "x");
       // Long enough for a show that lost the race to open the panel.
       await sleep(NO_EFFECT_MS);
       await explain(poll_until("the burst to end closed, with the focus in the page", async () => (await now()).panel === "" && (await now()).page, { timeout_ms: 5000 }));
-      const answers = (await replies()).filter(({ id }) => !answered.has(id));
+      const answers = (await replies()).filter(({ reply_to }) => !answered.has(reply_to));
       expect(answers.length > 0 && answers.every(({ ok }) => ok === true), `the burst was refused: ${JSON.stringify(answers)}`);
     }
     await opens_on_list(["E", "h", "E", "x", "E", "h"], "viewHistorySidebar");
