@@ -2,7 +2,7 @@
 // A new Firefox page lands in "left_out" or a labelled group only after someone reads its source for text it shows, files it writes, prompts it skips and the process it runs in.
 
 // Labelled in the parent process, from `PAGE_HINT_PAGES` in desertfox-chrome-hints.js.
-export const PARENT_PAGES = ["addons", "config", "debugging", "downloads", "firefoxview", "logging", "memory", "networking", "opentabs", "policies", "preferences", "processes", "profiles", "profiling", "serviceworkers", "settings", "support", "telemetry", "unloads", "webrtc", "about", "crashes"];
+export const PARENT_PAGES = ["addons", "config", "debugging", "downloads", "firefoxview", "logging", "memory", "networking", "opentabs", "policies", "preferences", "processes", "profiles", "profiling", "serviceworkers", "settings", "support", "telemetry", "unloads", "webrtc", "about", "crashes", "cache", "cache-entry"];
 // Labelled in the privilegedabout content process by the frame script, from `PRIVILEGED_PAGES` in desertfox-content-hints.js.
 export const CONTENT_PAGES = ["privatebrowsing", "home", "newtab", "protections", "certificate", "logins", "studies", "translations"];
 // Labelled through another route: the error pages, the PDF viewer, Reader View and the DevTools toolbox.
@@ -10,8 +10,6 @@ export const OTHER_ROUTES = ["neterror", "certerror", "httpsonlyerror", "blocked
 // Never labelled, each with the reason.
 export const LEFT_OUT: Record<string, string> = {
   compat: "an extension page (moz-extension principal in the extension process), which neither route reaches",
-  cache: "a null-principal page in the parent process that lists cached addresses, so it fails the system principal check",
-  "cache-entry": "same as about:cache, and it shows a hex dump of a cached response",
   crashparent: "opening it crashes a process",
   crashcontent: "opening it crashes a process",
   crashgpu: "opening it crashes a process",
@@ -39,7 +37,7 @@ export const LEFT_OUT: Record<string, string> = {
   fingerprintingprotection: "a developer page with few controls, not reviewed",
   glean: "a developer page, not reviewed",
   "url-classifier": "a developer page, not reviewed",
-  checkerboard: "a developer page with a null principal, not reviewed",
+  checkerboard: "a developer page under its own about: principal, not reviewed",
   "sync-log": "file links only",
   keyboard: "not reviewed",
   buildconfig: "text, nothing to click",

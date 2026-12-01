@@ -85,6 +85,24 @@ const clipboard_text = `(async () => {
 // Page code: the links in the first screen of the page, in shadow roots too, in document order.
 const VISIBLE_LINKS = `(doc, deep_find) => { const all = []; const walk = (root) => { for (const el of root.querySelectorAll("a[href]")) all.push(el); for (const el of root.querySelectorAll("*")) if (el.openOrClosedShadowRoot) walk(el.openOrClosedShadowRoot); }; walk(doc); return all.filter((a) => a.checkVisibility() && a.getBoundingClientRect().width > 4 && a.getBoundingClientRect().top >= 0 && a.getBoundingClientRect().bottom <= doc.defaultView.innerHeight); }`;
 
+// A cached response that F can open: a closed port, so nothing answers.
+const CACHED_ADDRESS = "http://127.0.0.1:9/cache-key-test-";
+// Chrome code: puts an entry for `address` in the memory cache, which about:cache?storage=memory lists.
+const write_cache_entry = (address) => `(async () => {
+  const storage = Services.cache2.memoryCacheStorage(Services.loadContextInfo.default);
+  await new Promise((resolve, reject) => storage.asyncOpenURI(Services.io.newURI(${JSON.stringify(address)}), "", Ci.nsICacheStorage.OPEN_TRUNCATE, {
+    onCacheEntryCheck: () => Ci.nsICacheEntryOpenCallback.ENTRY_WANTED,
+    onCacheEntryAvailable(entry, is_new, status) {
+      if (!Components.isSuccessCode(status)) return reject(new Error("no entry: " + status));
+      entry.metaDataReady();
+      const out = entry.openOutputStream(0, 4);
+      out.write("body", 4);
+      out.close();
+      resolve();
+    },
+  }));
+})()`;
+
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, run_line, on_teardown, in_background, clear_notices, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
@@ -162,6 +180,56 @@ export async function run_cases(context) {
     const reviewed = new Set([...PARENT_PAGES, ...CONTENT_PAGES, ...OTHER_ROUTES, ...Object.keys(LEFT_OUT)]);
     const unreviewed = names.filter((name) => !reviewed.has(name));
     expect(unreviewed.length === 0, `about:${unreviewed.join(", about:")} not reviewed: read the page's source in this Firefox, then add the name to test/key/about_pages.ts (a labelled group with its row, or LEFT_OUT with the reason)`);
+  });
+
+  await run_case("about:cache and about:cache-entry get labels under their own about: principal, and the other pages of that kind get none", async () => {
+    await home("ph_cache_process");
+    const where = {};
+    for (const url of ["about:cache", "about:cache?storage=memory", "about:cache-entry?storage=memory&context=&eid=&uri=https://key.test/", "about:license", "about:buildconfig", "about:checkerboard", "view-source:about:cache"]) {
+      await open_tab(url);
+      await sleep(300);
+      where[url] = await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return { remote: b.isRemoteBrowser, own: b.contentPrincipal.isContentPrincipal && b.contentPrincipal.spec === b.contentDocument?.documentURI, labelled: Services.desertfox_browser_module.page_hints()?.handles(b) ?? false }; })()`);
+      await close_selected_tab();
+    }
+    console.log(`cache page principals: ${JSON.stringify(where)}`);
+    for (const [url, { remote, own, labelled }] of Object.entries(where)) expect(remote === false && own === true && labelled === url.startsWith("about:cache"), `${url}: ${JSON.stringify(where[url])}`);
+  });
+
+  await tab_case("on about:cache f picks an entry, on about:cache-entry f labels the cached address and F opens it in a background tab, and no label text leaves the module", async () => {
+    await home("ph_cache");
+    const cached = `${CACHED_ADDRESS}${Date.now()}`;
+    await chrome(write_cache_entry(cached));
+    const entry_link = `(doc) => [...doc.querySelectorAll("a[href^='about:cache-entry']")].find((a) => a.textContent.includes(${JSON.stringify(cached)})) ?? null`;
+    const key_link = `(doc) => doc.querySelector(${JSON.stringify(`a[href="${cached}"]`)})`;
+    await open_page("about:cache?storage=memory", `(win) => (${entry_link})(win.document) !== null`);
+    await in_selected_page(`(win) => { (${entry_link})(win.document).scrollIntoView({ block: "center" }); return true; }`);
+    await sleep(300);
+    await start_hints("f", "about:cache");
+    await take_shot("/tmp/desertfox-page-hints-cache.png");
+    const label = await chrome(label_on(entry_link));
+    expect(label !== null, "the entry link got no label");
+    // Text mode opens only with texts to type against, and these rows send none.
+    await press_keys("/");
+    await sleep(LABELS_SEEN_MS);
+    expect((await chrome(query_box)) === null, "/ opened text mode on about:cache");
+    await press_keys(...label.split(""));
+    await poll_until("the pick to open the entry", () => in_selected_page(`(win) => win.document.documentURI.startsWith("about:cache-entry?") && (${key_link})(win.document) !== null`), { timeout_ms: 5000 });
+    await expect_ended("a pick of an entry");
+    await focus_page();
+    await start_hints("f", "about:cache-entry");
+    expect((await chrome(label_on(key_link))) !== null, "the cached address got no label");
+    await press_keys("-k", "Escape");
+    await expect_ended("Escape on about:cache-entry");
+    await focus_page();
+    await start_hints("F", "F on about:cache-entry");
+    expect((await chrome(label_count)) === 1, "F labelled more than the cached address");
+    const only_label = await chrome(label_on(key_link));
+    on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser.currentURI.spec.startsWith("${CACHED_ADDRESS}")) w.gBrowser.removeTab(tab); })()`));
+    await press_keys(...only_label.split(""));
+    await poll_until("F to open the cached address", () => chrome(`(async () => ${W}.gBrowser.tabs.some((tab) => tab.linkedBrowser.currentURI.spec === ${JSON.stringify(cached)} || tab.linkedBrowser.userTypedValue === ${JSON.stringify(cached)}))()`), { timeout_ms: 5000 });
+    const sent = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind?.startsWith("chrome_hints."));
+    expect(sent.some((message) => message.kind === "chrome_hints.targets"), "no hint message of the sessions is left to check");
+    expect(!sent.some((message) => message.kind === "chrome_hints.texts" && JSON.stringify(message.args).includes("cache-key-test")), "the cached address left as a label text");
   });
 
   await tab_case("on about:preferences f labels the page in the window's layer, the bar says HINT, a label picks a section and then a checkbox in it", async () => {
