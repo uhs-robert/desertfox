@@ -1,13 +1,14 @@
 // What the command line page asks of the background: the history to walk, the commands and the lists that bare words read from.
 
 import type { CmdlineOpened } from "../shared/messages/content.ts";
-import { CMDLINE_HISTORY_STORAGE_KEY, CMDLINE_LATEST_TICKET_STORAGE_PREFIX, CMDLINE_OPENER_STORAGE_PREFIX, CMDLINE_TARGET_STORAGE_PREFIX, CMDLINE_TICKET_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
+import { CMDLINE_ADDON_LINE_STORAGE_PREFIX, CMDLINE_HISTORY_STORAGE_KEY, CMDLINE_LATEST_TICKET_STORAGE_PREFIX, CMDLINE_OPENER_STORAGE_PREFIX, CMDLINE_TARGET_STORAGE_PREFIX, CMDLINE_TICKET_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { keep_chain } from "../shared/swallow.ts";
 import { MODES } from "../shared/command.ts";
 import type { CommandMeta, Mode } from "../shared/command.ts";
 import { key_labels } from "../shared/completion/keys.ts";
 import { with_resolved_modes } from "../shared/keys/mode_parents.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
+import type { TextOrigin } from "./text_origin.ts";
 
 export const HISTORY_LIMIT = 100;
 
@@ -18,6 +19,7 @@ export type CmdlineServiceDeps = {
   storage: HistoryStorage;
   tickets: TicketStorage;
   new_ticket: () => string;
+  is_other_addon_page: (address: string | undefined) => boolean;
   sources: () => Promise<CmdlineOpened["sources"]>;
   // What a tab list can reopen tabs in. Not asked of a private line.
   container_stores: () => Promise<CmdlineOpened["container_stores"]>;
@@ -95,7 +97,7 @@ export function create_cmdline_service(deps: CmdlineServiceDeps) {
       if ((await deps.tickets.get(latest_key))[latest_key] !== ticket) return undefined;
       // The frame, not just the tab: any frame of the page can embed another `cmdline.html`, and that copy redeemed nothing.
       // Each line mounts a new frame and Firefox never reuses a frame id inside a tab, so the next line replaces the mark and a closed line's mark matches no live frame.
-      await deps.tickets.set({ [CMDLINE_OPENER_STORAGE_PREFIX + tab_id]: frame_id });
+      await deps.tickets.set({ [CMDLINE_OPENER_STORAGE_PREFIX + tab_id]: frame_id, [CMDLINE_ADDON_LINE_STORAGE_PREFIX + tab_id]: deps.is_other_addon_page(tab.url) ? frame_id : null });
       // After the pending writes, so a line reopened at once already has the last command.
       await last_write;
       const status = { url: tab.url ?? "", tab_index: tab.index ?? 0, tab_count: await deps.tab_count(window_id) };
@@ -109,7 +111,13 @@ export function create_cmdline_service(deps: CmdlineServiceDeps) {
       const key = CMDLINE_OPENER_STORAGE_PREFIX + tab_id;
       return (await deps.tickets.get(key))[key] === frame_id;
     },
-    forget_opener: (tab_id: number): Promise<void> => deps.tickets.remove([CMDLINE_OPENER_STORAGE_PREFIX + tab_id, CMDLINE_LATEST_TICKET_STORAGE_PREFIX + tab_id, CMDLINE_TARGET_STORAGE_PREFIX + tab_id]),
+    // Whether the line in this frame of the tab opened over a page of another add-on.
+    opened_on_addon_page: async (tab_id: number | undefined, frame_id: number | undefined): Promise<boolean> => {
+      if (tab_id === undefined || frame_id === undefined) return false;
+      const key = CMDLINE_ADDON_LINE_STORAGE_PREFIX + tab_id;
+      return (await deps.tickets.get(key))[key] === frame_id;
+    },
+    forget_opener: (tab_id: number): Promise<void> => deps.tickets.remove([CMDLINE_OPENER_STORAGE_PREFIX + tab_id, CMDLINE_ADDON_LINE_STORAGE_PREFIX + tab_id, CMDLINE_LATEST_TICKET_STORAGE_PREFIX + tab_id, CMDLINE_TARGET_STORAGE_PREFIX + tab_id]),
     // A new page in the tab is not the page that opened the line, and its own embedded copy of the line page must get nothing.
     forget_opener_on_navigation: async (tab_id: number, change: { status?: string | undefined }): Promise<void> => {
       if (change.status === "loading") await deps.tickets.remove([CMDLINE_OPENER_STORAGE_PREFIX + tab_id, CMDLINE_TARGET_STORAGE_PREFIX + tab_id]);
@@ -120,8 +128,8 @@ export function create_cmdline_service(deps: CmdlineServiceDeps) {
       last_write = keep_chain(cleared);
       return cleared;
     },
-    record: (text: string, from_private_window: boolean): Promise<void> => {
-      if (from_private_window || text.trim() === "") return Promise.resolve();
+    record: (text: string, { is_private, from_addon }: TextOrigin): Promise<void> => {
+      if (is_private || from_addon || text.trim() === "") return Promise.resolve();
       const written = last_write.then(async () => deps.storage.set({ [CMDLINE_HISTORY_STORAGE_KEY]: add_to_history(await read(), text) }));
       last_write = keep_chain(written);
       return written;

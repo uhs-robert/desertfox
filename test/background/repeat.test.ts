@@ -7,6 +7,8 @@ import { make_repeat_handler, type RepeatDeps } from "../../src/commands/command
 import type { BoundInvocation } from "../../src/shared/invocation.ts";
 import { make_fake } from "./fakes.ts";
 
+const web_request = (invocations: BoundInvocation[] | undefined) => invocations && { invocations, from_addon: false };
+
 const echo = { label: "Echo", intent: "x", runs_in: "background", params: [{ name: "n", type: "int", default: 0 }], count: { param: "n" } } as const;
 
 function repeat_setup(commands: Parameters<typeof make_fake>[0] = {}, overrides: Parameters<typeof make_fake>[1] = {}) {
@@ -20,7 +22,7 @@ function repeat_setup(commands: Parameters<typeof make_fake>[0] = {}, overrides:
   const router = create_router(fake.deps);
   const ctx = { tab_id: 7, window_id: 1, frame_id: 0, mode: "normal" as const };
   const repeat = make_repeat_handler(() => ({
-    load: async () => fake.deps.repeat_memory.load(false),
+    load: async () => web_request(await fake.deps.repeat_memory.load(false)),
     run_batch: (invocations) => router.run({ invocations, mode: "normal" }),
   }) satisfies RepeatDeps);
   return { fake, router, seen, repeat, ctx };
@@ -101,7 +103,7 @@ test("the session memory keeps the two slots apart", async () => {
   const store: Record<string, unknown> = {};
   const memory = create_repeat_memory({ get: async (key) => ({ [key as string]: store[key as string] }), set: async (items) => void Object.assign(store, items), remove: async (key) => void delete store[key as string] });
   const batch: BoundInvocation[] = [{ id: "tab.echo" }];
-  await memory.save(batch, true);
+  await memory.save(batch, true, false);
   assert.equal(await memory.load(false), undefined);
   assert.deepEqual(await memory.load(true), batch);
 });
@@ -163,21 +165,21 @@ function recorder_setup() {
 
 test("a content step is stored like a background one, and a command that opted out is not", async () => {
   const { fake, record_step } = recorder_setup();
-  await record_step([{ id: "page.scroll", args: { n: 2 }, count: 3 }], { ok: true }, { is_private: false });
+  await record_step([{ id: "page.scroll", args: { n: 2 }, count: 3 }], { ok: true }, { is_private: false, from_addon: false });
   assert.deepEqual(fake.slots.normal, [{ id: "page.scroll", args: { n: 2 }, count: 3 }]);
-  await record_step([{ id: "page.mode" }], { ok: true }, { is_private: false });
+  await record_step([{ id: "page.mode" }], { ok: true }, { is_private: false, from_addon: false });
   assert.deepEqual(fake.slots.normal, [{ id: "page.scroll", args: { n: 2 }, count: 3 }]);
 });
 
 test("a failed, cancelled, prompted or skipped step leaves the slot as it was", async () => {
   const { fake, record_step } = recorder_setup();
-  await record_step([{ id: "page.scroll", args: { n: 1 } }], { ok: true }, { is_private: false });
+  await record_step([{ id: "page.scroll", args: { n: 1 } }], { ok: true }, { is_private: false, from_addon: false });
   const kept = [{ id: "page.scroll", args: { n: 1 } }];
   const other = [{ id: "tab.echo", count: 9 }];
-  await record_step(other, { ok: false, message: "no" }, { is_private: false });
-  await record_step(other, { ok: true, cancelled: true }, { is_private: false });
-  await record_step(other, { ok: true }, { is_private: false, prompted: true });
-  await record_step(other, { ok: true }, { is_private: false, skip_repeat: true });
+  await record_step(other, { ok: false, message: "no" }, { is_private: false, from_addon: false });
+  await record_step(other, { ok: true, cancelled: true }, { is_private: false, from_addon: false });
+  await record_step(other, { ok: true }, { is_private: false, from_addon: false, prompted: true });
+  await record_step(other, { ok: true }, { is_private: false, from_addon: false, skip_repeat: true });
   assert.deepEqual(fake.slots.normal, kept);
 });
 
@@ -200,7 +202,7 @@ test("a replay of the slot goes through the recorder and keeps the slot, and the
 test("the router stores the request before it answers, so a repeat typed next finds it", async () => {
   const order: string[] = [];
   const { fake } = repeat_setup();
-  const router = create_router({ ...fake.deps, repeat_memory: { load: fake.deps.repeat_memory.load, save: async (steps, is_private) => { order.push("save"); await fake.deps.repeat_memory.save(steps, is_private); } } });
+  const router = create_router({ ...fake.deps, repeat_memory: { load: fake.deps.repeat_memory.load, save: async (steps, is_private, from_addon) => { order.push("save"); await fake.deps.repeat_memory.save(steps, is_private, from_addon); } } });
   await router.run({ invocations: [{ id: "tab.echo" }], mode: "normal" });
   order.push("answered");
   assert.deepEqual(order, ["save", "answered"]);
@@ -221,9 +223,9 @@ test("page records land in arrival order, so the last key press wins even when t
   const { memory } = memory_setup();
   const first = memory.in_turn(async (slot) => {
     await later(15);
-    await slot.save([{ id: "page.scroll", args: { n: 1 } }], false);
+    await slot.save([{ id: "page.scroll", args: { n: 1 } }], false, false);
   });
-  const second = memory.in_turn((slot) => slot.save([{ id: "page.scroll", args: { n: 2 } }], false));
+  const second = memory.in_turn((slot) => slot.save([{ id: "page.scroll", args: { n: 2 } }], false, false));
   await Promise.all([first, second]);
   assert.deepEqual(await memory.load(false), [{ id: "page.scroll", args: { n: 2 } }]);
 });
@@ -232,7 +234,7 @@ test("a load waits for a page record that is still on its way to the slot", asyn
   const { memory } = memory_setup();
   void memory.in_turn(async (slot) => {
     await later(10);
-    await slot.save([{ id: "page.scroll" }], false);
+    await slot.save([{ id: "page.scroll" }], false, false);
   });
   assert.deepEqual(await memory.load(false), [{ id: "page.scroll" }]);
 });
@@ -241,17 +243,17 @@ test("a router save waits behind a page record in flight, so the later request w
   const { memory } = memory_setup();
   void memory.in_turn(async (slot) => {
     await later(10);
-    await slot.save([{ id: "page.scroll" }], false);
+    await slot.save([{ id: "page.scroll" }], false, false);
   });
-  await memory.save([{ id: "tab.echo" }], false);
+  await memory.save([{ id: "tab.echo" }], false, false);
   assert.deepEqual(await memory.load(false), [{ id: "tab.echo" }]);
 });
 
 test("closing the last private window clears the private slot and keeps the normal one", async () => {
   let private_open = true;
   const { memory } = memory_setup(async () => private_open);
-  await memory.save([{ id: "tab.echo" }], false);
-  await memory.save([{ id: "tab.echo", count: 2 }], true);
+  await memory.save([{ id: "tab.echo" }], false, false);
+  await memory.save([{ id: "tab.echo", count: 2 }], true, false);
   await memory.clear_private_without_window();
   assert.deepEqual(await memory.load(true), [{ id: "tab.echo", count: 2 }]);
   private_open = false;
@@ -265,7 +267,7 @@ test("a private write that is still in flight when the last window closes does n
   const { memory } = memory_setup(async () => private_open);
   const write = memory.in_turn(async (slot) => {
     await later(10);
-    await slot.save([{ id: "tab.echo" }], true);
+    await slot.save([{ id: "tab.echo" }], true, false);
   });
   private_open = false;
   await memory.clear_private_without_window();
@@ -287,7 +289,7 @@ test("a private save that finishes after its window closed is dropped, as when t
 
 test("a window that opened before the clear check keeps its slot", async () => {
   const { memory } = memory_setup(async () => true);
-  await memory.save([{ id: "tab.echo" }], true);
+  await memory.save([{ id: "tab.echo" }], true, false);
   await memory.clear_private_without_window();
   assert.deepEqual(await memory.load(true), [{ id: "tab.echo" }]);
 });
@@ -323,10 +325,10 @@ test("typed text is recorded in the slot of the window it came from, and `.` rep
   assert.deepEqual(steps, [{ id: "page.focus_input", args: {} }, { id: "text.insert", args: { text: "hi" } }]);
   const slots: Record<string, BoundInvocation[]> = {};
   const memory = { save: async (invocations: BoundInvocation[], is_private: boolean) => void (slots[is_private ? "private" : "normal"] = invocations), load: async (is_private: boolean) => slots[is_private ? "private" : "normal"] };
-  await create_step_recorder({ get_command: (id) => registry.get(id), repeat_memory: memory })(steps!, { ok: true }, { is_private: true });
+  await create_step_recorder({ get_command: (id) => registry.get(id), repeat_memory: memory })(steps!, { ok: true }, { is_private: true, from_addon: false });
   assert.equal(slots.normal, undefined);
   const router = create_router({ ...fake.deps, repeat_memory: memory });
-  const repeat = make_repeat_handler(() => ({ load: async () => memory.load(true), run_batch: (invocations) => router.run({ invocations, mode: "normal" }) }) satisfies RepeatDeps);
+  const repeat = make_repeat_handler(() => ({ load: async () => web_request(await memory.load(true)), run_batch: (invocations) => router.run({ invocations, mode: "normal" }) }) satisfies RepeatDeps);
   await repeat({ tab_id: 7, window_id: 1, frame_id: 0, mode: "normal" }, { count: 2 });
   const sent = fake.log.filter((line) => line.startsWith("send")).map((line) => JSON.parse(line.slice("send 7 ".length)).invocations);
   assert.deepEqual(sent.map((batch: { id: string }[]) => batch.map((invocation) => invocation.id)), [["page.focus_input"], ["text.insert", "text.insert"]]);
@@ -343,7 +345,7 @@ test("a text step with a missing or non-string text is refused", async () => {
 test("a count on `.` after typed text goes to the text step only, never to the entry that focused the field", async () => {
   const seen: unknown[] = [];
   const handler = make_repeat_handler(() => ({
-    load: async () => [{ id: "page.focus_field", args: { direction: "next", steps: 1 } }, { id: "text.insert", args: { text: "hi" } }],
+    load: async () => web_request([{ id: "page.focus_field", args: { direction: "next", steps: 1 } }, { id: "text.insert", args: { text: "hi" } }]),
     run_batch: async (invocations) => void seen.push(invocations),
   }) satisfies RepeatDeps);
   await handler({ tab_id: 7, window_id: 1, frame_id: 0, mode: "normal" }, { count: 3 });
@@ -367,13 +369,13 @@ test("the preview names the stored step as a command line, and a private step st
   const stored: Record<string, unknown> = {};
   const memory = create_repeat_memory({ get: async (key) => (typeof key === "string" && key in stored ? { [key]: stored[key] } : {}), set: async (items) => void Object.assign(stored, items), remove: async () => undefined });
   assert.equal(await repeat_preview(memory, get), undefined);
-  await memory.save([{ id: "command.repeat", args: {} }], false);
+  await memory.save([{ id: "command.repeat", args: {} }], false, false);
   const text = await repeat_preview(memory, get);
   assert.ok(text?.startsWith(":"), `got ${text}`);
-  await memory.save([{ id: "command.repeat", args: {} }], true);
+  await memory.save([{ id: "command.repeat", args: {} }], true, false);
   assert.equal(await repeat_preview(no_repeat_memory, get), undefined);
   const before = await repeat_preview(memory, get);
-  await memory.save([{ id: "page.scroll", args: {} }], true);
+  await memory.save([{ id: "page.scroll", args: {} }], true, false);
   assert.equal(await repeat_preview(memory, get), before);
 });
 

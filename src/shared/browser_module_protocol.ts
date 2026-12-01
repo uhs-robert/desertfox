@@ -1229,7 +1229,8 @@ export const CHROME_HINT_MAX_PARTS = 32;
 // A page call and a push each get their answer as the reply's `value` (a `PageAnswer`).
 export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   // A message of the page for the background. `document_id` names one attach of the page code (the module counts them), so a call from a document that a load left is refused, and a page that Back restores from the cache attaches again under a new id. A page waits on its first calls while it starts, so they may be older than the default.
-  page_call: { args: { tab_id: "int", document_id: "int", message: "text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
+  // `addon` is 1 for a document of another add-on, as chrome read it at the attach. A module that leaves it out runs no page code there.
+  page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
   // Chrome's word that the page code of `document_id` ended: its document hid or went away. A late one only ends a lock that already ended, so it keeps a long age.
   page_gone: { args: { tab_id: "int", document_id: "int" }, reply: false, max_bytes: PAGE_GONE_BYTES, max_age_ms: PAGE_GONE_MAX_AGE_MS },
   // A forward leaf of the tree matched: `keys` holds the tokens of its path, joined by one space, and `count` the typed count or 0 for none. `repeat` is 1 for the repeat of a held key, which the router records as one press (`repeat` on its request); an older module sends none. The background matches the keys again against its own tree and runs the binding in the active tab. Chrome names no tab.

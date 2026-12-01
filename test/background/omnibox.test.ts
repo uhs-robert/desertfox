@@ -10,12 +10,13 @@ import { create_word_lookup } from "../../src/shared/completion/word_lookup.ts";
 import { command_meta } from "../../src/shared/registry/index.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { make_fake } from "./fakes.ts";
+import { is_other_addon_page } from "../../src/background/text_origin.ts";
 
 const WHERE = ["here", "tab", "background"] as const;
 
 type Completer = Parameters<typeof create_omnibox>[0]["completer"];
 
-function make(options: { disabled?: boolean; incognito?: boolean; completer?: Completer } = {}) {
+function make(options: { disabled?: boolean; incognito?: boolean; url?: string; completer?: Completer } = {}) {
   const ran: string[] = [];
   const history: string[] = [];
   const { deps, registry, log } = make_fake(
@@ -31,7 +32,7 @@ function make(options: { disabled?: boolean; incognito?: boolean; completer?: Co
     },
     {
       is_disabled: async () => options.disabled === true,
-      active_tab: async () => ({ tab_id: 7, window_id: 1, url: "about:support", incognito: options.incognito === true }),
+      active_tab: async () => ({ tab_id: 7, window_id: 1, url: options.url ?? "about:support", incognito: options.incognito === true }),
       // A protected page has no content script, so a toast cannot arrive.
       has_content_script: async () => false,
       send_to_tab: async () => {
@@ -55,7 +56,8 @@ function make(options: { disabled?: boolean; incognito?: boolean; completer?: Co
         const aliases = { nx: "tab.next", qzv: "tab.next" };
         return { complete: create_completer(create_word_lookup(commands, aliases), commands, aliases, { search_engines: [], containers: [] }), keys: new Map([["tab.next", "<A-l>"]]) };
       }),
-    record_history: async (text, from_private_window) => void (from_private_window || history.push(text)),
+    record_history: async (text, { is_private, from_addon }) => void (is_private || from_addon || history.push(text)),
+    is_other_addon_page: (address) => is_other_addon_page(address, "moz-extension://own/"),
   });
   return { omnibox, ran, history, log, registry, deps };
 }
@@ -209,4 +211,13 @@ test("tabs and bookmarks read empty and the ranked lists have no port, so the ad
   assert.deepEqual(live.read("bookmarks"), { loading: false, items: { rows: [], folders: [] } });
   const { complete } = built_in_completer({});
   for (const text of ["open ", "bookmark ", "history ", "tab "]) assert.deepEqual(complete(text, text.length).rows.filter((row) => row.tag !== undefined || row.tab !== undefined), [], text);
+});
+
+test("a line typed while another add-on's page is shown is no history, and one over DesertFox's own page is", async () => {
+  const addon = make({ url: "moz-extension://vault/list.html" });
+  await addon.omnibox.entered("tab.next", "currentTab");
+  assert.deepEqual([addon.ran, addon.history], [["tab.next"], []]);
+  const own = make({ url: "moz-extension://own/help.html" });
+  await own.omnibox.entered("tab.next", "currentTab");
+  assert.deepEqual(own.history, ["tab.next"]);
 });

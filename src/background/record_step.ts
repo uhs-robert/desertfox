@@ -11,6 +11,8 @@ import { warn_and_go } from "../shared/swallow.ts";
 
 export type StepOrigin = {
   is_private: boolean;
+  // A step of it ran on a page of another add-on or came from one, by the browser's word. What records it then keeps off the disk.
+  from_addon: boolean;
   // The request filled a param from the command line. The typed command stores itself when it runs.
   prompted?: boolean;
   // A hint pick that opens a link. `.` shows hints again and does not reopen the address.
@@ -43,7 +45,7 @@ export function create_step_recorder(deps: StepRecorderDeps): RecordStep {
     if (!outcome.ok || outcome.cancelled || origin.prompted || origin.skip_repeat) return;
     const repeatable = steps.filter((step) => can_repeat(deps.get_command(step.id), step));
     if (repeatable.length === 0) return;
-    await deps.repeat_memory.save(repeatable.map(as_stored), origin.is_private).catch(warn_and_go("deps.repeat_memory.save"));
+    await deps.repeat_memory.save(repeatable.map(as_stored), origin.is_private, origin.from_addon).catch(warn_and_go("deps.repeat_memory.save"));
   };
 }
 

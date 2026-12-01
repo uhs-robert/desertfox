@@ -92,6 +92,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
   const frames = new Set<(name: string, data: unknown) => void>();
   const tab_ids = new Map<unknown, number>();
   const tab_of_browser = new Map<unknown, unknown>();
+  const addon_shutdown_listeners = new Set<(event: string, extension: unknown) => void>();
   const observers = new Map<string, Set<(subject: unknown, topic: string) => void>>();
   const devtools_windows: unknown[] = [];
   const browser_windows: unknown[] = [];
@@ -255,6 +256,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
         ExtensionParent: {
           GlobalManager: { getExtension: (id: string) => (firefox.extension?.id === id ? firefox.extension : undefined) },
           apiManager: {
+            on: (_event: string, listener: (event: string, extension: unknown) => void) => void addon_shutdown_listeners.add(listener),
+            off: (_event: string, listener: (event: string, extension: unknown) => void) => void addon_shutdown_listeners.delete(listener),
             global: {
               windowTracker: { getWindow: (id: number) => firefox.windows_by_id.get(id) ?? null },
               tabTracker: {
@@ -589,6 +592,11 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     report,
     from_frame,
     move_tab,
+    // Firefox stops an add-on, as a disable or a reload does.
+    stop_addon: (id: string) => addon_shutdown_listeners.forEach((listener) => listener("shutdown", { id })),
+    addon_shutdown_listener_count: () => addon_shutdown_listeners.size,
+    // A <browser> that a page in `tab` embeds, as about:addons does an options page: Firefox reports the tab's id for it.
+    embed_in_tab: (tab: unknown, browser: unknown) => void tab_of_browser.set(browser, tab),
     // The id the extension's tab tracker gives a tab, which `getTab` then finds again.
     tab_id_of: (tab: unknown): number => (ChromeUtils.importESModule("x") as { ExtensionParent: { apiManager: { global: { tabTracker: { getId(tab: unknown): number } } } } }).ExtensionParent.apiManager.global.tabTracker.getId(tab),
     // Runs every timer set so far, as if its time had passed.

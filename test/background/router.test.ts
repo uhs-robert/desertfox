@@ -129,6 +129,21 @@ test("a prompt with an empty selection prefills empty, and a count is dropped", 
   assert.deepEqual(log, ["cmdline 7 0 go "]);
 });
 
+test("a line's text is another add-on's by the request, whatever the tab shows by now, or by the tab the text was read in", async () => {
+  const opened: unknown[] = [];
+  const line = async (request_from_addon: boolean, url: string) => {
+    const { deps } = make_fake({ "open.url": { label: "Open", intent: "x", name: "open", params: [{ name: "url", type: "string" }], runs_in: "background", run: () => undefined } }, {
+      open_cmdline: async (_tab_id, _frame_id, _text, from_addon) => void opened.push(from_addon),
+      get_tab: async (tab_id) => ({ tab_id, window_id: 1, url }),
+    });
+    await create_router(deps).run({ invocations: [{ id: "open.url", prompt: { param: "url" } }], mode: "normal", may_prompt: true, sender_tab_id: 7, ...(request_from_addon && { from_addon: true }) });
+  };
+  await line(true, "https://example.org/");
+  await line(false, "moz-extension://vault/list.html");
+  await line(false, "https://example.org/");
+  assert.deepEqual(opened, [true, true, false]);
+});
+
 test("opening the line on a tab with no content script refuses", async () => {
   const { deps, log } = make_fake(
     { "open.url": { label: "Open", intent: "x", name: "open", params: [{ name: "url", type: "string" }], runs_in: "background", run: () => assert.fail() } },

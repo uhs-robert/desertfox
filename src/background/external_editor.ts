@@ -1,6 +1,6 @@
 // The external editor jobs. The page sends the text of a field, the host opens the user's editor on it, and this module collects the result and hands it back to the frame that asked.
 // The jobs live in `storage.session` and the collect loops are derived from them, so a restarted background resumes the loops with `resume`.
-// A job whose page is gone (the tab closed, reloaded or navigated) is orphaned, not dropped: its loop keeps collecting, so the user's saved text still lands in the unnamed register.
+// A job whose page is gone (the tab closed, reloaded or navigated) is orphaned, not dropped: its loop keeps collecting, so the user's saved text still lands in the unnamed register, or in the clipboard for a page of another add-on.
 // A press stamps the tab's navigation count when its message arrives. An `open` whose page navigated or closed before its turn refuses and starts no editor, so the gone page leaves no live job behind.
 
 import { current_keymap } from "../shared/prefix_tree.ts";
@@ -12,8 +12,10 @@ import type { EditorCollectReply, EditorStartRequest } from "./native_client.ts"
 import { create_write_queue } from "./store_turns.ts";
 import { EDITOR_JOBS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { best_effort, refused_as } from "../shared/swallow.ts";
+import { CLIPBOARD_REGISTER, UNNAMED_REGISTER } from "../shared/register_names.ts";
+import type { TextOrigin } from "./text_origin.ts";
 
-export type EditorJob = { job: string; tab_id: number; token: string; frame_id: number; is_private: boolean; orphaned?: true };
+export type EditorJob = { job: string; tab_id: number; token: string; frame_id: number; is_private: boolean; from_addon?: true; orphaned?: true };
 // Keyed by the host's job id.
 type Jobs = Record<string, EditorJob>;
 
@@ -22,8 +24,8 @@ export type ExternalEditorDeps = {
   client: { editor_start: (request: EditorStartRequest) => Promise<string>; editor_collect: (job: string) => Promise<EditorCollectReply> };
   // Resolves `true` only when the page took the result: a page that is gone, or another page in the frame, does not.
   send_done: (tab_id: number, frame_id: number, message: EditorDone) => Promise<unknown>;
-  // Writes the unnamed register of the tab's window kind.
-  save_text: (text: string, is_private: boolean) => Promise<unknown>;
+  // Writes the register of the tab's window kind.
+  save_text: (register: string, text: string, origin: TextOrigin) => Promise<unknown>;
   toast: (tab_id: number, frame_id: number, message: string) => Promise<unknown>;
   tab_exists: (tab_id: number) => Promise<boolean>;
   // Private text outlives its session if it is saved after the last private window closed, so it is dropped then.
@@ -39,8 +41,17 @@ const MIN_POLL_MS = 1000;
 const MAX_COLLECT_FAILURES = 3;
 // An old host rejects the `private` field with "editor_start takes only ..., not private". Refusing is the safe outcome, so say why.
 const OLD_HOST_PRIVATE = /\bnot private\b/;
+// The host knows one reason to keep text off the disk, and names it.
+const FOR_PRIVATE_WINDOWS = "for private windows";
 // The host's refusal for a job it does not hold. Retrying cannot help.
 const UNKNOWN_JOB = /unknown editor job/;
+
+// What a refused start says. A page of another add-on asks the host for the rule of a private window, and the refusal names the page's own reason.
+function start_failure(failure: string, { is_private, from_addon }: TextOrigin): string {
+  if (!is_private && !from_addon) return failure;
+  if (OLD_HOST_PRIVATE.test(failure)) return `The native host is too old to edit text from ${is_private ? "a private window" : "another add-on's page"} in an external editor. Update it with :native.update.`;
+  return is_private ? failure : failure.replace(FOR_PRIVATE_WINDOWS, "for another add-on's page");
+}
 
 const failure_text = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -78,11 +89,11 @@ export function create_external_editor(deps: ExternalEditorDeps) {
     const toast = (message: string) => best_effort(deps.toast(held.tab_id, held.frame_id, message));
     if (held.is_private && !(await deps.private_window_open())) return void (await toast("The private window was gone when the editor ended, so the edited text was dropped"));
     try {
-      await deps.save_text(text, held.is_private);
+      await deps.save_text(held.from_addon ? CLIPBOARD_REGISTER : UNNAMED_REGISTER, text, { is_private: held.is_private, from_addon: held.from_addon === true });
     } catch (error) {
       return void (await toast(`The page was gone when the editor ended, and the edited text (${text.length} characters) could not be saved: ${failure_text(error)}`));
     }
-    await toast('The page was gone when the editor ended. The edited text is in the unnamed register: paste it with <C-r>"');
+    await toast(`The page was gone when the editor ended. The edited text is in ${held.from_addon ? "the clipboard" : 'the unnamed register: paste it with <C-r>"'}`);
   }
 
   async function collect_loop(held: EditorJob): Promise<void> {
@@ -137,19 +148,20 @@ export function create_external_editor(deps: ExternalEditorDeps) {
     // Take it synchronously when the message arrives, before any await, and pass it to `open`.
     navigation_stamp,
     // One live job per tab, and two presses in a row queue behind each other, so the second sees the first's job.
-    open: (tab_id: number, frame_id: number, request: EditorOpen, ext: string | undefined, is_private: boolean, stamp: number): Promise<EditorAnswer> =>
+    open: (tab_id: number, frame_id: number, request: EditorOpen, ext: string | undefined, origin: TextOrigin, stamp: number): Promise<EditorAnswer> =>
       in_turn(async (): Promise<EditorAnswer> => {
         if (navigation_stamp(tab_id) !== stamp) return { ok: false, message: "The page was gone before the editor started" };
+        const { is_private, from_addon } = origin;
         const jobs = await read_jobs();
         if (live_job_of(jobs, tab_id)) return { ok: false, message: "An editor is already open for this tab" };
         let job: string;
         try {
-          job = await deps.client.editor_start({ text: request.text, ...(ext === undefined ? {} : { ext }), ...(request.insert ? { insert: true } : {}), ...(is_private ? { private: true } : {}) });
+          // `private`: the host refuses a scratch folder that is not in memory.
+          job = await deps.client.editor_start({ text: request.text, ...(ext === undefined ? {} : { ext }), ...(request.insert ? { insert: true } : {}), ...(is_private || from_addon ? { private: true } : {}) });
         } catch (error) {
-          const old_host = is_private && OLD_HOST_PRIVATE.test(failure_text(error));
-          return { ok: false, message: old_host ? "The native host is too old to edit text from a private window in an external editor. Update it with :native.update." : failure_text(error) };
+          return { ok: false, message: start_failure(failure_text(error), origin) };
         }
-        const held: EditorJob = { job, tab_id, token: request.token, frame_id, is_private };
+        const held: EditorJob = { job, tab_id, token: request.token, frame_id, is_private, ...(from_addon && { from_addon }) };
         await write_jobs({ ...jobs, [job]: held });
         void collect_loop(held);
         return { ok: true };
