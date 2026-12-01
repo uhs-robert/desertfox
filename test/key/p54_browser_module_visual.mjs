@@ -907,6 +907,23 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("about:config: after alt+? in caret mode and the key that closes its list, the search box takes the focus and types", async () => {
+    await open_tab("about:config");
+    await focus_page();
+    await show_config_rows();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await press_keys(...ALT_QUESTION);
+    await poll_until("the list", async () => ((await list_now())?.rows.length ?? 0) > 0, { timeout_ms: 3000 });
+    await press_keys("j");
+    await list_gone("j");
+    await in_selected_page(`(win) => { win.document.getElementById("about-config-search").focus(); return true; }`);
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await press_keys("x");
+    await poll_until("x typed into the search box", () => in_selected_page(`(win) => win.document.getElementById("about-config-search").value.endsWith("x")`), { timeout_ms: 3000 });
+    await close_selected_tab();
+  });
+
   await run_case("about:config with Show All, a page over the text window's cap: e E W B ge gE f t F T ; , and aw iw as is run on the part around the caret, and the next key follows a caret that G moved", async () => {
     await open_tab("about:config");
     await focus_page();
