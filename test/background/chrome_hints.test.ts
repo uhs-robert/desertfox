@@ -32,7 +32,7 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
     },
     call: async (kind, args) => {
       called.push({ kind, args: args as Sent["args"] });
-      return kind === "chrome_hints.collect" || kind === "chrome_hints.collect_here" || kind === "devtools_hints.collect" || kind === "page_hints.collect" ? collect : kind === "chrome_hints.reload" ? reload : pick;
+      return kind === "chrome_hints.collect" || kind === "chrome_hints.collect_here" || kind === "devtools_hints.collect" || kind === "page_hints.collect" ? collect : kind.endsWith(".reload") ? reload : pick;
     },
     letters: async () => letters,
     colors,
@@ -758,15 +758,63 @@ test("r does nothing with text typed, with r in hint_letters, or on a module wit
   assert.deepEqual(declined.notes, []);
 });
 
-test("a DevTools session has no reload", async () => {
-  const run = make({ module_reloads: true });
+const devtools_session = async (options: Parameters<typeof make>[0] = {}) => {
+  const run = make({ module_reloads: true, ...options });
   await run.hints.handlers["devtools_hints.ask"]({ ask: 77 });
   const number = run.session()!.session;
-  await run.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0), row(2, 40, 0)]));
-  const draw = run.pushed.find((sent) => sent.kind === "devtools_hints.draw")!;
-  assert.equal("reload" in draw.args, false);
-  await run.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: "r" });
-  assert.deepEqual(run.called.filter((sent) => sent.kind.endsWith(".reload")), []);
+  const send_targets = (rows: TargetRow[], read?: number) => run.hints.handlers["chrome_hints.targets"]({ ...targets(number, rows), ...(read !== undefined && { read }) });
+  let seq = 0;
+  const key = async (token: string, read?: number) => {
+    await run.hints.handlers["chrome_hints.key"]({ session: number, seq: ++seq, key: token, token, ...(read !== undefined && { read }) });
+    await flush();
+  };
+  const last_draw = () => run.pushed.filter((sent) => sent.kind === "devtools_hints.draw").at(-1)!.args;
+  const drawn = () => Object.fromEntries(JSON.parse(last_draw().labels as string) as LabelRow[]);
+  const calls = (verb: string) => run.called.filter((sent) => sent.kind.endsWith(`.${verb}`));
+  await send_targets([row(1, 0, 0), row(2, 40, 0)]);
+  return { ...run, number, send_targets, key, last_draw, drawn, calls };
+};
+
+test("r in a DevTools session asks on its own kind, the read gets new labels, and its draw names the read", async () => {
+  const run = await devtools_session();
+  assert.equal(run.last_draw().reload, 1);
+  assert.equal("read" in run.last_draw(), false);
+  await run.key("r", 0);
+  assert.deepEqual(run.calls("reload"), [{ kind: "devtools_hints.reload", args: { session: run.number, read: 1 } }]);
+  assert.ok(validate_message({ v: 1, id: "r1", kind: "devtools_hints.reload", args: run.calls("reload")[0]!.args }, EXTENSION_TO_MODULE_KINDS).ok);
+  await run.send_targets([row(2, 0, 0), row(9, 40, 0)], 1);
+  assert.deepEqual(run.drawn(), { 2: "a", 9: "s" });
+  assert.equal(run.last_draw().read, 1);
+  await run.key("a", 1);
+  assert.deepEqual(run.calls("pick").map((sent) => sent.args.id), [2]);
+});
+
+test("a lost draw in a DevTools session leaves the key to the labels before", async () => {
+  const run = await devtools_session();
+  await run.key("r", 0);
+  await run.send_targets([row(2, 0, 0), row(9, 40, 0)], 1);
+  await run.key("a", 0);
+  assert.deepEqual(run.calls("pick").map((sent) => sent.args.id), [1]);
+});
+
+test("r in a DevTools session sends nothing to a module whose DevTools code does not read again, to one with no reload, and while r is a hint letter", async () => {
+  for (const [what, options, read] of [
+    ["keys that name no read", {}, undefined],
+    ["no hint_reload", { module_reloads: false }, 0],
+    ["r in hint_letters", { letters: ["a", "s", "r"] }, 0],
+  ] as const) {
+    const run = await devtools_session(options);
+    await run.key("r", read);
+    assert.deepEqual(run.calls("reload"), [], what);
+    assert.deepEqual(run.notes, [], what);
+    assert.ok(run.session(), what);
+  }
+});
+
+test("a refused reload in DevTools tells the user", async () => {
+  const run = await devtools_session({ reload: { ok: false, error: "The focus left DevTools" } });
+  await run.key("r", 0);
+  assert.deepEqual(run.notes, ["The focus left DevTools"]);
 });
 
 test("a late read keeps the label of each target that stays and gives a new target none that showed", async () => {

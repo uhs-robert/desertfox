@@ -4,7 +4,7 @@
 // Requests: chrome_hints.collect starts a session, chrome_hints.collect_here starts one where the user typed the binding, chrome_hints.draw shows labels, chrome_hints.pick runs a target, chrome_hints.clear ends it, chrome_hints.reload reads the targets again on the user's `r`.
 // Pushes and calls back: chrome_hints.targets, chrome_hints.texts, chrome_hints.key, chrome_hints.end and chrome_hints.want.
 // With an extension that runs hint mode keys (the state's `hint_mode_keys`), a session also has text mode: the module sends each target's text and every key as a token, and draws the typed text, the active label and the key line it is told.
-// It lends its label drawing (the layer, the label checks, a whole draw) to the DevTools hints through the core's `share_hint_drawing`.
+// It lends its label drawing (the layer, the label checks, a whole draw) and its reads (the targets sent, the reload) to the DevTools hints through the core's `share_hint_drawing`.
 //
 // With the focus in chrome no content script hears a key, so this file takes the `hint.browser` bindings the extension lists in the state itself, and asks the extension to start.
 // It makes a token for each such key: used once, within START_TOKEN_MS, and only in the window where the key was typed. No other start opens a session outside a browser window in front.
@@ -1365,7 +1365,7 @@
       end_session(true);
       if (!core.hold_keys(win, KEY_OWNER)) throw new Error("another feature holds the window's keys");
       // `picker_keys`: the extension runs hint mode keys, so `/` opens text mode. `query` is the typed text of the last draw, undefined in label mode.
-      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || Boolean(urlbar) || needs_typed_label(win, panel, frame_win) || found.some((target) => target.tree_row), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page, urlbar }, reread: core.hint_reload_wanted?.(win) && !never_reloads(win, panel, frame_win) ? reread : undefined, read: 0, last_read: 0, reading: undefined, reloaded_at: -Infinity, reload_keys: [], spelling: "", all_labels: [], shown: [] };
+      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || Boolean(urlbar) || needs_typed_label(win, panel, frame_win) || found.some((target) => target.tree_row), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page, urlbar }, reread: core.hint_reload_wanted?.(win) && !never_reloads(win, panel, frame_win) ? reread : undefined, ...first_read(), shown: [] };
       const owner = session;
       session.undo.push(() => drop_reading(owner));
       session.undo.push(() => core.release_keys(win, KEY_OWNER));
@@ -1472,17 +1472,17 @@
       if (found.length === 0) return { ok: false, error: "Nothing to hint here" };
       // The labels sit over controls that change settings, so no sheet of the extension's may move or hide them. A page's labels take no colors from it either.
       start_session(tag, win, found.slice(0, MAX_TARGETS), page_look(places.page) ? "" : theme_text(colors), places);
-      send_targets(tag, session.targets);
+      send_targets(session, session.targets);
       return { ok: true };
     }
 
-    function send_targets(tag, targets, read) {
+    function send_targets({ tag, picker_keys }, targets, read) {
       const of_read = read === undefined ? {} : { read };
       const parts = target_parts(targets);
       parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows), ...of_read }));
       const found_texts = text_parts(targets);
       // A read with no texts says so, or the extension keeps the texts of the read before.
-      const texts = read !== undefined && session.picker_keys && found_texts.length === 0 ? [[]] : found_texts;
+      const texts = read !== undefined && picker_keys && found_texts.length === 0 ? [[]] : found_texts;
       texts.forEach((rows, part) => send("chrome_hints.texts", { session: tag, part, parts: texts.length, texts: JSON.stringify(rows), ...of_read }));
     }
 
@@ -1708,6 +1708,7 @@
     }
 
     // ---- Reading the targets again: `r` in the session (`chrome_hints.reload`) and the late read after a rapid pick.
+    // A session that reads again, of this file or of the DevTools hints, holds the fields of `first_read` besides `tag`, `win`, `targets` and `picker_keys`. Its `reread` is undefined where `r` reads nothing.
     // A read is numbered. Its targets wait in `reading` until a whole draw names the read, so labels and targets change together and a pick before that draw finds the targets it was drawn for.
     // A key drops the read that waits: the user typed it at the old labels. The key says which read shows (`read`), so the extension goes back to those labels too.
 
@@ -1716,15 +1717,18 @@
     // As the late read of a page's hints: what a pick brings up after a short delay gets a label.
     const LATE_READ_MS = 250;
 
+    const first_read = () => ({ read: 0, last_read: 0, reading: undefined, reloaded_at: -Infinity, reload_keys: [], spelling: "", all_labels: [] });
+
     // What names a target across reads: its element, or for a tree row its node, whose index moves, or the id the frame script keeps for an element of its page.
     const target_key = (target) => target.element ?? target.tree_row?.identity ?? target.remote_id;
 
-    // The targets of a new read by id. A target the session already holds keeps its id. Two tree rows can show one address, so a key can hold several ids.
-    function targets_of_read(owner, found) {
+    // Targets by id. A target the session already holds keeps its id. Two tree rows can show one address, so a key can hold several ids.
+    function targets_by_id(owner, targets) {
       const known = new Map();
       for (const [id, target] of owner.targets) known.set(target_key(target), [...(known.get(target_key(target)) ?? []), id]);
-      return new Map(found.map((target) => [known.get(target_key(target))?.shift() ?? next_target_id++, session_target(owner, target)]));
+      return new Map(targets.map((target) => [known.get(target_key(target))?.shift() ?? next_target_id++, target]));
     }
+    const targets_of_read = (owner, found) => targets_by_id(owner, found.map((target) => session_target(owner, target)));
 
     function window_problem({ win, look }) {
       if (!enabled_by_pref() || !core.may_act(win) || Services.focus.activeWindow !== win) return "DesertFox cannot run in this window";
@@ -1754,7 +1758,7 @@
     function send_read(owner, read, targets, renames) {
       owner.last_read = read;
       owner.reading = { read, targets, renames, sent_at: time_now(owner.win) };
-      send_targets(owner.tag, targets, read);
+      send_targets(owner, targets, read);
     }
 
     function drop_reading(owner) {
@@ -1796,22 +1800,24 @@
 
     const READ_NONE = { ok: true, value: "none" };
 
-    async function reload({ session: tag, read }) {
-      const owner = session;
+    const reload = (args) => reload_session(session, args, { found_again, targets_of_read, end: () => end_session(true) });
+
+    // `surface.found_again(owner)` collects again as the start did, with the results of `found_again` above. `surface.targets_of_read(owner, found)` makes its targets by id, and `surface.end()` ends the session and tells the extension.
+    async function reload_session(owner, { session: tag, read }, surface) {
       if (owner?.tag !== tag || !owner.reread || read <= owner.last_read || !spend_reload_key(owner)) return READ_NONE;
       drop_reading(owner);
       const wait = owner.reloaded_at + RELOAD_GAP_MS - time_now(owner.win);
       if (wait > 0 && !(await wait_to_read(owner, wait))) return READ_NONE;
       owner.reloaded_at = time_now(owner.win);
-      const again = await found_again(owner);
+      const again = await surface.found_again(owner);
       if (!again) return READ_NONE;
       const { found, problem, gone } = again;
       if (problem && !gone) return { ok: false, error: problem };
       if (problem || found.length === 0) {
-        end_session(true);
+        surface.end();
         return { ok: false, error: problem ?? "Nothing to hint here" };
       }
-      send_read(owner, read, targets_of_read(owner, found), true);
+      send_read(owner, read, surface.targets_of_read(owner, found), true);
       return { ok: true, value: "sent" };
     }
 
@@ -1976,12 +1982,17 @@
       return [...pending.got.keys()].sort((a, b) => a - b).flatMap((index) => pending.got.get(index));
     }
 
+    // Whether a draw swaps in the read that waits. Undefined for a draw of neither that read nor the one that shows.
+    function draw_swaps({ win, reading, read: shows }, { read = 0 }) {
+      if (reading !== undefined && read === reading.read && time_now(win) - reading.sent_at <= READ_DRAW_MS) return true;
+      return read === shows ? false : undefined;
+    }
+
     function draw(args) {
       if (!session || session.tag !== args.session) return { ok: true };
       const { reading } = session;
-      const read = args.read ?? 0;
-      const swaps = reading !== undefined && read === reading.read && time_now(session.win) - reading.sent_at <= READ_DRAW_MS;
-      if (!swaps && read !== session.read) return { ok: true };
+      const swaps = draw_swaps(session, args);
+      if (swaps === undefined) return { ok: true };
       const rows_drawn = whole_draw(session, args, swaps ? reading.targets : session.targets);
       if (!rows_drawn) return { ok: true };
       // The extension never narrows to nothing, so a draw with no labels would only hold the keys with nothing shown.
@@ -3010,6 +3021,6 @@
     core.set_hello_flag("hint_reload", true);
     core.set_hello_flag("visual_hints", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
-    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes, window_box });
+    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes, window_box, first_read, targets_by_id, send_targets, note_reload_key, drop_reading, reload_session, draw_swaps, show_read });
   }
 })(this);
