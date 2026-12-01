@@ -1,4 +1,4 @@
-// The background end of DesertFox's own page code on a locked page (the PDF viewer and Reader View), where the browser module runs `content.js` and the bundles in a sandbox (`src/content/locked_shim.ts`).
+// The background end of DesertFox's own page code on a locked page (the PDF viewer, Reader View, another add-on's tab page and the rest), where the browser module runs `content.js` and the bundles in a sandbox (`src/content/locked_shim.ts`).
 // It answers the page's calls through the message table, stands in for `tabs.sendMessage` to such a tab, and keeps the snapshots of read-only data the page needs whole. Nothing is written or served while the `browser_module_pages` setting is off.
 // Every call is foreign input from chrome storage: the base channel (`browser_module.ts`) checks the envelope and the size, this file checks the message and builds the sender itself.
 
@@ -19,13 +19,30 @@ const LEFT_DOCUMENTS_KEPT = 8;
 
 // Whether both settings are on in the stored config status, for the reason `module_setting_on` gives.
 export async function pages_setting_on(storage: Pick<typeof browser.storage.local, "get">): Promise<boolean> {
-  const status = (await storage.get(CONFIG_STATUS_STORAGE_KEY))[CONFIG_STATUS_STORAGE_KEY] as { settings?: { browser_module?: unknown; browser_module_pages?: unknown } } | undefined;
-  return status?.settings?.browser_module === true && status.settings.browser_module_pages === true;
+  const settings = await status_settings(storage);
+  return settings?.browser_module === true && settings.browser_module_pages === true;
+}
+
+// Whether the setting for the pages of other add-ons is on too.
+export async function addons_setting_on(storage: Pick<typeof browser.storage.local, "get">): Promise<boolean> {
+  const settings = await status_settings(storage);
+  return settings?.browser_module === true && settings.browser_module_pages === true && settings.browser_module_addons === true;
+}
+
+async function status_settings(storage: Pick<typeof browser.storage.local, "get">): Promise<Record<string, unknown> | undefined> {
+  const status = (await storage.get(CONFIG_STATUS_STORAGE_KEY))[CONFIG_STATUS_STORAGE_KEY] as { settings?: Record<string, unknown> } | undefined;
+  return status?.settings;
 }
 
 export type BrowserModuleRpcDeps = {
   session: SessionStorage;
   is_on: () => Promise<boolean>;
+  // Whether page code may run on the tab pages of other add-ons, which `is_on` alone does not say.
+  addons_on: () => Promise<boolean>;
+  // The address every page of DesertFox starts with. Page code never runs there.
+  own_base: string;
+  // Drops the tab's mode record, whose `live` mark keeps the module's keys off the tab.
+  forget_mode: (tab_id: number) => Promise<void>;
   // The base channel's `send`. `on_id` hears the request id before the module can see the request, and returns false to leave it unwritten.
   send: (kind: string, args: ModuleArgs, on_id?: (id: string) => boolean | void) => Promise<Sent>;
   get_tab: (tab_id: number) => Promise<browser.tabs.Tab | undefined>;
@@ -50,8 +67,11 @@ function page_message_of(text: string): Record<string, unknown> | undefined {
   return locked_route_of(type) === "background" ? (message as Record<string, unknown>) : undefined;
 }
 
-// The pages the module may run DesertFox's page code in: Reader View, view-source: of a web or file page, a blob: that a web page made, and the PDF viewer and the JSON viewer, whose tabs show the document's own address. Never another about: page, whose principal is the system principal, and never an extension page or its source.
+// The pages the module may run DesertFox's page code in: Reader View, view-source: of a web or file page, a blob: that a web page made, and the PDF viewer and the JSON viewer, whose tabs show the document's own address. Never another about: page, whose principal is the system principal, and never an extension page or its source: `runs_on` adds the pages of other add-ons, which have a setting of their own.
 export const runs_page_code = (address: string): boolean => address.startsWith("about:reader?") || /^(?:view-source:|blob:)?(?:https?|file):/.test(address);
+
+// A page of an add-on. Its blob:, about:blank and view-source: documents have other addresses and never count.
+const is_addon_address = (address: string): boolean => address.startsWith("moz-extension://");
 
 const answer_text = (answer: PageAnswer): string => {
   try {
@@ -75,6 +95,10 @@ async function answer_of(run: () => Promise<unknown> | undefined | void): Promis
 export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
   // The page's answers to pushes that are on their way, by the push's message id. In memory only, as the promise of a `tabs.sendMessage` is.
   const waiting = new Map<string, { tab_id: number; document_id: number; resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+
+  // Whether page code may run on the page at `address` now.
+  const runs_on = async (address: string): Promise<boolean> =>
+    is_addon_address(address) ? !address.startsWith(deps.own_base) && (await deps.addons_on()) : runs_page_code(address) && (await deps.is_on());
 
   // One queue for every write of this file: the locked marks, their removal, the snapshots and the cleanup when the setting goes off. Two writes of the marks never interleave, so neither loses the other's tab.
   let queue: Promise<unknown> = Promise.resolve();
@@ -152,14 +176,20 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       const { tab_id, document_id } = args as { tab_id: number; document_id: number };
       // Its pushes get no answer from a page that is gone. A newer document's pushes stay.
       for (const [id, entry] of [...waiting]) if (entry.tab_id === tab_id && entry.document_id === document_id) settle_waiting(id, "the page went away");
-      if (!(await deps.is_on())) return;
       const locked = await read_locked();
       const entry = locked[tab_id];
+      const newer_document = entry?.document_id !== undefined && entry.document_id !== document_id;
+      // The page code can leave an add-on's page that stays open: its setting went off, or the add-on stopped. No load clears the tab's record then, and the module would take no key there.
+      // The record of a page that took the old one's place stays: that page holds the lock, or the old one was heard to go before.
+      if (!newer_document && !entry?.left?.includes(document_id)) {
+        const address = (await deps.get_tab(tab_id))?.url;
+        if (address !== undefined && is_addon_address(address)) await deps.forget_mode(tab_id);
+      }
+      if (!(await deps.is_on())) return;
       if (entry === undefined && Object.keys(locked).length >= MAX_STATE_TABS) return;
       // A late word about a tab that closed would leave a row no close removes.
       if (entry === undefined && (await deps.get_tab(tab_id)) === undefined) return;
       const left = entry?.left?.includes(document_id) ? entry.left : [...(entry?.left ?? []), document_id].slice(-LEFT_DOCUMENTS_KEPT);
-      const newer_document = entry?.document_id !== undefined && entry.document_id !== document_id;
       if (!newer_document) locked_urls.delete(tab_id);
       await deps.session.set({ [BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY]: { ...locked, [tab_id]: newer_document ? { ...entry, left } : { left } } });
     });
@@ -167,7 +197,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
   // The base runs this outside its queue, so the dispatch may send to the same tab. The text it returns is the reply's value.
   const page_call = async (args: ModuleArgs): Promise<string> => {
     // The kind row checked the arg shapes: `tab_id` and `document_id` are whole numbers and `message` text.
-    const { tab_id, document_id, message } = args as { tab_id: number; document_id: number; message: string };
+    const { tab_id, document_id, message, addon } = args as { tab_id: number; document_id: number; message: string; addon?: number };
     const load_at_start = loads.get(tab_id) ?? 0;
     const module_at_start = module_epoch;
     if (!(await deps.is_on())) throw new Error("the browser_module_pages setting is off");
@@ -175,7 +205,9 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     if (request === undefined) throw new Error("the message is not one a locked page may send");
     const tab = await deps.get_tab(tab_id);
     if (tab === undefined || tab.id !== tab_id || tab.url === undefined) throw new Error("no such tab");
-    if (!runs_page_code(tab.url)) throw new Error("DesertFox's page code does not run on this page");
+    if (!(await runs_on(tab.url))) throw new Error("DesertFox's page code does not run on this page");
+    // The tab's address is the sender's below, and the stores decide by it what they may keep. A call of an add-on's page whose tab shows a web page by now, or the reverse, must not pass for a call of the other.
+    if ((addon === 1) !== is_addon_address(tab.url)) throw new Error("the page went away");
     const top_document = await deps.top_document_of(tab_id);
     // A load that ran while the tab and its document were read left the document that sent this call, and no mark records it yet.
     if ((loads.get(tab_id) ?? 0) !== load_at_start) throw new Error("the page went away");
@@ -185,8 +217,8 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     const sender = { tab, frameId: 0, url: tab.url, ...(top_document !== undefined && { documentId: top_document }) } as Sender;
     const request_at_tab = "url" in request ? { ...request, url: tab.url } : request;
     const answer = answer_text(await answer_of(() => deps.dispatch(request_at_tab, sender)));
-    // The answer can hold page text, so it goes nowhere once the setting is off.
-    if (!(await deps.is_on())) throw new Error("the browser_module_pages setting is off");
+    // The answer can hold page text, so it goes nowhere once the setting for this page is off.
+    if (!(await runs_on(tab.url))) throw new Error("the setting for page code on this page is off");
     return answer;
   };
 
@@ -211,7 +243,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     if (!(await deps.is_on())) return false;
     const url = (await read_locked())[tab_id]?.url;
     const tab_url = (await deps.get_tab(tab_id))?.url;
-    return url !== undefined && tab_url !== undefined && without_fragment(tab_url) === without_fragment(url);
+    return url !== undefined && tab_url !== undefined && without_fragment(tab_url) === without_fragment(url) && (await runs_on(tab_url));
   };
 
   // In place of `tabs.sendMessage`: the module hands the message to the page, and the page's answer comes back in the reply. A locked page has one frame.

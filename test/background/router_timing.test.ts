@@ -18,6 +18,7 @@ function deps(run: () => Promise<unknown>, timings: [string, number][]): RouterD
     has_content_script: async () => true,
     ask_selection: noop_async,
     runs_with_empty: async () => false,
+    is_other_addon_page: () => false,
     read_clipboard: async () => "",
     read_offset: async () => undefined,
     record_jump: async () => undefined,

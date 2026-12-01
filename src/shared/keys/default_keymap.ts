@@ -191,13 +191,15 @@ const BASE_SECTIONS: KeymapConfig = {
     eN: { id: "pane.split", args: { with: "next" } },
     eu: { id: "pane.unsplit" },
     ex: { id: "pane.close_both" },
-    "e<": { id: "pane.resize", args: { direction: "narrow" } },
-    "e>": { id: "pane.resize", args: { direction: "widen" } },
+    "e<": { id: "pane.resize", args: { direction: "narrow" }, label: "Shrink pane" },
+    "e>": { id: "pane.resize", args: { direction: "widen" }, label: "Grow pane" },
+    "e-": { id: "pane.resize", args: { direction: "shorter" }, label: "Shrink pane height" },
+    "e+": { id: "pane.resize", args: { direction: "taller" }, label: "Grow pane height" },
     "e=": { id: "pane.equalize" },
     eh: { id: "pane.focus_side", args: { direction: "left" }, label: "Focus left" },
     el: { id: "pane.focus_side", args: { direction: "right" }, label: "Focus right" },
     ej: { id: "pane.focus_side", args: { direction: "down" }, label: "Focus down" },
-    ek: { id: "pane.focus", args: { region: "page" }, label: "Focus page" },
+    ek: { id: "pane.focus_side", args: { direction: "up" }, label: "Focus up" },
     ee: { id: "pane.focus", args: { region: "sidebar" }, label: "Focus sidebar" },
     eD: { id: "pane.focus", args: { region: "devtools" }, label: "Focus DevTools" },
     eH: { id: "pane.move", args: { direction: "left" }, label: "Move left" },
@@ -514,6 +516,13 @@ const BASE_SECTIONS: KeymapConfig = {
     "<A-k>": { id: "tab.prev" },
     "<A-,>": { id: "browser.focus_page" },
     "<A-o>": { id: "mode.normal_once", label: "One normal command" },
+  },
+  // The browser module takes these ahead of every other key. With no module, or one that does not take them, the `browser` chords above run.
+  window: {
+    "<A-h>": { id: "pane.focus_side", args: { direction: "left" }, label: "Focus left" },
+    "<A-j>": { id: "pane.focus_side", args: { direction: "down" }, label: "Focus down" },
+    "<A-k>": { id: "pane.focus_side", args: { direction: "up" }, label: "Focus up" },
+    "<A-l>": { id: "pane.focus_side", args: { direction: "right" }, label: "Focus right" },
   },
 };
 

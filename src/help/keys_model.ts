@@ -17,6 +17,14 @@ export const READ_ONLY_ROW_NOTE = "This key runs several commands, so you cannot
 // Firefox keeps these for itself, so a page never sees them and the capture box cannot take them.
 export const RESERVED_CHORDS_NOTE = "Firefox keeps some keys for itself, such as Ctrl+T, Ctrl+W, Ctrl+N and F5, so you cannot use them here. Escape cancels, Backspace drops the last key, Tab moves the focus and Enter saves, so you cannot bind those four here either. Bind them in a settings file.";
 
+// What the window table's keys do now: the browser module takes them, a newer one inside DevTools too, or nothing does.
+export const window_table_note = (taken: boolean, in_devtools = false): string =>
+  taken ? `The browser module takes these keys in the whole Firefox window${in_devtools ? " and in a DevTools window" : ""}, before any other key. ${in_devtools ? "In DevTools they move between its panes. " : ""}Ignore mode keeps them for the page. The capture box cannot take one while it is here: remove its row first.` : "These keys need the browser module, and no module that takes them is connected. A key here does nothing now, and the same key in another mode runs.";
+export const WINDOW_KEY_RUNS_NOTE = "The browser module takes this key in the whole window, so the key under \"window\" runs.";
+// Whether the module's window key on the same chord runs in place of `row`. The module leaves an ignored page its keys.
+export const window_key_runs = (row: BindingRow, rows: readonly BindingRow[], taken: boolean): boolean =>
+  taken && row.mode !== "window" && row.mode !== "ignore" && row.text !== "" && rows.some((other) => other.mode === "window" && other.keys === row.keys && other.text !== "" && other.skipped === undefined);
+
 export const is_read_only = (row: BindingRow): boolean => row.text.includes(STEP_JOINER);
 export const row_id = (mode: KeymapMode, keys: string): string => `${mode}\u0000${keys}`;
 const NEW_SUFFIX = "\u0000new";

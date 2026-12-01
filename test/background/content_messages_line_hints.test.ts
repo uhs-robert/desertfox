@@ -6,6 +6,8 @@ import type { ContentDeps } from "../../src/background/content_messages.ts";
 import { create_router } from "../../src/background/router.ts";
 import { make_fake } from "./fakes.ts";
 
+Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => `moz-extension://x/${path}` } } });
+
 type Sender = browser.runtime.MessageSender;
 const web_frame: Sender = { id: "test@desertfox", url: "https://example.com/", frameId: 0, tab: { id: 4, windowId: 1, url: "https://example.com/" } as browser.tabs.Tab };
 const panel_page: Sender = { id: "test@desertfox", url: "moz-extension://x/cmdline.html?panel=k" };
@@ -26,7 +28,7 @@ function make() {
     get_config: () => Promise.resolve({ search_engines: {}, settings: {} }),
     media_discovery: { key_ran: async () => {} },
     macro_replay: { wait_unless_from: async () => {} },
-    cmdline: { target_of: async () => undefined },
+    cmdline: { target_of: async () => undefined, opened_on_addon_page: async () => false },
     cmdline_panel: { asker_of: async (sender: Sender) => (sender === panel_page ? { tab_id: 4, frame_id: -1, window_id: 1, incognito: false } : undefined), closed: async () => {} },
     router: create_router(router_deps),
     router_deps: {},

@@ -14,6 +14,7 @@ import { about_pattern_of } from "./match_pattern.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "./mark_names.ts";
 import { clock } from "./media.ts";
 import { GRAB_STEPS_PX } from "./grab_steps.ts";
+import { is_window_chord } from "./keys/window_chord.ts";
 
 // The major version. It moves only for a breaking change, and a different value means the module claims nothing. Anything added later is an optional field that validators ignore when they do not know it.
 export const BROWSER_MODULE_PROTOCOL_VERSION = 1;
@@ -46,7 +47,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -62,8 +63,11 @@ export const MAX_POSITION_STEPS = 1000;
 
 export const PANE_REGIONS = ["sidebar", "page", "split", "devtools"] as const;
 export const MAX_RESIZE_STEPS = 20;
-// Down only reaches DevTools docked at the bottom, and only from the page.
+// What `pane.resize_focused` changes. Width is the border at the pane's side, and the height of a bottom dock that has none.
+export const PANE_RESIZE_AXES = ["width", "height"] as const;
+// `pane.focus_direction`, the one a module from before `pane.focus_toward` takes. In that module down only reaches DevTools docked at the bottom, and only from the page.
 export const PANE_DIRECTIONS = ["left", "right", "down"] as const;
+export const PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"] as const;
 // Where `pane.move` sends what has the focus. Down only docks DevTools at the bottom.
 export const PANE_MOVE_DIRECTIONS = ["left", "right", "down"] as const;
 // What a pick does in a hint session on one of Firefox's own pages: click or focus the target, or, for a link to a web address only, open it in a tab, a background tab or a new window, or copy it. The module reads the address itself, so none crosses the channel: a copy keeps the pick in the module, and the extension asks for it once with `page_links.read`.
@@ -95,7 +99,7 @@ export const MODE_REPLAY_NOT_HERE = "No mode of the module replays the step";
 // The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
 // A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
 // The ids alone, so a bundle that checks a message's shape (the locked page shim) carries no notice text. MODULE_NOTICES gives each its text.
-export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "page_no_next", "page_no_previous"] as const;
+export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous"] as const;
 export type ModuleNoticeId = (typeof MODULE_NOTICE_IDS)[number];
 const is_notice_id = (value: unknown): value is ModuleNoticeId => (MODULE_NOTICE_IDS as readonly unknown[]).includes(value);
 // The info line of the media mode. `n` is the position in whole seconds, and `more` is [length in whole seconds or 0 for a live stream, speed in hundredths, volume in percent, flags (1 muted, 2 loop, 4 paused), players]. Only the first player's numbers cross, and the line says the count of players as the web page's line does.
@@ -159,6 +163,12 @@ export const MODULE_NOTICES = {
   grab_keys: { kind: "info", text: () => "Grab: h j k l move, [ ] step, Enter drops, Escape cancels" },
   grab_step: { kind: "info", text: (n: number | undefined) => (n === undefined ? undefined : `Grab step ${n} px`) },
   grab_step_range: { kind: "info", text: () => "A range input keeps its own step" },
+  // A window key that moved no focus, in the words the pane command's refusal uses, and one the window could not move for another reason.
+  pane_none_left: { kind: "warning", text: () => "Nothing to focus on the left" },
+  pane_none_right: { kind: "warning", text: () => "Nothing to focus on the right" },
+  pane_none_up: { kind: "warning", text: () => "Nothing to focus above" },
+  pane_none_down: { kind: "warning", text: () => "Nothing to focus below" },
+  pane_stayed: { kind: "warning", text: () => "The focus did not move" },
 } as const satisfies Record<ModuleNoticeId, { kind: ToastKind; text: (n: number | undefined, more?: readonly number[]) => string | undefined }>;
 // The media notices that say an act did not happen. A macro replay of a media key stops at one, as the web page's refusal stops it. The module answers it as `notice_refusal(id)`, and the extension shows its text (`refusal_text_of`).
 // A list literal, not a filter of MODULE_NOTICES, so a bundle that reads neither (the locked page shim) drops both. test/shared/browser_module_protocol.test.ts keeps it equal to the media warnings.
@@ -454,7 +464,8 @@ export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField; window_keys?: WindowKeyRow[] };
+// `window_keys`: the chords the module takes in the whole browser window, ahead of every other key, from the keymap's `window` table. An older module ignores the field, so its chords keep what they ran before, and the hello's `p` says which module takes them.
 // `replay`: the tabs a running macro replay reached, for a module with the `macro_replay_stop` feature. There the module holds the keys the tree binds and sends Escape as `macro.replay_stop`, as a page holds them (`replay_hold`). `finished` says the replay ran every step, so the held keys run. The field gone, or there without the tab, drops them. An older module ignores the field.
 export type ReplayField = { tabs: number[]; finished?: true };
 // The tabs one replay reaches past this go unheld, as a page past MAX_STATE_TABS has no tab entry.
@@ -522,9 +533,10 @@ export const MAX_WHICH_KEY_SKIP = 64;
 export const MAX_WHICH_KEY_DELAY_MS = 60_000;
 export const WHICH_KEY_BORDERS = ["square", "round", "chamfer"] as const satisfies readonly WhichKeyBorder[];
 // `bar` says the module built its status bar. `devtools_hints` says it runs hints in DevTools, so it may get the `hints.start` row. `devtools_visual` says it runs visual mode there, so it may get the `visual.start` row and the visual table. `bar_message` says the bar draws the `toast` of a tab, so a module without it keeps the desktop notice. `devtools_search` says it runs the Inspector search keys, so it may get the `search.` rows. `devtools_tools` says it runs the tool and tab keys there, so it may get the `tool.prefix`, `tab.next` and `tab.prev` rows. `page_hints` says it runs hints on Firefox's own pages. `firefox_pages` says it answers `firefox_page.open`. `pane_moves` says it answers `pane.move`. The `pane_focus_down` bit says `pane.focus_direction` takes `down`. `which_key_root` says it shows the which-key root list. `b` is the bit set of HELLO_FEATURE_BITS that the module runs, `f` lists the frozen codes of HELLO_FEATURES among them, and `has_hello_feature` is the one reader of both.
-export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number };
+export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number; p?: number };
 // Each feature after the flags above says itself in the hello as one bit of `b`, not as a flag of its own: an extension from before the cap went to 1024 bytes refuses a hello over 320 bytes, and the flags already fill most of that.
 // `k`: the most key rows that the module reads in its caret tables (`caret_keys`: caret, visual and visual_line), a whole number. It is no limit for the other tables. A hello without it, or with a value that is not a whole number of at least 1, says MAX_KEY_ROWS. A larger value reads as MAX_HELLO_KEY_ROWS, the most the extension ever sends, so the privileged side cannot raise a table cap past the extension's own.
+// `p`: the pane level, a whole number. A module that takes `window_keys` says 1, one that takes them inside DevTools too says 2, and a hello without it, or with a value that is not a whole number of at least 1, says 0. Only the key lists and the macro recorder read it, so they say what the chord does with this module. A larger value reads as MAX_PANE_LEVEL.
 // `b` is lowercase hex, most significant digit first, and bit n is worth 2^n, so "29" holds bits 0, 3 and 5. The module writes no leading zero digit.
 // Adding a feature: append a name with the next free index to HELLO_FEATURE_BITS here and in the core's copy in desertfox-browser.js, describe it below, and read it with `has_hello_feature(hello, name)`. It gets no code in HELLO_FEATURES. An index is never moved or reused: a feature that goes away moves its index to RETIRED_HELLO_FEATURE_BITS, so a hello from an older module never reads as a newer feature.
 // `hint_mode_keys`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
@@ -559,7 +571,7 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the real module version carries under the 320 byte cap of an extension from before the cap went to 1024. With `k` and the longest version of 32 characters the worst case is 325 bytes, which fits the 1024 cap but not the legacy one. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 30 and 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the real module version carries under the 320 byte cap of an extension from before the cap went to 1024. With `k`, `p` and the longest version of 32 characters the worst case is 331 bytes, which fits the 1024 cap but not the legacy one. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 30 and 31 are free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -602,6 +614,17 @@ const hello_key_rows_of = (value: unknown): number | undefined => (typeof value 
 // The key rows per caret table that the module's hello says it reads.
 export const module_key_rows = (hello: Pick<ModuleHello, "k"> | undefined): number => hello?.k ?? MAX_KEY_ROWS;
 
+export const MAX_PANE_LEVEL = 9;
+
+// A hello's `p` read as foreign input, as `k` is.
+const hello_pane_level_of = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, MAX_PANE_LEVEL) : undefined);
+
+// Whether the module takes the state's `window_keys`.
+export const module_takes_window_keys = (hello: Pick<ModuleHello, "p"> | undefined): boolean => (hello?.p ?? 0) >= 1;
+
+// Whether it also takes them in a DevTools window and moves between the panes inside DevTools.
+const module_moves_in_devtools = (hello: Pick<ModuleHello, "p">): boolean => (hello.p ?? 0) >= 2;
+
 // What the module takes for a tab id the state does not list.
 export const ABSENT_TAB: TabState = { mode: "normal", live: false };
 export const tab_state_in = (state: ModuleState, tab_id: number | string): TabState => state.tabs[String(tab_id)] ?? ABSENT_TAB;
@@ -627,6 +650,8 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "axis") return value === "x" || value === "y" ? undefined : "must be x or y";
   if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? undefined : `must be one of ${PANE_REGIONS.join(", ")}`;
   if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
+  if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
+  if (kind === "resize_axis") return PANE_RESIZE_AXES.some((axis) => axis === value) ? undefined : `must be one of ${PANE_RESIZE_AXES.join(", ")}`;
   if (kind === "move_direction") return PANE_MOVE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_MOVE_DIRECTIONS.join(", ")}`;
   if (kind === "page_hint_action") return PAGE_HINT_ACTIONS.some((action) => action === value) ? undefined : `must be one of ${PAGE_HINT_ACTIONS.join(", ")}`;
   if (kind === "page_hint_filter") return value === undefined || PAGE_HINT_FILTERS.some((filter) => filter === value) ? undefined : `must be one of ${PAGE_HINT_FILTERS.join(", ")}`;
@@ -966,6 +991,24 @@ export function hint_mode_keys_of(value: unknown): HintModeKeyRow[] | undefined 
   return rows;
 }
 
+// The rows of the keymap's `window` table that the module takes in the whole browser window, text fields and Firefox's own UI included. The op list is closed, so a row reaches nothing else, and a row with an op or a direction this version does not know is skipped. A key is one chord with Ctrl or Alt, never a plain character. A bad table is undefined: no chord is taken.
+export const WINDOW_KEY_OPS = ["pane.focus_toward"] as const;
+export type WindowKeyOp = (typeof WINDOW_KEY_OPS)[number];
+export type PaneFocusDirection = (typeof PANE_FOCUS_DIRECTIONS)[number];
+export type WindowKeyRow = { key: string; op: WindowKeyOp; direction: PaneFocusDirection };
+export const MAX_WINDOW_KEYS = 16;
+export function window_keys_of(value: unknown): WindowKeyRow[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_WINDOW_KEYS) return undefined;
+  const rows: WindowKeyRow[] = [];
+  const seen = new Set<string>();
+  for (const row of value) {
+    if (!is_record(row) || typeof row.key !== "string" || !is_window_chord(row.key) || seen.has(row.key)) return undefined;
+    seen.add(row.key);
+    if ((WINDOW_KEY_OPS as readonly unknown[]).includes(row.op) && (PANE_FOCUS_DIRECTIONS as readonly unknown[]).includes(row.direction)) rows.push({ key: row.key, op: row.op as WindowKeyOp, direction: row.direction as PaneFocusDirection });
+  }
+  return rows;
+}
+
 // One line of text the panel shows: no control or format characters (bidi among them), within its limit.
 const is_shown_text = (text: unknown, max_chars: number): text is string => typeof text === "string" && text.length <= max_chars && !/[\p{Cc}\p{Cf}]/u.test(text);
 
@@ -1106,7 +1149,8 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const item_keys = item_keys_of(value.item_keys);
   const keymap_modes = keymap_modes_of(value.keymap_modes);
   const replay = replay_of(value.replay);
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }) } };
+  const window_keys = window_keys_of(value.window_keys);
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }), ...(window_keys && { window_keys }) } };
 }
 
 // What the module writes. The value comes from chrome code, so the extension treats it as foreign input: a size cap first, then the fields it reads. An older or newer module may send more fields, which are ignored.
@@ -1125,17 +1169,23 @@ export function validate_module_hello(value: unknown): Checked<ModuleHello> {
   const features = hello_features_of(value.f);
   const feature_bits = hello_feature_bits_of(value.b);
   const key_rows = hello_key_rows_of(value.k);
-  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }), ...(key_rows !== undefined && { k: key_rows }) } };
+  const pane_level = hello_pane_level_of(value.p);
+  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }), ...(key_rows !== undefined && { k: key_rows }), ...(pane_level !== undefined && { p: pane_level }) } };
 }
 
 // What the settings page shows. `waiting`: no valid hello yet.
-export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number } | { result: "invalid"; problem: string };
+// `takes_window_keys` says the module takes the keymap's `window` table, for the lists that show keys, and `moves_in_devtools` that it does so inside DevTools too.
+export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number; takes_window_keys?: true; moves_in_devtools?: true } | { result: "invalid"; problem: string };
+
+export const takes_window_keys = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.takes_window_keys === true;
+export const moves_in_devtools = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.moves_in_devtools === true;
 
 export function status_of_hello(hello: unknown): ModuleStatus {
   if (hello === undefined) return { result: "waiting" };
   const checked = validate_module_hello(hello);
   if (!checked.ok) return { result: "invalid", problem: checked.problem };
-  return { result: checked.value.v === BROWSER_MODULE_PROTOCOL_VERSION ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v };
+  const matched = checked.value.v === BROWSER_MODULE_PROTOCOL_VERSION;
+  return { result: matched ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v, ...(matched && module_takes_window_keys(checked.value) && { takes_window_keys: true as const }), ...(matched && module_moves_in_devtools(checked.value) && { moves_in_devtools: true as const }) };
 }
 
 // The two-way messages for later pieces. Either side may start a call. Each side owns one key and is its only writer: chrome writes the from-module list, the extension writes the from-extension list. A list holds at most MAX_MESSAGES messages and `message_list_bytes` of its kinds, newest last, and its writer rewrites it whole. A reader ignores a message it has already seen (by id) and any field it does not know, so a rewrite is safe and an older reader still parses a newer message.
@@ -1179,7 +1229,8 @@ export const CHROME_HINT_MAX_PARTS = 32;
 // A page call and a push each get their answer as the reply's `value` (a `PageAnswer`).
 export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   // A message of the page for the background. `document_id` names one attach of the page code (the module counts them), so a call from a document that a load left is refused, and a page that Back restores from the cache attaches again under a new id. A page waits on its first calls while it starts, so they may be older than the default.
-  page_call: { args: { tab_id: "int", document_id: "int", message: "text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
+  // `addon` is 1 for a document of another add-on, as chrome read it at the attach. A module that leaves it out runs no page code there.
+  page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
   // Chrome's word that the page code of `document_id` ended: its document hid or went away. A late one only ends a lock that already ended, so it keeps a long age.
   page_gone: { args: { tab_id: "int", document_id: "int" }, reply: false, max_bytes: PAGE_GONE_BYTES, max_age_ms: PAGE_GONE_MAX_AGE_MS },
   // A forward leaf of the tree matched: `keys` holds the tokens of its path, joined by one space, and `count` the typed count or 0 for none. `repeat` is 1 for the repeat of a held key, which the router records as one press (`repeat` on its request); an older module sends none. The background matches the keys again against its own tree and runs the binding in the active tab. Chrome names no tab.
@@ -1229,14 +1280,18 @@ export const MAX_HELD_KEY_CHARS = 32;
 export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // A message of the background for the page, in place of `tabs.sendMessage`. `document_id` is the attach the tab's lock names, and the module refuses the push when another document holds the tab, so a push sent before a reload never reaches the next document. It is optional, so an older extension that sends none still reaches the tab's page.
   page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text" }, reply: true, max_bytes: PAGE_TEXT_BYTES, max_age_ms: PAGE_MAX_AGE_MS },
-  // The pane calls change the window, so each expects a reply: the module answers with its refusal text when it cannot do the call. A resize step is 5 percent of the panel area. Each message is tiny, so one limit covers all.
+  // The pane calls change the window, so each expects a reply: the module answers with its refusal text when it cannot do the call. A resize step is 5 percent of the area around the pane. Each message is tiny, so one limit covers all.
   "pane.split_new_tab": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.split_next_tab": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.unsplit": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.close_both": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.resize": { args: { steps: "step" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // The module reads which pane has the focus when the resize runs. A module from before it refuses the kind, and the extension then sends `pane.resize`, so no hello feature gates it.
+  "pane.resize_focused": { args: { axis: "resize_axis", steps: "step" }, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.focus_region": { args: { region: "region" }, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.focus_direction": { args: { direction: "direction" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // A module from before it refuses the kind, and the extension then sends the call it knew. So no hello feature gates it.
+  "pane.focus_toward": { args: { direction: "focus_direction" }, reply: true, max_bytes: PANE_CALL_BYTES },
   "pane.equalize": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   // Sent only to a module whose hello says `pane_moves`. The module reads where the focus is when the move runs, so the request names only the direction.
   "pane.move": { args: { direction: "move_direction" }, reply: true, max_bytes: PANE_CALL_BYTES },

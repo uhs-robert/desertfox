@@ -16,6 +16,7 @@ import { COMPILED_KEYMAP_STORAGE_KEY } from "../src/shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch } from "../src/shared/prefix_tree.ts";
 import { registry } from "../src/shared/registry/builtin.ts";
 import { make_fake } from "./background/fakes.ts";
+import { NORMAL } from "./support/text_origins.ts";
 
 const yank_input = {
   label: "Yank",
@@ -317,36 +318,36 @@ function make_store() {
 
 test("a yank fills the unnamed register and the named one, and the black hole drops it", async () => {
   const { store } = make_store();
-  await store.yank("", "one", false);
+  await store.yank("", "one", NORMAL);
   assert.deepEqual([await store.read('"', false), await store.read("a", false)], ["one", undefined]);
-  await store.yank("a", "two", false);
+  await store.yank("a", "two", NORMAL);
   assert.deepEqual([await store.read('"', false), await store.read("a", false)], ["two", "two"]);
-  await store.yank("A", "+three", false);
+  await store.yank("A", "+three", NORMAL);
   assert.deepEqual([await store.read('"', false), await store.read("a", false)], ["+three", "two+three"]);
-  await store.yank("_", "gone", false);
+  await store.yank("_", "gone", NORMAL);
   assert.deepEqual([await store.read('"', false), await store.read("a", false)], ["+three", "two+three"]);
 });
 
 test("a yank into + leaves the clipboard to the content script and fills the unnamed register", async () => {
   const { store, clipboard } = make_store();
-  await store.yank("+", "text", false);
+  await store.yank("+", "text", NORMAL);
   assert.deepEqual([clipboard.text, await store.read('"', false)], ["", "text"]);
 });
 
 test("a yank into a macro register refuses and leaves the unnamed register as it was", async () => {
   const { store } = make_store();
-  await store.write("m", [{ id: "page.reload" }], false);
-  await store.yank("", "old", false);
-  await assert.rejects(store.yank("M", "text", false), /holds a macro/);
+  await store.write("m", [{ id: "page.reload" }], NORMAL);
+  await store.yank("", "old", NORMAL);
+  await assert.rejects(store.yank("M", "text", NORMAL), /holds a macro/);
   assert.equal(await store.read('"', false), "old");
 });
 
 test("the background answers a yank by the sender tab's privacy", async () => {
   const { store } = make_store();
-  assert.deepEqual(await answer_register_request(store, { type: "register_yank", name: "a", text: "x" }, { incognito: false }), { ok: true });
+  assert.deepEqual(await answer_register_request(store, { type: "register_yank", name: "a", text: "x" }, { url: "https://example.org/", frameId: 0, tab: { incognito: false } }, "moz-extension://own/"), { ok: true });
   assert.equal(await store.read("a", false), "x");
-  assert.equal(await answer_register_request(store, { type: "register_yank", name: "a", text: "x" }, undefined), undefined);
-  assert.deepEqual(await answer_register_request(store, { type: "register_yank", name: "!", text: "x" }, { incognito: false }), { ok: false, message: "No register named !" });
+  assert.equal(await answer_register_request(store, { type: "register_yank", name: "a", text: "x" }, {}, "moz-extension://own/"), undefined);
+  assert.deepEqual(await answer_register_request(store, { type: "register_yank", name: "!", text: "x" }, { url: "https://example.org/", frameId: 0, tab: { incognito: false } }, "moz-extension://own/"), { ok: false, message: "No register named !" });
 });
 
 test("an unbound quote in the media mode is no register prefix, so it reaches the page, while a count still counts", () => {

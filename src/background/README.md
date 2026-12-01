@@ -97,6 +97,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `address_arrival.ts`: takes the user to an address (switch to the tab that has it, else navigate). The caller picks the push: `mark.jump` from `global_mark_jump.ts`, `page.jump` from `jump_step.ts`.
 - `page_ready.ts`: `watch_page_ready(deps, tab_id)` waits for a tab to complete and its content script to answer, in at most 10 s. Start it before the step that navigates.
 - `register_store.ts`: the registers. The background owns them and every tab reaches them by message. Names come from `src/shared/register_names.ts`.
+- `text_origin.ts`: which page a text came from, by its sender. The stores that write to disk (`register_store.ts`, `cmdline_service.ts`, `macro_recorder.ts`) ask it.
 - `sessions_transfer.ts`: answers the page messages `export_sessions` and `import_sessions` from the session store.
 - `history_cache.ts`: the 20000 newest history rows, newest first, kept for history completion.
 - `complete_items.ts`: `complete_items` answers the command line page with the lists it asks for (bookmarks, windows, folders, sessions, registers, engines), and `tab_rows_action` its row keys.
@@ -112,6 +113,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `browser_module_rpc.ts`: the background end of DesertFox's page code on a locked page: page calls through the message table, pushes in place of `tabs.sendMessage`, the snapshots.
 - `browser_module_page_keys.ts`: the page keys on a locked page: the heading list and pick that `sh` runs through the module (`heading.go` with no page), and the `register.read` reply for `<C-r>`.
 - `browser_module_line_hints.ts`: the typed `hint` line on a locked page (`;;`): asks the module for a start token and starts the page session.
+- `window_keys.ts`: settles the keymap's `window` table at the compile and builds the module's `window_keys` rows. Open it for the remap rules.
 - `browser_module_keymap_modes.ts`: the rows of the keymap modes the module matches on its own surfaces (`keymap_modes`), one op map per mode.
 - `browser_module_item_keys.ts`: item mode's key tables on a locked page (`item_keys`): the rows of the keymap's `item` and `item_visual` modes.
 - `browser_module_media_keys.ts`: the media mode's key table on a locked page (`media_keys`): the rows from the keymap's `media` mode and the first keys left to the normal walk.

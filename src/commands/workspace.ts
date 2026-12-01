@@ -33,10 +33,11 @@ const tab_count = (count: number) => `${count} ${count === 1 ? "tab" : "tabs"}`;
 
 type SendResult = Awaited<ReturnType<typeof browser_workspaces.send>>;
 
-// Undefined for a plain send. A skipped tab is nothing the user asked for, and a mistyped name starts a workspace.
+// Undefined for a plain send in one window. Tabs sent to another window leave this one, so that send always says where they are. A skipped tab is nothing the user asked for, and a mistyped name starts a workspace.
 // The key back goes with it only when the window followed, because then those tabs are out of view.
-export function send_notice({ name, started, sent, pinned, already_there, first, stayed }: SendResult, first_key: string | undefined): string | undefined {
+export function send_notice({ name, started, sent, pinned, already_there, first, stayed, other_window }: SendResult, first_key: string | undefined): string | undefined {
   const skipped = [pinned > 0 ? `${pinned} pinned` : "", already_there > 0 ? `${already_there} already there` : ""].filter(Boolean).join(" and ");
+  if (other_window) return `Sent ${other_window.tried > sent ? `${sent} of ${tab_count(other_window.tried)}` : tab_count(sent)} to ${name} in another window${skipped && `, skipped ${skipped}`}`;
   if (!started && skipped === "") return undefined;
   const others = first === undefined ? "" : stayed ? `. Your other tabs are in workspace ${first}` : `. ${first_workspace_notice(first, first_key)}`;
   return `Sent ${tab_count(sent)} to ${started ? "new workspace" : "workspace"} ${name}${skipped && `, skipped ${skipped}`}${others}`;
@@ -146,7 +147,7 @@ define("workspace.open", {
 define("workspace.close", {
   label: "Close workspace",
   intent: "Close every tab of a workspace. With no name it closes the shown one. The window shows the workspace you used last first. Pinned tabs stay. The only workspace of a window cannot close.",
-  params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "workspaces" }, description: "Close the workspace of this name." }],
+  params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" }, description: "Close the workspace of this name." }],
   bridge: false,
   runs_in: "background",
   // A replay after the close would close the next workspace the window shows.

@@ -262,7 +262,7 @@ test("no background handler refuses args the schema accepts", async () => {
 // src/ instead: a plain `new Error` is allowed only where it is not a refusal a handler gives. Each entry says why. A
 // plain throw that a handler gives belongs to RuntimeRefusal.
 const PLAIN_ERRORS: Record<string, { count: number; why: string }> = {
-  "src/background/browser_module_rpc.ts": { count: 16, why: "a refused page call or a failed push on a locked page, turned into an error answer or a rejected tabs.sendMessage stand-in, not a command handler" },
+  "src/background/browser_module_rpc.ts": { count: 17, why: "a refused page call or a failed push on a locked page, turned into an error answer or a rejected tabs.sendMessage stand-in, not a command handler" },
   "src/background/browser_module_page_keys.ts": { count: 3, why: "a refused register.read request from the browser module, turned into the module's error reply, not a command handler" },
   "src/background/browser_module_positions.ts": { count: 4, why: "a refused page_position request from the browser module (a bad field, a gone tab), turned into the module's error reply, not a command handler. The rate cap and a store refusal are RuntimeRefusal, whose text the reply carries" },
   "src/background/browser_module_run.ts": { count: 5, why: "a refused run or tab range request from the browser module, turned into the module's error reply, not a command handler" },

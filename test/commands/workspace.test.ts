@@ -57,6 +57,13 @@ test("a send that skips tabs already there says how many, also beside pinned one
   assert.equal(send_notice({ ...plain_send, pinned: 1, already_there: 2 }, "w1"), "Sent 1 tab to workspace mail, skipped 1 pinned and 2 already there");
 });
 
+test("a send to another window says where the tabs are, how many did not go and what it skipped", () => {
+  const away = { ...plain_send, sent: 3, other_window: { tried: 3 } };
+  assert.equal(send_notice(away, undefined), "Sent 3 tabs to mail in another window");
+  assert.equal(send_notice({ ...away, sent: 1, other_window: { tried: 1 } }, undefined), "Sent 1 tab to mail in another window");
+  assert.equal(send_notice({ ...away, other_window: { tried: 5 }, pinned: 1 }, undefined), "Sent 3 of 5 tabs to mail in another window, skipped 1 pinned");
+});
+
 test("a count on w> is the steps of one run, where a count on >> repeats a one-place move", () => {
   const shift = apply_count(registry.get("workspace.shift")!, { id: "workspace.shift", args: { direction: "later" }, count: 3 });
   assert.deepEqual(shift, { args: { direction: "later", steps: 3 }, times: 1 });

@@ -177,7 +177,7 @@ export type RecordCmdline = {
 // sender is a tab whose line redeemed a ticket, and it holds only tabs and windows of the sender's own privacy (private or not).
 export type CompleteItems = {
   type: "complete_items";
-  kind: "bookmarks" | "engines" | "windows" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "headings" | "workspaces" | "send_workspaces";
+  kind: "bookmarks" | "engines" | "windows" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "headings" | "workspaces" | "here_workspaces" | "send_workspaces";
 };
 
 // From the command line page when a row key acts on tabs of the list. `tab_ids` were captured at the key press, so a later change of the list does not change them. The answer is undefined unless the sender is a tab whose line
@@ -258,7 +258,8 @@ export type WindowItem = { number: number; title: string };
 export type HeadingItem = { level: number; text: string };
 
 // A saved tab session: its name and the text of the description column (tab count and age), which the background writes.
-export type SessionItem = { name: string; description: string };
+// A workspace row also fills the args and tag cells, and `muted` marks a row the line cannot pick (dim, and the cursor skips it).
+export type SessionItem = { name: string; description: string; args?: string; tag?: string; muted?: true };
 
 // A register that holds something: its name and a short preview of the value.
 export type RegisterItem = { name: string; description: string };

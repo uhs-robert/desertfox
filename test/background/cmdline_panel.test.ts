@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_cmdline_panel, create_devtools_cmdline_handlers, PANEL_FRAME_ID } from "../../src/background/cmdline_panel.ts";
 import type { CmdlinePanelDeps, PanelTab } from "../../src/background/cmdline_panel.ts";
+import { is_other_addon_page } from "../../src/background/text_origin.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { CmdlineOpened } from "../../src/shared/messages/content.ts";
 
@@ -29,6 +30,7 @@ function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab
     } as CmdlinePanelDeps["session"],
     extension_id: ID,
     page_url: PAGE,
+    is_other_addon_page: (address) => is_other_addon_page(address, "moz-extension://me/"),
     get_tab: async (tab_id) => tabs.find((tab) => tab.tab_id === tab_id),
     call: async (kind, args) => (calls.push([kind, args]), answers.shift() ?? opened_with(KEY)),
     open_line: async (tab, frame_id, mode) => (lines.push([tab.tab_id, frame_id, mode]), { history: ["tab.next"], window_id: tab.window_id } as unknown as CmdlineOpened),
@@ -185,4 +187,17 @@ test("the DevTools ask opens the line over the tab it names, refuses with a noti
   assert.deepEqual(refusals.at(-1), [undefined, "The command line cannot tell which tab this DevTools inspects, so it does not open here"]);
   await ask({ tab_id: 1.5 });
   assert.deepEqual(opened, [4, 5]);
+});
+
+test("a panel asked for over another add-on's page stays that page's line after its tab shows a web page", async () => {
+  const addon: PanelTab = { ...LOCKED_TAB, url: "moz-extension://vault/list.html" };
+  const { panel, tabs } = make({ tabs: [addon] });
+  await panel.open(7, "open https://example.org/entry");
+  tabs[0] = { ...addon, url: "https://example.org/" };
+  await panel.opened(PANEL);
+  assert.equal((await panel.asker_of(PANEL))?.from_addon, true);
+  const other = make({ tabs: [{ ...LOCKED_TAB, url: "moz-extension://me/help.html" }] });
+  await other.panel.open(7, "");
+  await other.panel.opened(PANEL);
+  assert.equal((await other.panel.asker_of(PANEL))?.from_addon, undefined, "DesertFox's own page is no other add-on's");
 });

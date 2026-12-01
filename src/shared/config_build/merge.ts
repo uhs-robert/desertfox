@@ -6,7 +6,8 @@
 import type { SearchEngine, Settings } from "../config.ts";
 import { nodes_of_file, resolve_engines } from "../engines/index.ts";
 import type { EngineNode } from "../engines/index.ts";
-import { KEYMAP_MODES, type KeymapConfig } from "../keymap.ts";
+import type { KeymapConfig } from "../keymap.ts";
+import { KEYMAP_TABLES } from "../window_table.ts";
 import type { SiteRuleRow } from "../match_pattern.ts";
 import { MAX_QUICKMARK_URL_CHARS, QUICKMARK_KEY } from "../quickmark_names.ts";
 import { is_plain_object } from "./errors.ts";
@@ -55,10 +56,10 @@ function merge_keymap(layers: DataLayer[], origins: Origins, problems: string[])
 
   for (const layer of layers) {
     for (const [section, value] of Object.entries(layer.data)) {
-      const is_mode = (KEYMAP_MODES as readonly string[]).includes(section);
+      const is_mode = (KEYMAP_TABLES as readonly string[]).includes(section);
       if (!is_mode && !generator_sections.includes(section)) {
         problems.push(
-          `${layer.file}: unknown keymap section "${section}" (known: ${[...KEYMAP_MODES, ...generator_sections].join(", ")})`,
+          `${layer.file}: unknown keymap section "${section}" (known: ${[...KEYMAP_TABLES, ...generator_sections].join(", ")})`,
         );
         continue;
       }

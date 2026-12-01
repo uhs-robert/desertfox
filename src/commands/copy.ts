@@ -11,6 +11,7 @@ import { browser_module_call } from "../background/browser_module_call.ts";
 import { strip_tracking } from "../shared/copy/strip_tracking.ts";
 import { show_toast_on_tab, page_of } from "../background/browser_deps.ts";
 import { browser_register_store, is_private_context } from "../background/register_store.ts";
+import { in_browser_is_other_addon_page } from "../background/text_origin.ts";
 import type { RegisterStore } from "../background/register_store.ts";
 import { strip_resolver } from "../background/strip_patterns.ts";
 import { refused_as } from "../shared/swallow.ts";
@@ -47,6 +48,7 @@ define("copy.url", {
 export type CopyPageDeps = {
   page: (ctx: CommandContext) => Promise<{ url: string; title?: string } | undefined>;
   is_private: (ctx: CommandContext) => Promise<boolean>;
+  is_other_addon_page: (address: string | undefined) => boolean;
   strip_patterns: () => Promise<(address: string) => readonly string[]>;
   write_clipboard: (text: string) => Promise<void>;
   store: RegisterStore;
@@ -65,7 +67,7 @@ export function make_copy_page_handler(deps: CopyPageDeps) {
     const text = format_page_link(args.format, { url: strip_tracking(page.url, patterns), title: page.title ?? "", canonical_url_: undefined, short_url_: undefined });
     const copied = await refused_as(deps.write_clipboard(text).then(() => true), false);
     // A private window's registers stay apart from the normal ones, as for every yank.
-    await deps.store.yank(register, text, await deps.is_private(ctx));
+    await deps.store.yank(register, text, { is_private: await deps.is_private(ctx), from_addon: deps.is_other_addon_page(page.url) });
     if (!copied) throw new RuntimeRefusal("Could not copy to the clipboard");
     await deps.toast(ctx, `Copied ${text}`);
   };
@@ -74,6 +76,7 @@ export function make_copy_page_handler(deps: CopyPageDeps) {
 const copy_page = make_copy_page_handler({
   page: (ctx) => page_of(ctx.tab_id),
   is_private: is_private_context,
+  is_other_addon_page: in_browser_is_other_addon_page,
   strip_patterns: () => strip_resolver(browser.storage.local),
   write_clipboard: (text) => navigator.clipboard.writeText(text),
   store: browser_register_store,
@@ -127,6 +130,7 @@ export type CopyPageLinksDeps = {
   // The module's read of the page's links: the reply value is foreign JSON text.
   ask_links: (ctx: CommandContext, scope: string) => Promise<{ ok: true; value?: string } | { ok: false; error: string }>;
   is_private: (ctx: CommandContext) => Promise<boolean>;
+  is_other_addon_page: (address: string | undefined) => boolean;
   strip_patterns: () => Promise<(address: string) => readonly string[]>;
   write_clipboard: (text: string) => Promise<void>;
   store: RegisterStore;
@@ -148,12 +152,14 @@ export function make_copy_page_links_handler(deps: CopyPageLinksDeps) {
     const pairs = parse_page_links(read.value);
     if (pairs === undefined) throw new RuntimeRefusal("The browser module sent links that could not be read");
     const patterns = (await deps.strip_patterns())(page.url);
+    // The tab can show another page by the time the module read it, so either page counts as the one the links came from.
+    const from_addon = [page.url, (await deps.page(ctx))?.url].some(deps.is_other_addon_page);
     const links = dedupe_links(pairs, ({ address }) => address, patterns, ({ text }, url) => text || url);
     if (links.length === 0) throw new RuntimeRefusal("No links on this page");
     const text = format_link_list(links, args.format);
     const copied = await refused_as(deps.write_clipboard(text).then(() => true), false);
     // A private window's registers stay apart from the normal ones, as for every yank.
-    await deps.store.yank(register, text, await deps.is_private(ctx));
+    await deps.store.yank(register, text, { is_private: await deps.is_private(ctx), from_addon });
     if (!copied) throw new RuntimeRefusal("Could not copy to the clipboard");
     await deps.toast(ctx, `Copied ${links.length} ${links.length === 1 ? "link" : "links"}`);
   };
@@ -164,6 +170,7 @@ export const copy_page_links = make_copy_page_links_handler({
   page: (ctx) => page_of(ctx.tab_id),
   ask_links: async (ctx, scope) => (ctx.tab_id === undefined ? { ok: false, error: "No page to copy" } : browser_module_call.call("page_links.read", { tab_id: ctx.tab_id, scope })),
   is_private: is_private_context,
+  is_other_addon_page: in_browser_is_other_addon_page,
   strip_patterns: () => strip_resolver(browser.storage.local),
   write_clipboard: (text) => navigator.clipboard.writeText(text),
   store: browser_register_store,

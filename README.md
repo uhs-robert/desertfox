@@ -85,7 +85,7 @@ Then open the Practice page from the help sidebar or the new tab page. It has 15
 
 The first day needs five keys: `j` and `k` to scroll, `f` to click, `:` for the command line and `g?` for help. Press `g?`, `,h` or `<F1>` on a normal page to open the help page. Press `g` and wait: a short pause after a key that starts a sequence shows the keys that can follow. Press `<A-?>` to see every top-level key.
 
-On a page where keys never reach DesertFox, such as an `about:` page or the PDF viewer, press `<A-j>` or `<A-k>` to switch to the next or previous tab.
+On a page where keys never reach DesertFox, such as an `about:` page or the PDF viewer, press `<A-j>` or `<A-k>` to switch to the next or previous tab. With the browser module, `J` and `K` switch tabs there, and `<A-h>`, `<A-j>`, `<A-k>` and `<A-l>` move the focus between the page, a split view, the sidebar and DevTools. Pass-next and a site's off and only rules do not stop them on web pages. A site row that passes one of them drops it on every site.
 
 ## 🔍 How it compares
 
@@ -297,7 +297,7 @@ It works on Linux only and needs the native host and the bridge setup. See [host
 - Plain keys never work on pages where Firefox blocks extensions: `about:` pages, the PDF viewer, reader view and addons.mozilla.org. The `df` keyword in the address bar and the `Alt` chords still work there.
 - A plain key such as `J` is lost when it lands on a tab that has not started loading. [docs/firefox-behavior.md](docs/firefox-behavior.md#working-around-the-limits) has the PDF viewer setup and the tab switch detail.
 - Opening a `file://` link from DesertFox fails, because Firefox refuses `file:` addresses to extensions (`tabs.create` says "Illegal URL").
-- Pages of other extensions (`moz-extension://`) get no page features: no content script runs there, so hints, item mode and the other page keys do not work on them.
+- Pages of other extensions (`moz-extension://`) get no page features without the browser module: no content script runs there. With the module, they work on such a page in a tab (`browser_module_addons`), and not in a sidebar panel, a toolbar popup or an options page inside `about:addons`.
 - Keyboard drag sends synthetic input. A page that accepts only real mouse input ignores it, and a drag cannot leave its frame, tab or window.
 
 ## 💛 Support

@@ -118,7 +118,7 @@ export function import_reach(config: MergedConfig, commands: CommandMeta[]): Imp
 
   for (const [mode, table] of Object.entries(config.keymap)) {
     if (mode === "search_keys" || mode === "container_keys" || mode === "site_keys" || mode === "modifiers" || mode === "group_names") continue;
-    for (const [sequence, binding] of Object.entries(table as Record<string, KeyBinding | null>)) walk_binding(sequence, mode === "browser" ? "Firefox shortcuts" : `${mode} mode`, binding);
+    for (const [sequence, binding] of Object.entries(table as Record<string, KeyBinding | null>)) walk_binding(sequence, mode === "browser" ? "Firefox shortcuts" : mode === "window" ? "window keys" : `${mode} mode`, binding);
   }
   // A modifier adds its args to every key of its group and its values win over the key's own, so it can bring an address, the clipboard register or a consent setting name.
   for (const [sequence, { label: _label, ...args }] of Object.entries(config.keymap.modifiers ?? {})) {

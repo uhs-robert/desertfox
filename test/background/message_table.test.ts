@@ -12,6 +12,7 @@ import { is_extension_page } from "../../src/background/extension_page.ts";
 type Sender = browser.runtime.MessageSender;
 const ID = "test@desertfox";
 const ORIGIN = "moz-extension://abc/";
+Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => ORIGIN + path } } });
 const is_own_page = (sender: Sender) => is_extension_page(sender, ID, ORIGIN);
 
 const extension_page: Sender = { id: ID, url: `${ORIGIN}help.html`, frameId: 0 };
@@ -40,7 +41,8 @@ function make_tables() {
     router_deps: service("router_deps"),
     media_discovery: service("media_discovery"),
     macro_replay: service("macro_replay"),
-    cmdline: service("cmdline"),
+    cmdline: { ...(service("cmdline") as object), target_of: async () => undefined, opened_on_addon_page: async () => false },
+    cmdline_panel: { asker_of: async () => undefined },
     external_editor: service("external_editor"),
     frame_cue: () => "cued",
   } as unknown as ContentDeps;

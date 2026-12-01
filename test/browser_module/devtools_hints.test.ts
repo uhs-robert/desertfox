@@ -217,6 +217,24 @@ test("f sends one ask and takes the key, and the letters typed before the labels
   assert.equal(press("x").prevented, false, "the ask outlived the arrow");
 });
 
+test("a window key ends the hints and an ask that waits, and moves the focus at once", async () => {
+  const { press, drawn, layers, firefox } = started({ state: { window_keys: [{ key: "<A-k>", op: "pane.focus_toward", direction: "up" }] } });
+  const core = firefox.Services.desertfox_browser_module as unknown as { define_window_op(op: string, run: (win: unknown, direction: string) => unknown): void };
+  const moves: string[] = [];
+  core.define_window_op("pane.focus_toward", (_win, direction) => (moves.push(direction), { ok: true }));
+  await settle();
+  press("f");
+  const chord = press("k", { altKey: true });
+  assert.ok(chord.prevented && !chord.stopped);
+  assert.deepEqual(moves, ["up"]);
+  assert.equal(press("x").prevented, false, "the ask outlived the chord");
+  await drawn();
+  assert.ok(layers().length > 0);
+  press("k", { altKey: true });
+  assert.deepEqual(moves, ["up", "up"]);
+  assert.equal(layers().length, 0);
+});
+
 test("a lost ask, which a busy or restarted background never answers, gives the window's keys back after its time", async () => {
   const { press, window, dom, collect } = started();
   await settle();

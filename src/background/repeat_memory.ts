@@ -10,13 +10,17 @@ import { keep_chain } from "../shared/swallow.ts";
 type SessionStorage = Pick<typeof browser.storage.session, "get" | "set" | "remove">;
 
 export type RepeatMemory = {
-  save: (invocations: BoundInvocation[], is_private: boolean) => Promise<void>;
+  save: (invocations: BoundInvocation[], is_private: boolean, from_addon: boolean) => Promise<void>;
   load: (is_private: boolean) => Promise<BoundInvocation[] | undefined>;
 };
+
+// `from_addon`: the request took a step from another add-on's page. A macro that records its replay on a web page must not put that step on disk.
+export type StoredRequest = { invocations: BoundInvocation[]; from_addon: boolean };
 
 // `in_turn` runs a job in the queue that owns every write to the slot. The job gets the memory without its own queueing, because a write inside a job must not wait for the job itself.
 export type QueuedRepeatMemory = RepeatMemory & {
   in_turn: <Result>(job: (unqueued: RepeatMemory) => Promise<Result>) => Promise<Result>;
+  load_request: (is_private: boolean) => Promise<StoredRequest | undefined>;
   clear_private_without_window: () => Promise<void>;
 };
 
@@ -33,21 +37,26 @@ export function create_repeat_memory(storage: SessionStorage, has_private_window
     queue = keep_chain(turn);
     return turn;
   };
+  // The slot holds the bare list, or the whole request when it came from another add-on's page.
+  const load_request = async (is_private: boolean): Promise<StoredRequest | undefined> => {
+    const stored: unknown = (await storage.get(slot_key(is_private)))[slot_key(is_private)];
+    if (Array.isArray(stored)) return { invocations: stored as BoundInvocation[], from_addon: false };
+    const invocations = (stored as StoredRequest | undefined)?.invocations;
+    return Array.isArray(invocations) ? { invocations, from_addon: true } : undefined;
+  };
   const unqueued: RepeatMemory = {
-    save: async (invocations, is_private) => {
+    save: async (invocations, is_private, from_addon) => {
       // A private command that finishes after its last window closed must not outlive it.
       if (is_private && !(await has_private_window())) return;
-      await storage.set({ [slot_key(is_private)]: invocations });
+      await storage.set({ [slot_key(is_private)]: from_addon ? ({ invocations, from_addon } satisfies StoredRequest) : invocations });
     },
-    load: async (is_private) => {
-      const stored = (await storage.get(slot_key(is_private)))[slot_key(is_private)];
-      return Array.isArray(stored) ? (stored as BoundInvocation[]) : undefined;
-    },
+    load: async (is_private) => (await load_request(is_private))?.invocations,
   };
   return {
     in_turn: (job) => in_turn(() => job(unqueued)),
-    save: (invocations, is_private) => in_turn(() => unqueued.save(invocations, is_private)),
+    save: (invocations, is_private, from_addon) => in_turn(() => unqueued.save(invocations, is_private, from_addon)),
     load: (is_private) => in_turn(() => unqueued.load(is_private)),
+    load_request: (is_private) => in_turn(() => load_request(is_private)),
     clear_private_without_window: () =>
       in_turn(async () => {
         if (await has_private_window()) return;

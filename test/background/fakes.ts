@@ -18,6 +18,7 @@ export function make_fake(commands: Record<string, CommandInput>, overrides: Par
     has_content_script: async () => true,
     ask_selection: async () => "chosen text",
     runs_with_empty: async () => false,
+    is_other_addon_page: (address) => address?.startsWith("moz-extension://vault/") === true,
     read_clipboard: async () => "clip",
     read_offset: async () => undefined,
     record_jump: async () => undefined,

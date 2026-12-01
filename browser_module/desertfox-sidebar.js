@@ -84,7 +84,20 @@
     const panel_of = (doc) => PANELS.get(String(doc?.documentURI ?? "").replace(/[?#].*$/, ""));
     const vertical_strip = (win) => win.gBrowser?.tabContainer?.verticalMode === true;
 
-    // The place of `element`: a scoped panel, the vertical strip, or undefined anywhere else (the page, the toolbars, an add-on's sidebar).
+    // The launcher's buttons (in the shadow root of <sidebar-main>) and the panel's header. Only a plain character key acts there, as a group key or a fall-through: Enter, Space, Escape, the arrows and every chord stay Firefox's.
+    const BUTTONS = "buttons";
+    // An open list of the header's panel switcher picks its items by typed letters, with the focus on the button too.
+    const switcher_open = (win) => win.document.getElementById?.("sidebar-panel-header")?.switcher?.panelList?.open === true;
+    function on_buttons(win, element) {
+      // The panel's own browser is in the header's box.
+      if (element.localName === "browser" || is_field(element) || switcher_open(win)) return false;
+      for (let node = element, depth = 0; node && depth < 8; node = node.getRootNode?.()?.host, depth++) {
+        if (node.closest?.("#sidebar-box, sidebar-main")) return true;
+      }
+      return false;
+    }
+
+    // The place of `element`: a scoped panel, the vertical strip, the sidebar's buttons, or undefined anywhere else (the page, the toolbars, an add-on's sidebar).
     // `field` says whether the focus is in a text field there, a field inside a shadow root included.
     function place_of(win, element) {
       const doc = element?.ownerDocument;
@@ -95,6 +108,7 @@
         return { kind: "panel", panel, doc, field: is_field(element) || is_field(deep_active(doc)) };
       }
       if (doc === win.document && vertical_strip(win) && element.closest?.("#tabbrowser-tabs")) return { kind: "strip", field: false };
+      if (doc === win.document && on_buttons(win, element)) return { kind: BUTTONS, field: false };
       return undefined;
     }
 
@@ -653,7 +667,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       event.stopPropagation();
     }
     const chords_in = (win) => (once_missing ? [] : core.normal_once_keys(win));
-    // The panel document, or "strip", or null outside the sidebar.
+    // The panel document, or "strip" or "buttons", or null outside the sidebar.
     const place_key = (win, element) => {
       const place = place_of(win, element);
       return place ? (place.doc ?? place.kind) : null;
@@ -831,6 +845,12 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const tokens = pair === undefined ? [token] : [held, token];
       const node = pair ?? tree_node_at(win, tokens);
       if (node === undefined || is_mode_leaf(node)) return;
+      // The repeat of a held key whose walk ended, as a held e that came here with ee: a new walk would end in ee again and bounce the focus.
+      if (event.repeat && is_branch(node)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (asks_key_list(node) && show_key_list(win, "sidebar", event)) {
         event.preventDefault();
         event.stopPropagation();
@@ -1140,6 +1160,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         event.stopPropagation();
         return;
       }
+      if (place.kind === BUTTONS) return buttons_key(win, place, token, event);
       const range = ranges.get(win);
       if (range && range_key(win, range, place, token, event)) {
         event.preventDefault();
@@ -1205,6 +1226,10 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (choice.id && !run_counted(win, place, choice, count)) return;
       event.preventDefault();
       event.stopPropagation();
+    }
+
+    function buttons_key(win, place, token, event) {
+      if ([...token].length === 1 && !group_key(win, place, token, event)) fall_through(win, place, undefined, token, event, [], undefined);
     }
 
     function attach(win) {
@@ -1372,6 +1397,16 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     try {
       core.on_shut_down(stop_all);
+      // A window key drops what the sidebar holds half typed. A key that opens the command line keeps its hold until the line has the focus.
+      core.on_window_key?.((win) => {
+        const record = records.get(win);
+        if (!record) return false;
+        if (onces.get(win)?.waiting) return true;
+        drop_held(record);
+        end_once(win);
+        retell_pending(win);
+        return false;
+      });
       if (!once_missing) {
         core.register_kind("sidebar.normal_once", arm_once);
         // A new DesertFox knows nothing of a sequence typed for the one before.
