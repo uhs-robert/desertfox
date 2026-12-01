@@ -215,8 +215,6 @@
       const { win } = where;
       const sidebar = win.SidebarController;
       if (typeof sidebar?.isOpen !== "boolean" || !has_function(sidebar, "toggle")) return refuse(NOT_SUPPORTED);
-      const on_its_way = request_on_its_way(win);
-      if (on_its_way && on_its_way.wanted !== "") return on_its_way.answer;
       if (sidebar.isOpen) return focus_panel(win, sidebar);
       if (sidebar.launcherVisible === true) {
         if (win.gBrowser.tabContainer?.verticalMode === true) return focus_strip(win);

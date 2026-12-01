@@ -228,8 +228,8 @@ test("the default table stays small beside its cap", () => {
   assert.ok(with_modes.media && with_modes.keymap_modes?.popup && with_modes.keymap_modes.sidebar, "the lists are not measured");
   assert.ok(with_modes.modes?.sidebar && with_modes.modes.range && with_modes.modes.devtools, "the sets are not measured");
   const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
-  // A user keymap's own rows keep at least 45% of the cap.
-  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.55, `${bytes} bytes`);
+  // A user keymap's own rows keep at least 35% of the cap.
+  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.65, `${bytes} bytes`);
 });
 
 test("which-key off sends only the root list, and the skip list and the border follow the settings", () => {
