@@ -470,7 +470,7 @@ test("a move from a shadow host to an item inside its shadow root keeps the host
   assert.deepEqual(host.calls.slice(before + 2), ["pointerleave", "mouseleave"]);
 });
 
-test("every event of one move shares the point, whatever box its element has", async () => {
+test("every enter and leave event of one move shares the point, whatever box its element has", async () => {
   const { hover, unhover } = await import("../../src/content/lib/hover.ts");
   unhover();
   const sent: { type: string; clientX: number; clientY: number }[] = [];
@@ -479,13 +479,26 @@ test("every event of one move shares the point, whatever box its element has", a
   const small = make({ left: 10, top: 10, width: 20, height: 20 }, wide);
   const other = make({ left: 500, top: 500, width: 10, height: 10 });
   hover(small as never);
-  const entered = sent.splice(0);
+  const entered = sent.splice(0).filter((event) => !event.type.endsWith("move"));
   assert.deepEqual(new Set(entered.map((event) => `${event.clientX},${event.clientY}`)), new Set(["20,20"]));
   hover(other as never);
   const left = sent.filter((event) => event.type.endsWith("out") || event.type.endsWith("leave"));
-  const entered_other = sent.filter((event) => !left.includes(event));
+  const entered_other = sent.filter((event) => !left.includes(event) && !event.type.endsWith("move"));
   assert.deepEqual(new Set(left.map((event) => `${event.clientX},${event.clientY}`)), new Set(["20,20"]));
   assert.deepEqual(new Set(entered_other.map((event) => `${event.clientX},${event.clientY}`)), new Set(["505,505"]));
+  unhover();
+});
+
+test("the two move events of an entry sit 1 px off the enter point, inside the element", async () => {
+  const { hover, unhover } = await import("../../src/content/lib/hover.ts");
+  unhover();
+  const sent: { type: string; clientX: number; clientY: number }[] = [];
+  const box = { left: 10, top: 10, width: 20, height: 20 };
+  hover({ dispatchEvent: (event: never) => sent.push(event), getBoundingClientRect: () => box } as never);
+  const points = (type: string) => sent.filter((event) => event.type === type).map((event) => `${event.clientX},${event.clientY}`);
+  assert.deepEqual(points("pointerover"), ["20,20"]);
+  assert.deepEqual(points("pointermove"), ["21,20"]);
+  assert.deepEqual(points("mousemove"), ["21,20"]);
   unhover();
 });
 
