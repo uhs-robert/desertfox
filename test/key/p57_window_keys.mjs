@@ -1,4 +1,4 @@
-// The window keys (the core's `window_keys`) with real presses: Alt+H, J, K and L move the pane focus from a page, a text field, the address bar, an about: page, the PDF viewer, the sidebar, the strip and docked DevTools, and no Help menu, menu bar or tab switch comes with them.
+// The window keys (the core's `window_keys`) with real presses: Alt+H, J, K and L move the pane focus from a page, a text field, the address bar, an about: page, the PDF viewer, the sidebar, the strip and DevTools (between its panes and in a window of its own too), and no Help menu, menu bar or tab switch comes with them.
 // In the print dialog the chord moves between its settings and its preview. Ignore mode keeps it, and with the module off Alt+J switches tabs as before.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -155,6 +155,171 @@ export async function run_cases(context) {
     await moves("k", "page", "from the console's input");
   });
 
+  // ---- Inside DevTools.
+
+  const TOOLBOX = `${DEVTOOLS} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab);`;
+  const NETWORK = `${TOOLBOX} const doc = tb.getPanel("netmonitor").panelWin.document;`;
+  const CONSOLE = `${TOOLBOX} const ui = tb.getPanel("webconsole").hud.ui; const doc = ui.outputNode.ownerDocument;`;
+  const SOURCE = `${TOOLBOX} const doc = tb.getPanel("jsdebugger").panelWin.document;`;
+  const INSPECTOR = `${TOOLBOX} const doc = tb.getPanel("inspector").panelDoc;`;
+  // Where a DevTools pane of each name is, for the focus and for its place.
+  const PANES = {
+    markup: "#inspector-main-content",
+    rules: "#inspector-rules-container",
+    side: "#inspector-sidebar",
+    sources: ".sources-panel",
+    editor: ".editor-pane",
+    "side panes": ".secondary-panes-wrapper",
+    search: ".network-action-bar",
+    list: ".request-list-container",
+    details: ".network-details-bar",
+    output: ".webconsole-output",
+    input: ".jsterm-input-container",
+    object: ".webconsole-app > .sidebar > .sidebar-contents",
+  };
+  const closes_devtools = () => {
+    on_case_end(() => chrome(`(async () => { ${DEVTOOLS} delete Services.desertfox_key_test_host; for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); for (const name of ["host", "sidebar.width"]) Services.prefs.clearUserPref("devtools.toolbox." + name); })()`));
+  };
+  const show_tool = async (id, ready, host = "bottom") => {
+    await chrome(`(async () => { ${DEVTOOLS} void gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: ${JSON.stringify(id)}, hostType: ${JSON.stringify(host)} }); })()`);
+    await poll_until(`the ${id}`, () => chrome(`(async () => { ${TOOLBOX} return tb?.hostType === ${JSON.stringify(host)} && tb.currentToolId === ${JSON.stringify(id)} && !!tb.getPanel(${JSON.stringify(id)}) && (${ready}); })()`), { timeout_ms: 20000 });
+  };
+  // The name of the DevTools pane with the focus, read from the focused frames up, "page", or the document's address. The output is the one pane that gets the focus as the focus of its bare document.
+  const at = () =>
+    chrome(`(async () => {
+      const win = Services.focus.activeWindow;
+      if (win?.gBrowser && win.document.activeElement === win.gBrowser.selectedBrowser) return "page";
+      const focused_window = {};
+      Services.focus.getFocusedElementForWindow(win, true, focused_window);
+      const doc = focused_window.value?.document;
+      for (let node = doc?.activeElement; node; node = node.ownerDocument.defaultView.frameElement) for (const [name, root] of Object.entries(${JSON.stringify(PANES)})) if (node.closest(root)) return name;
+      const bare = doc?.activeElement === doc?.body;
+      return bare && /webconsole/.test(doc?.documentURI) ? "output" : doc?.documentURI + " " + doc?.activeElement?.className;
+    })()`);
+  const holds = async (pane, what) => {
+    let seen;
+    try {
+      await poll_until(`${what} to focus ${pane}`, async () => (seen = await at()) === pane, { timeout_ms: 5000 });
+    } catch (error) {
+      throw new Error(`${error.message}: ${JSON.stringify({ seen, status: await module_status() })}`);
+    }
+  };
+  const lands = async (key, pane, what) => {
+    await press_keys(...ALT(key));
+    await holds(pane, `Alt+${key} ${what}`);
+    await quiet(`Alt+${key} ${what}`);
+  };
+  // The panes of the tool that show, in the order of one edge.
+  const panes_by = (edge, where) =>
+    chrome(`(async () => { ${where} return Object.entries(${JSON.stringify(PANES)}).map(([name, root]) => [name, doc.querySelector(root)?.getBoundingClientRect()]).filter(([, box]) => box?.width > 0 && box.height > 0).sort((a, b) => a[1].${edge} - b[1].${edge}).map(([name]) => name); })()`);
+  const expect_panes = async (names, edge, where, what) => {
+    const seen = await panes_by(edge, where);
+    expect(JSON.stringify(seen) === JSON.stringify(names), `${what} has other panes by their ${edge} edge: ${seen}`);
+  };
+  const show_console = async () => {
+    await show_tool("webconsole", "!!tb.getPanel('webconsole').hud.ui.outputNode");
+    await in_selected_page(`(win) => { for (let line = 0; line < 3; line++) (win.wrappedJSObject ?? win).console.log("line " + line); return true; }`);
+    await poll_until("the console to show the lines", () => chrome(`(async () => { ${CONSOLE} return doc.querySelector(".webconsole-output").getBoundingClientRect().height > 20; })()`), { timeout_ms: 5000 });
+    await focus_console_input();
+  };
+  const focus_console_input = async () => {
+    await chrome(`(async () => { ${TOOLBOX} tb.focusTool("webconsole"); tb.getPanel("webconsole").hud.ui.jsterm.focus(); })()`);
+    await holds("input", "the console's input");
+  };
+  const INSPECTOR_READY = "!!tb.getPanel('inspector')?.markup && tb.getPanel('inspector').panelDoc.querySelector('#inspector-sidebar').getBoundingClientRect().width > 0";
+  const focus_markup = async (where) => {
+    await chrome(`(async () => { ${TOOLBOX} tb.topWindow.focus(); tb.getPanel("inspector").markup.win.focus(); })()`);
+    await holds("markup", `the markup ${where}`);
+  };
+
+  await run_case("inside DevTools the chords move between the Inspector's and the Console's panes, docked and in a window of its own", async () => {
+    await home("wk_devtools_panes");
+    closes_devtools();
+    const walk_inspector = async (where) => {
+      await focus_markup(where);
+      const panes = await panes_by("left", INSPECTOR);
+      expect(panes[0] === "markup" && panes.length > 1, `the Inspector ${where} is not side by side: ${panes}`);
+      for (const pane of panes.slice(1)) await lands("l", pane, `in the Inspector ${where}`);
+      for (const pane of panes.slice(0, -1).reverse()) await lands("h", pane, `in the Inspector ${where}`);
+    };
+    await show_tool("inspector", INSPECTOR_READY);
+    await walk_inspector("docked");
+    await lands("k", "page", "in the markup");
+    await lands("j", "markup", "on the page");
+    await show_console();
+    await lands("k", "output", "in the console's input");
+    await lands("j", "input", "in the console's output");
+    await show_tool("inspector", INSPECTOR_READY);
+    await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_host = tb.switchHost("window").then(() => "window", (error) => String(error)); })()`);
+    await poll_until("the Inspector in the DevTools window", () => chrome(`(async () => { ${TOOLBOX} return tb.hostType === "window" && ${INSPECTOR_READY} && Services.focus.activeWindow === tb.topWindow; })()`), { timeout_ms: 10000 });
+    await walk_inspector("in its own window");
+  });
+
+  await run_case("in the Inspector docked on the right Alt+J and Alt+K move between the markup and the rules below it", async () => {
+    await home("wk_devtools_narrow");
+    closes_devtools();
+    await chrome(`(async () => Services.prefs.setIntPref("devtools.toolbox.sidebar.width", 500))()`);
+    await show_tool("inspector", INSPECTOR_READY, "right");
+    await poll_until("the rules to lie below the markup", () => chrome(`(async () => { ${INSPECTOR} const [markup, side] = ["#inspector-main-content", "#inspector-sidebar"].map((root) => doc.querySelector(root).getBoundingClientRect()); return side.top >= markup.bottom - 1; })()`), { timeout_ms: 5000 });
+    const below = await chrome(`(async () => { ${INSPECTOR} return ["rules", "side"].map((name) => [name, doc.querySelector(${JSON.stringify(PANES)}[name]).getBoundingClientRect()]).filter(([, box]) => box.width > 0).sort((a, b) => b[1].width - a[1].width).map(([name]) => name); })()`);
+    await focus_markup("docked on the right");
+    await lands("j", below[0], "in the markup, with the longer edge of the panes under it");
+    for (const pane of below.slice(1)) await lands(pane === "rules" ? "h" : "l", pane, "in the panes under the markup");
+    await lands("k", "markup", "under the markup");
+    await lands("j", below.at(-1), "in the markup, to the pane left last");
+    await lands("k", "markup", "under the markup");
+    await lands("h", "page", "in the markup");
+    await lands("l", "markup", "on the page");
+  });
+
+  await run_case("in the Console with an object's sidebar open Alt+J from the page goes back to the pane left last, also with the filter bar in two rows", async () => {
+    await home("wk_devtools_sidebar");
+    closes_devtools();
+    await show_console();
+    await in_selected_page(`(win) => { (win.wrappedJSObject ?? win).eval("console.log({ a: 1 })"); return true; }`);
+    const open_object = `(async () => { ${CONSOLE} const store = ui.wrapper.getStore(); for (const message of store.getState().messages.mutableMessagesById.values()) for (const front of message.parameters ?? []) if (front?.actorID) { store.dispatch({ type: "SHOW_OBJECT_IN_SIDEBAR", front }); return true; } return false; })()`;
+    await poll_until("the logged object to reach the console", () => chrome(open_object), { timeout_ms: 5000 });
+    await poll_until("the object's sidebar to open", () => chrome(`(async () => { ${CONSOLE} return !!doc.querySelector(${JSON.stringify(PANES.object)} + " [tabindex='0']"); })()`), { timeout_ms: 5000 });
+    const walk = async (what) => {
+      await focus_console_input();
+      await lands("k", "output", `in the input ${what}`);
+      await lands("k", "page", `in the output ${what}`);
+      await lands("j", "output", `on the page ${what}`);
+      await lands("l", "object", `in the output ${what}`);
+      await lands("k", "page", `in the object's sidebar ${what}`);
+      await lands("j", "object", `on the page with the sidebar left last ${what}`);
+      await lands("h", "output", `in the object's sidebar ${what}`);
+    };
+    await walk("with one filter row");
+    await chrome(`(async () => { ${CONSOLE} doc.querySelector(".webconsole-app > .sidebar").style.width = "70vw"; })()`);
+    await poll_until("the filter bar to take two rows", () => chrome(`(async () => { ${CONSOLE} return !!doc.querySelector(".narrow .webconsole-filterbar-secondary"); })()`), { timeout_ms: 5000 });
+    await walk("with two filter rows");
+  });
+
+  await run_case("in Network the chords move between the search, the list and the details", async () => {
+    await home("wk_devtools_network");
+    closes_devtools();
+    await show_tool("netmonitor", "!!tb.getPanel('netmonitor').panelWin.document.querySelector('.devtools-search-icon')");
+    await in_selected_page(`(win) => { win.fetch(${JSON.stringify(url_of("missing", "wk_devtools_network"))}).catch(() => undefined); return true; }`);
+    await poll_until("a request row", () => chrome(`(async () => { ${NETWORK} return !!doc.querySelector(".request-list-item"); })()`), { timeout_ms: 10000 });
+    await focus_page();
+    await lands("j", "list", "on the page");
+    await chrome(`(async () => { ${NETWORK} doc.querySelector(".request-list-item").click(); })()`);
+    await poll_until("the details to show", async () => (await panes_by("left", NETWORK)).includes("details"), { timeout_ms: 5000 });
+    await lands("l", "details", "in the list");
+    await lands("h", "list", "in the details");
+    await chrome(`(async () => { ${NETWORK} doc.querySelector(".devtools-search-icon").click(); })()`);
+    await poll_until("the search to show", async () => (await panes_by("left", NETWORK)).includes("search"), { timeout_ms: 5000 });
+    await expect_panes(["search", "list", "details"], "left", NETWORK, "Network");
+    await chrome(`(async () => { ${NETWORK} doc.defaultView.focus(); doc.querySelector(".requests-list-row-group").focus(); })()`);
+    await holds("list", "the list");
+    await lands("h", "search", "in the list");
+    await lands("l", "list", "in the search");
+    await lands("l", "details", "in the list");
+    await lands("k", "page", "in the details");
+    await lands("j", "details", "on the page");
+  });
+
   await run_case("over the print dialog Alt+H and Alt+L move between the settings and the preview, from a text field too, and open no Help menu", async () => {
     await home("wk_print");
     on_case_end(() => chrome(`(async () => { const w = ${W}; const box = w.gBrowser.getTabDialogBox(w.gBrowser.selectedBrowser); for (const dialog of [...(box.getTabDialogManager?.()._dialogs ?? [])]) try { dialog.close(); } catch (_) {} })()`));
@@ -258,5 +423,27 @@ export async function run_cases(context) {
     await set_pref(true);
     await steps.switches_none("Alt+J with the pref on", ALT("j"));
     expect((await module_status()).errors.length === 0, `the module logged: ${(await module_status()).errors.join("; ")}`);
+  });
+
+  // Last: after the Debugger, no test page of the next case took the focus (measured in p54_browser_module_devtools_visual).
+  await run_case("in the Debugger the chords move between the sources, the editor and the side panes", async () => {
+    // The Debugger lists no data: source under a host, so this page comes from the test server under another site name.
+    const url = url_of("page", "wk_devtools_debugger").replace("127.0.0.1", "localhost");
+    await open_tab(url);
+    on_case_end(close_selected_tab);
+    closes_devtools();
+    await show_tool("jsdebugger", "!!tb.getPanel('jsdebugger').panelWin.document.querySelector('.editor-pane')");
+    await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_host = tb.viewSourceInDebugger(${JSON.stringify(url)}, 1, 0).then(() => "shown", (error) => String(error)); })()`);
+    await poll_until("the page's source in the editor", () => chrome(`(async () => { ${SOURCE} return doc.querySelector(".editor-mount .cm-content")?.textContent.includes("doctype") ?? false; })()`), { timeout_ms: 15000 });
+    await expect_panes(["sources", "editor", "side panes"], "left", SOURCE, "the Debugger");
+    await focus_page();
+    await chrome(`(async () => { ${SOURCE} tb.topWindow.focus(); doc.defaultView.focus(); doc.querySelector(".editor-mount .cm-content").focus(); })()`);
+    await holds("editor", "the editor");
+    await lands("h", "sources", "in the editor");
+    await lands("l", "editor", "in the sources");
+    await lands("l", "side panes", "in the editor");
+    await lands("h", "editor", "in the side panes");
+    await lands("k", "page", "in the editor");
+    await lands("j", "editor", "on the page");
   });
 }
