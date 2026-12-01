@@ -32,6 +32,7 @@ import {
   has_hello_feature,
   KEYMAP_MODE_FEATURES,
   KEYMAP_MODE_NAMES,
+  DEVTOOLS_ROWS_LIST,
   module_runs_visual_hints,
   validate_module_hello,
   HELLO_MIN_INTERVAL_MS,
@@ -537,12 +538,11 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   // Each keymap mode lists only the rows it sends, so a leaf the module does not run there stays off its panels. Its root list stays with a delay of 0, as the tree's does.
   const mode_lists: NonNullable<WhichKeyTable["keymap_modes"]> = {};
   for (const [name, rows] of Object.entries(mode_rows?.keymap_modes ?? {}) as [KeymapModeName, { keys: string[] }[]][]) {
-    // Its list comes from the pushed DevTools table below, as no module reads the rows yet.
-    if (name === "devtools") continue;
     const branch = branch_of_rows(rows.map(({ keys }) => ({ keys, tree: modes_tree?.[name] })), [modes_tree?.[name]]);
     const mode_panels = delay_ms > 0 ? panel_set_of(name, branch) : {};
     const mode_root = table_panel_of(panel_after_prefix(branch, [], find_command, border));
-    if (mode_root || Object.keys(mode_panels).length > 0) mode_lists[name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
+    // The `devtools` rows have a name of their own, so a module that does not run them keeps drawing the pushed table's list under `devtools`. With every key unbound the entry still goes out, so the module draws no list of keys that do not run.
+    if (mode_root || Object.keys(mode_panels).length > 0 || name === "devtools") mode_lists[name === "devtools" ? DEVTOOLS_ROWS_LIST : name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
   }
   const mode_branches: Record<Exclude<WhichKeyModeSource, "devtools">, TreeBranch> = {
     // The sidebar lists its own rows, then the normal keys it also runs (;c and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there.

@@ -14,6 +14,7 @@ import { is_choice_list, type BoundInvocation, type KeyBinding, type Prompt } fr
 import type { KeymapConfig, KeymapMode, Modifier } from "../keymap.ts";
 import { default_of, is_dynamic_values } from "../registry/params.ts";
 import { parse_sequence } from "./notation.ts";
+import { is_chord } from "./token.ts";
 
 // `accepts_args` is the registry validator, passed in because the content bundle includes the keys index: importing the validator here grew content.js over its size guard. Without it a modifier variant is never judged and always inserted.
 export type CommandInfo = { runs_in: RunsIn; bundle?: BundleName; label: string; count: CountBehavior; params?: readonly ParamDef[]; accepts_args?: (args: Record<string, unknown>, prompt?: Prompt) => boolean };
@@ -482,6 +483,13 @@ function compiled_mode_parents(keymap: KeymapConfig, resolve: ResolveCommand, wa
 // A browser module keymap mode keeps an empty root: a user who unbinds every key of it sends an empty table, which runs no key, where a missing table gives the surface its fixed keys.
 // A copy of KEYMAP_MODE_NAMES in the protocol, which content.js must not import. test/background/browser_module_keymap_modes.test.ts keeps the two the same.
 export const MODULE_KEYMAP_MODES: readonly string[] = ["popup", "devtools"];
+// Why the devtools mode runs no row on these keys, in the words of the config warnings. The module never reads them: DevTools keeps its chords, and its lists, trees and fields act on the others.
+const DEVTOOLS_OWN_TOKENS: readonly string[] = ["<Enter>", "<Escape>", "<ArrowUp>", "<ArrowDown>", "<ArrowLeft>", "<ArrowRight>", "<Home>", "<End>"];
+export function devtools_key_problem(tokens: readonly string[]): string | undefined {
+  if (tokens.some(is_chord)) return "the devtools mode takes no key with Ctrl, Alt or Meta";
+  if (tokens.some((token) => DEVTOOLS_OWN_TOKENS.includes(token))) return "the devtools mode takes no Enter, Escape, arrow, Home or End key";
+  return undefined;
+}
 export const keeps_empty_root = (mode: string): boolean => MODULE_KEYMAP_MODES.includes(mode);
 
 export function compile_keymap(keymap: KeymapConfig, settings: Partial<Settings>, resolve: ResolveCommand, label_sources: LabelSources = { engine_labels: {} }, default_layer: KeymapConfig = {}, row_sources: readonly SiteRuleSource[] = []): CompileResult {

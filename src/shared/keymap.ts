@@ -8,7 +8,7 @@ export type KeymapMode = Mode | "browser" | "window";
 // Every mode plus `browser`. A keymap file may also bind `window`: KEYMAP_TABLES in `window_table.ts`.
 export const KEYMAP_MODES = [...MODES, "browser"] as const;
 // The modes the generated keymap docs and the help page leave out, with the commands that run only in them: the browser module does not run their keys yet, so a listed key would do nothing. The keymap still binds them, and a user section for them compiles.
-export const UNLISTED_KEYMAP_MODES: readonly KeymapMode[] = ["devtools"];
+export const UNLISTED_KEYMAP_MODES: readonly KeymapMode[] = [];
 
 // Vim-style key sequence, for example `J`, `sa`, `<A-j>`, `<S-Escape>`.
 // `null` removes a default binding when a user keymap overrides it.

@@ -4,62 +4,15 @@ import { test } from "node:test";
 import vm from "node:vm";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { Node } from "./chrome_dom.ts";
+import type { Node } from "./chrome_dom.ts";
+import { toolbox_in } from "./devtools_toolbox.ts";
+import type { Element } from "./devtools_toolbox.ts";
 import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const STATE = { v: 1, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }, { key: "K", id: "tab.prev", args: {} }], tabs: {} };
 const TABLE = [...protocol.DEVTOOLS_TREE_KEYS, ...protocol.DEVTOOLS_FLAGGED_KEYS.flatMap(({ keys }) => keys)];
-
-type Dispatched = { type: string; key: string; code: string; keyCode: number; ctrlKey: boolean };
-
-// An element that records the keys dispatched on it and tells its document.
-class Element extends Node {
-  dispatched: Dispatched[] = [];
-  doc: { focus_on(element: Element | null): void } | null = null;
-  dispatchEvent(event: Dispatched) {
-    this.dispatched.push(event);
-    return true;
-  }
-  focus() {
-    this.doc!.focus_on(this);
-  }
-}
-
-function toolbox_in(win: { document: unknown }) {
-  const holder = { classList: { contains: (name: string) => name === "devtools-toolbox-iframe" }, ownerDocument: win.document };
-  const view = Object.assign(new Node("#view"), {
-    frameElement: null,
-    browsingContext: { isContent: false, embedderElement: holder },
-    KeyboardEvent: class {
-      type: string;
-      key: string;
-      code: string;
-      keyCode: number;
-      ctrlKey: boolean;
-      constructor(type: string, init: { key: string; code: string; keyCode: number; ctrlKey: boolean }) {
-        this.type = type;
-        this.key = init.key;
-        this.code = init.code;
-        this.keyCode = init.keyCode;
-        this.ctrlKey = init.ctrlKey;
-      }
-    },
-  });
-  const doc = {
-    documentURI: "about:devtools-toolbox",
-    defaultView: view,
-    activeElement: null as Element | null,
-    focus_on(element: Element | null) {
-      const before = doc.activeElement;
-      doc.activeElement = element;
-      if (before && before !== element) before.fire("blur", { target: before });
-    },
-  };
-  const element = (local_name: string) => Object.assign(new Element(local_name), { ownerDocument: doc, doc });
-  return { doc, view, element };
-}
 
 // `with_walk` loads the commands feature, which hands out the one-shot walk (`key_walk`).
 function started({ table = TABLE as unknown, written = STATE as unknown, with_walk = false } = {}) {
