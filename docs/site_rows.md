@@ -455,7 +455,7 @@ Addresses: `https://www.youtube.com/*`
 | `a]` | Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing |
 | `a[` | Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing |
 | `aM` | Open or close the miniplayer (YouTube's i) |
-| `a/` | Leave full screen when the player is in it, then focus the search box |
+| `a/` | Leave full screen when the page is in it, then focus the search box |
 
 In media mode:
 
@@ -464,7 +464,7 @@ In media mode:
 | `]` | Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing |
 | `[` | Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing |
 | `M` | Open or close the miniplayer (YouTube's i) |
-| `/` | Leave full screen when the player is in it, then focus the search box |
+| `/` | Leave full screen when the page is in it, then focus the search box |
 
 <!-- END generated -->
 

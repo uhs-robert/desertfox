@@ -8,7 +8,7 @@ import { about_rules_matching, hiding_bind, normal_tree_for, site_columns_for, s
 // One column a row sets, shown as text. `shadowed` means an earlier matching row already decides it.
 export type RuleColumn = { name: string; value: string; shadowed: boolean };
 
-// One key a row changes. `mode` names the site mode a bind belongs to. `keymap_mode` names the keymap mode of a bind that is not in normal mode (visual, visual_line, caret), so a site mode named `visual` cannot be mistaken for visual mode. `replaces` is what the key does in the keymap without the row, absent when the key is free there. `dead` is why the change does not reach the page, absent when it does.
+// One key a row changes. `mode` names the site mode a bind belongs to. `keymap_mode` names the keymap mode of a bind that is not in normal mode (visual, visual_line, caret, item, media), so a site mode named `visual` cannot be mistaken for visual mode. `replaces` is what the key does in the keymap without the row, absent when the key is free there. `dead` is why the change does not reach the page, absent when it does.
 export type KeyChange = { keys: string; action: string; mode?: string; keymap_mode?: string; replaces?: string; dead?: string };
 
 export type SiteRuleRowView = { origin: SiteRule["origin"]; name?: string; site: string; columns: RuleColumn[]; changes: KeyChange[] };

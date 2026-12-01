@@ -87,6 +87,8 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await open_page("media_mode", "smb_hit_media", { new_tab: true });
     await press_keys("a", "a");
     await poll_until("the MEDIA badge", async () => badge_of("smb_hit_media") === "MEDIA");
+    // Media mode opens its panel by itself, so the chord below runs with the panel already open and must draw it again.
+    await wait_event(0, (event) => event.type === "whichkey" && event.page_id === "smb_hit_media" && event.value !== "", "the panel the mode opens");
     let mark = events.length;
     await press_keys("x");
     await wait_event(mark, (event) => event.page_id === "smb_hit_media" && event.type === "media_volumechange", "the volume change after x in media mode");
