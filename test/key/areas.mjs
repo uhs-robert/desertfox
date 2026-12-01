@@ -131,7 +131,7 @@ export const area_rules = [
   { globs: ["src/content/lib/secret_field.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "bundles"] },
   // The last search sits in register `/`, and `:registers` completes through the command line.
   { globs: ["src/commands/register.ts"], areas: ["find", "cmdline", "keys"] },
-  { globs: ["src/content/tab_visual/**", "src/commands/{tab_visual,tab_act}.ts"], areas: ["tabs", "keys", "bundles", "ui"] },
+  { globs: ["src/commands/{tab_visual,tab_act}.ts"], areas: ["tabs", "keys"] },
   { globs: ["src/commands/session.ts", "src/background/sessions_transfer.ts"], areas: ["cmdline", "tabs"] },
   { globs: ["src/commands/workspace.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
   { globs: ["src/background/{workspaces,workspace_browser,last_tab}.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },

@@ -9,7 +9,6 @@ import { is_hint_char } from "../shared/hints/hint_keys.ts";
 import type { Sink } from "./bundle_host.ts";
 import { is_caret_mode } from "../shared/command.ts";
 import { is_chord } from "../shared/keys/token.ts";
-import { STRAY_KEY_SPENT_MODES } from "../shared/keys/matcher.ts";
 import { ANY_KEY, LIVE_KEY } from "../shared/prefix_tree.ts";
 
 export type KeyDecision = "cancel" | "pass";
@@ -104,8 +103,6 @@ export function create_key_flow(deps: KeyFlowDeps) {
   let holding = false;
   // The walk stands in the held group itself. Backspace there leaves the hold and keeps the group.
   let at_hold = false;
-  // In a mode that spends stray keys: the key whose press left a pending prefix or was spent. Its auto-repeat does nothing, so a held `w` stays pending and a held `d` after it stays spent.
-  let repeat_guard: string | undefined;
 
   // What which-key lists: the keys typed in the tree, or `"` while the register name is awaited.
   const listed = (keys: string[]) => (register === '"' ? [register] : keys);
@@ -123,7 +120,6 @@ export function create_key_flow(deps: KeyFlowDeps) {
     typed = [];
     register = undefined;
     sequence_in_progress = awaiting_argument = holding = false;
-    repeat_guard = undefined;
     show_prefix(undefined);
   };
 
@@ -208,9 +204,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
     }
     // The auto-repeat of the Space that opened the hold must not end it: only a distinct press does.
     if (repeat && holding && token === "<Space>") return "cancel";
-    if (repeat && token === repeat_guard) return "cancel";
     let result = active.feed(mode, token);
-    repeat_guard = STRAY_KEY_SPENT_MODES.includes(mode) && (result.kind_ === "pending" || (result.kind_ === "no_match" && result.ended_)) ? token : undefined;
     // A find key waits for its target, unless a find is live: then the same press repeats it.
     if (result.kind_ === "pending" && result.node.children[LIVE_KEY] && deps.sink_of_(mode)?.live_?.()) result = active.feed(mode, LIVE_KEY);
     holding = result.kind_ !== "no_match" && !!result.held_;

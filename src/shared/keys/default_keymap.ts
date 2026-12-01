@@ -178,7 +178,6 @@ const BASE_SECTIONS: KeymapConfig = {
     rC: { id: "page.reload", args: { clear: "all" }, prompt: { param: "clear" }, label: "Clear all data, reload" },
     xp: { id: "page.stop" },
     gr: { id: "page.reader" },
-    gv: [{ id: "tab.visual", args: { action: "start" }, label: "Select a range of tabs" }, { id: "tab.visual_enter" }],
     gh: { id: "page.home" },
     gH: { id: "page.home", args: { where: "tab" } },
     "]]": { id: "page.follow", args: { direction: "next" }, label: "Next page" },
@@ -635,11 +634,11 @@ const ITEM_VISUAL_KEYS: ModeBindings = {
   "<A-?>": { id: "help.whichkey", label: "Show the keys" },
 };
 
-// The keys of tab range mode, which `gv` starts at the active tab. Motions move the far end of the range through the strip. An action key runs on the whole range and then ends it. `d` and `D` leave out the end step: closing the range hides the page, which ends the mode. Any other key of normal mode ends the range and then runs (`MODE_PARENTS`).
+// The keys of the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. No page has this mode: the module runs the keys. Motions move the far end of the range through the strip. An action key runs on the whole range, and the strip ends the range at the reply. `d` and `D` leave out the end step. A key this table does not bind ends the range and goes on as a sidebar key.
 const range_move = (action: "down" | "up" | "first" | "last", label: string) => ({ id: "tab.visual", args: { action }, label });
 const END_RANGE = { id: "mode.set", args: { mode: "normal" }, label: "End the range" };
 const range_act = (action: string, label: string, args: Record<string, unknown> = {}) => [{ id: "tab.act", args: { action, ...args }, label }, END_RANGE];
-// The line takes the focus, which ends the mode and would clear the range, so the range ends first and its tabs stay selected for `tab.act`.
+// The line takes the focus, which would clear the range, so the range ends first and its tabs stay selected for `tab.act`.
 const range_send = (action: string, label: string) => [{ id: "tab.visual", args: { action: "keep" }, label }, END_RANGE, { id: "tab.act", args: { action }, prompt: { param: "workspace" } }];
 const TAB_VISUAL_KEYS: ModeBindings = {
   j: range_move("down", "Extend to the next tab"),

@@ -1,5 +1,5 @@
 // Key test cases of the workspace commands: the first new, a tab opened in a workspace, switch,
-// a hidden tab that something else activates, rename, and the keys that send tabs (wm, tgw, wm and wn in a tab range). run.mjs calls run_cases with its helpers.
+// a hidden tab that something else activates, rename, and the keys that send tabs (wm, tgw, and wm on a selection). run.mjs calls run_cases with its helpers.
 
 import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
@@ -271,22 +271,19 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
 
   const badge = () => in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
   const selected = () => in_background(`browser.tabs.query({ currentWindow: true, highlighted: true }).then((tabs) => tabs.map((tab) => tab.url.replace(/.*id=/, "")))`);
-  const range_of_two = async (first, second) => {
+  // The second tab opens active and the first joins it in Firefox's selection, as a Ctrl-click would.
+  const selection_of_two = async (first, second) => {
     await open_page("page", first, { new_tab: true });
     await open_page("page", second, { new_tab: true });
-    await press_keys("gv");
-    await poll_until("the range mode", async () => (await badge()) === "TAB VISUAL");
-    await press_keys("k");
-    await poll_until("a range of two tabs", async () => (await selected()).length === 2);
+    await in_background(`browser.tabs.query({ currentWindow: true }).then((tabs) => Promise.all(tabs.filter((tab) => tab.url.includes("id=${first}")).map((tab) => browser.tabs.update(tab.id, { highlighted: true, active: false }))))`);
+    await poll_until("a selection of two tabs", async () => (await selected()).length === 2);
   };
 
-  await run_case("wm in a tab range ends the range, Escape keeps the tabs selected, and a wm on them sends both once", async () => {
-    await range_of_two("p58_r1", "p58_r2");
+  await run_case("wm on a selection opens the picker, Escape keeps the tabs selected, and a wm on them sends both once", async () => {
+    await selection_of_two("p58_r1", "p58_r2");
     await press_keys("wm");
-    await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open over the range");
+    await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open over the selection");
     expect((await selected()).join() === "p58_r1,p58_r2", `the line took the selection: ${await selected()}`);
-    const records = await in_background(`browser.storage.session.get(null).then((all) => Object.keys(all).filter((key) => key.startsWith("desertfox_tab_visual")).length)`);
-    expect(records === 0, `${records} range records are left`);
     await close_cmdline();
     await poll_until("normal mode", async () => (await badge()) === "NORMAL");
     expect((await selected()).join() === "p58_r1,p58_r2", `Escape cleared the selection: ${await selected()}`);
@@ -303,15 +300,12 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await settle_focus();
   });
 
-  await run_case("wn in a tab range asks for a name with no list and sends the tabs to the new workspace, and an empty line makes an unnamed one", async () => {
+  // The name prompt of `wn` on a selection is a strip key, and p56_sidebar_tab_range covers it ("wn after Space marks"). Here the same send runs from the command line on a selection made at the tabs.
+  await run_case("tab.act --workspace-new on a selection sends the tabs to the new workspace, and with no name makes an unnamed one", async () => {
     for (const [name, first, second] of [["read later", "p58_n1", "p58_n2"], ["", "p58_n3", "p58_n4"]]) {
-      await range_of_two(first, second);
+      await selection_of_two(first, second);
       const { names: before, active } = await read_window();
-      await press_keys("wn");
-      const line = await wait_cmdline((now) => now.open && now.ready && now.value === "tab.act --workspace-new ", "the name prompt to open");
-      expect(line.row_texts.length === 0, `the name prompt lists ${JSON.stringify(line.row_texts)}`);
-      if (name !== "") await type_in_line(name);
-      await press_keys("-k", "Return");
+      await run_line(`:tab.act --workspace-new${name === "" ? "" : ` ${name}`}`);
       await poll_until("both tabs to hide in the new workspace", async () => {
         const now = await read_window();
         const fresh = now.names.filter((each) => !before.includes(each));
@@ -319,20 +313,6 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       });
       await settle_focus();
     }
-  });
-
-  await run_case("the w group of a tab range lists wn and wm only", async () => {
-    await range_of_two("p58_g1", "p58_g2");
-    const panel = () => in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.textContent ?? ""`);
-    await press_keys("w");
-    await poll_until("the range's w panel", async () => /New workspace with the tabs/.test(await panel()), { timeout_ms: 5000 });
-    const text = await panel();
-    expect(/Move the tabs to a workspace/.test(text) && !/Close workspace|Rename workspace|Open workspace|Workspace 1/.test(text), `the panel reads ${text}`);
-    await press_keys("-k", "Escape");
-    await press_keys("-k", "Escape");
-    await poll_until("normal mode", async () => (await badge()) === "NORMAL");
-    await in_background(`browser.tabs.query({ currentWindow: true }).then((tabs) => browser.tabs.remove(tabs.filter((tab) => /p58_g[12]/.test(tab.url)).map((tab) => tab.id)))`);
-    await settle_focus();
   });
 
   // The numbers of the workspaces and the one the window shows, by name.

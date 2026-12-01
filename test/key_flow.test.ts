@@ -150,41 +150,8 @@ test("Backspace after a count and a prefix key keeps the count on show", () => {
   assert.equal(panels.at(-1), undefined);
 });
 
-test("in a tab range a key a group does not bind is cancelled and runs nothing, the panel closes, and Escape after the prefix drops only the prefix", () => {
-  const { state, ran, panels, type } = make_hold_flow();
-  state.set_mode_("tab_visual");
-  assert.deepEqual(type("y", "d"), ["cancel", "cancel"]);
-  assert.deepEqual(ran, []);
-  assert.equal(panels.at(-1), undefined);
-  assert.deepEqual(type("y", "<Escape>"), ["cancel", "cancel"]);
-  assert.deepEqual(ran, [], "Escape after y ended the range");
-  assert.deepEqual(type("d", "<Escape>"), ["cancel", "cancel"]);
-  assert.deepEqual(ran, ["tab.close", "mode.escape"]);
-});
-
 test("in normal mode a key a group does not bind still runs as a first key", () => {
   const { ran, type } = make_hold_flow();
   type("z", "J");
   assert.deepEqual(ran, ["tab.next"]);
-});
-
-test("in a tab range the auto-repeat of a pending first key or of a spent key does nothing, and a held motion or action key still repeats", () => {
-  const { state, ran, panels, flow, type } = make_hold_flow();
-  state.set_mode_("tab_visual");
-  type("y");
-  assert.deepEqual([flow.handle_token_("y", true), flow.handle_token_("y", true)], ["cancel", "cancel"]);
-  assert.deepEqual(panels.at(-1), { mode: "tab_visual", typed_: ["y"] }, "the repeat dropped the pending y");
-  type("d");
-  assert.deepEqual([flow.handle_token_("d", true), flow.handle_token_("d", true)], ["cancel", "cancel"]);
-  assert.deepEqual(ran, [], "the repeat of a spent d ran it");
-  type("y", "<Escape>");
-  flow.handle_token_("<Escape>", true);
-  assert.deepEqual(ran, [], "the repeat of Escape ended the range");
-  type("d");
-  assert.deepEqual(ran, ["tab.close"], "a fresh d is a first key again");
-  ran.length = 0;
-  type("j");
-  flow.handle_token_("j", true);
-  flow.handle_token_("j", true);
-  assert.deepEqual(ran, ["range.extend", "range.extend", "range.extend"], "a held j stopped moving");
 });

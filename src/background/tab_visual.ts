@@ -1,10 +1,9 @@
-// The tab range of tab visual mode. Firefox's own multiselection is the display: the active tab is always in it, so the anchor is the
+// The tab range of the vertical strip. Firefox's own multiselection is the display: the active tab is always in it, so the anchor is the
 // active tab and only the cursor end moves. The record `{ anchor, cursor, marks? }` per window lives in `storage.session`.
 
 import { TAB_VISUAL_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { counts_as_visible } from "../shared/tab_visible.ts";
-import { keep_chain } from "../shared/swallow.ts";
 import { create_write_queue } from "./store_turns.ts";
 
 export type VisualTab = { id: number; index: number; active: boolean; highlighted: boolean; hidden: boolean; group_id: number };
@@ -43,33 +42,11 @@ export function range_between(order: readonly VisualTab[], anchor: number, curso
   return order.slice(ends[0]!, ends[1]! + 1);
 }
 
-// The longest an action waits for the moves before it. A noted run can sit behind a macro replay or a prompt, and the action must still run.
+// The longest a tab range key of the strip waits for the keys before it (`create_tab_range_run`). A run can sit behind a prompt, and a later key must still run.
 export const ACTION_WAIT_MS = 2000;
 
-type NotedRun = { id: number; tab_id: number; settled: Promise<void>; settle: () => void };
-
-export function make_tab_visual_handler(deps: TabVisualDeps, action_wait_ms = ACTION_WAIT_MS) {
+export function make_tab_visual_handler(deps: TabVisualDeps) {
   const in_turn = create_write_queue();
-  // The runs of `tab.visual` the background has received and whose move has not finished, oldest first. An action waits for those of its own tab, so it sees every move its page sent before it, however many steps each message takes on its way to the handler.
-  // An entry settles when a move of its own run finishes or the run answers, whichever comes first. A later step of the run (a snippet that runs `tab.act`, a prompt) then holds no action. The run carries the entry's id in its context, so a move never settles another run's entry.
-  const noted: NotedRun[] = [];
-  let last_id = 0;
-  const note = (tab_id: number): NotedRun => {
-    let resolve!: () => void;
-    const settled = new Promise<void>((done) => (resolve = done));
-    const entry: NotedRun = {
-      id: ++last_id,
-      tab_id,
-      settled,
-      settle: () => {
-        const at = noted.indexOf(entry);
-        if (at >= 0) noted.splice(at, 1);
-        resolve();
-      },
-    };
-    noted.push(entry);
-    return entry;
-  };
 
   async function read_window(window_id: number) {
     const tabs = await deps.tabs_in_window(window_id);
@@ -102,7 +79,7 @@ export function make_tab_visual_handler(deps: TabVisualDeps, action_wait_ms = AC
     await select_only(tabs, new Set([...range_between(order, active.id, cursor).map((tab) => tab.id), ...(record.marks ?? [])]));
   };
 
-  // A mouse selection with no record stays. Only the range's own tab ends it: the late `end` of a page that hid must not clear a range that `gv` has just started in another tab of the window. A range whose anchor tab is gone ends from any tab, and so does an `end` with no sending tab.
+  // A mouse selection with no record stays. An `end` run from another tab leaves a range whose anchor tab is still open. A range whose anchor tab is gone ends from any tab, and so does an `end` with no sending tab.
   const end = async (window_id: number, tab_id: number | undefined) => {
     const record = await deps.read_record(window_id);
     if (!record) return;
@@ -138,25 +115,7 @@ export function make_tab_visual_handler(deps: TabVisualDeps, action_wait_ms = AC
   };
 
   return {
-    // `from` is the context of the run: the tab that sent it and the id of its noted entry.
-    run: (window_id: number, args: { action: VisualAction; count?: number }, from: { tab_id?: number | undefined; noted_run?: number | undefined } = {}): Promise<void> => {
-      const turn = in_turn(() => act(window_id, args, from.tab_id));
-      if (from.noted_run !== undefined) void keep_chain(turn).then(() => noted.find((entry) => entry.id === from.noted_run)?.settle());
-      return turn;
-    },
-    // Called as the run message arrives, with the sender's tab. The answer is the id the run carries.
-    note_run: (tab_id: number): number => note(tab_id).id,
-    answered: (id: number, answer: Promise<unknown>): void => {
-      void keep_chain(answer).then(() => noted.find((entry) => entry.id === id)?.settle());
-    },
-    // The limit covers the whole wait, the queue included. Past it the action reads the selection as it is.
-    idle: async (tab_id: number | undefined): Promise<void> => {
-      const own = noted.filter((entry) => entry.tab_id === tab_id).map((entry) => entry.settled);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const settled_moves = Promise.all(own).then(() => in_turn(async () => {}));
-      await Promise.race([settled_moves, new Promise<void>((done) => (timer = setTimeout(done, action_wait_ms)))]);
-      clearTimeout(timer);
-    },
+    run: (window_id: number, args: { action: VisualAction; count?: number }, from: { tab_id?: number | undefined } = {}): Promise<void> => in_turn(() => act(window_id, args, from.tab_id)),
     forget_window: (window_id: number): Promise<void> => in_turn(() => deps.remove_record(window_id)),
     // The anchor of the window's range when it is the active tab, the one kind of range a move or an action may run on.
     range_anchor: (window_id: number): Promise<number | undefined> =>

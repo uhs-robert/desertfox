@@ -77,8 +77,6 @@ export type RouteRequest = {
   from_line?: true;
   // Set only for a request the command line panel's own page sent: the background checked its sender, which the `from_line` of a message body does not prove.
   from_panel?: true;
-  // Carried to every step's context (`CommandContext.noted_run`).
-  noted_run?: number;
   // Set by keys and Firefox shortcuts: a missing value opens the command line. A snippet's `desertfox.run` leaves it
   // unset and gets the validation failure instead, because nobody is there to type.
   may_prompt?: boolean;
@@ -150,7 +148,7 @@ export function create_router(deps: RouterDeps): Router {
     const same_tab = tab_id !== undefined && tab_id === request.sender_tab_id;
     // A surface is in no tab, so it stays the target whatever tab the window shows by now.
     const frame_id = same_tab || is_surface_frame(request.frame_id) ? (request.frame_id ?? 0) : 0;
-    const context: CommandContext = { tab_id, window_id: active?.window_id, frame_id, mode: request.mode, ...(request.from_page && { from_page: true }), ...(request.from_line && { from_line: true }), ...(request.noted_run !== undefined && { noted_run: request.noted_run }) };
+    const context: CommandContext = { tab_id, window_id: active?.window_id, frame_id, mode: request.mode, ...(request.from_page && { from_page: true }), ...(request.from_line && { from_line: true }) };
     return { active, context, sender_gone: pinned && sender === undefined };
   }
 

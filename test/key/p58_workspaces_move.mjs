@@ -1,6 +1,6 @@
 // Key test cases of moving workspaces between windows: ww brings a hidden workspace of another window with its history, values and
 // tab group, a brought workspace of unloaded tabs stays whole, wm sends the current tab to a hidden one of another window and steps over the one shown there, a key for a workspace another window shows is refused, Wc moves the hidden workspaces out first, where they arrive hidden, and
-// a close of every shown tab (dd, gv with d and D, tgD) shows the window's other workspace and keeps the window. run.mjs calls run_cases with its helpers.
+// a close of every shown tab (dd, tab.act --close and --close --force on a selection, tgD) shows the window's other workspace and keeps the window. run.mjs calls run_cases with its helpers.
 
 import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
@@ -62,8 +62,6 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
         })()`),
       { timeout_ms: 2000, expected_timeout: true },
     ).catch(() => undefined);
-
-  const expect_badge = (label) => poll_until(`the ${label} badge`, async () => (await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`)) === label);
 
   // The toast sits in a closed shadow root.
   const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.textContent ?? ""`);
@@ -354,19 +352,17 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       expect((await workspace_id(hidden_name)) === workspace, "the shown workspace lost its name");
       await background(`browser.windows.remove(${window_id})`);
     });
-  // A range needs two tabs, so a second one opens beside the first.
-  const range_close = (key) => async (tag) => {
+  // The second shown tab opens active and the first joins it in Firefox's selection, as a Ctrl-click would. The command line closes the selection, as the strip's `d` and `D` do.
+  const selection_close = (flags) => async (tag) => {
     await open_page("page", `${tag}_shown2`, { new_tab: true });
-    await press_keys("gv");
-    await expect_badge("TAB VISUAL");
-    await press_keys("k");
-    await poll_until("both shown tabs in the range", async () => (await background(`browser.tabs.query({ lastFocusedWindow: true, highlighted: true }).then((tabs) => tabs.length)`)) === 2);
-    await press_keys(key);
+    await background(`browser.tabs.query({ lastFocusedWindow: true }).then((tabs) => Promise.all(tabs.filter((tab) => tab.url.includes("${tag}_shown") && !tab.active).map((tab) => browser.tabs.update(tab.id, { highlighted: true, active: false }))))`);
+    await poll_until("both shown tabs selected", async () => (await background(`browser.tabs.query({ lastFocusedWindow: true, highlighted: true }).then((tabs) => tabs.length)`)) === 2);
+    await run_line(`:tab.act --close${flags}`);
   };
   await last_tab_case("dd on the last shown tab shows the other workspace and keeps the window", "p58b_dd", () => press_keys("dd"));
   await last_tab_case("3dd ends with the workspace and closes no tab of the one shown next", "p58b_count", () => press_keys("3dd"));
-  await last_tab_case("gv then d on every shown tab shows the other workspace and keeps the window", "p58b_gvd", range_close("d"));
-  await last_tab_case("gv then D on every shown tab shows the other workspace and keeps the window", "p58b_gvs", range_close("D"));
+  await last_tab_case("tab.act --close on a selection of every shown tab shows the other workspace and keeps the window", "p58b_gvd", selection_close(""));
+  await last_tab_case("tab.act --close --force on a selection of every shown tab shows the other workspace and keeps the window", "p58b_gvs", selection_close(" --force"));
   await last_tab_case("tgD on a group of every shown tab shows the other workspace and keeps the window", "p58b_tgd", async (tag) => {
     const [shown] = await tabs_with(`${tag}_shown`);
     await background(`browser.tabs.group({ tabIds: [${shown.id}], createProperties: { windowId: ${shown.window_id} } })`);

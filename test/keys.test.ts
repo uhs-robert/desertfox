@@ -438,33 +438,6 @@ const RANGE_KEYMAP: KeymapConfig = {
   mode_parents: { tab_visual: { parent: "normal", leave: true } },
 };
 
-test("matcher: in a tab range a key a group does not bind is spent, not retried as a first key", () => {
-  const matcher = matcher_for(RANGE_KEYMAP);
-  matcher.feed("tab_visual", "y");
-  assert.deepEqual(matcher.feed("tab_visual", "d"), { kind_: "no_match", ended_: true });
-  assert.equal(leaf_id(matcher.feed("tab_visual", "d")), "tab.close", "the walk is back at the root");
-  matcher.feed("tab_visual", "y");
-  assert.deepEqual(matcher.feed("tab_visual", "<Escape>"), { kind_: "no_match", ended_: true });
-  assert.equal(leaf_id(matcher.feed("tab_visual", "<Escape>")), "mode.escape", "the second Escape ends the range");
-  assert.equal(matcher.binds_after_("tab_visual", ["y"], "d"), true, "a spent key counts as bound, so a loading page holds it");
-  assert.equal(leaf_id(matcher.feed("tab_visual", "y")), "pending");
-});
-
-test("matcher: in a tab range a normal leaf still runs behind the leave step, and a stray key after its prefix is spent", async () => {
-  await import("../src/background/command_modules.ts");
-  const { compile_config } = await import("../src/background/compile.ts");
-  const { empty_config } = await import("../src/shared/config/config_load.ts");
-  const { DEFAULT_KEYMAP } = await import("../src/shared/keys/default_keymap.ts");
-  const { registry } = await import("../src/shared/registry/builtin.ts");
-  const { compiled } = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: [], containers: [] } });
-  const matcher = create_matcher(with_resolved_modes(compiled));
-  matcher.feed("tab_visual", "g");
-  const leaf = matcher.feed("tab_visual", "t");
-  assert.ok(leaf.kind_ === "match" && leaf.leaf.steps.some((step) => step.leave), "gt is no leaf behind the leave step");
-  matcher.feed("tab_visual", "w");
-  assert.deepEqual(matcher.feed("tab_visual", "d"), { kind_: "no_match", ended_: true });
-});
-
 test("matcher: normal mode keeps the retry of a key a group does not bind", () => {
   const matcher = matcher_for(RANGE_KEYMAP);
   matcher.feed("normal", "z");

@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 640 (normal 320, media 27, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 639 (normal 319, media 27, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -53,7 +53,6 @@ bound: 640 (normal 320, media 27, item 26, item_visual 18, tab_visual 22, grab 1
 | `rC` | `page.reload --all` (prompts) | Clear all data, reload | yes |
 | `xp` | `page.stop` | Stop loading | yes |
 | `gr` | `page.reader` | Reader View | yes |
-| `gv` | `tab.visual --start ; tab.visual_enter` | Select a range of tabs |  |
 | `gh` | `page.home` | Home page | yes |
 | `gH` | `page.home --tab` | Home page | yes |
 | `]]` | `page.follow --next` | Next page | yes |
@@ -509,9 +508,7 @@ Every key of item mode that this table does not bind also works here: it switche
 | `?` | `help.whichkey` | Show the keys |
 | `<A-?>` | `help.whichkey` | Show the keys |
 
-Every key of normal mode that this table does not bind also works here: it switches to normal mode first and then runs as there. This mode unbinds `w`.
-
-A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.
+These keys are the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. A key this table does not bind ends the range and goes on as a sidebar key. A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.
 
 ### grab
 

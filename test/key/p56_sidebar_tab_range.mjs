@@ -7,6 +7,15 @@ export const areas = ["keys", "tabs"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const STATE_KEY = "desertfox_browser_module_state";
+const CLIPBOARD_TEXT = `(async () => {
+  const transferable = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+  transferable.init(null);
+  transferable.addDataFlavor("text/plain");
+  Services.clipboard.getData(transferable, Services.clipboard.kGlobalClipboard, null);
+  const data = {};
+  try { transferable.getTransferData("text/plain", data); } catch { return ""; }
+  return data.value.QueryInterface(Ci.nsISupportsString).data;
+})()`;
 const HELPERS = `
   const w = ${W};
   const name = (n) => n ? n.localName + (n.id ? "#" + n.id : "") : null;
@@ -224,5 +233,64 @@ export async function run_cases(context) {
     await expect_selected([0, 1], "j to extend the range");
     await press_keys("d");
     await explain(poll_until("d to close the two tabs of the range", async () => (await strip()).count === count - 2, { timeout_ms: 5000 }));
+  });
+
+  // The actions that run Firefox's own tab, bookmark and clipboard code, which the unit tests of tab.act fake. Each runs on a range of the second and third tab.
+  await run_case("m, r, yy, b and ga act on the two tabs of a range and end it", async () => {
+    // The blank tab goes, so the second and third tab are web pages and yy and b have two addresses to act on.
+    // It opens from the browser, because a page opened by the harness waits for the focus, which the strip holds.
+    await chrome(`(async () => { const w = ${W}; const web = w.gBrowser.tabs.map((tab) => tab.linkedBrowser.currentURI.spec).find((spec) => spec.startsWith("http")); w.gBrowser.addTab(web.replace(/id=[^&]*/, "id=p56r_w1"), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+    await poll_until("the web page to load", () => chrome(`(async () => ${W}.gBrowser.tabs.some((tab) => tab.linkedBrowser.currentURI.spec.endsWith("id=p56r_w1")))()`));
+    await chrome(`(async () => { const w = ${W}; for (const tab of w.gBrowser.tabs.filter((each) => each.linkedBrowser.currentURI.spec === "about:blank")) w.gBrowser.removeTab(tab); })()`);
+    on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of w.gBrowser.tabs.filter((each) => /p56r_w1/.test(each.linkedBrowser.currentURI.spec))) w.gBrowser.removeTab(tab); })()`));
+    const range_of_two = async () => {
+      await fresh();
+      await focus_moves(0);
+      await press_keys("v");
+      await explain(poll_until("v to make the focused tab the active one", async () => (await strip()).active === 1));
+      await press_keys("j");
+      await expect_selected([1, 2], "j to extend the range to the next tab");
+    };
+    const ended = () => explain(poll_until("the action to end the range", async () => (await strip()).selected.length === 1, { timeout_ms: 5000 }));
+    const tab_urls = () => chrome(`(async () => ${W}.gBrowser.tabs.slice(1, 3).map((tab) => tab.linkedBrowser.currentURI.spec))()`);
+    const windows = () => chrome(`(async () => ${W}.gBrowser.tabs.slice(1, 3).map((tab) => tab.linkedBrowser.browsingContext.currentWindowGlobal.innerWindowId))()`);
+
+    await range_of_two();
+    await press_keys("m");
+    await explain(poll_until("m to mute both tabs", async () => (await chrome(`(async () => ${W}.gBrowser.tabs.slice(1, 3).every((tab) => tab.linkedBrowser.audioMuted))()`)) === true, { timeout_ms: 5000 }));
+    await ended();
+    await chrome(`(async () => { for (const tab of ${W}.gBrowser.tabs.slice(1, 3)) tab.toggleMuteAudio(); })()`);
+
+    await range_of_two();
+    const before = await windows();
+    await press_keys("r");
+    await explain(poll_until("r to reload both tabs", async () => (await windows()).every((id, at) => id !== before[at]), { timeout_ms: 8000 }));
+    await ended();
+
+    await range_of_two();
+    await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString("before"); })()`);
+    await press_keys("y", "y");
+    const urls = await tab_urls();
+    expect(urls.length === 2 && urls.every((url) => url.startsWith("http")), `the range does not hold two web pages: ${JSON.stringify(urls)}`);
+    await explain(poll_until("yy to copy both tabs", async () => {
+      const text = await chrome(CLIPBOARD_TEXT);
+      return text.split("\n").filter((line) => line.startsWith("- [")).length === 2 && urls.every((url) => text.includes(url));
+    }, { timeout_ms: 5000 }));
+    await ended();
+
+    await range_of_two();
+    const marked = await tab_urls();
+    expect(marked.length === 2 && marked.every((url) => url.startsWith("http")), `the range does not hold two web pages: ${JSON.stringify(marked)}`);
+    const bookmarked = (url) => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); return (await PlacesUtils.bookmarks.fetch({ url: ${JSON.stringify(url)} })) !== null; })()`);
+    on_teardown(() => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); for (const url of ${JSON.stringify(marked)}) { const found = await PlacesUtils.bookmarks.fetch({ url }); if (found) await PlacesUtils.bookmarks.remove(found); } })()`));
+    await press_keys("b");
+    await explain(poll_until("b to bookmark both tabs", async () => (await Promise.all(marked.map(bookmarked))).every(Boolean), { timeout_ms: 5000 }));
+    await ended();
+
+    await range_of_two();
+    await press_keys("g", "a");
+    await explain(poll_until("ga to put both tabs in one new group", async () => (await chrome(`(async () => { const [first, second] = ${W}.gBrowser.tabs.slice(1, 3); return first.group !== null && first.group === second.group; })()`)) === true, { timeout_ms: 5000 }));
+    await ended();
+    await chrome(`(async () => { const w = ${W}; for (const tab of w.gBrowser.tabs.slice(1, 3)) w.gBrowser.ungroupTab(tab); })()`);
   });
 }

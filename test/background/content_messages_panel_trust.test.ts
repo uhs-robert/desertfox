@@ -40,7 +40,6 @@ function make() {
     cmdline_panel: panel,
     router: { run: async (request: Record<string, unknown>) => (requests.push(request), { ok: true }) },
     router_deps: {},
-    tab_visual: { note_run: () => 1, answered: () => {} },
   } as unknown as ContentDeps;
   return {
     panel,

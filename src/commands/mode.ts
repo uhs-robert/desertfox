@@ -51,7 +51,7 @@ define("mode.insert", {
 define("mode.escape", {
   completion: "hidden",
   label: "Escape",
-  intent: "Return to normal mode. It works from insert, hint, command line, caret, both visual modes, media mode, item mode and tab range mode, and from visual item mode back to item mode, where it also leaves fullscreen, and drops the focus from the field.",
+  intent: "Return to normal mode. It works from insert, hint, command line, caret, both visual modes, media mode and item mode, and from visual item mode back to item mode, where it also leaves fullscreen, and drops the focus from the field.",
   bridge: true,
   runs_in: "content",
   repeatable: false,
