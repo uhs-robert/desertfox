@@ -101,6 +101,17 @@ export async function run_cases(context) {
     await poll_until("the labels to go", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
   });
 
+  await results_case("ab_reload", "r labels the results again, and a row's label then opens its page", async () => {
+    await into_results();
+    await start([";", "c"], ";c");
+    await press_keys("r");
+    await poll_until("r to read the results again", async () => (await steps.session_value("desertfox_chrome_hints"))?.read === 1, { timeout_ms: 3000 });
+    await sleep(450);
+    const label = (await labels_now()).find((each) => each.target === address_of(2)).text;
+    await press_keys(...label.split(""));
+    await poll_until("the label to open the bookmark's page in the tab", async () => (await results()).url === address_of(2), { timeout_ms: 5000 });
+  });
+
   // The module reads each row's result in its own realm. The pick above already needs that: a result the module cannot read never matches. These read it more directly.
   await results_case("ab_realm", "the module reads a row's web address, refuses a row whose result was replaced, and makes a javascript: row wait", async () => {
     const opened = () => chrome(`(async () => [...${W}.gBrowser.tabs].map((tab) => tab.linkedBrowser.currentURI.spec))()`);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clean_letters, DEFAULT_HINT_LETTERS, item_first, make_labels, narrow, overlap_groups, rotate, rotate_back } from "../../src/shared/hints/labels.ts";
+import { DEFAULT_HINT_LETTERS, clean_letters, item_first, keep_labels, make_labels, narrow, overlap_groups, rotate, rotate_back } from "../../src/shared/hints/labels.ts";
 
 const HOME_ROW = [...DEFAULT_HINT_LETTERS];
 
@@ -85,4 +85,56 @@ test("rotate_back sends the bottom to the top, undoes rotate, and leaves short s
   assert.deepEqual(rotate_back(rotate(["a", "b", "c"])), ["a", "b", "c"]);
   assert.deepEqual(rotate_back(["a"]), ["a"]);
   assert.deepEqual(rotate_back([]), []);
+});
+
+test("keep_labels: a key that stays keeps its label, a new key takes none that showed, and the set stays free of prefixes", () => {
+  const letters = ["a", "s", "d"];
+  const check = (before: number[], after: number[]) => {
+    const old = new Map(make_labels(before.length, letters).map((label, index) => [before[index]!, label]));
+    const labels = keep_labels(old, after, letters);
+    assert.equal(labels.length, after.length);
+    assert.equal(new Set(labels).size, labels.length, "two keys share a label");
+    for (const [index, label] of labels.entries()) {
+      const owner = [...old].find(([, shown]) => shown === label)?.[0];
+      assert.ok(owner === undefined || owner === after[index], `${label} went from ${owner} to ${after[index]}`);
+      assert.ok(labels.every((other, at) => at === index || !other.startsWith(label)), `${label} starts another label`);
+      const kept = old.get(after[index]!);
+      if (kept !== undefined && label !== kept) assert.ok(labels.some((other, at) => at !== index && (other.startsWith(kept) || kept.startsWith(other))) || after.length > old.size, `${kept} was free and its key got ${label}`);
+    }
+    return labels;
+  };
+  assert.deepEqual(check([1, 2], [2, 1]), ["s", "a"]);
+  assert.deepEqual(check([1, 2], [9, 2]), ["d", "s"]);
+  check([1, 2, 3], [4, 5, 6]);
+  check([1, 2, 3], [3]);
+  check([1, 2, 3], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  check([1, 2, 3, 4, 5, 6, 7], [7, 20, 21]);
+  assert.deepEqual(check([], [1, 2]), ["a", "s"]);
+  assert.deepEqual(check([1, 2], []), []);
+});
+
+test("keep_labels after the set shrank: a label that starts one that showed is split, so the old spelling never ends early and the target that stays keeps it", () => {
+  const letters = [..."asdfghjkl"];
+  assert.deepEqual(keep_labels(new Map([[8, "aa"], [9, "as"]]), [8, 9, 100], letters), ["aa", "as", "s"]);
+  assert.deepEqual(keep_labels(new Map([[9, "af"]]), [9], letters), ["af"]);
+  assert.deepEqual(keep_labels(new Map([[1, "aa"]]), [2, 1], ["a", "s"]), ["s", "aa"]);
+  // `shown` names the labels of reads before: the target of `as` is gone, and its spelling still never ends on "a".
+  assert.deepEqual(keep_labels(new Map([[2, "s"]]), [2, 3], ["a", "s"], ["s", "as"]), ["s", "aa"]);
+  for (const alphabet of [["a", "s"], letters]) {
+    let old = new Map(make_labels(60, alphabet).map((label, index) => [index, label]));
+    const shown = new Set(old.values());
+    let next = 60;
+    for (const [kept, added] of [[50, 3], [2, 0], [2, 1], [1, 5], [0, 1], [1, 40], [30, 2]] as const) {
+      const keys = [...[...old.keys()].slice(0, kept), ...Array.from({ length: added }, () => next++)];
+      const labels = keep_labels(old, keys, alphabet, shown);
+      assert.equal(new Set(labels).size, keys.length);
+      for (const label of labels) {
+        assert.ok([...shown].every((each) => each === label || !each.startsWith(label)), `${label} starts a label that showed`);
+        assert.ok(labels.every((each) => each === label || !each.startsWith(label)), `${label} starts another`);
+      }
+      keys.forEach((key, index) => assert.ok(added > 0 || labels[index] === old.get(key), "a target that stays lost its label with nothing new"));
+      old = new Map(keys.map((key, index) => [key, labels[index]!]));
+      labels.forEach((label) => shown.add(label));
+    }
+  }
 });

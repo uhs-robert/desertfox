@@ -2487,3 +2487,474 @@ test("on about:cache a link to the cache pages clicks at once, any other control
     for (const start of ["follow undefined", "follow links", "follow every", "follow prose", "follow buttons", "hover every", "focus headings", "background undefined", "yank images", "copy_text every", "visual prose"]) assert.ok(labelled.has(start), `${url}: ${start} labelled nothing`);
   }
 });
+
+// ---- A second read of a session's targets: the user's `r` (chrome_hints.reload) and the late read after a rapid pick.
+
+const RELOAD_STATE = { hint_reload: true, hint_mode_keys: [] };
+const RELOAD_GAP_MS = 250;
+const LETTERS = "abcdefgh";
+
+// A session of two web links on a page the module may read again, drawn as "a" and "b". `add` puts one more link on the page.
+async function link_session({ action = "background", more = { filter: "links", rapid: 1 } as Record<string, unknown>, state = RELOAD_STATE as Record<string, unknown> } = {}) {
+  const run = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)), {}, state);
+  const [one, two] = run.chrome.page_root.children as [Node, Node];
+  const { labels } = await labelled_session(run, 5, action, more);
+  let gen = 1;
+  const add = (href: string, left: number) => {
+    const node = link(href, left, 20);
+    Object.assign(node, { ownerDocument: run.chrome.page });
+    run.chrome.page_root.append(node);
+    return node;
+  };
+  const ids = () => [...labels.keys()] as [number, number];
+  const id_at = (read: number, element: Node) => run.read_rows(5, read).find(([, left]) => left === element.box.left)?.[0];
+  const draw_again = (rows: [number, string][], fields: Record<string, unknown> = {}) => run.draw(5, rows, ++gen, fields);
+  const shown = () => run.page_layers().flatMap((host) => host.shadow!.descendants().filter((node) => node.className === "desertfox-hint").map((node) => node.textContent));
+  const opened = () => run.chrome.opened.map(({ address }) => address);
+  // The user's `r`, the extension's answer to it and what the module replied.
+  const ask = (read: number) => {
+    run.chrome.press("r");
+    return run.reload(5, read);
+  };
+  // A rapid pick of the label and the draw of every label that follows it.
+  const rapid_pick = async (label: string, id: number) => {
+    run.chrome.clock.now += SEEN_MS;
+    run.chrome.press(label);
+    const picked = await run.pick(5, id);
+    await draw_again([...labels]);
+    return picked;
+  };
+  const wait_late = async (ms = 250) => {
+    run.chrome.pass_time(ms);
+    await settle();
+  };
+  return { ...run, one, two, labels, ids, add, id_at, draw_again, shown, opened, ask, rapid_pick, wait_late };
+}
+
+test("r reads the page again: an element that stays keeps its id, a new one gets a new id, and the labels change with the draw that names the read", async () => {
+  const run = await link_session();
+  const [first, second] = run.ids();
+  run.chrome.page_root.children.splice(0, 1);
+  const three = run.add("https://three.test/", 400);
+  assert.deepEqual(plain(await run.ask(1)).value, "sent");
+  assert.equal(run.id_at(1, run.two), second);
+  const added = run.id_at(1, three)!;
+  assert.ok(added > second && run.read_rows(5, 1).length === 2);
+  assert.deepEqual(run.shown(), ["a", "b"], "the labels changed before the draw of the read");
+  await run.draw_again([[second, "a"], [added, "b"]], { read: 1 });
+  assert.deepEqual(run.shown(), ["a", "b"]);
+  run.chrome.clock.now += SEEN_MS;
+  run.chrome.press("b");
+  assert.equal(run.pushes("chrome_hints.key").at(-1)!.read, 1, "the key does not say which read shows");
+  assert.equal((await run.pick(5, added))?.ok, true);
+  assert.deepEqual(run.opened(), ["https://three.test/"]);
+  assert.equal((await run.pick(5, first))?.error, "No such hint", "a target of the read before was picked");
+});
+
+test("a read's texts come with it, and the keys count only once the new labels showed a while", async () => {
+  const run = await link_session();
+  const three = Object.assign(run.add("https://three.test/", 400), { innerText: "Third link" });
+  await run.ask(1);
+  const texts = run.pushes("chrome_hints.texts").filter((args) => args.read === 1).flatMap((args) => JSON.parse(args.texts as string) as [number, string][]);
+  assert.deepEqual(texts, [[run.id_at(1, three), "Third link"]]);
+  await run.draw_again([[run.ids()[0], "b"], [run.ids()[1], "a"]], { read: 1 });
+  run.chrome.press("a");
+  assert.equal((await run.pick(5, run.ids()[1]))?.error, "The keys typed do not name this hint", "a key typed as the labels changed picked");
+});
+
+test("only the user's own r reads again: not a request alone, after another key, in text mode, for another session or for a read that came", async () => {
+  const run = await link_session();
+  const none = async (what: string, reply: Promise<{ value?: string } | undefined>) => assert.equal((await reply)?.value, "none", what);
+  const reload = (session: number, read: number) => run.reload(session, read) as Promise<{ value?: string } | undefined>;
+  await none("no key", reload(5, 1));
+  run.chrome.press("r");
+  run.chrome.press("b");
+  await none("another key came after r", reload(5, 1));
+  await run.draw_again([...run.labels], { query: "" });
+  run.chrome.press("r");
+  await none("r in text mode", reload(5, 1));
+  assert.deepEqual(run.read_rows(5, 1), []);
+
+  const other = await link_session();
+  other.chrome.press("r");
+  await none("another session", other.reload(6, 1) as Promise<{ value?: string } | undefined>);
+  assert.equal((await other.reload(5, 1) as { value?: string }).value, "sent");
+  other.chrome.clock.now += RELOAD_GAP_MS;
+  other.chrome.press("r");
+  await none("a read that came", other.reload(5, 1) as Promise<{ value?: string } | undefined>);
+  await none("a read before it", other.reload(5, 0) as Promise<{ value?: string } | undefined>);
+  assert.equal((await other.reload(5, 4) as { value?: string }).value, "sent", "a lost read number keeps r from working");
+});
+
+test("a key typed before the draw of a read drops it: the old labels stay, the draw shows nothing, and the pick finds the target the key named", async () => {
+  const run = await link_session();
+  run.chrome.page_root.children.reverse();
+  await run.ask(1);
+  run.chrome.clock.now += SEEN_MS;
+  run.chrome.press("b");
+  assert.equal("read" in run.pushes("chrome_hints.key").at(-1)!, false);
+  await run.draw_again([[run.ids()[1], "a"], [run.ids()[0], "b"]], { read: 1 });
+  assert.equal((await run.pick(5, run.ids()[1]))?.ok, true);
+  assert.deepEqual(run.opened(), ["https://two.test/"]);
+});
+
+test("a draw of a read shows only whole, and a draw that mixes two reads or names one the module does not hold shows nothing", async () => {
+  const run = await link_session();
+  const three = run.add("https://three.test/", 400);
+  await run.ask(1);
+  const added = run.id_at(1, three)!;
+  const [first, second] = run.ids();
+  const part = async (gen: number, index: number, rows: [number, string][], fields: Record<string, unknown>) => {
+    run.send("chrome_hints.draw", { session: 5, gen, part: index, parts: 2, typed: "", labels: JSON.stringify(rows), ...fields });
+    await settle();
+  };
+  await part(20, 0, [[first, "s"]], { read: 1 });
+  assert.deepEqual(run.shown(), ["a", "b"], "half a draw showed");
+  await part(20, 1, [[second, "d"]], {});
+  assert.deepEqual(run.shown(), ["a", "b"], "a draw of two reads showed");
+  for (const fields of [{ read: 2 }, { read: -1 }, {}]) await run.draw(5, [[added, "s"]], 21, fields);
+  assert.deepEqual(run.shown(), ["a", "b"]);
+  await run.draw(5, [[first, "s"], [second, "ss"], [added, "d"]], 22, { read: 1 });
+  assert.deepEqual(run.shown(), ["a", "b"], "a label that starts another showed");
+  await part(23, 0, [[first, "s"]], { read: 1 });
+  await part(23, 1, [[second, "d"], [added, "f"]], { read: 1 });
+  assert.deepEqual(run.shown(), ["s", "d", "f"]);
+  await run.draw(5, [[first, "d"], [second, "s"], [added, "f"]], 24, { read: 1 });
+  assert.deepEqual(run.shown(), ["s", "d", "f"], "a later draw of the read changed its labels");
+});
+
+test("a second r inside the gap reads the page when the gap ends, a held r reads it once a gap, and a key meanwhile drops it", async () => {
+  const run = await link_session();
+  await run.ask(1);
+  const three = run.add("https://three.test/", 400);
+  for (const read of [2, 3, 4]) run.chrome.press("r");
+  for (const read of [2, 3, 4]) assert.equal(plain((await run.reload(5, read)) ?? null), null, "a reload inside the gap was answered at once");
+  await run.wait_late(RELOAD_GAP_MS - 1);
+  assert.deepEqual([2, 3, 4].flatMap((read) => run.read_rows(5, read)), []);
+  await run.wait_late(1);
+  assert.deepEqual([2, 3].flatMap((read) => run.read_rows(5, read)), []);
+  assert.ok(run.id_at(4, three), "the last r read nothing");
+
+  await run.ask(5);
+  run.chrome.press("b");
+  await run.wait_late();
+  assert.deepEqual(run.read_rows(5, 5), [], "a read went on after a key");
+});
+
+test("a reload that finds nothing or a page that went ends the session and says why, and one that cannot run now keeps the labels", async () => {
+  const empty = await link_session();
+  empty.chrome.page_root.children.splice(0);
+  assert.equal((await empty.ask(1))?.error, "Nothing to hint here");
+  assert.equal(empty.page_layers().length, 0);
+  assert.equal(empty.held(), undefined);
+  assert.deepEqual(empty.pushes("chrome_hints.end"), [{ session: 5 }]);
+
+  const moved = await link_session();
+  moved.chrome.browser.innerWindowID = 11;
+  assert.equal((await moved.ask(1))?.ok, false);
+  assert.equal(moved.held(), undefined);
+
+  const menu = await link_session();
+  const open_menu = new Node("menupopup", { state: "open" } as never);
+  menu.chrome.root.append(open_menu);
+  assert.equal((await menu.ask(1))?.error, "Close the menu first");
+  assert.deepEqual(menu.shown(), ["a", "b"]);
+  assert.equal(menu.held(), "chrome_hints");
+});
+
+test("a read that waits ends with its session: a click, Escape, a tab switch and the pref off leave no timer that reads", async () => {
+  const ends: Record<string, (run: Awaited<ReturnType<typeof link_session>>) => void> = {
+    click: (run) => void run.chrome.win.fire("mousedown"),
+    escape: (run) => void run.chrome.press("Escape"),
+    tab: (run) => void run.chrome.win.fire("TabSelect"),
+    clear: (run) => void run.send("chrome_hints.clear", { session: 5 }),
+  };
+  for (const [name, end] of Object.entries(ends)) {
+    const run = await link_session();
+    await run.rapid_pick("a", run.ids()[0]);
+    run.add("https://three.test/", 400);
+    end(run);
+    await settle();
+    assert.equal(run.held(), undefined, name);
+    assert.equal(run.chrome.timers.filter((timer) => timer.live).length, 0, `${name} left a timer`);
+    await run.wait_late();
+    assert.deepEqual(run.read_rows(5, 1), [], name);
+    run.chrome.press("r");
+    assert.equal((await run.reload(5, 1) as { value?: string }).value, "none", name);
+  }
+});
+
+test("a new session never hears the read of the one before", async () => {
+  const run = await link_session();
+  await run.rapid_pick("a", run.ids()[0]);
+  run.add("https://three.test/", 400);
+  assert.equal(run.hint_key(), true);
+  assert.equal((await run.collect(6, "background", undefined, { filter: "links" }))?.ok, true);
+  await run.wait_late();
+  assert.deepEqual([...run.read_rows(5, 1), ...run.read_rows(6, 1)], []);
+});
+
+test("a rapid pick reads the page once more after 250 ms and sends only a set that changed", async () => {
+  const same = await link_session();
+  await same.rapid_pick("a", same.ids()[0]);
+  await same.wait_late();
+  assert.deepEqual(same.read_rows(5, 1), [], "a read with the same targets was sent");
+
+  const run = await link_session();
+  assert.equal((await run.rapid_pick("a", run.ids()[0]))?.ok, true);
+  const three = run.add("https://three.test/", 400);
+  await run.wait_late(249);
+  assert.deepEqual(run.read_rows(5, 1), [], "the late read came early");
+  await run.wait_late(1);
+  const added = run.id_at(1, three)!;
+  assert.deepEqual(run.read_rows(5, 1).map(([id]) => id), [...run.ids(), added]);
+  await run.draw_again([[run.ids()[0], "a"], [run.ids()[1], "b"], [added, "c"]], { read: 1 });
+  run.chrome.clock.now += SEEN_MS;
+  run.chrome.press("c");
+  assert.equal((await run.pick(5, added))?.ok, true);
+  await run.draw_again([[run.ids()[0], "a"], [run.ids()[1], "b"], [added, "c"]], { read: 1 });
+  assert.deepEqual(run.opened(), ["https://one.test/", "https://three.test/"]);
+  await run.wait_late();
+  assert.deepEqual(run.read_rows(5, 2), []);
+});
+
+test("a key, or the pick of the next label, before the late read drops it, and the pick resolves", async () => {
+  const key = await link_session();
+  await key.rapid_pick("a", key.ids()[0]);
+  key.add("https://three.test/", 400);
+  key.chrome.press("z");
+  await key.wait_late();
+  assert.deepEqual(key.read_rows(5, 1), []);
+
+  const racing = await link_session();
+  await racing.rapid_pick("a", racing.ids()[0]);
+  racing.add("https://three.test/", 400);
+  await racing.wait_late();
+  assert.ok(racing.read_rows(5, 1).length === 3);
+  // The read went out and its draw has not come. The user picks by the labels that show.
+  assert.equal((await racing.rapid_pick("b", racing.ids()[1]))?.ok, true);
+  assert.deepEqual(racing.opened(), ["https://one.test/", "https://two.test/"]);
+  await racing.draw_again([[racing.ids()[1], "a"]], { read: 1 });
+  assert.deepEqual(racing.shown(), ["a", "b"], "the draw of a dropped read showed");
+  // The pick after it plans its own.
+  await racing.wait_late();
+  assert.equal(racing.read_rows(5, 2).length, 3);
+});
+
+test("a late read never gives a label that showed to another target", async () => {
+  const run = await link_session();
+  await run.rapid_pick("a", run.ids()[0]);
+  const three = run.add("https://three.test/", 400);
+  run.chrome.page_root.children.splice(0, 1);
+  await run.wait_late();
+  const added = run.id_at(1, three)!;
+  await run.draw_again([[added, "a"], [run.ids()[1], "b"]], { read: 1 });
+  assert.deepEqual(run.shown(), ["a", "b"]);
+  run.chrome.clock.now += SEEN_MS;
+  run.chrome.press("a");
+  assert.equal((await run.pick(5, added))?.error, "No such hint", "the extension moved a label the user knew to a new target");
+  await run.wait_late();
+});
+
+test("no late read runs after a pick that ends the session or in a session that is not rapid", async () => {
+  const run = await link_session({ more: { filter: "links" } });
+  run.chrome.press("a");
+  assert.equal((await run.pick(5, run.ids()[0]))?.ok, true);
+  run.add("https://three.test/", 400);
+  await run.wait_late();
+  assert.deepEqual(run.read_rows(5, 1), []);
+});
+
+test("with an extension that takes no second read there is no reload, no late read, no read number and no reload in the key line", async () => {
+  const run = await link_session({ state: { hint_mode_keys: [] } });
+  await run.draw_again([...run.labels], { key_line: 1, reload: 1 });
+  const line = () => run.page_layers()[0]!.shadow!.descendants().find((node) => node.className === "desertfox-hint-keys")!.textContent;
+  assert.equal(line(), "/: type text \u00b7 Tab: turn labels");
+  assert.equal((await run.ask(1) as { value?: string }).value, "none");
+  await run.rapid_pick("a", run.ids()[0]);
+  run.add("https://three.test/", 400);
+  await run.wait_late();
+  assert.deepEqual(run.read_rows(5, 1), []);
+});
+
+test("the key line offers the reload where the extension says r is free and the session reads again", async () => {
+  const run = await link_session();
+  const line = () => run.page_layers()[0]!.shadow!.descendants().find((node) => node.className === "desertfox-hint-keys")!.textContent;
+  await run.draw_again([...run.labels], { key_line: 1, reload: 1 });
+  assert.equal(line(), "/: type text \u00b7 Tab: turn labels \u00b7 r: reload");
+  await run.draw_again([...run.labels], { key_line: 1 });
+  assert.equal(line(), "/: type text \u00b7 Tab: turn labels");
+  await run.draw_again([...run.labels], { key_line: 1, reload: 2 });
+  assert.equal(line(), "/: type text \u00b7 Tab: turn labels");
+});
+
+test("each r allows one reload, and only within 2 s", async () => {
+  const run = await link_session();
+  const value = async (read: number) => plain(await run.reload(5, read)).value as string;
+  run.chrome.press("r");
+  assert.equal(await value(1), "sent");
+  run.chrome.clock.now += 5000;
+  assert.equal(await value(2), "none", "a second reload ran on the same r");
+  run.chrome.press("r");
+  run.chrome.clock.now += 2001;
+  assert.equal(await value(2), "none", "a reload ran on an old r");
+  run.chrome.press("r");
+  run.chrome.press("r");
+  assert.equal(await value(2), "sent");
+  run.chrome.clock.now += RELOAD_GAP_MS;
+  assert.equal(await value(3), "sent");
+  run.chrome.clock.now += RELOAD_GAP_MS;
+  assert.equal(await value(4), "none");
+});
+
+test("the draw of a read shows only within 2 s of the read", async () => {
+  const run = await link_session();
+  const [first, second] = run.ids();
+  await run.ask(1);
+  run.chrome.clock.now += 2001;
+  await run.draw_again([[first, "b"], [second, "a"]], { read: 1 });
+  run.chrome.clock.now += SEEN_MS;
+  run.chrome.press("a");
+  assert.equal("read" in run.pushes("chrome_hints.key").at(-1)!, false, "labels changed long after the r");
+  assert.equal((await run.pick(5, first))?.ok, true);
+});
+
+test("an r inside a label, and one that a label starts with, is no reload", async () => {
+  for (const [rows, keys] of [[["ar", "s"], ["a", "r"]], [["as", "s"], ["a", "r"]], [["rs", "s"], ["r"]]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(link("https://one.test/", 20, 20), link("https://two.test/", 200, 20)), {}, RELOAD_STATE);
+    run.hint_key();
+    await run.collect(5, "background", undefined, { filter: "links", rapid: 1 });
+    await run.draw(5, run.rows(5).map(([id], index) => [id!, rows[index]!]));
+    for (const key of keys) run.chrome.press(key);
+    assert.equal(plain(await run.reload(5, 1)).value, "none", `${rows[0]} and ${keys.join("")}`);
+    if (rows[0] !== "as") continue;
+    run.chrome.press("Backspace");
+    run.chrome.press("r");
+    assert.equal(plain(await run.reload(5, 1)).value, "sent", "r after Backspace took the label back");
+  }
+  const typed = start_on("about:preferences", (root) => root.append(Object.assign(link("https://one.test/", 20, 20), { innerText: "One" })), {}, RELOAD_STATE);
+  await labelled_session(typed, 5, "background", { filter: "links", rapid: 1 });
+  typed.chrome.press("/");
+  typed.chrome.press("r");
+  assert.equal(plain(await typed.reload(5, 1)).value, "none", "an r typed before the draw of text mode counted");
+  for (const key of ["o", "Backspace", "r"]) typed.chrome.press(key);
+  assert.equal(plain(await typed.reload(5, 1)).value, "none", "an r typed as text after Backspace counted");
+});
+
+test("after a rapid pick in text mode r reads again", async () => {
+  const run = start_on("about:preferences", (root) => root.append(Object.assign(link("https://one.test/", 20, 20), { innerText: "One" }), Object.assign(link("https://two.test/", 200, 20), { innerText: "Two" })), {}, RELOAD_STATE);
+  const { labels } = await labelled_session(run, 5, "background", { filter: "links", rapid: 1 });
+  const [first] = [...labels.keys()];
+  run.chrome.clock.now += SEEN_MS;
+  for (const key of ["/", "o", "n"]) run.chrome.press(key);
+  assert.equal((await run.pick(5, first!))?.ok, true);
+  await run.draw(5, [...labels], 2);
+  run.chrome.press("r");
+  assert.equal(plain(await run.reload(5, 1)).value, "sent");
+});
+
+test("r takes the late read's timer away, so the read r asked for shows", async () => {
+  const run = await link_session();
+  run.chrome.clock.now += SEEN_MS;
+  run.chrome.press("a");
+  // The r comes before the pick reaches the module.
+  run.chrome.press("r");
+  await run.pick(5, run.ids()[0]);
+  const three = run.add("https://three.test/", 400);
+  assert.equal(plain(await run.reload(5, 1)).value, "sent");
+  run.add("https://four.test/", 600);
+  await run.wait_late();
+  assert.deepEqual(run.read_rows(5, 2), [], "the late read replaced the read r asked for");
+  await run.draw_again([[run.ids()[0], "s"], [run.ids()[1], "d"], [run.id_at(1, three)!, "f"]], { read: 1 });
+  assert.deepEqual(run.shown(), ["s", "d", "f"]);
+});
+
+test("a late read gives no target a label that starts one that showed, also two reads before, and a longer label may take the place of a split one", async () => {
+  const run = await link_session();
+  const [first, second] = run.ids();
+  await run.ask(1);
+  await run.draw_again([[first, "aa"], [second, "as"]], { read: 1 });
+  const late = async (label: string, id: number, href: string, left: number, read: number) => {
+    run.chrome.clock.now += SEEN_MS;
+    for (const key of label) run.chrome.press(key);
+    await run.pick(5, id);
+    const node = run.add(href, left);
+    await run.wait_late();
+    return run.id_at(read, node)!;
+  };
+  const three = await late("aa", first, "https://three.test/", 400, 2);
+  for (const rows of [[[first, "a"], [second, "s"], [three, "d"]], [[second, "s"], [three, "a"]]] as [number, string][][]) {
+    await run.draw_again(rows, { read: 2 });
+    assert.deepEqual(run.shown(), ["aa", "as"]);
+  }
+  await run.draw_again([[three, "d"]], { read: 2 });
+  assert.deepEqual(run.shown(), ["d"]);
+  const four = await late("d", three, "https://four.test/", 600, 3);
+  await run.draw_again([[four, "a"], [three, "d"]], { read: 3 });
+  assert.deepEqual(run.shown(), ["d"], "a label that starts one that showed two reads before was drawn");
+  await run.draw_again([[three, "ds"], [four, "da"]], { read: 3 });
+  assert.deepEqual(run.shown(), ["ds", "da"]);
+});
+
+test("a late read puts no new wait on the keys, and a label of ten letters fits", async () => {
+  const run = await link_session();
+  await run.rapid_pick("a", run.ids()[0]);
+  const three = run.add("https://three.test/", 400);
+  run.chrome.clock.now += SEEN_MS - 250;
+  await run.wait_late();
+  const added = run.id_at(1, three)!;
+  await run.draw_again([[run.ids()[0], "a"], [run.ids()[1], "b"], [added, "abcdefghij"]], { read: 1 });
+  assert.deepEqual(run.shown(), ["a", "b"], "a label that another one starts showed");
+  await run.draw_again([[run.ids()[0], "a"], [run.ids()[1], "b"], [added, "sbcdefghij"]], { read: 1 });
+  assert.deepEqual(run.shown(), ["a", "b", "sbcdefghij"]);
+  run.chrome.press("b");
+  assert.equal((await run.pick(5, run.ids()[1]))?.ok, true, "a label that stayed did not pick at once");
+});
+
+test("a read with no text sends an empty text part, and the start's does not", async () => {
+  const run = await link_session();
+  assert.deepEqual(run.pushes("chrome_hints.texts"), []);
+  await run.ask(1);
+  assert.deepEqual(run.pushes("chrome_hints.texts"), [{ session: 5, part: 0, parts: 1, texts: "[]", read: 1 }]);
+});
+
+test("a window that left the front, the pref off and a window the module may not act in read nothing", async () => {
+  const back = await link_session();
+  back.chrome.press("r");
+  (back.firefox.Services.focus as { activeWindow: unknown }).activeWindow = {};
+  assert.equal((await back.reload(5, 1))?.ok, false);
+  const off = await link_session();
+  off.chrome.press("r");
+  off.firefox.set_pref(false);
+  await off.reload(5, 1);
+  assert.deepEqual(off.read_rows(5, 1), []);
+  assert.deepEqual(back.read_rows(5, 1), []);
+  const barred = await link_session();
+  barred.chrome.press("r");
+  barred.firefox.write_state({ v: 1, enabled: false, keys: [], tabs: {} });
+  await barred.reload(5, 1);
+  assert.deepEqual(barred.read_rows(5, 1), []);
+});
+
+test("an item list session and both passes of a grab never read again", async () => {
+  const none = async (run: ReturnType<typeof start_on>, session: number, what: string) => {
+    run.chrome.press("r");
+    assert.equal(plain(await run.reload(session, 1)).value, "none", what);
+    assert.deepEqual(run.read_rows(session, 1), [], what);
+  };
+  const [long, nav] = [el("table", 0, 100, { box: box(0, 100, 900, 400) }), el("nav", 950, 40, { box: box(950, 40, 200, 300) })];
+  const items = start_on("about:config", (root) => root.append(long, nav), {}, RELOAD_STATE);
+  item_feature(items, [long, nav]);
+  await labelled_session(items, 5, "item", { filter: "lists" });
+  await none(items, 5, "an item list");
+
+  const { list } = reorder_list();
+  const source = start_on("about:preferences", (root) => root.append(list), {}, RELOAD_STATE);
+  await labelled_session(source, 5, "grab", { filter: "draggable" });
+  await none(source, 5, "the source pass");
+
+  const other = reorder_list();
+  const target = start_on("about:preferences", (root) => root.append(other.list), {}, RELOAD_STATE);
+  await grab_target(target, await grab_source(target, other.handles[0]!));
+  await none(target, 6, "the target pass");
+});
