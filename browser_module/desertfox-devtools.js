@@ -1,5 +1,5 @@
 // DesertFox browser module, the DevTools feature: tree keys, hints, visual mode, the Inspector search keys and the console's double Escape in docked DevTools, in DevTools windows and in a toolbox opened as a tab. See docs/design/browser_module.md.
-// The keys come from the state's rows of the keymap mode `devtools` (`keymap_mode_rows`), matched by the matcher the commands feature lends (`keymap_modes`). A row names only an op, and this file maps each op to a fixed action. With no rows, as from an older extension, it runs the table the extension pushes (`devtools.keys`), a one-character key and a fixed action per row, plus `gg` and `G`. Each tree action becomes an arrow key on the focused DevTools element, so a DevTools tree (the Inspector markup, the Debugger sources, Storage, Network rows) moves, expands and collapses as its own arrows make it.
+// The keys come from the state's rows of the keymap mode `devtools` (`keymap_mode_rows`), matched by the matcher the commands feature lends (`keymap_modes`). A row names only an op, and this file maps each op to a fixed action. With no rows, as from an older extension, it runs the table the extension pushes (`devtools.keys`), a one-character key and a fixed action per row, plus `gg` and `G`. `gg` and `G` type Home and End, or go to the end of a list that takes neither step by step (`define_end_walk`). Each tree action becomes an arrow key on the focused DevTools element, so a DevTools tree (the Inspector markup, the Debugger sources, Storage, Network rows) moves, expands and collapses as its own arrows make it.
 // The `hints.start` action asks the extension for hints (`devtools_hints.ask`). The hints work as chrome hints do: this file collects targets from a fixed table and sends only ids and boxes, the extension makes the labels and names the pick, and this file draws them and runs one fixed action per target.
 // The `visual.start` action starts visual mode in the focused text area. Its keys come in a second table (`devtools.visual_keys`), each a fixed op that moves the end of the selection or copies it. The copy stays in this process.
 // The `tool.` actions send the toolbox's Ctrl+] and Ctrl+[ chords, so DevTools selects its next and previous tool. Without rows the pushed table's `tool.prefix` holds a `g` for a second key of this file's own: `t`, `T` or `g`. While that `g` waits, the which-key panel lists `t` and `T` (the `devtools` panel set of the state's `which_key.modes`). With rows the matcher reports the half-typed keys itself, and the which-key file draws the lists of the rows (`which_key.keymap_modes.devtools_rows`) for the source `keymap:devtools`. A DevTools window of its own runs no which-key file, so it shows no panel there. The `tab.` actions run the module's own tab switch, so J and K switch browser tabs from DevTools.
@@ -123,7 +123,8 @@
     };
     // The lists that get `gg` and `G`, one row each, by the address of their document and a selector of the list that holds the key's target (the whole document with none). A list with no row gets neither key.
     // They type Home and End, which the list takes itself. A `scroll` row scrolls the element that the selector names instead, as it has no rows to select.
-    // `ends` are the ends a row reaches, both without it. The markup view takes no End. Storage takes neither key, so it has no row.
+    // A `walk` row repeats Down until the element that the selector names, the selected row, stays the same. A `tree` row presses the first or last of the rows that the selector names. A `table` row presses the first or last row in the table body that the selector names.
+    // `ends` are the ends a row reaches, both without it.
     const END_LISTS = [
       { url: "chrome://devtools/content/debugger/index.html", list: ".sources-list" },
       { url: "chrome://devtools/content/debugger/index.html", list: ".top-frames-list" },
@@ -133,6 +134,9 @@
       { url: "chrome://devtools/content/memory/index.xhtml", list: ".tree" },
       { url: "chrome://devtools/content/dom/index.html", list: ".treeTable" },
       { url: "chrome://devtools/content/inspector/markup/markup.html", ends: ["list.first"] },
+      { url: "chrome://devtools/content/inspector/markup/markup.html", ends: ["list.last"], walk: ".tag-line[selected]" },
+      { url: "chrome://devtools/content/storage/index.xhtml", list: "#storage-tree", tree: ".tree-widget-item" },
+      { url: "chrome://devtools/content/storage/index.xhtml", list: "#storage-table", table: ".table-widget-body" },
       { url: "chrome://devtools/content/webconsole/index.html", scroll: ".webconsole-output" },
     ];
     // What each op of the devtools rows (KEYMAP_MODE_OPS) runs, in the names of the pushed table's actions where it has one.
@@ -157,6 +161,7 @@
     const search = define_search(core);
     const prefix_hold = define_prefix_hold(core);
     const row_walk = define_row_walk(core);
+    const end_walk = define_end_walk(core, in_editable, type_in);
     const tools = define_tool_keys(core, type_in);
     const cmdline = define_cmdline(core);
     const pane_keys = define_pane_keys(core, prefix_hold);
@@ -171,6 +176,7 @@
       console_escape.forget();
       prefix_hold.forget();
       row_walk.forget();
+      end_walk.end();
       once_walk.end();
     });
     // The pref has its own observer in each feature. The consent setting and the toolbar switch reach the module only through the state, and then no key comes to end the hints or the mode.
@@ -180,6 +186,7 @@
       visual.end();
       prefix_hold.forget();
       row_walk.forget();
+      end_walk.end();
       once_walk.end();
     });
 
@@ -195,15 +202,20 @@
     }
 
     // True when the target's list has a way to that end. Elsewhere the key goes on.
-    function go_to_end(action, target) {
+    function go_to_end(action, win, target) {
       const doc = target.ownerDocument;
       const entry = END_LISTS.find(({ url, list, ends }) => String(doc.documentURI).startsWith(url) && (list === undefined || !!target.closest?.(list)) && (ends === undefined || ends.includes(action)));
       if (!entry) return false;
       const { key, keyCode } = LIST_ENDS[action];
+      const to_last = action === "list.last";
+      const list = entry.list === undefined ? doc.documentElement : target.closest(entry.list);
+      if (entry.walk !== undefined) return end_walk.walk_down(win, list, entry.walk, ARROWS["tree.down"]);
+      if (entry.tree !== undefined) return end_walk.tree_end(win, list, entry.tree, to_last);
+      if (entry.table !== undefined) return end_walk.table_end(win, list, entry.table, to_last);
       if (entry.scroll === undefined) return type_in(target, { key, code: key, keyCode });
       const box = doc.querySelector(entry.scroll);
       if (!box) return false;
-      box.scrollTop = action === "list.first" ? 0 : box.scrollHeight;
+      box.scrollTop = to_last ? box.scrollHeight : 0;
       return true;
     }
 
@@ -242,7 +254,7 @@
       if (action === HINTS_START) return hints.ask(win);
       if (action === "which_key") return core.show_root_list?.(win, "keymap:devtools") === true;
       if (action === "tool.prefix" || action === "list.prefix") return hold_g(action, win, target);
-      if (Object.hasOwn(LIST_ENDS, action)) return go_to_end(action, target);
+      if (Object.hasOwn(LIST_ENDS, action)) return go_to_end(action, win, target);
       if (search.ACTIONS.has(action)) return search.run(action, target);
       if (tools.runs(action)) return tools.run(action, win, target);
       if (cmdline.ACTIONS.has(action)) return cmdline.start(win, target);
@@ -255,6 +267,8 @@
       if (typing) return false;
       const target = event.originalTarget ?? event.target;
       row_walk.end_elsewhere(win, target);
+      // Every key ends a walk to an end of a list. Escape goes no further, so DevTools opens no split console.
+      if (end_walk.end() && token === "<Escape>") return true;
       // Every key ends a held prefix of the pushed table. The one that completes it runs the second key's action.
       const taken = once_walk.answer_key(win, event, token) ?? hints.answer_key(win, event, token) ?? visual.answer_key(win, event, token) ?? prefix_hold.take(win, event, token);
       if (taken !== undefined) return taken;
@@ -351,6 +365,130 @@
     });
 
     return { rows, feed, forget, end_elsewhere };
+  }
+
+  // ---- `gg` and `G` in a list that takes no Home or End.
+  // Each way to the end is a generator that takes one step at a time and yields the milliseconds to its next step. A step runs only while the list holds the focus of its window.
+  // Every key of DevTools ends the walk, and so do a click, the wheel, the window leaving the front, a page hide, a new hello and the module going off.
+  function define_end_walk(core, in_editable, type_in) {
+    const MAX_ROW_STEPS = 500;
+    // More than the levels of a Storage tree.
+    const MAX_TREE_PRESSES = 10;
+    // DevTools clips the children of a closed row to no height, so a row in there still has a size of its own.
+    const CLOSED_CHILDREN = ".tree-widget-item:not([expanded]) + ul";
+    // A Storage table loads its next 50 rows 100 ms after a scroll to its end.
+    const MAX_LOADS = 20;
+    // Nothing tells that a table has no more rows, so a load that brings none in this time was the last.
+    const LOAD_MS = 2000;
+    const POLL_MS = 50;
+    let walking = null;
+    // True while a step runs, as its own press comes back through the window's listeners.
+    let stepping = false;
+
+    // True when a walk was under way.
+    function end() {
+      const ended = walking;
+      walking = null;
+      if (ended) undo_all(ended);
+      return ended !== null;
+    }
+
+    // The focused element of the list, or null where a step must not run.
+    function focus_in({ win, list }) {
+      if (win.closed || !list.isConnected || !core.may_act(win)) return null;
+      const focused = core.focused_element(win);
+      return focused && list.contains(focused) && !in_editable(focused) ? focused : null;
+    }
+
+    function start(win, list, steps_of) {
+      end();
+      const walk = { win, list, undo: [] };
+      const steps = steps_of(walk);
+      let timer;
+      const step = () => {
+        if (walking !== walk) return;
+        stepping = true;
+        try {
+          const { done, value } = focus_in(walk) ? steps.next() : { done: true };
+          if (walking !== walk) return;
+          if (done) end();
+          else timer = win.setTimeout(step, value);
+        } catch (error) {
+          end();
+          core.log_once(`a walk to the end of a DevTools list failed: ${error}`);
+        } finally {
+          stepping = false;
+        }
+      };
+      walking = walk;
+      walk.undo.push(() => win.clearTimeout(timer));
+      for (const type of ["mousedown", "wheel", "deactivate", "unload"]) listen(walk, win, type, () => stepping || end());
+      listen(walk, list.ownerDocument.defaultView, "pagehide", end);
+      step();
+      return true;
+    }
+
+    const walk_down = (win, list, selected_row, { key, keyCode }) => start(win, list, function* (walk) {
+      for (let steps = 0; steps < MAX_ROW_STEPS; steps++) {
+        const before = list.querySelector(selected_row);
+        // With no node selected, as during a reload, DevTools throws on an arrow.
+        if (!before) return;
+        type_in(focus_in(walk), { key, code: key, keyCode });
+        if (list.querySelector(selected_row) === before) return;
+        yield 0;
+      }
+    });
+
+    // A press on a closed row opens it, so the next one goes to its last child. An arrow walk selects every row on the way, and each starts a fetch whose late answer clears the table of the last row.
+    const tree_end = (win, list, row_selector, to_last) => start(win, list, function* () {
+      for (let presses = 0; presses < MAX_TREE_PRESSES; presses++) {
+        const row = [...list.querySelectorAll(row_selector)].filter((one) => !one.closest(CLOSED_CHILDREN)).at(to_last ? -1 : 0);
+        // A press on the selected row would close it.
+        if (!row || row.classList.contains("theme-selected")) return;
+        press(row);
+        yield 0;
+      }
+    });
+
+    // The cells of the first column that shows.
+    function cells_of(list) {
+      const column = [...list.querySelectorAll(".table-widget-column")].find((one) => one.clientWidth > 0);
+      return [...(column?.querySelectorAll(".table-widget-cell") ?? [])];
+    }
+    // The search box of Storage hides the other cells.
+    const shown_cells = (list) => cells_of(list).filter((cell) => cell.clientWidth > 0);
+
+    const table_end = (win, list, body_selector, to_last) => start(win, list, function* () {
+      const body = list.querySelector(body_selector);
+      for (let loads = 0; ; loads++) {
+        const shown = shown_cells(list);
+        const cell = shown.at(to_last ? -1 : 0);
+        if (!cell) return;
+        press(cell);
+        // DevTools applies the search box to no row it loads later, so a load, or the scroll to the end that asks for one, brings in rows the filter excludes.
+        if (to_last && shown.length < cells_of(list).length) return;
+        body.scrollTop = to_last ? body.scrollHeight : 0;
+        if (!to_last || loads === MAX_LOADS) return;
+        // A table that sits at its end gets no scroll event of its own.
+        body.dispatchEvent(new list.ownerDocument.defaultView.Event("scroll"));
+        const before = cells_of(list).length;
+        let count = before;
+        for (let waited = 0; count === before && waited < LOAD_MS; waited += POLL_MS) {
+          yield POLL_MS;
+          count = cells_of(list).length;
+        }
+        if (count <= before) return;
+      }
+    });
+
+    const on_pref = () => enabled_by_pref() || end();
+    Services.prefs.addObserver(ENABLED_PREF, on_pref);
+    core.on_shut_down(() => {
+      end();
+      Services.prefs.removeObserver(ENABLED_PREF, on_pref);
+    });
+
+    return { walk_down, tree_end, table_end, end };
   }
 
   // ---- A prefix key held for its second key.

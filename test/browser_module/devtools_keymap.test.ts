@@ -153,7 +153,7 @@ test("gg and G type Home and End in each list of the table, scroll the console o
   }
   for (const rows of [ROWS, null]) {
     const markup = await started({ uri: "chrome://devtools/content/inspector/markup/markup.html", rows });
-    assert.deepEqual([markup.press("g"), markup.press("g"), markup.press("G", shift)], [true, true, false], "the markup view takes Home and no End");
+    assert.deepEqual([markup.press("g"), markup.press("g")], [true, true], "the markup view takes Home");
     assert.deepEqual(markup.typed(), [HOME]);
   }
   const output = await started({ uri: CONSOLE });
