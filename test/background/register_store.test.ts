@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { answer_register_request, create_register_store, describe_value } from "../../src/background/register_store.ts";
 import { wire_private_cleanup } from "../../src/background/store_turns.ts";
 import type { RegisterArea } from "../../src/background/register_store.ts";
-import { REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX } from "../../src/shared/config/storage_keys.ts";
+import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX } from "../../src/shared/config/storage_keys.ts";
 import type { BoundInvocation } from "../../src/shared/invocation.ts";
+import { ADDON, NORMAL, PRIVATE } from "../support/text_origins.ts";
 
 function fake_area(values = new Map<string, unknown>()) {
   const area = {
@@ -38,11 +39,15 @@ function make_browser() {
   return { local, session, clipboard, deps, store: create_register_store(deps) };
 }
 
+const OWN_BASE = "moz-extension://own/";
+const WEB = { url: "https://example.org/", frameId: 0, tab: { url: "https://example.org/", incognito: false } };
+const WEB_PRIVATE = { ...WEB, tab: { ...WEB.tab, incognito: true } };
+
 const step = (id: string): BoundInvocation => ({ id });
 
 test("a named register reads back what was written, and an empty one reads as nothing", async () => {
   const { store, local } = make_browser();
-  await store.write("a", "hello", false);
+  await store.write("a", "hello", NORMAL);
   assert.equal(await store.read("a", false), "hello");
   assert.equal(await store.read("b", false), undefined);
   assert.deepEqual([...local.values.keys()], [`${REGISTER_STORAGE_PREFIX}a`]);
@@ -50,45 +55,45 @@ test("a named register reads back what was written, and an empty one reads as no
 
 test("an uppercase name appends to the lowercase register and reads it", async () => {
   const { store } = make_browser();
-  await store.write("A", "one", false);
-  await store.write("A", " two", false);
+  await store.write("A", "one", NORMAL);
+  await store.write("A", " two", NORMAL);
   assert.equal(await store.read("a", false), "one two");
   assert.equal(await store.read("A", false), "one two");
 });
 
 test("steps append to steps, and text and steps do not mix", async () => {
   const { store } = make_browser();
-  await store.write("m", [step("scroll.top")], false);
-  await store.write("M", [step("tab.next")], false);
+  await store.write("m", [step("scroll.top")], NORMAL);
+  await store.write("M", [step("tab.next")], NORMAL);
   assert.deepEqual(await store.read("m", false), [step("scroll.top"), step("tab.next")]);
-  await assert.rejects(store.write("M", "text", false), /holds a macro, so text cannot join it/);
-  await store.write("t", "text", false);
-  await assert.rejects(store.write("T", [step("tab.next")], false), /holds text, so steps cannot join it/);
+  await assert.rejects(store.write("M", "text", NORMAL), /holds a macro, so text cannot join it/);
+  await store.write("t", "text", NORMAL);
+  await assert.rejects(store.write("T", [step("tab.next")], NORMAL), /holds text, so steps cannot join it/);
   assert.equal(await store.read("t", false), "text");
 });
 
 test("the black hole keeps nothing and reads as nothing", async () => {
   const { store, local } = make_browser();
-  await store.write("_", "gone", false);
+  await store.write("_", "gone", NORMAL);
   assert.equal(await store.read("_", false), undefined);
   assert.equal(local.values.size, 0);
 });
 
 test("the plus register reads and writes the system clipboard and stores nothing", async () => {
   const { store, local, session, clipboard } = make_browser();
-  await store.write("+", "from a register", false);
+  await store.write("+", "from a register", NORMAL);
   assert.equal(clipboard.text, "from a register");
   clipboard.text = "typed elsewhere";
   assert.equal(await store.read("+", false), "typed elsewhere");
-  await store.write("+", "private text", true);
+  await store.write("+", "private text", PRIVATE);
   assert.equal(clipboard.text, "private text");
   assert.equal(local.values.size + session.values.size, 0);
-  await assert.rejects(store.write("+", [step("tab.next")], false), /text only/);
+  await assert.rejects(store.write("+", [step("tab.next")], NORMAL), /text only/);
 });
 
 test("a clipboard the browser refuses fails the read and leaves the list without a plus row", async () => {
   const { store, clipboard } = make_browser();
-  await store.write("a", "x", false);
+  await store.write("a", "x", NORMAL);
   clipboard.fail = true;
   await assert.rejects(store.read("+", false), /denied/);
   assert.deepEqual(await store.items(false), [{ name: "a", description: "x" }]);
@@ -96,9 +101,9 @@ test("a clipboard the browser refuses fails the read and leaves the list without
 
 test("the unnamed register and the search registers store like a named one", async () => {
   const { store } = make_browser();
-  await store.write('"', "yanked", false);
-  await store.write("/", "needle", false);
-  await store.write("/:direction", "back", false);
+  await store.write('"', "yanked", NORMAL);
+  await store.write("/", "needle", NORMAL);
+  await store.write("/:direction", "back", NORMAL);
   assert.equal(await store.read('"', false), "yanked");
   assert.equal(await store.read("/", false), "needle");
   assert.equal(await store.read("/:direction", false), "back");
@@ -108,19 +113,19 @@ test("a name that is not a register refuses on read and write", async () => {
   const { store } = make_browser();
   for (const name of ["", "ab", "1", "@", "-", "//"]) {
     await assert.rejects(store.read(name, false), /No register named/);
-    await assert.rejects(store.write(name, "x", false), /No register named/);
+    await assert.rejects(store.write(name, "x", NORMAL), /No register named/);
   }
 });
 
 test("a private window keeps its registers apart from the normal ones, in the session area", async () => {
   const { store, local, session } = make_browser();
-  await store.write("a", "normal", false);
-  await store.write("a", "private", true);
+  await store.write("a", "normal", NORMAL);
+  await store.write("a", "private", PRIVATE);
   assert.equal(await store.read("a", false), "normal");
   assert.equal(await store.read("a", true), "private");
   assert.deepEqual([...local.values.keys()], [`${REGISTER_STORAGE_PREFIX}a`]);
   assert.deepEqual([...session.values.keys()], [`${REGISTER_PRIVATE_STORAGE_PREFIX}a`]);
-  await store.write("b", "only normal", false);
+  await store.write("b", "only normal", NORMAL);
   assert.equal(await store.read("b", true), undefined);
   assert.deepEqual(await store.items(true), [{ name: "a", description: "private" }]);
 });
@@ -128,8 +133,8 @@ test("a private window keeps its registers apart from the normal ones, in the se
 test("closing the last private window drops the private registers and keeps the normal ones", async () => {
   const { store, session } = make_browser();
   session.values.set("desertfox_last_repeat_private", [step("tab.next")]);
-  await store.write("a", "normal", false);
-  await store.write("p", "private", true);
+  await store.write("a", "normal", NORMAL);
+  await store.write("p", "private", PRIVATE);
   let private_windows = 2;
   const has_private_window = async () => private_windows > 0;
   private_windows = 1;
@@ -144,24 +149,24 @@ test("closing the last private window drops the private registers and keeps the 
 
 test("a store built later over the same storage sees what an earlier one wrote", async () => {
   const first = make_browser();
-  await first.store.write("a", "kept", false);
+  await first.store.write("a", "kept", NORMAL);
   const second = create_register_store(first.deps);
   assert.equal(await second.read("a", false), "kept");
-  await second.write("A", " more", false);
+  await second.write("A", " more", NORMAL);
   assert.equal(await first.store.read("a", false), "kept more");
 });
 
 test("appends from two tabs at once both land", async () => {
   const { store } = make_browser();
-  await Promise.all(["1", "2", "3", "4"].map((text) => store.write("A", text, false)));
+  await Promise.all(["1", "2", "3", "4"].map((text) => store.write("A", text, NORMAL)));
   assert.equal((await store.read("a", false) as string).length, 4);
 });
 
 test("a failed write does not stop the writes after it", async () => {
   const { store } = make_browser();
-  const failed = store.write("M", [step("x")], false).then(() => store.write("M", "text", false));
+  const failed = store.write("M", [step("x")], NORMAL).then(() => store.write("M", "text", NORMAL));
   await assert.rejects(failed, /holds a macro/);
-  await store.write("b", "after", false);
+  await store.write("b", "after", NORMAL);
   assert.equal(await store.read("b", false), "after");
 });
 
@@ -175,10 +180,10 @@ test("a stored value of the wrong shape reads as empty", async () => {
 
 test("the list shows the unnamed, named and search registers in order, a macro as its step count, and the clipboard last", async () => {
   const { store, clipboard } = make_browser();
-  await store.write("b", "two\n  lines", false);
-  await store.write("a", [step("x"), step("y")], false);
-  await store.write('"', "u".repeat(60), false);
-  await store.write("/", "needle", false);
+  await store.write("b", "two\n  lines", NORMAL);
+  await store.write("a", [step("x"), step("y")], NORMAL);
+  await store.write('"', "u".repeat(60), NORMAL);
+  await store.write("/", "needle", NORMAL);
   clipboard.text = "clip";
   assert.deepEqual(await store.items(false), [
     { name: '"', description: `${"u".repeat(39)}…` },
@@ -192,12 +197,12 @@ test("the list shows the unnamed, named and search registers in order, a macro a
 
 test("a register message uses the sender tab's privacy, and only a tab may send one", async () => {
   const { store } = make_browser();
-  await answer_register_request(store, { type: "register_write", name: "a", text: "private" }, { incognito: true });
-  assert.equal(await answer_register_request(store, { type: "register_read", name: "a" }, { incognito: false }), undefined);
-  assert.equal(await answer_register_request(store, { type: "register_read", name: "a" }, { incognito: true }), "private");
-  assert.equal(await answer_register_request(store, { type: "register_read", name: "a" }, undefined), undefined);
-  assert.deepEqual(await answer_register_request(store, { type: "register_write", name: "$", text: "x" }, { incognito: false }), { ok: false, message: "No register named $" });
-  assert.deepEqual(await answer_register_request(store, { type: "register_write", name: "a", text: 5 as never }, { incognito: false }), { ok: false, message: "A register write needs text" });
+  await answer_register_request(store, { type: "register_write", name: "a", text: "private" }, WEB_PRIVATE, OWN_BASE);
+  assert.equal(await answer_register_request(store, { type: "register_read", name: "a" }, WEB, OWN_BASE), undefined);
+  assert.equal(await answer_register_request(store, { type: "register_read", name: "a" }, WEB_PRIVATE, OWN_BASE), "private");
+  assert.equal(await answer_register_request(store, { type: "register_read", name: "a" }, {}, OWN_BASE), undefined);
+  assert.deepEqual(await answer_register_request(store, { type: "register_write", name: "$", text: "x" }, WEB, OWN_BASE), { ok: false, message: "No register named $" });
+  assert.deepEqual(await answer_register_request(store, { type: "register_write", name: "a", text: 5 as never }, WEB, OWN_BASE), { ok: false, message: "A register write needs text" });
 });
 
 test("a private write that lands while the window check runs survives the cleanup", async () => {
@@ -212,7 +217,7 @@ test("a private write that lands while the window check runs survives the cleanu
     void cleanup.then(() => undefined);
   });
   await check_started;
-  const write = store.write("p", "from a new window", true);
+  const write = store.write("p", "from a new window", PRIVATE);
   release();
   await write;
   await store.clear_private_without_window(async () => true);
@@ -222,7 +227,7 @@ test("a private write that lands while the window check runs survives the cleanu
 
 test("the cleanup runs at start and after each window closes, and a failure only warns", async () => {
   const { store } = make_browser();
-  await store.write("p", "private", true);
+  await store.write("p", "private", PRIVATE);
   let listener: (() => void) | undefined;
   let windows = [{ incognito: true }];
   const warnings: unknown[][] = [];
@@ -243,4 +248,114 @@ test("the cleanup runs at start and after each window closes, and a failure only
   } finally {
     console.warn = original_warn;
   }
+});
+
+// Text from another add-on's page: memory hides the disk value.
+const ADDON_PRIVATE = { ...ADDON, is_private: true };
+const on_disk = ({ local }: ReturnType<typeof make_browser>) => Object.fromEntries(local.values);
+
+test("a name from another add-on's page wins in every normal window and leaves the disk value, and no private window sees it or fills it", async () => {
+  const browser = make_browser();
+  const other_window = create_register_store(browser.deps);
+  await browser.store.write("a", "disk", NORMAL);
+  await browser.store.write("a", "private", PRIVATE);
+  await browser.store.yank("a", "entry", ADDON);
+  for (const store of [browser.store, other_window]) {
+    assert.equal(await store.read("a", false), "entry");
+    assert.equal(await store.read("A", false), "entry");
+    assert.equal((await store.items(false)).find((row) => row.name === "a")?.description, "entry");
+  }
+  assert.deepEqual(on_disk(browser), { [`${REGISTER_STORAGE_PREFIX}a`]: "disk" });
+  assert.equal(await other_window.read("a", true), "private");
+  await other_window.yank("a", "private entry", ADDON_PRIVATE);
+  assert.deepEqual([await browser.store.read("a", true), await browser.store.read("a", false)], ["private entry", "entry"]);
+  await browser.store.clear_private_without_window(async () => false);
+  assert.deepEqual([await browser.store.read("a", true), await browser.store.read("a", false)], [undefined, "entry"], "the last private window takes its own value along and not this one");
+});
+
+test("the unnamed register takes nothing from another add-on's page, in a private window either", async () => {
+  const browser = make_browser();
+  await browser.store.yank("", "web", NORMAL);
+  for (const origin of [ADDON, ADDON_PRIVATE]) {
+    await browser.store.yank("", "entry", origin);
+    await browser.store.yank("b", "entry", origin);
+    await assert.rejects(browser.store.write('"', "entry", origin), /unnamed register keeps no text/);
+  }
+  assert.equal(await browser.store.read('"', false), "web");
+  assert.equal(await browser.store.read('"', true), undefined);
+});
+
+test("a write from a web page drops the value in memory and goes to disk", async () => {
+  const browser = make_browser();
+  for (const name of ["a", "/", "/:direction"]) {
+    await browser.store.write(name, "entry", ADDON);
+    await browser.store.write(name, "web", NORMAL);
+    assert.equal(await browser.store.read(name, false), "web", name);
+    assert.equal(browser.local.values.get(REGISTER_STORAGE_PREFIX + name), "web", name);
+  }
+  assert.equal(browser.session.values.size, 0);
+});
+
+test("an append from another add-on's page copies the disk text to memory, and a later append from a web page joins it there", async () => {
+  const browser = make_browser();
+  await browser.store.write("a", "disk", NORMAL);
+  await browser.store.yank("A", " entry", ADDON);
+  assert.equal(await browser.store.read("a", false), "disk entry");
+  await browser.store.write("A", " web", NORMAL);
+  assert.equal(await browser.store.read("a", false), "disk entry web");
+  assert.deepEqual(on_disk(browser), { [`${REGISTER_STORAGE_PREFIX}a`]: "disk" });
+  await assert.rejects(browser.store.write("A", [step("tab.next")], NORMAL), /holds text/);
+});
+
+test("of a yank on a web page and one on another add-on's page at once, the last one sent wins, and the add-on's text is never on disk", async () => {
+  for (const addon_last of [true, false]) {
+    const browser = make_browser();
+    const yanks = [() => browser.store.yank("a", "entry", ADDON), () => browser.store.yank("a", "web", NORMAL)];
+    await Promise.all((addon_last ? yanks.reverse() : yanks).map((yank) => yank()));
+    assert.equal(await browser.store.read("a", false), addon_last ? "entry" : "web");
+    assert.equal(browser.local.values.get(`${REGISTER_STORAGE_PREFIX}a`), "web");
+    assert.equal(browser.session.values.has(`${REGISTER_MEMORY_STORAGE_PREFIX}a`), addon_last);
+  }
+});
+
+test("a read while a web page's write replaces the memory value never answers the old disk value", async () => {
+  const browser = make_browser();
+  await browser.store.write("a", "old", NORMAL);
+  await browser.store.yank("a", "entry", ADDON);
+  const { local, session } = browser;
+  // The read's own two steps surround the whole write, whichever it asks first.
+  let between: (() => Promise<void>) | undefined = () => browser.store.write("a", "web", NORMAL);
+  const interleaved = (area: RegisterArea): RegisterArea => ({
+    ...area,
+    get: async (keys?: string | string[] | null) => {
+      const answer = await area.get(keys);
+      const write = between;
+      between = undefined;
+      await write?.();
+      return answer;
+    },
+  }) as RegisterArea;
+  const reader = create_register_store({ ...browser.deps, local: () => interleaved(local.area), session: () => interleaved(session.area) });
+  assert.notEqual(await reader.read("a", false), "old");
+});
+
+test("the value in memory survives a background restart, and the disk value is back once Firefox dropped the session", async () => {
+  const browser = make_browser();
+  await browser.store.write("a", "disk", NORMAL);
+  await browser.store.yank("a", "entry", ADDON);
+  assert.equal(await create_register_store(browser.deps).read("a", false), "entry");
+  browser.session.values.clear();
+  assert.equal(await create_register_store(browser.deps).read("a", false), "disk");
+});
+
+test("a macro in memory hides a text on disk for a play and for the macro list, and says where it came from", async () => {
+  const browser = make_browser();
+  await browser.store.write("a", "disk", NORMAL);
+  await browser.store.write("b", [step("tab.prev")], NORMAL);
+  await browser.store.write("a", [step("tab.next")], ADDON);
+  assert.deepEqual(await browser.store.read_macro("a", false), { steps: [step("tab.next")], from_addon: true });
+  assert.deepEqual(await browser.store.read_macro("b", false), { steps: [step("tab.prev")], from_addon: false });
+  assert.deepEqual((await browser.store.macro_items(false)).map((row) => row.name), ["a", "b"]);
+  await browser.store.yank("b", "entry", ADDON);
+  assert.equal(await browser.store.read_macro("b", false), undefined);
 });

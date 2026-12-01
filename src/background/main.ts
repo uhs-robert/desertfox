@@ -43,6 +43,7 @@ import { wire_private_cleanup } from "./store_turns.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
 import { browser_register_store } from "./register_store.ts";
+import { in_browser_is_other_addon_page } from "./text_origin.ts";
 import { create_repeat_memory } from "./repeat_memory.ts";
 import { create_step_recorder } from "./record_step.ts";
 import type { RecordStep } from "./record_step.ts";
@@ -76,8 +77,8 @@ import { arm_sidebar_once, create_browser_module, take_held_keys, read_bar_confi
 import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import { shown_keymap } from "../shared/window_table.ts";
-import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
-import { create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
+import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_editor_done, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
+import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
 import { create_macro_steps, create_module_turns } from "./browser_module_macro_step.ts";
 import { create_module_replay_step } from "./browser_module_macro_replay.ts";
@@ -154,6 +155,7 @@ const cmdline_panel = create_cmdline_panel({
   session: browser.storage.session,
   extension_id: browser.runtime.id,
   page_url: browser.runtime.getURL("cmdline.html"),
+  is_other_addon_page: in_browser_is_other_addon_page,
   get_tab: async (tab_id) => {
     const tab = await ignore_refusal(browser.tabs.get(tab_id));
     return tab?.id === undefined || tab.windowId === undefined ? undefined : { tab_id: tab.id, window_id: tab.windowId, incognito: tab.incognito, url: tab.url, index: tab.index };
@@ -168,7 +170,7 @@ wire_find_line((tab_id, direction) => cmdline_panel.open(tab_id, "", find_mode_o
 wire_strip_find_line((tab_id) => cmdline_panel.open(tab_id, "", STRIP_FIND_MODE));
 const run_headings_without_page = create_run_without_page((kind, args) => browser_module_call.call(kind, args));
 const run_line_hints = create_line_hints({ read_hello: read_module_hello, call: (kind, args) => browser_module_call.call(kind, args), start: (start, chosen) => chrome_hints.start_line(start, chosen) });
-const router_deps = { ...make_router_deps(get_config, repeat_memory, cmdline_panel.open), record_step, run_without_page: async (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean) => (await run_headings_without_page(command_id, args, tab_id)) ?? run_line_hints(command_id, args, tab_id, from_panel) };
+const router_deps = { ...make_router_deps(get_config, repeat_memory, (tab_id, text, from_addon) => cmdline_panel.open(tab_id, text, "normal", from_addon)), record_step, run_without_page: async (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean) => (await run_headings_without_page(command_id, args, tab_id)) ?? run_line_hints(command_id, args, tab_id, from_panel) };
 const router = create_router(router_deps);
 const watch_tab = (tab_id: number) =>
   watch_page_ready({ get_tab: (id) => ignore_refusal(browser.tabs.get(id)), on_updated: browser.tabs.onUpdated, on_removed: browser.tabs.onRemoved, has_content_script, set_timer: (callback, ms) => setTimeout(callback, ms), clear_timer: (timer) => clearTimeout(timer as number) }, tab_id);
@@ -190,12 +192,9 @@ const module_replay_step = create_module_replay_step({
   show_refusal: (tab_id, refusal) => router_deps.show_refusal(tab_id, refusal),
 });
 const macro_replay = create_macro_replay({
-  read_macro: async (register, is_private) => {
-    const value = await browser_register_store.read(register, is_private);
-    return Array.isArray(value) ? value : undefined;
-  },
+  read_macro: browser_register_store.read_macro,
   // No command line opens: the recorder stored each prompted step with its value.
-  run_step: async (step, place, lost_reply_is_done) => (await module_replay_step(step, place, lost_reply_is_done)) ?? router.run({ invocations: [step], mode: place.mode, frame_id: place.frame_id, instant: true, lost_reply_is_done, macro_step: place.step_number, ...(place.tab_id === undefined ? {} : { sender_tab_id: place.tab_id }) }),
+  run_step: async (step, place, lost_reply_is_done) => (await module_replay_step(step, place, lost_reply_is_done)) ?? router.run({ invocations: [step], mode: place.mode, frame_id: place.frame_id, instant: true, lost_reply_is_done, macro_step: place.step_number, ...(place.from_addon && { from_addon: true as const }), ...(place.tab_id === undefined ? {} : { sender_tab_id: place.tab_id }) }),
   active_tab_id: async () => (await router_deps.active_tab())?.tab_id,
   is_loading: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.status === "loading",
   watch: watch_tab,
@@ -245,9 +244,9 @@ const jump_leave = create_jump_leave({
 const is_private_tab = async (tab_id: number | undefined) => tab_id !== undefined && (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito === true;
 // A replay is a request like any other: it stores itself again, so `3.` keeps its count for the next `.`.
 wire_repeat({
-  load: async (ctx) => repeat_memory.load(await is_private_tab(ctx.tab_id)),
-  run_batch: (invocations, ctx) =>
-    router.run({ invocations, mode: ctx.mode, frame_id: ctx.frame_id, ...(ctx.tab_id === undefined ? {} : { sender_tab_id: ctx.tab_id }), ...(ctx.from_page && { from_page: true }) }),
+  load: async (ctx) => repeat_memory.load_request(await is_private_tab(ctx.tab_id)),
+  run_batch: (invocations, ctx, from_addon) =>
+    router.run({ invocations, ...(from_addon && { from_addon }), mode: ctx.mode, frame_id: ctx.frame_id, ...(ctx.tab_id === undefined ? {} : { sender_tab_id: ctx.tab_id }), ...(ctx.from_page && { from_page: true }) }),
 });
 const font_names = create_font_names({ storage: browser.storage.local, host_fonts: () => native_host.list_fonts().catch(missing_host_as_undefined), measure: canvas_measure });
 // The stored keymap as a list of keys shows it, with or without a module that takes the window table.
@@ -259,6 +258,7 @@ const cmdline = create_cmdline_service({
   storage: browser.storage.local,
   tickets: browser.storage.session,
   new_ticket: () => crypto.randomUUID(),
+  is_other_addon_page: in_browser_is_other_addon_page,
   sources: async () => ({ search_engines: await get_search_engine_names(), containers: await container_names() }),
   // A failed query must not stop the line from opening.
   tab_count: async (window_id) => (await refused_as(browser.tabs.query({ windowId: window_id }), [])).length,
@@ -371,6 +371,9 @@ const stored_value = async (key: string): Promise<unknown> => (await browser.sto
 const browser_module_rpc = create_browser_module_rpc({
   session: browser.storage.session,
   is_on: () => pages_setting_on(browser.storage.local),
+  addons_on: () => addons_setting_on(browser.storage.local),
+  own_base: browser.runtime.getURL(""),
+  forget_mode: (tab_id) => tab_modes.forget(tab_id).then(() => undefined),
   send: (kind, args, on_id) => browser_module.send(kind, args, on_id),
   get_tab: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)),
   top_document_of: (tab_id) => step_routes.document_of(tab_id, 0),
@@ -425,7 +428,7 @@ const macro_steps = create_macro_steps({
   },
   recording_in: async (is_private) => (await browser_macro_recorder.register_of(is_private)) !== undefined,
   published_address_trees: () => browser_module.published_address_trees(),
-  record: (steps, is_private) => browser_macro_recorder.record_page(steps, { ok: true }, { is_private }),
+  record: (steps, { incognito, url }) => browser_macro_recorder.record_page(steps, { ok: true }, { is_private: incognito, from_addon: in_browser_is_other_addon_page(url) }),
   now: Date.now,
 });
 const browser_module = create_browser_module({
@@ -549,6 +552,7 @@ if (browser.omnibox) {
       return build_completer({ commands: registry.list().map(command_meta), command_aliases: config.command_aliases, sources: await router_deps.get_enum_sources(), search_engines: config.search_engines, keymap: await listed_keymap() });
     },
     record_history: cmdline.record,
+    is_other_addon_page: in_browser_is_other_addon_page,
   });
   browser.omnibox.setDefaultSuggestion({ description: OMNIBOX_HINT });
   browser.omnibox.onInputChanged.addListener((text, suggest) => void omnibox.changed(text, suggest).catch(warn_and_go("omnibox.changed")));
@@ -565,8 +569,8 @@ const site_zoom = create_site_zoom({
 const external_editor = create_external_editor({
   session: browser.storage.session,
   client: native_host,
-  send_done: (tab_id, frame_id, message) => browser.tabs.sendMessage(tab_id, message, { frameId: frame_id }),
-  save_text: (text, is_private) => browser_register_store.yank("", text, is_private),
+  send_done: send_editor_done,
+  save_text: browser_register_store.write,
   toast: (tab_id, frame_id, message) => show_toast_on_tab({ tab_id, frame_id }, "text.edit_external", message, "error"),
   tab_exists: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)).then((tab) => tab !== undefined),
   private_window_open: has_private_window,

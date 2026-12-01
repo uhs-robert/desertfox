@@ -50,7 +50,7 @@ function world({ keymap = DEFAULT, wait_ms = 1000, replaying = false, hello = un
     read_tab: async (tab_id) => tabs[tab_id],
     recording_in: async (is_private) => (await recorder.register_of(is_private)) !== undefined,
     published_address_trees: async () => address_trees_of_keymap(keymap, LOCKED, real_check, undefined, true),
-    record: (steps, is_private) => recorder.record_page(steps, { ok: true }, { is_private }),
+    record: (steps, tab) => recorder.record_page(steps, { ok: true }, { is_private: tab.incognito, from_addon: false }),
     now: () => clock.now,
   });
   const turns = create_module_turns(wait_ms);
@@ -60,10 +60,10 @@ function world({ keymap = DEFAULT, wait_ms = 1000, replaying = false, hello = un
     try {
       await until;
     } catch (error) {
-      await recorder.record([{ id }], { ok: false, message: "failed", failed_step: 0 }, { is_private: false });
+      await recorder.record([{ id }], { ok: false, message: "failed", failed_step: 0 }, { is_private: false, from_addon: false });
       throw error;
     }
-    await recorder.record([{ id }], { ok: true }, { is_private: false });
+    await recorder.record([{ id }], { ok: true }, { is_private: false, from_addon: false });
   });
   const stop_run = turns.runs(() => recorder.stop(false));
   const native = turns.steps(steps.step);

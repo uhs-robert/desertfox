@@ -664,6 +664,7 @@ test("with the real ticket service, only the tab that redeemed its own ticket re
     storage: storage as never,
     tickets: storage as never,
     new_ticket: () => `ticket-${++next}`,
+    is_other_addon_page: () => false,
     sources: async () => ({ search_engines: [], containers: [] }),
     container_stores: async () => [],
     page_config: async () => ({ commands: [], help_ids: [], command_aliases: {}, prompt: ":", all_windows: false }) as never,

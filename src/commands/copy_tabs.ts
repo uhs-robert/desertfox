@@ -44,8 +44,9 @@ export async function copy_listed_tabs(deps: CopyTabsDeps, ctx: CommandContext, 
   const text = windows.join("\n\n");
   let clipboard_failed = false;
   clipboard_failed = !(await refused_as(deps.write_clipboard(text).then(() => true), false));
+  // Only web tabs are listed, so no title comes from another add-on's page.
   // A private window's registers stay apart from the normal ones, as for every yank.
-  await deps.store.yank(register, text, is_private);
+  await deps.store.yank(register, text, { is_private, from_addon: false });
   if (clipboard_failed) throw new RuntimeRefusal("Could not copy to the clipboard");
   const skipped = listed.length - web_tabs.length;
   await deps.toast(ctx, `Copied ${count_of(web_tabs.length)}${skipped > 0 ? `, skipped ${skipped} non-web ${skipped === 1 ? "tab" : "tabs"}` : ""}`);

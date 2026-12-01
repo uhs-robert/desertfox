@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 class FakeHTMLElement {
   tagName = "INPUT";
+  localName = "input";
   type = "text";
   isContentEditable = false;
   isConnected = true;
@@ -13,7 +14,9 @@ class FakeHTMLElement {
   }
 }
 class FakeHTMLInputElement extends FakeHTMLElement {}
-class FakeHTMLTextAreaElement extends FakeHTMLElement {}
+class FakeHTMLTextAreaElement extends FakeHTMLElement {
+  override localName = "textarea";
+}
 const globals = globalThis as Record<string, unknown>;
 globals.HTMLElement = FakeHTMLElement;
 globals.HTMLInputElement = FakeHTMLInputElement;

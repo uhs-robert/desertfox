@@ -12,6 +12,7 @@ import type { RegisterStore } from "../../src/background/register_store.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 import "../../src/background/command_modules.ts";
+import type { TextOrigin } from "../../src/background/text_origin.ts";
 
 const ctx = { tab_id: 1, window_id: 5 } as CommandContext;
 
@@ -90,7 +91,7 @@ function copy_fake() {
     is_private: async () => false,
     strip_patterns: async () => () => ["utm_source"],
     write_clipboard: async (text) => void written.push(text),
-    store: { yank: async (register: string, _text: string, is_private: boolean) => void yanked.push(`${register === "" ? "unnamed" : register} ${is_private}`) } as unknown as RegisterStore,
+    store: { yank: async (register: string, _text: string, { is_private, from_addon }: TextOrigin) => void yanked.push(`${register === "" ? "unnamed" : register} ${is_private} ${from_addon}`) } as unknown as RegisterStore,
     toast: async () => {},
   };
   return { deps, raw, written, yanked };
@@ -104,5 +105,5 @@ test("copying a range writes the same text as copy.tabs over the same tabs, into
   assert.equal(written[1], written[0]);
   const text = written[1]!;
   assert.ok(text.includes("b.test") && !text.includes("private.test") && !text.includes("utm_source"), text);
-  assert.deepEqual(yanked, ["unnamed false", "unnamed false"]);
+  assert.deepEqual(yanked, ["unnamed false false", "unnamed false false"]);
 });

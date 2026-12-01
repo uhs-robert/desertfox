@@ -9,7 +9,7 @@ test("the generated rows match the setting rules, in table order", () => {
     SETTING_COMPLETION,
     SETTING_NAMES.map((name) => {
       const spec = SETTING_SPECS[name];
-      return { name, settable: spec.settable, is_toggle: spec.is_toggle, is_list: spec.is_list, expectation: spec.expectation, values: spec.listed_values?.() ?? [] };
+      return { name, settable: spec.settable, is_toggle: spec.is_toggle, ...(spec.is_list ? { is_list: true } : {}), expectation: spec.expectation, values: spec.listed_values?.() ?? [] };
     }),
   );
 });

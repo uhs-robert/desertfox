@@ -595,7 +595,7 @@ Principals, read from inside the sandbox and checked from the page:
 | Content principal of the page address, null principal | no access | no access |
 
 Results:
-- The PDF viewer and Reader View work under the expanded `[page, extension]` principal. The two about: pages work only under the system principal. So `browser_module_pages` runs DesertFox's page code on the PDF viewer and Reader View only, and the background refuses a page call from any other about: page. The rows below keep what the spike measured on all four.
+- The PDF viewer and Reader View work under the expanded `[page, extension]` principal. The two about: pages work only under the system principal. So `browser_module_pages` runs DesertFox's page code on neither of them, and the background refuses a page call from any about: page but Reader View. The rows below keep what the spike measured on all four.
 - On the PDF viewer and Reader View a page script sees nothing of the sandbox. On the two about: pages the sandbox shares the page's principal, so the globals `content.js` sets on `window` (`desertfox_host` and the load flags) show to the page's own scripts. `browser` and the transport stay on the sandbox global and do not show.
 - `content.js` loads on all four, and the keydown listener counts for the module's liveness check. `f` draws labels on all four (21 to 23 on the toolbars and lists, about 105 ms from key to labels, as on a web page), and a pick clicks. Adopted stylesheets work. `v`, `e`, `y` copies text. Item mode works on the about:addons list.
 - The command line iframe (`cmdline.html`) loads on the PDF viewer and Reader View. On the two about: pages the frame stays `about:blank`.
@@ -753,3 +753,44 @@ Measured in Firefox 161 with a probe extension (`tabs`, `tabHide`, `tabGroups`, 
 - Read from the 161 sources, not measured: Firefox records the hiding add-on (`hiddenBy`) and restores it. Disabling the add-on shows every tab it hid. Ctrl+Tab steps over hidden tabs.
 - Read from the 161 sources, not measured: `onUpdate` in `ext-tabs.js` shows every tab the add-on hid unless the new manifest's `permissions` lists `tabHide`. DesertFox lists it there, so an update shows nothing. Firefox shows the hidden tabs when the add-on is disabled or uninstalled: `shutdownExtension` in `ExtensionParent.sys.mjs` runs `onDisable` for `ADDON_DISABLE` and `ADDON_UNINSTALL`, and `onDisable` calls `showHiddenTabs`.
 - Not measured: a real notification click, a `target=` link into a hidden tab, and a hidden tab that plays audio when it is discarded.
+
+## Pages of other add-ons
+
+Measured in Firefox 161.0 in the key-test session with the browser module on and a fixture add-on (`test/key/fixtures/addon_pages/`: a tab page, a sidebar panel, a toolbar popup and an options page with `open_in_tab` false). A second page holds a login form with a made-up value in a password field. The keys were real key presses. `test/key/p59_addon_pages_probe.mjs` keeps the facts that the feature relies on. The rest were measured once and are not tests.
+
+Where the pages live:
+- A tab page, the sidebar panel's inner `browser#webext-panels-browser`, the popup's `browser[webextension-view-type=popup]` and the options page all run in the `extension` remote type, in one process that is not the parent. The panel sits in `chrome://browser/content/webext-panels.xhtml`, which is not remote. The popup sits in `#customizationui-widget-panel`.
+- With `open_in_tab` false, about:addons runs in the parent process (not remote). The options page is `browser#addon-inline-options` in its document, a remote `extension` browser.
+
+What chrome code reaches:
+- `browser.messageManager.loadFrameScript(data:...)` on each of the four browsers runs in the extension process. `content` is the add-on's page with its principal (`addonId` set). It reads the DOM, including the password field's value, and `content.scrollTo` scrolls it (120 px on each surface).
+- A `Cu.Sandbox([page principal, DesertFox's base principal], ...)` built as `desertfox-locked-pages.js` builds it constructs on all four, reads the page's DOM (title, password value), scrolls it (`scrollingElement.scrollTop`, 150 px) and runs `locked_shim.js` and `content.js` from `ChromeUtils.compileScript` with no error. That run had a transport that answers nothing. A real attach by the module works on the tab page: see the last group.
+- The module's own frame scripts also run on the tab page.
+
+Keys:
+- A real key typed in the sidebar panel, the popup or a tab page reaches the window's capture `keydown` listener first (`isTrusted`, target the remote browser). `preventDefault` there keeps it from the page. This is how the module takes `j` and `J` on the tab page.
+- With the module on and no page code on the add-on tab page: `j` scrolls (50 px), `J` switches one tab, `K` comes back, and the page never sees `j`. `f` draws no hints, shows no notice and reaches the page.
+- In the sidebar panel and the popup the module takes no key. `J`, `j`, `k` and `G` all reach the page. The popup walk skips an add-on's popup on purpose.
+- A page with a password field changes nothing for the module's own keys. With no field focused it acts as on the plain page. With the focus in the text field or the password field, `j` and `J` type into it, no tab switch and no scroll. On the tab page `Escape` takes the focus out of the field, password field included. In the sidebar panel `Escape` leaves it there.
+
+Popups:
+- The popup stays open when the window takes a key with `preventDefault`, when a chrome element is added to the window's document or to the panel, and when a label is added to the popup's own page.
+- A chrome element in the window's document or in the panel is not drawn: a screenshot showed only the label inside the popup's page. So chrome hint labels cannot show over the popup.
+- Moving the focus to the page under the popup (`selectedBrowser.focus()`) leaves it open. With it open, the module's `J` on that page switched a tab and the popup stayed open. `:` on about:robots opened the module's command line panel and the popup stayed open. The popup page did not have the focus.
+- `browserAction.openPopup()` fails with "openPopup() cannot be called while another panel is open" while a panel is open.
+- `Escape` in the text field left the popup open, and `Escape` in the password field closed it. The two are not separated: the order or the field may be the cause.
+
+Frames:
+- A page with the meta policy `default-src 'self'; frame-src 'none'` still takes an iframe of DesertFox's `cmdline.html` made by a frame script or by the sandbox. The iframe's location was `cmdline.html`. A frame made by the page's own script was not tried.
+
+A real attach (key piece `test/key/p59_addon_tab_pages.mjs`):
+- With the module's attach rule open to another add-on's tab page, the module's own transport, snapshots and calls work there. Hints, clicks, scroll, caret and visual mode, find, insert mode, `yL` and the command line work as on a web page. The page's window shows no DesertFox name.
+- `WebExtensionPolicy.getByID` is there in the parent and in the frame script, through the global of `Services`. `isPrivileged` is false for a temporary add-on that a test installs. The id of a stopped add-on has no policy.
+- Firefox leaves the tab page of a disabled add-on open: its document, principal and `addonId` stay, with no pagehide and no destroyed inner window. The page code ran on until the module heard the `shutdown` event of `ExtensionParent.apiManager`.
+- Firefox's extension code gives an options page in about:addons the id of the about:addons tab (read from its source, 161), and a popup and a panel -1.
+- The frame script of `selection.read` reads the selection of an add-on's tab page, password page or not.
+- `tabs.executeScript` fails on such a page, so a bundle comes only through the module.
+- A password input that moves into a same-origin frame's document is no instance of that frame's `HTMLInputElement` in the page code's sandbox. `hasBeenTypePassword` is there for a frame script, and stays true once the input is shown as text.
+- `browser.finder` is one `FinderParent` for the tab's life, and it reads the tab's browsing context at each call (read from its source, 161). A find that starts late searches the page shown then.
+
+Not answered: the page's own script making the frame, and what real password managers do in their panels.
