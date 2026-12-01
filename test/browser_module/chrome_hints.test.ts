@@ -112,8 +112,8 @@ function chrome_window(firefox: ReturnType<typeof create_firefox>, { buttons = 3
   return { session_listeners, id, win, nav, tab_list, vertical_tabs, tabs_bar, rows, panel, downloads_panel, view, press, layers, labels, fire_timers, timers, window_root, document_element, focus, finish_load };
 }
 
-function started({ pref = true as boolean | null, private_access = false, buttons = 3, private_window = false, more_state = {} as Record<string, unknown> } = {}) {
-  const firefox = create_firefox({ pref, extra_files: { [FILE]: source_of(FILE) } });
+function started({ core_patch = (source: string) => source, pref = true as boolean | null, private_access = false, buttons = 3, private_window = false, more_state = {} as Record<string, unknown> } = {}) {
+  const firefox = create_firefox({ pref, extra_files: { [FILE]: source_of(FILE) }, patch_source: (name, source) => (name === "desertfox-browser.js" ? core_patch(source) : source) });
   const extension = firefox.start_extension({ private_access });
   Object.assign(extension, { baseURI: { resolve: (path: string) => `moz-extension://uuid/${path}` } });
   firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, ...more_state });
@@ -1063,4 +1063,19 @@ test("the new search bar's results take the same starts", async () => {
   assert.equal(run.start(), true);
   assert.equal((await run.collect_here(5))?.ok, true);
   assert.equal(run.rows(5).length, 10);
+});
+
+test("a window key in a hint session moves nothing and ends the session, as every chord does", async () => {
+  // The core never attaches this stand-in window, so its listener goes there by hand, ahead of the hints' own as in Firefox.
+  const core_patch = (source: string) => source.replace("        listen_window_keys(win);\n", "        listen_window_keys([...Services.wm.getEnumerator(null)][0]);\n");
+  const { chrome, collect, draw, target_ids, held, firefox, pushes } = started({ core_patch, more_state: { window_keys: [{ key: "<A-h>", op: "pane.focus_toward", direction: "left" }] } });
+  const moves: string[] = [];
+  (firefox.Services.desertfox_browser_module as { define_window_op(op: string, run: (win: unknown, direction: string) => unknown): void }).define_window_op("pane.focus_toward", (_win, direction) => (moves.push(direction), { ok: true }));
+  const chord = () => chrome.press("h", { altKey: true });
+  await collect(1);
+  await draw(1, 1, target_ids().map((id, index) => [id, "asdfg"[index]!]));
+  assert.ok(chord().prevented);
+  assert.deepEqual([moves, pushes("chrome_hints.key"), pushes("chrome_hints.end"), held()], [[], [], [{ session: 1 }], undefined]);
+  chord();
+  assert.deepEqual(moves, ["left"]);
 });

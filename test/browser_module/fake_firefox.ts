@@ -326,6 +326,9 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
   // `devtools_window`: a DevTools toolbox window of its own, with no tab browser.
   const make_window = ({ private_window = false, devtools_window = false } = {}) => {
     const listeners = new Map<string, Set<Listener>>();
+    // The window root, which hears a key before the window.
+    const root_keydown = new Set<Listener>();
+    const after_keydown = new Set<Listener>();
     const tabs = new Map<unknown, { browser: unknown }>();
     const tab_moves: number[] = [];
     const address_bar: string[] = [];
@@ -348,6 +351,14 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       document,
       location: { href: "chrome://devtools/content/framework/toolbox-window.xhtml" },
       windowUtils: { IMEStatus: IME_DISABLED },
+      windowRoot: {
+        addEventListener: (type: string, listener: Listener, options?: boolean | { mozSystemGroup?: boolean; once?: boolean }) => {
+          if (type !== "keydown") return;
+          if (typeof options === "object" && options.mozSystemGroup && options.once) after_keydown.add(listener);
+          else root_keydown.add(listener);
+        },
+        removeEventListener: (_type: string, listener: Listener) => void root_keydown.delete(listener),
+      },
       setTimeout: (run: () => void) => (timers.set(++next_timer, run), next_timer),
       clearTimeout: (timer: number) => void timers.delete(timer),
       closed: false,
@@ -409,6 +420,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
         attributes,
         setAttribute: (name: string, value: string) => void attributes.set(name, value),
         getAttribute: (name: string) => attributes.get(name) ?? null,
+        hasAttribute: (name: string) => attributes.has(name),
         removeAttribute: (name: string) => void attributes.delete(name),
         messageManager: { sendAsyncMessage: (name: string, data: unknown) => sent_to_frames.push({ browser, name, data }) },
       };
@@ -418,7 +430,12 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       return { tab, browser };
     };
     const press = (event: FakeEvent) => {
+      for (const listener of [...root_keydown]) listener(event);
       for (const listener of listeners.get("keydown") ?? []) listener(event);
+      // The system group hears a key after every other listener.
+      const last = [...after_keydown];
+      after_keydown.clear();
+      for (const listener of last) listener(event);
       return event;
     };
     const close = () => {
@@ -516,7 +533,9 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       return { browser, dispatched, toolbox_element: element(toolbox_doc, "div"), panel_element: element(panel_doc, "div") };
     };
     if (!devtools_window) browser_windows.push(win);
-    return { win, load, add_tab, select, press, close, fire, fire_tab_select, change_location, progress_listener_count: () => progress_listeners.size, run_timers, timer_count: () => timers.size, open, open_while_loading, finish_loading, devtools_document, devtools_tab_document, tab_moves, address_bar, listener_count: (type: string) => listeners.get(type)?.size ?? 0 };
+    // A window opens or closes as the observers hear it, with no document loaded yet.
+    const notify = (topic: "domwindowopened" | "domwindowclosed") => [...(observers.get(topic) ?? [])].forEach((observer) => observer(win, topic));
+    return { win, notify, root_listener_count: () => root_keydown.size, load, add_tab, select, press, close, fire, fire_tab_select, change_location, progress_listener_count: () => progress_listeners.size, run_timers, timer_count: () => timers.size, open, open_while_loading, finish_loading, devtools_document, devtools_tab_document, tab_moves, address_bar, listener_count: (type: string) => listeners.get(type)?.size ?? 0 };
   };
 
   // A frame script's `sendAsyncMessage` as the parent hears it.

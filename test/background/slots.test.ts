@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { apply_slot_plan, plan_slots, release_slots, SLOT_MAP_STORAGE_KEY, slot_table } from "../../src/background/slots.ts";
 import "../../src/background/command_modules.ts";
 import { install_fake_browser, type Files } from "./config_fake_browser.ts";
+import { KEYMAP_EDITS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { TreeBranch, TreeNode } from "../../src/shared/prefix_tree.ts";
 import { fresh_config_service, type ConfigService } from "./fresh_config_service.ts";
 

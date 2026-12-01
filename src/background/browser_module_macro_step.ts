@@ -2,7 +2,7 @@
 // The push is foreign input from chrome code. It names keys, a count and a tab, and the steps come from the stored keymap, never from the message, so chrome cannot record a command the user has not bound to those keys.
 
 import type { AddressTree, MacroMode, ModuleArgs, ModuleHello } from "../shared/browser_module_protocol.ts";
-import { MAX_COUNT } from "../shared/browser_module_protocol.ts";
+import { MAX_COUNT, module_takes_window_keys } from "../shared/browser_module_protocol.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { counted_steps, is_row_of, keymap_for_page, mode_leaf_at, native_leaf_of } from "../shared/browser_module_scope.ts";
@@ -10,6 +10,7 @@ import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
 import { keymap_while_recording } from "../shared/macro_stop_key.ts";
 import { keep_chain } from "../shared/swallow.ts";
 import { macro_mode_rows } from "./browser_module_macro_modes.ts";
+import { window_leaf_of } from "./window_keys.ts";
 
 // How long a step or a run waits on the ones that came before it. A run that hangs (a page that never answers `yy`) then lets the later step record out of order, not never.
 export const TURN_WAIT_MS = 5000;
@@ -77,7 +78,11 @@ export function create_macro_steps(deps: MacroStepDeps) {
     const { keys, count, tab_id } = args as { keys: string; count: number; tab_id: number };
     const tab = await recording_tab(tab_id);
     if (!tab) return;
-    const keymap = keymap_for_page(await deps.read_keymap(), tab, await deps.published_address_trees(), true);
+    const stored = await deps.read_keymap();
+    // A window key comes before every other table in the module too, and only a module that takes them means one.
+    const window_leaf = count === 0 && module_takes_window_keys(await deps.read_hello()) ? window_leaf_of(stored, keys, deps.check_args) : undefined;
+    if (window_leaf) return deps.record(Promise.resolve(counted_steps(window_leaf.steps, undefined)), tab.incognito);
+    const keymap = keymap_for_page(stored, tab, await deps.published_address_trees(), true);
     const native = native_leaf_of(keymap, keys, count, deps.check_args);
     if (native) await deps.record(Promise.resolve(counted_steps(native.leaf.steps, native.count)), tab.incognito);
   };

@@ -11,6 +11,7 @@ Behavior is in `docs/design/keys.md`, section "Keys files for keys".
 - `mode_parents.ts`: gives a child mode the keys of its parent mode. Every reader of a child's tree calls it, since the stored keymap holds own keys only.
 - `matcher.ts`: walks the tree with count and register prefixes. It ships in the content script, so it stays small.
 - `firefox_shortcut.ts`: turns a `browser` chord into a `commands.update` shortcut string.
+- `window_chord.ts`: which chords the `window` table may bind. The protocol imports it directly.
 - `default_keymap.ts`: the shipped keys, the source of `docs/keymap.md`. Data only, types-only imports.
 - `index.ts`: re-exports `token`, `notation`, `compiler`, `matcher` and `firefox_shortcut`.
 

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
 import type { ScopeTree } from "../../src/shared/browser_module_protocol.ts";
-import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
+import { COMMANDS_FILE, CORE_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
 const PRINT_FILE = "desertfox-print-dialog.js";
@@ -74,8 +74,8 @@ function make_node(doc: ReturnType<typeof make_document>, localName: string, mor
 }
 
 // A browser window with one tab and a print dialog over it. `system`, `dialog_frame` and `remote` break one part of the dialog's structure each, and `beside` drops the settings frame next to the preview.
-function setup({ written = state() as unknown, system = true, dialog_frame = true, remote = true, beside = true, private_window = false, with_page_keys = false } = {}) {
-  const firefox = create_firefox({ extra_files: { [PRINT_FILE]: source_of(PRINT_FILE), [COMMANDS_FILE]: source_of(COMMANDS_FILE), ...(with_page_keys && { [PAGE_KEYS_FILE]: source_of(PAGE_KEYS_FILE) }) } });
+function setup({ written = state() as unknown, system = true, dialog_frame = true, remote = true, beside = true, private_window = false, with_page_keys = false, core_patch = (source: string) => source } = {}) {
+  const firefox = create_firefox({ extra_files: { [PRINT_FILE]: source_of(PRINT_FILE), [COMMANDS_FILE]: source_of(COMMANDS_FILE), ...(with_page_keys && { [PAGE_KEYS_FILE]: source_of(PAGE_KEYS_FILE) }) }, patch_source: (name, source) => (name === CORE_FILE ? core_patch(source) : source) });
   firefox.Services.ww = { registerNotification: () => undefined, unregisterNotification: () => undefined };
   firefox.start_extension({ private_access: private_window });
   if (written !== null) firefox.write_state(written);
@@ -402,6 +402,32 @@ test("a register typed before a line key does not open the command line either, 
   }
   assert.ok(type('"', "a", "g", "t").every((event) => event.prevented));
   assert.deepEqual(runs(), ['" a g t']);
+});
+
+test("a window key in the settings or the preview is spent, ends a half-typed sequence and moves nothing, and outside the dialog it moves", () => {
+  const window_keys = [{ key: "<A-h>", op: "pane.focus_toward", direction: "left" }];
+  // The fake window's own files see it through another object than this feature does, which Firefox does not do. The core listens with this feature's.
+  const core_patch = (source: string) => source.replace("        listen_window_keys(win);\n", "        listen_window_keys([...Services.wm.getEnumerator(null)][0]);\n");
+  const { press, focus, preview, picker, pane, core, holder, main } = setup({ written: state({ window_keys }), core_patch });
+  const moves: string[] = [];
+  (core as unknown as { define_window_op(op: string, run: (win: unknown, direction: string) => unknown): void }).define_window_op("pane.focus_toward", (_win, direction) => (moves.push(direction), { ok: true }));
+  for (const place of [picker, preview]) {
+    focus(place);
+    press("g");
+    assert.equal(holder(), "print_dialog");
+    const event = press("h", { altKey: true });
+    assert.ok(event.prevented && !event.stopped);
+    assert.equal(holder(), undefined, "the g before the chord still waits");
+  }
+  focus(picker);
+  pane.scrollTop = 100;
+  press("h", { altKey: true });
+  press("g");
+  assert.equal(pane.scrollTop, 100);
+  assert.deepEqual(moves, []);
+  focus(make_node(main, "input", {}));
+  assert.ok(press("h", { altKey: true }).prevented);
+  assert.deepEqual(moves, ["left"]);
 });
 
 // The print dialog of `setup` with Firefox's paginator beside the preview, over a tab of `principal`, with the page keys loaded. `navigate` is Firefox 161's (printPreviewPagination.js): it moves its own sheet first and then messages the preview browser.

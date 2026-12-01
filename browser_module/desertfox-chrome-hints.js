@@ -2676,6 +2676,8 @@
     // The popup walk listens on the window root too, sometimes first. A session, a start and a binding's first keys hold the window's keys in the core, so the walk's j and k leave them alone.
     const watched = new Map();
     const loading = new Map();
+    // Per window, the call that drops the first keys of a binding.
+    const drop_prefix = new WeakMap();
 
     function watch(win) {
       if (watched.has(win) || !WATCHED_TYPES.has(window_type(win))) return;
@@ -2699,6 +2701,7 @@
         record.typed = [];
         core.release_keys(win, PREFIX_OWNER);
       };
+      drop_prefix.set(win, deactivate);
       root.addEventListener("keydown", keydown, true);
       win.addEventListener("deactivate", deactivate);
       win.addEventListener("unload", unload, { once: true });
@@ -2767,6 +2770,11 @@
 
     try {
       core.on_shut_down(stop_all);
+      // A window key moves nothing while labels show: it ends the session here as every chord does. The first keys of a binding drop.
+      core.on_window_key?.((win) => {
+        drop_prefix.get(win)?.();
+        return [confirming, session, starting].some((each) => each?.win === win);
+      });
       Services.prefs.addObserver(ENABLED_PREF, on_pref);
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(null)) watch_when_loaded(win);

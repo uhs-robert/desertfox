@@ -487,7 +487,7 @@ export const keeps_empty_root = (mode: string): boolean => MODULE_KEYMAP_MODES.i
 export function compile_keymap(keymap: KeymapConfig, settings: Partial<Settings>, resolve: ResolveCommand, label_sources: LabelSources = { engine_labels: {} }, default_layer: KeymapConfig = {}, row_sources: readonly SiteRuleSource[] = []): CompileResult {
   const warnings: string[] = [];
   const modes: CompiledKeymap["modes"] = {};
-  const keymap_modes: readonly KeymapMode[] = [...RUNTIME_MODES, "browser"];
+  const keymap_modes: readonly KeymapMode[] = [...RUNTIME_MODES, "browser", "window"];
   const modifier_names = Object.fromEntries(Object.entries(keymap.modifiers ?? {}).flatMap(([sequence, { label }]) => (typeof label === "string" ? [[sequence, label]] : [])));
   const group_names = parse_group_names({ ...modifier_names, ...keymap.group_names }, warnings);
   for (const mode of keymap_modes) {

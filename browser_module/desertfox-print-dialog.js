@@ -393,6 +393,11 @@
 
     try {
       core.on_shut_down(stop_all);
+      // The dialog is no pane, so a window key is spent there and moves nothing.
+      core.on_window_key?.((win) => {
+        end(win);
+        return place_of(win) !== undefined;
+      });
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(null)) attach_when_loaded(win);
     } catch (error) {

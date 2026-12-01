@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 593 (normal 299, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4)
+bound: 597 (normal 299, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 8, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -748,5 +748,16 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `<A-k>` | `tab.prev` | Previous tab |
 | `<A-,>` | `browser.focus_page` | Focus page |
 | `<A-o>` | `mode.normal_once` | One normal command |
+
+### window
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `<A-h>` | `pane.focus_side left` | Focus left |
+| `<A-j>` | `pane.focus_side down` | Focus down |
+| `<A-k>` | `pane.focus_side up` | Focus up |
+| `<A-l>` | `pane.focus_side right` | Focus right |
+
+These keys need the browser module. It takes them in the whole Firefox window, text fields, the address bar, the sidebar and docked DevTools included, ahead of every other key on the same chord. Without a module that takes them, the same chord in the browser table runs. A page in ignore mode keeps them. Pass-next and a site's off and only rules do not stop them on web pages. A key you bind on one of these chords in another table, a site row that passes the chord and an unbind in `[browser]` take the default row away everywhere. On `<A-j>` and `<A-k>` the default chord of the browser table still beats a normal, insert or site row key and a pass on a page. A row of your own in `[window]` wins over every other table, and an empty text unbinds one.
 
 <!-- END generated -->

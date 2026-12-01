@@ -2,7 +2,8 @@
 
 import type { MergedConfig } from "../shared/config.ts";
 import type { KeyBinding, BoundInvocation } from "../shared/invocation.ts";
-import { KEYMAP_MODES, type KeymapConfig, type KeymapMode } from "../shared/keymap.ts";
+import type { KeymapConfig, KeymapMode } from "../shared/keymap.ts";
+import { KEYMAP_TABLES } from "../shared/window_table.ts";
 import { STALE_MOVE_REFUSAL } from "../shared/messages/page.ts";
 import type { BindingRow, ChangeKeymap, ChangeKeymapAnswer, CheckBinding, CheckBindingAnswer, ListBindingsAnswer } from "../shared/messages/page.ts";
 import { ANY_KEY } from "../shared/prefix_tree.ts";
@@ -62,7 +63,7 @@ export function binding_rows(default_keymap: KeymapConfig, file_keymap: KeymapCo
   const rows: BindingRow[] = [];
   // The keys each mode lists with a command. The modes come parents first, so a child reads its parent's set.
   const listed = new Map<string, Set<string>>();
-  for (const mode of KEYMAP_MODES) {
+  for (const mode of KEYMAP_TABLES) {
     const defaults = default_keymap[mode] ?? {};
     const files = by_spelling(file_keymap[mode] ?? {});
     const edited = edits[mode] ?? {};
@@ -134,7 +135,7 @@ function has_underlying(config: MergedConfig, default_keymap: KeymapConfig, take
   return Boolean(underlying) || (!Object.hasOwn(file_bindings, keys) && taken[mode]?.has(keys) === true);
 }
 
-const is_mode = (mode: unknown): mode is KeymapMode => (KEYMAP_MODES as readonly unknown[]).includes(mode);
+const is_mode = (mode: unknown): mode is KeymapMode => (KEYMAP_TABLES as readonly unknown[]).includes(mode);
 
 // Diffs a compile with the candidate against one without it, so the answer holds only what this binding adds.
 export function check_candidate(state: KeymapState, registry: Registry, request: { mode: unknown; keys: unknown; text: unknown }): { saves: boolean; problems: string[]; warnings: string[]; shadows: { keys: string; text: string }[]; keys?: string } {
@@ -207,9 +208,10 @@ function skip_reason(mode: KeymapMode, keys: string, compiled: CompileOutput): s
   return reason ?? (has_leaf ? undefined : `${mode}: skipped "${keys}": the compile skips it`);
 }
 
-// An edit or file binding the compile dropped shows why, instead of showing in force.
+// An edit or file binding the compile dropped shows why, instead of showing in force. So does a default window key that gave way to what the user set for its chord.
 function with_skipped_rows(rows: BindingRow[], compiled: CompileOutput): BindingRow[] {
   return rows.map((row) => {
+    if (row.mode === "window" && row.origin === "default" && !compiled.compiled.modes[row.mode]?.children[row.keys]) return { ...row, skipped: "gives way to what you set for this chord" };
     const reason = row.origin === "edit" || row.origin === "file" ? skip_reason(row.mode, row.keys, compiled) : undefined;
     return reason === undefined ? row : { ...row, skipped: reason };
   });

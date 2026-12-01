@@ -6,6 +6,8 @@
 import type { CommandMeta, Mode } from "../command.ts";
 import { DEFAULT_SETTINGS, with_fallback_engines, type SnippetEntry } from "../config.ts";
 import { intent_problem, label_problem, to_firefox_shortcut, parse_sequence } from "../keys/index.ts";
+import { window_chord_problem } from "../keys/window_chord.ts";
+import { WINDOW_COMMAND_ID } from "../window_table.ts";
 import { captured_key_param, find_param, source_text, without_param } from "../registry/params.ts";
 import { check_args, create_registry, DefineError, type Registry } from "../registry/index.ts";
 import { COUNT_MODES } from "../keys/matcher.ts";
@@ -50,8 +52,9 @@ function check_invocation(invocation: BoundInvocation, registry: Registry, engin
   const command = registry.get(invocation.id);
   if (!command) return [`unknown command id "${invocation.id}"`];
 
-  // Firefox shortcuts fire in the tab's normal mode.
-  const runtime_mode = mode === "browser" ? "normal" : mode;
+  if (mode === "window" && command.id !== WINDOW_COMMAND_ID) return [`a window key runs only ${WINDOW_COMMAND_ID}`];
+  // Firefox shortcuts fire in the tab's normal mode. A window key runs in every mode, and its one command names no mode of its own.
+  const runtime_mode = mode === "browser" || mode === "window" ? "normal" : mode;
   const allowed = command.modes ?? ["normal"];
   if (!allowed.includes(runtime_mode as Mode)) errors.push(`${command.id} runs in ${allowed.join(", ")} mode, not ${runtime_mode}`);
 
@@ -82,6 +85,7 @@ function check_prompt(prompt: Prompt, command: CommandMeta): string[] {
 
 function key_error(mode: string, sequence: string): string | undefined {
   if (mode === "browser") return to_firefox_shortcut(sequence).error;
+  if (mode === "window") return window_chord_problem(sequence);
   return parse_sequence(sequence).error;
 }
 
@@ -293,6 +297,7 @@ export function check_config(merged: MergedData, registry: Registry, problems: s
       if (error) problems.push(`${location}: ${error}`);
       if (binding === null) continue;
       const invocations = Array.isArray(binding) ? binding : [binding];
+      if (mode === "window" && invocations.length > 1) problems.push(`${location}: a window key runs one command`);
       for (const invocation of invocations) {
         // A string or a labeled table here failed to parse, and resolve_bindings already reported it.
         if (typeof invocation === "string" || is_labeled_binding(invocation)) continue;

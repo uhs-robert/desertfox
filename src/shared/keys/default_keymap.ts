@@ -515,6 +515,13 @@ const BASE_SECTIONS: KeymapConfig = {
     "<A-,>": { id: "browser.focus_page" },
     "<A-o>": { id: "mode.normal_once", label: "One normal command" },
   },
+  // The browser module takes these ahead of every other key. With no module, or one that does not take them, the `browser` chords above run.
+  window: {
+    "<A-h>": { id: "pane.focus_side", args: { direction: "left" }, label: "Focus left" },
+    "<A-j>": { id: "pane.focus_side", args: { direction: "down" }, label: "Focus down" },
+    "<A-k>": { id: "pane.focus_side", args: { direction: "up" }, label: "Focus up" },
+    "<A-l>": { id: "pane.focus_side", args: { direction: "right" }, label: "Focus right" },
+  },
 };
 
 const media_action = (action: string, value?: string, label?: string) => ({ id: "media.act", args: { action, ...(value === undefined ? {} : { value }) }, ...(label === undefined ? {} : { label }) });

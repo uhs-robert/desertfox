@@ -70,6 +70,7 @@ A second test checked whether Firefox reads `~/.mozilla/managed-storage/<extensi
 - After an extension reload (then `config.reload`, now `debug.restart`), Firefox loaded the content script again into every open `http` tab. The background stored `already_loaded: 5, injected: 0, failed: 0`, so its own injection had nothing to do. A `j` after the reload scrolled by the same distance as before the reload, in the tab that took the reload key and in a tab that did not. So the old script does not act a second time. This is one run with a temporary add-on. A signed add-on has not been checked.
 - `browser.focus_page` works. With the address bar focused, the `<A-,>` chord ran it, and the next `j` scrolled the page.
 - A chord that the content script cancels does not also fire the Firefox shortcut. On a page that cancels every key in its own capture listener, and on a normal page, `<A-j>` and `<A-k>` switched tabs exactly once. Tab counts cannot show which side ran the action. The count shows no double action.
+- Measured in Firefox 161 on Linux: an add-on shortcut on Alt+H never fires. Firefox's Help menu opened on a web page, in the address bar and on `about:license`. A capture listener on the chrome window that prevents the default of the keydown keeps the menu shut in those places and in the print dialog, and the menu bar stays inactive.
 - `<A-j>` and `<A-k>` also switch tabs from an `about:license` page (the key test) and from `about:support`, where no content script runs.
 
 ## Extension pages and `tabs.sendMessage` (0.1.1)

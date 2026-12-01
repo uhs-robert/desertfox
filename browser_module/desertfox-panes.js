@@ -1,4 +1,4 @@
-// DesertFox browser module, the pane feature: it answers the extension's pane.* requests (split, unsplit, close both, resize, equal widths, focus a region or a side, move what has the focus) in the focused browser window. See docs/design/interfaces_tabs.md, "Split view".
+// DesertFox browser module, the pane feature: it answers the extension's pane.* requests (split, unsplit, close both, resize, equal widths, focus a region or a side, move what has the focus) in the focused browser window, and runs the window keys that move the focus. See docs/design/interfaces_tabs.md, "Split view".
 // The core (desertfox-browser.js, which sorts first) reads and checks the requests. In a window this file asks the core to load it into the core sandbox, where it registers its kinds once per process.
 // Each handler reaches Firefox internals only when it runs and feature-detects each one, so a Firefox that changed them gets a refusal, never a module turned off at start.
 
@@ -167,10 +167,7 @@
     function focus_page() {
       const where = focused_window();
       if (where.problem) return refuse(where.problem);
-      const browser = where.gBrowser.selectedBrowser;
-      if (!has_function(browser, "focus")) return refuse(NOT_SUPPORTED);
-      browser.focus();
-      return done();
+      return focus_tab_page(where.tab);
     }
 
     // Selecting the partner tab keeps the split and moves the focus to its page.
@@ -385,9 +382,18 @@
       return result;
     }
 
+    // A window key (the state's `window_keys`). The core hears the chord in the active window, and the move runs in no other.
+    function window_key_toward(win, direction) {
+      if (Services.focus?.activeWindow !== win) return refuse(NOT_SUPPORTED);
+      const result = focus_toward({ direction });
+      return result.error === NOTHING_TOWARD[direction] ? { ok: false, notice: `pane_none_${direction}` } : result;
+    }
+
     function focus_tab_page(tab) {
-      if (!has_function(tab.linkedBrowser, "focus")) return refuse(NOT_SUPPORTED);
-      tab.linkedBrowser.focus();
+      // A prompt over the page takes the focus, as it does when Firefox switches to its tab: keys typed next go to the prompt and not to the page behind it.
+      const shown = tab.linkedBrowser?.hasAttribute?.("tabDialogShowing") === true ? tab.linkedBrowser.tabDialogBox : tab.linkedBrowser;
+      if (!has_function(shown, "focus")) return refuse(NOT_SUPPORTED);
+      shown.focus();
       return done();
     }
 
@@ -559,6 +565,7 @@
     core.register_kind("pane.focus_direction", focus_toward);
     core.register_kind("pane.move", move);
     core.register_kind("pane.focus_region", focus_region);
+    if (has_function(core, "define_window_op")) core.define_window_op("pane.focus_toward", window_key_toward);
     // An older core has no flag for it, and the extension then refuses the move itself.
     if (has_function(core, "set_hello_flag")) {
       core.set_hello_flag("pane_moves", true);

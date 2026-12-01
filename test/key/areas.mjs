@@ -82,6 +82,8 @@ export const area_rules = [
   { globs: ["src/shared/engine_fields.ts", "src/background/{settings_file,toml_key_edit,toml_table_edit}.ts"], areas: ["config", "engines", "help"] },
   { globs: ["src/background/config_transfer.ts"], areas: ["config", "engines"] },
   { globs: ["src/shared/site/site_state.ts"], areas: ["toolbar", "config"] },
+  // The window keys move the pane focus: p56 and p57 run them. The module, its macro step and the help page import them.
+  { globs: ["src/background/window_keys.ts", "src/shared/window_table.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "help"] },
   { globs: ["src/background/record_step.ts"], areas: ["keys", "whichkey"] },
   // page.ts holds the reload-clear command, which p22 tests, so it also selects the keys and cmdline pieces.
   { globs: ["src/commands/{page,reload_clear}.ts"], areas: ["keys", "cmdline", "hints", "bundles"] },

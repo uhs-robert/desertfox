@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, source_of } from "./fake_firefox.ts";
+import vm from "node:vm";
+import { MODULE_NOTICES } from "../../src/shared/browser_module_protocol.ts";
+import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 
 const PANES_FILE = "desertfox-panes.js";
 const NOT_SUPPORTED = "Not supported in this Firefox version";
@@ -518,4 +520,48 @@ test("a horizontal tab strip is no sidebar for ee", async () => {
   world.strip.parent = undefined;
   assert.deepEqual(await world.ee(), OK);
   assert.deepEqual(world.calls, ["panel"]);
+});
+
+test("a window key moves the focus by the same graph, at once, and says which side has nothing", async () => {
+  const world = graph_world();
+  const rows = (["left", "right", "up", "down"] as const).map((direction, index) => ({ key: `<A-${"hlkj"[index]}>`, op: "pane.focus_toward", direction }));
+  world.firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, window_keys: rows });
+  world.open_panel([0, 80, 300, 700]);
+  const press = (key: string) => world.window.press(key_event(key, { altKey: true, target: world.a.linkedBrowser, originalTarget: world.a.linkedBrowser }));
+  // The fake window's own files see it through another object than the test does, which Firefox does not do.
+  (world.firefox.Services as Record<string, unknown>)["focus"] = { activeWindow: vm.runInContext("globalThis", world.window.win.context!) };
+  assert.ok(press("h").prevented);
+  assert.deepEqual(world.calls, ["panel"]);
+  assert.ok(press("h").prevented);
+  const notices = () => ((world.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args: { notice: string } }[]).filter(({ kind }) => kind === "notice.show").map(({ args }) => args.notice);
+  assert.deepEqual(notices(), ["pane_none_left"]);
+  for (const key of "jk") press(key);
+  assert.deepEqual(notices(), ["pane_none_left", "pane_none_down", "pane_none_up"]);
+  press("l");
+  assert.deepEqual(world.calls, ["panel", "page a"]);
+  (world.firefox.Services as Record<string, unknown>)["focus"] = { activeWindow: {} };
+  assert.ok(press("h").prevented);
+  assert.deepEqual(world.calls, ["panel", "page a"], "no window in the back moves its focus");
+});
+
+test("ee back from the sidebar gives the focus to the prompt over the page", async () => {
+  const world = graph_world();
+  world.open_panel([0, 80, 300, 700]);
+  assert.deepEqual(await world.ee(), OK);
+  Object.assign(world.a.linkedBrowser, { hasAttribute: (name: string) => name === "tabDialogShowing", tabDialogBox: { focus: () => void world.calls.push("prompt a") } });
+  assert.deepEqual(await world.ee(), OK);
+  assert.deepEqual(world.calls, ["panel", "prompt a"]);
+});
+
+test("a page with a prompt over it gives the focus to the prompt", async () => {
+  const world = graph_world({ page: [0, 80, 500, 700] });
+  const b = world.split_with("b", [504, 80, 1000, 700]);
+  const prompt = { focus: () => void world.calls.push("prompt b") };
+  Object.assign(b.linkedBrowser, { hasAttribute: (name: string) => name === "tabDialogShowing", tabDialogBox: prompt });
+  assert.deepEqual(await world.toward("right"), OK);
+  assert.deepEqual(world.calls, ["select b", "prompt b"]);
+});
+
+test("the notice of each side says what the pane command's refusal says", () => {
+  for (const direction of ["left", "right", "up", "down"] as const) assert.equal(MODULE_NOTICES[`pane_none_${direction}`].text(), NOTHING[direction]);
 });

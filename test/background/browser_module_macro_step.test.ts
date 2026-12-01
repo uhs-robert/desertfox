@@ -8,6 +8,7 @@ import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { address_trees_of_keymap, locked_page_command_ids } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import type { ModuleHello } from "../../src/shared/browser_module_protocol.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
@@ -32,7 +33,7 @@ const gate = (): Gate => {
 };
 const turns_done = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-function world({ keymap = DEFAULT, wait_ms = 1000, replaying = false } = {}) {
+function world({ keymap = DEFAULT, wait_ms = 1000, replaying = false, hello = undefined as ModuleHello | undefined } = {}) {
   const clock = { now: 0 };
   const values = new Map<string, unknown>();
   const session = {
@@ -44,7 +45,7 @@ function world({ keymap = DEFAULT, wait_ms = 1000, replaying = false } = {}) {
   const tabs: Record<number, { url: string; incognito: boolean }> = { [NORMAL_TAB]: { url: "about:preferences", incognito: false }, [PRIVATE_TAB]: { url: "about:preferences", incognito: true } };
   const steps = create_macro_steps({
     read_keymap: async () => keymap,
-    read_hello: async () => undefined,
+    read_hello: async () => hello,
     check_args: real_check,
     read_tab: async (tab_id) => tabs[tab_id],
     recording_in: async (is_private) => (await recorder.register_of(is_private)) !== undefined,
@@ -97,6 +98,31 @@ test("a step is dropped with no recording, for a forward key, a gone tab, a regi
     { keys: "zz zz", count: 0, tab_id: NORMAL_TAB },
   ]) await native(args);
   assert.deepEqual(await steps_of(), []);
+});
+
+test("a window key of a module that takes them records its pane move, and neither a count, another chord nor a module without them records one", async () => {
+  const hello = { v: 1, module_version: "1.0.0", p: 1 };
+  const taking = world({ hello });
+  await taking.recorder.start("a", false);
+  await taking.native({ keys: "<A-h>", count: 0, tab_id: NORMAL_TAB });
+  await taking.native({ keys: "<A-h>", count: 2, tab_id: NORMAL_TAB });
+  await taking.native({ keys: "<A-o>", count: 0, tab_id: NORMAL_TAB });
+  await taking.native({ keys: "<A-h> <A-h>", count: 0, tab_id: NORMAL_TAB });
+  assert.deepEqual((await taking.steps_of()).map((kept) => [kept.id, kept.args, kept.count]), [["pane.focus_side", { direction: "left" }, undefined]]);
+  const older = world();
+  await older.recorder.start("a", false);
+  await older.native({ keys: "<A-h>", count: 0, tab_id: NORMAL_TAB });
+  assert.deepEqual(await older.steps_of(), []);
+});
+
+test("a chord bound in both tables records the window key for a module that takes it, and the normal key for an older one", async () => {
+  const keymap = compiled({ ...empty_config(), keymap: { normal: { "<A-j>": { id: "scroll.lines", args: { count: 10 } } }, window: { "<A-j>": { id: "pane.focus_side", args: { direction: "down" } } } } });
+  for (const [hello, id] of [[{ v: 1, module_version: "1.0.0", p: 1 }, "pane.focus_side"], [undefined, "scroll.lines"]] as const) {
+    const { recorder, native, steps_of } = world({ keymap, hello });
+    await recorder.start("a", false);
+    await native({ keys: "<A-j>", count: 0, tab_id: NORMAL_TAB });
+    assert.deepEqual((await steps_of()).map((kept) => kept.id), [id]);
+  }
 });
 
 test("a mark key records the letter typed, and a letter that names no mark records nothing", async () => {
