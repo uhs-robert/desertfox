@@ -21,13 +21,16 @@ export async function run_cases(context) {
 
   const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`);
   const mode_is = (label) => async () => (await bar_mode()) === label;
-  // Escape from a visual mode goes to caret mode, as on a web page, and a second one ends it.
+  // Escape from a visual mode goes to caret mode, as on a web page, and a second one ends it. The bar label can lag the mode, so the helper reads the pref instead: it stays held until the mode ends. The first Escape is for any caller, a search field included.
   const end_mode = async () => {
-    const label = await bar_mode();
-    await press_keys("-k", "Escape");
-    if (label === "VISUAL" || label === "V-LINE") {
-      await poll_until("CARET in the bar after Escape from a visual mode", mode_is("CARET"), { timeout_ms: 5000 });
+    for (let escapes = 1; escapes <= 2; escapes++) {
       await press_keys("-k", "Escape");
+      try {
+        await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 1000 });
+        return;
+      } catch {
+        // Still held: the Escape went from a visual mode to caret mode.
+      }
     }
   };
   const caret_pref = () => chrome(`(async () => Services.prefs.getBoolPref("${CARET_PREF}", false))()`);
@@ -176,6 +179,22 @@ export async function run_cases(context) {
       await close_selected_tab();
     });
   }
+
+  await run_case("Escape from CARET on about:support while f waits for its character drops the wait and stays in CARET, and a second Escape ends the mode", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await caret_mid_intro();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await press_keys("f");
+    await press_keys("-k", "Escape");
+    await sleep(300);
+    expect((await bar_mode()) === "CARET" && (await caret_pref()), "Escape after f left caret mode");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await poll_until("the pref back", async () => !(await caret_pref()));
+    await close_selected_tab();
+  });
 
   // Alt-? in each mode, with the list read from its closed shadow root.
   const LIST_NOW = `(async () => {

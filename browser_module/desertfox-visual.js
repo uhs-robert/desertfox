@@ -1099,10 +1099,11 @@
         typed.count = 0;
         typed.prefix = void 0;
         typed.pending = void 0;
+        if (find_waiting) return;
         if (record.mode === "caret") {
-          leave(win, { drop_selection: true });
+          leave(win);
           core2.macro_report?.(win, record.browser, "caret", ["<Escape>"], 0, event);
-        } else if (!find_waiting) {
+        } else {
           switch_mode(record, "caret");
         }
       }
