@@ -236,12 +236,10 @@ test("a media mode key records the leaf of the keymap's media mode with its coun
   await recorder.start("a", false);
   await in_mode(media("l", 3));
   await in_mode(media("m"));
-  await in_mode(media("a p"));
   await in_mode(media("<Escape>"));
   assert.deepEqual(kept_of(await steps_of()), [
     ["media.act", "seek", "up", 3],
     ["media.act", "mute", null, null],
-    ["media.act", "play_pause", null, null],
     ["mode.escape", null, null, null],
   ]);
 });
@@ -381,7 +379,7 @@ test("a mode key waits for a run that arrived before it, and shares the native k
 });
 
 test("a parent's key that the media mode takes with a leave step records the key's own step, as the module ran it", async () => {
-  const media_parent = DEFAULT.mode_parents!.media!;
+  const { only: _, ...media_parent } = DEFAULT.mode_parents!.media!;
   const leave_step = { ...DEFAULT.mode_parents!.item_visual!.leave!, invocation: { id: "mode.set", args: { mode: "normal" } } };
   const leaving: CompiledKeymap = { ...DEFAULT, mode_parents: { ...DEFAULT.mode_parents, media: { ...media_parent, leave: leave_step } } };
   const { recorder, in_mode, steps_of } = world({ keymap: leaving });

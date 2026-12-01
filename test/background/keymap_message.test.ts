@@ -182,7 +182,7 @@ test("visual item mode shows the text of the command it runs when item mode's ow
   for (const [child, parent] of [["item", "normal"], ["media", "normal"], ["item_visual", "item"]] as const) {
     const parent_rows = new Map(in_mode(parent).map((row) => [row.keys, row.text]));
     const taken = in_mode(child).filter((candidate) => !Object.hasOwn(DEFAULT_KEYMAP[child] ?? {}, candidate.keys));
-    assert.ok(taken.length > 10, child);
+    assert.ok(taken.length >= (child === "media" ? 6 : 10), child);
     for (const row of taken) assert.equal(parent_rows.get(row.keys), row.text, `${child} ${row.keys}`);
   }
 });

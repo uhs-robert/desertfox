@@ -542,10 +542,8 @@ const BASE_SECTIONS: KeymapConfig = {
 
 const media_action = (action: string, value?: string, label?: string) => ({ id: "media.act", args: { action, ...(value === undefined ? {} : { value }) }, ...(label === undefined ? {} : { label }) });
 
-// The keys of the media mode. It takes the normal keys whose commands run in media mode (`MODE_PARENTS`), so a hint or `:media quality` never leaves it. Everything else of normal mode stays out of reach. A taken key can make a free letter a prefix (`t` for `tM`), and then that letter no longer reaches the page. A digit is a count (`5l`), except `0`, which is the start unless a count is under way.
+// The keys of the media mode. Of normal mode it takes only `MEDIA_KEYS_OF_NORMAL`, whose commands run in media mode, so a hint or `:media quality` never leaves it. Everything else of normal mode stays out of reach, a key the user binds there included. A taken key can make a free letter a prefix (`;` for `;M`), and then that letter no longer reaches the page. A digit is a count (`5l`), except `0`, which is the start unless a count is under way.
 const MEDIA_KEYS: ModeBindings = {
-  // Media mode is already on, so the normal key that starts it stays out.
-  aa: null,
   "<Escape>": { id: "mode.escape" },
   "<C-[>": { id: "mode.escape" },
   "?": { id: "help.whichkey", label: "Show the keys" },
@@ -743,7 +741,10 @@ const DEVTOOLS_KEYS: ModeBindings = {
   "?": { id: "help.whichkey", label: "Show the keys" },
 };
 
+// The hints that pick a player or a control, and the command line. A normal key that is not about media stays out, so its letter reaches the site (`t` is YouTube's theater mode).
+const MEDIA_KEYS_OF_NORMAL: readonly string[] = ["f", ":", "A", ";M", ";m", ";ym"];
+
 // Each child mode takes the keys of its parent that it does not bind itself (`src/shared/keys/mode_parents.ts`).
-const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal" }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true } };
+const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal", only: MEDIA_KEYS_OF_NORMAL }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true } };
 
 export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, mode_parents: MODE_PARENTS };

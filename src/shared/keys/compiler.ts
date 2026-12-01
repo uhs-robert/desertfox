@@ -474,7 +474,12 @@ function compiled_mode_parents(keymap: KeymapConfig, resolve: ResolveCommand, wa
     }
     const leave: LeafStep | undefined = set_mode && { invocation: { id: "mode.set", args: { mode: link.parent } }, runs_in: set_mode.runs_in, count_rule: set_mode.count, ...(set_mode.bundle && { bundle: set_mode.bundle }), leave: true };
     // The compile fills `runs` once it has checked the trees against the registry.
-    const entry: CompiledModeParent = { parent: link.parent, ...(leave && { leave }), runs: [], ...(blocked.length > 0 && { blocked }) };
+    const only = link.only?.flatMap((sequence) => {
+      const { tokens, error } = parse_sequence(sequence);
+      if (!tokens) warnings.push(`${child}: takes no "${sequence}" from ${link.parent}: ${error}`);
+      return tokens ? [tokens] : [];
+    });
+    const entry: CompiledModeParent = { parent: link.parent, ...(leave && { leave }), runs: [], ...(only && { only }), ...(blocked.length > 0 && { blocked }) };
     compiled[child] = entry;
   }
   return Object.keys(compiled).length > 0 ? compiled : undefined;

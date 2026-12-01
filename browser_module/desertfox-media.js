@@ -137,10 +137,12 @@
     const MEDIA_REFUSAL_NOTICES = ["media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "media_no_captions", "media_no_quality"];
     const NOTICE_REFUSAL_PREFIX = "notice:";
     const MAX_KEY_TOKENS = 2;
+    const MAX_SEQUENCE_KEYS = 8;
     const MAX_COUNT = 999999;
     const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
-    const is_token = (key) => typeof key === "string" && KEY_TOKEN.test(key);
-    const is_pass_path = (path) => typeof path === "string" && path.split(" ").length <= 2 && path.split(" ").every(is_token);
+    const is_token = (key) => typeof key === "string" && key.length <= 24 && KEY_TOKEN.test(key);
+    const is_pass_path = (path) => typeof path === "string" && path.split(" ").length <= MAX_SEQUENCE_KEYS && path.split(" ").every(is_token);
+    const proper_prefixes_of = (path) => path.split(" ").slice(0, -1).map((_, index, tokens) => tokens.slice(0, index + 1).join(" "));
     function table_of(value) {
       if (!is_record(value) || !Array.isArray(value.rows) || value.rows.length > MAX_MEDIA_KEY_ROWS || !Array.isArray(value.pass) || value.pass.length > MAX_MEDIA_PASS_KEYS || !value.pass.every(is_pass_path)) return void 0;
       const rows = /* @__PURE__ */ new Map();
@@ -155,9 +157,10 @@
         rows.set(joined, { action: row.action, value: row.value });
       }
       const pass = new Set(value.pass);
-      const pass_prefixes = new Set([...pass].filter((path) => path.includes(" ")).map((path) => path.split(" ")[0]));
-      if ([...pass].some((path) => rows.has(path) || prefixes.has(path) || path.includes(" ") && (rows.has(path.split(" ")[0]) || prefixes.has(path.split(" ")[0])) || pass_prefixes.has(path))) return void 0;
-      return { rows, prefixes, pass, pass_prefixes };
+      const pass_prefixes = new Set([...pass].flatMap(proper_prefixes_of));
+      const is_row_start = (first) => rows.has(first) || prefixes.has(first);
+      if ([...pass].some((path) => pass_prefixes.has(path) || is_row_start(path.split(" ")[0]))) return void 0;
+      return { rows, pass, prefixes: /* @__PURE__ */ new Set([...prefixes, ...pass_prefixes]) };
     }
     let table;
     const modes = /* @__PURE__ */ new Map();
@@ -190,11 +193,14 @@
     const LOCATION_CHANGE_SAME_DOCUMENT = 1;
     function start_mode(win, browser, tab, inner) {
       leave(win);
-      const record = { win, browser, tab, inner, typed: { count: 0, prefix: void 0 }, undo: [] };
+      const record = { win, browser, tab, inner, typed: { count: 0, held: void 0 }, undo: [] };
       modes.set(win, record);
       core2.enter_mode?.(win, MODE_OWNER, () => leave(win));
       const end = () => leave(win);
       listen(record, win, "unload", end);
+      const drop_held = () => void (record.typed.held = void 0);
+      listen(record, win, "deactivate", drop_held);
+      listen(record, win, "focusin", drop_held);
       listen(record, win.gBrowser.tabContainer, "TabSelect", () => {
         if (win.gBrowser.selectedTab !== record.tab) end();
       });
@@ -237,12 +243,11 @@
         }
       );
     }
-    function walk_path(win, first_event, event) {
+    function walk_path(win, events) {
       const walk = typeof core2.key_walk === "function" && core2.key_walk(win, { hint_leaves: true, root_list: false, return_focus_to: core2.focused_element?.(win) });
       if (!walk) return true;
       try {
-        walk.feed(first_event);
-        walk.feed(event);
+        for (const event of events) walk.feed(event);
       } finally {
         walk.end();
       }
@@ -261,31 +266,36 @@
         if (leave_keys !== void 0) core2.macro_report?.(win, browser, MODE_OWNER, leave_keys.split(" "), 0, event);
         return true;
       }
-      if (core2.normal_once_keys?.(win).includes(token)) return false;
       const typed = record.typed;
-      const prefix = typed.prefix;
-      typed.prefix = void 0;
-      const after_prefix = prefix === void 0 ? void 0 : table.rows.get(`${prefix} ${token}`);
-      if (after_prefix === void 0 && prefix !== void 0 && table.pass.has(`${prefix} ${token}`)) return walk_path(win, typed.prefix_event, event);
-      if (after_prefix === void 0) {
+      const held = typed.held;
+      typed.held = void 0;
+      if (core2.normal_once_keys?.(win).includes(token)) return false;
+      const hold = (path2, events) => {
+        typed.held = { path: path2, events };
+        return true;
+      };
+      const path = held && `${held.path} ${token}`;
+      const row_after_held = held && table.rows.get(path);
+      if (held && table.pass.has(path)) {
+        typed.count = 0;
+        return walk_path(win, [...held.events, event]);
+      }
+      if (held && table.prefixes.has(path)) return hold(path, [...held.events, event]);
+      if (row_after_held === void 0) {
         if (/^[1-9]$/.test(token) || token === "0" && typed.count > 0) {
           typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
           return true;
         }
-        if (table.prefixes.has(token) || table.pass_prefixes.has(token)) {
-          typed.prefix = token;
-          typed.prefix_event = event;
-          return true;
-        }
+        if (table.prefixes.has(token)) return hold(token, [event]);
       }
       const count = typed.count;
       typed.count = 0;
-      const row = after_prefix ?? table.rows.get(token);
+      const row = row_after_held ?? table.rows.get(token);
       if (row === void 0) return table.pass.has(token) ? false : "page";
       if (row.action === "leave") leave(win);
       else if (row.action === "which_key") return core2.show_root_list(win, "media") === true ? true : "page";
       else void run_row(record, row, count);
-      core2.macro_report?.(win, browser, MODE_OWNER, after_prefix === void 0 ? [token] : [prefix, token], count, event);
+      core2.macro_report?.(win, browser, MODE_OWNER, row_after_held === void 0 ? [token] : path.split(" "), count, event);
       return true;
     }
     const ended_listener = (message) => {
