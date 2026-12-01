@@ -112,16 +112,31 @@ test("a two-key row reports both keys by the mode it was typed in, line visual m
   assert.deepEqual(w.reported_keys(), ["visual_line:g h:0", "visual:l:2"]);
 });
 
-test("Escape reports as the mode's own key after the mode ended, a held key and a key no row binds report nothing", () => {
+test("Escape from a visual mode goes to caret mode and reports nothing, and the Escape from caret mode reports the mode it ended in", () => {
   const w = world();
   w.run("mode.visual", { line: 0 });
   w.type("l", { repeat: true });
   w.type("q");
   w.type("l", { repeat: true });
   assert.deepEqual(w.reported_keys(), []);
-  w.window.press(key_event("Escape", { target: w.shown.element, originalTarget: w.shown.element } as never));
+  const escape = () => w.window.press(key_event("Escape", { target: w.shown.element, originalTarget: w.shown.element } as never));
+  escape();
+  assert.notEqual(w.core.mode_owner(w.win), undefined, "the mode goes to caret");
+  assert.deepEqual(w.reported_keys(), [], "the web page records nothing for this Escape either");
+  escape();
   assert.equal(w.core.mode_owner(w.win), undefined);
-  assert.deepEqual(w.reported_keys(), ["visual:<Escape>:0"]);
+  assert.deepEqual(w.reported_keys(), ["caret:<Escape>:0"]);
+});
+
+test("Escape that only drops a waiting find reports no step, in any of the three modes", () => {
+  for (const [mode, args] of [["mode.caret", {}], ["mode.visual", { line: 0 }], ["mode.visual", { line: 1 }]] as const) {
+    const w = world();
+    w.run(mode, args);
+    w.type("f");
+    w.window.press(key_event("Escape", { target: w.shown.element, originalTarget: w.shown.element } as never));
+    assert.notEqual(w.core.mode_owner(w.win), undefined, "the mode stays");
+    assert.deepEqual(w.reported_keys(), []);
+  }
 });
 
 test("a find reports once, after its character lands, with the count typed before it, and a find a key that is no character drops reports nothing", () => {
@@ -279,6 +294,13 @@ test("a replayed Escape ends the mode, and a replayed row clears a half-typed pr
   assert.deepEqual(await w.replay("caret:<Escape>"), { ok: true });
   assert.equal(w.core.mode_owner(w.win), undefined);
   assert.deepEqual(w.reported(), []);
+});
+
+test("a replayed Escape ends a visual mode in one step, as the web page's mode.escape does", async () => {
+  const w = world();
+  w.run("mode.visual", { line: 0 });
+  assert.deepEqual(await w.replay("visual:<Escape>"), { ok: true });
+  assert.equal(w.core.mode_owner(w.win), undefined);
 });
 
 test("a step for a mode no feature replays is still answered so the extension stops at the router", async () => {

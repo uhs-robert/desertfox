@@ -21,6 +21,18 @@ export async function run_cases(context) {
 
   const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`);
   const mode_is = (label) => async () => (await bar_mode()) === label;
+  // Escape from a visual mode goes to caret mode, as on a web page, and a second one ends it. The bar label can lag the mode, so the helper reads the pref instead: it stays held until the mode ends. The first Escape is for any caller, a search field included.
+  const end_mode = async () => {
+    for (let escapes = 1; escapes <= 2; escapes++) {
+      await press_keys("-k", "Escape");
+      try {
+        await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 1000 });
+        return;
+      } catch {
+        // Still held: the Escape went from a visual mode to caret mode.
+      }
+    }
+  };
   const caret_pref = () => chrome(`(async () => Services.prefs.getBoolPref("${CARET_PREF}", false))()`);
   // Puts the caret at the start of about:support's first paragraph, as a click there would.
   const caret_at_intro = () =>
@@ -141,6 +153,49 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  for (const [label, keys] of [["VISUAL", ["V"]], ["V-LINE", ["v", "V"]]]) {
+    await run_case(`Escape from ${label} on about:support shows CARET with the selection collapsed and the pref held, a find waiting for its character loses only the wait, and a second Escape ends the mode`, async () => {
+      await open_tab("about:support");
+      await focus_page();
+      await caret_mid_intro();
+      for (const key of keys) {
+        await press_keys(key);
+        await poll_until("a mode in the bar", async () => (await bar_mode()) !== "NORMAL", { timeout_ms: 8000 });
+        await sleep(300);
+      }
+      await poll_until(`${label} in the bar`, mode_is(label), { timeout_ms: 8000 });
+      await poll_until("a selection in the page", async () => !(await selection()).collapsed);
+      await press_keys("f");
+      await press_keys("-k", "Escape");
+      await sleep(300);
+      expect((await bar_mode()) === label, `Escape after f left ${label}: ${await bar_mode()}`);
+      await press_keys("-k", "Escape");
+      await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 5000 });
+      await poll_until("the selection collapsed", async () => (await selection()).collapsed);
+      expect(await caret_pref(), "Escape from a visual mode gave the pref back");
+      await press_keys("-k", "Escape");
+      await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+      await poll_until("the pref back", async () => !(await caret_pref()));
+      await close_selected_tab();
+    });
+  }
+
+  await run_case("Escape from CARET on about:support while f waits for its character drops the wait and stays in CARET, and a second Escape ends the mode", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await caret_mid_intro();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await press_keys("f");
+    await press_keys("-k", "Escape");
+    await sleep(300);
+    expect((await bar_mode()) === "CARET" && (await caret_pref()), "Escape after f left caret mode");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await poll_until("the pref back", async () => !(await caret_pref()));
+    await close_selected_tab();
+  });
+
   // Alt-? in each mode, with the list read from its closed shadow root.
   const LIST_NOW = `(async () => {
     const root = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host")?.openOrClosedShadowRoot;
@@ -150,7 +205,7 @@ export async function run_cases(context) {
   const list_gone = (what) => poll_until(`the list to go: ${what}`, async () => (await list_now()) === null, { timeout_ms: 3000 });
   const ALT_QUESTION = ["-M", "alt", "?", "-m", "alt"];
   for (const [mode, keys, label] of [["caret", ["v"], "CARET"], ["visual", ["V"], "VISUAL"], ["visual_line", ["v", "V"], "V-LINE"]]) {
-    await run_case(`alt+? in ${mode} mode on about:support lists the mode's keys, j closes the list and moves, and Escape closes it and ends the mode`, async () => {
+    await run_case(`alt+? in ${mode} mode on about:support lists the mode's keys, j closes the list and moves, and Escape closes it and ends caret mode or takes a visual mode to caret mode`, async () => {
       await open_tab("about:support");
       await focus_page();
       await poll_until("the state to hold the mode's list", async () => !!(await session_value(STATE_KEY))?.which_key?.keymap_modes?.[mode]?.root);
@@ -185,6 +240,10 @@ export async function run_cases(context) {
       await shows_list();
       await press_keys("-k", "Escape");
       await list_gone("Escape");
+      if (mode !== "caret") {
+        await poll_until("a visual mode's Escape to go to caret mode", mode_is("CARET"), { timeout_ms: 5000 });
+        await press_keys("-k", "Escape");
+      }
       await poll_until("the mode to end", async () => (await bar_mode()) === "NORMAL", { timeout_ms: 5000 });
       await poll_until("the pref back", async () => !(await caret_pref()));
       await close_selected_tab();
@@ -201,7 +260,7 @@ export async function run_cases(context) {
     await press_keys("l");
     await selection_settles("l extends the selection", (now) => !now.collapsed && now.text.length > 1);
     expect((await bar_mode()) === "VISUAL", "the mode stays on");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -227,7 +286,7 @@ export async function run_cases(context) {
     await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
     const ended = await anchor_of();
     expect(ended.collapsed, `the highlight stayed in caret mode: ${JSON.stringify(ended)}`);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -251,7 +310,7 @@ export async function run_cases(context) {
     const reached = await anchor_end();
     expect(reached.node !== at_line_end.node || reached.offset !== at_line_end.offset, `v after o put the anchor back on the line end ${JSON.stringify(at_line_end)}, not on the character j reached`);
     expect(kept.focus === start.focus, `v after o left the focus end at ${kept.focus}, not at ${start.focus}`);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -282,7 +341,7 @@ export async function run_cases(context) {
     // The third line starts at offset 64 (60, the newline, bb, the newline), so column 30 there is 94. The selection runs back from there and takes that character, so its anchor sits after it, at 95.
     const reached = await selection_settles("the ends are the characters of column 30", (now) => !now.collapsed && now.anchor === 95);
     expect(reached.focus === 30, `the start moved to ${reached.focus}, not column 30`);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -311,13 +370,13 @@ export async function run_cases(context) {
       const reached = await anchor_end();
       expect(reached.node !== at_line_end.node || reached.offset !== at_line_end.offset, `v after o put the anchor back on the line end ${JSON.stringify(at_line_end)}, not on the character j reached`);
       expect(kept.focus === start.focus, `v after o left the focus end at ${kept.focus}, not at ${start.focus}`);
-      await press_keys("-k", "Escape");
+      await end_mode();
       await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
       await close_selected_tab();
       tab_open = false;
     } finally {
       if (tab_open) {
-        await press_keys("-k", "Escape");
+        await end_mode();
         await close_selected_tab();
       }
       await load_config_dir(config_dir);
@@ -329,7 +388,7 @@ export async function run_cases(context) {
     await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
     await selection_settles("the paragraph selected", (now) => !now.collapsed && now.text.includes("This page contains"));
     expect(await caret_pref(), "caret browsing is off in visual mode");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("the pref back", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await poll_until("the selection dropped", async () => (await selection()).collapsed, { timeout_ms: 3000 });
     await close_selected_tab();
@@ -341,7 +400,7 @@ export async function run_cases(context) {
     const start = await selection_settles("the caret in the paragraph's text", (now) => now.collapsed && now.focus === 0 && now.after.startsWith("This pag"));
     await press_keys("l");
     await selection_settles("l moves the caret one character", (now) => now.collapsed && now.focus === start.focus + 1);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -383,7 +442,7 @@ export async function run_cases(context) {
     // The caret goes to the first text that shows, and the page scrolls just far enough to show it, so a margin above may stay hidden.
     await poll_until("gg goes back to the top and shows the caret there", async () => (await page_scroll()) < bottom / 2 && (await focus_in_view()), { timeout_ms: 3000 });
     expect((await bar_mode()) === "CARET", "the mode stays on through the moves");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -450,7 +509,7 @@ export async function run_cases(context) {
     await press_keys("e");
     await word_ends_settle("e from the line's end goes to the r of four", [2, 3]);
     expect((await bar_mode()) === "CARET", "the mode stays on through the moves");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -472,8 +531,8 @@ export async function run_cases(context) {
     expect((await word_ends_settle("e takes four over the line break", [2, 4], [1, 0])).text.endsWith("four"), "the selection ends at four");
     await press_keys("3ge");
     expect((await word_ends_settle("3ge gives back to the o of two", [1, 7], [1, 0])).text === "one two", "the selection is one two");
-    await press_keys("-k", "Escape");
-    await poll_until("NORMAL again", async () => (await bar_mode()) !== "VISUAL", { timeout_ms: 5000 });
+    await end_mode();
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 8000 });
     await press_keys("v");
     await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
     await in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").firstChild.firstChild, 8); return true; }`);
@@ -485,7 +544,7 @@ export async function run_cases(context) {
     expect((await word_ends_settle("gE goes back to the end of one", [1, 2], [1, 9])).text === "e two.t", "the selection is e two.t");
     await press_keys("W");
     expect((await word_ends_settle("W goes forward to two, and the t stays in", [1, 4], [1, 9])).text === "two.t", "the selection is two.t");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -495,11 +554,9 @@ export async function run_cases(context) {
     await press_keys("v");
     await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
   };
-  // Escape ends visual mode, and v starts caret mode again.
+  // Escape takes a visual mode back to caret mode.
   const back_to_caret = async () => {
     await press_keys("-k", "Escape");
-    await poll_until("VISUAL gone from the bar", async () => (await bar_mode()) !== "VISUAL", { timeout_ms: 5000 });
-    await press_keys("v");
     await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
   };
 
@@ -541,7 +598,7 @@ export async function run_cases(context) {
     await start_visual_at(0, 5);
     await press_keys("h", "h", "G");
     await poll_until("G on past f keeps it", () => in_selected_page(`(win) => { const s = win.getSelection(); return s.anchorNode === win.document.getElementById("desertfox-words").firstChild.firstChild && s.anchorOffset === 5 && s.toString().startsWith("fghij"); }`), { timeout_ms: 3000 });
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -577,7 +634,7 @@ export async function run_cases(context) {
     expect((await word_ends_settle("v F o back past the anchor keeps its t", [1, 6], [1, 9])).text === "o.t", "the selection is o.t");
     await press_keys(";");
     expect((await word_ends_settle("; goes on back to the o of one", [1, 0], [1, 9])).text === "one two.t", "the selection is one two.t");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -628,7 +685,7 @@ export async function run_cases(context) {
     await press_keys("^", "v");
     await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
     await word_ends_settle("V ^ v selects from three's t to the e V started on", [1, 14], [1, 18]);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
     await open_tab("about:support");
@@ -642,7 +699,7 @@ export async function run_cases(context) {
     await start_visual_at(0, 10);
     await press_keys("^");
     await word_ends_settle("v ^ from t takes the row back to n", [1, 4], [1, 11]);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -667,7 +724,7 @@ export async function run_cases(context) {
       ["j from i onto the shorter first row stops on its space", [0, 8], ["j"], [2, 4], [1, 8]],
       ["k from n, the second row's first character, goes to k", [1, 4], ["k"], [2, 0], [2, 5]],
     ]);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
     await open_tab("about:support");
@@ -679,7 +736,7 @@ export async function run_cases(context) {
       ["j from f onto abc takes its c", [0, 5], ["j"], [2, 3], [1, 5]],
       ["j j from f come back to the column at p", [0, 5], ["j", "j"], [3, 6], [1, 5]],
     ]);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -710,7 +767,7 @@ export async function run_cases(context) {
     await word_ends_settle("v k goes above the anchor", undefined, undefined, (now) => now.focus[0] === 1);
     await press_keys("5w");
     expect((await word_ends_settle("5w back past the anchor keeps the u of four and not the o before it", [2, 5], [2, 2])).text === "ur,", "the selection is ur,");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -728,7 +785,7 @@ export async function run_cases(context) {
     await word_ends_settle("l stays at the line's end", [1, 13]);
     await press_keys("h");
     await word_ends_settle("h goes one back, before the last e", [1, 12]);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -757,7 +814,7 @@ export async function run_cases(context) {
     await press_keys("v");
     await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
     expect((await word_ends_settle("v keeps both end characters", [1, 10], [1, 8])).text === "th", "the selection is th again");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -787,7 +844,7 @@ export async function run_cases(context) {
     await selection_settles("after o, ge takes the line above", both);
     await press_keys("e");
     await selection_settles("and e comes back to four's line only", second_only);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -803,7 +860,7 @@ export async function run_cases(context) {
     };
     // The next v waits for the bar to say NORMAL, so the extension no longer reads it as a key of the visual mode that ended.
     const leave = async () => {
-      await press_keys("-k", "Escape");
+      await end_mode();
       await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 8000 });
       await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     };
@@ -859,7 +916,7 @@ export async function run_cases(context) {
     // The selection starts a line, and h stays on its line as on a web page, so l shows the move.
     await press_keys("l");
     await selection_settles("a move after o moves the other end", (now) => now.text.length === 3 && grown.text.endsWith(now.text));
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("the selection dropped", async () => (await selection()).collapsed, { timeout_ms: 3000 });
     await close_selected_tab();
   });
@@ -885,7 +942,7 @@ export async function run_cases(context) {
     expect(!(await heard()).includes("x"), "the page never heard x");
     await poll_until("Tab moved the focus", async () => (await focused()) !== before, { timeout_ms: 3000 });
     expect((await bar_mode()) === "CARET", "the mode stays on");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -930,7 +987,7 @@ export async function run_cases(context) {
     await in_selected_page(`(win) => { win.document.getElementById("show-all").click(); return true; }`);
     await poll_until("thousands of rows", () => in_selected_page(`(win) => win.document.querySelectorAll("#prefs > tr").length > 3000`), { timeout_ms: 20_000 });
     // The search box has the focus, and v there would type.
-    await press_keys("-k", "Escape");
+    await end_mode();
     const shown = await in_selected_page(`(win) => {
       const rows = [...win.document.querySelectorAll("#prefs > tr")].filter((row) => row.getClientRects().length > 0);
       return { rows: rows.length, chars: rows.reduce((sum, row) => sum + row.textContent.replace(/\\s+/g, " ").length, 0), in_search: win.document.activeElement?.id === "about-config-search" };
@@ -1009,7 +1066,7 @@ export async function run_cases(context) {
     await press_keys(";");
     await poll_until("the repeat near the character finds it", () => in_selected_page(`(win) => { const s = win.getSelection(); return s.focusNode.data?.[s.focusOffset] === ${JSON.stringify(marker)}; }`), { timeout_ms: 5000 });
     const visual_in_name = async (offset) => {
-      await press_keys("-k", "Escape");
+      await end_mode();
       await poll_until("no mode in the bar", async () => !["VISUAL", "CARET"].includes(await bar_mode()), { timeout_ms: 5000 });
       await caret_in_name(offset);
       await press_keys("v", "v");
@@ -1033,7 +1090,7 @@ export async function run_cases(context) {
     await press_keys("ge", "ge");
     const shrunk = await reach_settles("ge ge gives some of it back", (now) => now.length < grown.length);
     expect(shrunk.length > 20_000 && shrunk.start === "ttp.max-connections", `the anchor stays: ${JSON.stringify({ grown, shrunk })}`);
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -1060,7 +1117,7 @@ export async function run_cases(context) {
     await selection_settles("l after y moves the caret", (now) => now.collapsed);
     expect((await clipboard()) === SENTINEL, "y in caret mode copied nothing");
     expect((await bar_mode()) === "CARET", "the mode stays on");
-    await press_keys("-k", "Escape");
+    await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     await close_selected_tab();
   });
@@ -1069,7 +1126,7 @@ export async function run_cases(context) {
     await open_tab("about:config");
     await focus_page();
     // about:config opens with its search box focused, and v there would type.
-    await press_keys("-k", "Escape");
+    await end_mode();
     await press_keys("v");
     await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
     await in_selected_page(`(win) => { win.document.getElementById("about-config-search").focus(); return true; }`);
@@ -1102,7 +1159,7 @@ export async function run_cases(context) {
       return selection();
     };
     const end_caret_mode = async () => {
-      await press_keys("-k", "Escape");
+      await end_mode();
       await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
       await close_selected_tab();
       mode_tab_open = false;
@@ -1136,7 +1193,7 @@ export async function run_cases(context) {
       await end_caret_mode();
     } finally {
       if (mode_tab_open) {
-        await press_keys("-k", "Escape");
+        await end_mode();
         await close_selected_tab();
       }
       await load_config_dir(config_dir);
