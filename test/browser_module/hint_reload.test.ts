@@ -2,6 +2,7 @@
 // The page sessions, the late read and the races are in page_hints.test.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { key_event } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 import { Node } from "./chrome_dom.ts";
@@ -208,6 +209,19 @@ test("in a session that spells no keys one r allows one reload, and an r inside 
   assert.equal(await ask(run), "sent");
   run.chrome.clock.now += 300;
   assert.equal(value_of(await run.reload(5, 2)), "none");
+});
+
+test("a reload that comes in one write with the session's end reads nothing", async () => {
+  const run = started((firefox) => chrome_window(firefox, "navigator:browser", (root) => root.append(nav_bar())), { state: RELOAD_STATE });
+  run.send("chrome_hints.collect", { session: 5, window_id: run.chrome.id, colors: "" });
+  await settle();
+  await label_all(run);
+  run.chrome.press("r");
+  const message = (id: string, kind: string, args: object) => ({ v: 1, id, kind, args: { session: 5, ...args }, sent_at: Date.now() });
+  run.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [message("both1", "chrome_hints.reload", { read: 1 }), message("both2", "chrome_hints.clear", {})]);
+  await settle();
+  assert.equal(run.held(), undefined);
+  assert.deepEqual(run.read_rows(5, 1), []);
 });
 
 test("a rapid copy in the address bar's results has no late read", async () => {

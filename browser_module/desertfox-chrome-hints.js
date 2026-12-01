@@ -1800,9 +1800,9 @@
 
     const READ_NONE = { ok: true, value: "none" };
 
-    const reload = (args) => reload_session(session, args, { found_again, targets_of_read, end: () => end_session(true) });
+    const reload = (args) => reload_session(session, args, { found_again, targets_of_read, runs: (owner) => session === owner, end: () => end_session(true) });
 
-    // `surface.found_again(owner)` collects again as the start did, with the results of `found_again` above. `surface.targets_of_read(owner, found)` makes its targets by id, and `surface.end()` ends the session and tells the extension.
+    // `surface.found_again(owner)` collects again as the start did, with the results of `found_again` above. `surface.targets_of_read(owner, found)` makes its targets by id, `surface.runs(owner)` says whether the session still runs, and `surface.end()` ends the session and tells the extension.
     async function reload_session(owner, { session: tag, read }, surface) {
       if (owner?.tag !== tag || !owner.reread || read <= owner.last_read || !spend_reload_key(owner)) return READ_NONE;
       drop_reading(owner);
@@ -1810,7 +1810,8 @@
       if (wait > 0 && !(await wait_to_read(owner, wait))) return READ_NONE;
       owner.reloaded_at = time_now(owner.win);
       const again = await surface.found_again(owner);
-      if (!again) return READ_NONE;
+      // The session can end during the wait, also by a message of the same batch as the reload.
+      if (!again || !surface.runs(owner)) return READ_NONE;
       const { found, problem, gone } = again;
       if (problem && !gone) return { ok: false, error: problem };
       if (problem || found.length === 0) {
@@ -3021,6 +3022,6 @@
     core.set_hello_flag("hint_reload", true);
     core.set_hello_flag("visual_hints", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
-    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, target_parts, drawn_target, box_moved, text_of, clean_text, text_parts, status_nodes, rotate_labels, start_grace, grace_takes, window_box, first_read, targets_by_id, send_targets, note_reload_key, drop_reading, reload_session, draw_swaps, show_read });
+    core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, drawn_target, box_moved, text_of, clean_text, status_nodes, rotate_labels, start_grace, grace_takes, window_box, first_read, targets_by_id, send_targets, note_reload_key, drop_reading, reload_session, draw_swaps, show_read });
   }
 })(this);

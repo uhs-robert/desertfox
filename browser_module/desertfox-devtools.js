@@ -969,7 +969,7 @@
       return { found: found_in(toolbox, drawing) };
     }
 
-    const reload = (args) => (session ? session.drawing.reload_session(session, args, { found_again, targets_of_read, end: () => end_session(true) }) : { ok: true, value: "none" });
+    const reload = (args) => (session ? session.drawing.reload_session(session, args, { found_again, targets_of_read, runs: (owner) => session === owner, end: () => end_session(true) }) : { ok: true, value: "none" });
 
     // ---- The session.
 
