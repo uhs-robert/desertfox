@@ -73,6 +73,18 @@ To install it, run `:native.install` in DesertFox and paste the command it shows
 
 The host also installs a `desertfox` shell command. See [The desertfox shell command](#-the-desertfox-shell-command).
 
+### Browser module (optional)
+
+Firefox blocks extensions on its own pages, so a key like `J` does nothing on the settings page, a PDF or addons.mozilla.org. The browser module lifts that limit and takes your keys into Firefox itself:
+
+- Move through locked pages. Tab, scroll, search and most other keys work on `about:` pages, in the PDF viewer, in Reader View and on addons.mozilla.org. Tab and scroll keys also work on a tab that has not started loading.
+- Press the Firefox buttons that `;c` labels from the keyboard. It labels the toolbars, tabs, menus, dialogs and the downloads panel.
+- Walk Firefox's own lists with `j` and `k`: the sidebar, vertical tabs, DevTools trees, menus, the Library and the print dialog.
+- Work in splits. Open, close and resize them, and move the focus between the page, the sidebar, the other pane and DevTools.
+- Get a Vim-like status bar in place of the mode badge, and a colored edge on the focused region, like an active pane.
+
+It runs on Linux and installs with `sudo`. See [docs/browser-module.md](docs/browser-module.md) to install it, turn it on, remove it and recover from a problem.
+
 ### From source
 
 See [AGENTS.md](AGENTS.md) for the build and install commands.
@@ -294,8 +306,8 @@ It works on Linux only and needs the native host and the bridge setup. See [host
 
 ## 🏜️ Known limits
 
-- Plain keys never work on pages where Firefox blocks extensions: `about:` pages, the PDF viewer, reader view and addons.mozilla.org. The `df` keyword in the address bar and the `Alt` chords still work there.
-- A plain key such as `J` is lost when it lands on a tab that has not started loading. [docs/firefox-behavior.md](docs/firefox-behavior.md#working-around-the-limits) has the PDF viewer setup and the tab switch detail.
+- Without the [browser module](docs/browser-module.md), plain keys never work on pages where Firefox blocks extensions: `about:` pages, the PDF viewer, reader view and addons.mozilla.org. The `df` keyword in the address bar and the `Alt` chords still work there. With the module (Linux, opt-in), most keys work there. Exceptions: hints on `about:` pages run only on a fixed list, and other `about:` pages show a notice. The Browser Toolbox gets no keys, and another add-on's sidebar panel gets no page code or hints.
+- Without the module, a plain key such as `J` is lost when it lands on a tab that has not started loading. [docs/firefox-behavior.md](docs/firefox-behavior.md#working-around-the-limits) has the PDF viewer setup and the tab switch detail.
 - Opening a `file://` link from DesertFox fails, because Firefox refuses `file:` addresses to extensions (`tabs.create` says "Illegal URL").
 - Pages of other extensions (`moz-extension://`) get no page features without the browser module: no content script runs there. With the module, they work on such a page in a tab (`browser_module_addons`), and not in a sidebar panel, a toolbar popup or an options page inside `about:addons`.
 - Keyboard drag sends synthetic input. A page that accepts only real mouse input ignores it, and a drag cannot leave its frame, tab or window.
@@ -308,6 +320,8 @@ DesertFox is free. If it saves you time, you can sponsor its development on [Git
 
 - [docs/design.md](docs/design.md): architecture, scope and what is not yet built.
 - [docs/keymap.md](docs/keymap.md): every default key.
+- [docs/browser-module.md](docs/browser-module.md): the optional browser module: install, uninstall, settings and recovery.
+- [docs/privacy.md](docs/privacy.md): what the add-on sends and stores.
 - [docs/item_mode.md](docs/item_mode.md): walk a page's lists and comments one item at a time.
 - [docs/site_rows.md](docs/site_rows.md): the keys DesertFox adds on named sites.
 - [docs/firefox-behavior.md](docs/firefox-behavior.md): what Firefox allows, measured.
