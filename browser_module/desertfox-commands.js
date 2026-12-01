@@ -305,6 +305,7 @@
 
   // src/shared/keys/matcher.ts
   var MAX_COUNT_DIGITS = 6;
+  var STRAY_KEY_SPENT_MODES = ["tab_visual"];
   var COUNT_MODES = ["normal", "caret", "visual", "visual_line", "media", "item", "item_visual"];
   function create_matcher(keymap, frees) {
     let walk_mode = "";
@@ -352,8 +353,9 @@
       const next = node.children[token] ?? ([...typed_char].length === 1 ? node.children[ANY_KEY] : void 0);
       const info = progress();
       if (!next) {
+        const spent = typed.length > 0 && STRAY_KEY_SPENT_MODES.includes(mode);
         reset();
-        return { kind_: "no_match" };
+        return spent ? { kind_: "no_match", ended_: true } : { kind_: "no_match" };
       }
       if (next.kind === "leaf") {
         const kept = held;

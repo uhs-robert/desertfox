@@ -8,7 +8,7 @@ import { compile_keymap, create_matcher } from "../src/shared/keys/index.ts";
 import { merge_keymaps, default_layer_of } from "../src/background/keymap_merge.ts";
 import type { KeymapConfig } from "../src/shared/index.ts";
 
-const KEYMAP: KeymapConfig = { normal: { tgx: { id: "deep" }, ti: { id: "t.i" }, zi: { id: "zoom.in" }, zo: { id: "zoom.out" }, J: { id: "tab.next" }, i: { id: "mode.insert" }, "<Escape>": { id: "esc" } } };
+const KEYMAP: KeymapConfig = { normal: { tgx: { id: "deep" }, ti: { id: "t.i" }, zi: { id: "zoom.in" }, zo: { id: "zoom.out" }, J: { id: "tab.next" }, i: { id: "mode.insert" }, "<Escape>": { id: "esc" } }, tab_visual: { d: { id: "tab.close" }, yy: { id: "tab.copy" }, "<Escape>": { id: "mode.escape" } }, mode_parents: { tab_visual: { parent: "normal", leave: true } } };
 
 function make_hold_flow(on_leaf?: (id: string, state: ReturnType<typeof create_mode_state>) => void) {
   const state = create_mode_state();
@@ -148,4 +148,22 @@ test("Backspace after a count and a prefix key keeps the count on show", () => {
   assert.deepEqual(panels.at(-1), { mode: "normal", typed_: [], count_: 3 });
   type("<Backspace>");
   assert.equal(panels.at(-1), undefined);
+});
+
+test("in a tab range a key a group does not bind is cancelled and runs nothing, the panel closes, and Escape after the prefix drops only the prefix", () => {
+  const { state, ran, panels, type } = make_hold_flow();
+  state.set_mode_("tab_visual");
+  assert.deepEqual(type("y", "d"), ["cancel", "cancel"]);
+  assert.deepEqual(ran, []);
+  assert.equal(panels.at(-1), undefined);
+  assert.deepEqual(type("y", "<Escape>"), ["cancel", "cancel"]);
+  assert.deepEqual(ran, [], "Escape after y ended the range");
+  assert.deepEqual(type("d", "<Escape>"), ["cancel", "cancel"]);
+  assert.deepEqual(ran, ["tab.close", "mode.escape"]);
+});
+
+test("in normal mode a key a group does not bind still runs as a first key", () => {
+  const { ran, type } = make_hold_flow();
+  type("z", "J");
+  assert.deepEqual(ran, ["tab.next"]);
 });

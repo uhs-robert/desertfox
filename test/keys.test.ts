@@ -431,6 +431,32 @@ test("matcher: a second Space ends the hold and is spent, and a Space at the roo
   assert.equal(matcher.feed("normal", "<Space>").kind_, "no_match");
 });
 
+const RANGE_KEYMAP: KeymapConfig = {
+  normal: { zi: { id: "zoom.in" }, J: { id: "tab.next" } },
+  tab_visual: { d: { id: "tab.close" }, yy: { id: "tab.copy" }, "<Escape>": { id: "mode.escape" } },
+  mode_parents: { tab_visual: { parent: "normal", leave: true } },
+};
+
+test("matcher: in a tab range a key a group does not bind is spent, not retried as a first key", () => {
+  const matcher = matcher_for(RANGE_KEYMAP);
+  matcher.feed("tab_visual", "y");
+  assert.deepEqual(matcher.feed("tab_visual", "d"), { kind_: "no_match", ended_: true });
+  assert.equal(leaf_id(matcher.feed("tab_visual", "d")), "tab.close", "the walk is back at the root");
+  matcher.feed("tab_visual", "y");
+  assert.deepEqual(matcher.feed("tab_visual", "<Escape>"), { kind_: "no_match", ended_: true });
+  assert.equal(leaf_id(matcher.feed("tab_visual", "<Escape>")), "mode.escape", "the second Escape ends the range");
+  assert.equal(matcher.binds_after_("tab_visual", ["y"], "d"), true, "a spent key counts as bound, so a loading page holds it");
+  assert.equal(leaf_id(matcher.feed("tab_visual", "y")), "pending");
+});
+
+test("matcher: other modes keep the retry of a key a group does not bind", () => {
+  const matcher = matcher_for(RANGE_KEYMAP);
+  matcher.feed("normal", "z");
+  assert.equal(leaf_id(matcher.feed("normal", "J")), "tab.next");
+  matcher.feed("tab_visual", "z");
+  assert.equal(leaf_id(matcher.feed("tab_visual", "d")), "tab.close", "a count or no prefix is no stray key, and a normal leaf group still matches");
+});
+
 test("matcher: a user Space child wins over the hold", () => {
   const matcher = matcher_for(HOLD_KEYMAP);
   matcher.feed("normal", "z");

@@ -319,4 +319,19 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
     await press_keys("D");
     await poll_until("the range closed", async () => (await strip()).length === 1);
   });
+
+  await run_case("a key after w that the mode does not bind does nothing: wd closes no tab, the range stays, and Escape after w drops only the w", async () => {
+    await fresh(ids.at(-4));
+    await press_keys("gv");
+    await expect_badge("TAB VISUAL");
+    await grow("j", 2);
+    await press_keys("wd");
+    await press_keys("w");
+    await press_keys("-k", "Escape");
+    await grow("j", 3);
+    expect((await strip()).length === ids.length, "wd closed tabs");
+    await expect_badge("TAB VISUAL");
+    await press_keys("-k", "Escape");
+    await expect_badge("NORMAL");
+  });
 }

@@ -1914,6 +1914,25 @@ test("a range prefix goes to the core as the range's keys, and its second key, E
   }
 });
 
+test("a key a range prefix does not bind is spent: gd sends nothing and the range goes on, and Escape after g drops only the g", async () => {
+  const env = range_setup();
+  await env.start();
+  env.press("g");
+  assert.ok(env.press("d").prevented, "d after g reached the sidebar");
+  assert.equal(pending_of(env), null, "the g stayed in the which-key panel");
+  env.press("j");
+  env.press("g");
+  assert.ok(env.press("Escape").prevented);
+  assert.equal(pending_of(env), null);
+  env.press("k");
+  await settle();
+  assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "j" }, { keys: "k" }], "a stray key ran alone, or Escape ended the range");
+  env.press("g");
+  env.press("a");
+  await settle();
+  assert.deepEqual(env.runs().at(-1), { keys: "g a" });
+});
+
 // The insert table's rows in a panel's text field, as in a field on a page. <C-r> has a row and the box still leaves it to Firefox.
 const INSERT_ROWS = [
   { key: "<C-r>", id: "register.paste" },
@@ -3233,6 +3252,26 @@ test("a two-key tab row with marks takes the sidebar's held g", async () => {
   assert.ok(press("a").prevented);
   await settle();
   assert.deepEqual(runs(), [{ keys: "v" }, { keys: "g a" }]);
+});
+
+test("with marks a key after the first key of a two-key row that the row does not bind is spent, for the module's own held key and the sidebar's g, and gg stays the sidebar's", async () => {
+  const written = range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS.filter(({ keys }) => keys[0] !== "w"), { keys: ["w", "m"], kind: "act" }] });
+  for (const first of ["w", "g"]) {
+    const env = marks_setup({ written });
+    env.at("t1", "t3");
+    env.press("Space");
+    assert.ok(env.press(first).prevented);
+    assert.ok(env.press("d").prevented, `${first}d reached the sidebar`);
+    await settle();
+    assert.deepEqual([env.kinds(), env.removed, pending_of(env)], [[], [], null], `${first}d acted`);
+  }
+  const env = marks_setup({ written });
+  env.at("t1", "t3");
+  env.press("Space");
+  env.press("g");
+  env.press("g");
+  await settle();
+  assert.deepEqual(env.kinds(), [], "gg started a range");
 });
 
 test("the first key of a two-key tab row with marks shows as the range's pending key until its second key, a key off the row or a focus move", async () => {

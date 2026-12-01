@@ -228,4 +228,19 @@ export async function run_cases(context) {
     await press_keys("d");
     await expect_now("d with no marks to close the focused tab", (now) => same(now.order, ["c"]));
   });
+
+  await run_case("a key after w or g that the tab keys do not bind does nothing with marks, so wd and gd close no tab and the marks stay for d", async () => {
+    await fresh(["a", "b", "c", "d", "e"], "b");
+    await press_keys("-k", "space");
+    await press_keys("jj");
+    await expect_now("j to move to d", (now) => now.focused === "d");
+    await press_keys("-k", "space");
+    await expect_now("two marks", (now) => same(now.marked, ["b", "d"]));
+    await press_keys("wd");
+    await press_keys("gd");
+    await sleep(500);
+    await expect_now("no tab closed and the marks kept", (now) => same(now.order, ["a", "b", "c", "d", "e"]) && same(now.marked, ["b", "d"]));
+    await press_keys("d");
+    await expect_now("d to close the marked tabs and the active one", (now) => same(now.order, ["c", "e"]));
+  });
 }

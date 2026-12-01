@@ -1052,8 +1052,15 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // An extension with no mark row clears a selection at its range start, so the keys act on the marks only when it sends one.
       const start_keys = marks.length > 0 && core.sidebar_keys_for(win, MARK) ? core.sidebar_keys_for(win, VISUAL) : undefined;
       if (!start_keys) return false;
+      // The sidebar's own held key (g of gg) counts as a range prefix only when the range table opens a group with it.
+      const sidebar_first = record.pending !== undefined && core.tab_range_row(win, [record.pending])?.prefix ? record.pending : undefined;
       const first = record.pending ?? held;
       const pair = first === undefined ? undefined : core.tab_range_row(win, [first, token]);
+      const stray = pair?.kind !== "act" && (held !== undefined || (sidebar_first !== undefined && !core.sidebar_row(win, [sidebar_first, token])));
+      if (stray) {
+        drop_held(record);
+        return true;
+      }
       const keys = pair?.kind === "act" ? [first, token] : [token];
       const row = pair?.kind === "act" ? pair : core.tab_range_row(win, [token]);
       if (row?.kind === "act") {
@@ -1087,6 +1094,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const pending = range.pending;
       range.pending = undefined;
       const pair = pending === undefined ? undefined : core.tab_range_row(win, [pending, token]);
+      // A key after a group's first key that the group does not bind is spent: it must not run alone on the range.
+      if (pending !== undefined && !pair?.kind) {
+        retell_pending(win);
+        return true;
+      }
       const keys = pair?.kind ? [pending, token] : [token];
       const row = pair?.kind ? pair : core.tab_range_row(win, keys);
       if (row?.prefix) {
