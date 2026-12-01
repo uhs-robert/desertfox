@@ -9,6 +9,7 @@ import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import type { CheckCommandArgs } from "../../src/background/browser_module.ts";
+import { range_run_of } from "../../src/shared/browser_module_scope.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, BROWSER_MODULE_STATE_STORAGE_KEY, focus_keys_of, MAX_KEY_ROWS, normal_once_keys_of, tab_range_keys_of } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleArgs, ModuleStatus } from "../../src/shared/browser_module_protocol.ts";
 import { create_module_call } from "../../src/background/browser_module_call.ts";
@@ -161,12 +162,37 @@ test("the default keymap gives the strip's range table, and the sidebar table th
   const rows = tab_range_rows_of(keymap, real_check);
   const by_kind = (kind: string) => rows.filter((row) => row.kind === kind).map((row) => row.keys.join(" "));
   assert.deepEqual(by_kind("move"), ["G", "g g", "j", "k"]);
-  assert.deepEqual(by_kind("act"), ["D", "b", "d", "g a", "m", "p", "r", "w", "y o", "y t", "y u", "y y"]);
+  assert.deepEqual(by_kind("act"), ["D", "W", "b", "d", "g a", "m", "p", "r", "w m", "w n", "y o", "y t", "y u", "y y"]);
   assert.deepEqual(by_kind("end"), ["<C-[>", "<Escape>"]);
   // The keys of normal mode that end the range first, and the key panel, need a page.
   assert.ok(!rows.some((row) => ["g t", "?", "<A-?>"].includes(row.keys.join(" "))));
   assert.deepEqual(tab_range_keys_of(rows), rows);
   assert.ok(sidebar_rows_of(keymap, real_check).some((row) => row.keys.join(" ") === "v" && row.id === "sidebar.visual"));
+});
+
+test("a row that keeps the range and ends in one prompted tab.act is an act row, and any other prompt is left out", () => {
+  const step = (id: string, args: Record<string, unknown>, prompt?: string) => ({ invocation: { id, args, ...(prompt !== undefined && { prompt: { param: prompt } }) }, runs_in: "background" as const, count_rule: "repeat" as const });
+  const keep = step("tab.visual", { action: "keep" });
+  const ask = step("tab.act", { action: "workspace" }, "workspace");
+  const leave = step("mode.set", { mode: "normal" });
+  const rows_of = (steps: TreeLeaf["steps"], check = any_args, more: Partial<TreeLeaf> = {}) => tab_range_rows_of({ ...keymap({}), modes: { normal: branch({}), tab_visual: branch({ x: { kind: "leaf", steps, ...more } as TreeLeaf }) } } as unknown as CompiledKeymap, check);
+  assert.deepEqual(rows_of([keep, leave, ask]), [{ keys: ["x"], kind: "act" }]);
+  assert.deepEqual(rows_of([keep, ask]), [{ keys: ["x"], kind: "act" }]);
+  for (const [why, steps] of Object.entries({ "no keep": [ask], "only a leave": [leave, ask], "a prompt that is not last": [ask, keep], "two keeps": [keep, keep, ask], "a range end": [step("tab.visual", { action: "end" }), ask], "an action before it": [keep, step("tab.act", { action: "pin" }), ask], "another command": [keep, step("workspace.open", {}, "name")], "two prompts": [keep, ask, ask] })) assert.deepEqual(rows_of(steps as TreeLeaf["steps"]), [], why);
+  assert.deepEqual(rows_of([keep, ask], () => undefined), [], "the steps before the prompt are checked");
+  assert.deepEqual(rows_of([keep, ask], any_args, { when_focus: "input" }), [], "a guard");
+  assert.deepEqual(rows_of([keep, { ...ask, capture: "workspace" }]), [], "a capture on the prompt");
+  assert.deepEqual(rows_of([keep, { ...ask, register: true }] as TreeLeaf["steps"]), [], "a register on the prompt");
+  assert.equal(range_run_of({ ...keymap({}), modes: { sidebar: branch({ x: { kind: "leaf", steps: [keep, ask] } as TreeLeaf }) } } as unknown as CompiledKeymap, "sidebar", ["x"]), undefined, "a key of the sidebar's own tree");
+});
+
+test("a user's own w leaf in the range wins over wn and wm, which are skipped with a warning, and the strip keeps a whole table", () => {
+  const { compiled, warnings } = compile_config({ config: { ...empty_config(), keymap: { tab_visual: { w: { id: "tab.act", args: { action: "pin" } } } } }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
+  assert.equal(warnings.length, 2, JSON.stringify(warnings));
+  for (const key of ["wn", "wm"]) assert.ok(warnings.some((warning) => JSON.stringify(warning).includes(key)), key);
+  const keys = tab_range_rows_of(compiled, real_check).map((row) => row.keys.join(" "));
+  assert.deepEqual(keys.filter((key) => key.startsWith("w")), ["w"]);
+  assert.ok(keys.includes("d"));
 });
 
 test("the range table leaves out a leaf with another command, two actions, a guard, a prompt or refused args, and is empty with no keymap", () => {

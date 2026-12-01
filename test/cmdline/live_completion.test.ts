@@ -40,7 +40,7 @@ const COMMANDS: CommandMeta[] = [
 COMMANDS.push({ id: "heading.go", name: "heading", label: "Go to heading", intent: "Go to a heading.", params: [{ name: "heading", type: "string", rest: true, main: true, values: { from: "headings" } }] });
 COMMANDS.push({ id: "workspace.open", name: "workspace.open", label: "Open workspace", intent: "Open a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" } }] });
 COMMANDS.push({ id: "workspace.close", name: "workspace.close", label: "Close workspace", intent: "Close a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" } }] });
-COMMANDS.push({ id: "tab.act", name: "tab.act", label: "Act on tabs", intent: "Send tabs.", params: [{ name: "workspace", type: "string", rest: true, main: true, values: { from: "send_workspaces" } }] });
+COMMANDS.push({ id: "tab.act", name: "tab.act", label: "Act on tabs", intent: "Send tabs.", params: [{ name: "action", type: "enum", values: ["workspace", "workspace_new"], default: "workspace" }, { name: "workspace", type: "string", rest: true, main: true, values: { from: "send_workspaces" } }] });
 COMMANDS.push({ id: "session.open", name: "session.open", label: "Open tab session", intent: "Open a session.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "sessions" } }] });
 COMMANDS.push({ id: "mark.list", name: "marks", label: "List marks", intent: "List marks.", params: [{ name: "mark", type: "string", rest: true, main: true, values: { from: "marks" } }] });
 COMMANDS.push({ id: "media.act", name: "media", label: "Control media", intent: "Control media.", params: [{ name: "action", type: "string", values: ["speed", "quality"], strict: true }, { name: "value", type: "string", main: true }] });
@@ -1261,8 +1261,8 @@ test("a typed word matches a workspace's name and not the titles in its row", as
   assert.deepEqual(session.get_rows().map((row) => row.description), ['3 tabs, last "zebra crossing"']);
 });
 
-test("the Enter lock after a muted match ends with any change of the text: an edit away and back, or a history recall", async () => {
-  const { session, asks, settle } = make(STORES, ["workspace.open bet"]);
+test("the Enter lock after a muted match ends with an edit, also one that goes back to the same text", async () => {
+  const { session, asks, settle } = make();
   session.edit("workspace.open ");
   asks[0]!.answer(WORKSPACE_ROWS);
   await settle();
@@ -1272,10 +1272,42 @@ test("the Enter lock after a muted match ends with any change of the text: an ed
   session.edit("workspace.open bett");
   session.edit("workspace.open bet");
   assert.equal(session.run("cmdline.submit", undefined).kind, "submit");
+});
+
+test("a recall of a history line equal to the refused text stays refused, another recalled line runs, and typing ends the lock", async () => {
+  const { session, asks, settle } = make(STORES, ["workspace.open zzz", "workspace.open bet"]);
+  const submit = () => session.run("cmdline.submit", undefined).kind;
+  session.edit("workspace.open ");
+  asks[0]!.answer(WORKSPACE_ROWS);
+  await settle();
+  session.edit("workspace.open bet");
   tab_key(session);
-  assert.equal(session.run("cmdline.submit", undefined).kind, "render");
-  session.edit("workspace.open zzz");
-  session.run("cmdline.history", { direction: "prev" });
+  session.run("mode.escape", undefined);
+  up(session);
   assert.equal(session.get_text(), "workspace.open bet");
-  assert.equal(session.run("cmdline.submit", undefined).kind, "submit");
+  assert.equal(submit(), "render");
+  assert.match(session.get_message() ?? "", /another window/);
+  up(session);
+  assert.equal(session.get_text(), "workspace.open zzz");
+  assert.equal(session.get_message(), undefined);
+  assert.equal(submit(), "submit");
+  down(session);
+  assert.equal(submit(), "render", "the line was recalled again");
+  down(session);
+  assert.equal(session.get_text(), "workspace.open bet");
+  assert.equal(submit(), "render", "the draft is the refused text");
+  session.edit("workspace.open bet");
+  assert.equal(submit(), "submit");
+});
+
+test("the name of a new workspace lists no workspace, and Enter takes the typed text or none", async () => {
+  const { session, asks, settle } = make();
+  session.edit("tab.act --workspace-new ");
+  await settle();
+  assert.deepEqual([asks, session.get_rows()], [[], []]);
+  for (const name of ["", "read later"]) {
+    session.edit(`tab.act --workspace-new ${name}`);
+    const effect = session.run("cmdline.submit", undefined) as { kind: string; invocation: { args: Record<string, string> } };
+    assert.deepEqual([effect.kind, effect.invocation.args.workspace ?? ""], ["submit", name]);
+  }
 });

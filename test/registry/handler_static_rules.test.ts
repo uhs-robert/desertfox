@@ -23,7 +23,8 @@ const VALID_SETTING_TEXT: Record<string, string> = { which_key_delay_ms: "500", 
 const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // The stub's toggleReaderMode rejects, as Firefox does for a tab that is no article.
   // The stub window has one tab, so a close range holds every tab.
-  "tab.act": [/holds every shown tab in the window/],
+  // The stub keeps no tab value, so a send to a new workspace finds none of its tags.
+  "tab.act": [/holds every shown tab in the window/, /closed or left the window before they were sent/],
   "page.reader": [/cannot show this page in Reader View/],
   "help.key": [/has no normal-mode binding/],
   // The stub has no browser module, and only the module opens the shortcuts view or replaces a tab.
@@ -122,6 +123,9 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "workspace.last": [/has no workspaces/],
   "workspace.shift": [/has no workspaces/],
   "workspace.number": [/has no workspaces/],
+  "tabgroup.workspace": [/the tab is in no group/],
+  // The stub window has no range to keep.
+  "tab.visual": [/The tab range has ended/],
   "command.repeat": [/Nothing to repeat/],
   "url.increment": [/has no number/],
   "register.list": [/is empty/],

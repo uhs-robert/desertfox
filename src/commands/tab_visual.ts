@@ -22,14 +22,14 @@ const require_window_id = (window_id: number | undefined): number => {
 define("tab.visual", {
   completion: "hidden",
   label: "Select a range of tabs",
-  intent: "Move the tab range. Firefox shows it as selected tabs. Start makes the active tab the anchor. Down, up, first and last move the other end through the tabs of the strip in order, and skip hidden tabs and tabs of a collapsed group. End clears the range back to the active tab.",
+  intent: "Move the tab range. Firefox shows it as selected tabs. Start makes the active tab the anchor. Down, up, first and last move the other end through the tabs of the strip in order, and skip hidden tabs and tabs of a collapsed group. End clears the range back to the active tab. Keep ends the range and leaves its tabs selected, for a command that asks for text before it acts on them.",
   params: [
     {
       name: "action",
       type: "enum",
-      values: ["start", "start_marked", "down", "up", "first", "last", "end"],
-      value_labels: { start: "to start the range", start_marked: "to start the range from the marked tabs", down: "to the next tab", up: "to the previous tab", first: "to the first tab", last: "to the last tab", end: "to end the range" },
-      description: { start: "Anchor the range at the active tab.", start_marked: "Start the range and keep the selected tabs as marks.", down: "Extend to the next tab.", up: "Extend to the previous tab.", first: "Extend to the first tab.", last: "Extend to the last tab.", end: "Clear the range to the active tab." },
+      values: ["start", "start_marked", "down", "up", "first", "last", "end", "keep"],
+      value_labels: { start: "to start the range", start_marked: "to start the range from the marked tabs", down: "to the next tab", up: "to the previous tab", first: "to the first tab", last: "to the last tab", end: "to end the range", keep: "to end the range and keep the tabs selected" },
+      description: { start: "Anchor the range at the active tab.", start_marked: "Start the range and keep the selected tabs as marks.", down: "Extend to the next tab.", up: "Extend to the previous tab.", first: "Extend to the first tab.", last: "Extend to the last tab.", end: "Clear the range to the active tab.", keep: "End the range and leave its tabs selected." },
     },
     { name: "count", type: "int", min: 1, default: 1, when: { action: ["down", "up"] }, description: "Move this many tabs." },
   ],

@@ -8,6 +8,8 @@ import { require_tab_id } from "./open_target.ts";
 import { nearest_tab } from "./tab.ts";
 import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
 import { browser_workspaces } from "../background/workspace_browser.ts";
+import { NEW_NAME_PATTERN } from "../background/session_store.ts";
+import { send_tabs_to_workspace } from "./workspace.ts";
 
 export type GroupInfo = { id: number; title: string; collapsed: boolean };
 
@@ -21,6 +23,7 @@ export type TabGroupDeps = GroupDeps & {
   remove: (tab_ids: number[]) => Promise<void>;
   // Shows the workspace used last before a close of every shown tab, so the window stays open. False when the window has no other workspace.
   show_another_workspace: (window_id: number, closing: readonly number[]) => Promise<boolean>;
+  send_to_workspace: (ctx: CommandContext, tab_ids: number[], name: string, options: { follow: boolean; whole_group: true }) => Promise<void>;
 };
 
 // The colors Firefox offers for a tab group, as `tabGroups.Color` lists them.
@@ -54,6 +57,12 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
     if (!group) throw new RuntimeRefusal("the tab is in no group");
     return { group, groups, info };
   }
+
+  // A hidden member is another workspace's tab, which no command here takes along.
+  const shown_members = async (group: GroupInfo, window_id: number): Promise<{ tabs: GroupedTab[]; members: GroupedTab[] }> => {
+    const tabs = await deps.tabs_in_window(window_id);
+    return { tabs, members: tabs.filter((tab) => tab.group_id === group.id && counts_as_visible(tab)) };
+  };
 
   const group_of_current = async (ctx: CommandContext): Promise<GroupInfo> => (await group_and_tab_of_current(ctx)).group;
 
@@ -102,9 +111,7 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
     },
     close: async (ctx: CommandContext) => {
       const { group, groups, info } = await group_and_tab_of_current(ctx);
-      const tabs = await deps.tabs_in_window(info.window_id);
-      // A hidden member is another workspace's tab, which a close never takes.
-      const members = tabs.filter((tab) => tab.group_id === group.id && counts_as_visible(tab));
+      const { tabs, members } = await shown_members(group, info.window_id);
       const current = members.find((tab) => tab.id === info.id);
       if (!current) throw new RuntimeRefusal("the tab left its group");
       const member_ids = members.map((tab) => tab.id);
@@ -121,6 +128,12 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
       const outside = nearest_tab(tabs, current.index, (tab) => outside_group(tab) && !collapsed_ids.has(tab.group_id)) ?? nearest_tab(tabs, current.index, outside_group);
       if (outside && members.some((tab) => tab.active)) await deps.activate(outside.id);
       await deps.remove(member_ids);
+    },
+    send: async (ctx: CommandContext, args: { workspace: string; follow: boolean }) => {
+      const { group, info } = await group_and_tab_of_current(ctx);
+      const { members } = await shown_members(group, info.window_id);
+      if (!members.some((tab) => tab.id === info.id)) throw new RuntimeRefusal("the tab left its group");
+      await deps.send_to_workspace({ ...ctx, window_id: info.window_id }, members.map((tab) => tab.id), args.workspace, { follow: args.follow, whole_group: true });
     },
     name: async (ctx: CommandContext, args: { title: string }) => {
       const group = await group_of_current(ctx);
@@ -144,6 +157,7 @@ export const browser_tab_group_deps: TabGroupDeps = {
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
   remove: (tab_ids) => browser.tabs.remove(tab_ids),
   show_another_workspace: (window_id, closing) => browser_workspaces.show_another(window_id, closing),
+  send_to_workspace: send_tabs_to_workspace,
   groups_in_window: async (window_id) => (await browser.tabGroups.query({ windowId: window_id })).map((group) => ({ id: group.id, title: group.title ?? "", collapsed: group.collapsed })),
 };
 
@@ -172,6 +186,20 @@ define("tabgroup.close", {
   bridge: false,
   runs_in: "background",
   run: (ctx) => handlers.close(ctx),
+});
+
+define("tabgroup.workspace", {
+  label: "Send the tab group to a workspace",
+  intent: "Send the tab group to the named workspace, or start one. The group is the one that holds the tab. It stays a group, also when it holds one tab. The other rules are those of tab.act workspace.",
+  params: [
+    { name: "workspace", type: "string", rest: true, main: true, pattern: NEW_NAME_PATTERN, values: { from: "send_workspaces" }, description: "Send to, or start, the workspace of this name." },
+    { name: "follow", type: "bool", default: false, description: "Show that workspace too." },
+  ],
+  bridge: false,
+  runs_in: "background",
+  // A replay would send the group of the tab the window shows next.
+  repeatable: false,
+  run: (ctx, args) => handlers.send(ctx, args),
 });
 
 define("tabgroup.name", {

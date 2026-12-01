@@ -413,13 +413,20 @@ const RANGE_MOVES: readonly unknown[] = ["down", "up", "first", "last"];
 const START_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "start_marked" } };
 const END_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "end" } };
 const ends_mode = ({ id, args }: BoundInvocation): boolean => id === "mode.escape" || (id === "mode.set" && args?.["mode"] === "normal");
-export const plain_leaf = (node: TreeNode | undefined): node is TreeLeaf =>
+const plain_leaf = (node: TreeNode | undefined): node is TreeLeaf =>
   node?.kind === "leaf" && !has_guard(node) && node.steps.every((step) => step.capture === undefined && step.register === undefined && step.invocation.prompt === undefined);
+
+// A leaf whose last step opens the command line for its text.
+const asks_last = (node: TreeNode | undefined): node is TreeLeaf => {
+  if (node?.kind !== "leaf") return false;
+  const last = node.steps.at(-1);
+  return last?.invocation.prompt !== undefined && last.capture === undefined && last.register === undefined && plain_leaf({ ...node, steps: node.steps.slice(0, -1) });
+};
 
 function leaf_at(node: TreeNode | undefined, keys: readonly string[]): TreeLeaf | undefined {
   let at = node;
   for (const key of keys) at = at?.kind === "branch" && Object.hasOwn(at.children, key) ? at.children[key] : undefined;
-  return plain_leaf(at) ? at : undefined;
+  return plain_leaf(at) || asks_last(at) ? at : undefined;
 }
 
 // ---- Macro steps of the module's own modes (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
@@ -462,10 +469,17 @@ export type RangeTree = "sidebar" | "tab_visual";
 
 // What a key of the strip's range runs, or undefined for a key it does not run. In the `sidebar` tree only `sidebar.visual` counts: the module has made the focused tab the active one, so the range starts there.
 // In the `tab_visual` tree every step must move the range, act on it (at most once) or leave the mode. The strip has no page mode to leave, so a leave step, and the end of an action, become the range's own end. A refused action stops before the end, so the range stays.
-export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree, keys: readonly string[]): { kind: TabRangeKeyKind; invocations: BoundInvocation[] } | undefined {
+// A leaf may also end in one prompted `tab.act`, its `line`, behind a `tab.visual keep`: the line takes the focus out of the strip, so the range has to be over with its tabs still selected. Its kind is `act`, because the keys of marks with no range are the `act` rows only.
+export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree, keys: readonly string[]): { kind: TabRangeKeyKind; invocations: BoundInvocation[]; line?: BoundInvocation } | undefined {
   const leaf = leaf_at((current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.[mode], keys);
   if (!leaf || keys.length === 0) return undefined;
   const invocations = leaf.steps.map((step) => step.invocation);
+  if (asks_last(leaf)) {
+    const [line, ...before] = invocations.toReversed();
+    const [keep, ...more] = before.filter((invocation) => !ends_mode(invocation));
+    const keeps_range = keep?.id === "tab.visual" && keep.args?.["action"] === "keep" && more.length === 0;
+    return mode === "tab_visual" && line?.id === "tab.act" && keeps_range ? { kind: "act", invocations: [keep], line } : undefined;
+  }
   if (mode === "sidebar") return invocations.length === 1 && invocations[0]!.id === "sidebar.visual" ? { kind: "move", invocations: [START_RANGE] } : undefined;
   const moves = invocations.filter(({ id, args }) => id === "tab.visual" && RANGE_MOVES.includes(args?.["action"]));
   const acts = invocations.filter(({ id }) => id === "tab.act");

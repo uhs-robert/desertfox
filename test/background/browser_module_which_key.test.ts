@@ -505,7 +505,8 @@ test("the sidebar panel set lists the sidebar's own rows and the hint.browser bi
   assert.deepEqual([table.modes!.sidebar!["g"]!.title, panel_rows(table.modes!.sidebar!["g"])], [["+Go"], ["g First row"]]);
   assert.ok(panel_rows(table.modes!.sidebar![";"])?.includes("c Hint browser buttons"), "the hint.browser binding is not listed under ;");
   assert.notDeepEqual(table.modes!.sidebar!["g"]!.rows, table.panels["g"]!.rows, "the sidebar g lists the Go group");
-  assert.deepEqual(Object.keys(table.modes!.range!).sort(), ["g", "y"]);
+  assert.deepEqual(Object.keys(table.modes!.range!).sort(), ["g", "w", "y"]);
+  assert.deepEqual([table.modes!.range!["w"]!.title, panel_rows(table.modes!.range!["w"])], [["+Workspaces"], ["m Move the tabs to a workspace", "n New workspace with the tabs"]]);
   assert.deepEqual(panel_rows(table.modes!.range!["g"]), ["a Put the tabs in a new group", "g Extend to the first tab"]);
   assert.deepEqual(table.modes!.range!["y"]!.rows.map((row) => row.keys), ["o", "t", "u", "y"]);
   assert.deepEqual(which_key_table_of(table), table);
@@ -542,7 +543,7 @@ test("the panel sets follow the keymap: a remapped prefix moves its panel, and w
   assert.deepEqual(Object.keys(table.modes!.sidebar!).sort(), [",", "; B", "; n", "; r", "; y", ";", "W", "z"].sort());
   assert.deepEqual(table.modes!.sidebar![","]!.rows.map((row) => row.keys), ["B"]);
   assert.deepEqual(panel_rows(table.modes!.sidebar!["z"]), ["f First row"]);
-  assert.deepEqual(Object.keys(table.modes!.range!), ["g"]);
+  assert.deepEqual(Object.keys(table.modes!.range!).sort(), ["g", "w"]);
   assert.equal(which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command)!.modes, undefined, "no rows gave a set");
   const off = which_key_table_of_keymap({ ...DEFAULT_KEYMAP_COMPILED, which_key_delay_ms: 0 }, DEFAULT_TREE, find_command, true, false, false, false, mode_rows_of())!;
   assert.equal(off.modes, undefined);

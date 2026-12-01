@@ -30,7 +30,7 @@ test("gv starts the range in the background and then enters the mode in the page
 
 test("each motion and action key is bound, and an action ends the range except close", () => {
   for (const key of ["j", "k", "gg", "G"]) assert.deepEqual(ids_of(own.get(key)), ["tab.visual"], key);
-  for (const key of ["p", "m", "r", "w", "b"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
+  for (const key of ["p", "m", "r", "W", "b"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
   for (const key of ["ga", "yy", "yu", "yo", "yt"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
   for (const key of ["d", "D"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act"], key);
   assert.equal(own.get("o"), undefined);
@@ -38,6 +38,23 @@ test("each motion and action key is bound, and an action ends the range except c
   assert.deepEqual(args_of("D"), { action: "close", force: true });
   assert.deepEqual([args_of("yy"), args_of("yu"), args_of("yo"), args_of("yt")].map((args) => (args as { format?: string }).format), ["markdown", "plain", "org", "title"]);
   assert.deepEqual(ids_of(own.get("<Escape>")), ["mode.escape"]);
+});
+
+test("the range's w group holds wn and wm only, each keeps the range and asks last, and W hides the window group", () => {
+  const taken = leaves_of(resolved.tab_visual);
+  assert.deepEqual([...taken.keys()].filter((key) => /^w/i.test(key)).sort(), ["W", "wm", "wn"]);
+  for (const [key, action] of [["wn", "workspace_new"], ["wm", "workspace"]] as const) {
+    const steps = taken.get(key)!.steps.map(({ invocation }) => invocation);
+    assert.deepEqual(steps.map(({ id, args, prompt }) => [id, args?.["action"] ?? args?.["mode"], prompt?.param]), [["tab.visual", "keep", undefined], ["mode.set", "normal", undefined], ["tab.act", action, "workspace"]], key);
+  }
+  assert.deepEqual(own.get("W")?.steps[0]?.invocation.args, { action: "attach" });
+});
+
+test("a new normal w key stays out of the range, and a user can unbind the range's own", () => {
+  const compile = (keymap: Record<string, unknown>) => leaves_of(with_resolved_modes(compile_config({ config: { ...empty_config(), keymap } as never, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } }).compiled).modes.tab_visual);
+  const w_keys = (leaves: Map<string, TreeLeaf>) => [...leaves.keys()].filter((key) => key.startsWith("w")).sort();
+  assert.deepEqual(w_keys(compile({ normal: { wq: { id: "tab.next" } } })), ["wm", "wn"]);
+  assert.deepEqual(w_keys(compile({ tab_visual: { wn: null, wm: null } })), []);
 });
 
 test("any other normal key ends the range first and then runs, as in visual item mode", () => {

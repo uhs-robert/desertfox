@@ -10,7 +10,7 @@ import { create_write_queue } from "./store_turns.ts";
 export type VisualTab = { id: number; index: number; active: boolean; highlighted: boolean; hidden: boolean; group_id: number };
 // `marks` are the tabs that were selected beside the active one when a `start_marked` began the range. Each move keeps them selected with the range.
 export type RangeRecord = { anchor: number; cursor: number; marks?: number[] };
-export type VisualAction = "start" | "start_marked" | "down" | "up" | "first" | "last" | "end";
+export type VisualAction = "start" | "start_marked" | "down" | "up" | "first" | "last" | "end" | "keep";
 
 export type TabVisualDeps = {
   tabs_in_window: (window_id: number) => Promise<VisualTab[]>;
@@ -112,10 +112,35 @@ export function make_tab_visual_handler(deps: TabVisualDeps, action_wait_ms = AC
     await select_only(tabs, new Set());
   };
 
+  // The tabs stay selected for a command line that acts on them, and a later `end` (the mode's exit, a focus move out of the strip) finds no record and clears nothing. Refused for any range but the sending tab's own, or the line would act on another tab's range or on the active tab alone.
+  const keep = async (window_id: number, tab_id: number | undefined) => {
+    const record = await deps.read_record(window_id);
+    const active = (await deps.tabs_in_window(window_id)).find((tab) => tab.active);
+    if (record === undefined || record.anchor !== active?.id || (tab_id ?? record.anchor) !== record.anchor) throw new RuntimeRefusal("The tab range has ended");
+    await deps.remove_record(window_id);
+  };
+
+  const act = (window_id: number, { action, count = 1 }: { action: VisualAction; count?: number }, tab_id: number | undefined): Promise<void> => {
+    switch (action) {
+      case "start":
+      case "start_marked":
+        return start(window_id, action === "start_marked");
+      case "end":
+        return end(window_id, tab_id);
+      case "keep":
+        return keep(window_id, tab_id);
+      case "down":
+      case "up":
+      case "first":
+      case "last":
+        return move(window_id, action, count);
+    }
+  };
+
   return {
     // `from` is the context of the run: the tab that sent it and the id of its noted entry.
     run: (window_id: number, args: { action: VisualAction; count?: number }, from: { tab_id?: number | undefined; noted_run?: number | undefined } = {}): Promise<void> => {
-      const turn = in_turn(() => (args.action === "start" || args.action === "start_marked" ? start(window_id, args.action === "start_marked") : args.action === "end" ? end(window_id, from.tab_id) : move(window_id, args.action, args.count ?? 1)));
+      const turn = in_turn(() => act(window_id, args, from.tab_id));
       if (from.noted_run !== undefined) void keep_chain(turn).then(() => noted.find((entry) => entry.id === from.noted_run)?.settle());
       return turn;
     },

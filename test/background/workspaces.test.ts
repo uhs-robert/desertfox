@@ -1475,6 +1475,68 @@ test("a single tab leaves its group, also the last one in it, and a whole group 
   assert.deepEqual(group_members(alone.fake), []);
 });
 
+test("a send of the group itself keeps a group of one, here and in another window, and a group with a tab that stays loses the sent ones", async () => {
+  const here = await two_workspaces();
+  grouped(here.fake, [1]);
+  await here.workspaces.send(1, [1], "mail", { whole_group: true });
+  await here.settled();
+  assert.deepEqual([group_members(here.fake), here.fake.value_of(1)], [[1], here.id_of("mail")]);
+  assert_invariant(here.fake);
+  const part = await two_workspaces();
+  grouped(part.fake, [1, 2]);
+  await part.workspaces.send(1, [1], "mail", { whole_group: true });
+  assert.deepEqual(group_members(part.fake), [2]);
+  const away = await started([{}, {}, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await away.workspaces.create(2, "far");
+  await away.workspaces.create(2, "near");
+  await away.settled();
+  grouped(away.fake, [1]);
+  await away.workspaces.send(1, [1], "far", { whole_group: true });
+  const sent = away.fake.state.find((tab) => tab.id === 1)!;
+  assert.deepEqual([sent.window_id, sent.group_id, sent.hidden, sent.value], [2, 7, true, away.id_of("far")]);
+});
+
+test("a send that starts a workspace takes the next number with no name, and refuses a name that a workspace here or elsewhere holds", async () => {
+  const { fake, workspaces, settled, names, id_of } = await started([{}, {}, {}, { window_id: 2, active: true }], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
+  await workspaces.create(1, "mail");
+  await workspaces.switch_to(1, "1");
+  await workspaces.create(2, "far");
+  await settled();
+  const unnamed = await workspaces.send(1, [1], "", { starts: true });
+  assert.deepEqual([unnamed.started, unnamed.sent, /^\d+$/.test(unnamed.name)], [true, 1, true]);
+  const named = await workspaces.send(1, [2], "read later", { starts: true });
+  assert.equal(named.name, "read later");
+  await settled();
+  assert.deepEqual([fake.value_of(1), fake.value_of(2)], [id_of(unnamed.name), id_of("read later")]);
+  assert_invariant(fake);
+  const before = [structuredClone(fake.state), names()];
+  for (const name of ["MAIL", "far", "1"]) await assert.rejects(workspaces.send(1, [3], name, { starts: true }), /A workspace named ".*" exists/, name);
+  await settled();
+  assert.deepEqual([fake.state, names()], before, "a refusal changes nothing");
+});
+
+test("a send that starts a workspace in a window with none keeps the other tabs in a workspace of their own", async () => {
+  const { fake, workspaces, settled, names, id_of } = await started([{}, {}]);
+  const { name, first } = await workspaces.send(1, [1], "", { starts: true });
+  await settled();
+  assert.deepEqual([first, name, names()], ["1", "2", ["1", "2"]]);
+  assert.deepEqual([fake.value_of(1), fake.value_of(2)], [id_of("2"), id_of("1")]);
+  assert_invariant(fake);
+});
+
+test("a send whose target or whose tabs end while the line is open loses no tab: a new workspace takes the name, and the tabs that closed are left out", async () => {
+  const { fake, workspaces, settled, id_of, mail_tab } = await two_workspaces();
+  const old_id = id_of("mail");
+  fake.remove(mail_tab);
+  await settled();
+  fake.remove(2);
+  const { started: fresh, sent } = await workspaces.send(1, [1, 2], "mail");
+  await settled();
+  assert.deepEqual([fresh, sent, fake.value_of(1) === id_of("mail"), id_of("mail") === old_id], [true, 1, true, false]);
+  assert.equal(fake.state.filter((tab) => tab.id === 1).length, 1);
+  assert_invariant(fake);
+});
+
 test("tabs that leave the middle of a group keep their order", async () => {
   const { fake, workspaces, settled } = await started([{}, {}, {}, {}, {}]);
   await workspaces.create(1, "mail");

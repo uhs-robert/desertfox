@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 600 (normal 301, media 26, item 26, item_visual 18, tab_visual 20, grab 11, sidebar 16, popup 9, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 603 (normal 302, media 26, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -166,6 +166,7 @@ bound: 600 (normal 301, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `tge` | `tabgroup.expand` | Expand tab group | yes |
 | `tgt` | `tabgroup.toggle` | Toggle tab group | yes |
 | `tgl` | `tabgroup.color` (prompts) | Color tab group | yes |
+| `tgw` | `tabgroup.workspace` (prompts) | Send the tab group to a workspace | yes |
 | `tgj` | `tabgroup.next` | Next tab group | yes |
 | `tgk` | `tabgroup.prev` | Previous tab group | yes |
 | `Ww` | `window.new` (prompts) | New window, edit current URL | yes |
@@ -187,10 +188,10 @@ bound: 600 (normal 301, media 26, item 26, item_visual 18, tab_visual 20, grab 1
 | `w7` | `workspace.slot 7` | Workspace 7 | yes |
 | `w8` | `workspace.slot 8` | Workspace 8 | yes |
 | `w9` | `workspace.slot 9` | Workspace 9 | yes |
-| `wn` | `workspace.new` | New workspace | yes |
+| `wn` | `workspace.new` (prompts) | New workspace | yes |
 | `wr` | `workspace.rename` (prompts) | Rename workspace | yes |
 | `wx` | `workspace.close` | Close workspace | yes |
-| `wm` | `workspace.move` (prompts) | Move workspace here | yes |
+| `wm` | `tab.act --workspace` (prompts) | Move the tabs to a workspace | yes |
 | `w<` | `workspace.shift --earlier` | Move workspace earlier | yes |
 | `w>` | `workspace.shift --later` | Move workspace later | yes |
 | `ws` | `workspace.number` (prompts) | Give the workspace a number | yes |
@@ -479,14 +480,16 @@ Every key of item mode that this table does not bind also works here: it switche
 | `p` | `tab.act --pin ; mode normal` | Toggle the pin of the tabs |
 | `m` | `tab.act --mute ; mode normal` | Toggle the mute of the tabs |
 | `r` | `tab.act --reload ; mode normal` | Reload the tabs |
-| `w` | `tab.act --attach ; mode normal` | Move the tabs to another window |
+| `wn` | `tab.visual --keep ; mode normal ; tab.act --workspace-new` (prompts) | New workspace with the tabs |
+| `wm` | `tab.visual --keep ; mode normal ; tab.act --workspace` (prompts) | Move the tabs to a workspace |
+| `W` | `tab.act --attach ; mode normal` | Move the tabs to another window |
 | `b` | `tab.act --bookmark ; mode normal` | Bookmark the tabs |
 | `<Escape>` | `mode.escape` | Escape |
 | `<C-[>` | `mode.escape` | Escape |
 | `?` | `help.whichkey` | Show the keys |
 | `<A-?>` | `help.whichkey` | Show the keys |
 
-Every key of normal mode that this table does not bind also works here: it switches to normal mode first and then runs as there.
+Every key of normal mode that this table does not bind also works here: it switches to normal mode first and then runs as there. This mode unbinds `w`.
 
 A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.
 
