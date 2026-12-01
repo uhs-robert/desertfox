@@ -173,7 +173,7 @@ export type CompleteItemsDeps = typeof browser_complete_items_deps & {
   workspaces: (window_id: number) => Promise<SessionItem[]>;
   // Only the workspaces this window holds.
   here_workspaces: (window_id: number) => Promise<SessionItem[]>;
-  // Where tabs can be sent: the window's rows without the shown workspace, and the muted rows another window shows.
+  // Where tabs can be sent: the window's rows without the shown workspace, then those other windows hide, then the muted rows they show.
   send_workspaces: (window_id: number) => Promise<SessionItem[]>;
   // The quickmarks this window opens, key to full address.
   quickmark_table: (is_private: boolean) => Promise<Record<string, string>>;
